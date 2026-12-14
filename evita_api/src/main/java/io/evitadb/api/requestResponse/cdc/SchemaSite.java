@@ -26,6 +26,7 @@ package io.evitadb.api.requestResponse.cdc;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.dataType.ContainerType;
 import io.evitadb.utils.ArrayUtils;
+import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -37,7 +38,8 @@ import java.util.Arrays;
  * @param entityType    the {@link EntitySchema#getName()} of the intercepted entity type
  * @param operation     the intercepted type of {@link Operation}
  * @param containerType the intercepted {@link ContainerType} of the entity data
- * @param containerName the intercepted name of the container (e.g. `attribute`, `reference`, `associatedData`)
+ * @param containerName the intercepted name of the container (e.g. `attribute`, `reference`, `associatedData`);
+ *                      a `null` item is refused when the site is constructed
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2023
  */
 public record SchemaSite(
@@ -57,6 +59,11 @@ public record SchemaSite(
 			Arrays.sort(containerType);
 		}
 		if (containerName != null) {
+			// a container name comes from application configuration, so a null item is a usage error - refused here,
+			// before the sort, rather than turning into a subscription that silently matches nothing
+			for (final String name : containerName) {
+				Assert.notNull(name, "Argument `containerName` of `SchemaSite` must not contain null items.");
+			}
 			Arrays.sort(containerName);
 		}
 	}

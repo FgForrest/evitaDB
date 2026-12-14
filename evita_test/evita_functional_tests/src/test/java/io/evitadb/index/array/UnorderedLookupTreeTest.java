@@ -28,21 +28,27 @@ import com.carrotsearch.hppc.IntLongMap;
 import io.evitadb.dataType.ConsistencySensitiveDataStructure.ConsistencyReport;
 import io.evitadb.dataType.ConsistencySensitiveDataStructure.ConsistencyState;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.index.bPlusTree.ColumnSizing;
 import io.evitadb.index.bPlusTree.PagedLeafHandle;
+import io.evitadb.utils.ArrayUtils;
+import io.evitadb.utils.JolHeapSize;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
+import java.util.stream.IntStream;
 
 import static io.evitadb.test.TestTags.DATA_TYPE;
 import static io.evitadb.test.TestTags.INDEXING;
+import static io.evitadb.utils.AssertionUtils.assertStateAfterCommit;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -167,12 +173,25 @@ class UnorderedLookupTreeTest {
 			this.tree = new UnorderedLookupTree();
 		}
 
+		/**
+		 * Creates an indexed tree with production fan-out and test-specific key spacing.
+		 *
+		 * @param orderKeyGap initial spacing between container keys
+		 */
 		TreeWithIndex(long orderKeyGap) {
-			this.tree = new UnorderedLookupTree(orderKeyGap);
+			this.tree = new UnorderedLookupTree(
+				UnorderedLookupTree.DEFAULT_BLOCK_SIZE, orderKeyGap, false
+			);
 		}
 
+		/**
+		 * Creates an indexed tree without head tracking and with the supplied fan-out and key spacing.
+		 *
+		 * @param blockSize internal fan-out and split threshold
+		 * @param orderKeyGap initial spacing between container keys
+		 */
 		TreeWithIndex(int blockSize, long orderKeyGap) {
-			this.tree = new UnorderedLookupTree(blockSize, orderKeyGap);
+			this.tree = new UnorderedLookupTree(blockSize, orderKeyGap, false);
 		}
 
 		TreeWithIndex(int blockSize, long orderKeyGap, boolean headAware) {
@@ -265,6 +284,9 @@ class UnorderedLookupTreeTest {
 			assertEquals("UnorderedLookupTree[]", tested.tree.toString());
 		}
 
+		/**
+		 * Bulk-loads a small array and addresses every record by position.
+		 */
 		@Test
 		@DisplayName("bulk-loads a small array and addresses every record by position")
 		void shouldBulkLoadAndAddressByPosition() {
@@ -277,10 +299,13 @@ class UnorderedLookupTreeTest {
 			assertEquals(3, tested.findPosition(1));
 			assertEquals(4, tested.tree.getRecordAt(0));
 			assertEquals(1, tested.tree.getRecordAt(3));
-			assertEquals(1, tested.tree.getLastRecordId());
+			assertEquals(1, tested.tree.getRecordAt(tested.tree.size() - 1));
 			assertConsistent(tested);
 		}
 
+		/**
+		 * Bulk-loads a large array and stays consistent through later splits and collapses.
+		 */
 		@Test
 		@DisplayName("bulk-loads a large array and stays consistent through later splits and collapses")
 		void shouldBulkLoadLargeArrayAndStayConsistent() {
@@ -301,16 +326,16 @@ class UnorderedLookupTreeTest {
 			}
 			for (int i = 0; i < 500; i++) {
 				tested.addAtHead(2_000_000 + i);
-				oracle.add(0, 2_000_000 + i);
+				oracle.addFirst(2_000_000 + i);
 			}
 			assertConsistentWithOracle(tested, oracle);
 
-			// after deep multi-level growth the rightmost descent must land on the true last record
-			assertEquals(oracle.get(oracle.size() - 1).intValue(), tested.tree.getLastRecordId());
-			// removing the current last record re-targets getLastRecordId to the new tail
-			final int lastRecordId = oracle.remove(oracle.size() - 1);
+			// after deep multi-level growth a positional read of the last slot must return the true last record
+			assertEquals(oracle.getLast().intValue(), tested.tree.getRecordAt(tested.tree.size() - 1));
+			// removing the current last record moves the preceding record to the tail
+			final int lastRecordId = oracle.removeLast();
 			tested.remove(lastRecordId);
-			assertEquals(oracle.get(oracle.size() - 1).intValue(), tested.tree.getLastRecordId());
+			assertEquals(oracle.getLast().intValue(), tested.tree.getRecordAt(tested.tree.size() - 1));
 			assertConsistentWithOracle(tested, oracle);
 		}
 
@@ -347,6 +372,9 @@ class UnorderedLookupTreeTest {
 			assertConsistent(tested);
 		}
 
+		/**
+		 * Adds records after a predecessor and at the head while keeping positions coherent.
+		 */
 		@Test
 		@DisplayName("adds records after a predecessor and at the head while keeping positions coherent")
 		void shouldAddRecordsAfterAndAtHead() {
@@ -363,7 +391,7 @@ class UnorderedLookupTreeTest {
 			assertArrayEquals(new int[]{0, 5, 1, 3, 2}, tested.tree.getArray());
 			tested.addAfter(2, 10);
 			assertArrayEquals(new int[]{0, 5, 1, 3, 2, 10}, tested.tree.getArray());
-			assertEquals(10, tested.tree.getLastRecordId());
+			assertEquals(10, tested.tree.getRecordAt(tested.tree.size() - 1));
 			assertConsistent(tested);
 		}
 
@@ -414,7 +442,7 @@ class UnorderedLookupTreeTest {
 			final List<Integer> oracle = new ArrayList<>();
 			for (int i = 0; i < 2_000; i++) {
 				tested.addAtHead(1000 + i);
-				oracle.add(0, 1000 + i);
+				oracle.addFirst(1000 + i);
 			}
 			assertConsistentWithOracle(tested, oracle);
 		}
@@ -479,7 +507,7 @@ class UnorderedLookupTreeTest {
 					final int recordId = nextRecordId++;
 					if (size == 0 || random.nextInt(10) == 0) {
 						tested.addAtHead(recordId);
-						oracle.add(0, recordId);
+						oracle.addFirst(recordId);
 					} else {
 						final int prevIndex = random.nextInt(size);
 						tested.addAfter(oracle.get(prevIndex), recordId);
@@ -492,12 +520,14 @@ class UnorderedLookupTreeTest {
 			assertConsistentWithOracle(tested, oracle);
 		}
 
+		/**
+		 * Matches a list oracle after each mutation on a small randomized run.
+		 */
 		@Test
-		@DisplayName("matches the array delegate operation-for-operation on a small randomized run")
-		void shouldMatchArrayDelegateForIdenticalOperations() {
+		@DisplayName("matches a list oracle after each mutation on a small randomized run")
+		void shouldMatchListOracleAfterEveryMutation() {
 			final Random random = new Random(123);
 			final TreeWithIndex tested = new TreeWithIndex();
-			final UnorderedLookup array = new UnorderedLookup(new int[0]);
 			final List<Integer> live = new ArrayList<>();
 			int nextRecordId = 1;
 			for (int op = 0; op < 500; op++) {
@@ -507,21 +537,22 @@ class UnorderedLookupTreeTest {
 					final int recordId = nextRecordId++;
 					if (size == 0) {
 						tested.addAtHead(recordId);
-						array.addRecord(Integer.MIN_VALUE, recordId);
-						live.add(0, recordId);
+						live.addFirst(recordId);
 					} else {
-						final int prev = live.get(random.nextInt(size));
+						final int prevIndex = random.nextInt(size);
+						final int prev = live.get(prevIndex);
 						tested.addAfter(prev, recordId);
-						array.addRecord(prev, recordId);
-						live.add(live.indexOf(prev) + 1, recordId);
+						live.add(prevIndex + 1, recordId);
 					}
 				} else {
 					final int recordId = live.remove(random.nextInt(size));
 					tested.remove(recordId);
-					array.removeRecord(recordId);
 				}
-				// the tree's permutation must match the array delegate operation for operation
-				assertArrayEquals(array.getArray(), tested.tree.getArray(), "permutation mismatch at op " + op);
+				assertArrayEquals(
+					live.stream().mapToInt(Integer::intValue).toArray(),
+					tested.tree.getArray(),
+					"permutation mismatch at op " + op
+				);
 			}
 		}
 	}
@@ -556,13 +587,6 @@ class UnorderedLookupTreeTest {
 		}
 
 		@Test
-		@DisplayName("throws when asking for the last record id of an empty tree")
-		void shouldThrowWhenGettingLastRecordIdOfEmptyTree() {
-			final TreeWithIndex empty = new TreeWithIndex();
-			assertThrows(ArrayIndexOutOfBoundsException.class, empty.tree::getLastRecordId);
-		}
-
-		@Test
 		@DisplayName("throws when locating a record missing from the routed container")
 		void shouldThrowWhenLocatingRecordMissingFromRoutedContainer() {
 			final TreeWithIndex tested = new TreeWithIndex();
@@ -579,6 +603,9 @@ class UnorderedLookupTreeTest {
 	@DisplayName("Edge cases")
 	class EdgeCaseTest {
 
+		/**
+		 * Inserts a single element and removes it back to empty, then reuses the tree.
+		 */
 		@Test
 		@DisplayName("inserts a single element and removes it back to empty, then reuses the tree")
 		void shouldInsertSingleElementRemoveToEmptyAndReuse() {
@@ -587,7 +614,7 @@ class UnorderedLookupTreeTest {
 			tested.addAtHead(42);
 			assertArrayEquals(new int[]{42}, tested.tree.getArray());
 			assertEquals(1, tested.tree.size());
-			assertEquals(42, tested.tree.getLastRecordId());
+			assertEquals(42, tested.tree.getRecordAt(tested.tree.size() - 1));
 			assertConsistent(tested);
 
 			tested.remove(42);
@@ -688,7 +715,7 @@ class UnorderedLookupTreeTest {
 		 */
 		private static void drainFromHead(@Nonnull TreeWithIndex tested, @Nonnull List<Integer> oracle) {
 			while (!oracle.isEmpty()) {
-				tested.remove(oracle.remove(0));
+				tested.remove(oracle.removeFirst());
 				assertConsistent(tested);
 			}
 			assertTrue(tested.tree.isEmpty());
@@ -701,7 +728,7 @@ class UnorderedLookupTreeTest {
 		 */
 		private static void drainFromTail(@Nonnull TreeWithIndex tested, @Nonnull List<Integer> oracle) {
 			while (!oracle.isEmpty()) {
-				tested.remove(oracle.remove(oracle.size() - 1));
+				tested.remove(oracle.removeLast());
 				assertConsistent(tested);
 			}
 			assertTrue(tested.tree.isEmpty());
@@ -757,7 +784,7 @@ class UnorderedLookupTreeTest {
 				for (int ins = 0; ins < inserts; ins++) {
 					final int recordId = nextRecordId++;
 					tested.addAtHead(recordId);
-					oracle.add(0, recordId);
+					oracle.addFirst(recordId);
 					assertConsistent(tested);
 				}
 			}
@@ -779,7 +806,7 @@ class UnorderedLookupTreeTest {
 			}
 			// one record left - the tree must now be a single root container (height fully collapsed)
 			assertConsistentWithOracle(tested, oracle);
-			tested.remove(oracle.remove(0));
+			tested.remove(oracle.removeFirst());
 			assertTrue(tested.tree.isEmpty());
 			assertConsistent(tested);
 		}
@@ -1009,8 +1036,10 @@ class UnorderedLookupTreeTest {
 	class PagingTest {
 
 		/**
-		 * Builds a paged, head-aware tree with the given leaf capacity (physical leaf array = leafCapacity + 1). The
-		 * internal fan-out is kept at `min(DEFAULT_BLOCK_SIZE, leafCapacity)` so tiny-leaf trees stay valid.
+		 * Builds a paged, head-aware tree with the given leaf capacity — `leafCapacity + 1` is the containers'
+		 * **logical** slot capacity (the `+1` hosts the transient pre-split overflow record); their record arrays
+		 * follow the live content and only grow towards it. The internal fan-out is kept at
+		 * `min(DEFAULT_BLOCK_SIZE, leafCapacity)` so tiny-leaf trees stay valid.
 		 */
 		@Nonnull
 		private static TreeWithIndex pagedTree(int leafCapacity) {
@@ -1107,6 +1136,9 @@ class UnorderedLookupTreeTest {
 			assertHeadQueriesMatchOracle(tested, oracle, heads);
 		}
 
+		/**
+		 * Checks live handle bookkeeping through simulated flush, mutation, and stream reset.
+		 */
 		@Test
 		@DisplayName("enumerates dirty pages / live page sequences after mutations and resets on forgetPageStream")
 		void shouldEnumerateAndResetPages() {
@@ -1118,7 +1150,7 @@ class UnorderedLookupTreeTest {
 			final List<UnorderedLookupTree.LeafPageHandle> handles = tested.tree.leafPageHandles();
 			assertTrue(handles.size() >= 2, "expected multiple leaf pages");
 			// every freshly built leaf is dirty and not yet paged
-			assertEquals(handles.size(), tested.tree.collectChangedPages().size(), "all fresh leaves must be dirty");
+			assertEquals(handles.size(), countDirtyLeaves(tested.tree), "all fresh leaves must be dirty");
 			for (final UnorderedLookupTree.LeafPageHandle handle : handles) {
 				assertEquals(PagedLeafHandle.UNASSIGNED_PAGE_SEQUENCE, handle.getPageSequence());
 			}
@@ -1128,17 +1160,44 @@ class UnorderedLookupTreeTest {
 				handle.setPageSequence(seq++);
 				handle.clearDirty();
 			}
-			assertEquals(0, tested.tree.collectChangedPages().size(), "no leaf may be dirty after a simulated flush");
-			assertEquals(seq, tested.tree.livePageSequences().length, "every leaf must now carry a live page");
+			assertEquals(0, countDirtyLeaves(tested.tree), "no leaf may be dirty after a simulated flush");
+			assertArrayEquals(
+				IntStream.range(0, seq).toArray(), assignedPageSequences(tested.tree),
+				"every leaf must carry its assigned page sequence in logical order"
+			);
 			// a single insert touches only its holding leaf (and at most a split-born sibling) - never every page
 			tested.addAfter(105, 9_999);
-			final int dirtyAfterInsert = tested.tree.collectChangedPages().size();
+			final long dirtyAfterInsert = countDirtyLeaves(tested.tree);
 			assertTrue(dirtyAfterInsert >= 1 && dirtyAfterInsert <= 2, "one insert must dirty 1 leaf (2 on a split)");
 			assertTrue(dirtyAfterInsert < handles.size(), "one insert must NOT dirty every page (granular)");
 			// forgetPageStream resets the whole bookkeeping: no live pages, no dirty leaves
 			tested.tree.forgetPageStream();
-			assertEquals(0, tested.tree.livePageSequences().length, "forgetPageStream must un-assign every page");
-			assertEquals(0, tested.tree.collectChangedPages().size(), "forgetPageStream must clear every dirty flag");
+			assertEquals(0, assignedPageSequences(tested.tree).length, "forgetPageStream must un-assign every page");
+			assertEquals(0, countDirtyLeaves(tested.tree), "forgetPageStream must clear every dirty flag");
+		}
+
+		/**
+		 * Counts dirty leaves in the tree's live page handles.
+		 *
+		 * @param tree the paged tree to inspect
+		 * @return the number of dirty leaves
+		 */
+		private static long countDirtyLeaves(@Nonnull UnorderedLookupTree tree) {
+			return tree.leafPageHandles().stream().filter(PagedLeafHandle::isDirty).count();
+		}
+
+		/**
+		 * Reads the assigned page sequences in logical leaf order.
+		 *
+		 * @param tree the paged tree to inspect
+		 * @return the assigned page sequences in leaf order
+		 */
+		@Nonnull
+		private static int[] assignedPageSequences(@Nonnull UnorderedLookupTree tree) {
+			return tree.leafPageHandles().stream()
+				.mapToInt(PagedLeafHandle::getPageSequence)
+				.filter(sequence -> sequence != PagedLeafHandle.UNASSIGNED_PAGE_SEQUENCE)
+				.toArray();
 		}
 
 		@Test
@@ -1147,13 +1206,13 @@ class UnorderedLookupTreeTest {
 			// respaceOrderKeys re-stamps EVERY container via setOrderKey - it must not re-dirty (and re-emit) every page,
 			// so setOrderKey is proven not to set the flag while a content mutator (getRecordIdsForUpdate) does
 			final UnorderedLookupTree.LeafNode leaf = new UnorderedLookupTree.LeafNode(false, 4, 1);
-			leaf.getRecordIdsForUpdate()[0] = 1;
+			leaf.getRecordIdsForUpdate(1)[0] = 1;
 			leaf.setCount(1);
 			assertTrue(leaf.isDirty(), "a content mutation must dirty the leaf");
 			leaf.clearDirty();
 			leaf.setOrderKey(123_456L);
 			assertFalse(leaf.isDirty(), "setOrderKey (order-key re-space) must NOT dirty the leaf");
-			leaf.getRecordIdsForUpdate();
+			leaf.getRecordIdsForUpdate(1);
 			assertTrue(leaf.isDirty(), "a content mutation must dirty the leaf");
 		}
 
@@ -1161,7 +1220,7 @@ class UnorderedLookupTreeTest {
 		@DisplayName("savepoint: pageSequence and dirty survive snapshot -> mutate -> restore")
 		void shouldRestorePageSequenceAndDirtyFromMemento() {
 			final UnorderedLookupTree.LeafNode leaf = new UnorderedLookupTree.LeafNode(false, 4, 1);
-			leaf.getRecordIdsForUpdate()[0] = 7;
+			leaf.getRecordIdsForUpdate(1)[0] = 7;
 			leaf.setCount(1);          // dirty = true
 			leaf.setPageSequence(42);
 			final UnorderedLookupTree.LeafNode.LeafNodeMemento memento = leaf.snapshot();
@@ -1176,29 +1235,82 @@ class UnorderedLookupTreeTest {
 			assertEquals(42, leaf.getPageSequence(), "pageSequence must survive snapshot -> mutate -> restore");
 		}
 
+		/**
+		 * SortIndex-style tree stays zero-cost: empty leaves allocate nothing, null head mask, non-paged.
+		 */
 		@Test
-		@DisplayName("SortIndex-style tree stays zero-cost: 65-wide leaves, null head mask, non-paged")
+		@DisplayName("SortIndex-style tree stays zero-cost: empty leaves allocate nothing, null head mask, non-paged")
 		void shouldKeepNonPagedNonHeadAwareTreeZeroCost() {
-			// the SortIndex family uses new LeafNode(true, DEFAULT_BLOCK_SIZE, 0): 65-slot record arrays, NO head-mask
-			// array allocated at all (null), while the paged head-aware ChainIndex tree grows page-sized leaves + mask
+			// the SortIndex family uses new LeafNode(true, DEFAULT_BLOCK_SIZE, 0): a 65-slot LOGICAL capacity whose
+			// record array follows the live content (nothing at all while empty), and NO head-mask array allocated at
+			// all (null), while the paged head-aware ChainIndex tree grows page-sized leaves + a multi-word mask
 			final UnorderedLookupTree.LeafNode sortLeaf =
 				new UnorderedLookupTree.LeafNode(false, UnorderedLookupTree.DEFAULT_BLOCK_SIZE, 0);
 			assertEquals(
-				UnorderedLookupTree.DEFAULT_BLOCK_SIZE + 1, sortLeaf.getRecordIds().length,
-				"SortIndex leaves stay DEFAULT_BLOCK_SIZE + 1 (65) slots wide"
+				0, sortLeaf.getRecordIds().length,
+				"an empty SortIndex leaf must allocate no record slots at all"
+			);
+			// the heap walk subtracts the shared array by IDENTITY, so a private `new int[0]` would satisfy the
+			// length above while still costing an object header and being charged for
+			assertSame(
+				ArrayUtils.EMPTY_INT_ARRAY, sortLeaf.getRecordIds(),
+				"an empty leaf must park on the shared empty array rather than mint its own"
 			);
 			assertNull(sortLeaf.getHeadMask(), "SortIndex leaves allocate no head-mask array (null - zero cost)");
 			final int maskWords = (UnorderedLookupTree.PAGE_RECORDS + 1 + 63) / 64;
 			final UnorderedLookupTree.LeafNode chainLeaf =
 				new UnorderedLookupTree.LeafNode(false, UnorderedLookupTree.PAGE_RECORDS, maskWords);
-			assertEquals(UnorderedLookupTree.PAGE_RECORDS + 1, chainLeaf.getRecordIds().length);
+			assertEquals(
+				0, chainLeaf.getRecordIds().length,
+				"an empty ChainIndex leaf must allocate no record slots either - this is the 4,120 B that goes away"
+			);
+			assertSame(
+				ArrayUtils.EMPTY_INT_ARRAY, chainLeaf.getRecordIds(),
+				"and it must park on the same shared empty array"
+			);
 			assertEquals(maskWords, chainLeaf.getHeadMask().length, "paged head-aware leaves carry a multi-word mask");
 			// the non-paged, non-head-aware tree rejects every page-SPI call (the SPI is gated behind `paged`)
 			final UnorderedLookupTree sortIndexStyle = new UnorderedLookupTree();
 			assertThrows(GenericEvitaInternalError.class, sortIndexStyle::leafPageHandles);
-			assertThrows(GenericEvitaInternalError.class, sortIndexStyle::collectChangedPages);
-			assertThrows(GenericEvitaInternalError.class, sortIndexStyle::livePageSequences);
 			assertThrows(GenericEvitaInternalError.class, sortIndexStyle::forgetPageStream);
+
+			final int sortCapacity = UnorderedLookupTree.DEFAULT_BLOCK_SIZE + 1;
+			assertEquals(sortCapacity, sortLeaf.getRecordIdsForUpdate(sortCapacity).length);
+			final int chainCapacity = UnorderedLookupTree.PAGE_RECORDS + 1;
+			assertEquals(chainCapacity, chainLeaf.getRecordIdsForUpdate(chainCapacity).length);
+		}
+
+		/**
+		 * A container reloaded from a page is sized to that page and grows on its first insert.
+		 */
+		@Test
+		@DisplayName("a container reloaded from a page is sized to that page and grows on its first insert")
+		void shouldGrowAReloadedContainerOnItsFirstInsert() {
+			// the reload sizes each container straight to its page rather than to the leaf capacity, on the premise
+			// that the first insert reaching it grows it back through `getRecordIdsForUpdate`. Nothing else exercises
+			// that premise: the only other test of this entry point asserts corruption detection and never writes to
+			// a reloaded container
+			final TreeWithIndex tested = pagedTree(16);
+			tested.tree.assembleFromLeafPages(
+				List.of(new UnorderedLookupTree.LeafPageInput(0, new int[]{11, 22, 33, 44}, new long[]{0L})),
+				tested
+			);
+
+			final UnorderedLookupTree.LeafNode leaf = (UnorderedLookupTree.LeafNode) tested.tree.getRoot();
+			assertEquals(
+				4, leaf.getRecordIds().length,
+				"a reloaded container must be sized to its page, not to the leaf capacity"
+			);
+
+			// the write the sizing leans on: without the growth this indexes slot 4 of a four-slot array
+			tested.addAfter(44, 55);
+
+			assertTrue(
+				leaf.getRecordIds().length > 4,
+				"the first insert must grow the reloaded container's array beyond the page it was sized to"
+			);
+			assertConsistentWithOracle(tested, List.of(11, 22, 33, 44, 55));
+			assertEquals(17, leaf.getRecordIdsForUpdate(17).length, "reload must preserve room for a split");
 		}
 	}
 
@@ -1386,6 +1498,484 @@ class UnorderedLookupTreeTest {
 			final UnorderedLookupTree.PositionCursor cursor = tested.tree.reversePositionCursor();
 			assertThrows(GenericEvitaInternalError.class, () -> cursor.recordAt(3));
 			assertThrows(GenericEvitaInternalError.class, () -> cursor.recordAt(-1));
+		}
+	}
+
+	@Nested
+	@DisplayName("Content-sized leaf containers")
+	class ContentSizedLeafTest {
+
+		/**
+		 * Returns the one and only container of a single-leaf tree, failing the test when the tree has already grown
+		 * a routing spine (which would mean the fixture split when it was not supposed to).
+		 *
+		 * @param tree the tree under test
+		 * @return its root container
+		 */
+		@Nonnull
+		private UnorderedLookupTree.LeafNode singleLeaf(@Nonnull UnorderedLookupTree tree) {
+			final Object root = tree.getRoot();
+			assertInstanceOf(
+				UnorderedLookupTree.LeafNode.class, root,
+				"the fixture needs a single-leaf tree, but the root is " + root
+			);
+			return (UnorderedLookupTree.LeafNode) root;
+		}
+
+		/**
+		 * Appends `count` records (1..count) to an empty tree in logical order.
+		 *
+		 * @param tested the tree wrapper to fill
+		 * @param count  how many records to append
+		 */
+		private void appendAscending(@Nonnull TreeWithIndex tested, int count) {
+			tested.addAtPosition(0, 1);
+			for (int recordId = 2; recordId <= count; recordId++) {
+				tested.addAfter(recordId - 1, recordId);
+			}
+		}
+
+		/**
+		 * A one-record container holds four slots, not the whole leaf capacity.
+		 */
+		@Test
+		@DisplayName("a one-record container holds four slots, not the whole leaf capacity")
+		void shouldSizeAOneRecordContainerToTheSizingFloor() {
+			final TreeWithIndex tested = new TreeWithIndex();
+			tested.addAtPosition(0, 42);
+
+			final UnorderedLookupTree.LeafNode leaf = singleLeaf(tested.tree);
+			assertEquals(1, leaf.getCount(), "the fixture must hold exactly one record");
+			assertEquals(
+				ColumnSizing.MIN_PHYSICAL_LENGTH, leaf.getRecordIds().length,
+				"a one-record container must allocate the sizing floor, not its capacity"
+			);
+			final int capacity = UnorderedLookupTree.DEFAULT_BLOCK_SIZE + 1;
+			assertEquals(capacity, leaf.getRecordIdsForUpdate(capacity).length);
+		}
+
+		@Test
+		@DisplayName("growth doubles from four to the capacity and reallocates no more often than the policy allows")
+		void shouldGrowLeafArrayAlongTheSizingPolicy() {
+			final int splitThreshold = UnorderedLookupTree.DEFAULT_BLOCK_SIZE;
+			final int capacity = splitThreshold + 1;
+			final TreeWithIndex tested = new TreeWithIndex();
+			final int[] lengthAfterInsert = new int[splitThreshold + 1];
+			int reallocations = 0;
+			int[] previousArray = null;
+
+			for (int recordId = 1; recordId <= splitThreshold; recordId++) {
+				if (recordId == 1) {
+					tested.addAtPosition(0, 1);
+				} else {
+					tested.addAfter(recordId - 1, recordId);
+				}
+				final int[] current = singleLeaf(tested.tree).getRecordIds();
+				//noinspection ArrayEquality
+				if (current != previousArray) {
+					reallocations++;
+					previousArray = current;
+				}
+				lengthAfterInsert[recordId] = current.length;
+			}
+
+			// 4 -> 8 -> 16 -> 32 -> the capacity: five allocations to fill a 64-record container, against 64 inserts
+			assertEquals(
+				5, reallocations,
+				"filling a container must cost 5 allocations, was " + reallocations
+			);
+			assertEquals(4, lengthAfterInsert[1], "the first insert allocates the sizing floor");
+			assertEquals(4, lengthAfterInsert[4], "four records still fit the floor");
+			assertEquals(8, lengthAfterInsert[5], "the fifth record doubles the array");
+			assertEquals(16, lengthAfterInsert[9], "the ninth doubles it again");
+			assertEquals(32, lengthAfterInsert[17], "and again at seventeen");
+			assertEquals(
+				capacity, lengthAfterInsert[33],
+				"past half the capacity the policy goes straight to it rather than overshooting"
+			);
+			assertEquals(capacity, lengthAfterInsert[splitThreshold], "a full container reaches its capacity");
+			for (int records = 1; records <= splitThreshold; records++) {
+				assertTrue(
+					lengthAfterInsert[records] >= records && lengthAfterInsert[records] <= capacity,
+					"the array must hold the content and never exceed the capacity, was "
+						+ lengthAfterInsert[records] + " for " + records + " records"
+				);
+			}
+		}
+
+		/**
+		 * Collects the PHYSICAL length of every leaf container's record array, in logical leaf order. Deliberately not
+		 * the record counts: what this suite has to pin is how much memory each container actually holds, which is the
+		 * only thing the whole content-sizing change is about.
+		 *
+		 * @param tree the tree to walk
+		 * @return the backing-array length of each container, left to right
+		 */
+		@Nonnull
+		private List<Integer> leafArrayLengths(@Nonnull UnorderedLookupTree tree) {
+			final List<Integer> lengths = new ArrayList<>();
+			collectLeafArrayLengths(tree.getRoot(), lengths);
+			return lengths;
+		}
+
+		/**
+		 * Recursive half of {@link #leafArrayLengths}.
+		 *
+		 * @param node    the subtree root to walk, or `null` for an empty tree
+		 * @param lengths the accumulator, appended in logical order
+		 */
+		private void collectLeafArrayLengths(@Nullable UnorderedLookupTree.Node<?> node, @Nonnull List<Integer> lengths) {
+			if (node == null) {
+				return;
+			}
+			if (node instanceof final UnorderedLookupTree.LeafNode leaf) {
+				lengths.add(leaf.getRecordIds().length);
+			} else {
+				final UnorderedLookupTree.InternalNode internal = (UnorderedLookupTree.InternalNode) node;
+				final UnorderedLookupTree.Node<?>[] children = internal.getChildren();
+				for (int i = 0; i < internal.getChildCount(); i++) {
+					collectLeafArrayLengths(children[i], lengths);
+				}
+			}
+		}
+
+		@Test
+		@DisplayName("a cold-loaded tree sizes every container to the records it was loaded with")
+		void shouldSizeColdLoadedContainersToTheirLoad() {
+			// the path a production catalog takes at start-up, and the one the footprint census measured: the loader
+			// hands the whole logical order over at once, so every container's content is known before it allocates
+			final TreeWithIndex tested = new TreeWithIndex();
+			final int[] records = new int[200];
+			for (int i = 0; i < 200; i++) {
+				records[i] = i + 1;
+			}
+			tested.bulkLoad(records);
+
+			// 200 records pack into containers of 64, 64, 64, 8 - the three full ones legitimately need the whole
+			// block, and the tail must hold 8 slots rather than the 65 it used to be allocated at
+			assertEquals(List.of(65, 65, 65, 8), leafArrayLengths(tested.tree));
+		}
+
+		@Test
+		@DisplayName("split halves are sized to the records they keep, not to the block they came from")
+		void shouldSizeSplitHalvesToTheirLiveContent() {
+			// the incremental path: 200 appends split containers repeatedly, and each split leaves two halves holding
+			// roughly half a block each. Sizing them to the block they were split out of would leave every interior
+			// container of every incrementally built tree at its full capacity - the state this whole change removes
+			final TreeWithIndex tested = new TreeWithIndex();
+			tested.addAtPosition(0, 1);
+			for (int recordId = 2; recordId <= 200; recordId++) {
+				tested.addAfter(recordId - 1, recordId);
+			}
+
+			final List<Integer> lengths = leafArrayLengths(tested.tree);
+			final int capacity = UnorderedLookupTree.DEFAULT_BLOCK_SIZE + 1;
+			for (final int length : lengths) {
+				assertTrue(
+					length <= capacity,
+					"no container may exceed its capacity, was " + length + " in " + lengths
+				);
+			}
+			// every container that a split left half-full must have given its slack back
+			final long atCapacity = lengths.stream().filter(length -> length == capacity).count();
+			assertTrue(
+				atCapacity <= 1,
+				"at most the one container still being filled may sit at its capacity, was " + lengths
+			);
+		}
+
+		@Test
+		@DisplayName("a split of content-sized halves keeps every record")
+		void shouldKeepEveryRecordWhenSplittingContentSizedHalves() {
+			// one record past the split threshold, so the container overflows and both halves are rebuilt
+			final int records = UnorderedLookupTree.DEFAULT_BLOCK_SIZE + 1;
+			final TreeWithIndex tested = new TreeWithIndex();
+			appendAscending(tested, records);
+
+			final List<Integer> oracle = new ArrayList<>(records);
+			for (int recordId = 1; recordId <= records; recordId++) {
+				oracle.add(recordId);
+			}
+			// the whole oracle assertion: flattened order, every position, every reverse lookup and the structural
+			// consistency report - a half-copied right container would fail all four at once
+			assertConsistentWithOracle(tested, oracle);
+			assertInstanceOf(
+				UnorderedLookupTree.InternalNode.class, tested.tree.getRoot(),
+				"the fixture must actually have split"
+			);
+		}
+
+		@Test
+		@DisplayName("a container split at a small fan-out keeps every record too")
+		void shouldKeepEveryRecordWhenSplittingRepeatedlyAtSmallFanOut() {
+			// a fan-out of 3 forces split after split after split, each one halving an already content-sized array
+			final TreeWithIndex tested = new TreeWithIndex(3, UnorderedLookupTree.DEFAULT_ORDER_KEY_GAP);
+			final List<Integer> oracle = new ArrayList<>();
+			tested.addAtPosition(0, 1);
+			oracle.add(1);
+			for (int recordId = 2; recordId <= 200; recordId++) {
+				tested.addAfter(recordId - 1, recordId);
+				oracle.add(recordId);
+			}
+
+			assertConsistentWithOracle(tested, oracle);
+		}
+
+		/**
+		 * The consistency report names a container whose count runs past its array.
+		 */
+		@Test
+		@DisplayName("the consistency report names a container whose count runs past its array")
+		void shouldReportAContainerWhoseCountRunsPastItsArray() {
+			// `recordIds.length >= count` is what every reader and every `getRecordIdsForUpdate(int)` call site rest
+			// on - and nothing else in the verifier reads an array length at all. A tree that broke it passed every
+			// structural check and then threw, or returned a phantom record id, from an unrelated read path much later
+			final TreeWithIndex tested = new TreeWithIndex(
+				new UnorderedLookupTree(16, UnorderedLookupTree.DEFAULT_ORDER_KEY_GAP, false));
+			tested.bulkLoad(new int[]{11, 22, 33, 44});
+
+			final UnorderedLookupTree.LeafNode leaf = singleLeaf(tested.tree);
+			assertEquals(4, leaf.getRecordIds().length, "the fixture needs a container sized exactly to its load");
+			assertConsistent(tested);
+
+			leaf.setCount(leaf.getCount() + 1);
+
+			final ConsistencyReport report = tested.tree.getConsistencyReport();
+			assertEquals(ConsistencyState.BROKEN, report.state());
+			assertTrue(
+				report.report().contains("Container record array holds 4 slots"),
+				"the report must name the array that cannot cover its container's count, was:\n" + report.report()
+			);
+		}
+	}
+
+	/**
+	 * An internal node grows in place by shifting its children, storing the new one and only then raising
+	 * `childCount`, and shrinks by nulling the vacated slot next to lowering it - plain stores with no ordering edge to
+	 * a session-free reader. Such a reader can hold a `childCount` whose last slot reads `null`, and the heap walk that
+	 * `EntityCollection#describeIndex` runs over a live sort or chain index is exactly such a reader: it takes no
+	 * snapshot, holds no transaction and runs on a management thread while a warm-up load mutates the position tree of
+	 * a `TransactionalUnorderedIntArray`. The bucket tree's weekly sweep met the same unpublished slot on
+	 * macOS/AArch64.
+	 *
+	 * The torn state is built through {@link UnorderedLookupTree.InternalNode#setChildCount} raised outside a
+	 * transaction, which moves the count up without touching the arrays - exactly what such a reader observes. Each
+	 * test asserts the figure the walk reports rather than merely that nothing was thrown.
+	 */
+	@Nested
+	@DisplayName("Session-free heap walk over a child slot a grow has not published yet")
+	class UnpublishedChildSlot {
+		/**
+		 * Fan-out of the fixtures: small enough for a few dozen records to stack internal nodes, and far below the
+		 * `DEFAULT_BLOCK_SIZE + 1` slots every internal node allocates, so each one has room to be torn.
+		 */
+		private static final int FAN_OUT = 3;
+		/**
+		 * Records of the torn fixtures - enough for a root above internal nodes above containers.
+		 */
+		private static final int FIXTURE_RECORDS = 200;
+		/**
+		 * Rounds of the no-op run; each round churns in place and then inside a committed transaction.
+		 */
+		private static final int NO_OP_ROUNDS = 12;
+		/**
+		 * Mutations per churn phase of the no-op run.
+		 */
+		private static final int NO_OP_OPERATIONS = 60;
+
+		/**
+		 * Builds a tree of {@link #FIXTURE_RECORDS} records by appends, every node of it mutated in place as a warm-up
+		 * load mutates it.
+		 *
+		 * @return the tree and its value index
+		 */
+		@Nonnull
+		private static TreeWithIndex appendedTree() {
+			final TreeWithIndex tested = new TreeWithIndex(FAN_OUT, UnorderedLookupTree.DEFAULT_ORDER_KEY_GAP);
+			tested.addAtPosition(0, 1);
+			for (int recordId = 2; recordId <= FIXTURE_RECORDS; recordId++) {
+				tested.addAfter(recordId - 1, recordId);
+			}
+			return tested;
+		}
+
+		/**
+		 * Raises the node's `childCount` by one without publishing the child - the state a session-free reader
+		 * observes when the writer's count store overtakes its child store, or when it loaded the count before a
+		 * concurrent removal nulled the last slot.
+		 *
+		 * @param node the node to tear
+		 */
+		private static void tear(@Nonnull UnorderedLookupTree.InternalNode node) {
+			final int childCount = node.getChildCount();
+			assertTrue(childCount < node.getChildren().length, "the fixture needs a free child slot to tear");
+			node.setChildCount(childCount + 1);
+			assertEquals(childCount + 1, node.getChildCount(), "the fixture must raise the child count");
+			assertNull(
+				node.getChildren()[childCount], "the admitted slot must read null - that unpublished slot IS the defect"
+			);
+		}
+
+		/**
+		 * Tears the node and asserts the heap walk reports exactly what it reported before the tear.
+		 *
+		 * @param tree the tree holding the node
+		 * @param node the node to tear
+		 */
+		private static void assertHeapWalkStepsOverTheUnpublishedSlot(
+			@Nonnull UnorderedLookupTree tree,
+			@Nonnull UnorderedLookupTree.InternalNode node
+		) {
+			final long heapBefore = tree.getHeapSizeInBytes();
+
+			tear(node);
+
+			assertEquals(
+				heapBefore, tree.getHeapSizeInBytes(),
+				"the heap walk must step over the unpublished slot - the torn node owns no more heap than before"
+			);
+		}
+
+		/**
+		 * Asserts the structural precondition under which a heap walk that steps over a `null` child is an identity -
+		 * every slot below `childCount` of every internal node holds a child - and that the walk matches a JOL
+		 * measurement of the same tree.
+		 *
+		 * @param tree the consistent tree to check
+		 */
+		private static void assertHeapWalkIsAnIdentity(@Nonnull UnorderedLookupTree tree) {
+			assertEveryLiveChildSlotPopulated(tree.getRoot());
+			assertEquals(
+				JolHeapSize.ownedSize(tree), tree.getHeapSizeInBytes(),
+				"on a consistent tree the heap walk must report exactly the measured heap"
+			);
+		}
+
+		/**
+		 * Walks the subtree asserting that no slot below an internal node's `childCount` reads `null`. Read outside a
+		 * transaction, so it inspects the very fields the heap walk reads.
+		 *
+		 * @param node the subtree root, or `null` for an empty tree
+		 */
+		private static void assertEveryLiveChildSlotPopulated(@Nullable UnorderedLookupTree.Node<?> node) {
+			if (node instanceof final UnorderedLookupTree.InternalNode internal) {
+				final UnorderedLookupTree.Node<?>[] children = internal.getChildren();
+				for (int i = 0; i < internal.getChildCount(); i++) {
+					final int slot = i;
+					assertNotNull(
+						children[i], () -> "slot " + slot + " of a consistent internal node must be populated, count " +
+							internal.getChildCount()
+					);
+					assertEveryLiveChildSlotPopulated(children[i]);
+				}
+			}
+		}
+
+		/**
+		 * Removes a random present record or inserts a new one after a random present record, `operations` times,
+		 * keeping `oracle` in step.
+		 *
+		 * @param tested       the tree to mutate
+		 * @param oracle       the records in logical order
+		 * @param random       the source of choices
+		 * @param nextRecordId the next unused record id, advanced in place
+		 * @param operations   the number of mutations
+		 */
+		private static void churn(
+			@Nonnull TreeWithIndex tested,
+			@Nonnull List<Integer> oracle,
+			@Nonnull Random random,
+			@Nonnull int[] nextRecordId,
+			int operations
+		) {
+			for (int i = 0; i < operations; i++) {
+				if (!oracle.isEmpty() && random.nextInt(5) < 2) {
+					tested.remove(oracle.remove(random.nextInt(oracle.size())));
+				} else {
+					final int recordId = nextRecordId[0]++;
+					if (oracle.isEmpty()) {
+						tested.addAtPosition(0, recordId);
+						oracle.add(recordId);
+					} else {
+						final int after = random.nextInt(oracle.size());
+						tested.addAfter(oracle.get(after), recordId);
+						oracle.add(after + 1, recordId);
+					}
+				}
+			}
+		}
+
+		@Test
+		@DisplayName("a root above internal nodes whose child count admits an unpublished child")
+		void shouldStepOverAnUnpublishedSlotOfTheRoot() {
+			final TreeWithIndex tested = appendedTree();
+			final UnorderedLookupTree.InternalNode root =
+				assertInstanceOf(UnorderedLookupTree.InternalNode.class, tested.tree.getRoot());
+			assertHeapWalkStepsOverTheUnpublishedSlot(tested.tree, root);
+		}
+
+		@Test
+		@DisplayName("an inner node above the containers whose child count admits an unpublished child")
+		void shouldStepOverAnUnpublishedSlotOfAnInnerNode() {
+			// one recursion level down, and directly above the containers: the walk enters the torn node from its
+			// parent's loop and meets the null where it expected a container
+			final TreeWithIndex tested = appendedTree();
+			UnorderedLookupTree.Node<?> node = tested.tree.getRoot();
+			UnorderedLookupTree.InternalNode aboveContainers = null;
+			while (node instanceof final UnorderedLookupTree.InternalNode internal) {
+				aboveContainers = internal;
+				node = internal.getChildren()[0];
+			}
+			assertNotNull(aboveContainers, "the fixture must have split");
+			assertNotSame(tested.tree.getRoot(), aboveContainers, "the fixture must stack internal nodes");
+			assertHeapWalkStepsOverTheUnpublishedSlot(tested.tree, aboveContainers);
+		}
+
+		@Test
+		@DisplayName("the step is a no-op on every consistent tree, in place and after a commit")
+		void shouldLeaveTheHeapWalkUnchangedOnAConsistentTree() {
+			// in-place churn is the warm-up writer's own view; the committed copies are what a transaction publishes.
+			// Removals drive steals and merges, whose donors null their vacated slots - none of it may leave a `null`
+			// inside a live run a consistent observer sees
+			final Random random = new Random(42);
+			final List<Integer> oracle = new ArrayList<>();
+			final int[] nextRecordId = {1};
+			TreeWithIndex tested = new TreeWithIndex(FAN_OUT, UnorderedLookupTree.DEFAULT_ORDER_KEY_GAP);
+			int deepest = 0;
+			for (int round = 0; round < NO_OP_ROUNDS; round++) {
+				churn(tested, oracle, random, nextRecordId, NO_OP_OPERATIONS);
+				assertHeapWalkIsAnIdentity(tested.tree);
+				deepest = Math.max(deepest, depthOf(tested.tree.getRoot()));
+
+				final TreeWithIndex current = tested;
+				final UnorderedLookupTree[] committedTree = new UnorderedLookupTree[1];
+				assertStateAfterCommit(
+					current.tree,
+					tree -> churn(current, oracle, random, nextRecordId, NO_OP_OPERATIONS),
+					(original, committed) -> {
+						assertHeapWalkIsAnIdentity(committed);
+						committedTree[0] = committed;
+					}
+				);
+				tested = new TreeWithIndex(committedTree[0]);
+				tested.valueIndex.putAll(current.valueIndex);
+				assertConsistentWithOracle(tested, oracle);
+			}
+			assertTrue(deepest >= 3, "the churn must stack internal nodes, the deepest tree had " + deepest + " levels");
+		}
+
+		/**
+		 * The number of levels of the subtree, containers included.
+		 *
+		 * @param node the subtree root, or `null` for an empty tree
+		 * @return its depth, `0` for an empty tree
+		 */
+		private static int depthOf(@Nullable UnorderedLookupTree.Node<?> node) {
+			if (node == null) {
+				return 0;
+			}
+			return node instanceof final UnorderedLookupTree.InternalNode internal ?
+				1 + depthOf(internal.getChildren()[0]) : 1;
 		}
 	}
 

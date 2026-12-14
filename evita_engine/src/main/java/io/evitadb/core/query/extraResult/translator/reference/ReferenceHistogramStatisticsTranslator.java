@@ -26,8 +26,12 @@ package io.evitadb.core.query.extraResult.translator.reference;
 import io.evitadb.api.query.require.EntityFetch;
 import io.evitadb.api.query.require.HistogramBehavior;
 import io.evitadb.api.query.require.ReferenceHistogramStatistics;
+import io.evitadb.api.query.require.ReferenceSummaryOfReference;
+import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.dto.HistogramIndexDefinition;
+import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics.Capability;
+import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics.ElementKind;
 import io.evitadb.core.expression.trigger.HistogramValueDescriptor;
 import io.evitadb.core.expression.trigger.HistogramValueDescriptorFactory;
 import io.evitadb.core.query.extraResult.ExtraResultPlanningVisitor;
@@ -39,13 +43,17 @@ import io.evitadb.core.query.extraResult.translator.reference.producer.Reference
 import io.evitadb.core.query.extraResult.translator.reference.producer.ReferenceSummaryProducer.HistogramRequest;
 import io.evitadb.core.query.extraResult.translator.reference.producer.ReferenceSummaryProducer.RequestedBucketRange;
 import io.evitadb.core.query.filter.translator.histogram.ResolvedHistogramHaving;
+import io.evitadb.core.query.filter.translator.histogram.ResolvedHistogramHaving.CheckedGroupSelector;
 import io.evitadb.dataType.Scope;
 import io.evitadb.dataType.expression.Expression;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.index.usage.SchemaCapabilityUsageRegistry;
 import io.evitadb.utils.CollectionUtils;
 
 import javax.annotation.Nonnull;
+import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -60,6 +68,10 @@ import java.util.Set;
  * The translator does not drive traversal itself — the enclosing reference-summary translators handle the
  * dispatch and push a {@link ProcessingScope} carrying the current reference schema before invoking this
  * translator, so lookups remain self-contained.
+ *
+ * Each request carries the scopes of that processing scope - every scope the query searches, or the one named by an
+ * enclosing require-level `inScope` - and {@link ReferenceSummaryProducer#addHistogramRequest} refuses a histogram
+ * requested again for a different scope set.
  *
  * Validation performed here (fail-fast at plan time):
  *
@@ -92,6 +104,8 @@ public class ReferenceHistogramStatisticsTranslator implements RequireConstraint
 	 * After validation, {@link #extractRequestedBucketRanges} is called to extract the optional filter range used
 	 * to flag per-bucket {@code requested} at fabrication time.
 	 *
+	 * @param constraint the histogram requirement to resolve
+	 * @param extraResultPlanner the active planning visitor
 	 * @return the same {@link ReferenceSummaryProducer} that was found, enriched with the new histogram request
 	 */
 	@Nonnull
@@ -131,6 +145,30 @@ public class ReferenceHistogramStatisticsTranslator implements RequireConstraint
 		// translations don't contribute duplicate entries.
 		final List<ResolvedHistogramHaving> resolvedHistogramHavings =
 			extraResultPlanner.getFilterByVisitor().getResolvedHistogramHavings();
+		// the one place a query depends on `bucketed()`. The flag is never consulted by name on this path - the
+		// histogram is reached through its declared definition instead - so without this the capability would report
+		// maintenance nobody ever asked for, and read as droppable while these queries still depend on it.
+		//
+		// Two things about the shape are load-bearing:
+		//
+		// - the schema comes from the planner rather than from the processing scope. Both dispatchers push a
+		//   reference-scoped context whose entity-schema supplier is null, so asking the scope for it answers with
+		//   nothing and the recording silently does not happen at all;
+		// - the scope is tested through the predicate the seeding enumeration and the update side already share,
+		//   rather than through the bare `bucketed()` flag - and that test, rather than the order of this block and
+		//   the validation below it, is what keeps the row honest. A histogram declared without a value expression is
+		//   maintained by nothing, so a row minted for it could never leave zero on the update side and would read as
+		//   a capability gone unmaintained, which is the one misreading this whole surface exists to prevent
+		final EntitySchemaContract entitySchema = extraResultPlanner.getSchema();
+		for (final Scope scope : scopes) {
+			if (SchemaCapabilityUsageRegistry.maintainsHistogramIn(referenceSchema, scope)) {
+				extraResultPlanner.getQueryContext().recordRequestedCapability(
+					entitySchema, null, ElementKind.REFERENCE, referenceName, Capability.BUCKETED, scope
+				);
+			}
+		}
+
+		final Set<Scope> histogramScopes = Collections.unmodifiableSet(EnumSet.copyOf(scopes));
 		for (final String histogramName : constraint.getIndexNames()) {
 			final HistogramValueDescriptor descriptor = resolveDescriptor(
 				referenceSchema, referenceName, histogramName, scopes, extraResultPlanner
@@ -151,7 +189,8 @@ public class ReferenceHistogramStatisticsTranslator implements RequireConstraint
 			}
 
 			final Map<Integer, RequestedBucketRange> requestedRangesByGroupPk = extractRequestedBucketRanges(
-				resolvedHistogramHavings, referenceName, histogramName
+				resolvedHistogramHavings, referenceName, histogramName,
+				extraResultPlanner.getQueryContext().isConstraintCheckOnly()
 			);
 
 			producer.addHistogramRequest(
@@ -161,10 +200,12 @@ public class ReferenceHistogramStatisticsTranslator implements RequireConstraint
 					bucketCount,
 					behavior,
 					effectiveLocale,
+					histogramScopes,
 					descriptor,
 					entityFetch,
 					requestedRangesByGroupPk
-				)
+				),
+				processingScope.requirement() instanceof ReferenceSummaryOfReference
 			);
 		}
 
@@ -193,38 +234,51 @@ public class ReferenceHistogramStatisticsTranslator implements RequireConstraint
 	 * tuples address the exact same slot; the contract is one range per slot, so the second entry throws
 	 * {@link EvitaInvalidUsageException}. Entries sharing the slot's reference/histogram pair but carrying
 	 * different group PKs address different group slots and are legal — each contributes one entry to the
-	 * returned map.
+	 * returned map. A schema-only check can detect identical selectors within the same scopes without resolving them.
 	 *
 	 * @param resolvedHistogramHavings the planning-context registry populated by
 	 *                                 {@code HistogramHavingTranslator}
 	 * @param referenceName            the reference hosting the histogram slot
 	 * @param histogramName            the histogram slot name
+	 * @param checkOnly whether to validate duplicate group selectors that were only checked
 	 * @return per-group map of resolved ranges; empty when no registered `histogramHaving` targets the slot
 	 */
 	@Nonnull
-	private static Map<Integer, RequestedBucketRange> extractRequestedBucketRanges(
+	static Map<Integer, RequestedBucketRange> extractRequestedBucketRanges(
 		@Nonnull List<ResolvedHistogramHaving> resolvedHistogramHavings,
 		@Nonnull String referenceName,
-		@Nonnull String histogramName
+		@Nonnull String histogramName,
+		boolean checkOnly
 	) {
 		if (resolvedHistogramHavings.isEmpty()) {
 			return Map.of();
 		}
 		// lazy allocation — most histograms have no matching carrier in the registry
 		Map<Integer, RequestedBucketRange> rangesByGroupPk = null;
+		Set<CheckedGroupSelector> checkedSelectors = null;
 		for (final ResolvedHistogramHaving entry : resolvedHistogramHavings) {
 			if (!referenceName.equals(entry.referenceName())
 				|| !histogramName.equals(entry.histogramName())) {
 				continue;
 			}
-			if (rangesByGroupPk == null) {
-				rangesByGroupPk = CollectionUtils.createLinkedHashMap(resolvedHistogramHavings.size());
+			final CheckedGroupSelector checkedSelector = entry.checkedGroupSelector();
+			final boolean duplicate;
+			if (checkedSelector != null) {
+				if (!checkOnly) {
+					continue;
+				}
+				if (checkedSelectors == null) {
+					checkedSelectors = CollectionUtils.createHashSet(resolvedHistogramHavings.size());
+				}
+				duplicate = !checkedSelectors.add(checkedSelector);
+			} else {
+				if (rangesByGroupPk == null) {
+					rangesByGroupPk = CollectionUtils.createLinkedHashMap(resolvedHistogramHavings.size());
+				}
+				duplicate = rangesByGroupPk.put(entry.groupPk(), new RequestedBucketRange(entry.from(), entry.to()))
+					!= null;
 			}
-			final RequestedBucketRange previous = rangesByGroupPk.put(
-				entry.groupPk(),
-				new RequestedBucketRange(entry.from(), entry.to())
-			);
-			if (previous != null) {
+			if (duplicate) {
 				throw new EvitaInvalidUsageException(
 					"Histogram `" + histogramName + "` on reference `" + referenceName +
 						"` has multiple `histogramHaving` siblings addressing the same group slot" +
@@ -239,6 +293,13 @@ public class ReferenceHistogramStatisticsTranslator implements RequireConstraint
 	 * Resolves a consistent {@link HistogramValueDescriptor} across all active scopes. The schema validates that
 	 * the same histogram name defined in multiple scopes points to compatible expressions; here we verify this
 	 * still holds and return the single canonical descriptor the computer will use at fabrication time.
+	 *
+	 * @param referenceSchema the reference whose schema defines the index
+	 * @param referenceName the name used to identify the reference in validation messages
+	 * @param histogramName the histogram requested by the query
+	 * @param scopes the processing scopes of the enclosing summary
+	 * @param extraResultPlanner the planner supplying schemas for expressions
+	 * @return the canonical descriptor used to compute the histogram
 	 */
 	@Nonnull
 	private static HistogramValueDescriptor resolveDescriptor(

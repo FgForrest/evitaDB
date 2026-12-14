@@ -31,10 +31,14 @@ import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
 import io.evitadb.core.transaction.memory.TransactionalLayerProducer;
 import io.evitadb.core.transaction.memory.TransactionalStateProducer;
 import io.evitadb.core.transaction.memory.TransactionalObjectVersion;
+import io.evitadb.core.transaction.memory.WarmUpSavepoint;
+import io.evitadb.core.transaction.memory.WarmUpTouchStamped;
 import io.evitadb.dataType.ConsistencySensitiveDataStructure;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.VMLayout;
 import lombok.Getter;
+import lombok.Setter;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -52,8 +56,11 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.PrimitiveIterator.OfLong;
 import java.util.function.Function;
+import java.util.function.ToLongFunction;
 import java.util.function.UnaryOperator;
 
+import static io.evitadb.core.transaction.memory.WarmUpSavepoint.perOperationWriteLayer;
+import static io.evitadb.core.transaction.memory.WarmUpSavepoint.writeLayer;
 import static io.evitadb.utils.ArrayUtils.*;
 
 /**
@@ -69,32 +76,16 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 	Serializable,
 	ConsistencySensitiveDataStructure {
 	@Serial private static final long serialVersionUID = 124088192205606247L;
-	private static final int DEFAULT_VALUE_BLOCK_SIZE = 64;
-	private static final int DEFAULT_MIN_VALUE_BLOCK_SIZE = DEFAULT_VALUE_BLOCK_SIZE / 2 - 1;
-	private static final int DEFAULT_INTERNAL_NODE_BLOCK_SIZE = DEFAULT_VALUE_BLOCK_SIZE / 2 - 1;
-	private static final int DEFAULT_MIN_INTERNAL_NODE_BLOCK_SIZE = (int) (Math.ceil(
-		(float) DEFAULT_INTERNAL_NODE_BLOCK_SIZE / 2.0) - 1);
+	private static final String ERROR_UPDATER_RETURNED_NULL = "The updater returned null - a B+ tree value must " +
+		"never be null, because a stored null is indistinguishable from an absent key on the read path!";
 	/**
 	 * The type of the values stored in the tree.
 	 */
-	@Getter private final Class<V> valueType;
+	private final Class<V> valueType;
 	/**
 	 * Operator that wraps the values in a transactional layer.
 	 */
 	private final Function<Object, V> transactionalLayerWrapper;
-
-	/**
-	 * Returns the class type of the generic TransactionalLongBPlusTree with the specified key and value types.
-	 * This method may be necessary if you need the proper generic class for constructor of other classes.
-	 *
-	 * @param <V> the type of values in the TransactionalLongBPlusTree
-	 * @return the Class object representing the type TransactionalLongBPlusTree with the specified generic parameters
-	 */
-	@Nonnull
-	public static <V> Class<TransactionalLongBPlusTree<V>> genericClass() {
-		//noinspection unchecked
-		return (Class<TransactionalLongBPlusTree<V>>) (Class<?>) TransactionalLongBPlusTree.class;
-	}
 
 	/**
 	 * Returns the left boundary key of an arbitrary node reached through the key-agnostic {@link BPlusTreeNode} SPI
@@ -107,6 +98,42 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 	 */
 	private static long leftBoundaryKeyOf(@Nonnull BPlusTreeNode<?> node) {
 		return ((LongKeyedNode) node).getLeftBoundaryKey();
+	}
+
+	/**
+	 * The last slot index the leaf heap walk may address on the `keys` / `values` arrays **it has already read**,
+	 * given the `peek` it has already read.
+	 *
+	 * **This is a concurrency bound, not a consistency check.** For any caller sharing a happens-before edge with
+	 * the writer it returns `peek` unchanged: a leaf's arrays are grown to the length the mutation will need *before*
+	 * the moves that raise `peek`, every shrink lowers `peek` and leaves the arrays alone, and the commit-merge trim
+	 * builds a **new** leaf rather than shortening this one.
+	 *
+	 * It exists for the one reader that has no such edge. {@code EntityCollection#describeIndex} takes no snapshot,
+	 * and hands a live {@link io.evitadb.index.range.RangeIndex} to {@code IndexDetailProjection}, which walks it for
+	 * its heap size from a management thread while a warm-up bulk load may be mutating it. Such a reader can pair a
+	 * freshly-read `peek` with the array that preceded the growth which raised it, and a management read must return
+	 * rather than throw. Both arrays are asked, not just the keys: they are grown by two independent reallocations,
+	 * so a torn reader can catch either one behind the other. Point lookups, iterators and the verbose rendering are
+	 * never taken without a happens-before edge to the writer, so they take no bound.
+	 *
+	 * ## CALIBRATION — read this before simplifying the bound away
+	 *
+	 * A green concurrent sweep on an x86 box is **evidence about the box, not about this code**: x86's total store
+	 * order forbids the reordering this guards, while the Java memory model permits it regardless and AArch64 —
+	 * which evitaDB is also built for — reaches it in silicon. The deterministic half is what pins this instead:
+	 * {@code TransactionalLongBPlusTreeTest.TornLeafReaderBoundTest} builds the torn shape directly and runs the heap
+	 * walk over it; remove the clamp and it throws {@link ArrayIndexOutOfBoundsException}. This mirrors
+	 * {@code TransactionalBucketBPlusTree#observableLeafPeek}, whose javadoc carries the same calibration for the
+	 * column-backed sibling.
+	 *
+	 * @param peek   the leaf's own last-occupied slot index, as the caller read it
+	 * @param keys   the leaf's key array, as the caller read it
+	 * @param values the leaf's value array, as the caller read it
+	 * @return the last slot index the reader may address, `-1` when it may read nothing
+	 */
+	private static int observableLeafPeek(int peek, @Nonnull long[] keys, @Nonnull Object[] values) {
+		return Math.min(peek, Math.min(keys.length, values.length) - 1);
 	}
 
 	/**
@@ -232,37 +259,21 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 	}
 
 	/**
-	 * Constructor to initialize the B+ Tree with default block sizes.
-	 *
-	 * @param valueType                 the type of the values stored in the tree
-	 * @param transactionalLayerWrapper operator that wraps the values in a transactional layer
-	 */
-	public TransactionalLongBPlusTree(
-		@Nonnull Class<V> valueType,
-		@Nonnull Function<Object, V> transactionalLayerWrapper
-	) {
-		this(
-			DEFAULT_VALUE_BLOCK_SIZE,
-			DEFAULT_MIN_VALUE_BLOCK_SIZE,
-			DEFAULT_INTERNAL_NODE_BLOCK_SIZE,
-			DEFAULT_MIN_INTERNAL_NODE_BLOCK_SIZE,
-			valueType,
-			transactionalLayerWrapper,
-			new BPlusLeafTreeNode<>(DEFAULT_VALUE_BLOCK_SIZE, valueType, transactionalLayerWrapper, true),
-			0
-		);
-	}
-
-	/**
 	 * Constructor to initialize the B+ Tree.
+	 *
+	 * The remaining block sizes are derived from `valueBlockSize` by
+	 * `AbstractTransactionalBPlusTree#deriveMinBlockSize` and `#deriveInternalNodeBlockSize`, so any size of at least 3
+	 * is accepted.
 	 *
 	 * @param valueBlockSize maximum number of values in a leaf node
 	 * @param valueType      the type of the values stored in the tree
 	 */
 	public TransactionalLongBPlusTree(int valueBlockSize, @Nonnull Class<V> valueType) {
 		this(
-			valueBlockSize, valueBlockSize / 2,
-			valueBlockSize, valueBlockSize / 2,
+			valueBlockSize,
+			deriveMinBlockSize(valueBlockSize),
+			deriveInternalNodeBlockSize(valueBlockSize),
+			deriveMinBlockSize(deriveInternalNodeBlockSize(valueBlockSize)),
 			valueType
 		);
 	}
@@ -453,10 +464,13 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 	 * the reload path re-assembles one in-memory leaf per persisted page. A writer race on a `@NotThreadSafe` warm-up
 	 * session can leave a frozen stale snapshot of a leaf reachable next to the page that superseded it, and a one-shot
 	 * flush persists BOTH — every subsequent reload then rebuilds a tree whose leaves overlap, silently serving corrupt
-	 * data until it crashes later with a confusing signature far from the cause. Because the paged persistence layout has
-	 * never shipped in a released version, no production catalog can carry such a twin; silently repairing one would
-	 * contradict the defensive-design rule, so any detected overlap fails fast here with full diagnostics and an operator
-	 * remediation hint.
+	 * data until it crashes later with a confusing signature far from the cause. **The paged persistence layout HAS
+	 * shipped** - it went out with the 2026.2 release line (tags `v2026.2.0` .. `v2026.2.6`), and released catalogs are
+	 * on disk in it right now, so a production catalog really can carry such a twin and staying loadable across a
+	 * restart is a live obligation rather than a theoretical one. It is still not repaired silently: nothing in the
+	 * persisted state says which of the two overlapping leaves is authoritative, so adopting the stale one would
+	 * resurrect records that were deliberately removed. Per the defensive-design rule any detected overlap therefore
+	 * fails fast here with full diagnostics and an operator remediation hint.
 	 *
 	 * @param leaves               the reassembled leaves in persisted list order
 	 * @param pageSequences        the root's ordered leaf-page sequence list, reported as overlap context on failure
@@ -560,7 +574,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 	 * @param newLastKey the leaf's new last key after the mutation
 	 * @throws GenericEvitaInternalError when the new last key does not sort strictly before the successor fence
 	 */
-	private void checkTailBoundary(boolean hasFence, long fence, long newLastKey) {
+	private static void checkTailBoundary(boolean hasFence, long fence, long newLastKey) {
 		if (hasFence && newLastKey >= fence) {
 			throw boundaryMutationError("tail", newLastKey, "before the successor leaf boundary", fence);
 		}
@@ -592,7 +606,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 	 * @param newFirstKey the leaf's new first key after the mutation
 	 * @throws GenericEvitaInternalError when the new first key does not sort strictly after the predecessor boundary
 	 */
-	private void checkHeadBoundary(@Nullable BPlusLeafTreeNode<V> predecessor, long newFirstKey) {
+	private static <V> void checkHeadBoundary(@Nullable BPlusLeafTreeNode<V> predecessor, long newFirstKey) {
 		if (predecessor == null) {
 			// leftmost leaf — no predecessor to violate
 			return;
@@ -624,7 +638,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 	@Nullable
 	BPlusLeafTreeNode<V> predecessorLeaf(@Nonnull Cursor cursor) {
 		final List<CursorLevel> path = cursor.path();
-		final CursorLevel leafLevel = path.get(path.size() - 1);
+		final CursorLevel leafLevel = path.getLast();
 		final int leafIndex = leafLevel.index();
 		if (leafIndex > 0) {
 			//noinspection unchecked
@@ -646,8 +660,8 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 	}
 
 	/**
-	 * Builds the shared cross-leaf boundary corruption error with the Phase 1 message style (offending boundary key,
-	 * the neighbour boundary it collides with, remediation hint). Shared by the op-time asserts and the
+	 * Builds the shared cross-leaf boundary corruption error, whose message names the offending boundary key,
+	 * the neighbour boundary it collides with and a remediation hint. Shared by the op-time asserts and the
 	 * commit-time relocate-and-validate pass, so its wording is cause-neutral (a mis-routed insertion, a
 	 * reverted transactional layer or a merge defect could all produce the overlap) and view-neutral (no WAL /
 	 * poison-pill wording — the trunk-replay path adds that when it wraps the exception).
@@ -659,7 +673,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 	 * @return the corruption error to throw
 	 */
 	@Nonnull
-	private BPlusTreeCorruptedException boundaryMutationError(
+	private static BPlusTreeCorruptedException boundaryMutationError(
 		@Nonnull String side, long boundaryKey, @Nonnull String relation, long neighborKey) {
 		return new BPlusTreeCorruptedException(
 			"Corrupted in-memory B+ tree: a leaf's " + side + " boundary key " + boundaryKey + " does not sort " +
@@ -778,7 +792,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 	@Nonnull
 	private BPlusTreeNode<?> buildSpine(@Nonnull List<? extends BPlusTreeNode<?>> level) {
 		if (level.size() == 1) {
-			return level.get(0);
+			return level.getFirst();
 		}
 		// Pack at most internalNodeBlockSize children per parent (one below the node's children capacity of
 		// internalNodeBlockSize + 1). An assembled node must be born non-full so the first child split can still call
@@ -824,6 +838,42 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 			}
 		}
 		return new BPlusInternalTreeNode(keys, childArray, childCount - 1, true);
+	}
+
+	/**
+	 * Returns the heap this tree occupies in bytes, **including the values its leaves point at**, each priced by
+	 * `elementSizer`.
+	 *
+	 * The caller owns the policy: return `0` for a value this tree merely borrows, and its real footprint for one
+	 * it owns. A {@link io.evitadb.index.range.RangeIndex} owns its range points and prices them; an index holding
+	 * values another structure maintains would not.
+	 *
+	 * @param elementSizer prices a single stored value; must return `0` for values this tree does not own
+	 * @return the heap footprint in bytes, including alignment padding
+	 */
+	public long getHeapSizeInBytes(@Nonnull ToLongFunction<Object> elementSizer) {
+		final VMLayout layout = VMLayout.current();
+		// id + four block-size ints + valueType/wrapper/root/size slots, then the two TransactionalReference
+		// holders with their AtomicReferences and the boxed size counter
+		long ownSize = layout.sizeOfObject(Long.BYTES + 4L * Integer.BYTES + 4L * layout.referenceSize());
+		// the holder carries the warmUpTouchStamp beside its id, so it is two longs wide before its value slot
+		final long transactionalReference = layout.sizeOfObject(2L * Long.BYTES + layout.referenceSize())
+			+ layout.sizeOfObject(layout.referenceSize());
+		ownSize += 2L * transactionalReference + layout.sizeOfObject(Integer.BYTES);
+		return ownSize + getNodeGraphHeapSizeInBytes(elementSizer);
+	}
+
+	/**
+	 * Returns the heap of this tree's node graph alone — everything the full heap estimate counts except the
+	 * tree object itself. Split out for the same reason as in {@link TransactionalBucketBPlusTree}: the tree holds a
+	 * lambda field, and a lambda is a hidden class whose field offsets JOL cannot read, so only the node graph can
+	 * be asserted against a real measurement.
+	 *
+	 * @param elementSizer prices a single stored value
+	 * @return the heap footprint of every node in this tree, in bytes
+	 */
+	long getNodeGraphHeapSizeInBytes(@Nonnull ToLongFunction<Object> elementSizer) {
+		return getRoot().getHeapSizeInBytes(elementSizer);
 	}
 
 	/**
@@ -894,7 +944,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 	private GenericEvitaInternalError missingSplitPathError(@Nonnull BPlusLeafTreeNode<V> leaf) {
 		return new GenericEvitaInternalError(
 			"Leaf is full but no cursor path was captured - `isNearlyFull` failed to predict `isFull` " +
-				"(peek: " + leaf.getPeek() + ", capacity: " + leaf.getKeys().length +
+				"(peek: " + leaf.getPeek() + ", capacity: " + leaf.capacity() +
 				", tree block size: " + this.valueBlockSize + ")!",
 			"Leaf is full but no cursor path was captured!"
 		);
@@ -1015,8 +1065,13 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 	 * If the key is not present, a new key-value pair is inserted with the value returned by the updater function.
 	 * If the leaf node exceeds its block size after insertion, the node is split.
 	 *
+	 * The updater's result is the only door through which a `null` could enter the tree's value array
+	 * ({@link #insert(long, Object)} takes a `@Nonnull V`), and a stored `null` would not surface as a failure - see
+	 * {@link BPlusLeafTreeNode#getValue(long)}, which would answer it as "this tree does not hold that key" while the
+	 * key demonstrably sits in a leaf. Both branches therefore refuse it outright.
+	 *
 	 * @param key     the key to update or insert, must not be null
-	 * @param updater a function to compute a new value, must not be null
+	 * @param updater a function to compute a new value, must not be null and must not return null
 	 */
 	public void upsert(long key, @Nonnull UnaryOperator<V> updater) {
 		// see insert(long, V) — the update branch below replaces a value in place and can never overflow the leaf, so
@@ -1036,17 +1091,29 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 			final V[] values = leaf.getValues();
 			final V previousValue = values[existingIndex];
 			final V newValue = updater.apply(previousValue);
+			Assert.isPremiseValid(newValue != null, ERROR_UPDATER_RETURNED_NULL);
 			// when the updater returns a different instance the previous one is discarded from the tree;
 			// release its transactional diff layer (if any) so it is not left ALIVE and detected as stale
 			// during commit; when the updater mutates and returns the same instance, nothing is discarded
 			if (newValue != previousValue) {
 				BPlusLeafTreeNode.discardRemovedValueLayer(previousValue);
+				// this write is journalled HERE and nowhere else. It used to be rewindable only as a side effect of
+				// markDirty() taking the leaf's whole-node memento; that memento is gone, so the slot inverse has to
+				// be pushed explicitly, and before the write.
+				//
+				// Gated on the identity check because the slot write below is a no-op when the updater mutated and
+				// returned the SAME instance - which is what every production caller does (`RangeIndex` updates a
+				// range point in place, and the point's own bitmaps journal the content change). Journalling then
+				// costs a capturing lambda and a journal slot per write to restore a value that never moved.
+				leaf.journalValueReplacementIfOpen(key, previousValue);
 			}
 			values[existingIndex] = newValue;
 		} else {
 			final Cursor cursor = leaf.isNearlyFull() ? createCursor(key) : null;
+			final V insertedValue = updater.apply(null);
+			Assert.isPremiseValid(insertedValue != null, ERROR_UPDATER_RETURNED_NULL);
 			// insert the new value
-			if (leaf.insert(key, updater.apply(null))) {
+			if (leaf.insert(key, insertedValue)) {
 				this.size.set(size() + 1);
 				// op-time boundary-mutation asserts — see insert(long, V)
 				assertInsertBoundaries(context, key);
@@ -1104,6 +1171,20 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 	@Nonnull
 	public Optional<V> search(long key) {
 		return findLeafNode(key).getValue(key);
+	}
+
+	/**
+	 * The same search as {@link #search(long)}, answering with `null` instead of an empty {@link Optional}.
+	 *
+	 * For callers that unwrap the result immediately and repeat the lookup often enough for the wrapper to show - a
+	 * substring pattern probes one key per trigram, on every query.
+	 *
+	 * @param key the key to search for within the B+ tree
+	 * @return the value associated with the key, or `null` when the tree does not hold it
+	 */
+	@Nullable
+	public V searchOrNull(long key) {
+		return findLeafNode(key).valueOrNull(key);
 	}
 
 	/**
@@ -1190,28 +1271,6 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 	}
 
 	/**
-	 * Returns an iterator that traverses the B+ tree values from right to left starting from the specified key or
-	 * a key that is immediately lesser than the specified key. The key may not be present in the tree.
-	 *
-	 * @param key the key from which to start the iteration
-	 * @return an iterator that traverses the B+ tree values from right to left starting from the specified key
-	 */
-	@Nonnull
-	public Iterator<V> lesserOrEqualValueIterator(long key) {
-		return new ReverseTreeValueIterator<>(createCursor(key), key);
-	}
-
-	/**
-	 * Returns an iterator that traverses the B+ tree values from right to left.
-	 *
-	 * @return an iterator that traverses the B+ tree values from right to left
-	 */
-	@Nonnull
-	public Iterator<V> valueReverseIterator() {
-		return new ReverseTreeValueIterator<>(createRightmostCursor());
-	}
-
-	/**
 	 * Returns an iterator that traverses the B+ tree entries (both keys and values) from left to right.
 	 *
 	 * @return an iterator that traverses the B+ tree entries (both keys and values) from left to right
@@ -1219,30 +1278,6 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 	@Nonnull
 	public Iterator<Entry<V>> entryIterator() {
 		return new ForwardTreeEntryIterator<>(createLeftmostCursor());
-	}
-
-	/**
-	 * Returns an iterator that traverses the B+ tree entries (both keys and values) from left to right starting from the specified key or
-	 * a key that is immediately greater than the specified key. The key may not be present in the tree.
-	 *
-	 * @param key the key from which to start the iteration
-	 * @return an iterator that traverses the B+ tree entries (both keys and values) from left to right starting from the specified key
-	 */
-	@Nonnull
-	public Iterator<Entry<V>> greaterOrEqualEntryIterator(long key) {
-		return new ForwardTreeEntryIterator<>(createCursor(key), key);
-	}
-
-	/**
-	 * Returns an iterator that traverses the B+ tree entries (both keys and values) from right to left starting from the specified key or
-	 * a key that is immediately lesser than the specified key. The key may not be present in the tree.
-	 *
-	 * @param key the key from which to start the iteration
-	 * @return an iterator that traverses the B+ tree entries (both keys and values) from right to left starting from the specified key
-	 */
-	@Nonnull
-	public Iterator<Entry<V>> lesserOrEqualEntryIterator(long key) {
-		return new ReverseTreeEntryIterator<>(createCursor(key), key);
 	}
 
 	@Override
@@ -1407,6 +1442,9 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		@Nonnull BPlusLeafTreeNode<V> leaf,
 		@Nonnull Cursor cursor
 	) {
+		// a split is a structural rewrite of this leaf: it needs the whole-node memento that ordinary per-slot
+		// journalling deliberately does not take
+		leaf.captureBeforeStructuralChange();
 		final int mid = this.valueBlockSize / 2;
 		final long[] originKeys = leaf.getKeys();
 		final V[] originValues = leaf.getValues();
@@ -1429,8 +1467,9 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		final BPlusLeafTreeNode<V> leftLeaf = new BPlusLeafTreeNode<>(
 			originKeys,
 			originValues,
-			new long[this.valueBlockSize],
-			(V[]) Array.newInstance(this.valueType, this.valueBlockSize),
+			new long[mid],
+			(V[]) Array.newInstance(this.valueType, mid),
+			this.valueBlockSize,
 			0,
 			mid,
 			// nodes created during a split must participate in the transactional layer so their
@@ -1446,10 +1485,15 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		final BPlusLeafTreeNode<V> rightLeaf = new BPlusLeafTreeNode<>(
 			originKeys,
 			originValues,
-			new long[this.valueBlockSize],
-			(V[]) Array.newInstance(this.valueType, this.valueBlockSize),
+			new long[this.valueBlockSize - mid],
+			(V[]) Array.newInstance(this.valueType, this.valueBlockSize - mid),
+			this.valueBlockSize,
 			mid,
-			leftLeaf.getKeys().length,
+			// the LOGICAL capacity, which a split always finds equal to the origin's live count because a leaf only
+			// splits when it is full. It must never become a backing array's physical length: now that the halves are
+			// sized to their content, `end` would collapse to `mid`, the right leaf would copy the empty range
+			// [mid, mid) and half the leaf would vanish with no exception and no failing assert — silent data loss
+			this.valueBlockSize,
 			true,
 			this.transactionalLayerWrapper
 		);
@@ -1596,14 +1640,6 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 	interface LongKeyedNode {
 
 		/**
-		 * Retrieves an array of long keys associated with the node.
-		 *
-		 * @return an array of long keys present in the node. The array is guaranteed to be non-null.
-		 */
-		@Nonnull
-		long[] getKeys();
-
-		/**
 		 * Retrieves the left boundary (smallest) key contained within the node.
 		 *
 		 * @return the left boundary key of the node.
@@ -1621,6 +1657,18 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		LongKeyedNode,
 		Snapshotable<BPlusInternalTreeNode.BPlusInternalNodeMemento> {
 		@Serial private static final long serialVersionUID = -7649742437563558158L;
+		/**
+		 * This node's first-touch mark for the warm-up savepoint mechanism: the stamp of the
+		 * {@link WarmUpSavepoint} that most recently captured this node's memento.
+		 * {@link WarmUpTouchStamped} carries the requirements the field has to meet, and why breaking
+		 * one of them corrupts a rollback rather than merely slowing it down.
+		 *
+		 * Deliberately NOT serialized, NOT carried into the memento, and NOT copied by
+		 * {@code createCopyWithMergedTransactionalMemory} — it describes one live instance's
+		 * relationship to one open savepoint, so a copy inheriting a live stamp would claim a capture
+		 * that never happened.
+		 */
+		@Getter @Setter private transient long warmUpTouchStamp;
 		@Getter private final long id = TransactionalObjectVersion.SEQUENCE.nextId();
 		/**
 		 * Indicates whether this instance is permitted to create and use transactional layers. The tree nodes use
@@ -1735,11 +1783,15 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 			}
 		}
 
-		@Override
+		/**
+		 * Sets the index of the last occupied child slot. Lowering it clears the keys and children past the new peek.
+		 * Inside a transaction a committed node makes the change in its diff layer.
+		 * The layer copies only the live prefix of any shared array, leaving the new tail empty.
+		 *
+		 * @param peek the index of the new last occupied child slot
+		 */
 		public void setPeek(int peek) {
-			final BPlusInternalTreeNode layer = this.transactionalLayer ?
-				Transaction.getOrCreateTransactionalMemoryLayer(this) :
-				null;
+			final BPlusInternalTreeNode layer = writeLayer(this, this.transactionalLayer);
 			if (layer == null) {
 				final int originPeek = this.peek;
 				this.peek = peek;
@@ -1757,19 +1809,69 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 					//noinspection ArrayEquality
 					if (layer.keys == this.keys) {
 						layer.keys = new long[this.keys.length];
-						System.arraycopy(this.keys, 0, layer.keys, 0, originPeek);
+						System.arraycopy(this.keys, 0, layer.keys, 0, Math.max(0, peek));
 					} else {
 						Arrays.fill(layer.keys, Math.max(0, peek), originPeek, 0L);
 					}
 					//noinspection ArrayEquality
 					if (layer.children == this.children) {
 						layer.children = new BPlusTreeNode[this.children.length];
-						System.arraycopy(this.children, 0, layer.children, 0, originPeek + 1);
+						System.arraycopy(this.children, 0, layer.children, 0, peek + 1);
 					} else {
 						Arrays.fill(layer.children, peek + 1, originPeek + 1, null);
 					}
 				}
 			}
+		}
+
+		/**
+		 * Returns the heap this node and the whole subtree beneath it occupy, in bytes.
+		 *
+		 * Both backing arrays are charged at their **allocated** length. The separator `keys` are `long` values
+		 * rather than boxed objects here, so — unlike the bucket tree — there is nothing in an internal node for
+		 * the element sizer to price. Children carried over unchanged from a superseded version are charged in
+		 * full: the predecessor is garbage-in-waiting and this version becomes their sole owner.
+		 *
+		 * **A child slot inside `[0, peek]` can read `null`, and the walk steps over it.** This walk is reached from
+		 * `EntityCollection#describeIndex`, which takes no snapshot and holds no transaction, on a management thread
+		 * that shares no happens-before edge with a warm-up writer mutating this node in place. That writer grows the
+		 * node by storing the new child before raising `peek`, and shrinks it by nulling the vacated slot next to
+		 * lowering `peek`, all as plain stores. A reader can therefore hold a `peek` whose last slot reads `null`:
+		 * it loaded `peek` before a concurrent removal nulled the slot, which is a plain interleaving, or it sees the
+		 * raised `peek` before the child store behind it, which needs the stores to become visible out of program
+		 * order. The bucket tree's weekly sweep met the latter on the macOS/AArch64 leg only. This reader cannot
+		 * charge such a slot, and a monitoring call must not fail on it, so the figure is advisory while a writer is
+		 * at work: after a removal the slot really is empty, but on a grow the child exists and only this reader
+		 * cannot see it yet, so its subtree is missing from the figure. The array itself is allocated once at
+		 * `blockSize + 1` and never resized, so a raised `peek` cannot run off it - only the slot contents can lag.
+		 *
+		 * On a consistent observer every slot in `[0, peek]` is populated, so the check never skips anything and the
+		 * figure is unchanged. `TransactionalLongBPlusTreeTest.UnpublishedChildSlot` pins both halves.
+		 *
+		 * @param elementSizer prices one stored value; passed through to the leaves
+		 * @return the owned heap footprint of this subtree in bytes
+		 */
+		@Override
+		public long getHeapSizeInBytes(@Nonnull ToLongFunction<Object> elementSizer) {
+			final VMLayout layout = VMLayout.current();
+			// id + warmUpTouchStamp + transactionalLayer + keys/children slots + peek
+			long size = layout.sizeOfObject(2L * Long.BYTES + 1L + 2L * layout.referenceSize() + Integer.BYTES);
+			size += layout.sizeOfArray(this.keys.length, Long.BYTES);
+			size += layout.sizeOfArray(this.children.length, layout.referenceSize());
+			// THIS instance's own count, deliberately not `keyCount()`: that accessor resolves the calling thread's
+			// transactional layer, which is a separate node object owning a separate `children` array
+			// `peek` is the last occupied index, so the counts below are peek and peek+1 - and NOT clamped at zero:
+			// a node emptied by a merge carries peek == -1 with `children[0]` already nulled, and clamping would
+			// walk that slot
+			final int childCount = this.peek + 1;
+			for (int i = 0; i < childCount; i++) {
+				final BPlusTreeNode<?> child = this.children[i];
+				// a slot the count admits but whose child this reader cannot see - see the javadoc
+				if (child != null) {
+					size += child.getHeapSizeInBytes(elementSizer);
+				}
+			}
+			return size;
 		}
 
 		@Override
@@ -1784,7 +1886,12 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 			}
 		}
 
-		@Override
+		/**
+		 * Checks whether the node holds its maximum number of children, reading its diff layer when the current
+		 * transaction has one.
+		 *
+		 * @return whether the node is full
+		 */
 		public boolean isFull() {
 			final BPlusInternalTreeNode layer = this.transactionalLayer ?
 				Transaction.getTransactionalMemoryLayerIfExists(this) :
@@ -1831,9 +1938,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		public void stealFromLeft(int numberOfTailValues, @Nonnull BPlusInternalTreeNode previousNode) {
 			Assert.isPremiseValid(numberOfTailValues > 0, "Number of tail values to steal must be positive!");
 
-			final BPlusInternalTreeNode layer = this.transactionalLayer ?
-				Transaction.getOrCreateTransactionalMemoryLayer(this) :
-				null;
+			final BPlusInternalTreeNode layer = writeLayer(this, this.transactionalLayer);
 			if (layer == null) {
 				// we preserve all the current node children
 				System.arraycopy(this.children, 0, this.children, numberOfTailValues, this.peek + 1);
@@ -1883,9 +1988,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		public void stealFromRight(int numberOfHeadValues, @Nonnull BPlusInternalTreeNode nextNode) {
 			Assert.isPremiseValid(numberOfHeadValues > 0, "Number of head values to steal must be positive!");
 
-			final BPlusInternalTreeNode layer = this.transactionalLayer ?
-				Transaction.getOrCreateTransactionalMemoryLayer(this) :
-				null;
+			final BPlusInternalTreeNode layer = writeLayer(this, this.transactionalLayer);
 			if (layer == null) {
 				// the right sibling may be a committed (shared) node while `this` is a transaction-local node
 				// (transactionalLayer == false): steal-from-right SHIFTS the sibling's arrays in place, so it must
@@ -1949,9 +2052,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 			);
 			final int mergePeek = previousNode.getPeek();
 
-			final BPlusInternalTreeNode layer = this.transactionalLayer ?
-				Transaction.getOrCreateTransactionalMemoryLayer(this) :
-				null;
+			final BPlusInternalTreeNode layer = writeLayer(this, this.transactionalLayer);
 			if (layer == null) {
 				System.arraycopy(this.keys, 0, this.keys, mergePeek + 1, this.peek);
 				this.keys[mergePeek] = leftBoundaryKeyOf(this.children[0]);
@@ -1984,9 +2085,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 			);
 			final int mergePeek = nextNode.getPeek();
 
-			final BPlusInternalTreeNode layer = this.transactionalLayer ?
-				Transaction.getOrCreateTransactionalMemoryLayer(this) :
-				null;
+			final BPlusInternalTreeNode layer = writeLayer(this, this.transactionalLayer);
 			if (layer == null) {
 				System.arraycopy(nextNode.getChildren(), 0, this.children, this.peek + 1, mergePeek + 1);
 				this.keys[this.peek] = leftBoundaryKeyOf(nextNode.getChildren()[0]);
@@ -2024,9 +2123,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		 */
 		@Nonnull
 		public long[] getKeysForUpdate() {
-			final BPlusInternalTreeNode layer = this.transactionalLayer ?
-				Transaction.getOrCreateTransactionalMemoryLayer(this) :
-				null;
+			final BPlusInternalTreeNode layer = writeLayer(this, this.transactionalLayer);
 			if (layer == null) {
 				return this.keys;
 			} else {
@@ -2069,9 +2166,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		 */
 		@Nonnull
 		public BPlusTreeNode<?>[] getChildrenForUpdate() {
-			final BPlusInternalTreeNode layer = this.transactionalLayer ?
-				Transaction.getOrCreateTransactionalMemoryLayer(this) :
-				null;
+			final BPlusInternalTreeNode layer = writeLayer(this, this.transactionalLayer);
 			if (layer == null) {
 				return this.children;
 			} else {
@@ -2108,9 +2203,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 				"Internal node must not be full to accommodate two leaf nodes after their split!"
 			);
 
-			final BPlusInternalTreeNode layer = this.transactionalLayer ?
-				Transaction.getOrCreateTransactionalMemoryLayer(this) :
-				null;
+			final BPlusInternalTreeNode layer = writeLayer(this, this.transactionalLayer);
 			if (layer == null) {
 				// the peek relates to children, which are one more than keys, that's why we don't use peek + 1, but mere peek
 				final InsertionPosition insertionPosition = computeInsertPositionOfLongInOrderedArray(
@@ -2152,7 +2245,6 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 
 		/**
 		 * Searches for the child index that should contain the given key.
-		 * This method avoids allocating a NodeWithIndex record.
 		 *
 		 * @param key the long key to search for within the B+ Tree.
 		 * @return the index of the child that should contain the specified key.
@@ -2175,18 +2267,6 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		}
 
 		/**
-		 * Searches for the BPlusTreeNode that should contain the given key.
-		 *
-		 * @param key the long key to search for within the B+ Tree.
-		 * @return the BPlusTreeNode that should contain the specified key.
-		 */
-		@Nonnull
-		public NodeWithIndex search(long key) {
-			final int thePosition = searchIndex(key);
-			return new NodeWithIndex(getChildren()[thePosition], thePosition);
-		}
-
-		/**
 		 * Removes a child node from the children array at the specified index.
 		 * This operation shifts all subsequent child nodes one position to the left,
 		 * effectively overwriting the array element at the given index. The size of
@@ -2198,9 +2278,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		 *                   It must be within the bounds of the current number of children (peek).
 		 */
 		public void removeChildOnIndex(int keyIndex, int childIndex) {
-			final BPlusInternalTreeNode layer = this.transactionalLayer ?
-				Transaction.getOrCreateTransactionalMemoryLayer(this) :
-				null;
+			final BPlusInternalTreeNode layer = writeLayer(this, this.transactionalLayer);
 			if (layer == null) {
 				removeLongFromSameArrayOnIndex(this.keys, keyIndex);
 				this.keys[this.peek - 1] = 0L;
@@ -2239,9 +2317,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 				"Leftmost child node does not have a key in the parent node!"
 			);
 
-			final BPlusInternalTreeNode layer = this.transactionalLayer ?
-				Transaction.getOrCreateTransactionalMemoryLayer(this) :
-				null;
+			final BPlusInternalTreeNode layer = writeLayer(this, this.transactionalLayer);
 			if (layer == null) {
 				Assert.isPremiseValid(
 					this.children[index] == node,
@@ -2375,9 +2451,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		 * the transactional layer before modifying.
 		 */
 		private void decoupleTransactionalArrays() {
-			final BPlusInternalTreeNode layer = this.transactionalLayer ?
-				Transaction.getOrCreateTransactionalMemoryLayer(this) :
-				null;
+			final BPlusInternalTreeNode layer = writeLayer(this, this.transactionalLayer);
 			if (layer != null) {
 				//noinspection ArrayEquality
 				if (layer.keys == this.keys) {
@@ -2419,6 +2493,18 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		LongKeyedNode,
 		Snapshotable<BPlusLeafTreeNode.BPlusLeafNodeMemento<V>> {
 		@Serial private static final long serialVersionUID = 5744347408875846161L;
+		/**
+		 * This node's first-touch mark for the warm-up savepoint mechanism: the stamp of the
+		 * {@link WarmUpSavepoint} that most recently captured this node's memento.
+		 * {@link WarmUpTouchStamped} carries the requirements the field has to meet, and why breaking
+		 * one of them corrupts a rollback rather than merely slowing it down.
+		 *
+		 * Deliberately NOT serialized, NOT carried into the memento, and NOT copied by
+		 * {@code createCopyWithMergedTransactionalMemory} — it describes one live instance's
+		 * relationship to one open savepoint, so a copy inheriting a live stamp would claim a capture
+		 * that never happened.
+		 */
+		@Getter @Setter private transient long warmUpTouchStamp;
 		@Getter private final long id = TransactionalObjectVersion.SEQUENCE.nextId();
 		/**
 		 * Indicates whether this instance is permitted to create and use transactional layers. The tree nodes use
@@ -2438,6 +2524,15 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		 * The values stored in this node. Index i corresponds to the value associated with key i.
 		 */
 		private V[] values;
+		/**
+		 * The **logical** capacity — the leaf block size this node was created with, which no mutation ever
+		 * changes. {@link #keys} and {@link #values} are sized to the live content instead and grow towards this
+		 * bound, so the two numbers are equal only in a leaf that is actually full.
+		 *
+		 * Everything asking "may one more key go in here" — {@link #isFull()}, {@link #isNearlyFull()}, the insert
+		 * premise — reads THIS. Everything indexing an array reads that array's own length.
+		 */
+		private final int capacity;
 		/**
 		 * Index of the last occupied position in the keys array.
 		 */
@@ -2473,9 +2568,11 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 			@Nullable Function<Object, V> transactionalLayerWrapper,
 			boolean transactionalLayer
 		) {
-			this.keys = new long[blockSize];
+			this.capacity = blockSize;
+			// an empty leaf allocates nothing — the arrays start at ColumnSizing.MIN_PHYSICAL_LENGTH on the first insert
+			this.keys = EMPTY_LONG_ARRAY;
 			//noinspection unchecked
-			this.values = (V[]) Array.newInstance(valueType, blockSize);
+			this.values = (V[]) Array.newInstance(valueType, 0);
 			this.transactionalLayerWrapper = transactionalLayerWrapper;
 			this.peek = -1;
 			this.transactionalLayer = transactionalLayer;
@@ -2489,6 +2586,8 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		 * @param originValues              the source array of values to copy from
 		 * @param keys                      the target array for keys (may be the same as originKeys)
 		 * @param values                    the target array for values (may be the same as originValues)
+		 * @param capacity                  the node's logical capacity — the leaf block size. The target arrays are
+		 *                                  NOT required to match it; they are sized to the range being copied
 		 * @param start                     the start index (inclusive) in the origin arrays
 		 * @param end                       the end index (exclusive) in the origin arrays
 		 * @param transactionalLayer        whether this node participates in the transactional memory layer
@@ -2499,10 +2598,13 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 			@Nonnull V[] originValues,
 			@Nonnull long[] keys,
 			@Nonnull V[] values,
+			int capacity,
 			int start, int end,
 			boolean transactionalLayer,
 			@Nullable Function<Object, V> transactionalLayerWrapper
 		) {
+			ColumnSizing.assertLoadFitsCapacity(end - start, capacity);
+			this.capacity = capacity;
 			this.keys = keys;
 			this.values = values;
 			// Copy the keys and values from the origin arrays
@@ -2525,14 +2627,51 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 			@Nonnull long[] keys,
 			@Nonnull V[] values,
 			int peek,
+			int capacity,
 			boolean transactionalLayer,
 			@Nullable Function<Object, V> transactionalLayerWrapper
 		) {
+			this.capacity = capacity;
 			this.keys = keys;
 			this.values = values;
 			this.peek = peek;
 			this.transactionalLayer = transactionalLayer;
 			this.transactionalLayerWrapper = transactionalLayerWrapper;
+		}
+
+		/**
+		 * Returns the **logical** capacity — the leaf block size this node was created with, which no mutation
+		 * ever changes. See {@link #capacity}.
+		 *
+		 * @return the logical capacity (the leaf block size)
+		 */
+		int capacity() {
+			return this.capacity;
+		}
+
+		/**
+		 * Grows THIS node's own backing arrays so that the first `requiredLength` slots may be addressed, leaving
+		 * the logical {@link #capacity} untouched.
+		 *
+		 * Call it on the object whose arrays are about to be written — the committed node outside a transaction,
+		 * the layer inside one — and inside a transaction only after {@link #decoupleTransactionalArrays()} has
+		 * given the layer arrays of its own, or the growth would copy and then abandon the shared committed arrays.
+		 *
+		 * Each array is grown against **its own** length rather than against the other's. The two are equal in
+		 * every state this class produces, but a guard that read only one of them would silently leave the other
+		 * short if they ever diverged, and the write that follows indexes both.
+		 *
+		 * @param requiredLength the number of slots the caller is about to address; never above {@link #capacity}
+		 */
+		private void ensurePhysicalLength(int requiredLength) {
+			if (requiredLength > this.keys.length) {
+				this.keys = Arrays.copyOf(
+					this.keys, ColumnSizing.grownLength(this.keys.length, requiredLength, this.capacity));
+			}
+			if (requiredLength > this.values.length) {
+				this.values = Arrays.copyOf(
+					this.values, ColumnSizing.grownLength(this.values.length, requiredLength, this.capacity));
+			}
 		}
 
 		@Nonnull
@@ -2559,11 +2698,15 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 			}
 		}
 
-		@Override
+		/**
+		 * Sets the index of the last occupied slot and marks the leaf dirty. Lowering it clears the keys and values
+		 * past the new peek. Inside a transaction a committed leaf does both in its diff layer.
+		 * The layer copies only the live prefix of any shared array, leaving the new tail empty.
+		 *
+		 * @param peek the index of the new last occupied slot
+		 */
 		public void setPeek(int peek) {
-			final BPlusLeafTreeNode<V> layer = this.transactionalLayer ?
-				Transaction.getOrCreateTransactionalMemoryLayer(this) :
-				null;
+			final BPlusLeafTreeNode<V> layer = writeLayer(this, this.transactionalLayer);
 			// changing the occupied range is a content mutation (truncation on split/removal, donor shrink on
 			// steal/merge): flag the leaf so the granular write path re-emits its page
 			if (layer == null) {
@@ -2588,7 +2731,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 					//noinspection ArrayEquality
 					if (layer.keys == this.keys) {
 						layer.keys = new long[this.keys.length];
-						System.arraycopy(this.keys, 0, layer.keys, 0, originPeek + 1);
+						System.arraycopy(this.keys, 0, layer.keys, 0, peek + 1);
 					} else {
 						Arrays.fill(layer.keys, peek + 1, originPeek + 1, 0L);
 					}
@@ -2597,12 +2740,56 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 						//noinspection unchecked
 						layer.values = (V[]) Array.newInstance(
 							this.values.getClass().getComponentType(), this.values.length);
-						System.arraycopy(this.values, 0, layer.values, 0, originPeek + 1);
+						System.arraycopy(this.values, 0, layer.values, 0, peek + 1);
 					} else {
 						Arrays.fill(layer.values, peek + 1, originPeek + 1, null);
 					}
 				}
 			}
+		}
+
+		/**
+		 * Returns the heap this leaf occupies, in bytes.
+		 *
+		 * Charges its own object and both backing arrays at their allocated length, then prices the live values
+		 * through `elementSizer`. The values are genuine objects — for a {@link io.evitadb.index.range.RangeIndex}
+		 * they are its range points — so unlike the primitive columns this leaf really can own a payload, and
+		 * whether it does is the caller's policy rather than this leaf's. `transactionalLayerWrapper` is a lambda
+		 * every node of the tree receives, so only its slot is charged.
+		 *
+		 * @param elementSizer prices one stored value; must return `0` for values this tree does not own
+		 * @return the owned heap footprint of this leaf in bytes
+		 */
+		@Override
+		public long getHeapSizeInBytes(@Nonnull ToLongFunction<Object> elementSizer) {
+			final VMLayout layout = VMLayout.current();
+			// id + warmUpTouchStamp + transactionalLayer + dirty + wrapper/keys/values slots + peek + pageSequence
+			// + capacity
+			long size = layout.sizeOfObject(2L * Long.BYTES + 2L + 3L * layout.referenceSize() + 3L * Integer.BYTES);
+			// an empty leaf parks its keys on the JVM-wide shared empty array, which costs it nothing beyond the slot
+			// above — the same policy the ValueColumn family applies, and the same one every heap walk subtracts. The
+			// value array is always privately owned (there is no shared empty of an arbitrary component type), so it is
+			// charged unconditionally, at a zero length while the leaf is empty
+			// both arrays are read ONCE into locals and everything below prices exactly what was read. This walk is
+			// reached from a management thread with no happens-before edge to a warm-up writer, so re-reading the
+			// field per element could pair a length taken from one array with a reference taken from its successor
+			final long[] theKeys = this.keys;
+			final V[] theValues = this.values;
+			if (theKeys != EMPTY_LONG_ARRAY) {
+				size += layout.sizeOfArray(theKeys.length, Long.BYTES);
+			}
+			size += layout.sizeOfArray(theValues.length, layout.referenceSize());
+			// THIS instance's own count, deliberately not `keyCount()`: that accessor resolves the calling thread's
+			// transactional layer, which is a separate node object owning a separate `values` array. Clamped to the
+			// arrays just read, because a torn reader can hold a peek the growth behind it has not published yet
+			final int bound = observableLeafPeek(this.peek, theKeys, theValues);
+			for (int i = 0; i <= bound; i++) {
+				final V value = theValues[i];
+				if (value != null) {
+					size += elementSizer.applyAsLong(value);
+				}
+			}
+			return size;
 		}
 
 		@Override
@@ -2617,15 +2804,20 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 			}
 		}
 
-		@Override
+		/**
+		 * Checks whether the leaf holds its maximum number of entries, reading its diff layer when the current
+		 * transaction has one.
+		 *
+		 * @return whether the leaf is full
+		 */
 		public boolean isFull() {
 			final BPlusLeafTreeNode<V> layer = this.transactionalLayer ?
 				Transaction.getTransactionalMemoryLayerIfExists(this) :
 				null;
 			if (layer == null) {
-				return this.peek == this.values.length - 1;
+				return this.peek == this.capacity - 1;
 			} else {
-				return layer.peek == layer.values.length - 1;
+				return layer.peek == layer.capacity - 1;
 			}
 		}
 
@@ -2633,10 +2825,10 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		 * Whether a single insert of a **new** key could make this leaf {@link #isFull()} — i.e. whether the caller
 		 * must capture a cursor path before mutating, so a split has one.
 		 *
-		 * Deliberately mirrors {@link #isFull()}: it reads `peek` and the capacity from the **same** resolved state,
-		 * so the two can never disagree. Comparing against the tree's configured `valueBlockSize` instead would hold
-		 * only while every leaf array happens to be allocated at exactly that size, and nothing enforces that
-		 * coupling — a shorter array would reach {@link #isFull()} without ever tripping the guard.
+		 * Deliberately mirrors {@link #isFull()}: it reads `peek` and {@link #capacity} from the **same** resolved
+		 * state, so the two can never disagree. Both read the LOGICAL capacity and never a backing array's length —
+		 * the arrays are sized to the live content and grow towards the capacity, so an array's length says nothing
+		 * about how many more keys this leaf may still accept.
 		 *
 		 * @return true when one more key could fill this leaf
 		 */
@@ -2645,9 +2837,9 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 				Transaction.getTransactionalMemoryLayerIfExists(this) :
 				null;
 			if (layer == null) {
-				return this.peek >= this.values.length - 2;
+				return this.peek >= this.capacity - 2;
 			} else {
-				return layer.peek >= layer.values.length - 2;
+				return layer.peek >= layer.capacity - 2;
 			}
 		}
 
@@ -2682,9 +2874,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		@Override
 		public void stealFromLeft(int numberOfTailValues, @Nonnull BPlusLeafTreeNode<V> previousNode) {
 			Assert.isPremiseValid(numberOfTailValues > 0, "Number of tail values to steal must be positive!");
-			final BPlusLeafTreeNode<V> layer = this.transactionalLayer ?
-				Transaction.getOrCreateTransactionalMemoryLayer(this) :
-				null;
+			final BPlusLeafTreeNode<V> layer = writeLayer(this, this.transactionalLayer);
 			// the receiving leaf's page changes; the donor is flagged via its own setPeek below
 			if (layer == null) {
 				this.dirty = true;
@@ -2692,6 +2882,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 				layer.dirty = true;
 			}
 			if (layer == null) {
+				ensurePhysicalLength(this.peek + 1 + numberOfTailValues);
 				System.arraycopy(this.keys, 0, this.keys, numberOfTailValues, this.peek + 1);
 				System.arraycopy(this.values, 0, this.values, numberOfTailValues, this.peek + 1);
 				System.arraycopy(
@@ -2707,6 +2898,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 				decoupleTransactionalArrays();
 				previousNode.decoupleTransactionalArrays();
 
+				layer.ensurePhysicalLength(layer.peek + 1 + numberOfTailValues);
 				System.arraycopy(layer.keys, 0, layer.keys, numberOfTailValues, layer.peek + 1);
 				System.arraycopy(layer.values, 0, layer.values, numberOfTailValues, layer.peek + 1);
 				System.arraycopy(
@@ -2726,9 +2918,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		public void stealFromRight(int numberOfHeadValues, @Nonnull BPlusLeafTreeNode<V> nextNode) {
 			Assert.isPremiseValid(numberOfHeadValues > 0, "Number of head values to steal must be positive!");
 
-			final BPlusLeafTreeNode<V> layer = this.transactionalLayer ?
-				Transaction.getOrCreateTransactionalMemoryLayer(this) :
-				null;
+			final BPlusLeafTreeNode<V> layer = writeLayer(this, this.transactionalLayer);
 			// the receiving leaf's page changes; the donor is flagged via its own setPeek below
 			if (layer == null) {
 				this.dirty = true;
@@ -2740,6 +2930,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 				// (transactionalLayer == false): steal-from-right SHIFTS the sibling's arrays in place, so it must
 				// decouple them first (...ForUpdate) or it would corrupt the shared committed state. The ...ForUpdate
 				// accessors decouple a committed sibling inside a transaction and are in-place no-ops outside one.
+				ensurePhysicalLength(this.peek + 1 + numberOfHeadValues);
 				System.arraycopy(nextNode.getKeysForUpdate(), 0, this.keys, this.peek + 1, numberOfHeadValues);
 				System.arraycopy(nextNode.getValuesForUpdate(), 0, this.values, this.peek + 1, numberOfHeadValues);
 				System.arraycopy(
@@ -2757,6 +2948,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 				decoupleTransactionalArrays();
 				nextNode.decoupleTransactionalArrays();
 
+				layer.ensurePhysicalLength(layer.peek + 1 + numberOfHeadValues);
 				System.arraycopy(nextNode.getKeysForUpdate(), 0, layer.keys, layer.peek + 1, numberOfHeadValues);
 				System.arraycopy(nextNode.getValuesForUpdate(), 0, layer.values, layer.peek + 1, numberOfHeadValues);
 				System.arraycopy(
@@ -2775,9 +2967,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		@Override
 		public void mergeWithLeft(@Nonnull BPlusLeafTreeNode<V> previousNode) {
 			final int mergePeek = previousNode.getPeek();
-			final BPlusLeafTreeNode<V> layer = this.transactionalLayer ?
-				Transaction.getOrCreateTransactionalMemoryLayer(this) :
-				null;
+			final BPlusLeafTreeNode<V> layer = writeLayer(this, this.transactionalLayer);
 			// the surviving (receiving) leaf's page changes; the emptied donor is flagged via its own setPeek(-1) below
 			if (layer == null) {
 				this.dirty = true;
@@ -2785,6 +2975,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 				layer.dirty = true;
 			}
 			if (layer == null) {
+				ensurePhysicalLength(this.peek + 1 + mergePeek + 1);
 				System.arraycopy(this.keys, 0, this.keys, mergePeek + 1, this.peek + 1);
 				System.arraycopy(this.values, 0, this.values, mergePeek + 1, this.peek + 1);
 				System.arraycopy(previousNode.getKeys(), 0, this.keys, 0, mergePeek + 1);
@@ -2796,6 +2987,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 				decoupleTransactionalArrays();
 				previousNode.decoupleTransactionalArrays();
 
+				layer.ensurePhysicalLength(layer.peek + 1 + mergePeek + 1);
 				System.arraycopy(layer.keys, 0, layer.keys, mergePeek + 1, layer.peek + 1);
 				System.arraycopy(layer.values, 0, layer.values, mergePeek + 1, layer.peek + 1);
 				System.arraycopy(previousNode.getKeysForUpdate(), 0, layer.keys, 0, mergePeek + 1);
@@ -2808,9 +3000,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		@Override
 		public void mergeWithRight(@Nonnull BPlusLeafTreeNode<V> nextNode) {
 			final int mergePeek = nextNode.getPeek();
-			final BPlusLeafTreeNode<V> layer = this.transactionalLayer ?
-				Transaction.getOrCreateTransactionalMemoryLayer(this) :
-				null;
+			final BPlusLeafTreeNode<V> layer = writeLayer(this, this.transactionalLayer);
 			// the surviving (receiving) leaf's page changes; the emptied donor is flagged via its own setPeek(-1) below
 			if (layer == null) {
 				this.dirty = true;
@@ -2818,6 +3008,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 				layer.dirty = true;
 			}
 			if (layer == null) {
+				ensurePhysicalLength(this.peek + 1 + mergePeek + 1);
 				System.arraycopy(nextNode.getKeys(), 0, this.keys, this.peek + 1, mergePeek + 1);
 				System.arraycopy(nextNode.getValues(), 0, this.values, this.peek + 1, mergePeek + 1);
 				this.peek += mergePeek + 1;
@@ -2827,6 +3018,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 				decoupleTransactionalArrays();
 				nextNode.decoupleTransactionalArrays();
 
+				layer.ensurePhysicalLength(layer.peek + 1 + mergePeek + 1);
 				System.arraycopy(nextNode.getKeysForUpdate(), 0, layer.keys, layer.peek + 1, mergePeek + 1);
 				System.arraycopy(nextNode.getValuesForUpdate(), 0, layer.values, layer.peek + 1, mergePeek + 1);
 				layer.peek += mergePeek + 1;
@@ -2888,11 +3080,17 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		 * when a stored value's content is mutated out-of-band (the value object itself changes while the leaf's columns
 		 * do not — e.g. a range point's record set), which the per-method mutation marks would otherwise miss. See
 		 * {@link #dirty}.
+		 *
+		 * **This method deliberately journals nothing.** It used to route through {@code writeLayer}, which captured
+		 * the leaf's whole-node memento — 768 bytes copied to set one boolean the memento does not even carry — and
+		 * {@link TransactionalLongBPlusTree#upsert(long, UnaryOperator)} silently leaned on that capture to make its
+		 * own in-place value write rewindable. Both halves were fixed together: this method now takes the
+		 * per-operation layer, and that call site pushes its own {@link #journalValueReplacementIfOpen} inverse. An
+		 * over-reported dirty flag after a rollback costs one re-emitted page and never loses data, which is why the
+		 * flag itself needs no inverse.
 		 */
 		void markDirty() {
-			final BPlusLeafTreeNode<V> layer = this.transactionalLayer
-				? Transaction.getOrCreateTransactionalMemoryLayer(this)
-				: null;
+			final BPlusLeafTreeNode<V> layer = perOperationWriteLayer(this, this.transactionalLayer);
 			if (layer == null) {
 				this.dirty = true;
 			} else {
@@ -2926,9 +3124,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		 */
 		@Nonnull
 		public long[] getKeysForUpdate() {
-			final BPlusLeafTreeNode<V> layer = this.transactionalLayer ?
-				Transaction.getOrCreateTransactionalMemoryLayer(this) :
-				null;
+			final BPlusLeafTreeNode<V> layer = writeLayer(this, this.transactionalLayer);
 			if (layer == null) {
 				return this.keys;
 			} else {
@@ -2936,7 +3132,8 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 				// we need to copy them in the transactional layer, before modifying
 
 				//noinspection ArrayEquality
-				if (layer.keys == this.keys) {
+				if (layer.keys == this.keys && this.keys.length > 0) {
+					// length 0 is the shared empty array — see `decoupleTransactionalArrays`
 					layer.keys = new long[this.keys.length];
 					System.arraycopy(this.keys, 0, layer.keys, 0, this.keys.length);
 				}
@@ -2982,9 +3179,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		 */
 		@Nonnull
 		public V[] getValuesForUpdate() {
-			final BPlusLeafTreeNode<V> layer = this.transactionalLayer ?
-				Transaction.getOrCreateTransactionalMemoryLayer(this) :
-				null;
+			final BPlusLeafTreeNode<V> layer = writeLayer(this, this.transactionalLayer);
 			if (layer == null) {
 				return this.values;
 			} else {
@@ -2992,7 +3187,8 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 				// we need to copy them in the transactional layer, before modifying
 
 				//noinspection ArrayEquality
-				if (layer.values == this.values) {
+				if (layer.values == this.values && this.values.length > 0) {
+					// length 0 carries nothing to decouple — the first write allocates through `ensurePhysicalLength`
 					//noinspection unchecked
 					layer.values = (V[]) Array.newInstance(
 						this.values.getClass().getComponentType(), this.values.length);
@@ -3013,6 +3209,24 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		 */
 		@Nonnull
 		public Optional<V> getValue(long key) {
+			// `ofNullable` rather than `of`, and equivalent to it ONLY because no null can reach a value slot: `insert`
+			// takes a `@Nonnull V` and `upsert` refuses an updater that returns one. Both doors have to stay shut - the
+			// moment one stored null gets in, this line reports a key the tree DOES hold as absent, silently.
+			return Optional.ofNullable(valueOrNull(key));
+		}
+
+		/**
+		 * The same lookup as {@link #getValue(long)}, answering with `null` instead of an empty {@link Optional}.
+		 *
+		 * For hot lookups that immediately unwrap the result. The Optional is a per-call allocation that escape
+		 * analysis is not guaranteed to remove across the polymorphic descent that reaches this node, and a lookup
+		 * repeated once per trigram of a search pattern pays for it every time.
+		 *
+		 * @param key the key to search for in the leaf node
+		 * @return the value stored under the key, or `null` when the leaf does not hold it
+		 */
+		@Nullable
+		public V valueOrNull(long key) {
 			final long[] theKeys;
 			final V[] theValues;
 			final int thePeek;
@@ -3032,8 +3246,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 
 			final InsertionPosition insertionPosition = computeInsertPositionOfLongInOrderedArray(
 				key, theKeys, 0, thePeek + 1);
-			return insertionPosition.alreadyPresent() ?
-				Optional.of(theValues[insertionPosition.position()]) : Optional.empty();
+			return insertionPosition.alreadyPresent() ? theValues[insertionPosition.position()] : null;
 		}
 
 		/**
@@ -3063,6 +3276,33 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 			return insertionPosition.alreadyPresent() ? insertionPosition.position() : -1;
 		}
 
+		/**
+		 * Resolves the insertion position of the given key in this leaf's (transaction-aware) key array, reading the
+		 * keys and `peek` from one resolution of the transactional layer. Used by the keyed-start iterators, which
+		 * need only the primitive position and present flag before the {@code super(...)} that loads the leaf.
+		 *
+		 * @param key the key to locate
+		 * @return the insertion position of the key within this leaf
+		 */
+		@Nonnull
+		public InsertionPosition findKeyPosition(long key) {
+			final long[] theKeys;
+			final int thePeek;
+
+			final BPlusLeafTreeNode<V> layer = this.transactionalLayer ?
+				Transaction.getTransactionalMemoryLayerIfExists(this) :
+				null;
+			if (layer == null) {
+				theKeys = this.keys;
+				thePeek = this.peek;
+			} else {
+				theKeys = layer.keys;
+				thePeek = layer.peek;
+			}
+
+			return computeInsertPositionOfLongInOrderedArray(key, theKeys, 0, thePeek + 1);
+		}
+
 		@Override
 		public String toString() {
 			final StringBuilder sb = new StringBuilder(64);
@@ -3077,6 +3317,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 				this.values,
 				this.keys,
 				this.values,
+				this.capacity,
 				0,
 				this.peek + 1,
 				false,
@@ -3159,32 +3400,14 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 
 			final BPlusLeafTreeNode<V> result;
 			if (newValues != null) {
-				result = new BPlusLeafTreeNode<>(
-					theKeys,
-					newValues,
-					thePeek,
-					true,
-					this.transactionalLayerWrapper
-				);
+				result = trimmedCommittedCopy(theKeys, newValues, thePeek);
 			} else if (layer != null) {
-				result = new BPlusLeafTreeNode<>(
-					theKeys,
-					theValues,
-					thePeek,
-					true,
-					this.transactionalLayerWrapper
-				);
+				result = trimmedCommittedCopy(theKeys, theValues, thePeek);
 			} else if (!this.transactionalLayer) {
 				// nodes created during splits/merges are built with transactionalLayer=false so they do
 				// not allocate STM layers mid-transaction; on commit they must be rebuilt as participating
 				// (transactionalLayer=true) nodes so subsequent transactions can layer changes over them
-				result = new BPlusLeafTreeNode<>(
-					theKeys,
-					theValues,
-					thePeek,
-					true,
-					this.transactionalLayerWrapper
-				);
+				result = trimmedCommittedCopy(theKeys, theValues, thePeek);
 			} else {
 				return this;
 			}
@@ -3196,6 +3419,124 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		}
 
 		/**
+		 * Builds the committed leaf the commit-merge installs, shrinking the backing arrays when the live content
+		 * has fallen far enough behind them to pay for the copy ({@link ColumnSizing#trimmedLength}). This is the
+		 * only place a leaf's arrays ever get smaller: the incremental paths only grow, so without it a leaf that
+		 * once filled up would hold its peak allocation for the rest of the catalog's life.
+		 *
+		 * Reached only from the branches that already build a new node. A leaf the merge leaves untouched returns
+		 * itself and must not be rebuilt merely to trim — that would allocate on every commit for every leaf.
+		 *
+		 * @param keys   the committed key array (the layer's, or this node's own)
+		 * @param values the committed value array, matching `keys` slot for slot
+		 * @param peek   the index of the last occupied slot
+		 * @return the committed leaf, on arrays trimmed to the live content where that was worth doing
+		 */
+		@Nonnull
+		private BPlusLeafTreeNode<V> trimmedCommittedCopy(@Nonnull long[] keys, @Nonnull V[] values, int peek) {
+			final int trimmed = ColumnSizing.trimmedLength(peek + 1, keys.length, this.capacity);
+			return new BPlusLeafTreeNode<>(
+				trimmed < keys.length ? Arrays.copyOf(keys, trimmed) : keys,
+				trimmed < values.length ? Arrays.copyOf(values, trimmed) : values,
+				peek,
+				this.capacity,
+				true,
+				this.transactionalLayerWrapper
+			);
+		}
+
+		/**
+		 * Captures this leaf's whole-node memento before a STRUCTURAL change rewrites it, when a warm-up savepoint is
+		 * open. Ordinary writes journal per slot and take no memento, but a split hands this leaf's arrays to another
+		 * node and installs fresh ones here — something no per-slot inverse can undo. The split therefore has to ask
+		 * for the memento explicitly; it used to inherit one only because `insert` captured it on the way in, and that
+		 * implicit coupling is exactly what the per-slot conversion removed.
+		 *
+		 * First-touch dedup makes a repeat call free. Reverse replay runs this memento BEFORE the per-slot inverses
+		 * pushed earlier for the same leaf, so it restores the pre-split state and those inverses then refine exactly
+		 * the slots they had overwritten.
+		 */
+		void captureBeforeStructuralChange() {
+			final WarmUpSavepoint savepoint = WarmUpSavepoint.getIfOpen();
+			if (savepoint != null) {
+				savepoint.recordFirstTouch(this);
+			}
+		}
+
+		/**
+		 * Journals, into the warm-up savepoint bracketing the current root entity mutation when one is open, the
+		 * inverse of an entry INSERTION this leaf is about to make: a deletion of that key.
+		 *
+		 * **The gate.** Nothing is journalled once this savepoint already holds this leaf's whole-node memento (see
+		 * {@link WarmUpSavepoint#isCaptured}). That memento restores every column and was pushed later than any
+		 * inverse recorded here, so reverse replay runs it FIRST for this leaf and the per-slot inverses then refine
+		 * exactly the slots they had overwritten. The two granularities are mutually exclusive per leaf per savepoint,
+		 * which is what lets a leaf take per-slot inverses for a run of ordinary writes and fall back to a whole-node
+		 * memento the moment a split, steal or merge reaches it.
+		 *
+		 * **The inverse is key-addressed and absolute.** It re-finds the slot by key when it runs rather than closing
+		 * over a position, because inverses replayed before it may have shifted the columns; keys are stable,
+		 * positions are not. Finding the key ABSENT means the insertion this undoes never happened, and the inverse is
+		 * then a no-op — exactly what an absolute restore of "this key was not here" has to be.
+		 *
+		 * Must be called BEFORE the first column write. Outside a savepoint it costs one {@link ThreadLocal} read
+		 * returning `null`.
+		 *
+		 * @param key the key about to be inserted, absent from this leaf at the time of the call
+		 */
+		private void journalEntryInsertionIfOpen(long key) {
+			final WarmUpSavepoint savepoint = WarmUpSavepoint.getIfOpen();
+			if (savepoint != null && !savepoint.isCaptured(this)) {
+				savepoint.push(() -> delete(key));
+			}
+		}
+
+		/**
+		 * Journals the inverse of an entry DELETION this leaf is about to make: a re-insertion of the key with the
+		 * value it carried. The gate and the key addressing are the ones {@link #journalEntryInsertionIfOpen}
+		 * documents; finding the key already PRESENT when the inverse runs means the deletion never happened, and
+		 * {@link #insert} then simply restores the value, which is the same absolute end state.
+		 *
+		 * Must be called BEFORE the first column write.
+		 *
+		 * @param key   the key about to be deleted
+		 * @param value the value that key carries, to be restored
+		 */
+		private void journalEntryDeletionIfOpen(long key, @Nonnull V value) {
+			final WarmUpSavepoint savepoint = WarmUpSavepoint.getIfOpen();
+			if (savepoint != null && !savepoint.isCaptured(this)) {
+				savepoint.push(() -> insert(key, value));
+			}
+		}
+
+		/**
+		 * Journals the inverse of an in-place VALUE REPLACEMENT at an existing key: putting the previous value back.
+		 * The gate and the key addressing are the ones {@link #journalEntryInsertionIfOpen} documents.
+		 *
+		 * **What this does NOT restore.** It captures the previous value REFERENCE, so it undoes a replacement of the
+		 * stored instance but not a mutation the caller made to that instance in place. That is not a regression: the
+		 * whole-node memento this replaced cloned the array of references and never captured value contents either.
+		 * A value whose content is mutated in place has to journal its own inverse, the way a range point's record
+		 * set does.
+		 *
+		 * Must be called BEFORE the value slot is written.
+		 *
+		 * @param key           the key whose value slot is about to be overwritten
+		 * @param previousValue the value currently stored at that key
+		 */
+		private void journalValueReplacementIfOpen(long key, @Nullable V previousValue) {
+			final WarmUpSavepoint savepoint = WarmUpSavepoint.getIfOpen();
+			if (savepoint != null && !savepoint.isCaptured(this)) {
+				savepoint.push(() -> {
+					final int index = getValueIndex(key);
+					if (index >= 0) {
+						this.values[index] = previousValue;
+					}
+				});
+			}
+		}
+
+		/**
 		 * Deletes a key-value pair from the BPlusLeafTreeNode based on the specified key.
 		 * If the key is found within the node, it removes the corresponding entry,
 		 * maintains the node's internal structure, and decrements the count of stored items.
@@ -3204,50 +3545,42 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		 * @return true if the key was found and removed, false otherwise
 		 */
 		public boolean delete(long key) {
-			final BPlusLeafTreeNode<V> layer = this.transactionalLayer ?
-				Transaction.getOrCreateTransactionalMemoryLayer(this) :
-				null;
-			// deleting an entry mutates this leaf's page: flag it for re-emission (a no-op delete over-reports at worst)
+			// presence is settled on the current state BEFORE a write layer is resolved, so deleting an absent key stays
+			// a pure read: no layer opened, no array copied and no page flagged for re-emission for a call that changes nothing
+			final int index = getValueIndex(key);
+			if (index < 0) {
+				return false;
+			}
+			// the index stays valid below: a freshly opened layer shares this node's arrays and peek, and the
+			// decouple copies them without reordering
+			final BPlusLeafTreeNode<V> layer = perOperationWriteLayer(this, this.transactionalLayer);
+			// deleting an entry mutates this leaf's page: flag it for re-emission
 			if (layer == null) {
 				this.dirty = true;
+				// journalled BEFORE the first column write, as WarmUpSavepoint#push requires of every inverse
+				journalEntryDeletionIfOpen(key, this.values[index]);
+				// the value is discarded from the tree - release its transactional diff layer (if any)
+				// so it is not left ALIVE and detected as stale during commit; outside a transaction the
+				// guard short-circuits and this is a no-op
+				discardRemovedValueLayer(this.values[index]);
+				removeLongFromSameArrayOnIndex(this.keys, index);
+				removeRecordFromSameArrayOnIndex(this.values, index);
+				this.keys[this.peek] = 0L;
+				this.values[this.peek] = null;
+				this.peek--;
 			} else {
 				layer.dirty = true;
-			}
-			if (layer == null) {
-				final int index = Arrays.binarySearch(this.keys, 0, this.peek + 1, key);
-
-				if (index >= 0) {
-					// the value is discarded from the tree - release its transactional diff layer (if any)
-					// so it is not left ALIVE and detected as stale during commit; outside a transaction the
-					// guard short-circuits and this is a no-op
-					discardRemovedValueLayer(this.values[index]);
-					removeLongFromSameArrayOnIndex(this.keys, index);
-					removeRecordFromSameArrayOnIndex(this.values, index);
-					this.keys[this.peek] = 0L;
-					this.values[this.peek] = null;
-					this.peek--;
-					return true;
-				} else {
-					return false;
-				}
-			} else {
 				decoupleTransactionalArrays();
-				final int index = Arrays.binarySearch(layer.keys, 0, layer.peek + 1, key);
-
-				if (index >= 0) {
-					// the value is discarded from the tree - release its transactional diff layer (if any)
-					// so it is not left ALIVE and detected as stale during commit
-					discardRemovedValueLayer(layer.values[index]);
-					removeLongFromSameArrayOnIndex(layer.keys, index);
-					removeRecordFromSameArrayOnIndex(layer.values, index);
-					layer.keys[layer.peek] = 0L;
-					layer.values[layer.peek] = null;
-					layer.peek--;
-					return true;
-				} else {
-					return false;
-				}
+				// the value is discarded from the tree - release its transactional diff layer (if any)
+				// so it is not left ALIVE and detected as stale during commit
+				discardRemovedValueLayer(layer.values[index]);
+				removeLongFromSameArrayOnIndex(layer.keys, index);
+				removeRecordFromSameArrayOnIndex(layer.values, index);
+				layer.keys[layer.peek] = 0L;
+				layer.values[layer.peek] = null;
+				layer.peek--;
 			}
+			return true;
 		}
 
 		/**
@@ -3286,9 +3619,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		 * @return true if new key was inserted, otherwise false
 		 */
 		private boolean insert(long key, @Nonnull V value) {
-			final BPlusLeafTreeNode<V> layer = this.transactionalLayer ?
-				Transaction.getOrCreateTransactionalMemoryLayer(this) :
-				null;
+			final BPlusLeafTreeNode<V> layer = perOperationWriteLayer(this, this.transactionalLayer);
 			// inserting or overwriting an entry mutates this leaf's page: flag it for re-emission
 			if (layer == null) {
 				this.dirty = true;
@@ -3297,7 +3628,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 			}
 			if (layer == null) {
 				Assert.isPremiseValid(
-					this.peek < this.keys.length - 1,
+					this.peek < this.capacity - 1,
 					"Cannot insert into a full leaf node, split the node first!"
 				);
 
@@ -3307,6 +3638,8 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 					// an existing value is overwritten - release the discarded instance's diff layer (if any
 					// and if it is genuinely a different instance) so it is not left ALIVE during commit
 					final V previousValue = this.values[insertionPosition.position()];
+					// journalled BEFORE the first column write, as WarmUpSavepoint#push requires of every inverse
+					journalValueReplacementIfOpen(key, previousValue);
 					if (value != previousValue) {
 						discardRemovedValueLayer(previousValue);
 					}
@@ -3314,6 +3647,11 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 					this.values[insertionPosition.position()] = value;
 					return false;
 				} else {
+					// journalled BEFORE the growth and the write, as WarmUpSavepoint#push requires of every inverse.
+					// The inverse is key-addressed, so it is unaffected by the reallocation below - and a growth that
+					// fails leaves the key absent, which makes the inverse the no-op it has to be
+					journalEntryInsertionIfOpen(key);
+					ensurePhysicalLength(this.peek + 2);
 					insertLongIntoSameArrayOnIndex(key, this.keys, insertionPosition.position());
 					insertRecordIntoSameArrayOnIndex(value, this.values, insertionPosition.position());
 					this.peek++;
@@ -3322,7 +3660,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 			} else {
 				decoupleTransactionalArrays();
 				Assert.isPremiseValid(
-					layer.peek < layer.keys.length - 1,
+					layer.peek < layer.capacity - 1,
 					"Cannot insert into a full leaf node, split the node first!"
 				);
 
@@ -3339,6 +3677,7 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 					layer.values[insertionPosition.position()] = value;
 					return false;
 				} else {
+					layer.ensurePhysicalLength(layer.peek + 2);
 					insertLongIntoSameArrayOnIndex(key, layer.keys, insertionPosition.position());
 					insertRecordIntoSameArrayOnIndex(value, layer.values, insertionPosition.position());
 					layer.peek++;
@@ -3350,22 +3689,29 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		/**
 		 * Internal arrays may have been still identical to the original arrays we need to copy them in
 		 * the transactional layer before modifying.
+		 *
+		 * Takes the PER-OPERATION layer: outside a transaction this method has nothing to do, so routing it through
+		 * {@code writeLayer} captured a whole-node memento for a call that then did nothing at all. Every warm-up
+		 * caller journals its own inverse.
 		 */
 		private void decoupleTransactionalArrays() {
-			final BPlusLeafTreeNode<V> layer = this.transactionalLayer ?
-				Transaction.getOrCreateTransactionalMemoryLayer(this) :
-				null;
+			final BPlusLeafTreeNode<V> layer = perOperationWriteLayer(this, this.transactionalLayer);
 			if (layer != null) {
 				//noinspection ArrayEquality
 				if (layer.keys == this.keys) {
-					layer.keys = new long[this.keys.length];
+					// an empty leaf keeps pointing at the shared empty array: allocating here would mint a private
+					// zero-length one, costing a header and breaking the identity every heap walk subtracts
+					final int keysHeadroom = ColumnSizing.headroomLength(this.peek + 1, this.keys.length, this.capacity);
+					layer.keys = keysHeadroom == 0 ? this.keys : new long[keysHeadroom];
 					System.arraycopy(this.keys, 0, layer.keys, 0, this.peek + 1);
 				}
 				//noinspection ArrayEquality
 				if (layer.values == this.values) {
+					final int valuesHeadroom = ColumnSizing.headroomLength(this.peek + 1, this.values.length, this.capacity);
 					//noinspection unchecked
-					layer.values = (V[]) Array.newInstance(
-						this.values.getClass().getComponentType(), this.values.length);
+					layer.values = valuesHeadroom == 0 ?
+						this.values :
+						(V[]) Array.newInstance(this.values.getClass().getComponentType(), valuesHeadroom);
 					System.arraycopy(this.values, 0, layer.values, 0, this.peek + 1);
 				}
 			}
@@ -3420,12 +3766,11 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		 * @param key    the key to start the iteration from
 		 */
 		protected AbstractForwardTreeIterator(@Nonnull Cursor cursor, long key) {
-			super(
-				cursor,
-				computeInsertPositionOfLongInOrderedArray(
-					key, ((LongKeyedNode) cursor.leafNode()).getKeys(), 0, cursor.leafNode().size()
-				)
-			);
+			// the leaf resolves its own key array, value array and peek together and bounds the search by them.
+			// Reading `getKeys()` and `size()` here instead would be two independent resolutions of the leaf's state,
+			// so a size raised by a growth could be paired with the shorter array that preceded it and the binary
+			// search would probe past its end
+			super(cursor, cursor.<BPlusLeafTreeNode<V>>leafNode().findKeyPosition(key));
 		}
 
 		@Override
@@ -3469,12 +3814,9 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		 * @param key    the key to start the iteration from
 		 */
 		protected AbstractReverseTreeIterator(@Nonnull Cursor cursor, long key) {
-			super(
-				cursor,
-				computeInsertPositionOfLongInOrderedArray(
-					key, ((LongKeyedNode) cursor.leafNode()).getKeys(), 0, cursor.leafNode().size()
-				)
-			);
+			// see the forward sibling: the position must come from the leaf's own bounded seek, never from a
+			// `getKeys()` paired with a separately resolved `size()`
+			super(cursor, cursor.<BPlusLeafTreeNode<V>>leafNode().findKeyPosition(key));
 		}
 
 		@Override
@@ -3604,44 +3946,6 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 	}
 
 	/**
-	 * Iterator that traverses the B+ Tree values from right to left.
-	 *
-	 * @param <V> the type of the values stored in the tree
-	 */
-	static class ReverseTreeValueIterator<V> extends AbstractReverseTreeIterator<V> implements Iterator<V> {
-
-		/**
-		 * Creates a reverse value iterator starting from the rightmost value.
-		 *
-		 * @param cursor the cursor providing the traversal path through the B+ tree
-		 */
-		public ReverseTreeValueIterator(@Nonnull Cursor cursor) {
-			super(cursor);
-		}
-
-		/**
-		 * Creates a reverse value iterator starting from the specified key or the first key lesser than or equal to it.
-		 *
-		 * @param cursor the cursor providing the traversal path through the B+ tree
-		 * @param key    the key to start the iteration from
-		 */
-		public ReverseTreeValueIterator(@Nonnull Cursor cursor, long key) {
-			super(cursor, key);
-		}
-
-		@Override
-		public V next() {
-			if (!this.hasNextElement) {
-				throw new NoSuchElementException("No more elements available");
-			}
-			// read straight from the cached leaf value array - no per-element ThreadLocal accessor call
-			final V value = this.leafValues[this.currentIndex];
-			advance();
-			return value;
-		}
-	}
-
-	/**
 	 * Iterator that traverses the B+ Tree from left to right and provides access to entries (both keys and values).
 	 *
 	 * @param <V> the type of the values stored in the tree
@@ -3655,54 +3959,6 @@ public class TransactionalLongBPlusTree<V> extends AbstractTransactionalBPlusTre
 		 */
 		public ForwardTreeEntryIterator(@Nonnull Cursor cursor) {
 			super(cursor);
-		}
-
-		/**
-		 * Creates a forward entry iterator starting from the specified key or the first key greater than it.
-		 *
-		 * @param cursor the cursor providing the traversal path through the B+ tree
-		 * @param key    the key to start the iteration from
-		 */
-		public ForwardTreeEntryIterator(@Nonnull Cursor cursor, long key) {
-			super(cursor, key);
-		}
-
-		@Override
-		public Entry<V> next() {
-			if (!this.hasNextElement) {
-				throw new NoSuchElementException("No more elements available");
-			}
-			// build straight from the cached leaf arrays - no per-element ThreadLocal accessor call
-			final Entry<V> entry = new Entry<>(this.leafKeys[this.currentIndex], this.leafValues[this.currentIndex]);
-			advance();
-			return entry;
-		}
-	}
-
-	/**
-	 * Iterator that traverses the B+ Tree from right to left and provides access to entries (both keys and values).
-	 *
-	 * @param <V> the type of the values stored in the tree
-	 */
-	static class ReverseTreeEntryIterator<V> extends AbstractReverseTreeIterator<V> implements Iterator<Entry<V>> {
-
-		/**
-		 * Creates a reverse entry iterator starting from the rightmost entry.
-		 *
-		 * @param cursor the cursor providing the traversal path through the B+ tree
-		 */
-		public ReverseTreeEntryIterator(@Nonnull Cursor cursor) {
-			super(cursor);
-		}
-
-		/**
-		 * Creates a reverse entry iterator starting from the specified key or the first key lesser than or equal to it.
-		 *
-		 * @param cursor the cursor providing the traversal path through the B+ tree
-		 * @param key    the key to start the iteration from
-		 */
-		public ReverseTreeEntryIterator(@Nonnull Cursor cursor, long key) {
-			super(cursor, key);
 		}
 
 		@Override

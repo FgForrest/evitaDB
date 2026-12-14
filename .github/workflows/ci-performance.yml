@@ -24,10 +24,10 @@ jobs:
         persist-credentials: false
 
     - name: Setup Java JDK
-      uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0  # setup JDK 17 for building
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0  # setup JDK 21 for building
       with:
          distribution: 'temurin'
-         java-version: '17'
+         java-version: '21'
          cache: 'maven'
 
     - name: Install coreutils

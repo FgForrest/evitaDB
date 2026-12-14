@@ -55,7 +55,6 @@ import java.util.stream.Collectors;
 
 import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.PRICE;
-import static io.evitadb.test.TestTags.SLOW;
 import static io.evitadb.test.TestTags.TRANSACTION;
 import static io.evitadb.utils.AssertionUtils.assertStateAfterCommit;
 import static io.evitadb.utils.AssertionUtils.assertStateAfterRollback;
@@ -78,7 +77,6 @@ class LongRunningPriceSuperIndexTest implements TimeBoundedTestSupport {
 	private final AtomicInteger priceIdSequence = new AtomicInteger(0);
 
 	@ParameterizedTest(name = "PriceSuperIndex should survive generational randomized test applying modifications on it")
-	@Tag(SLOW)
 	@ArgumentsSource(TimeArgumentProvider.class)
 	void generationalProofTest(GenerationalTestInput input) {
 		final int maxPrices = 50;
@@ -139,13 +137,12 @@ class LongRunningPriceSuperIndexTest implements TimeBoundedTestSupport {
 
 	/**
 	 * Generational proof that a **rolled-back** transaction discards every in-transaction price mutation and leaves
-	 * the base index byte-for-byte intact — the atomic-rollback contract of Ref: #569. Each generation rebuilds a fresh
-	 * {@link PriceListAndCurrencyPriceSuperIndex} from the (random-walking) reference model, captures a value oracle of
-	 * that base, applies a random batch of add/remove mutations inside a transaction that is then rolled back, and
-	 * asserts the base index is unchanged and no committed value was published.
+	 * the base index byte-for-byte intact — the atomic-rollback contract a transaction must uphold. Each generation
+	 * rebuilds a fresh {@link PriceListAndCurrencyPriceSuperIndex} from the (random-walking) reference model, captures
+	 * a value oracle of that base, applies a random batch of add/remove mutations inside a transaction that is then
+	 * rolled back, and asserts the base index is unchanged and no committed value was published.
 	 */
 	@ParameterizedTest(name = "PriceSuperIndex rollback discards every in-transaction mutation and leaves the base intact")
-	@Tag(SLOW)
 	@Tag(TRANSACTION)
 	@ArgumentsSource(TimeArgumentProvider.class)
 	void generationalRollbackProofTest(GenerationalTestInput input) {
@@ -344,7 +341,7 @@ class LongRunningPriceSuperIndexTest implements TimeBoundedTestSupport {
 	@Nonnull
 	static PriceIndexSnapshot snapshot(@Nonnull PriceListAndCurrencyPriceSuperIndex index) {
 		return new PriceIndexSnapshot(
-			toList(index.getIndexedPriceIds()),
+			toList(index.getIndexedPriceIds().getArray()),
 			toList(index.getIndexedPriceEntityIds().getArray()),
 			toRecordList(index.getPriceRecords())
 		);

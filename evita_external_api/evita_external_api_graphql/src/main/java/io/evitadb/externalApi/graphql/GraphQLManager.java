@@ -28,11 +28,14 @@ import com.linecorp.armeria.server.HttpService;
 import graphql.GraphQL;
 import graphql.schema.GraphQLSchema;
 import io.evitadb.api.CatalogContract;
+import io.evitadb.api.CatalogState;
+import io.evitadb.api.exception.CatalogGoingLiveException;
 import io.evitadb.api.exception.CatalogRequiresUpgradeException;
 import io.evitadb.api.requestResponse.cdc.ChangeCaptureContent;
 import io.evitadb.api.requestResponse.cdc.ChangeSystemCaptureCriteria;
 import io.evitadb.api.requestResponse.cdc.ChangeSystemCaptureRequest;
 import io.evitadb.core.Evita;
+import io.evitadb.externalApi.api.system.management.TaskStatusWatcher;
 import io.evitadb.core.catalog.UnusableCatalog;
 import io.evitadb.exception.EvitaInternalError;
 import io.evitadb.externalApi.configuration.HeaderOptions;
@@ -55,15 +58,17 @@ import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
-import static io.evitadb.utils.CollectionUtils.createHashMap;
-import static io.evitadb.utils.CollectionUtils.createHashSet;
+import static io.evitadb.utils.CollectionUtils.createConcurrentHashMap;
 
 /**
  * Manages the whole GraphQL API (its endpoints, lifecycle, etc).
@@ -89,6 +94,10 @@ public class GraphQLManager {
 	 * various aspects of the GraphQL API.
 	 */
 	@Nonnull private final GraphQLOptions graphQLConfig;
+	/**
+	 * Server-wide bridge pushing status changes of server tasks to subscribers.
+	 */
+	@Nonnull private final TaskStatusWatcher taskStatusWatcher;
 
 	/**
 	 * GraphQL specific endpoint router.
@@ -98,10 +107,26 @@ public class GraphQLManager {
 	/**
 	 * Already registered catalogs (corresponds to existing endpoints as well)
 	 */
-	@Nonnull private final Set<String> registeredCatalogs = createHashSet(20);
+	@Nonnull private final Set<String> registeredCatalogs = Collections.newSetFromMap(createConcurrentHashMap(20));
 
 	/**
-	 * Completable future that is completed when all initial catalogs are registered.
+	 * Catalogs whose latest attempted publication failed. A successful registration or refresh removes the catalog.
+	 */
+	@Nonnull private final Set<String> failedCatalogs = Collections.newSetFromMap(createConcurrentHashMap(20));
+
+	/**
+	 * Catalogs this manager owes no publication for, because they were already active when it subscribed to catalog
+	 * events and their announcement may have preceded the subscription.
+	 */
+	@Nonnull private final Set<String> catalogsNotOwed = Collections.newSetFromMap(createConcurrentHashMap(20));
+
+	/**
+	 * Whether the system change capture subscription has terminated.
+	 */
+	private volatile boolean catalogRoutingSubscriptionAbandoned;
+
+	/**
+	 * Tracks completion of the initial engine catalog loads for logging.
 	 */
 	private final CompletableFuture<Void> fullyInitialized;
 
@@ -113,12 +138,29 @@ public class GraphQLManager {
 
 	/**
 	 * Statistics for each catalog build.
-	 * The key is the catalog name.
+	 * The key is the catalog name. Concurrent, because live system change capture callbacks add and remove catalogs
+	 * on the capture executor while {@link #emitObservabilityEvents()} iterates them on the thread initializing the
+	 * web API server, for example when an embedded engine is still loading catalogs. Mutations committed before the
+	 * subscription do not overlap: they are replayed synchronously on the subscribing thread.
 	 */
-	@Nonnull private final Map<String, CatalogBuildStatistics> catalogBuildStatistics = createHashMap(20);
+	@Nonnull private final Map<String, CatalogBuildStatistics> catalogBuildStatistics = createConcurrentHashMap(20);
 
-	public GraphQLManager(@Nonnull Evita evita, @Nonnull HeaderOptions headers, @Nonnull GraphQLOptions graphQLConfig) {
+	/**
+	 * Creates this manager, subscribes to catalog changes and publishes the system API.
+	 *
+	 * @param evita engine serving the API
+	 * @param headers HTTP header configuration
+	 * @param graphQLConfig endpoint configuration
+	 * @param taskStatusWatcher server-wide bridge pushing status changes of server tasks
+	 */
+	public GraphQLManager(
+		@Nonnull Evita evita,
+		@Nonnull HeaderOptions headers,
+		@Nonnull GraphQLOptions graphQLConfig,
+		@Nonnull TaskStatusWatcher taskStatusWatcher
+	) {
 		this.evita = evita;
+		this.taskStatusWatcher = taskStatusWatcher;
 		this.graphQLConfig = graphQLConfig;
 
 		this.graphQLRouter = new GraphQLRouter(this.objectMapper, evita, headers);
@@ -138,6 +180,13 @@ public class GraphQLManager {
 				)
 				.build()
 		).subscribe(new SystemGraphQLRefreshingObserver(this));
+
+		// Already active catalogs can have published their live-tail event before this subscription was installed.
+		for (final CatalogContract catalog : this.evita.getCatalogs()) {
+			if (catalog.getCatalogState().isActive()) {
+				this.catalogsNotOwed.add(catalog.getName());
+			}
+		}
 
 		// register initial endpoints
 		registerSystemApi();
@@ -165,12 +214,34 @@ public class GraphQLManager {
 	}
 
 	/**
-	 * Determines whether the current {@code GraphQLManager} instance has been fully initialized.
+	 * Reports whether this manager has settled the catalog's routing obligation.
 	 *
-	 * @return {@code true} if the initialization process is complete, otherwise {@code false}.
+	 * @param catalogName name whose routing is being checked
+	 * @return true if the route is registered, publication failed, this manager owes no publication, or the catalog
+	 *         event subscription has terminated
 	 */
-	public boolean isFullyInitialized() {
-		return this.fullyInitialized.isDone();
+	public boolean isCatalogRoutingSettled(@Nonnull String catalogName) {
+		return this.catalogRoutingSubscriptionAbandoned || this.catalogsNotOwed.contains(catalogName) ||
+			this.failedCatalogs.contains(catalogName) || this.registeredCatalogs.contains(catalogName);
+	}
+
+	/**
+	 * Records termination of the catalog routing subscription.
+	 *
+	 * @param failure error that terminated the subscription, or null for normal completion
+	 */
+	public void catalogRoutingSubscriptionTerminated(@Nullable Throwable failure) {
+		this.catalogRoutingSubscriptionAbandoned = true;
+		if (failure != null) {
+			final List<String> unpublishedCatalogs = this.evita.getCatalogs().stream()
+				.filter(catalog -> catalog.getCatalogState().isActive())
+				.map(CatalogContract::getName)
+				.filter(name -> !this.registeredCatalogs.contains(name))
+				.sorted()
+				.toList();
+			log.error("GraphQL catalog routing subscription failed. Active catalogs GraphQL has not activated: {}",
+				unpublishedCatalogs, failure);
+		}
 	}
 
 	/**
@@ -180,6 +251,18 @@ public class GraphQLManager {
 	 */
 	public boolean isCatalogRegistered(@Nonnull String catalogName) {
 		return this.registeredCatalogs.contains(catalogName);
+	}
+
+	/**
+	 * Returns the current engine state under a catalog name, which may be ahead of a queued host event.
+	 * The system observer uses this to preserve endpoints of a later active catalog incarnation.
+	 *
+	 * @param catalogName name whose current binding is inspected
+	 * @return current catalog state, or empty when the name no longer exists
+	 */
+	@Nonnull
+	public Optional<CatalogState> getCatalogState(@Nonnull String catalogName) {
+		return this.evita.getCatalogState(catalogName);
 	}
 
 	@Nonnull
@@ -194,7 +277,9 @@ public class GraphQLManager {
 		final long instanceBuildStartTime = System.currentTimeMillis();
 
 		final long schemaBuildStartTime = System.currentTimeMillis();
-		final GraphQLSchema schema = new SystemGraphQLSchemaBuilder(this.graphQLConfig, this.evita).build();
+		final GraphQLSchema schema = new SystemGraphQLSchemaBuilder(
+			this.graphQLConfig, this.evita, this.taskStatusWatcher
+		).build();
 		final long schemaBuildDuration = System.currentTimeMillis() - schemaBuildStartTime;
 
 		this.graphQLRouter.registerSystemApi(new SystemGraphQLBuilder(schema).build(this.graphQLConfig));
@@ -209,7 +294,16 @@ public class GraphQLManager {
 	}
 
 	/**
-	 * Registers new Evita catalog to API. It creates new endpoint and {@link GraphQL} instance for it.
+	 * Builds and publishes the GraphQL endpoints for a catalog. An unusable catalog is skipped and stays owed. A failed
+	 * build marks the catalog's publication failed, which settles its routing until a later registration or refresh
+	 * succeeds: an internal error is logged and the partial registration cleaned up, any other failure propagates.
+	 * A {@link CatalogGoingLiveException} propagates without the mark and leaves the catalog owed; the host event that
+	 * announces the live catalog triggers its publication.
+	 *
+	 * @param catalogName name of the catalog to publish
+	 * @return true when published, false when skipped or publication failed with an internal error
+	 * @throws GraphQLInternalError when the catalog is already registered
+	 * @throws CatalogGoingLiveException when access is interrupted by the catalog going live
 	 */
 	public boolean registerCatalog(@Nonnull String catalogName) {
 		final CatalogContract catalog = this.evita.getCatalogInstanceOrThrowException(catalogName);
@@ -236,7 +330,6 @@ public class GraphQLManager {
 				this.objectMapper
 			).build(this.graphQLConfig);
 
-			this.graphQLRouter.registerCatalogApi(catalogName, GraphQLInstanceType.DATA, dataApi);
 			final long dataApiInstanceBuildDuration = System.currentTimeMillis() - dataApiInstanceBuildStartTime;
 
 			// build schema API instance
@@ -252,7 +345,7 @@ public class GraphQLManager {
 				this.objectMapper
 			).build(this.graphQLConfig);
 
-			this.graphQLRouter.registerCatalogApi(catalogName, GraphQLInstanceType.SCHEMA, schemaApi);
+			this.graphQLRouter.registerCatalogApi(catalogName, dataApi, schemaApi);
 			final long schemaApiInstanceBuildDuration = System.currentTimeMillis() - schemaApiInstanceBuildStartTime;
 
 			this.registeredCatalogs.add(catalogName);
@@ -271,20 +364,37 @@ public class GraphQLManager {
 				() -> new GraphQLInternalError("No build statistics found for catalog `" + catalogName + "`")
 			);
 			this.catalogBuildStatistics.put(catalogName, schemaBuildStatistics);
+			this.failedCatalogs.remove(catalogName);
 			return true;
+		} catch (CatalogGoingLiveException ex) {
+			throw ex;
 		} catch (EvitaInternalError ex) {
+			this.failedCatalogs.add(catalogName);
 			// log and skip the catalog entirely
 			log.error("Catalog `" + catalogName + "` is corrupted and will not accessible by GraphQL API.", ex);
 
-			// cleanup corrupted paths
+			// cleanup corrupted paths and registration bookkeeping
+			this.registeredCatalogs.remove(catalogName);
 			this.graphQLRouter.unregisterCatalogApis(catalogName);
 			this.catalogBuildStatistics.remove(catalogName);
 			return false;
+		} catch (Throwable ex) {
+			this.failedCatalogs.add(catalogName);
+			throw ex;
 		}
 	}
 
 	/**
-	 * Refreshes already registered catalog endpoint and its {@link GraphQL} instance.
+	 * Rebuilds the DATA and SCHEMA {@link GraphQL} instances of a registered catalog and swaps them in behind its
+	 * existing endpoints. Both instances are built before either is swapped, so a build failure propagates and leaves
+	 * the previous instances serving. Any failure other than a {@link CatalogGoingLiveException} also marks the
+	 * catalog's publication failed, which settles its routing even if the caller then withdraws the endpoints; a
+	 * successful rebuild clears the mark. A catalog that is not registered yet is registered by
+	 * {@link #registerCatalog(String)} instead.
+	 *
+	 * @param catalogName name of the catalog to refresh or register
+	 * @return true when the catalog's APIs are published afterwards, false only when the fallback registration skipped
+	 *         the catalog or failed with an internal error
 	 */
 	public boolean refreshCatalog(@Nonnull String catalogName) {
 		final boolean catalogRegistered = this.registeredCatalogs.contains(catalogName);
@@ -295,6 +405,25 @@ public class GraphQLManager {
 			return registerCatalog(catalogName);
 		}
 
+		try {
+			this.rebuildCatalogApis(catalogName);
+			this.failedCatalogs.remove(catalogName);
+			return true;
+		} catch (CatalogGoingLiveException ex) {
+			throw ex;
+		} catch (Throwable ex) {
+			this.failedCatalogs.add(catalogName);
+			throw ex;
+		}
+	}
+
+	/**
+	 * Rebuilds the DATA and SCHEMA {@link GraphQL} instances of a registered catalog, swaps them in behind its
+	 * existing endpoints and refreshes its build statistics.
+	 *
+	 * @param catalogName name of the registered catalog
+	 */
+	private void rebuildCatalogApis(@Nonnull String catalogName) {
 		final CatalogContract catalog = this.evita.getCatalogInstanceOrThrowException(catalogName);
 
 		// rebuild data API instance
@@ -310,7 +439,6 @@ public class GraphQLManager {
 			this.objectMapper
 		).build(this.graphQLConfig);
 
-		this.graphQLRouter.refreshCatalogApi(catalogName, GraphQLInstanceType.DATA, newDataApi);
 		final long dataApiInstanceBuildDuration = System.currentTimeMillis() - dataApiInstanceBuildStartTime;
 
 		// rebuild schema API instance
@@ -326,8 +454,11 @@ public class GraphQLManager {
 			this.objectMapper
 		).build(this.graphQLConfig);
 
-		this.graphQLRouter.refreshCatalogApi(catalogName, GraphQLInstanceType.SCHEMA, newSchemaApi);
 		final long schemaApiInstanceBuildDuration = System.currentTimeMillis() - schemaApiInstanceBuildStartTime;
+
+		// Publish both completed instances through the references retained by HTTP and WebSocket handlers.
+		this.graphQLRouter.refreshCatalogApi(catalogName, GraphQLInstanceType.DATA, newDataApi);
+		this.graphQLRouter.refreshCatalogApi(catalogName, GraphQLInstanceType.SCHEMA, newSchemaApi);
 
 		// build metrics
 		final CatalogBuildStatistics buildStatistics = this.catalogBuildStatistics.get(catalogName);
@@ -343,8 +474,6 @@ public class GraphQLManager {
 			schemaApiSchemaBuildDuration,
 			countGraphQLSchemaLines(schemaApiSchema)
 		);
-
-		return true;
 	}
 
 	/**
@@ -382,7 +511,10 @@ public class GraphQLManager {
 			this.systemBuildStatistics.markAsReported();
 		}
 
-		this.catalogBuildStatistics.keySet().forEach(this::emitObservabilityEvents);
+		// iterate the entries rather than looking each key up: a catalog may be removed concurrently, see the field
+		for (final Map.Entry<String, CatalogBuildStatistics> entry : this.catalogBuildStatistics.entrySet()) {
+			emitCatalogBuiltEvents(entry.getKey(), entry.getValue());
+		}
 	}
 
 	/**
@@ -395,13 +527,25 @@ public class GraphQLManager {
 			buildStatistics != null,
 			() -> new GraphQLInternalError("No build statistics found for catalog `" + catalogName + "`")
 		);
+		emitCatalogBuiltEvents(catalogName, buildStatistics);
+	}
 
+	/**
+	 * Emits the build events of a catalog's data and schema GraphQL APIs from its build statistics.
+	 *
+	 * @param catalogName     name of the catalog the statistics belong to
+	 * @param buildStatistics statistics of the catalog's latest build
+	 */
+	private static void emitCatalogBuiltEvents(
+		@Nonnull String catalogName,
+		@Nonnull CatalogBuildStatistics buildStatistics
+	) {
 		final BuildType buildType = buildStatistics.buildCount().get() == 1 ? BuildType.NEW : BuildType.REFRESH;
 		new BuiltEvent(
 			catalogName,
 			GraphQLInstanceType.DATA,
 			buildType,
-			buildStatistics.dataApiSchemaBuildDuration().get(),
+			buildStatistics.dataApiInstanceBuildDuration().get(),
 			buildStatistics.dataApiSchemaBuildDuration().get(),
 			buildStatistics.dataApiSchemaDslLines().get()
 		).commit();
@@ -409,7 +553,7 @@ public class GraphQLManager {
 			catalogName,
 			GraphQLInstanceType.SCHEMA,
 			buildType,
-			buildStatistics.schemaApiSchemaBuildDuration().get(),
+			buildStatistics.schemaApiInstanceBuildDuration().get(),
 			buildStatistics.schemaApiSchemaBuildDuration().get(),
 			buildStatistics.schemaApiSchemaDslLines().get()
 		).commit();

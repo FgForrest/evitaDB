@@ -26,6 +26,7 @@ package io.evitadb.api.functional.fetch;
 import io.evitadb.api.exception.ContextMissingException;
 import io.evitadb.api.query.Constraint;
 import io.evitadb.api.query.RequireConstraint;
+import io.evitadb.api.query.require.AttributeContent;
 import io.evitadb.api.query.require.ManagedReferencesBehaviour;
 import io.evitadb.api.query.require.ReferenceContent;
 import io.evitadb.api.requestResponse.EvitaRequest.ReferenceContentKey;
@@ -43,6 +44,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import javax.annotation.Nonnull;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Locale;
@@ -95,7 +97,7 @@ class EntityLazyLoadFunctionalTest extends AbstractEntityFetchingFunctionalTest 
 				assertEquals(1, productByPk.getRecordData().size());
 				assertEquals(1, productByPk.getTotalRecordCount());
 
-				final SealedEntity product = productByPk.getRecordData().get(0);
+				final SealedEntity product = productByPk.getRecordData().getFirst();
 				assertProduct(product, entitiesMatchingTheRequirements[0], false, false, false, false);
 
 				final SealedEntity enrichedProduct = session.enrichEntity(product, attributeContentAll());
@@ -135,7 +137,7 @@ class EntityLazyLoadFunctionalTest extends AbstractEntityFetchingFunctionalTest 
 				assertEquals(1, productByPk.getRecordData().size());
 				assertEquals(1, productByPk.getTotalRecordCount());
 
-				final SealedEntity product = productByPk.getRecordData().get(0);
+				final SealedEntity product = productByPk.getRecordData().getFirst();
 				assertProduct(product, entitiesMatchingTheRequirements[0], false, false, false, false);
 
 				final SealedEntity enrichedProduct = session.enrichEntity(product, attributeContentAll());
@@ -147,6 +149,58 @@ class EntityLazyLoadFunctionalTest extends AbstractEntityFetchingFunctionalTest 
 				);
 				assertThrows(
 					ContextMissingException.class, () -> enrichedProduct.getAttribute(ATTRIBUTE_NAME, Locale.ENGLISH));
+				return null;
+			}
+		);
+	}
+
+	/**
+	 * Verifies that `enrichEntity` and `enrichOrLimitEntity` accept a requirement array whose runtime component type
+	 * is narrower than `EntityContentRequire` while still propagating the locale of the enriched entity.
+	 *
+	 * @param evita            the instance holding the catalog with the hundred products
+	 * @param originalProducts the generated products, read back with all their content, as the expected values
+	 */
+	@DisplayName("Localized attributes can be lazy loaded with a narrower requirement array")
+	@UseDataSet(HUNDRED_PRODUCTS)
+	@Test
+	void shouldLazyLoadLocalizedAttributesWithNarrowerRequirementArray(
+		@Nonnull Evita evita, @Nonnull List<SealedEntity> originalProducts
+	) {
+		final SealedEntity originalProduct = originalProducts.stream()
+			.filter(it -> it.getAttribute(ATTRIBUTE_NAME, LOCALE_CZECH) != null)
+			.findFirst()
+			.orElseThrow();
+		final String expectedName = originalProduct.getAttribute(ATTRIBUTE_NAME, LOCALE_CZECH);
+
+		evita.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				final SealedEntity product = session.queryOneSealedEntity(
+					query(
+						collection(Entities.PRODUCT),
+						filterBy(
+							entityPrimaryKeyInSet(originalProduct.getPrimaryKey()),
+							entityLocaleEquals(LOCALE_CZECH)
+						),
+						require(entityFetch())
+					)
+				).orElseThrow();
+				assertProduct(product, originalProduct.getPrimaryKey(), false, false, false, false);
+				final AttributeContent[] requirements = {attributeContent(ATTRIBUTE_NAME)};
+
+				assertAll(
+					() -> {
+						final SealedEntity enrichedProduct = session.enrichEntity(product, requirements);
+						assertEquals(expectedName, enrichedProduct.getAttribute(ATTRIBUTE_NAME, LOCALE_CZECH));
+						assertEquals(expectedName, enrichedProduct.getAttribute(ATTRIBUTE_NAME));
+					},
+					() -> {
+						final SealedEntity enrichedProduct = session.enrichOrLimitEntity(product, requirements);
+						assertEquals(expectedName, enrichedProduct.getAttribute(ATTRIBUTE_NAME, LOCALE_CZECH));
+						assertEquals(expectedName, enrichedProduct.getAttribute(ATTRIBUTE_NAME));
+					}
+				);
 				return null;
 			}
 		);
@@ -178,7 +232,7 @@ class EntityLazyLoadFunctionalTest extends AbstractEntityFetchingFunctionalTest 
 				assertEquals(1, productByPk.getRecordData().size());
 				assertEquals(1, productByPk.getTotalRecordCount());
 
-				final SealedEntity product = productByPk.getRecordData().get(0);
+				final SealedEntity product = productByPk.getRecordData().getFirst();
 				assertProduct(product, entitiesMatchingTheRequirements[0], false, false, false, false);
 				final SealedEntity enrichedProduct = session.enrichEntity(product, associatedDataContentAll());
 				assertProduct(enrichedProduct, entitiesMatchingTheRequirements[0], false, true, false, false);
@@ -218,7 +272,7 @@ class EntityLazyLoadFunctionalTest extends AbstractEntityFetchingFunctionalTest 
 				assertEquals(1, productByPk.getRecordData().size());
 				assertEquals(1, productByPk.getTotalRecordCount());
 
-				final SealedEntity product = productByPk.getRecordData().get(0);
+				final SealedEntity product = productByPk.getRecordData().getFirst();
 				assertProduct(product, entitiesMatchingTheRequirements[0], false, false, false, false);
 				final SealedEntity enrichedProduct = session.enrichEntity(product, associatedDataContentAll());
 				assertNotNull(enrichedProduct.getAssociatedData(ASSOCIATED_DATA_LABELS, LOCALE_CZECH));
@@ -267,7 +321,7 @@ class EntityLazyLoadFunctionalTest extends AbstractEntityFetchingFunctionalTest 
 				assertEquals(1, productByPk.getRecordData().size());
 				assertEquals(1, productByPk.getTotalRecordCount());
 
-				final SealedEntity product = productByPk.getRecordData().get(0);
+				final SealedEntity product = productByPk.getRecordData().getFirst();
 				assertProduct(product, entitiesMatchingTheRequirements[0], false, false, false, false);
 
 				final SealedEntity enrichedProduct = session.enrichEntity(product, associatedDataContentAll());
@@ -322,7 +376,7 @@ class EntityLazyLoadFunctionalTest extends AbstractEntityFetchingFunctionalTest 
 					)
 				);
 
-				final SealedEntity product = productByPk.getRecordData().get(0);
+				final SealedEntity product = productByPk.getRecordData().getFirst();
 				assertProduct(product, entitiesMatchingTheRequirements[0], false, false, false, false);
 
 				final SealedEntity enrichedProduct1 = session.enrichEntity(
@@ -377,7 +431,7 @@ class EntityLazyLoadFunctionalTest extends AbstractEntityFetchingFunctionalTest 
 				assertEquals(1, productByPk.getRecordData().size());
 				assertEquals(1, productByPk.getTotalRecordCount());
 
-				final SealedEntity product = productByPk.getRecordData().get(0);
+				final SealedEntity product = productByPk.getRecordData().getFirst();
 				assertThrows(ContextMissingException.class, product::getPrices);
 
 				final SealedEntity enrichedProduct = session.enrichEntity(product, priceContentAll());
@@ -435,7 +489,7 @@ class EntityLazyLoadFunctionalTest extends AbstractEntityFetchingFunctionalTest 
 				assertEquals(1, productByPk.getRecordData().size());
 				assertEquals(1, productByPk.getTotalRecordCount());
 
-				final SealedEntity returnedProduct = productByPk.getRecordData().get(0);
+				final SealedEntity returnedProduct = productByPk.getRecordData().getFirst();
 				assertThrows(ContextMissingException.class, returnedProduct::getPrices);
 
 				final SealedEntity enrichedProduct = session.enrichEntity(
@@ -475,7 +529,7 @@ class EntityLazyLoadFunctionalTest extends AbstractEntityFetchingFunctionalTest 
 				assertEquals(1, productByPk.getRecordData().size());
 				assertEquals(1, productByPk.getTotalRecordCount());
 
-				final SealedEntity product = productByPk.getRecordData().get(0);
+				final SealedEntity product = productByPk.getRecordData().getFirst();
 				assertFalse(product.referencesAvailable());
 				assertThrows(ContextMissingException.class, product::getReferences);
 
@@ -536,7 +590,7 @@ class EntityLazyLoadFunctionalTest extends AbstractEntityFetchingFunctionalTest 
 				);
 				assertEquals(1, productByPk.getRecordData().size());
 
-				final SealedEntity product = productByPk.getRecordData().get(0);
+				final SealedEntity product = productByPk.getRecordData().getFirst();
 				final SealedEntity theEntity = originalProducts
 					.stream()
 					.filter(it -> Objects.equals(it.getPrimaryKey(), entitiesMatchingTheRequirements[0]))
@@ -599,7 +653,7 @@ class EntityLazyLoadFunctionalTest extends AbstractEntityFetchingFunctionalTest 
 				);
 				assertEquals(1, productByPk.getRecordData().size());
 
-				final SealedEntity product = productByPk.getRecordData().get(0);
+				final SealedEntity product = productByPk.getRecordData().getFirst();
 				final SealedEntity theEntity = originalProducts
 					.stream()
 					.filter(it -> Objects.equals(it.getPrimaryKey(), entitiesMatchingTheRequirements[0]))
@@ -668,7 +722,7 @@ class EntityLazyLoadFunctionalTest extends AbstractEntityFetchingFunctionalTest 
 				);
 				assertEquals(1, productByPk.getRecordData().size());
 
-				final SealedEntity product = productByPk.getRecordData().get(0);
+				final SealedEntity product = productByPk.getRecordData().getFirst();
 				final SealedEntity theEntity = originalProducts
 					.stream()
 					.filter(it -> Objects.equals(it.getPrimaryKey(), entitiesMatchingTheRequirements[0]))
@@ -737,7 +791,7 @@ class EntityLazyLoadFunctionalTest extends AbstractEntityFetchingFunctionalTest 
 				);
 				assertEquals(1, productByPk.getRecordData().size());
 
-				final SealedEntity product = productByPk.getRecordData().get(0);
+				final SealedEntity product = productByPk.getRecordData().getFirst();
 				final SealedEntity theEntity = originalProducts
 					.stream()
 					.filter(it -> Objects.equals(it.getPrimaryKey(), entitiesMatchingTheRequirements[0]))
@@ -808,7 +862,7 @@ class EntityLazyLoadFunctionalTest extends AbstractEntityFetchingFunctionalTest 
 				);
 				assertEquals(1, productByPk.getRecordData().size());
 
-				final SealedEntity product = productByPk.getRecordData().get(0);
+				final SealedEntity product = productByPk.getRecordData().getFirst();
 				final SealedEntity theEntity = originalProducts
 					.stream()
 					.filter(it -> Objects.equals(it.getPrimaryKey(), entitiesMatchingTheRequirements[0]))
@@ -875,7 +929,7 @@ class EntityLazyLoadFunctionalTest extends AbstractEntityFetchingFunctionalTest 
 				);
 				assertEquals(1, productByPk.getRecordData().size());
 
-				final SealedEntity product = productByPk.getRecordData().get(0);
+				final SealedEntity product = productByPk.getRecordData().getFirst();
 				final SealedEntity theEntity = originalProducts
 					.stream()
 					.filter(it -> Objects.equals(it.getPrimaryKey(), entitiesMatchingTheRequirements[0]))
@@ -929,7 +983,7 @@ class EntityLazyLoadFunctionalTest extends AbstractEntityFetchingFunctionalTest 
 				// the narrowed read brings in `category` alone, so the enrichment that follows has to go back to the
 				// storage even though "references were fetched before" is already true
 				final SealedEntity narrowed = session.enrichEntity(
-					productByPk.getRecordData().get(0), referenceContent(Entities.CATEGORY));
+					productByPk.getRecordData().getFirst(), referenceContent(Entities.CATEGORY));
 				assertHasNotReferencesTo(narrowed, Entities.BRAND);
 				assertHasNotReferencesTo(narrowed, Entities.STORE);
 
@@ -973,7 +1027,7 @@ class EntityLazyLoadFunctionalTest extends AbstractEntityFetchingFunctionalTest 
 				assertEquals(1, productByPk.getRecordData().size());
 				assertEquals(1, productByPk.getTotalRecordCount());
 
-				final SealedEntity product = productByPk.getRecordData().get(0);
+				final SealedEntity product = productByPk.getRecordData().getFirst();
 				assertFalse(product.referencesAvailable());
 				assertThrows(ContextMissingException.class, product::getReferences);
 
@@ -1110,7 +1164,7 @@ class EntityLazyLoadFunctionalTest extends AbstractEntityFetchingFunctionalTest 
 						)
 					)
 				);
-				final SealedEntity product = productByPk.getRecordData().get(0);
+				final SealedEntity product = productByPk.getRecordData().getFirst();
 
 				// `EntityCollection#enrichEntityInternal` skips the storage round trip of an enrichment that widens
 				// nothing only when the decorator's catalog version equals the one its collection is pinned to. That

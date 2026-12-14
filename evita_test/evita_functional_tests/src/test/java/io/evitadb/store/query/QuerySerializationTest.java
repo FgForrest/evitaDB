@@ -6,7 +6,7 @@
  *             |  __/\ V /| | || (_| | |_| | |_) |
  *              \___| \_/ |_|\__\__,_|____/|____/
  *
- *   Copyright (c) 2024-2025
+ *   Copyright (c) 2024-2026
  *
  *   Licensed under the Business Source License, Version 1.1 (the "License");
  *   you may not use this file except in compliance with the License.
@@ -27,25 +27,36 @@ import com.esotericsoftware.kryo.Kryo;
 import com.esotericsoftware.kryo.Serializer;
 import com.esotericsoftware.kryo.io.Input;
 import com.esotericsoftware.kryo.io.Output;
+import io.evitadb.api.query.Constraint;
+import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.Query;
+import io.evitadb.api.query.RequireConstraint;
 import io.evitadb.api.query.filter.AttributeSpecialValue;
+import io.evitadb.api.query.filter.EntityHaving;
+import io.evitadb.api.query.filter.GroupHaving;
 import io.evitadb.api.query.filter.HistogramHaving;
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.query.require.DebugMode;
 import io.evitadb.api.query.require.FacetStatisticsDepth;
+import io.evitadb.api.query.require.HierarchyParentsBehaviour;
 import io.evitadb.api.query.require.HistogramBehavior;
 import io.evitadb.api.query.require.ManagedReferencesBehaviour;
 import io.evitadb.api.query.require.PriceContentMode;
 import io.evitadb.api.query.require.QueryPriceMode;
+import io.evitadb.api.query.require.QueryTelemetry;
+import io.evitadb.api.query.require.ReferenceContent;
 import io.evitadb.api.query.require.StatisticsBase;
 import io.evitadb.api.query.require.StatisticsType;
 import io.evitadb.dataType.Scope;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.store.shared.kryo.KryoFactory;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import java.io.ByteArrayOutputStream;
@@ -60,6 +71,9 @@ import org.junit.jupiter.api.Tag;
 
 import static io.evitadb.api.query.QueryConstraints.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static io.evitadb.test.TestTags.STORAGE;
 import static io.evitadb.test.TestTags.QUERY;
@@ -107,7 +121,7 @@ public class QuerySerializationTest {
 	 */
 	private final Kryo kryo = KryoFactory.createKryo(
 		QuerySerializationKryoConfigurer.INSTANCE
-			.andThen((Consumer<Kryo>) k -> k.register(
+			.andThen(k -> k.register(
 				HistogramHaving.class,
 				instantiateHistogramHavingSerializer(),
 				HISTOGRAM_HAVING_LOCAL_ID
@@ -191,7 +205,7 @@ public class QuerySerializationTest {
 					Query.query(collection("a"),
 						require(debug(DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS), entityFetchAll()))),
 				// the head is a whole HeadConstraint subtree, not just the Collection extracted from it —
-				// a serializer that persists only the collection silently drops query labels (issue #1507)
+				// a serializer that persists only the collection silently drops query labels
 				arguments("head(collection + label)",
 					Query.query(head(collection("a"), label("x", "y")))),
 				arguments("head(collection + label) + filter",
@@ -396,8 +410,14 @@ public class QuerySerializationTest {
 				return Stream.of(
 					arguments("inScope wrapping attribute",
 						inScope(Scope.LIVE, attributeEquals("a", "b"))),
+					// refused at execution, but a stored query of this shape must stay readable
+					arguments("inScope nested in inScope",
+						inScope(Scope.LIVE, inScope(Scope.ARCHIVED, attributeEquals("a", "b")))),
 					arguments("scope (LIVE, ARCHIVED)",
-						scope(Scope.LIVE, Scope.ARCHIVED))
+						scope(Scope.LIVE, Scope.ARCHIVED)),
+					// the order decides which scope a unique lookup prefers, so it has to survive the round trip
+					arguments("scope (ARCHIVED, LIVE)",
+						scope(Scope.ARCHIVED, Scope.LIVE))
 				);
 			}
 		}
@@ -570,6 +590,9 @@ public class QuerySerializationTest {
 					entityPrimaryKeyExact(1, 8, 10, 3)),
 				arguments("inScope wrapping attributeNatural",
 					inScope(Scope.LIVE, attributeNatural("a", OrderDirection.ASC))),
+				// refused at execution, but a stored query of this shape must stay readable
+				arguments("inScope nested in inScope",
+					inScope(Scope.LIVE, inScope(Scope.ARCHIVED, attributeNatural("a", OrderDirection.ASC)))),
 				arguments("priceNatural",
 					priceNatural(OrderDirection.ASC)),
 				arguments("random",
@@ -593,6 +616,11 @@ public class QuerySerializationTest {
 							orderBy(attributeNatural("a", OrderDirection.DESC))),
 						segment(entityHaving(attributeEquals("a", "b")),
 							orderBy(attributeNatural("a", OrderDirection.DESC)), limit(10))
+					)),
+				// nested segments are rejected only when the query is planned - a stored query must stay readable
+				arguments("segments (nested, rejected at planning)",
+					segments(
+						segment(orderBy(segments(segment(orderBy(attributeNatural("a", OrderDirection.DESC))))))
 					))
 			);
 		}
@@ -739,6 +767,111 @@ public class QuerySerializationTest {
 						entityFetch(referenceContentWithAttributes("a",
 							filterBy(attributeEquals("a", "b")), entityFetchAll(), page(1, 20)))),
 
+					// ManagedReferencesBehaviour is an argument of the constraint, so a non-default
+					// value must survive the round-trip in every shape the serializer reconstructs -
+					// no reference name, a single name, and several names - in the combinations of
+					// attributeContent / entityFetch / filterBy / orderBy / chunking each shape accepts
+					arguments("referenceContentAll(EXISTING)",
+						entityFetch(referenceContentAll(ManagedReferencesBehaviour.EXISTING))),
+					arguments("referenceContentAll(EXISTING + fetches + page)",
+						entityFetch(referenceContentAll(ManagedReferencesBehaviour.EXISTING,
+							entityFetchAll(), entityGroupFetchAll(), page(1, 20)))),
+					arguments("referenceContentAllWithAttributes(EXISTING + attributeContent)",
+						entityFetch(referenceContentAllWithAttributes(
+							ManagedReferencesBehaviour.EXISTING, attributeContent("a", "b", "c")))),
+					arguments("referenceContentAllWithAttributes(EXISTING + attributeContent + fetches + page)",
+						entityFetch(referenceContentAllWithAttributes(ManagedReferencesBehaviour.EXISTING,
+							attributeContent("a", "b", "c"), entityFetchAll(), entityGroupFetchAll(),
+							page(1, 20)))),
+					arguments("referenceContent(EXISTING + name)",
+						entityFetch(referenceContent(ManagedReferencesBehaviour.EXISTING, "a"))),
+					arguments("referenceContent(EXISTING + name + filterBy + orderBy + fetches)",
+						entityFetch(referenceContent(ManagedReferencesBehaviour.EXISTING, "a",
+							filterBy(attributeEquals("a", "b")),
+							orderBy(attributeNatural("a", OrderDirection.ASC)),
+							entityFetchAll(), entityGroupFetchAll()))),
+					arguments("referenceContent(EXISTING + name + fetches + page)",
+						entityFetch(referenceContent(ManagedReferencesBehaviour.EXISTING, "a",
+							entityFetchAll(), entityGroupFetchAll(), page(1, 20)))),
+					arguments("referenceContentWithAttributes(EXISTING + name + filterBy + orderBy + " +
+							"attributeContent + fetches)",
+						entityFetch(referenceContentWithAttributes(ManagedReferencesBehaviour.EXISTING, "a",
+							filterBy(attributeEquals("a", "b")),
+							orderBy(attributeNatural("a", OrderDirection.ASC)),
+							attributeContent("b", "c"), entityFetchAll(), entityGroupFetchAll()))),
+					arguments("referenceContentWithAttributes(EXISTING + name + attributeContent + fetches + page)",
+						entityFetch(referenceContentWithAttributes(ManagedReferencesBehaviour.EXISTING, "a",
+							attributeContent("b", "c"), entityFetchAll(), entityGroupFetchAll(),
+							page(1, 20)))),
+					arguments("referenceContent(EXISTING + names + fetches)",
+						entityFetch(referenceContent(ManagedReferencesBehaviour.EXISTING,
+							new String[] {"a", "b"}, entityFetchAll(), entityGroupFetchAll()))),
+					arguments("referenceContent(EXISTING + page + names)",
+						entityFetch(referenceContent(ManagedReferencesBehaviour.EXISTING,
+							page(1, 20), "a", "b"))),
+					// the two ANY rows are the controls of the block above: ANY is the default behaviour, so
+					// they prove the round trip still returns it where the constructors would have supplied
+					// it anyway, and that the EXISTING rows are not passing on a defaulted value
+					arguments("referenceContentAll(ANY + fetches + page)",
+						entityFetch(referenceContentAll(ManagedReferencesBehaviour.ANY,
+							entityFetchAll(), entityGroupFetchAll(), page(1, 20)))),
+					arguments("referenceContent(ANY + name + filterBy + orderBy + fetches)",
+						entityFetch(referenceContent(ManagedReferencesBehaviour.ANY, "a",
+							filterBy(attributeEquals("a", "b")),
+							orderBy(attributeNatural("a", OrderDirection.ASC)),
+							entityFetchAll(), entityGroupFetchAll()))),
+
+					// the instance name (alias) is an argument of the constraint as well - it is what lets the same
+					// reference be fetched twice under different filters within one entityFetch; the constructor
+					// below is the one EntityFetchRequireResolver of the GraphQL API builds such content with
+					arguments("referenceContent(alias + name)",
+						entityFetch(new ReferenceContent(
+							"primary", ManagedReferencesBehaviour.ANY, new String[]{"a"},
+							new RequireConstraint[0], new Constraint<?>[0]))),
+					arguments("referenceContent(alias + name + filterBy + orderBy + fetches)",
+						entityFetch(new ReferenceContent(
+							"primary", ManagedReferencesBehaviour.ANY, new String[]{"a"},
+							new RequireConstraint[]{entityFetchAll(), entityGroupFetchAll()},
+							new Constraint<?>[]{
+								filterBy(attributeEquals("a", "b")),
+								orderBy(attributeNatural("a", OrderDirection.ASC))
+							}))),
+					arguments("referenceContent(alias + name + attributeContent + fetches + page)",
+						entityFetch(new ReferenceContent(
+							"primary", ManagedReferencesBehaviour.ANY, new String[]{"a"},
+							new RequireConstraint[]{
+								attributeContent("b", "c"), entityFetchAll(), entityGroupFetchAll(), page(1, 20)
+							},
+							new Constraint<?>[0]))),
+					arguments("referenceContent(alias + EXISTING + name + filterBy + page)",
+						entityFetch(new ReferenceContent(
+							"primary", ManagedReferencesBehaviour.EXISTING, new String[]{"a"},
+							new RequireConstraint[]{entityFetchAll(), page(1, 20)},
+							new Constraint<?>[]{filterBy(attributeEquals("a", "b"))}))),
+					// the alias branch of the serializer runs before the reconstruction branches on how many
+					// reference names were written, so it handles any name count; these two rows are the counts
+					// the branch structurally supports that no other row reaches
+					arguments("referenceContent(alias + two names)",
+						entityFetch(new ReferenceContent(
+							"primary", ManagedReferencesBehaviour.ANY, new String[]{"a", "b"},
+							new RequireConstraint[]{entityFetchAll()},
+							new Constraint<?>[0]))),
+					arguments("referenceContent(alias + no name)",
+						entityFetch(new ReferenceContent(
+							"primary", ManagedReferencesBehaviour.EXISTING, new String[0],
+							new RequireConstraint[]{entityFetchAll()},
+							new Constraint<?>[0]))),
+					arguments("referenceContent(two aliases of a single reference)",
+						entityFetch(
+							new ReferenceContent(
+								"cheapest", ManagedReferencesBehaviour.ANY, new String[]{"a"},
+								new RequireConstraint[]{entityFetchAll()},
+								new Constraint<?>[]{filterBy(attributeEquals("a", "b"))}),
+							new ReferenceContent(
+								"newest", ManagedReferencesBehaviour.EXISTING, new String[]{"a"},
+								new RequireConstraint[]{entityFetchAll()},
+								new Constraint<?>[]{filterBy(attributeEquals("a", "c"))}))),
+
 					arguments("priceContentAll",
 						entityFetch(priceContentAll())),
 					arguments("priceContent(NONE)",
@@ -763,6 +896,28 @@ public class QuerySerializationTest {
 					arguments("hierarchyContent(stopAt node filterBy + entityFetchAll)",
 						entityFetch(hierarchyContent(
 							stopAt(node(filterBy(attributeEquals("a", "b")))), entityFetchAll()))),
+					arguments("hierarchyContent(COMPLETE)",
+						entityFetch(hierarchyContent(HierarchyParentsBehaviour.COMPLETE))),
+					arguments("hierarchyContent(MATCHING)",
+						entityFetch(hierarchyContent(HierarchyParentsBehaviour.MATCHING))),
+					arguments("hierarchyContent(COMPLETE + stopAt distance)",
+						entityFetch(hierarchyContent(HierarchyParentsBehaviour.COMPLETE, stopAt(distance(1))))),
+					arguments("hierarchyContent(COMPLETE + entityFetchAll)",
+						entityFetch(hierarchyContent(HierarchyParentsBehaviour.COMPLETE, entityFetchAll()))),
+					arguments("hierarchyContent(MATCHING + entityFetchAll)",
+						entityFetch(hierarchyContent(HierarchyParentsBehaviour.MATCHING, entityFetchAll()))),
+					arguments("hierarchyContent(COMPLETE + stopAt distance + entityFetchAll)",
+						entityFetch(hierarchyContent(
+							HierarchyParentsBehaviour.COMPLETE, stopAt(distance(1)), entityFetchAll()))),
+					arguments("hierarchyContent(MATCHING + stopAt distance)",
+						entityFetch(hierarchyContent(HierarchyParentsBehaviour.MATCHING, stopAt(distance(1))))),
+					// the behaviour is written after a child that carries a nested filter of its own, which is where a
+					// mistake in the trailing-field layout of the serializer would surface
+					arguments("hierarchyContent(COMPLETE + stopAt node filterBy + entityFetchAll)",
+						entityFetch(hierarchyContent(
+							HierarchyParentsBehaviour.COMPLETE,
+							stopAt(node(filterBy(attributeEquals("a", "b")))),
+							entityFetchAll()))),
 
 					arguments("dataInLocalesAll",
 						entityFetch(dataInLocalesAll())),
@@ -775,6 +930,92 @@ public class QuerySerializationTest {
 						entityGroupFetchAll()),
 					arguments("entityGroupFetch(attributeContentAll + priceContentAll)",
 						entityGroupFetch(attributeContentAll(), priceContentAll()))
+				);
+			}
+
+			/**
+			 * A `referenceContent` carrying several reference names, or none at all, is reconstructed by a
+			 * different branch of the serializer than the single-name and aliased shapes the rows above cover.
+			 * Those branches must carry the filter and the order they read off the stream, exactly as the
+			 * aliased branch does, or a constraint of this shape would not survive a recording intact.
+			 *
+			 * No public factory produces a multi-name `referenceContent` carrying a filter, which is why the
+			 * fixture is assembled through `getCopyWithNewChildren` - the entry point the constraint-rewriting
+			 * visitors use, and the only way such an instance is reached in practice.
+			 */
+			@Test
+			@DisplayName("a multi-name referenceContent keeps its filter and order across a round trip")
+			void shouldKeepFilterAndOrderOnAMultiNameReferenceContent() {
+				final ReferenceContent base = new ReferenceContent(
+					null, ManagedReferencesBehaviour.EXISTING, new String[]{"a", "b"},
+					new RequireConstraint[]{entityFetchAll()}, new Constraint<?>[0]
+				);
+				final ReferenceContent original = (ReferenceContent) base.getCopyWithNewChildren(
+					new RequireConstraint[]{entityFetchAll()},
+					new Constraint<?>[]{
+						filterBy(attributeEquals("a", "b")),
+						orderBy(attributeNatural("a", OrderDirection.ASC))
+					}
+				);
+				assertTrue(original.getFilterBy().isPresent());
+				assertTrue(original.getOrderBy().isPresent());
+
+				assertSerializationRound(original);
+			}
+		}
+
+		/**
+		 * The optional `spacing` child of `page`, which controls where gaps are inserted into a page of
+		 * results. It is a child of the constraint and therefore part of its equality, so losing it makes a
+		 * replayed query a different query.
+		 */
+		@Nested
+		@DisplayName("paging")
+		class Paging {
+
+			/**
+			 * The control: a page carrying no spacing survives untouched, so the two cases below cannot be
+			 * explained by the page serializer being broken outright.
+			 */
+			@Test
+			@DisplayName("a page without spacing survives a round trip")
+			void shouldRoundTripAPageWithoutSpacing() {
+				assertSerializationRound(page(1, 20));
+			}
+
+			/**
+			 * The spacing travels as the trailing field of the page payload, and each of its gaps carries the
+			 * page-number expression that decides where the gap falls. The expression is written as its own
+			 * source text, so a page with spacing survives a recording without any expression registration of
+			 * its own being chained into the query Kryo.
+			 */
+			@Test
+			@DisplayName("a page keeps its spacing across a round trip")
+			void shouldRoundTripAPageWithSpacing() {
+				assertSerializationRound(page(1, 20, spacing(gap(2, "$pageNumber <= 3"))));
+			}
+
+			/**
+			 * The same page reached through the chunking argument of `referenceContent`, which is where a page
+			 * most often carries a spacing in the first place.
+			 */
+			@Test
+			@DisplayName("a page nested in referenceContent keeps its spacing across a round trip")
+			void shouldRoundTripAPageWithSpacingNestedInReferenceContent() {
+				assertSerializationRound(
+					entityFetch(referenceContent("a", page(1, 20, spacing(gap(2, "$pageNumber <= 3")))))
+				);
+			}
+
+			/**
+			 * Several gaps in one spacing, which is the only shape that proves the gap count is written and
+			 * read back rather than a single gap being assumed.
+			 */
+			@Test
+			@DisplayName("a page keeps every gap of a multi-gap spacing")
+			void shouldRoundTripAPageWithSeveralGaps() {
+				assertSerializationRound(
+					page(1, 20, spacing(gap(2, "$pageNumber <= 3"), gap(1, "$pageNumber > 3")))
 				);
 			}
 		}
@@ -793,6 +1034,9 @@ public class QuerySerializationTest {
 				return Stream.of(
 					arguments("inScope wrapping facetSummary",
 						inScope(Scope.LIVE, facetSummary())),
+					// refused at execution, but a stored query of this shape must stay readable
+					arguments("inScope nested in inScope",
+						inScope(Scope.LIVE, inScope(Scope.ARCHIVED, facetSummary()))),
 
 					arguments("facetSummary(null depth)",
 						facetSummary((FacetStatisticsDepth) null)),
@@ -1071,6 +1315,80 @@ public class QuerySerializationTest {
 					arguments("attributeHistogram(buckets + OPTIMIZED + names)",
 						attributeHistogram(20, HistogramBehavior.OPTIMIZED, "a", "b"))
 				);
+			}
+		}
+
+		@Nested
+		@DisplayName("queryTelemetry")
+		class Telemetry {
+			@ParameterizedTest(name = "{0}")
+			@MethodSource("variants")
+			void shouldRoundTrip(@Nonnull String desc, @Nonnull Object constraint) {
+				assertSerializationRound(constraint);
+			}
+
+			@Nonnull
+			static Stream<Arguments> variants() {
+				return Stream.of(
+					arguments("queryTelemetry()",
+						queryTelemetry()),
+					arguments("queryTelemetry(plan())",
+						queryTelemetry(plan())),
+					arguments("require(queryTelemetry())",
+						require(queryTelemetry())),
+					arguments("require(queryTelemetry(plan()))",
+						require(queryTelemetry(plan())))
+				);
+			}
+
+			@Test
+			@DisplayName("should preserve the formula plan across a replayed recording")
+			void shouldPreserveFormulaPlan() {
+				// the reason the parts of the profile are persisted at all: a recording exists to reproduce what
+				// happened, and a `queryTelemetry(plan())` that silently replays as `queryTelemetry()` reproduces
+				// something else - see QueryTelemetrySerializer
+				final ByteArrayOutputStream os = new ByteArrayOutputStream(64);
+				try (final Output output = new Output(os, 64)) {
+					kryo.writeObject(output, queryTelemetry(plan()));
+				}
+				try (final Input input = new Input(os.toByteArray())) {
+					final QueryTelemetry deserialized = kryo.readObject(input, QueryTelemetry.class);
+					assertEquals(queryTelemetry(plan()), deserialized);
+					assertTrue(deserialized.isPlanRequested());
+				}
+			}
+
+			@Test
+			@DisplayName("should keep reading the constraints that follow a bare queryTelemetry")
+			void shouldKeepReadingTheConstraintsThatFollowABareQueryTelemetry() {
+				// the container writes its child count even when it is zero, so two constraints written back to back
+				// must both read back - a reader consuming more or fewer bytes than the writer produced would shift
+				// the second one
+				final ByteArrayOutputStream os = new ByteArrayOutputStream(64);
+				try (final Output output = new Output(os, 64)) {
+					kryo.writeClassAndObject(output, queryTelemetry());
+					kryo.writeClassAndObject(output, page(2, 10));
+				}
+				try (final Input input = new Input(os.toByteArray())) {
+					assertEquals(queryTelemetry(), kryo.readClassAndObject(input));
+					assertEquals(page(2, 10), kryo.readClassAndObject(input));
+				}
+			}
+
+			@Test
+			@DisplayName("should keep reading the constraints that follow a plan written on its own")
+			void shouldKeepReadingTheConstraintsThatFollowAPlanWrittenOnItsOwn() {
+				// `plan()` has an empty payload, so its class marker is all that identifies it - outside the container
+				// too, where `require(plan())` puts it, and the constraint written after it must read back unshifted
+				final ByteArrayOutputStream os = new ByteArrayOutputStream(64);
+				try (final Output output = new Output(os, 64)) {
+					kryo.writeClassAndObject(output, plan());
+					kryo.writeClassAndObject(output, page(2, 10));
+				}
+				try (final Input input = new Input(os.toByteArray())) {
+					assertEquals(plan(), kryo.readClassAndObject(input));
+					assertEquals(page(2, 10), kryo.readClassAndObject(input));
+				}
 			}
 		}
 
@@ -1355,6 +1673,75 @@ public class QuerySerializationTest {
 							stopAt(distance(1)),
 							statistics(StatisticsType.QUERIED_ENTITY_COUNT))))
 				);
+			}
+		}
+	}
+
+	/**
+	 * Verifies the unchanged single-filter recording format for both scope containers.
+	 *
+	 * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
+	 */
+	@Nested
+	@DisplayName("Scope filter recording compatibility")
+	class SeveralChildrenTest {
+		/**
+		 * A sole child is recorded as it is, so the container reads back unchanged.
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Round-trips a single child unchanged")
+		void shouldRoundTripUnchangedWhenSingleChildRecorded(boolean group) {
+			final FilterConstraint first = attributeEquals("first", true);
+
+			final FilterConstraint single = group ? groupHaving(first) : entityHaving(first);
+
+			assertSerializationRound(single);
+		}
+
+		/**
+		 * The wire format remains one filter: several children are written exactly as an explicit AND of them, and
+		 * read back in that form.
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Writes several children as one conjunction")
+		void shouldRecordOneConjunctionWhenSeveralChildrenGiven(boolean group) {
+			final FilterConstraint first = attributeEquals("first", true);
+			final FilterConstraint second = attributeEquals("second", true);
+			final FilterConstraint several = group ? groupHaving(first, second) : entityHaving(first, second);
+			final FilterConstraint explicit = group
+				? groupHaving(and(first, second))
+				: entityHaving(and(first, second));
+
+			final byte[] recorded = bytes(several);
+
+			assertArrayEquals(bytes(explicit), recorded);
+			try (final Input input = new Input(recorded)) {
+				assertEquals(explicit, kryo.readObject(input, several.getClass()));
+			}
+		}
+
+		/**
+		 * Empty scope filters fail explicitly instead of indexing a missing child.
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Rejects empty scope filter recordings explicitly")
+		void shouldRejectRecordingWhenScopeFilterEmpty(boolean group) {
+			final FilterConstraint empty = group ? new GroupHaving() : new EntityHaving();
+			assertEquals("Cannot serialize an empty " + (group ? "GroupHaving" : "EntityHaving") + " constraint.",
+				assertThrows(EvitaInvalidUsageException.class, () -> bytes(empty)).getMessage());
+		}
+
+		/**
+		 * Encodes a constraint using the production query Kryo configuration.
+		 */
+		@Nonnull
+		private byte[] bytes(@Nonnull Object constraint) {
+			try (final Output output = new Output(256, -1)) {
+				kryo.writeObject(output, constraint);
+				return output.toBytes();
 			}
 		}
 	}

@@ -563,7 +563,7 @@ class LazyHashSetDelegateTest {
 				new LazyHashSet<>(4);
 			set.add("a");
 
-			assertTrue(set.equals(set));
+			assertEquals(set, set);
 		}
 
 		@Test
@@ -596,18 +596,21 @@ class LazyHashSetDelegateTest {
 				new LazyHashSet<>(4);
 
 			// reflexivity: every object must equal itself
-			assertTrue(set.equals(set));
+			assertEquals(set, set);
 		}
 
 		@Test
 		@DisplayName(
 			"Should not equal null when uninitialized"
 		)
+		@SuppressWarnings({"SimplifiableAssertion", "ObjectEqualsNull"})
 		void shouldNotEqualNullWhenUninitialized() {
 			final LazyHashSet<String> set =
 				new LazyHashSet<>(4);
 
 			// no object should ever equal null
+			// deliberately not `assertNotEquals`: with `null` as its first argument it calls no `equals` at all, so
+			// the null check of the class under test would never run
 			assertFalse(set.equals(null));
 		}
 
@@ -623,7 +626,7 @@ class LazyHashSetDelegateTest {
 
 			// uninitialized LazyHashSet is logically empty
 			// and should equal an empty HashSet
-			assertTrue(set.equals(emptyHashSet));
+			assertEquals(set, emptyHashSet);
 		}
 
 		@Test
@@ -639,7 +642,7 @@ class LazyHashSetDelegateTest {
 
 			// two uninitialized (logically empty)
 			// sets should be equal
-			assertTrue(set1.equals(set2));
+			assertEquals(set1, set2);
 		}
 	}
 

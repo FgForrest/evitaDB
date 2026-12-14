@@ -29,14 +29,11 @@ import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntityAttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.GlobalAttributeSchemaContract;
-import io.evitadb.api.requestResponse.schema.builder.InternalSchemaBuilderHelper.MutationCombinationResult;
 import io.evitadb.api.requestResponse.schema.dto.AttributeSchema;
 import io.evitadb.api.requestResponse.schema.dto.EntityAttributeSchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchemaProvider;
 import io.evitadb.api.requestResponse.schema.dto.GlobalAttributeSchema;
 import io.evitadb.api.requestResponse.schema.mutation.CatalogSchemaMutation;
-import io.evitadb.api.requestResponse.schema.mutation.CombinableCatalogSchemaMutation;
-import io.evitadb.api.requestResponse.schema.mutation.CombinableLocalEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.LocalEntitySchemaMutation;
 import io.evitadb.utils.Assert;
@@ -54,8 +51,16 @@ import java.io.Serial;
  * or {@link GlobalAttributeSchemaContract} in {@link CatalogSchemaContract}.
  * Mutation can be used for altering also the existing {@link AttributeSchemaContract} or
  * {@link GlobalAttributeSchemaContract} alone.
- * Mutation implements {@link CombinableLocalEntitySchemaMutation} allowing to resolve conflicts with the same mutation
- * if the mutation is placed twice in the mutation pipeline.
+ * The mutation never combines with another one: a renamed name stands for two attributes in one pipeline, and a
+ * second rename of the same name addresses an attribute that no longer has it.
+ *
+ * The attribute is moved to the new name, not copied next to the original. The rename is refused with
+ * `InvalidSchemaMutationException` when another attribute holds the new name, when a sortable attribute compound of
+ * the entity or of the reference is made of the attribute, and in a reflected reference for an attribute it inherits,
+ * which can be renamed only in the original reference. While the original of a reflected reference does not exist
+ * yet, its compounds are not checked: a compound left naming a missing attribute is refused by the validation of the
+ * final schema. The values the stored entities hold for the attribute, and the indexes built from them, stay under
+ * the old name until the entities are indexed again - the entity collection logs a warning when it holds any.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
@@ -65,7 +70,7 @@ import java.io.Serial;
 public class ModifyAttributeSchemaNameMutation
 	extends AbstractAttributeSchemaMutation
 	implements EntityAttributeSchemaMutation, GlobalAttributeSchemaMutation, ReferenceAttributeSchemaMutation,
-	CombinableLocalEntitySchemaMutation, CombinableCatalogSchemaMutation, CatalogSchemaMutation {
+	LocalEntitySchemaMutation, LocalCatalogSchemaMutation, CatalogSchemaMutation {
 	@Serial private static final long serialVersionUID = 7259840478218862547L;
 	@Getter @Nonnull private final String newName;
 
@@ -74,33 +79,50 @@ public class ModifyAttributeSchemaNameMutation
 		this.newName = newName;
 	}
 
-	@Nullable
+	/**
+	 * Applies the rename to the entity schema the way every entity attribute mutation is applied.
+	 *
+	 * The override exists so that the entity schema builder does not apply the rename within a run of mutations
+	 * changing one attribute alone: a rename also changes the name the attribute is kept under and is checked against
+	 * the other attributes and the sortable attribute compounds of the entity, so it is applied to the entity schema
+	 * itself.
+	 *
+	 * A rename the entity schema already went through - it uses the global attribute under the new name - is left
+	 * as it is: the write-ahead log records the rename of a global attribute together with the entity schema
+	 * modifications it cascaded into, and its replay cascades the global rename again before it reaches them. Unlike
+	 * the other changes of an attribute, a rename moves it, so a second application would not find it. A mutation
+	 * sent for such an entity schema directly is tolerated the same way, as a removal of an attribute the entity
+	 * schema no longer has is.
+	 */
+	@Nonnull
 	@Override
-	public MutationCombinationResult<LocalCatalogSchemaMutation> combineWith(
-		@Nonnull CatalogSchemaContract currentCatalogSchema, @Nonnull LocalCatalogSchemaMutation existingMutation) {
-		if (existingMutation instanceof ModifyAttributeSchemaNameMutation theExistingMutation &&
-			this.name.equals(theExistingMutation.getName())
-		) {
-			return new MutationCombinationResult<>(null, this);
-		} else {
-			return null;
+	public EntitySchemaContract mutate(
+		@Nonnull CatalogSchemaContract catalogSchema,
+		@Nullable EntitySchemaContract entitySchema
+	) {
+		Assert.isPremiseValid(entitySchema != null, "Entity schema is mandatory!");
+		if (isGlobalRenameAppliedTo(catalogSchema, entitySchema)) {
+			return entitySchema;
 		}
+		return EntityAttributeSchemaMutation.super.mutate(catalogSchema, entitySchema);
 	}
 
-	@Nullable
-	@Override
-	public MutationCombinationResult<LocalEntitySchemaMutation> combineWith(
-		@Nonnull CatalogSchemaContract currentCatalogSchema,
-		@Nonnull EntitySchemaContract currentEntitySchema,
-		@Nonnull LocalEntitySchemaMutation existingMutation
+	/**
+	 * Returns true when this mutation renamed a global attribute and the entity schema already uses that global
+	 * attribute under the new name.
+	 *
+	 * @param catalogSchema the catalog schema the entity schema belongs to
+	 * @param entitySchema  the entity schema the rename is applied to
+	 * @return true when the rename has nothing left to do in the entity schema
+	 */
+	private boolean isGlobalRenameAppliedTo(
+		@Nonnull CatalogSchemaContract catalogSchema,
+		@Nonnull EntitySchemaContract entitySchema
 	) {
-		if (existingMutation instanceof ModifyAttributeSchemaNameMutation theExistingMutation &&
-			this.name.equals(theExistingMutation.getName())
-		) {
-			return new MutationCombinationResult<>(null, this);
-		} else {
-			return null;
-		}
+		return entitySchema.getAttribute(this.name).isEmpty() &&
+			catalogSchema.getAttribute(this.name).isEmpty() &&
+			catalogSchema.getAttribute(this.newName).isPresent() &&
+			entitySchema.getAttribute(this.newName).filter(GlobalAttributeSchemaContract.class::isInstance).isPresent();
 	}
 
 	@Nonnull
@@ -118,6 +140,7 @@ public class ModifyAttributeSchemaNameMutation
 				globalAttributeSchema.getUniquenessTypeInScopes(),
 				globalAttributeSchema.getGlobalUniquenessTypeInScopes(),
 				globalAttributeSchema.getFilterableInScopes(),
+				globalAttributeSchema.getAcceleratorsInScopes(),
 				globalAttributeSchema.getSortableInScopes(),
 				globalAttributeSchema.isLocalized(),
 				globalAttributeSchema.isNullable(),
@@ -135,6 +158,7 @@ public class ModifyAttributeSchemaNameMutation
 				entityAttributeSchema.getDeprecationNotice(),
 				entityAttributeSchema.getUniquenessTypeInScopes(),
 				entityAttributeSchema.getFilterableInScopes(),
+				entityAttributeSchema.getAcceleratorsInScopes(),
 				entityAttributeSchema.getSortableInScopes(),
 				entityAttributeSchema.isLocalized(),
 				entityAttributeSchema.isNullable(),
@@ -152,6 +176,7 @@ public class ModifyAttributeSchemaNameMutation
 				attributeSchema.getDeprecationNotice(),
 				attributeSchema.getUniquenessTypeInScopes(),
 				attributeSchema.getFilterableInScopes(),
+				attributeSchema.getAcceleratorsInScopes(),
 				attributeSchema.getSortableInScopes(),
 				attributeSchema.isLocalized(),
 				attributeSchema.isNullable(),

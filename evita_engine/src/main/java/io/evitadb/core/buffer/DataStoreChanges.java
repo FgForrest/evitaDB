@@ -25,6 +25,7 @@ package io.evitadb.core.buffer;
 
 import com.carrotsearch.hppc.IntObjectHashMap;
 import com.carrotsearch.hppc.IntObjectMap;
+import com.carrotsearch.hppc.LongHashSet;
 import com.carrotsearch.hppc.LongObjectHashMap;
 import com.carrotsearch.hppc.LongObjectMap;
 import com.carrotsearch.hppc.ObjectContainer;
@@ -33,35 +34,43 @@ import com.carrotsearch.hppc.cursors.ObjectCursor;
 import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.transaction.memory.Snapshotable;
 import io.evitadb.core.transaction.memory.UndoJournal;
+import io.evitadb.core.transaction.memory.WarmUpSavepoint;
+import io.evitadb.core.transaction.memory.WarmUpTouchStamped;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.EntityIndex;
 import io.evitadb.index.Index;
 import io.evitadb.index.IndexKey;
+import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
+import io.evitadb.spi.store.catalog.persistence.EntitySchemaContext;
 import io.evitadb.spi.store.catalog.persistence.StorageDescriptor;
 import io.evitadb.spi.store.catalog.persistence.StoragePartPersistenceService;
 import io.evitadb.spi.store.catalog.persistence.storageParts.DeferredRemovalStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.KeyCompressor;
 import io.evitadb.spi.store.catalog.persistence.storageParts.StoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.StoragePartKey;
+import io.evitadb.spi.store.catalog.persistence.storageParts.entity.EntityStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIdsStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexStoragePart;
 import io.evitadb.utils.Assert;
 import lombok.RequiredArgsConstructor;
+import lombok.Getter;
+import lombok.Setter;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import javax.annotation.concurrent.NotThreadSafe;
 import java.io.Serial;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.function.IntFunction;
 
+import static io.evitadb.utils.CollectionUtils.createHashMap;
 import static java.util.Optional.ofNullable;
 
 /**
@@ -77,12 +86,20 @@ import static java.util.Optional.ofNullable;
  * @see DataStoreMemoryBuffer
  */
 @NotThreadSafe
-public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStoreChangesMemento> {
+public class DataStoreChanges
+	implements Snapshotable<DataStoreChanges.DataStoreChangesMemento>, WarmUpTouchStamped {
+	/**
+	 * This structure's first-touch mark for the warm-up savepoint mechanism: the stamp of the
+	 * {@link WarmUpSavepoint} that most recently captured its pre-image. {@link WarmUpTouchStamped}
+	 * carries the requirements the field has to meet, and why breaking one of them corrupts a
+	 * rollback rather than merely slowing it down.
+	 */
+	@Getter @Setter private transient long warmUpTouchStamp;
 	/**
 	 * This map contains index of "dirty" entity indexes - i.e. subset of {@link EntityCollection indexes} that were
 	 * modified and not yet persisted.
 	 */
-	private Map<IndexKey, Index<? extends IndexKey>> dirtyEntityIndexes = new HashMap<>(64);
+	private Map<IndexKey, Index<? extends IndexKey>> dirtyEntityIndexes = createHashMap(64);
 	private IntObjectMap<Index<? extends IndexKey>> dirtyEntityIndexesByPk = new IntObjectHashMap<>(64);
 	/**
 	 * Snapshot of the {@link IndexKey}s that were dirty (acquired for modification) at the most recent
@@ -130,13 +147,25 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 	 */
 	@Nonnull private StoragePartPersistenceService<StorageDescriptor> persistenceService;
 	/**
-	 * Undo journal recording the inverse of every dirty-index mutation ({@link #dirtyEntityIndexes} /
-	 * {@link #dirtyEntityIndexesByPk}) while a savepoint is open, so {@link #snapshot()} is `O(1)` (a journal mark)
-	 * instead of deep-copying the whole catalog/collection-wide accumulated dirty-index maps per per-entity savepoint —
-	 * the rollback cliff. Lazily allocated on the first {@link #snapshot()} (null for non-savepoint mutations, which pay
-	 * nothing) and drained back to null when the savepoint commits (see {@link #releaseMemento(DataStoreChangesMemento)}).
+	 * Undo journal recording, while a savepoint is open, the inverse of every change to this layer's revertable
+	 * in-memory state: dirty-index mutations ({@link #dirtyEntityIndexes} / {@link #dirtyEntityIndexesByPk}), trapped
+	 * slot changes, truncations of {@link #pendingIndexRemovalParts}, and the content pre-images of trapped parts
+	 * handed out by reference. That keeps {@link #snapshot()} `O(1)` (a journal mark) instead of deep-copying the whole
+	 * catalog/collection-wide accumulated state per per-entity savepoint — the rollback cliff. Lazily allocated on the
+	 * first {@link #snapshot()} (null for non-savepoint mutations, which pay nothing) and dropped back to null whenever
+	 * it drains empty, on commit and on rollback alike (see {@link #dropUndoJournalWhenDrained()}).
+	 *
+	 * A non-null journal is therefore the signal that a savepoint is open over this layer:
+	 * {@link #journalTrappedContent(long, Class)} relies on it to skip the pre-image copy on every other read.
 	 */
 	@Nullable private UndoJournal undoJournal;
+	/**
+	 * The trapped slots, per storage-part type, whose content pre-image the current savepoint has already journalled
+	 * (see {@link #journalTrappedContent(long, Class)}). A later read of the same slot inside the same savepoint takes
+	 * no further copy. Reset by {@link #snapshot()}, because a new savepoint must capture afresh, and dropped together
+	 * with a drained {@link #undoJournal}.
+	 */
+	@Nullable private Map<Class<? extends StoragePart>, LongHashSet> slotsWithPreImage;
 	/**
 	 * Whether this instance's flush feeds a merge that PRUNES on the dirty-index-key snapshot, and must therefore
 	 * capture {@link #lastCommittedDirtyIndexKeys}. True only for an {@code EntityCollection} diff layer — the shared,
@@ -147,6 +176,25 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 	 * pruning against an empty set.
 	 */
 	private final boolean capturesDirtyIndexKeys;
+	/**
+	 * Supplies the {@link EntitySchema} that deserializing THIS changeset's storage parts needs, or `null` when the
+	 * changeset holds catalog-level parts, which carry neither references nor prices and therefore need no schema.
+	 *
+	 * Only {@link #journalPersistedChange} uses it. Every other read on this class is reached through
+	 * `EntityCollection`'s reader, which establishes the context itself for each fetch (see the
+	 * `EntitySchemaContext.executeWithSchemaContext` calls there); the savepoint's pre-image read is the one read on a
+	 * WRITE path, where no such wrapper exists.
+	 *
+	 * **Why it hangs off the changeset rather than the mutation.** Establishing the context once at the top of a root
+	 * mutation would remove this field, and would be wrong: nested implicit mutations recurse into OTHER collections
+	 * (`LocalMutationExecutorCollector` dispatches `applyMutations` on the entity type an external mutation names),
+	 * so a schema bound once at the top is the wrong schema for every reflected-reference write the same savepoint
+	 * brackets — the schema has to follow the collection, and this changeset is per collection. Folding it into
+	 * the {@link #persistenceService} instead fails for a different reason: that service is swapped on compaction
+	 * (see {@link #setPersistenceService}), so a wrapper captured at construction goes stale, while a supplier that
+	 * is orthogonal to the service survives the swap.
+	 */
+	@Nullable private final Supplier<EntitySchema> entitySchemaSupplier;
 
 	/**
 	 * Creates a buffer whose flush captures no dirty-index-key snapshot — the shared warm-up / non-transactional
@@ -155,7 +203,7 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 	 * @param persistenceService the I/O service records are read from / written to
 	 */
 	public DataStoreChanges(@Nonnull StoragePartPersistenceService<StorageDescriptor> persistenceService) {
-		this(persistenceService, false);
+		this(persistenceService, false, null);
 	}
 
 	/**
@@ -169,8 +217,27 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 		@Nonnull StoragePartPersistenceService<StorageDescriptor> persistenceService,
 		boolean capturesDirtyIndexKeys
 	) {
+		this(persistenceService, capturesDirtyIndexKeys, null);
+	}
+
+	/**
+	 * Creates a data store change buffer that can deserialize its own storage parts while a savepoint is open.
+	 *
+	 * @param persistenceService     the I/O service records are read from / written to
+	 * @param capturesDirtyIndexKeys `true` when this instance's flush feeds a pruning merge and must hand it the keys
+	 *                               of the indexes it persisted (see {@link #capturesDirtyIndexKeys})
+	 * @param entitySchemaSupplier   supplies the schema the savepoint's pre-image read deserializes against, or `null`
+	 *                               for a catalog-level changeset whose parts need none (see
+	 *                               {@link #entitySchemaSupplier})
+	 */
+	public DataStoreChanges(
+		@Nonnull StoragePartPersistenceService<StorageDescriptor> persistenceService,
+		boolean capturesDirtyIndexKeys,
+		@Nullable Supplier<EntitySchema> entitySchemaSupplier
+	) {
 		this.persistenceService = persistenceService;
 		this.capturesDirtyIndexKeys = capturesDirtyIndexKeys;
+		this.entitySchemaSupplier = entitySchemaSupplier;
 	}
 
 	/**
@@ -183,21 +250,36 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 	}
 
 	/**
-	 * Captures the revertable in-memory state of this layer for a per-entity savepoint (see
-	 * {@link io.evitadb.core.transaction.memory.TransactionalLayerMaintainer#openSavepoint()}).
+	 * Captures the revertable in-memory state of this layer for a per-entity savepoint — the transactional one (see
+	 * {@link io.evitadb.core.transaction.memory.TransactionalLayerMaintainer#openSavepoint()}) and, when this instance
+	 * is the warm-up buffer's plain (non-diff) changeset, the non-transactional
+	 * {@link io.evitadb.core.transaction.memory.WarmUpSavepoint} that brackets a bulk-indexing entity mutation.
 	 *
-	 * Only the dirty-index tracking and the trapped storage-part cache are captured — these are the only fields a
-	 * single entity mutation can touch while the savepoint is open: the index executor marks indexes dirty through
-	 * {@link #getOrCreateIndexForModification} / {@link #getIndexForModification} on every modification. Actual
-	 * storage parts are written ({@link #putStoragePart} / {@link #removeStoragePart}) by the storage executor only
-	 * during its `commit()`, which runs after the savepoint has already been committed — so a rolled-back entity never
-	 * persists a storage part and none needs reverting here. The {@link #persistenceService} reference is intentionally
-	 * not part of the memento (it changes only on store compaction, never inside a mutation).
+	 * Only the dirty-index tracking and the trapped storage-part cache are captured — the IN-MEMORY state a single
+	 * entity mutation can touch while the savepoint is open: the index executor marks indexes dirty through
+	 * {@link #getOrCreateIndexForModification} / {@link #getIndexForModification} on every modification, and both
+	 * storage-part entry points maintain the trapped cache.
 	 *
-	 * The captured maps are independent copies so that subsequent mutations of this layer — or a repeated
-	 * {@link #restore(DataStoreChangesMemento)} from the same memento — cannot corrupt the snapshot. The {@link Index}
-	 * values are shared by reference on purpose: their own transactional layers are snapshotted independently, so the
-	 * memento only needs to remember *which* indexes were dirty, not their contents.
+	 * Writes that reach the {@link #persistenceService} directly ({@link #putStoragePart} /
+	 * {@link #removeStoragePart}) are deliberately NOT part of this memento, and are not exempt from rollback either.
+	 * They are issued by the storage executor from its `commit()`, which the collector runs while the savepoint is
+	 * still open and which can fail part-way through an entity that writes several parts — leaving the parts written
+	 * before the failure changed in the trunk. Their pre-image is a STORED RECORD rather than in-memory state, so it
+	 * cannot be rewound by replaying this layer's journal; each one is captured and journalled into the open warm-up
+	 * savepoint at the point of the write instead (see {@link #journalPersistedChange}).
+	 *
+	 * The {@link #persistenceService} reference itself is intentionally not part of the memento (it changes only on
+	 * store compaction, never inside a mutation).
+	 *
+	 * The snapshot copies nothing: BOTH the dirty-index tracking and the trapped storage-part cache are rewound by
+	 * replaying the journal down to the captured mark, so the memento is an `int` and a snapshot costs nothing that
+	 * grows with the accumulated state. The one copy the mechanism makes is per trapped part, not per snapshot: a
+	 * trapped part is handed out by reference and mutated in place, so restoring its slot would not restore its
+	 * content, and a {@link EntityStoragePart#createPreImage() pre-image} of it is journalled when it is read inside
+	 * the savepoint instead (see {@link #journalTrappedContent(long, Class)}). That cost is paid on the read and grows
+	 * with the part, never with the accumulated state. The {@link Index} values are shared by reference on purpose:
+	 * their own transactional layers are snapshotted independently, so the memento only needs to remember *which*
+	 * indexes were dirty, not their contents.
 	 */
 	@Nonnull
 	@Override
@@ -205,19 +287,17 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 		if (this.undoJournal == null) {
 			this.undoJournal = new UndoJournal();
 		}
-		// the dirty-index maps are rewound via the journal (O(1) snapshot); only the trapped-changes cache — which per
-		// this method's contract is not written while a savepoint is open, and is null/small in practice — is copied
-		return new DataStoreChangesMemento(
-			this.undoJournal.mark(),
-			copyTrappedChanges(this.trappedChanges)
-		);
+		// a new savepoint has captured no slot yet - every first read inside it must take its own pre-image
+		this.slotsWithPreImage = null;
+		return new DataStoreChangesMemento(this.undoJournal.mark());
 	}
 
 	/**
 	 * Restores the revertable in-memory state captured by {@link #snapshot()}, discarding any dirty-index tracking and
-	 * trapped storage-part changes made since the snapshot was taken. The dirty-index maps are rewound by replaying the
-	 * journal down to the captured mark; the trapped-changes cache is reinstated from a fresh copy of the memento's
-	 * (independent) copy, so the memento stays reusable for a repeated restore.
+	 * trapped storage-part changes made since the snapshot was taken, by replaying the journal's inverse operations in
+	 * strict reverse down to the captured mark. Because every one of them is an absolute restore of the slot its own
+	 * mutation touched, restoring twice from the same memento yields the same state as restoring once — the second
+	 * replay finds the journal already rewound to the mark and does nothing.
 	 *
 	 * @param memento the state previously captured by {@link #snapshot()}
 	 */
@@ -226,14 +306,14 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 		UndoJournal.assertRestorable(this.undoJournal, memento.mark());
 		if (this.undoJournal != null) {
 			this.undoJournal.rollbackTo(memento.mark());
+			dropUndoJournalWhenDrained();
 		}
-		this.trappedChanges = copyTrappedChanges(memento.trappedChanges());
 	}
 
 	/**
-	 * Releases a closed savepoint's memento (see {@link Snapshotable#releaseMemento(Object)}) - on commit the dirty-index
-	 * changes are kept, so the journal entries recorded since the mark are discarded (never replayed). When the journal
-	 * drains empty it is nulled out, restoring the allocation-free fast path for the rest of the transaction.
+	 * Releases a closed savepoint's memento (see {@link Snapshotable#releaseMemento(Object)}) - on commit the changes
+	 * are kept, so the journal entries recorded since the mark are discarded (never replayed). When the journal drains
+	 * empty it is nulled out, restoring the allocation-free fast path for the rest of the transaction.
 	 *
 	 * @param memento the committed memento previously produced by {@link #snapshot()}
 	 */
@@ -241,32 +321,232 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 	public void releaseMemento(@Nonnull DataStoreChangesMemento memento) {
 		if (this.undoJournal != null) {
 			this.undoJournal.releaseFrom(memento.mark());
-			if (this.undoJournal.isEmpty()) {
-				this.undoJournal = null;
-			}
+			dropUndoJournalWhenDrained();
 		}
 	}
 
 	/**
-	 * Creates an independent copy of the trapped-changes map-of-maps (or returns {@code null} when there is nothing to
-	 * copy). Both the outer map and each inner {@link LongObjectMap} are copied so the result shares no mutable
-	 * structure with the source; the {@link StoragePart} values are immutable enough to share by reference.
+	 * Nulls out {@link #undoJournal} once no savepoint has anything left in it, after a restore and after a release
+	 * alike. A non-null journal is what tells the trapped-part read that a savepoint is open (see
+	 * {@link #journalTrappedContent(long, Class)}), so an empty one left behind would make every read of a trapped part
+	 * outside any savepoint pay for a pre-image no rollback will ever replay.
+	 */
+	private void dropUndoJournalWhenDrained() {
+		if (this.undoJournal != null && this.undoJournal.isEmpty()) {
+			this.undoJournal = null;
+			this.slotsWithPreImage = null;
+		}
+	}
+
+	/**
+	 * Registers this layer with the warm-up savepoint bracketing the current root entity mutation, if one is open, so
+	 * that a failed mutation can be reverted on the non-transactional bulk-indexing path (see {@link WarmUpSavepoint}).
+	 * The registration is idempotent — only the first touch inside a savepoint captures a memento, every later one is
+	 * an `O(1)` no-op.
 	 *
-	 * @param source the trapped-changes structure to copy, may be {@code null}
-	 * @return an independent copy, or {@code null} when {@code source} is {@code null}
+	 * Must be called at the ENTRY of a mutating method, before it changes anything: the {@link #snapshot()} the first
+	 * touch triggers is also what allocates {@link #undoJournal}, and the mutators' own journal pushes are silent until
+	 * it exists.
+	 *
+	 * Called from every method that mutates the state {@link #snapshot()} captures — the dirty-index tracking and the
+	 * trapped storage-part cache — and from the one read that journals into it: handing out a trapped part (see
+	 * {@link #journalTrappedContent(long, Class)}), whose content pre-image must land in the journal this touch
+	 * allocates. Deliberately NOT called from {@link #setPersistenceService} (not part of the memento;
+	 * it changes only on store compaction, never inside an entity mutation) nor from {@link #popTrappedUpdates()} (the
+	 * flush, which runs between entity mutations and drains this layer wholesale rather than mutating it as part of
+	 * one).
+	 *
+	 * On the transactional path this costs a single {@link ThreadLocal} read returning `null`: a warm-up savepoint is
+	 * only ever opened when no transaction is active.
+	 *
+	 * The savepoint is handed back rather than kept private so that the two methods writing THROUGH this layer into the
+	 * persistence service can journal their own record-level inverses off the same read — the pre-image of a stored
+	 * record is not in-memory state and is therefore not covered by the memento this touch captures.
+	 *
+	 * @return the savepoint bracketing the current root entity mutation, or `null` when there is none
 	 */
 	@Nullable
-	private static Map<Class<? extends StoragePart>, LongObjectMap<StoragePart>> copyTrappedChanges(
-		@Nullable Map<Class<? extends StoragePart>, LongObjectMap<StoragePart>> source
+	private WarmUpSavepoint recordWarmUpSavepointTouch() {
+		final WarmUpSavepoint warmUpSavepoint = WarmUpSavepoint.getIfOpen();
+		if (warmUpSavepoint != null) {
+			warmUpSavepoint.recordFirstTouch(this);
+		}
+		return warmUpSavepoint;
+	}
+
+	/**
+	 * Captures the pre-image of ONE `(container type, primary key)` record of the {@link #persistenceService} and
+	 * pushes the inverse restoring it into the open warm-up savepoint. Must be called BEFORE the write it guards.
+	 *
+	 * **Why this is not part of {@link #snapshot()}.** The memento rewinds this layer's own in-memory state; the record
+	 * this method guards lives in the store, and its pre-image can only be obtained by reading it. The read is
+	 * therefore done here, per write, and the inverse goes straight into the savepoint's journal.
+	 *
+	 * The inverse is an ABSOLUTE restore either way — re-put what was there, or remove what was not — which is what
+	 * makes several writes to the same record inside one savepoint replay correctly: under the journal's strict-reverse
+	 * replay the earliest-pushed inverse for a record runs LAST and wins, so the record ends at its pre-savepoint
+	 * value. Removing a record that was already absent is a no-op in the store, so the absent-pre-image inverse is
+	 * total for the removal path as well as for the write path.
+	 *
+	 * **Cost.** Nothing at all when no savepoint is open — the caller has already established that from the single
+	 * {@link ThreadLocal} read it needed anyway. With one open it is one storage read per direct write; for the bulk
+	 * insert of a NEW entity every such read misses in the offset index and never deserializes anything, so the price
+	 * of a full pre-image is paid only where an existing record is genuinely being overwritten.
+	 *
+	 * @param savepoint      the savepoint bracketing the current root entity mutation
+	 * @param catalogVersion the catalog version the record is read from and restored into
+	 * @param primaryKey     the primary key of the record about to change
+	 * @param containerType  the storage-part type of the record about to change
+	 */
+	private void journalPersistedChange(
+		@Nonnull WarmUpSavepoint savepoint,
+		long catalogVersion,
+		long primaryKey,
+		@Nonnull Class<? extends StoragePart> containerType
 	) {
-		if (source == null) {
-			return null;
+		// deserializing a reference or price part resolves its schema from EntitySchemaContext, and THIS read happens
+		// on the write/commit path, which - unlike EntityCollection's reader - establishes no such context. Without
+		// the wrapper the read throws "Entity schema was not initialized in EntitySchemaContext!" for every entity
+		// that carries references or prices, which is every non-trivial corpus.
+		final Supplier<EntitySchema> schemaSupplier = this.entitySchemaSupplier;
+		final StoragePart previous = schemaSupplier == null ?
+			this.persistenceService.getStoragePart(catalogVersion, primaryKey, containerType) :
+			EntitySchemaContext.executeWithSchemaContext(
+				schemaSupplier.get(),
+				() -> this.persistenceService.getStoragePart(catalogVersion, primaryKey, containerType)
+			);
+		if (previous == null) {
+			savepoint.push(
+				() -> this.persistenceService.removeStoragePart(catalogVersion, primaryKey, containerType)
+			);
+		} else {
+			// the loaded part carries its primary key, so re-putting it files it back under the very same key
+			savepoint.push(() -> this.persistenceService.putStoragePart(catalogVersion, previous));
 		}
-		final Map<Class<? extends StoragePart>, LongObjectMap<StoragePart>> copy = new HashMap<>(source.size());
-		for (final Map.Entry<Class<? extends StoragePart>, LongObjectMap<StoragePart>> entry : source.entrySet()) {
-			copy.put(entry.getKey(), new LongObjectHashMap<>(entry.getValue()));
+	}
+
+	/**
+	 * Records the inverse of a pending change to ONE `(container type, primary key)` slot of {@link #trappedChanges},
+	 * so a savepoint rollback puts exactly that slot back. No-op unless a savepoint is open. Must be called BEFORE the
+	 * change, and before the lazily-allocated containers the change may create are allocated.
+	 *
+	 * **Why per slot rather than a copy of the cache.** A first-touch copy of the map-of-maps is `O(accumulated trapped
+	 * parts)` per entity, and warm-up traps parts continuously between flushes — so a copy taken once per entity
+	 * mutation is the `O(N²)` rollback cliff the journal strategy exists to avoid, on the very path this mechanism was
+	 * built for. The slot capture is `O(1)`.
+	 *
+	 * The inverse restores all three levels of lazy structure absolutely: the outer map's reference (which is `null`
+	 * until the first part is trapped and is nulled again by every flush), the presence of the per-type inner map, and
+	 * the slot's own presence and value. That is what lets several writes to the same type — or to a type first seen
+	 * inside the savepoint — replay correctly newest-first, each undoing exactly what it created.
+	 *
+	 * @param containerType the storage-part type whose per-type cache is about to change
+	 * @param primaryKey    the primary key whose slot is about to change
+	 */
+	private void journalTrappedChange(@Nonnull Class<? extends StoragePart> containerType, long primaryKey) {
+		if (this.undoJournal == null) {
+			return;
 		}
-		return copy;
+		final Map<Class<? extends StoragePart>, LongObjectMap<StoragePart>> outer = this.trappedChanges;
+		final LongObjectMap<StoragePart> inner = outer == null ? null : outer.get(containerType);
+		final boolean present = inner != null && inner.containsKey(primaryKey);
+		final StoragePart previous = present ? inner.get(primaryKey) : null;
+		this.undoJournal.push(() -> {
+			this.trappedChanges = outer;
+			if (outer != null) {
+				if (inner == null) {
+					// the per-type cache did not exist before this write - drop the one the write created
+					outer.remove(containerType);
+				} else if (present) {
+					inner.put(primaryKey, previous);
+				} else {
+					inner.remove(primaryKey);
+				}
+			}
+		});
+	}
+
+	/**
+	 * Records the inverse that puts the CURRENT CONTENT of the part trapped under `(containerType, primaryKey)` back
+	 * into its slot, so a savepoint rollback undoes whatever its holder does to that instance from now on. No-op unless
+	 * a savepoint is open over this layer and the slot holds a live part.
+	 *
+	 * {@link #getStoragePart} calls this for every trapped part it hands out. The storage executor calls it, through
+	 * {@link DataStoreMemoryBuffer#journalTrappedContent}, for the parts it fetched BEFORE the root mutation's
+	 * savepoint opened — its constructor reads the entity body, and the collector opens the bracket only afterwards,
+	 * so that read recorded nothing.
+	 *
+	 * **Why the slot journal is not enough.** {@link #journalTrappedChange} restores which instance a slot holds. But
+	 * {@link #getStoragePart} hands out the trapped instance itself, and the storage executor caches it and mutates it
+	 * in place while it applies a mutation — long before (or without ever) putting it back through
+	 * {@link #trapPutStoragePart}. Restoring the slot to that instance restores nothing, so a failed root mutation
+	 * would leave its writes in the part: a later reader in the same transaction sees them, and in WARM_UP the next
+	 * flush persists them. The inverse therefore installs a {@link EntityStoragePart#createPreImage() pre-image}
+	 * taken now, and the mutated instance — held only by the executors of the failed mutation — is dropped.
+	 *
+	 * **Ordering.** The inverse is an absolute restore like every other one in the journal. A later slot change
+	 * inside the same savepoint pushes its own inverse after this one, so the strict-reverse replay runs it first and
+	 * this one last: the slot ends at the pre-image.
+	 *
+	 * **Once per slot and savepoint.** Because the earliest pre-image of a slot runs last and wins, every later one
+	 * would be overwritten on rollback — whichever instance the slot holds by then. So only the first read of a slot
+	 * inside a savepoint takes a copy (see {@link #slotsWithPreImage}). Taking one per read would retain `K` full
+	 * copies of a part read `K` times, which is quadratic when a lookup loop re-reads a large references part per
+	 * iteration.
+	 *
+	 * **Registration.** A non-null {@link #undoJournal} is the signal that a savepoint is open. In WARM_UP the read
+	 * records the layer's first touch, which takes the snapshot that allocates the journal; in a transaction the
+	 * buffer fetches this layer through the write-variant accessor, which records the snapshot before the read (see
+	 * `TransactionalDataStoreMemoryBuffer#fetch`). Either way the journal mark is taken before this push, so the
+	 * rollback replays it.
+	 *
+	 * Only {@link EntityStoragePart} instances are mutated by their readers — they are the only parts the storage
+	 * executor traps — so any other part type is left alone.
+	 *
+	 * @param primaryKey    the primary key of the slot
+	 * @param containerType the storage-part type of the slot
+	 */
+	public void journalTrappedContent(long primaryKey, @Nonnull Class<? extends StoragePart> containerType) {
+		final Map<Class<? extends StoragePart>, LongObjectMap<StoragePart>> outer = this.trappedChanges;
+		final LongObjectMap<StoragePart> slots = outer == null ? null : outer.get(containerType);
+		final StoragePart storagePart = slots == null ? null : slots.get(primaryKey);
+		if (storagePart != null && !(storagePart instanceof RemovedStoragePart)) {
+			journalTrappedContent(slots, primaryKey, storagePart);
+		}
+	}
+
+	/**
+	 * Records the inverse that puts the CURRENT CONTENT of a trapped part back into its slot - see
+	 * {@link #journalTrappedContent(long, Class)} for the public entry and the reasoning.
+	 *
+	 * @param slots       the per-type map of trapped parts that holds `storagePart`
+	 * @param primaryKey  the primary key of the slot
+	 * @param storagePart the trapped instance about to be handed out
+	 */
+	private void journalTrappedContent(
+		@Nonnull LongObjectMap<StoragePart> slots,
+		long primaryKey,
+		@Nonnull StoragePart storagePart
+	) {
+		recordWarmUpSavepointTouch();
+		if (this.undoJournal == null || !(storagePart instanceof EntityStoragePart entityStoragePart)) {
+			return;
+		}
+		Map<Class<? extends StoragePart>, LongHashSet> taken = this.slotsWithPreImage;
+		if (taken == null) {
+			taken = createHashMap(4);
+			this.slotsWithPreImage = taken;
+		}
+		if (!taken.computeIfAbsent(storagePart.getClass(), type -> new LongHashSet(16)).add(primaryKey)) {
+			// this savepoint already holds the earliest pre-image of the slot, which is the one a rollback keeps
+			return;
+		}
+		final Map<Class<? extends StoragePart>, LongObjectMap<StoragePart>> outer = this.trappedChanges;
+		final EntityStoragePart preImage = entityStoragePart.createPreImage();
+		this.undoJournal.push(() -> {
+			this.trappedChanges = outer;
+			slots.put(primaryKey, preImage);
+		});
 	}
 
 	/**
@@ -274,6 +554,14 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 	 * (are dirty) and needs to be persisted into the persistent storage. This is performance optimization that minimizes
 	 * I/O operations for frequently changed data structures such as indexes and these are stored once in a while in
 	 * the moments when it has a sense.
+	 *
+	 * **Order of the returned parts.** The store applies them one by one in iteration order, and a later part wins over
+	 * an earlier one with the same record key. The parts are therefore emitted as: the deferred removals staged by
+	 * dropped indexes ({@link #pendingIndexRemovalParts}), then the {@link #trappedChanges} (which hold the removals
+	 * of a dropped index's manifest and membership bitmaps), then the parts of the dirty indexes. Every removal of a
+	 * dropped index's footprint thus precedes every part a dirty index writes, which is what lets an index installed
+	 * under the primary key of one dropped within the same flush window survive the flush, while whatever part of the
+	 * dropped footprint the new index does not overwrite is reclaimed.
 	 */
 	@Nonnull
 	public TrappedChanges popTrappedUpdates() {
@@ -286,25 +574,15 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 		if (this.capturesDirtyIndexKeys) {
 			captureDirtyIndexKeys(theDirtyEntityIndexes.keySet());
 		}
-		this.dirtyEntityIndexes = new HashMap<>(64);
+		this.dirtyEntityIndexes = createHashMap(64);
 		this.dirtyEntityIndexesByPk = new IntObjectHashMap<>(64);
 
 		final Map<Class<? extends StoragePart>, LongObjectMap<StoragePart>> theTrappedChanges = this.trappedChanges;
 		this.trappedChanges = null;
 
-		for (Index<? extends IndexKey> index : theDirtyEntityIndexes.values()) {
-			index.getModifiedStorageParts(trappedChanges);
-			// advance the index's change-detection baseline to the state we have just collected for this
-			// commit (pop == committed); keeps getModifiedStorageParts a pure read while still closing the
-			// warm-up -> transactional baseline-staleness gap on reused index instances
-			index.notifyFlushed();
-		}
-		if (theTrappedChanges != null) {
-			for (LongObjectMap<StoragePart> changesIndex : theTrappedChanges.values()) {
-				final ObjectContainer<StoragePart> values = changesIndex.values();
-				trappedChanges.addIterator(new LongObjectIterator<>(values.iterator()), values.size());
-			}
-		}
+		// TrappedChanges iterates its single changes first and its iterators after them in the order they were added,
+		// so the removals go in as single changes and the dirty-index parts as the last iterator - see the method
+		// JavaDoc for why every removal must precede them
 
 		// deferred removals staged by dropping whole indexes (sub-index roots + leaf pages) — resolved store-side at drain
 		if (this.pendingIndexRemovalParts != null) {
@@ -313,6 +591,26 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 			for (final StoragePart removal : removals) {
 				trappedChanges.addChangeToStore(removal);
 			}
+		}
+
+		if (theTrappedChanges != null) {
+			for (LongObjectMap<StoragePart> changesIndex : theTrappedChanges.values()) {
+				final ObjectContainer<StoragePart> values = changesIndex.values();
+				trappedChanges.addIterator(new LongObjectIterator<>(values.iterator()), values.size());
+			}
+		}
+
+		final TrappedChanges dirtyIndexParts = new TrappedChanges();
+		for (Index<? extends IndexKey> index : theDirtyEntityIndexes.values()) {
+			index.getModifiedStorageParts(dirtyIndexParts);
+			// advance the index's change-detection baseline to the state we have just collected for this
+			// commit (pop == committed); keeps getModifiedStorageParts a pure read while still closing the
+			// warm-up -> transactional baseline-staleness gap on reused index instances
+			index.notifyFlushed();
+		}
+		final int dirtyIndexPartCount = dirtyIndexParts.getTrappedChangesCount();
+		if (dirtyIndexPartCount > 0) {
+			trappedChanges.addIterator(dirtyIndexParts.getTrappedChangesIterator(), dirtyIndexPartCount);
 		}
 
 		return trappedChanges;
@@ -383,6 +681,10 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 	/**
 	 * Retrieves a storage part from the local trapped changes cache if available, otherwise fetches it from the persistence service.
 	 *
+	 * A trapped part is returned by reference — the very instance this layer keeps — so while a savepoint is open over
+	 * this layer the read also journals an `O(part size)` copy of its current content for the rollback to restore (see
+	 * {@link #journalTrappedContent(long, Class)}).
+	 *
 	 * @param catalogVersion the current version of the catalog to read from
 	 * @param primaryKey primary key of the storage part to retrieve
 	 * @param containerType class type of the storage part container
@@ -399,6 +701,9 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 					if (storagePart instanceof RemovedStoragePart) {
 						return null;
 					}
+					// the caller receives the trapped instance itself and may mutate it in place, so its content is
+					// journalled before it leaves this layer
+					journalTrappedContent(trappedChanges, primaryKey, storagePart);
 					// this transaction wrote the part and is now reading it back - the storage was never touched,
 					// and only this layer can say so (see StorageAccessScope#noteRecordServedFromMemory)
 					StorageAccessScope.noteRecordServedFromMemory(storagePart);
@@ -410,39 +715,11 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 	}
 
 	/**
-	 * Retrieves a storage part as a binary array. The storage part is first searched for in the local trapped changes
-	 * cache. If found, it is serialized and returned unless it is a {@link RemovedStoragePart}; in which case, null is returned.
-	 * If not found in the cache, it fetches the storage part from the persistence service and returns it as a binary array.
-	 *
-	 * @param catalogVersion the current version of the catalog to read from
-	 * @param primaryKey primary key of the storage part to retrieve
-	 * @param containerType class type of the storage part container
-	 * @param <T> type of the storage part container
-	 * @return byte array representing the storage part if found, otherwise null
-	 */
-	@Nullable
-	public <T extends StoragePart> byte[] getStoragePartAsBinary(long catalogVersion, long primaryKey, @Nonnull Class<T> containerType) {
-		if (this.trappedChanges != null) {
-			final LongObjectMap<StoragePart> trappedChanges = this.trappedChanges.get(containerType);
-			if (trappedChanges != null) {
-				final StoragePart storagePart = trappedChanges.get(primaryKey);
-				if (storagePart != null) {
-					if (storagePart instanceof RemovedStoragePart) {
-						return null;
-					}
-					// serializing a part this transaction is holding in memory reads nothing - the bytes the caller
-					// will note are the ones parked here, not ones that came off the disk
-					final byte[] serialized = this.persistenceService.serializeStoragePart(storagePart);
-					StorageAccessScope.noteRecordServedFromMemory(serialized);
-					return serialized;
-				}
-			}
-		}
-		return this.persistenceService.getStoragePartAsBinary(catalogVersion, primaryKey, containerType);
-	}
-
-	/**
 	 * Removes a storage part identified by the given catalog version, primary key, and entity class.
+	 *
+	 * Both halves of what this changes are revertable by an open warm-up savepoint: the trapped-cache slot through the
+	 * layer's own journal, and the stored record through the record-level inverse pushed into the savepoint (see
+	 * {@link #journalPersistedChange}).
 	 *
 	 * @param catalogVersion the version of the catalog to modify
 	 * @param primaryKey the primary key of the storage part to remove
@@ -451,14 +728,24 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 	 * @return true if the storage part was successfully removed, false otherwise
 	 */
 	public <T extends StoragePart> boolean removeStoragePart(long catalogVersion, long primaryKey, @Nonnull Class<T> entityClass) {
+		final WarmUpSavepoint savepoint = recordWarmUpSavepointTouch();
 		if (this.trappedChanges != null) {
-			ofNullable(this.trappedChanges.get(entityClass)).ifPresent(it -> it.remove(primaryKey));
+			final LongObjectMap<StoragePart> containerChanges = this.trappedChanges.get(entityClass);
+			if (containerChanges != null) {
+				journalTrappedChange(entityClass, primaryKey);
+				containerChanges.remove(primaryKey);
+			}
+		}
+		if (savepoint != null) {
+			journalPersistedChange(savepoint, catalogVersion, primaryKey, entityClass);
 		}
 		return this.persistenceService.removeStoragePart(catalogVersion, primaryKey, entityClass);
 	}
 
 	public <T extends StoragePart> boolean trapRemoveStoragePart(long catalogVersion, long primaryKey, @Nonnull Class<T> entityClass) {
-		this.trappedChanges = this.trappedChanges == null ? new HashMap<>(64) : this.trappedChanges;
+		recordWarmUpSavepointTouch();
+		journalTrappedChange(entityClass, primaryKey);
+		this.trappedChanges = this.trappedChanges == null ? createHashMap(64) : this.trappedChanges;
 		if (this.persistenceService.containsStoragePart(catalogVersion, primaryKey, entityClass)) {
 			this.trappedChanges.computeIfAbsent(entityClass, aClass -> new LongObjectHashMap<>(256))
 				.put(
@@ -474,15 +761,47 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 	/**
 	 * Stores the provided storage part and manages any trapped changes related to it.
 	 *
+	 * Both halves of what this changes are revertable by an open warm-up savepoint: the trapped-cache slot through the
+	 * layer's own journal, and the stored record through the record-level inverse pushed into the savepoint (see
+	 * {@link #journalPersistedChange}).
+	 *
 	 * @param catalogVersion the current version of the catalog to write to
 	 * @param value the storage part to store, must not be null
 	 * @param <T> the type of the storage part
 	 */
 	public <T extends StoragePart> void putStoragePart(long catalogVersion, @Nonnull T value) {
 		StoragePart.assertPersistable(value, "data store changes");
+		final WarmUpSavepoint savepoint = recordWarmUpSavepointTouch();
 		if (this.trappedChanges != null) {
-			ofNullable(this.trappedChanges.get(value.getClass()))
-				.ifPresent(it -> it.remove(value.getStoragePartPKOrElseThrowException()));
+			final LongObjectMap<StoragePart> containerChanges = this.trappedChanges.get(value.getClass());
+			if (containerChanges != null) {
+				// the primary key is resolved only inside this branch, because a part the cache never held is not
+				// required to have one and asking for it would throw
+				final long primaryKey = value.getStoragePartPKOrElseThrowException();
+				journalTrappedChange(value.getClass(), primaryKey);
+				containerChanges.remove(primaryKey);
+			}
+		}
+		if (savepoint != null) {
+			final Class<? extends StoragePart> containerType = value.getClass();
+			final Long assignedPrimaryKey = value.getStoragePartPK();
+			if (assignedPrimaryKey == null) {
+				// A part whose primary key is still unassigned has never been read out of the store - on this write
+				// path every such instance is the fallback constructed after a storage miss - so its pre-image is
+				// "absent" by construction and the inverse is to drop whatever record the write files. The key it
+				// gets filed under is computed INSIDE the write, by
+				// StoragePart#computeUniquePartIdAndSet, which sets it on this very instance; the inverse therefore
+				// reads it off the part at rollback time rather than closing over a value that does not exist yet.
+				// A write that failed before assigning one has filed nothing and leaves the inverse a no-op
+				savepoint.push(() -> {
+					final Long createdPrimaryKey = value.getStoragePartPK();
+					if (createdPrimaryKey != null) {
+						this.persistenceService.removeStoragePart(catalogVersion, createdPrimaryKey, containerType);
+					}
+				});
+			} else {
+				journalPersistedChange(savepoint, catalogVersion, assignedPrimaryKey, containerType);
+			}
 		}
 		this.persistenceService.putStoragePart(catalogVersion, value);
 	}
@@ -497,9 +816,11 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 		// this layer retains the object BY REFERENCE and replays that same instance to later readers, so a partial
 		// value refused here is a value that never becomes visible to anybody
 		StoragePart.assertPersistable(value, "transactional overlay");
-		this.trappedChanges = this.trappedChanges == null ? new HashMap<>(64) : this.trappedChanges;
+		recordWarmUpSavepointTouch();
 		final long storagePartPK = value.getStoragePartPKOrElseThrowException();
 		final Class<? extends StoragePart> containerType = value.getClass();
+		journalTrappedChange(containerType, storagePartPK);
+		this.trappedChanges = this.trappedChanges == null ? createHashMap(64) : this.trappedChanges;
 		this.trappedChanges.computeIfAbsent(containerType, aClass -> new LongObjectHashMap<>(256))
 			.put(storagePartPK, value);
 	}
@@ -544,17 +865,18 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 		//noinspection unchecked
 		final I existingIndex = (I) this.dirtyEntityIndexes.get(indexKey);
 		if (existingIndex != null) {
+			// the index is already registered dirty - this call mutates nothing, so nothing has to be captured
 			return existingIndex;
 		}
+		recordWarmUpSavepointTouch();
 		final I createdIndex = accessorWhenMissing.apply(indexKey);
 		Assert.isPremiseValid(
 			createdIndex != null,
 			() -> "Index for key " + indexKey + " was not found in the persistent storage and cannot be registered for modification."
 		);
 		if (this.undoJournal != null) {
-			// capture the exact pre-mutation state of both maps ABSOLUTELY: the by-pk entry may already exist even
-			// though the by-key one does not (removeIndex drops only the by-key entry), and the put below overwrites
-			// it - a plain by-pk remove on rollback would then lose the pre-savepoint entry
+			// capture the exact pre-mutation state of both maps ABSOLUTELY: the put below overwrites whatever the by-pk
+			// slot holds, so a plain by-pk remove on rollback would lose an entry that predates the savepoint
 			final boolean touchesByPk = createdIndex instanceof EntityIndex;
 			final int pk = createdIndex instanceof EntityIndex entityIndex
 				? entityIndex.getPrimaryKey()
@@ -592,8 +914,10 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 		//noinspection unchecked
 		final I existing = (I) this.dirtyEntityIndexesByPk.get(indexPrimaryKey);
 		if (existing != null) {
+			// the index is already registered dirty - this call mutates nothing, so nothing has to be captured
 			return existing;
 		}
+		recordWarmUpSavepointTouch();
 		final I index = accessorWhenMissing.apply(indexPrimaryKey);
 		Assert.isPremiseValid(
 			index != null,
@@ -655,6 +979,10 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 	 * Removes {@link EntityIndex} from the change set. After removal (either successfully or unsuccessful)
 	 * `removalPropagation` function is called to propagate deletion to the origin collection.
 	 *
+	 * The dropped index leaves BOTH dirty maps — the by-key and the by-primary-key one — so that no later lookup by
+	 * its primary key is answered with the dropped instance, and a later write acquisition by that primary key reaches
+	 * the origin collection instead of reviving it. A savepoint rollback reinstates both entries.
+	 *
 	 * @return the removed index — the dirty one when it was in the change set, otherwise whatever
 	 * `removalPropagation` yielded from the origin collection; `null` when the index was found in neither, which
 	 * callers must treat as "nothing was removed"
@@ -665,10 +993,11 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 		@Nonnull IK entityIndexKey,
 		@Nonnull Function<IK, I> removalPropagation
 	) {
+		recordWarmUpSavepointTouch();
 		//noinspection unchecked
 		final I dirtyIndexesRemoval = (I) this.dirtyEntityIndexes.remove(entityIndexKey);
 		if (dirtyIndexesRemoval != null && this.undoJournal != null) {
-			// removeIndex only drops the by-key entry (never the by-pk one); a savepoint rollback re-inserts exactly it.
+			// a savepoint rollback re-inserts exactly the removed by-key entry (the by-pk one is journalled below).
 			// Re-inserting the SAME instance is what keeps the reclaim symmetric on rollback: the reclaim baselines
 			// (the persisted leaf-page sets and the `original*` manifest sets) live on the index object itself, and the
 			// surrounding diff-layer savepoint reverts that object's content in lockstep — so a rolled-back drop rewinds
@@ -678,6 +1007,7 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 		final I baseIndexesRemoval = removalPropagation.apply(entityIndexKey);
 		final I removed = ofNullable(dirtyIndexesRemoval).orElse(baseIndexesRemoval);
 		if (removed instanceof EntityIndex entityIndex) {
+			retireDirtyIndexByPrimaryKey(entityIndex);
 			// The append-only store reclaims a record only when it is superseded or explicitly removed. A dropped
 			// index is never re-flushed, so its manifest, membership bitmaps, every sub-index root and every leaf
 			// page it persisted would be copied forward by every compaction forever. Emit the removals here, while
@@ -694,6 +1024,23 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 			);
 		}
 		return removed;
+	}
+
+	/**
+	 * Drops the {@link #dirtyEntityIndexesByPk} entry of a dropped index and journals its reinstatement for a savepoint
+	 * rollback. The entry is dropped only when it maps to that very instance: an entry holding a different index under
+	 * the same primary key belongs to that other index and is left in place.
+	 *
+	 * @param droppedIndex the index being dropped
+	 */
+	private void retireDirtyIndexByPrimaryKey(@Nonnull EntityIndex droppedIndex) {
+		final int primaryKey = droppedIndex.getPrimaryKey();
+		if (this.dirtyEntityIndexesByPk.get(primaryKey) == droppedIndex) {
+			this.dirtyEntityIndexesByPk.remove(primaryKey);
+			if (this.undoJournal != null) {
+				this.undoJournal.push(() -> this.dirtyEntityIndexesByPk.put(primaryKey, droppedIndex));
+			}
+		}
 	}
 
 	/**
@@ -780,16 +1127,14 @@ public class DataStoreChanges implements Snapshotable<DataStoreChanges.DataStore
 	/**
 	 * Immutable, `O(1)` marker of the revertable in-memory state of {@link DataStoreChanges} at a single point in time,
 	 * captured by {@link #snapshot()} and reinstated by {@link #restore(DataStoreChangesMemento)} on a per-entity
-	 * savepoint rollback. The dirty-index maps are rewound via the {@link #undoJournal} (only its {@link #mark} is held
-	 * here, not a copy); the trapped-changes cache is an independent copy owned by the memento. See {@link #snapshot()}
-	 * for what is and is not captured.
+	 * savepoint rollback. Both the dirty-index maps and the trapped storage-part cache are rewound via the
+	 * {@link #undoJournal}, so the memento carries nothing but the position to rewind to. See {@link #snapshot()} for
+	 * what is and is not captured.
 	 *
-	 * @param mark           the {@link UndoJournal#mark()} to rewind the dirty-index maps to on restore
-	 * @param trappedChanges independent copy of the trapped storage-part cache, or {@code null}
+	 * @param mark the {@link UndoJournal#mark()} to rewind this layer to on restore
 	 */
 	public record DataStoreChangesMemento(
-		int mark,
-		@Nullable Map<Class<? extends StoragePart>, LongObjectMap<StoragePart>> trappedChanges
+		int mark
 	) {
 	}
 }

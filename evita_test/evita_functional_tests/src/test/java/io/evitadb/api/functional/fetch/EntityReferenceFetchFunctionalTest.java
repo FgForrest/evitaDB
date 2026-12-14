@@ -920,7 +920,7 @@ class EntityReferenceFetchFunctionalTest extends AbstractEntityFetchingFunctiona
 	void shouldFilterStoreReferencesByEntityHavingAttributeEquals(
 		Evita evita, List<SealedEntity> originalProducts, List<SealedEntity> originalStores
 	) {
-		final SealedEntity firstStore = originalStores.get(0);
+		final SealedEntity firstStore = originalStores.getFirst();
 		final String targetStoreCode = firstStore.getAttribute(ATTRIBUTE_CODE, String.class);
 		final int targetStorePk = firstStore.getPrimaryKey();
 
@@ -1037,7 +1037,7 @@ class EntityReferenceFetchFunctionalTest extends AbstractEntityFetchingFunctiona
 	void shouldFilterReferencesByNegatedEntityHaving(
 		Evita evita, List<SealedEntity> originalProducts, List<SealedEntity> originalStores
 	) {
-		final SealedEntity excludedStore = originalStores.get(0);
+		final SealedEntity excludedStore = originalStores.getFirst();
 		final String excludedCode = excludedStore.getAttribute(ATTRIBUTE_CODE, String.class);
 		final int excludedPk = excludedStore.getPrimaryKeyOrThrowException();
 
@@ -1502,6 +1502,62 @@ class EntityReferenceFetchFunctionalTest extends AbstractEntityFetchingFunctiona
 						)
 						.count();
 					assertEquals(expectedCount, categoryRefs.size());
+				}
+				return null;
+			}
+		);
+	}
+
+	@DisplayName("References filtered by the query and by the requirement should be returned as a page")
+	@UseDataSet(HUNDRED_PRODUCTS)
+	@Test
+	void shouldReturnFilteredReferencePageWhenReferenceIsAlsoFiltered(
+		Evita evita,
+		List<SealedEntity> originalProducts
+	) {
+		final Integer[] entitiesMatchingTheRequirements = getRequestedIdsByPredicate(
+			originalProducts,
+			it -> !it.getReferences(Entities.CATEGORY).isEmpty()
+		);
+
+		evita.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				final EvitaResponse<SealedEntity> response = session.querySealedEntity(
+					query(
+						collection(Entities.PRODUCT),
+						filterBy(
+							and(
+								entityPrimaryKeyInSet(entitiesMatchingTheRequirements),
+								referenceHaving(
+									Entities.CATEGORY,
+									entityPrimaryKeyInSet(1, 2, 3, 4, 5)
+								)
+							)
+						),
+						require(
+							entityFetch(
+								referenceContent(
+									Entities.CATEGORY,
+									filterBy(entityPrimaryKeyInSet(1, 2, 3, 4, 5)),
+									page(1, 2)
+								)
+							)
+						)
+					)
+				);
+
+				assertFalse(response.getRecordData().isEmpty());
+				for (final SealedEntity product : response.getRecordData()) {
+					final DataChunk<ReferenceContract> categories =
+						product.getReferenceChunk(Entities.CATEGORY);
+					assertTrue(categories.getData().size() <= 2, "The reference page must not exceed its size!");
+					for (final ReferenceContract category : categories) {
+						assertTrue(
+							category.getReferencedPrimaryKey() <= 5,
+							"Only the categories matching the requirement filter may be returned!"
+						);
+					}
 				}
 				return null;
 			}
@@ -2122,7 +2178,7 @@ class EntityReferenceFetchFunctionalTest extends AbstractEntityFetchingFunctiona
 			)
 		);
 		assertEquals(1, response.getRecordData().size());
-		return assertInstanceOf(ServerEntityDecorator.class, response.getRecordData().get(0));
+		return assertInstanceOf(ServerEntityDecorator.class, response.getRecordData().getFirst());
 	}
 
 	/**
@@ -2215,7 +2271,7 @@ class EntityReferenceFetchFunctionalTest extends AbstractEntityFetchingFunctiona
 			)
 		);
 		assertEquals(1, response.getRecordData().size());
-		return assertInstanceOf(ServerEntityDecorator.class, response.getRecordData().get(0));
+		return assertInstanceOf(ServerEntityDecorator.class, response.getRecordData().getFirst());
 	}
 
 	/**
@@ -2337,7 +2393,7 @@ class EntityReferenceFetchFunctionalTest extends AbstractEntityFetchingFunctiona
 			)
 		);
 		assertEquals(1, response.getRecordData().size());
-		return assertInstanceOf(ServerEntityDecorator.class, response.getRecordData().get(0));
+		return assertInstanceOf(ServerEntityDecorator.class, response.getRecordData().getFirst());
 	}
 
 	/**

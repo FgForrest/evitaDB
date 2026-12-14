@@ -156,10 +156,8 @@ public class Node4 extends BranchNode {
 		assert pos < this.count;
 		this.count--;
 		this.key = IntegerUtil.shiftLeftFromSpecifiedPosition(this.key, pos, (4 - pos - 1));
-		for (; pos < this.count; pos++) {
-			this.children[pos] = this.children[pos + 1];
-		}
-		this.children[pos] = null;
+		System.arraycopy(this.children, pos + 1, this.children, pos, this.count - pos);
+		this.children[this.count] = null;
 		if (this.count == 1) {
 			// shrink to the child node
 			final Node childNode = this.children[0];

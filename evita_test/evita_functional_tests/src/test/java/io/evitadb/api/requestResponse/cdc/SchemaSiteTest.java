@@ -24,16 +24,23 @@
 package io.evitadb.api.requestResponse.cdc;
 
 import io.evitadb.dataType.ContainerType;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.test.EvitaTestSupport;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.function.Executable;
 
+import javax.annotation.Nonnull;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.CDC;
@@ -366,22 +373,28 @@ class SchemaSiteTest implements EvitaTestSupport {
 
 		@Test
 		@DisplayName("should not be equal to null")
+		@SuppressWarnings({"SimplifiableAssertion", "ObjectEqualsNull"})
 		void shouldNotBeEqualToNull() {
 			final SchemaSite site = SchemaSite.builder()
 				.entityType("product")
 				.build();
 
-			assertNotEquals(null, site);
+			// deliberately not `assertNotEquals`: with `null` as its first argument it calls no `equals` at all, so
+			// the null check of the class under test would never run
+			assertFalse(site.equals(null));
 		}
 
 		@Test
 		@DisplayName("should not be equal to different type")
+		@SuppressWarnings({"SimplifiableAssertion", "EqualsBetweenInconvertibleTypes"})
 		void shouldNotBeEqualToDifferentType() {
 			final SchemaSite site = SchemaSite.builder()
 				.entityType("product")
 				.build();
 
-			assertNotEquals("not a site", site);
+			// deliberately not `assertNotEquals`: it calls `equals` on its first argument, and the IDE's argument-order
+			// fix moves the literal there, so `String.equals` would be tested instead of the class under test
+			assertFalse(site.equals("not a site"));
 		}
 
 		@Test
@@ -401,6 +414,53 @@ class SchemaSiteTest implements EvitaTestSupport {
 
 			assertEquals(site1, site2);
 			assertEquals(site1.hashCode(), site2.hashCode());
+		}
+	}
+
+	@Nested
+	@DisplayName("Container name validation")
+	class ContainerNameValidation {
+
+		@Test
+		@DisplayName("should refuse a null container name passed to the constructor")
+		void shouldThrowExceptionWhenConstructorGetsNullContainerName() {
+			assertAll(
+				() -> assertNullContainerNameRefused(() -> new SchemaSite(null, null, null, new String[]{null})),
+				() -> assertNullContainerNameRefused(() -> new SchemaSite(null, null, null, new String[]{"name", null}))
+			);
+		}
+
+		@Test
+		@DisplayName("should refuse a null container name passed to the builder")
+		void shouldThrowExceptionWhenBuilderGetsNullContainerName() {
+			assertAll(
+				() -> assertNullContainerNameRefused(() -> SchemaSite.builder().containerName((String) null).build()),
+				() -> assertNullContainerNameRefused(() -> SchemaSite.builder().containerName("name", null).build())
+			);
+		}
+
+		@Test
+		@DisplayName("should accept a missing or an empty container name list")
+		void shouldAcceptMissingOrEmptyContainerNames() {
+			final SchemaSite missing = SchemaSite.builder().containerName((String[]) null).build();
+			final SchemaSite empty = new SchemaSite(null, null, null, new String[0]);
+
+			assertNull(missing.containerName());
+			assertArrayEquals(new String[0], empty.containerName());
+		}
+
+		/**
+		 * Asserts that the construction fails with the usage error that names the site type and the field.
+		 *
+		 * @param construction builds a site whose container names hold a null item
+		 */
+		private static void assertNullContainerNameRefused(@Nonnull Executable construction) {
+			final EvitaInvalidUsageException exception =
+				assertThrowsExactly(EvitaInvalidUsageException.class, construction);
+			assertEquals(
+				"Argument `containerName` of `SchemaSite` must not contain null items.",
+				exception.getMessage()
+			);
 		}
 	}
 }

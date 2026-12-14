@@ -34,6 +34,7 @@ import io.evitadb.exception.UnexpectedIOException;
 import io.evitadb.export.file.configuration.FileSystemExportOptions;
 import io.evitadb.spi.export.ExportService;
 import io.evitadb.spi.export.model.ExportFileHandle;
+import io.evitadb.spi.export.model.ExportFileSizeLimit;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.FileUtils;
 import io.evitadb.utils.FolderLock;
@@ -48,13 +49,15 @@ import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -84,6 +87,13 @@ import static java.util.Optional.of;
  */
 @Slf4j
 public class ExportFileService implements ExportService {
+	/**
+	 * The timestamp `ISO_OFFSET_DATE_TIME` prints longest: expanded year, nanoseconds and an offset with seconds. A
+	 * sidecar written at any moment fits the space reserved for this one.
+	 */
+	private static final OffsetDateTime LONGEST_TIMESTAMP = OffsetDateTime.of(
+		999999999, 12, 31, 23, 59, 59, 999999999, ZoneOffset.ofHoursMinutesSeconds(17, 59, 59)
+	);
 	/**
 	 * Folder lock to prevent concurrent access to the export directory.
 	 */
@@ -202,7 +212,7 @@ public class ExportFileService implements ExportService {
 			null,
 			"Export file service purging task",
 			scheduler,
-			this::purgeFiles,
+			this::purgeFilesLoggingFailure,
 			5, TimeUnit.MINUTES
 		);
 		this.purgeTask.schedule();
@@ -279,29 +289,30 @@ public class ExportFileService implements ExportService {
 				fileId,
 				fileForFetchCompletableFuture,
 				finalFilePath,
+				computeSizeLimit(fileId, fileName, description, contentType, origin),
 				new WriteMetadataOnCloseOutputStream(
 					finalFilePath,
+					this.fsOptions.getDirectory().resolve(fileId + FileForFetch.METADATA_EXTENSION),
 					fileForFetchCompletableFuture,
 					() -> {
 						try {
-							final FileForFetch fileForFetch = new FileForFetch(
+							final FileForFetch fileForFetch = createFileDescriptor(
 								fileId,
 								fileName,
 								description,
 								contentType,
 								Files.size(finalFilePath),
 								this.timeProvider.get(),
-								origin == null ? null : Arrays.stream(origin.split(","))
-									.map(String::trim)
-									.toArray(String[]::new)
+								origin
 							);
 							writeFileMetadata(fileForFetch, StandardOpenOption.CREATE_NEW);
-							this.files.add(0, fileForFetch);
+							this.files.addFirst(fileForFetch);
 							return fileForFetch;
 						} catch (IOException e) {
 							throw new UnexpectedIOException(
 								"Failed to write metadata file: " + e.getMessage(),
-								"Failed to write metadata file."
+								"Failed to write metadata file.",
+								e
 							);
 						}
 					}
@@ -332,15 +343,22 @@ public class ExportFileService implements ExportService {
 		}
 	}
 
+	/**
+	 * Deletes the payload, then its metadata, then removes the export from the in-memory listing.
+	 * If payload deletion fails, the metadata remains available to rebuild the listing on restart.
+	 *
+	 * @param fileId identifier of the export to delete
+	 * @throws FileForFetchNotFoundException when the export is absent from the listing
+	 * @throws UnexpectedIOException when either file cannot be deleted
+	 */
 	@Override
 	public void deleteFile(@Nonnull UUID fileId) throws FileForFetchNotFoundException {
 		try {
 			final FileForFetch file = getFile(fileId)
 				.orElseThrow(() -> new FileForFetchNotFoundException(fileId));
-			if (this.files.remove(file)) {
-				Files.deleteIfExists(file.metadataPath(this.fsOptions.getDirectory()));
-				Files.deleteIfExists(file.path(this.fsOptions.getDirectory()));
-			}
+			Files.deleteIfExists(file.path(this.fsOptions.getDirectory()));
+			Files.deleteIfExists(file.metadataPath(this.fsOptions.getDirectory()));
+			this.files.remove(file);
 		} catch (IOException e) {
 			throw new UnexpectedIOException(
 				"Failed to delete file: " + e.getMessage(),
@@ -350,12 +368,18 @@ public class ExportFileService implements ExportService {
 		}
 	}
 
+	/**
+	 * Stops the periodic purge, runs one last purge pass and releases the folder lock. A failure of the last pass is
+	 * logged rather than thrown, so that it cannot keep the lock.
+	 *
+	 * @throws UnexpectedIOException when the folder lock cannot be released
+	 */
 	@Override
 	public void close() {
 		// stop purging task
 		IOUtils.closeQuietly(this.purgeTask::close);
-		// purge old files
-		purgeFiles();
+		// purge old files - guarded, so that a failing pass cannot keep the folder lock below from being released
+		purgeFilesLoggingFailure();
 		// release folder lock
 		IOUtils.close(
 			() -> new UnexpectedIOException(
@@ -366,6 +390,18 @@ public class ExportFileService implements ExportService {
 		);
 	}
 
+	/**
+	 * Purges the exported files in three steps: the files created before the threshold, then the orphaned entries in
+	 * the export folder last modified before it, then the oldest files until the folder fits its size limit.
+	 *
+	 * A file that cannot be deleted is logged and skipped, and a file another caller deleted first counts as purged,
+	 * so that one bad file cannot keep the pass from the remaining files and from its size trim. A directory in the
+	 * export folder is left alone, because the service creates none; any other old entry the service does not list,
+	 * a symbolic link included, is unlinked. A link's own modification time determines its age, and its target
+	 * contributes no bytes to the quota.
+	 *
+	 * @param thresholdDate files strictly older than this date are removed
+	 */
 	@Override
 	public void purgeFiles(@Nonnull OffsetDateTime thresholdDate) {
 		final Set<UUID> knownFiles = new HashSet<>(this.files.size());
@@ -373,24 +409,22 @@ public class ExportFileService implements ExportService {
 			.peek(it -> knownFiles.add(it.fileId()))
 			.filter(it -> it.created().isBefore(thresholdDate))
 			.toList();
-		filesToDelete.forEach(
-			it -> {
-				log.info("Purging file, because it has been created before {}: {}", thresholdDate, it);
-				deleteFile(it.fileId());
-			}
-		);
+		for (final FileForFetch it : filesToDelete) {
+			log.info("Purging file, because it has been created before {}: {}", thresholdDate, it);
+			purgeFile(it);
+		}
 
-		// then go through the directory files, that does not have metadata file and delete all that were created before the threshold
+		// Remove unlisted entries older than the threshold.
+		final FileTime cutoff = FileTime.from(thresholdDate.toInstant());
 		try (final Stream<Path> fileStream = Files.list(this.fsOptions.getDirectory())) {
 			fileStream
 				.map(Path::normalize)
 				.filter(it -> !getUuidFromPath(it).map(knownFiles::contains).orElse(false))
 				.filter(it -> !this.folderLock.lockFilePath().equals(it))
-				.filter(it -> FileUtils.getFileLastModifiedTime(it).map(lastModifiedDate -> lastModifiedDate.isBefore(thresholdDate)).orElse(true))
-				.forEach(it -> {
-					log.info("Purging temporary file, because it has been last modified before {}: {}", thresholdDate, it);
-					FileUtils.deleteFileIfExists(it);
-				});
+				// the service creates no directories, so one here is not its to delete; a link is unlinked like a file
+				.filter(it -> !Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS))
+				.filter(it -> isExpiredOrphan(it, cutoff))
+				.forEach(it -> purgeOrphanedEntry(it, thresholdDate));
 		} catch (IOException e) {
 			log.error("Failed to list files in the directory: {}", this.fsOptions.getDirectory(), e);
 		}
@@ -409,8 +443,9 @@ public class ExportFileService implements ExportService {
 					final long metadataFileSize = it.metadataPath(this.fsOptions.getDirectory())
 						.toFile()
 						.length();
-					deleteFile(it.fileId());
-					savedSize += it.totalSizeInBytes() + metadataFileSize;
+					if (purgeFile(it)) {
+						savedSize += it.totalSizeInBytes() + metadataFileSize;
+					}
 					// finish removing files if the directory size is below the limit
 					if (directorySize - savedSize <= this.fsOptions.getSizeLimitBytes()) {
 						break;
@@ -422,6 +457,83 @@ public class ExportFileService implements ExportService {
 		}
 	}
 
+	/**
+	 * Checks the age of an orphan using the directory entry's own attributes.
+	 *
+	 * @param entry the unlisted directory entry
+	 * @param cutoff modification times strictly before this are expired
+	 * @return true when the entry is old enough to purge or its attributes cannot be read
+	 */
+	private static boolean isExpiredOrphan(@Nonnull Path entry, @Nonnull FileTime cutoff) {
+		try {
+			return Files.getLastModifiedTime(entry, LinkOption.NOFOLLOW_LINKS).compareTo(cutoff) < 0;
+		} catch (IOException e) {
+			// Keep the sweep's best-effort deletion when an orphan's attributes cannot be read.
+			return true;
+		}
+	}
+
+	/**
+	 * Deletes one file on behalf of the purge, which must carry on with the remaining files and with its size trim
+	 * whatever happens to this one.
+	 *
+	 * @param file the file to delete
+	 * @return true when the file is gone - deleted here, or already deleted by another caller - false when it could
+	 * not be deleted
+	 */
+	private boolean purgeFile(@Nonnull FileForFetch file) {
+		try {
+			deleteFile(file.fileId());
+			return true;
+		} catch (FileForFetchNotFoundException e) {
+			// another caller deleted the file after the purge chose it, which is what the purge wanted anyway
+			log.debug("File {} was deleted by another caller before the purge reached it.", file);
+			return true;
+		} catch (RuntimeException e) {
+			log.error("Failed to purge file {}, the purge carries on with the remaining files.", file, e);
+			return false;
+		}
+	}
+
+	/**
+	 * Deletes one orphaned entry of the export folder - a file or a link the service does not list - on behalf of the
+	 * purge. An entry that cannot be deleted is logged and skipped, so that it cannot keep the pass from the remaining
+	 * entries and from its size trim.
+	 *
+	 * @param entry         the orphaned entry to delete
+	 * @param thresholdDate the date the entry was last modified before, reported in the log
+	 */
+	private static void purgeOrphanedEntry(@Nonnull Path entry, @Nonnull OffsetDateTime thresholdDate) {
+		log.info("Purging temporary file, because it has been last modified before {}: {}", thresholdDate, entry);
+		try {
+			FileUtils.deleteFileIfExists(entry);
+		} catch (RuntimeException e) {
+			log.error("Failed to purge temporary file {}, the purge carries on with the remaining files.", entry, e);
+		}
+	}
+
+	/**
+	 * Runs one purge pass the way {@link #purgeFiles()} does, but logs a failure of the whole pass instead of throwing
+	 * it. The periodic purge is planned again only by its own run, and only when that run returns: a pass that threw
+	 * would stop the purge until the engine restarts, and in {@link #close()} it would keep the folder lock. The
+	 * per-file guards inside the pass still let it carry on past a single bad file; this guard catches what fails the
+	 * pass as a whole, such as an expiration too long for its cutoff to be a date, or an unchecked I/O error while the
+	 * listing of the export folder is being walked.
+	 *
+	 * @return `0`, the value a successful pass returns, so that the task plans its next run one full period after
+	 * this one and never sooner
+	 */
+	private long purgeFilesLoggingFailure() {
+		try {
+			return purgeFiles();
+		} catch (RuntimeException e) {
+			log.error(
+				"Purging the export files failed; whatever this pass did not delete stays until the next purge.", e
+			);
+			return 0L;
+		}
+	}
+
 	@Override
 	public long purgeFiles() {
 		// first go through the file list in memory and delete files that are older than the threshold
@@ -430,6 +542,36 @@ public class ExportFileService implements ExportService {
 		purgeFiles(thresholdDate);
 
 		return 0L;
+	}
+
+	/** Builds the descriptor shared by the sidecar writer and its maximum encoded size calculation. */
+	@Nonnull
+	private static FileForFetch createFileDescriptor(
+		@Nonnull UUID fileId, @Nonnull String fileName, @Nullable String description,
+		@Nonnull String contentType, long size, @Nonnull OffsetDateTime created, @Nullable String origin
+	) {
+		return new FileForFetch(
+			fileId, fileName, description, contentType, size, created,
+			origin == null ? null : Arrays.stream(origin.split(",")).map(String::trim).toArray(String[]::new)
+		);
+	}
+
+	/** Reserves the UTF-8 bytes of every sidecar line, including its terminating platform line separator. */
+	@Nonnull
+	private ExportFileSizeLimit computeSizeLimit(
+		@Nonnull UUID fileId, @Nonnull String fileName, @Nullable String description,
+		@Nonnull String contentType, @Nullable String origin
+	) {
+		final FileForFetch descriptor = createFileDescriptor(
+			fileId, fileName, description, contentType, Long.MAX_VALUE, LONGEST_TIMESTAMP, origin
+		);
+		final int lineSeparatorBytes = System.lineSeparator().getBytes(StandardCharsets.UTF_8).length;
+		long metadataBytes = 0;
+		for (final String line : descriptor.toLines()) {
+			metadataBytes += line.getBytes(StandardCharsets.UTF_8).length + lineSeparatorBytes;
+		}
+		final long limit = this.fsOptions.getSizeLimitBytes();
+		return new ExportFileSizeLimit(Math.max(0, limit - metadataBytes), limit, "export.fileSystem.sizeLimitBytes");
 	}
 
 	/**
@@ -469,14 +611,21 @@ public class ExportFileService implements ExportService {
 	 * @param fileId             ID of the file.
 	 * @param fileForFetchFuture Future that will be completed when the file is written.
 	 * @param filePath		     Path to the file.
+	 * @param sizeLimit          Payload allowance after reserving sidecar bytes, floored at zero.
 	 * @param outputStream       Output stream the file can be written to.
 	 */
 	public record ExportFileHandleLocal(
 		@Nonnull UUID fileId,
 		@Nonnull CompletableFuture<FileForFetch> fileForFetchFuture,
 		@Nonnull Path filePath,
-		@Nonnull OutputStream outputStream
+		@Nonnull ExportFileSizeLimit sizeLimit,
+		@Nonnull WriteMetadataOnCloseOutputStream outputStream
 	) implements ExportFileHandle {
+
+		@Override
+		public boolean discard() {
+			return this.outputStream.discard();
+		}
 
 		@Override
 		public long size() {
@@ -501,16 +650,46 @@ public class ExportFileService implements ExportService {
 	private final static class WriteMetadataOnCloseOutputStream extends FileOutputStream implements Closeable {
 		private final CompletableFuture<FileForFetch> fileForFetchFuture;
 		private final Supplier<FileForFetch> onClose;
+		private final Path path;
+		private final Path metadataPath;
 		private boolean closed;
 
+		/** Captures both export paths so a failed publication can remove all unpublished bytes. */
 		public WriteMetadataOnCloseOutputStream(
 			@Nonnull Path finalFilePath,
+			@Nonnull Path metadataPath,
 			@Nonnull CompletableFuture<FileForFetch> fileForFetchFuture,
 			@Nonnull Supplier<FileForFetch> onClose
 		) throws FileNotFoundException {
 			super(finalFilePath.toFile());
 			this.fileForFetchFuture = fileForFetchFuture;
 			this.onClose = onClose;
+			this.path = finalFilePath;
+			this.metadataPath = metadataPath;
+		}
+
+		/**
+		 * Closes the file without publishing metadata, removes its bytes and cancels its future.
+		 *
+		 * @return whether this call abandoned an open stream
+		 */
+		public boolean discard() {
+			if (this.closed) {
+				return false;
+			}
+			this.closed = true;
+			try {
+				super.close();
+			} catch (Exception e) {
+				log.error("Failed to close discarded export: {}", this.path, e);
+			}
+			try {
+				Files.deleteIfExists(this.path);
+			} catch (Exception e) {
+				log.error("Failed to delete discarded export: {}", this.path, e);
+			}
+			this.fileForFetchFuture.cancel(false);
+			return true;
 		}
 
 		@Override
@@ -521,7 +700,24 @@ public class ExportFileService implements ExportService {
 				try {
 					super.close();
 				} finally {
-					this.fileForFetchFuture.complete(this.onClose.get());
+					try {
+						this.fileForFetchFuture.complete(this.onClose.get());
+					} catch (RuntimeException failure) {
+						removeUnpublishedFiles();
+						this.fileForFetchFuture.completeExceptionally(failure);
+						throw failure;
+					}
+				}
+			}
+		}
+
+		/** Removes the archive and its sidecar; a failure here is only logged, so it never replaces the reason. */
+		private void removeUnpublishedFiles() {
+			for (final Path unpublished : new Path[]{this.path, this.metadataPath}) {
+				try {
+					Files.deleteIfExists(unpublished);
+				} catch (Exception cleanupFailure) {
+					log.error("Failed to delete unpublished export file: {}", unpublished, cleanupFailure);
 				}
 			}
 		}

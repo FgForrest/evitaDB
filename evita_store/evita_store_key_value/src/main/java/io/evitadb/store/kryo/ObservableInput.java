@@ -42,6 +42,7 @@ import javax.annotation.Nullable;
 import javax.annotation.concurrent.NotThreadSafe;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Arrays;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.zip.DataFormatException;
@@ -248,7 +249,7 @@ public class ObservableInput<T extends InputStream> extends Input {
 		setInputStream(inputStream);
 		this.checksum = checksum;
 		this.inflater = inflater;
-		if (this.inflater == null) {
+		if (this.inflater != null) {
 			this.decompressionBuffer = new byte[buffer.length];
 		}
 	}
@@ -536,6 +537,17 @@ public class ObservableInput<T extends InputStream> extends Input {
 				// restoreLimitAfterOffRecordRead() cannot repair this: it declines to touch `limit` precisely
 				// because `total` has moved, which is the same fact that makes the value wrong.
 				this.limit = remaining;
+				// a compressed part whose decompressed bytes end exactly at the buffer edge: the inflater reports
+				// `finished()` only once it is asked for more output, which is the fill just above - the check at
+				// the top of this method saw the part unfinished and let the read come here. The part is read to
+				// its end, so the read continues in the next physical record of the chain, not in an underflow.
+				if (
+					remaining == 0 && this.compressed && this.inflater.finished() &&
+						this.inflater.getBytesRead() == this.expectedPayloadLength
+				) {
+					handleOverflow(totalReadLengthWithReserve, required);
+					return this.limit - this.position;
+				}
 				/* END OF EXTENSION */
 				throw new KryoException("Buffer underflow.");
 			}
@@ -680,6 +692,33 @@ public class ObservableInput<T extends InputStream> extends Input {
 	}
 
 	/**
+	 * Consumes an upcoming string only if its complete encoding matches the remembered `Output.writeString` bytes.
+	 * A mismatch or an encoding spanning the buffered remainder consumes no bytes, so the caller can
+	 * fall back to {@link #readString()}. Comparing the complete encoding includes its terminator or length prefix,
+	 * distinguishing prefix names, empty strings and both Kryo string encodings without decoding characters.
+	 *
+	 * Like {@link #readString()}, this checks record overflow before touching the buffer. It advances only
+	 * `position`: totals and checksums observe that position when the buffer is retired or the record ends,
+	 * exactly as they do after Kryo's string reader. The capped `limit` prevents crossing a record boundary.
+	 *
+	 * @param encodedString the complete encoding of the remembered string
+	 * @return true if the encoding matched and was consumed, false if normal decoding is needed
+	 */
+	public boolean trySkipString(@Nonnull byte[] encodedString) {
+		require(1);
+		if (encodedString.length > this.limit - this.position) {
+			return false;
+		}
+		if (Arrays.mismatch(
+			this.buffer, this.position, this.position + encodedString.length, encodedString, 0, encodedString.length
+		) != -1) {
+			return false;
+		}
+		this.position += encodedString.length;
+		return true;
+	}
+
+	/**
 	 * This method overrides original implementation. The single change is in {@link #require(int)} method call.
 	 * In original implementation it's called after position has been moved, but we need to call it before it so that
 	 * {@link #overflowing} logic can kick into an action.
@@ -707,7 +746,7 @@ public class ObservableInput<T extends InputStream> extends Input {
 		this.payloadPrefixLength = computeReadLengthUpTo(this.payloadStartPosition);
 		this.actualLimit = this.limit > 0 ? this.limit : -1;
 		// cap at the current limit to avoid extending beyond actual data in partially filled buffers
-		final int cappedLimit = Math.min(this.limit, constraintLimitWithRecordLength(0) + this.payloadPrefixLength);
+		final int cappedLimit = Math.min(this.limit, constraintLimitWithRecordLength(0));
 		this.limit = cappedLimit;
 		final long totalBeforeRead = this.total;
 		this.readingTail = true;
@@ -741,7 +780,7 @@ public class ObservableInput<T extends InputStream> extends Input {
 		this.payloadPrefixLength = computeReadLengthUpTo(this.payloadStartPosition);
 		this.actualLimit = this.limit > 0 ? this.limit : -1;
 		// cap at the current limit to avoid extending beyond actual data in partially filled buffers
-		final int cappedLimit = Math.min(this.limit, constraintLimitWithRecordLength(0) + this.payloadPrefixLength);
+		final int cappedLimit = Math.min(this.limit, constraintLimitWithRecordLength(0));
 		this.limit = cappedLimit;
 		final long totalBeforeRead = this.total;
 		this.readingTail = true;
@@ -782,9 +821,10 @@ public class ObservableInput<T extends InputStream> extends Input {
 	 * `this.limit = this.actualLimit >= 0 ? this.actualLimit : this.limit` it superseded. Re-measure that
 	 * counterfactual whenever this method changes; a guard that survives its own removal is guarding nothing.
 	 *
-	 * A concurrent write-and-tail stress run looks like the counterpart to that test and is not one: measured
-	 * against the same counterfactual on an idle box it stayed green over three consecutive runs, so the skew it
-	 * is meant to provoke went unprovoked. Do not read a green stress run as cover for a change here.
+	 * `LongRunningConcurrentWalTailReadStressTest` looks like the concurrent counterpart, and on an idle box it is
+	 * not one: measured against that same counterfactual it stayed green over three consecutive runs. Its own
+	 * javadoc records the measurement, how it squares with the decision record for this fix, and what
+	 * recalibrating it would take. Do not read a green stress run as cover for a change here.
 	 *
 	 * @param cappedLimit     the limit the caller installed before the read
 	 * @param totalBeforeRead {@link #total} as it stood before the read; a compaction advances it by `position`
@@ -840,8 +880,11 @@ public class ObservableInput<T extends InputStream> extends Input {
 			// this will enforce invoking `fill` method with first inflater call
 			this.limit = this.position;
 		} else {
-			// cap at the current limit to avoid extending beyond actual data in partially filled buffers
-			this.limit = Math.min(this.limit, constraintLimitWithRecordLength() + this.payloadPrefixLength);
+			// cap at the current limit to avoid extending beyond actual data in partially filled buffers; the record
+			// length is measured from `startPosition`, so the header (`payloadPrefixLength`) is already inside it -
+			// adding it again would put the cap past the payload, where Kryo's single-byte reads (`readByte`,
+			// `readBoolean`) skip `require` and read the CRC32C tail instead of switching to the next chained record
+			this.limit = Math.min(this.limit, constraintLimitWithRecordLength());
 		}
 	}
 
@@ -1112,10 +1155,15 @@ public class ObservableInput<T extends InputStream> extends Input {
 	 * of the next record.
 	 */
 	private int constraintLimitWithRecordLength(int mandatorySpaceLength) {
-		if (!this.readingTail && this.expectedLength > 0 && this.expectedLength < this.accumulatedLength + this.limit - this.lastOffset) {
+		// the end of what the caller may read of the current record, in buffer coordinates
+		final int recordContentEnd =
+			this.startPosition + this.expectedLength - mandatorySpaceLength - this.accumulatedLength;
+		// cap whenever that end lies inside the buffered data - including when the buffer ends inside the record's
+		// tail, which a test against the whole record length would miss and leave the tail readable as payload
+		if (!this.readingTail && this.expectedLength > 0 && recordContentEnd < this.limit) {
 			// remember but cap the limit
 			this.actualLimit = this.limit;
-			return this.startPosition + this.expectedLength - mandatorySpaceLength - this.accumulatedLength;
+			return recordContentEnd;
 		} else {
 			// leave limit unchanged
 			return this.limit;

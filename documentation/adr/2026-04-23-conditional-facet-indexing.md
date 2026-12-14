@@ -1,15 +1,19 @@
 ---
 title: Conditional (partial) facet indexing via schema-compiled expression triggers, not per-mutation full-entity evaluation
 date: 2026-04-23
-updated: 2026-09-09 12:41
+updated: 2026-11-30 08:55
 status: accepted
 kind: feature
-issues: [8]
-prs: [1136]
+issues: [8, 1734]
+prs: [1136, 2111]
 areas: [evita_api/src/main/java/io/evitadb/api/requestResponse/mutation, evita_engine/src/main/java/io/evitadb/core/expression, evita_engine/src/main/java/io/evitadb/core/catalog, evita_engine/src/main/java/io/evitadb/index/mutation]
 supersedes: []
 superseded-by: []
-relates: [2026-04-23-bucketed-histogram-indexing, 2026-05-06-reference-histogram-statistics, 2026-05-27-range-and-multi-histogram-schema]
+relates:
+  - 2026-04-23-bucketed-histogram-indexing
+  - 2026-05-06-reference-histogram-statistics
+  - 2026-05-27-range-and-multi-histogram-schema
+  - 2026-09-09-sibling-resolver-partition-cardinality
 ---
 
 # Conditional (partial) facet indexing
@@ -223,6 +227,28 @@ not a parallel mechanism.
 
 ## Consequences & open follow-ups
 
+- **Fourth post-ship bug, fixed 2026-11-30: a live catalog lost the triggers its own schema change built (#1734).**
+  The registry is rebuilt inside the transaction that changes a schema, but
+  `Catalog#createCopyWithMergedTransactionalMemory` discarded that transaction's layer and the new catalog version
+  was seeded with the pre-transaction registry. So a `facetedPartially` or conditional histogram added in `ALIVE`
+  faceted every owner and never re-evaluated, a removed one kept firing (a later write of the referenced entity
+  failed with `No value present`, or with `CollectionNotFoundException` once the owner collection was dropped), and
+  a schema change recovered from the WAL at start-up behaved the same, until the next restart rebuilt the registry
+  from the stored schemas. Warm-up never saw it: it has no transaction.
+  - **The merge now carries the transaction's registry** into the new version, the way it carries the schema.
+    A full rebuild from the merged schemas on every commit was rejected: it walks every schema and reference per
+    commit, and its factories can refuse a definition after the WAL is durable, when the commit can no longer be
+    refused. Revisit only if the registry stops being built incrementally inside the transaction.
+  - **Not fixed with it: a collection rename or replace never purges the source name** (#2109), in warm-up and live
+    alike, so the next write of a referenced entity dispatches to the old name and throws
+    `CollectionNotFoundException`. Purging it at the rename was tried and held back: in `ALIVE` the renamed
+    collection is notified about its own rename only after the loop, so its self-references keep the old name, and
+    the stale entry is what currently keeps their trigger build working. The two have to be fixed together.
+  - Verified by `ConditionalFacetReferenceAddedInAliveCatalogTest` (11 tests; 7 fail before the fix: `ALIVE` and
+    WAL recovery for facets and triggers, reference removal, owner collection deletion, histogram). Changing the
+    expression of a reference that already has owners still re-indexes nothing; see "Schema evolution remains
+    deferred" below.
+
 - **Third post-ship bug, fixed 2026-09-09: the cross-entity path skipped the mutated reference's own
   *group* partitions.** Found by an adversarial review of the #2933 fix, not in production. A reference
   owns up to two independent families of reduced indexes, and which exist is decided by its
@@ -295,6 +321,12 @@ not a parallel mechanism.
     trade reverses - and note the map need not be persisted, since every entity index is loaded eagerly at
     catalog open and it is therefore derivable, which removes the storage-format and BWC burden the
     original assessment assumed.
+  - **Answered on 2026-09-09 by `2026-09-09-sibling-resolver-partition-cardinality`.** Measured against a
+    production catalog: the walk is 0.78 ms at that catalog's 4,633 partitions, and 81-113 ms after one
+    schema edit that switches high-cardinality references to `FOR_FILTERING_AND_PARTITIONING`. Scaling is
+    **super-linear** - 40.7x the partitions costs 104.8x the time. The constant-factor change measured here
+    at 20-35 % by cost model is worth **4.7 %**. The reverse index is worth building only in a
+    size-thresholded form; the blanket structure costs 274.7 MiB against 24.6 MiB for 96 % of the benefit.
 
 - **Second post-ship bug, fixed 2026-09-08: a conditional facet never reached the owner's *sibling*
   partitions.** Reported as edee/eshop#2933 against `2026.2.6`, seen in production on two unrelated
@@ -425,3 +457,5 @@ not a parallel mechanism.
 - **2026-09-09** — third post-ship fix: the cross-entity path now writes the mutated reference's own
   group partitions as well as its entity partitions (#1522), found by adversarial review of the previous
   fix
+- **2026-11-30** — fourth post-ship fix: a live catalog keeps the triggers its schema change built (#1734); the
+  collection rename half is left to #2109

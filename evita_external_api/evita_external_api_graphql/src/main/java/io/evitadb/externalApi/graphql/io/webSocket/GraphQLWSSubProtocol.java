@@ -157,7 +157,9 @@ class GraphQLWSSubProtocol {
                                               .graphQLContext(this.connectionCtx)
                                               .graphQLContext(this.upgradeCtx)
                                               .graphQLContext(Map.of(
-                                                  GraphQLContextKey.METRIC_EXECUTED_EVENT, executedEvent
+                                                  GraphQLContextKey.METRIC_EXECUTED_EVENT, executedEvent,
+                                                  // fields deriving URLs from the request path need it too
+                                                  GraphQLContextKey.SERVICE_REQUEST_CONTEXT, this.ctx
                                               ))
                                               .query(query)
                                               .variables(variables)

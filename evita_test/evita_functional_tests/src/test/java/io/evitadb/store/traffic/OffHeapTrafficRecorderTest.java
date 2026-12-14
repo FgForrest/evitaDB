@@ -55,6 +55,7 @@ import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 
 import javax.annotation.Nonnull;
@@ -336,7 +337,7 @@ public class OffHeapTrafficRecorderTest implements EvitaTestSupport {
 
 			assertEquals(4, beeSubQueries.size());
 
-			assertEquals(firstSessionId, beeSubQueries.get(0).sessionId());
+			assertEquals(firstSessionId, beeSubQueries.getFirst().sessionId());
 			assertEquals(3, beeSubQueries.get(0).recordSessionOffset());
 			assertInstanceOf(QueryContainer.class, beeSubQueries.get(0));
 
@@ -406,7 +407,7 @@ public class OffHeapTrafficRecorderTest implements EvitaTestSupport {
 			final List<TrafficRecording> recordingsByMultipleLabels = recordings.toList();
 
 			assertEquals(4, recordingsByMultipleLabels.size());
-			assertEquals(firstSessionId, recordingsByMultipleLabels.get(0).sessionId());
+			assertEquals(firstSessionId, recordingsByMultipleLabels.getFirst().sessionId());
 			assertEquals(2, recordingsByMultipleLabels.get(0).recordSessionOffset());
 			assertInstanceOf(QueryContainer.class, recordingsByMultipleLabels.get(0));
 
@@ -711,6 +712,81 @@ public class OffHeapTrafficRecorderTest implements EvitaTestSupport {
 		}
 	}
 
+	/**
+	 * A serialization frame must cross several smaller memory blocks without discarding the session or changing bytes.
+	 */
+	@Test
+	@DisplayName("Should round-trip a record larger than several memory blocks")
+	void shouldRoundTripRecordAcrossMultipleMemoryBlocks() throws IOException {
+		final Path work = getPathInTargetDirectory(UUID.randomUUID() + "/work");
+		final StorageOptions storageOptions = StorageOptions.builder()
+			.outputBufferSize(8_192)
+			.workDirectory(work)
+			.build();
+		work.toFile().mkdirs();
+		try (final OffHeapTrafficRecorder recorder = new OffHeapTrafficRecorder(128)) {
+			recorder.init(
+				TEST_CATALOG,
+				new FileManagementService(storageOptions),
+				new Scheduler(new ImmediateScheduledThreadPoolExecutor()),
+				storageOptions,
+				TrafficRecordingOptions.builder()
+					.enabled(true)
+					.trafficSamplingPercentage(100)
+					.trafficMemoryBufferSizeInBytes(32_768L)
+					.trafficDiskBufferSizeInBytes(65_536L)
+					.build(),
+				Long.MAX_VALUE
+			);
+			final TrafficRecordingCaptureRequest captureRequest = TrafficRecordingCaptureRequest.builder()
+				.content(TrafficRecordingContent.BODY)
+				.sinceSessionSequenceId(0L)
+				.sinceRecordSessionOffset(0)
+				.build();
+			assertThrows(
+				IndexNotReady.class,
+				() -> {
+					try (final Stream<TrafficRecording> recordings = recorder.getRecordings(captureRequest)) {
+						assertEquals(0L, recordings.count());
+					}
+				}
+			);
+			final StringBuilder payloadBuilder = new StringBuilder(6_000);
+			for (int i = 0; i < 6_000; i++) {
+				payloadBuilder.append((char) ('!' + (i * 31 + i / 89) % 90));
+			}
+			final String payload = payloadBuilder.toString();
+			final UUID sessionId = UUIDUtil.randomUUID();
+			recorder.createSession(sessionId, 1, OffsetDateTime.now());
+			recorder.recordMutation(
+				sessionId,
+				OffsetDateTime.now(),
+				new EntityUpsertMutation(
+					Entities.PRODUCT, 1, EntityExistence.MUST_NOT_EXIST,
+					new UpsertAssociatedDataMutation("payload", payload)
+				),
+				null
+			);
+			recorder.closeSession(sessionId, null);
+			recorder.drainFinalizedSessionsToDisk();
+
+			try (
+				final Stream<TrafficRecording> recordings = recorder.getRecordings(captureRequest)
+			) {
+				final List<TrafficRecording> allRecordings = recordings.toList();
+				assertEquals(3, allRecordings.size(), "The whole session must survive serialization and drain");
+				final MutationContainer mutation = assertInstanceOf(MutationContainer.class, allRecordings.get(1));
+				final EntityUpsertMutation upsert = assertInstanceOf(EntityUpsertMutation.class, mutation.mutation());
+				final UpsertAssociatedDataMutation associatedData = assertInstanceOf(
+					UpsertAssociatedDataMutation.class, upsert.getLocalMutations().getFirst()
+				);
+				assertEquals(payload, associatedData.getAssociatedDataValue());
+			}
+		} finally {
+			FileUtils.deleteDirectory(work);
+		}
+	}
+
 	@Test
 	void shouldRecordAsLargeAsTheBufferItself() {
 		final UUID sessionId = UUIDUtil.randomUUID();
@@ -753,7 +829,7 @@ public class OffHeapTrafficRecorderTest implements EvitaTestSupport {
 			assertEquals(3, allRecordings.size(), "Actual size: " + allRecordings.size());
 			final MutationContainer mutation = (MutationContainer) allRecordings.get(1);
 			final EntityUpsertMutation upsertMutation = (EntityUpsertMutation) mutation.mutation();
-			final UpsertAssociatedDataMutation upsertAssociatedDataMutation = (UpsertAssociatedDataMutation) upsertMutation.getLocalMutations().get(0);
+			final UpsertAssociatedDataMutation upsertAssociatedDataMutation = (UpsertAssociatedDataMutation) upsertMutation.getLocalMutations().getFirst();
 			final String[] value = (String[]) upsertAssociatedDataMutation.getAssociatedDataValue();
 			assertEquals(1024, value.length);
 		}
@@ -896,7 +972,7 @@ public class OffHeapTrafficRecorderTest implements EvitaTestSupport {
 						"Injected disk write failure.", "Injected disk write failure.");
 				}
 				return invocation.callRealMethod();
-			}).when(spyDiskBuffer).append(Mockito.any());
+			}).when(spyDiskBuffer).append(ArgumentMatchers.any());
 			writeField(recorder, "diskBuffer", spyDiskBuffer);
 			final EnumMap<TrafficRecorderMissReason, Long> droppedBaseline = captureReasonBaseline(
 				recorder, "droppedSessionsByReason");

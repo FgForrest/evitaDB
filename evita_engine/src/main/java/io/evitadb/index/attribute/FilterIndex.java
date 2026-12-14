@@ -23,6 +23,7 @@
 
 package io.evitadb.index.attribute;
 
+import com.carrotsearch.hppc.IntIntHashMap;
 import io.evitadb.comparator.LocalizedStringComparator;
 import io.evitadb.core.query.algebra.AbstractFormula;
 import io.evitadb.core.query.algebra.Formula;
@@ -37,16 +38,21 @@ import io.evitadb.dataType.Range;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.IndexDataStructure;
+import io.evitadb.index.IndexHeapSize;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
+import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
 import io.evitadb.index.invertedIndex.InvertedIndex;
 import io.evitadb.index.page.PageEmission;
 import io.evitadb.index.invertedIndex.InvertedIndexSubSet;
+import io.evitadb.index.invertedIndex.ValueLifecycleSink;
 import io.evitadb.index.invertedIndex.ValueToRecord;
 import io.evitadb.index.invertedIndex.ValueToRecordBitmap;
 import io.evitadb.index.range.RangeIndex;
 import io.evitadb.index.range.TransactionalRangePoint;
 import io.evitadb.core.buffer.TrappedChanges;
+import io.evitadb.core.transaction.memory.WarmUpSavepoint;
+import io.evitadb.core.transaction.memory.WarmUpTouchStamped;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexStoragePart.AttributeIndexType;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeKeyWithIndexType;
@@ -55,10 +61,14 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.index.FilterIndexLe
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.FilterIndexStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.RangeIndexLeafPagePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.RangeIndexLeafPageRemoval;
+import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.NumberUtils;
+import io.evitadb.utils.VMLayout;
 import lombok.Getter;
+import lombok.Setter;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -67,10 +77,14 @@ import java.io.Serializable;
 import java.lang.reflect.Array;
 import java.math.BigDecimal;
 import java.text.Normalizer;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Comparator;
 import java.util.Currency;
@@ -78,8 +92,11 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.PrimitiveIterator.OfInt;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.ToLongFunction;
 
 import static io.evitadb.core.transaction.Transaction.isTransactionAvailable;
 import static io.evitadb.utils.Assert.isTrue;
@@ -103,7 +120,7 @@ import static io.evitadb.utils.StringUtils.unknownToString;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2019
  */
 @SuppressWarnings({"unchecked", "rawtypes"})
-public abstract sealed class FilterIndex implements IndexDataStructure, Serializable
+public abstract sealed class FilterIndex implements IndexDataStructure, WarmUpTouchStamped, Serializable
 	permits OwnerFilterIndex, FilterIndexView {
 	public static final Function<Object, Serializable> NO_NORMALIZATION = Serializable.class::cast;
 	static final Comparator<Comparable> DEFAULT_COMPARATOR = Comparator.naturalOrder();
@@ -113,6 +130,13 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 	 */
 	private static final ValueToRecordBitmap[] EMPTY_HISTOGRAM_POINTS = new ValueToRecordBitmap[0];
 	@Serial private static final long serialVersionUID = -6813305126746774103L;
+	/**
+	 * This structure's first-touch mark for the warm-up savepoint mechanism: the stamp of the
+	 * {@link WarmUpSavepoint} that most recently captured its pre-image. {@link WarmUpTouchStamped}
+	 * carries the requirements the field has to meet, and why breaking one of them corrupts a
+	 * rollback rather than merely slowing it down.
+	 */
+	@Getter @Setter private transient long warmUpTouchStamp;
 	private static final String ERROR_RANGE_TYPE_NOT_SUPPORTED = "This filter index doesn't handle Range type!";
 	/**
 	 * Aggregation lambda used by {@link #getRangeHistogramOfAllRecords(Class, int)} when producing the subset's
@@ -137,6 +161,28 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 			}
 			return new OrFormula(indexTransactionIds, bitmaps);
 		};
+	/**
+	 * Prices one bucket of the memoized {@link #memoizedRangeHistogramSubSet}, which — unlike a slice off the value
+	 * tree — this index owns outright: {@link #getRangeHistogramOfAllRecords(Class, int)} materializes a fresh
+	 * {@link ValueToRecordBitmap} per range point, carrying a bucket key built from the threshold and a `clone()` of
+	 * the running active set. Both are charged in full.
+	 *
+	 * A bucket of any other shape **throws**: the range sweep builds only this one, so meeting another means the
+	 * memo was populated by a path that does not exist — and a zero would hide that behind a plausible total.
+	 */
+	private static final ToLongFunction<ValueToRecord> RANGE_HISTOGRAM_BUCKET_SIZER = bucket -> {
+		if (bucket instanceof final ValueToRecordBitmap bitmapBucket) {
+			final VMLayout layout = VMLayout.current();
+			// the value / recordIds slots, then the materialized bucket key and the cloned active set
+			return layout.sizeOfObject(2L * layout.referenceSize())
+				+ IndexHeapSize.OWNED_KEY_SIZER.applyAsLong(bitmapBucket.getValue())
+				+ bitmapBucket.getRecordIds().getHeapSizeInBytes();
+		}
+		throw new GenericEvitaInternalError(
+			"Range histogram bucket of type `" + bucket.getClass().getName() + "` is not one the range sweep " +
+				"builds - its heap footprint cannot be priced."
+		);
+	};
 
 	/**
 	 * Contains key identifying the attribute.
@@ -200,6 +246,7 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 	 * 100k and 309 µs for 500k — were the hash not memoized on the bitmap itself. It is: because this field hands
 	 * out the same `BaseBitmap` instance every time, {@link Bitmap#getContentHash} computes the walk once and every
 	 * later formula reads it back. Replacing this bitmap with a per-call copy would silently reinstate that cost.
+	 * See `documentation/adr/2026-08-28-index-lifetime-formula-memoization.md`.
 	 *
 	 * Do not turn this back into a `Formula` field.
 	 */
@@ -260,10 +307,19 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 	 *
 	 * `BigDecimal` values are normalized to an order-preserving scaled `int` (respecting the schema's
 	 * `indexedDecimalPlaces`) so the value tree stores them in the compact `IntValueColumn`. Temporal values
-	 * (`OffsetDateTime` and `LocalDateTime`, the latter anchored at UTC) are normalized to an `Instant` so the tree
-	 * stores them in the parallel-array `InstantValueColumn` rather than boxing them. The normalizer is
-	 * idempotent: an already-normalized value (and `null`) passes through unchanged, so a value may be normalized
-	 * more than once on a probe→lookup path without a `ClassCastException`.
+	 * (`OffsetDateTime` and `LocalDateTime`, the latter anchored at UTC) are normalized to a **millisecond-exact**
+	 * `Instant` so the tree stores them in the single-`long` `LongValueColumn` rather than boxing them. The
+	 * normalizer is idempotent: an already-normalized value (and `null`) passes through unchanged, so a value may be
+	 * normalized more than once on a probe→lookup path without a `ClassCastException`.
+	 *
+	 * **The millisecond truncation here is not redundant with the one `EvitaDataTypes` applies, and neither may be
+	 * removed in favour of the other.** That one canonicalizes every temporal value entering through the API — through
+	 * `toSupportedStoredTypeOrItsArray` on the write path and `toSupportedType` on the query path, two entry points
+	 * over one truncating implementation — so what a client stores and what a client filters by agree. This one
+	 * canonicalizes the *index key*, whatever its provenance — including a bucket value rehydrated from a catalog
+	 * written before millisecond truncation existed, which never passes through the API boundary at all. Together
+	 * they are what makes `LongKeyCodec#INSTANT` a true bijection on the domain the tree actually sees; drop either
+	 * and an instant carrying sub-millisecond digits reaches a codec that silently floors it.
 	 *
 	 * @param attributeType        type of the attribute
 	 * @param indexedDecimalPlaces decimal-places scale used to encode `BigDecimal` values to a scaled `int`; ignored
@@ -276,17 +332,21 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 		int indexedDecimalPlaces
 	) {
 		if (OffsetDateTime.class.isAssignableFrom(attributeType)) {
-			return comparable -> comparable instanceof OffsetDateTime offsetDateTime
-				? offsetDateTime.toInstant()
-				: (Serializable) comparable;
+			return FilterIndex::toMillisecondInstant;
 		} else if (LocalDateTime.class.isAssignableFrom(attributeType)) {
-			// a local date time has no offset of its own, so it is anchored at UTC - a *constant* offset, which makes
-			// the mapping a lossless bijection AND monotonic with `LocalDateTime`'s natural order, so bucket lookup and
-			// ordered iteration are unaffected. This is purely the index encoding: the schema keeps declaring
-			// `LocalDateTime`, and the value handed back to the client comes from `AttributesStoragePart`, not here
-			return comparable -> comparable instanceof LocalDateTime localDateTime
-				? localDateTime.toInstant(ZoneOffset.UTC)
-				: (Serializable) comparable;
+			// a local date time has no offset of its own, so it is anchored at UTC - a *constant* offset, so the
+			// ANCHORING is a lossless bijection and monotonic with `LocalDateTime`'s natural order, and bucket lookup
+			// and ordered iteration are unaffected. (The millisecond truncation that follows it is deliberately lossy
+			// and applies to every temporal branch alike - see this method's javadoc.) This is purely the index
+			// encoding: the schema keeps declaring `LocalDateTime`, and the value handed back to the client comes
+			// from `AttributesStoragePart`, not here
+			return FilterIndex::toUtcAnchoredMillisecondInstant;
+		} else if (LocalTime.class.isAssignableFrom(attributeType)) {
+			// a local time keeps its declared type - `LongKeyCodec.LOCAL_TIME` already encodes it losslessly as
+			// nano-of-day - so only the millisecond truncation applies. Without this branch the type fell through to
+			// NO_NORMALIZATION while every query probe was still cut to milliseconds at the data-type boundary, so a
+			// value written before that truncation existed kept a nanosecond-exact key that no probe could ever match
+			return FilterIndex::toMillisecondLocalTime;
 		} else if (Currency.class.isAssignableFrom(attributeType)) {
 			return comparable -> comparable instanceof Currency currency
 				? new ComparableCurrency(currency)
@@ -327,6 +387,132 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 	}
 
 	/**
+	 * Returns the type an index key of `attributeType` actually has once {@link #getNormalizer(Class, int)} has
+	 * canonicalized it — which for several attribute types is **not** `attributeType` itself: a `BigDecimal` is
+	 * encoded as a scaled {@link Integer}, the two date-time types are anchored to an {@link Instant}, and
+	 * `Currency` / `Locale` are wrapped in their order-defining counterparts.
+	 *
+	 * This exists so that anything validating or declaring the *stored key* type reads the mapping from the same
+	 * place the normalizer is defined. Keeping the two side by side is the point: they are a matched pair, and a
+	 * type added to one branch and forgotten in the other silently rejects (or silently mis-declares) a value the
+	 * normalizer legitimately produces.
+	 *
+	 * @param attributeType declared type of the attribute
+	 * @return the type its normalized index key has
+	 */
+	@Nonnull
+	public static Class<?> getNormalizedKeyType(@Nonnull Class<?> attributeType) {
+		if (OffsetDateTime.class.isAssignableFrom(attributeType) || LocalDateTime.class.isAssignableFrom(attributeType)) {
+			return Instant.class;
+		} else if (Currency.class.isAssignableFrom(attributeType)) {
+			return ComparableCurrency.class;
+		} else if (Locale.class.isAssignableFrom(attributeType)) {
+			return ComparableLocale.class;
+		} else if (BigDecimal.class.isAssignableFrom(attributeType)) {
+			return Integer.class;
+		} else {
+			// every remaining branch of `getNormalizer` is type-preserving: `LocalTime` is only truncated, `String`
+			// is only re-composed to NFD, a `BigDecimalNumberRange` is rebuilt as a range, and the rest pass through
+			return attributeType;
+		}
+	}
+
+	/**
+	 * Cuts a {@link LocalTime} index key to whole milliseconds, leaving anything else untouched.
+	 *
+	 * Unlike the two date-time branches this performs no re-anchoring: `LocalTime` keeps its declared type all the way
+	 * to {@link io.evitadb.index.bPlusTree.LongKeyCodec#LOCAL_TIME}, which encodes nano-of-day and is injective, so the
+	 * truncation is the only thing the key needs.
+	 *
+	 * It is what makes a legacy catalog's keys reachable again. Reload runs every persisted value through this
+	 * normalizer, so two values that differed only below the millisecond now collapse onto one key and are merged by
+	 * the comparator-based collision repair before the tree's ascending checks ever see them - the same path that
+	 * already handles sub-millisecond `Instant` twins.
+	 *
+	 * @param value the value to normalize
+	 * @return the value truncated to whole milliseconds, or the value itself when it is not a `LocalTime`
+	 */
+	@Nullable
+	private static Serializable toMillisecondLocalTime(@Nullable Object value) {
+		return value instanceof LocalTime localTime ? truncateToMilliseconds(localTime) : (Serializable) value;
+	}
+
+	/**
+	 * Normalizes an `OffsetDateTime` attribute value into the millisecond-exact `Instant` the value tree keys it by.
+	 *
+	 * Accepts an `Instant` as well, and truncates that too — which is what makes the normalizer's idempotence hold
+	 * for values of *any* provenance rather than only for ones this method produced. A bucket value rehydrated from a
+	 * catalog written before millisecond truncation existed arrives here as a nano-precise `Instant`, and returning
+	 * it unchanged would push a value outside `LongKeyCodec#INSTANT`'s domain straight into the leaf column.
+	 *
+	 * @param value the raw attribute value (or an already-normalized one, or `null`)
+	 * @return the millisecond-exact instant, or the value unchanged when it is neither temporal type
+	 */
+	@Nullable
+	private static Serializable toMillisecondInstant(@Nullable Object value) {
+		if (value instanceof OffsetDateTime offsetDateTime) {
+			return truncateToMilliseconds(offsetDateTime.toInstant());
+		} else if (value instanceof Instant instant) {
+			return truncateToMilliseconds(instant);
+		} else {
+			return (Serializable) value;
+		}
+	}
+
+	/**
+	 * The `LocalDateTime` twin of {@link #toMillisecondInstant(Object)}: anchors the wall-clock value at UTC — a
+	 * *constant* offset, hence a lossless, order-preserving mapping — and truncates it to whole milliseconds.
+	 *
+	 * @param value the raw attribute value (or an already-normalized one, or `null`)
+	 * @return the millisecond-exact UTC instant, or the value unchanged when it is neither temporal type
+	 */
+	@Nullable
+	private static Serializable toUtcAnchoredMillisecondInstant(@Nullable Object value) {
+		if (value instanceof LocalDateTime localDateTime) {
+			return truncateToMilliseconds(localDateTime.toInstant(ZoneOffset.UTC));
+		} else if (value instanceof Instant instant) {
+			return truncateToMilliseconds(instant);
+		} else {
+			return (Serializable) value;
+		}
+	}
+
+	/**
+	 * Truncates an instant to whole milliseconds, discarding the sub-millisecond digits `LongKeyCodec#INSTANT` cannot
+	 * represent. Truncation is towards the millisecond *below* on both sides of the epoch (`Instant#truncatedTo`
+	 * floors), which is what keeps the mapping monotonic.
+	 *
+	 * An already-millisecond-exact instant is returned as the very same instance rather than as an equal copy: this
+	 * runs once per indexed value on the write path, and after the truncation `EvitaDataTypes` applies at the API
+	 * boundary the overwhelming majority of values are already exact.
+	 *
+	 * @param instant the instant to truncate
+	 * @return the millisecond-exact instant
+	 */
+	@Nonnull
+	private static Instant truncateToMilliseconds(@Nonnull Instant instant) {
+		return instant.getNano() % 1_000_000 == 0 ? instant : instant.truncatedTo(ChronoUnit.MILLIS);
+	}
+
+	/**
+	 * The `LocalTime` twin of {@link #truncateToMilliseconds(Instant)}: discards the sub-millisecond digits so that a
+	 * key and a query probe derived from the same wall-clock time meet.
+	 *
+	 * `LongKeyCodec#LOCAL_TIME` encodes nano-of-day and could represent the full precision, so unlike the `Instant`
+	 * branch this truncation is not forced by the codec's domain - it is what makes the index agree with the
+	 * millisecond precision every other surface already applies.
+	 *
+	 * An already-exact value is returned as the very same instance, for the same reason as its twin.
+	 *
+	 * @param value the local time to truncate
+	 * @return the millisecond-exact local time
+	 */
+	@Nonnull
+	private static LocalTime truncateToMilliseconds(@Nonnull LocalTime value) {
+		return value.getNano() % 1_000_000 == 0 ? value : value.truncatedTo(ChronoUnit.MILLIS);
+	}
+
+	/**
 	 * Returns the appropriate comparator for particular attribute type and key.
 	 *
 	 * @param attributeIndexKey key containing information about used locale
@@ -338,7 +524,9 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 		@Nonnull AttributeIndexKey attributeIndexKey, @Nonnull Class<?> attributeType) {
 		final Locale locale = attributeIndexKey.locale();
 		if (String.class.isAssignableFrom(attributeType) && locale != null) {
-			return new LocalizedStringComparator(locale);
+			// the index-key flavour, NOT the plain cached collator - see the class javadoc for why bucket identity
+			// must agree with equals and why the tie-break cannot live in the shared comparator
+			return new EqualsConsistentLocalizedStringComparator(locale);
 		} else {
 			return DEFAULT_COMPARATOR;
 		}
@@ -427,16 +615,16 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 	}
 
 	/**
-	 * Verifies that the provided value is an array of Serializable objects and
-	 * returns it as an array of Comparable objects. If the elements in the value array
-	 * are not Comparable, they are converted to a String representation and
-	 * returned as a String array.
+	 * Verifies that the provided value is an array of Serializable objects and returns it as an array of Comparable
+	 * objects. An array whose element type is not Comparable on its own - `Currency[]`, `Locale[]` - has every element
+	 * converted to its index key by {@link #normalizer} (the comparable wrapper), which is the very key the scalar path,
+	 * every lookup probe and the uniqueness check use; the Comparable contract is checked on that key.
 	 *
 	 * @param value the object to be verified and converted
-	 * @return an array of Comparable objects or a String array if elements are not Comparable
+	 * @return the array itself when its elements are Comparable, otherwise the array of their index keys
 	 */
 	@Nonnull
-	private static Comparable[] verifyValueArray(@Nonnull Object value) {
+	private Comparable[] verifyValueArray(@Nonnull Object value) {
 		isTrue(
 			Serializable.class.isAssignableFrom(value.getClass().getComponentType()),
 			"Value `" + unknownToString(value) + "` is expected to be Serializable, but it is not!"
@@ -445,11 +633,16 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 			return (Comparable[]) value;
 		} else {
 			final int arraySize = Array.getLength(value);
-			final String[] valuesAsString = new String[arraySize];
+			final Comparable[] keys = new Comparable[arraySize];
 			for (int i = 0; i < arraySize; i++) {
-				valuesAsString[i] = String.valueOf(Array.get(value, i));
+				final Serializable key = this.normalizer.apply(Array.get(value, i));
+				isTrue(
+					key instanceof Comparable,
+					"Value `" + unknownToString(value) + "` is expected to be Comparable, but it is not!"
+				);
+				keys[i] = (Comparable) key;
 			}
-			return valuesAsString;
+			return keys;
 		}
 	}
 
@@ -489,8 +682,8 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 	 * at the supplied `indexedDecimalPlaces` rather than the value's intrinsic scale. This matches the scale the
 	 * source attribute's filter / range index stores (the main attribute path coerces range values the same way via
 	 * `EvitaDataTypes.toTargetType`), so the histogram bucket keys reconstructed from those thresholds at query time
-	 * use the same magnitude. The operation is idempotent — a range already at the target scale rebuilds to an equal
-	 * range — and preserves open-ended bounds.
+	 * use the same magnitude. The operation is idempotent — a range that retains the target scale already is returned
+	 * as it is, as a rebuild would produce an equal range — and preserves open-ended bounds.
 	 *
 	 * @param range                the source range whose precise `BigDecimal` bounds are rescaled
 	 * @param indexedDecimalPlaces decimal-places scale to encode the range thresholds at
@@ -503,8 +696,12 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 	) {
 		final BigDecimal preciseFrom = range.getPreciseFrom();
 		final BigDecimal preciseTo = range.getPreciseTo();
+		final Integer retainedDecimalPlaces = range.getRetainedDecimalPlaces();
 		if (preciseFrom == null && preciseTo == null) {
 			// fully open (infinite) range — there are no bounds to rescale
+			return range;
+		} else if (retainedDecimalPlaces != null && retainedDecimalPlaces == indexedDecimalPlaces) {
+			// the thresholds of the range are computed at the very scale already, a rebuild would return an equal range
 			return range;
 		} else if (preciseFrom != null && preciseTo != null) {
 			return BigDecimalNumberRange.between(preciseFrom, preciseTo, indexedDecimalPlaces);
@@ -560,6 +757,70 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 	public abstract boolean isDirty();
 
 	/**
+	 * Returns the heap this index occupies, in bytes.
+	 *
+	 * The two variants answer differently by design: an {@link OwnerFilterIndex} owns its value tree and range
+	 * companion and charges both, while a {@link FilterIndexView} charges neither — those belong to the
+	 * {@link AttributeIndex} that maintains them, which charges each exactly once, and a collection has one view per
+	 * filterable attribute pointing at them.
+	 *
+	 * Like every walk over a value tree this is `O(distinct values)` rather than `O(1)`, so it belongs to
+	 * the index detail call and must never be called from a query path.
+	 *
+	 * @return the owned heap footprint in bytes, including alignment padding
+	 */
+	public abstract long getHeapSizeInBytes();
+
+	/**
+	 * Prices everything both variants hold, given how many bytes of fields the concrete subclass adds.
+	 *
+	 * A subclass's fields live in the **same allocation** as the base's — one header, one round of padding — so the
+	 * subclass passes its field bytes in rather than sizing a second object, which would charge a phantom header and
+	 * round twice.
+	 *
+	 * Of the base's own references only the two query memos carry anything. {@link #attributeIndexKey} belongs to the
+	 * enclosing {@link AttributeIndex}, {@link #attributeType} is a `Class` the JVM owns for the lifetime of its class
+	 * loader, and {@link #normalizer} / {@link #comparator} are scaffolding chosen by the attribute type and shared by
+	 * every index of it — all four contribute their slot alone, the same call {@code SortIndex} and
+	 * {@code UniqueIndex} make. {@link #invertedIndex} and {@link #rangeIndex} are the subclass's decision and are
+	 * deliberately left to it.
+	 *
+	 * The memos are charged where they hold something nothing else does:
+	 *
+	 * - {@link #memoizedAllRecords} contributes the union it holds — but only once the value tree holds **more than
+	 *   one** bucket. With exactly one, the aggregation short-circuits and the union IS that bucket's own bitmap,
+	 *   charged already by the tree; with more, it is a bitmap this index materialized and nothing else holds.
+	 *   Leaving it out would be a shortfall that grows with the data, which is the one shape a deliberate
+	 *   divergence must never have. No formula scaffolding is charged because none is retained — the memo is the
+	 *   bitmap alone, and the {@link ConstantFormula} wrapping it is built fresh per call and dies with the query.
+	 * - {@link #memoizedRangeHistogramSubSet} contributes **in full**, buckets included. Unlike a slice off the value
+	 *   tree, the range histogram materializes a fresh {@link ValueToRecordBitmap} per range point, each carrying a
+	 *   `clone()` of the running active-set bitmap, and nothing else in the catalog holds those. On a range
+	 *   attribute that has answered one histogram query this is the largest thing a filter index carries.
+	 *
+	 * @param ownFieldBytes the field bytes the concrete subclass adds to the base's own
+	 * @return the heap footprint in bytes of everything both variants share, including alignment padding
+	 */
+	protected final long getSharedHeapSizeInBytes(long ownFieldBytes) {
+		final VMLayout layout = VMLayout.current();
+		// the attributeIndexKey / invertedIndex / rangeIndex / attributeType / normalizer / comparator /
+		// memoizedAllRecords / memoizedRangeHistogramSubSet slots, then the indexedDecimalPlaces int and the
+		// warmUpTouchStamp
+		long size = layout.sizeOfObject(
+			8L * layout.referenceSize() + Integer.BYTES + Long.BYTES + ownFieldBytes
+		);
+		if (this.memoizedAllRecords != null && this.invertedIndex.getBucketCount() > 1) {
+			// more than one bucket, so the memoized union was computed rather than short-circuited to a bucket's own
+			// bitmap - this index materialized it and nothing else in the catalog holds it
+			size += this.memoizedAllRecords.getHeapSizeInBytes();
+		}
+		if (this.memoizedRangeHistogramSubSet != null) {
+			size += this.memoizedRangeHistogramSubSet.getHeapSizeInBytes(RANGE_HISTOGRAM_BUCKET_SIZER);
+		}
+		return size;
+	}
+
+	/**
 	 * Returns the declared attribute type backing this filter index (array-aware). Exposed so {@link AttributeIndex} can
 	 * rebuild the stateless filter views and produce the {@link FilterIndexStoragePart} from the shared tree.
 	 */
@@ -569,10 +830,36 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 	}
 
 	/**
-	 * Returns count of records in this index.
+	 * Returns the number of distinct records holding a value in this index. A record owning several values - an array
+	 * attribute with several distinct elements - is counted once, although it sits in one bucket per element.
+	 *
+	 * Unlike {@link #getDistinctValueCount()} this walks a bucket cursor over the whole tree, collecting the records
+	 * into a transient bitmap that dies with the call, and is therefore `O(records)` rather than a single counter
+	 * read - one of the few cardinality readings of the statistics surface that is not `O(1)`.
+	 *
+	 * **How expensive that is depends on the attribute.** Every record is visited once per value it holds, so the
+	 * walk costs at least one step per covered record, and {@link UniqueIndexView#size()} routes here too: reading a
+	 * unique index's covered-record count on a collection of two million entities is a two-million-step walk. That
+	 * is why {@link io.evitadb.api.statistics.CatalogStatisticsComponent#INDEX_CARDINALITY} is declared expensive and
+	 * is never part of a polled refresh.
+	 *
+	 * @return number of distinct records covered by this index
 	 */
 	public int size() {
-		return this.invertedIndex.getLength();
+		return this.invertedIndex.getDistinctRecordCount();
+	}
+
+	/**
+	 * Returns the number of distinct values this index holds - one per bucket of the underlying inverted index, read
+	 * from the tree's cached bucket counter and therefore `O(1)`.
+	 *
+	 * Read against {@link #size()} this is what says whether the index discriminates: three distinct values over two
+	 * million records is an index that cannot narrow anything down.
+	 *
+	 * @return number of distinct indexed values
+	 */
+	public int getDistinctValueCount() {
+		return this.invertedIndex.getBucketCount();
 	}
 
 	/**
@@ -643,6 +930,23 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 	 */
 	public <T extends Serializable> void addRecord(
 		int recordId, @Nonnull Object value) throws EvitaInvalidUsageException {
+		addRecord(recordId, value, null);
+	}
+
+	/**
+	 * Value-lifecycle-reporting variant of {@link #addRecord(int, Object)}: `sink` learns about every distinct value
+	 * this write brings into existence. An array attribute may bring several into existence in one call, so the sink
+	 * may be notified more than once.
+	 *
+	 * @param recordId the ID of the record to add
+	 * @param value    the value of the record to add
+	 * @param sink     learns about the values born by this write, or `null` when nobody is interested
+	 * @param <T>      the type of the value, must implement Comparable<T>
+	 * @throws EvitaInvalidUsageException when the value is not of type Range in case of range index
+	 */
+	public <T extends Serializable> void addRecord(
+		int recordId, @Nonnull Object value, @Nullable ValueLifecycleSink sink
+	) throws EvitaInvalidUsageException {
 		// if current attribute is Range based assign record also to range index
 		if (this.rangeIndex != null) {
 			if (value instanceof Range[] valueArray) {
@@ -662,14 +966,17 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 		}
 
 		if (value instanceof final Object[] valueArray) {
-			for (Object valueItem : verifyValueArray(valueArray)) {
-				this.invertedIndex.addRecord((T) valueItem, recordId);
+			// the bucket axis is a SET - see #foldOntoDistinctIndexKeys; the range companion above folds the very
+			// same write through `Range.consolidateRange`, so both axes see one contribution per distinct key
+			for (Comparable valueItem : foldOntoDistinctIndexKeys(verifyValueArray(valueArray))) {
+				this.invertedIndex.addRecord((T) valueItem, recordId, sink);
 			}
 		} else {
-			this.invertedIndex.addRecord((T) value, recordId);
+			this.invertedIndex.addRecord((T) value, recordId, sink);
 		}
 
 		if (!isTransactionAvailable()) {
+			recordWarmUpSavepointTouch();
 			this.memoizedAllRecords = null;
 			this.memoizedRangeHistogramSubSet = null;
 		}
@@ -682,37 +989,56 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 	 * should be only added on top of the existing value. This method makes sense only for attributes that are of the
 	 * array type.
 	 *
+	 * The delta must name each index key at most once - see {@link #assertIndexKeysAreDistinct(Comparable[], String)}.
+	 *
 	 * @param recordId the unique identifier of the record
 	 * @param value    the attribute value
 	 * @param <T>      the type of the attribute value
 	 * @throws EvitaInvalidUsageException when the value is not of type Range in case of range index
+	 * @throws GenericEvitaInternalError  when two elements of the delta canonicalize onto one index key
 	 */
 	public <T extends Serializable> void addRecordDelta(
 		int recordId, @Nonnull Object[] value) throws EvitaInvalidUsageException {
-		// if current attribute is Range based assign record also to range index
-		//noinspection VariableNotUsedInsideIf
-		if (this.rangeIndex != null) {
-			if (value instanceof Range[] valueArray) {
-				// this is quite expensive operation, but we need to do it to be able to remove and add the record;
-				// the existing ranges read back from the inverted index are already canonicalized to the index
-				// scale, so the raw delta ranges are canonicalized too before the merge so both sides share one
-				// form and consolidation collapses scale-equal duplicates (no-op for non-`BigDecimal` ranges)
-				final Range[] existingRanges = this.invertedIndex.getValuesForRecord(recordId, Range.class);
-				final Range[] aggregatedRanges = ArrayUtils.mergeArrays(existingRanges, normalizeRanges(valueArray));
+		addRecordDelta(recordId, value, null);
+	}
 
-				removeRange(recordId, existingRanges);
-				addRange(recordId, aggregatedRanges);
-			} else {
-				throw new EvitaInvalidUsageException(
-					"Value `" + unknownToString(value) + "` is expected to be Range but it is not!");
-			}
+	/**
+	 * Value-lifecycle-reporting variant of {@link #addRecordDelta(int, Object[])} — see
+	 * {@link #addRecord(int, Object, ValueLifecycleSink)} for what the sink is told.
+	 *
+	 * @param recordId the unique identifier of the record
+	 * @param value    the attribute value
+	 * @param sink     learns about the values born by this write, or `null` when nobody is interested
+	 * @param <T>      the type of the attribute value
+	 * @throws EvitaInvalidUsageException when the value is not of type Range in case of range index
+	 */
+	public <T extends Serializable> void addRecordDelta(
+		int recordId, @Nonnull Object[] value, @Nullable ValueLifecycleSink sink
+	) throws EvitaInvalidUsageException {
+		// validate the whole delta before either axis is touched, so a malformed one leaves the index untouched
+		assertRangeTypeWhenRangeIndexed(value);
+		final Comparable[] valueItems = verifyValueArray(value);
+		assertIndexKeysAreDistinct(valueItems, "added");
+
+		// if current attribute is Range based assign record also to range index
+		if (this.rangeIndex != null) {
+			// this is quite expensive operation, but we need to do it to be able to remove and add the record;
+			// the existing ranges read back from the inverted index are already canonicalized to the index
+			// scale, so the raw delta ranges are canonicalized too before the merge so both sides share one
+			// form and consolidation collapses scale-equal duplicates (no-op for non-`BigDecimal` ranges)
+			final Range[] existingRanges = this.invertedIndex.getValuesForRecord(recordId, Range.class);
+			final Range[] aggregatedRanges = ArrayUtils.mergeArrays(existingRanges, normalizeRanges((Range[]) value));
+
+			removeRange(recordId, existingRanges);
+			addRange(recordId, aggregatedRanges);
 		}
 
-		for (Object valueItem : verifyValueArray(value)) {
-			this.invertedIndex.addRecord((T) valueItem, recordId);
+		for (Comparable valueItem : valueItems) {
+			this.invertedIndex.addRecord((T) valueItem, recordId, sink);
 		}
 
 		if (!isTransactionAvailable()) {
+			recordWarmUpSavepointTouch();
 			this.memoizedAllRecords = null;
 			this.memoizedRangeHistogramSubSet = null;
 		}
@@ -730,6 +1056,23 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 	 */
 	public <T extends Serializable> void removeRecord(
 		int recordId, @Nonnull Object value) throws EvitaInvalidUsageException {
+		removeRecord(recordId, value, null);
+	}
+
+	/**
+	 * Value-lifecycle-reporting variant of {@link #removeRecord(int, Object)}: `sink` learns about every distinct
+	 * value this write takes out of existence.
+	 *
+	 * @param recordId the unique identifier of the record
+	 * @param value    the attribute value
+	 * @param sink     learns about the values that died in this write, or `null` when nobody is interested
+	 * @param <T>      the type of the value
+	 * @throws EvitaInvalidUsageException when the removed record is not actually registered for the attribute or
+	 *                                    when the value is not of type Range in case of range index
+	 */
+	public <T extends Serializable> void removeRecord(
+		int recordId, @Nonnull Object value, @Nullable ValueLifecycleSink sink
+	) throws EvitaInvalidUsageException {
 		// if current attribute is Range based assign record also to range index
 		if (this.rangeIndex != null) {
 			if (value instanceof Object[]) {
@@ -753,14 +1096,18 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 		}
 
 		if (value instanceof final Object[] valueArray) {
-			for (Object valueItem : verifyValueArray(valueArray)) {
-				removeRecordFromHistogramAndValueIndex(recordId, (T) valueItem);
+			// the bucket axis is a SET - see #foldOntoDistinctIndexKeys; the record joined the folded bucket once,
+			// so it leaves it once. Removing per raw element would take it out on the first colliding element and
+			// then fail the membership pre-check on the second
+			for (Comparable valueItem : foldOntoDistinctIndexKeys(verifyValueArray(valueArray))) {
+				removeRecordFromHistogramAndValueIndex(recordId, (T) valueItem, sink);
 			}
 		} else {
-			removeRecordFromHistogramAndValueIndex(recordId, (T) value);
+			removeRecordFromHistogramAndValueIndex(recordId, (T) value, sink);
 		}
 
 		if (!isTransactionAvailable()) {
+			recordWarmUpSavepointTouch();
 			this.memoizedAllRecords = null;
 			this.memoizedRangeHistogramSubSet = null;
 		}
@@ -773,37 +1120,55 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 	 * {@link #removeRecord(int, Object)} removes the whole value. This method makes sense only for attributes that
 	 * are of the array type.
 	 *
+	 * The delta must name each index key at most once - see {@link #assertIndexKeysAreDistinct(Comparable[], String)}.
+	 *
 	 * @param recordId the unique identifier of the record
 	 * @param value    the attribute value array
 	 * @param <T>      the type of the attribute value
 	 * @throws EvitaInvalidUsageException when the value is not of type Range in case of range index
+	 * @throws GenericEvitaInternalError  when two elements of the delta canonicalize onto one index key
 	 */
 	public <T extends Serializable> void removeRecordDelta(int recordId, @Nonnull Object[] value) {
-		// if current attribute is Range based assign record also to range index
-		//noinspection VariableNotUsedInsideIf
-		if (this.rangeIndex != null) {
-			if (value instanceof Range[] valueArray) {
-				// this is quite expensive operation, but we need to do it to be able to remove and add the record;
-				// the existing ranges read back from the inverted index are already canonicalized to the index
-				// scale, so the raw delta ranges must be canonicalized too before the set subtraction compares them
-				// by equality (no-op for non-`BigDecimal` ranges)
-				final Range[] existingRanges = this.invertedIndex.getValuesForRecord(recordId, Range.class);
-				final Range[] remainingRanges = getRemainingRanges(normalizeRanges(valueArray), existingRanges);
+		removeRecordDelta(recordId, value, null);
+	}
 
-				removeRange(recordId, existingRanges);
-				addRange(recordId, remainingRanges);
-			} else {
-				throw new EvitaInvalidUsageException(
-					"Value `" + unknownToString(value) + "` is expected to be Range but it is not!");
-			}
+	/**
+	 * Value-lifecycle-reporting variant of {@link #removeRecordDelta(int, Object[])} — see
+	 * {@link #removeRecord(int, Object, ValueLifecycleSink)} for what the sink is told.
+	 *
+	 * @param recordId the unique identifier of the record
+	 * @param value    the attribute value array
+	 * @param sink     learns about the values that died in this write, or `null` when nobody is interested
+	 * @param <T>      the type of the attribute value
+	 * @throws EvitaInvalidUsageException when the value is not of type Range in case of range index
+	 */
+	public <T extends Serializable> void removeRecordDelta(
+		int recordId, @Nonnull Object[] value, @Nullable ValueLifecycleSink sink
+	) {
+		// validate the whole delta before either axis is touched, so a malformed one leaves the index untouched
+		assertRangeTypeWhenRangeIndexed(value);
+		final Comparable[] valueItems = verifyValueArray(value);
+		assertIndexKeysAreDistinct(valueItems, "removed");
+
+		// if current attribute is Range based assign record also to range index
+		if (this.rangeIndex != null) {
+			// this is quite expensive operation, but we need to do it to be able to remove and add the record;
+			// the existing ranges read back from the inverted index are already canonicalized to the index
+			// scale, so the raw delta ranges must be canonicalized too before the set subtraction compares them
+			// by equality (no-op for non-`BigDecimal` ranges)
+			final Range[] existingRanges = this.invertedIndex.getValuesForRecord(recordId, Range.class);
+			final Range[] remainingRanges = getRemainingRanges(normalizeRanges((Range[]) value), existingRanges);
+
+			removeRange(recordId, existingRanges);
+			addRange(recordId, remainingRanges);
 		}
 
-		verifyValueArray(value);
-		for (Object valueItem : value) {
-			removeRecordFromHistogramAndValueIndex(recordId, (T) valueItem);
+		for (Comparable valueItem : valueItems) {
+			removeRecordFromHistogramAndValueIndex(recordId, (T) valueItem, sink);
 		}
 
 		if (!isTransactionAvailable()) {
+			recordWarmUpSavepointTouch();
 			this.memoizedAllRecords = null;
 			this.memoizedRangeHistogramSubSet = null;
 		}
@@ -863,6 +1228,11 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 	 * memoized — outside transactions, repeated calls return the cached subset; on mutation the cache is
 	 * invalidated alongside {@link #memoizedAllRecords}.
 	 *
+	 * A record leaves the active set when its **last** open range ends, not its first: one record may hold several
+	 * ranges at once — two owners contributing `[0, 20]` and `[10, 30]` to one record of an expression histogram is the
+	 * ordinary case — and may start or end several of them at one threshold (the point's occurrence levels). The sweep
+	 * therefore counts the open ranges of every record that holds more than one; see {@link #openRanges}.
+	 *
 	 * Throws {@link GenericEvitaInternalError} when invoked on a filter index that has no range companion.
 	 *
 	 * @param innerNumericType      the inner numeric type of the source `NumberRange` (e.g. `Integer` for
@@ -909,14 +1279,14 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 		final List<ValueToRecordBitmap> buckets = new ArrayList<>(capacityHint);
 		// the active set is mutated in place; we snapshot via clone() into each emitted bucket
 		final BaseBitmap activeSet = new BaseBitmap();
+		// open ranges beyond the first, per record holding more than one at once; null until the first such record is
+		// met, so a sweep over records holding one range at a time allocates nothing for it
+		IntIntHashMap surplus = null;
 		final Iterator<TransactionalRangePoint> iterator = this.rangeIndex.rangesIterator();
 		while (iterator.hasNext()) {
 			final TransactionalRangePoint point = iterator.next();
 			final long threshold = point.getThreshold();
-			final Bitmap starts = point.getStarts();
-			if (!starts.isEmpty()) {
-				activeSet.addAll(starts);
-			}
+			surplus = openRangesOfPoint(activeSet, point, surplus);
 			// sentinel thresholds (Long.MIN_VALUE / Long.MAX_VALUE) cannot be materialized as
 			// bucket keys — they would overflow the inner numeric type. Their `starts` / `ends`
 			// bitmaps MUST still mutate the active set, however: records with open-ended ranges
@@ -934,10 +1304,7 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 					)
 				);
 			}
-			final Bitmap ends = point.getEnds();
-			if (!ends.isEmpty()) {
-				activeSet.removeAll(ends);
-			}
+			closeRangesOfPoint(activeSet, point, surplus);
 		}
 		final ValueToRecordBitmap[] bucketArray = buckets.toArray(new ValueToRecordBitmap[0]);
 		// range-histogram staleness stays whole-index coarse: the buckets are assembled from the RangeIndex point
@@ -952,6 +1319,250 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 			this.memoizedRangeHistogramSubSet = result;
 		}
 		return result;
+	}
+
+	/**
+	 * Returns the buckets {@link #getRangeHistogramOfAllRecords(Class, int)} would emit for one filter index holding
+	 * the ranges of all `filterIndexes`: a bucket at every threshold any of them holds but the two open-end sentinels,
+	 * carrying every record one of whose ranges in any of the indexes covers that threshold.
+	 *
+	 * Sweeping each index on its own and merging the buckets by threshold gives a different result, because an index
+	 * emits only at its own thresholds and its bucket lacks the records of another index whose ranges span that
+	 * threshold. The merged buckets cannot be repaired afterwards either: an open-ended range and a gap between two
+	 * ranges of one record leave no trace in them. This method therefore sweeps the range points of all indexes at
+	 * once - at each threshold it opens the starts of every index, emits one bucket, and only then closes the ends of
+	 * every index, which is what the single-index sweep does with the union of their borders.
+	 *
+	 * A record id held by several indexes is one record holding all of their ranges, as if they had been added to one
+	 * index. The indexes must belong to one range attribute schema and therefore share its inner numeric type, which
+	 * is checked for each index, and its `BigDecimal` scale, which is not. Nothing is memoized: the result belongs to
+	 * the combination of indexes, not to any one of them.
+	 *
+	 * @param filterIndexes         the filter indexes of one range attribute, each with its {@link RangeIndex}
+	 *                              companion
+	 * @param innerNumericType      the inner numeric type of the source `NumberRange` (e.g. `Integer` for
+	 *                              `IntegerNumberRange`); used to materialize bucket keys
+	 * @param retainedDecimalPlaces decimal-places scale used by `BigDecimalNumberRange` to encode its `long`
+	 *                              threshold; ignored for all other inner numeric types
+	 * @return the buckets, sorted ascending by threshold
+	 * @throws GenericEvitaInternalError when an index has no range companion or its attribute type resolves to another
+	 *                                   inner numeric type
+	 */
+	@Nonnull
+	public static ValueToRecordBitmap[] getRangeHistogramOfAllRecords(
+		@Nonnull List<FilterIndex> filterIndexes,
+		@Nonnull Class<? extends Number> innerNumericType,
+		int retainedDecimalPlaces
+	) {
+		final int indexCount = filterIndexes.size();
+		@SuppressWarnings("unchecked")
+		final Iterator<TransactionalRangePoint>[] iterators = new Iterator[indexCount];
+		// the point each index's sweep is at, null once the index has no point left
+		final TransactionalRangePoint[] heads = new TransactionalRangePoint[indexCount];
+		int remainingIndexes = 0;
+		final boolean inTransaction = isTransactionAvailable();
+		int capacityHint = 16;
+		for (int i = 0; i < indexCount; i++) {
+			final FilterIndex filterIndex = filterIndexes.get(i);
+			final RangeIndex rangeIndex = filterIndex.rangeIndex;
+			if (rangeIndex == null) {
+				throw new GenericEvitaInternalError(
+					"getRangeHistogramOfAllRecords over several filter indexes got one without a RangeIndex " +
+						"companion (attribute `" + filterIndex.attributeIndexKey + "`)."
+				);
+			}
+			final Class<? extends Number> expectedInnerType =
+				EvitaDataTypes.resolveRangeInnerNumericType(filterIndex.attributeType);
+			if (expectedInnerType != innerNumericType) {
+				throw new GenericEvitaInternalError(
+					"getRangeHistogramOfAllRecords over several filter indexes called with innerNumericType `" +
+						innerNumericType + "` but FilterIndex attributeType `" + filterIndex.attributeType.getName() +
+						"` resolves to inner type `" + expectedInnerType + "` (attribute `" +
+						filterIndex.attributeIndexKey + "`) - schema/index drift."
+				);
+			}
+			iterators[i] = rangeIndex.rangesIterator();
+			if (iterators[i].hasNext()) {
+				heads[i] = iterators[i].next();
+				remainingIndexes++;
+			}
+			// 16 plus the point count of each index less its two sentinels: an upper bound, since indexes may share
+			// thresholds; inside a transaction the count would force a merge, so the hint stays at 16 there
+			if (!inTransaction) {
+				capacityHint += Math.max(0, rangeIndex.getRangePointCount() - 2);
+			}
+		}
+		final List<ValueToRecordBitmap> buckets = new ArrayList<>(capacityHint);
+		// the active set is mutated in place; we snapshot via clone() into each emitted bucket
+		final BaseBitmap activeSet = new BaseBitmap();
+		// open ranges beyond the first per record, counted across all indexes; null until the first such record is met
+		IntIntHashMap surplus = null;
+		while (remainingIndexes > 0) {
+			// the next threshold of the sweep is the smallest one any index is at
+			long threshold = Long.MAX_VALUE;
+			for (final TransactionalRangePoint head : heads) {
+				if (head != null && head.getThreshold() < threshold) {
+					threshold = head.getThreshold();
+				}
+			}
+			// open the starts of every index at this threshold before the single emission, so a range of one index
+			// starting here is in the bucket even when a range of another index ends here
+			for (final TransactionalRangePoint head : heads) {
+				if (head != null && head.getThreshold() == threshold) {
+					surplus = openRangesOfPoint(activeSet, head, surplus);
+				}
+			}
+			// the sentinel thresholds cannot be materialized as bucket keys, but their starts and ends - the open
+			// ends of ranges - have to be applied all the same (see the single-index sweep)
+			if (threshold != Long.MIN_VALUE && threshold != Long.MAX_VALUE) {
+				buckets.add(
+					new ValueToRecordBitmap(
+						toBucketKey(threshold, innerNumericType, retainedDecimalPlaces),
+						new BaseBitmap(activeSet)
+					)
+				);
+			}
+			// close the ends of every index at this threshold only after the emission, then move those indexes on
+			for (int i = 0; i < indexCount; i++) {
+				final TransactionalRangePoint head = heads[i];
+				if (head != null && head.getThreshold() == threshold) {
+					closeRangesOfPoint(activeSet, head, surplus);
+					if (iterators[i].hasNext()) {
+						heads[i] = iterators[i].next();
+					} else {
+						heads[i] = null;
+						remainingIndexes--;
+					}
+				}
+			}
+		}
+		return buckets.toArray(new ValueToRecordBitmap[0]);
+	}
+
+	/**
+	 * Opens every range starting at `point` during the range-histogram sweep: the records of its first occurrence
+	 * level, then those of each repeated level, each level through {@link #openRanges}. The repeated levels stop at the
+	 * first empty one - the levels after it are spare and empty too.
+	 *
+	 * @param activeSet the records holding at least one open range, mutated in place
+	 * @param point     the point at the swept threshold
+	 * @param surplus   open ranges beyond the first per record, or `null` while no record holds more than one
+	 * @return the surplus counter, created when this call is the first to need it
+	 */
+	@Nullable
+	private static IntIntHashMap openRangesOfPoint(
+		@Nonnull BaseBitmap activeSet,
+		@Nonnull TransactionalRangePoint point,
+		@Nullable IntIntHashMap surplus
+	) {
+		IntIntHashMap result = openRanges(activeSet, point.getStarts(), surplus);
+		for (final Bitmap repeatedStarts : point.getRepeatedStarts()) {
+			if (repeatedStarts.isEmpty()) {
+				break;
+			}
+			result = openRanges(activeSet, repeatedStarts, result);
+		}
+		return result;
+	}
+
+	/**
+	 * Closes every range ending at `point` during the range-histogram sweep: the records of its first occurrence
+	 * level, then those of each repeated level, each level through {@link #closeRanges}. The repeated levels stop at
+	 * the first empty one - the levels after it are spare and empty too.
+	 *
+	 * @param activeSet the records holding at least one open range, mutated in place
+	 * @param point     the point at the swept threshold
+	 * @param surplus   open ranges beyond the first per record, or `null` while no record holds more than one
+	 */
+	private static void closeRangesOfPoint(
+		@Nonnull BaseBitmap activeSet,
+		@Nonnull TransactionalRangePoint point,
+		@Nullable IntIntHashMap surplus
+	) {
+		closeRanges(activeSet, point.getEnds(), surplus);
+		for (final Bitmap repeatedEnds : point.getRepeatedEnds()) {
+			if (repeatedEnds.isEmpty()) {
+				break;
+			}
+			closeRanges(activeSet, repeatedEnds, surplus);
+		}
+	}
+
+	/**
+	 * Opens one range for every record in `starts` during the range-histogram sweep of
+	 * {@link #getRangeHistogramOfAllRecords}: a record not yet active joins `activeSet`, a record already active gets
+	 * one more open range counted in `surplus`.
+	 *
+	 * The common case — no record of `starts` is active yet — is one intersection test and one bulk union; the
+	 * per-record walk runs only when a record already holds an open range.
+	 *
+	 * @param activeSet the records holding at least one open range, mutated in place
+	 * @param starts    the records whose range starts at the swept threshold (one occurrence level)
+	 * @param surplus   open ranges beyond the first per record, or `null` while no record holds more than one
+	 * @return the surplus counter, created when this call is the first to need it
+	 */
+	@Nullable
+	private static IntIntHashMap openRanges(
+		@Nonnull BaseBitmap activeSet,
+		@Nonnull Bitmap starts,
+		@Nullable IntIntHashMap surplus
+	) {
+		if (starts.isEmpty()) {
+			return surplus;
+		}
+		if (!PersistentRoaringBitmap.intersects(
+			activeSet.getRoaringBitmap(), RoaringBitmapBackedBitmap.getRoaringBitmap(starts)
+		)) {
+			activeSet.addAll(starts);
+			return surplus;
+		}
+		final IntIntHashMap theSurplus = surplus == null ? new IntIntHashMap() : surplus;
+		final OfInt it = starts.iterator();
+		while (it.hasNext()) {
+			final int recordId = it.nextInt();
+			if (!activeSet.add(recordId)) {
+				theSurplus.addTo(recordId, 1);
+			}
+		}
+		return theSurplus;
+	}
+
+	/**
+	 * Closes one range for every record in `ends` during the range-histogram sweep of
+	 * {@link #getRangeHistogramOfAllRecords}: a record with surplus open ranges loses one of them and stays active,
+	 * any other record leaves `activeSet`.
+	 *
+	 * @param activeSet the records holding at least one open range, mutated in place
+	 * @param ends      the records whose range ends at the swept threshold (one occurrence level)
+	 * @param surplus   open ranges beyond the first per record, or `null` while no record holds more than one
+	 */
+	private static void closeRanges(
+		@Nonnull BaseBitmap activeSet,
+		@Nonnull Bitmap ends,
+		@Nullable IntIntHashMap surplus
+	) {
+		if (ends.isEmpty()) {
+			return;
+		}
+		if (surplus == null || surplus.isEmpty()) {
+			activeSet.removeAll(ends);
+			return;
+		}
+		final OfInt it = ends.iterator();
+		while (it.hasNext()) {
+			final int recordId = it.nextInt();
+			final int index = surplus.indexOf(recordId);
+			if (surplus.indexExists(index)) {
+				final int remaining = surplus.indexGet(index) - 1;
+				if (remaining == 0) {
+					surplus.indexRemove(index);
+				} else {
+					surplus.indexReplace(index, remaining);
+				}
+			} else {
+				activeSet.remove(recordId);
+			}
+		}
 	}
 
 	/**
@@ -1164,7 +1775,8 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 	 * dirty index whose tree spans multiple leaves emits the granular `PAGED` shape: one {@link FilterIndexLeafPagePart}
 	 * per CHANGED leaf plus the fused `PAGED` root carrying each axis's high-water and ordered live leaf-page list —
 	 * re-emitted only when an axis's page list changed (or a non-paged axis carries varying inline data); when both
-	 * axes are page-stable the root is byte-identical to disk and skipped. The leaf pages
+	 * axes are page-stable AND the bucket axis's value-id high-water mark hasn't advanced this commit, the root is
+	 * byte-identical to disk and skipped. The leaf pages
 	 * carry the sub-index identity so their stream id (and primary key) is resolved store-side at write time.
 	 *
 	 * @param entityIndexPrimaryKey the owning entity index pk
@@ -1187,7 +1799,11 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 		// pages the root is nothing but two page-lists + immutable schema, so it can be skipped whenever NEITHER list
 		// changed this commit (a leaf allocated/freed) — collapsing the steady-state root cost to O(1) instead of
 		// O(live pages). An absent range (no companion) contributes nothing that varies, so it is root-stable too.
-		final boolean bucketRootStable = bucket.paged() && !bucket.listChanged();
+		// a commit can mint value ids into an existing leaf without ever allocating or freeing a page, and the root is
+		// the only place the id high-water mark lives — so a changed mark forces the root out even when both page lists
+		// are stable, or a restart would re-mint ids the leaf pages already carry
+		final boolean bucketRootStable =
+			bucket.paged() && !bucket.listChanged() && !bucket.valueIdHighWaterChanged();
 		final boolean rangeRootStable = range.rangePaged()
 			? !range.listChanged()
 			: range.inlineRangeIndex() == null;
@@ -1200,9 +1816,12 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 				entityIndexPrimaryKey, this.attributeIndexKey, this.attributeType,
 				bucket.histogramPoints(), range.inlineRangeIndex(), this.indexedDecimalPlaces,
 				bucket.paged(), bucket.highWaterPageSequence(), bucket.leafPageSequences(),
-				range.rangePaged(), range.rangeHighWaterPageSequence(), range.rangeLeafPageSequences(), null
+				range.rangePaged(), range.rangeHighWaterPageSequence(), range.rangeLeafPageSequences(),
+				bucket.nextValueId(), bucket.inlineValueIds(), null
 			)
 		);
+		// the root just written carries the current high-water mark, so the next commit that mints nothing leaves it be
+		this.invertedIndex.markValueIdHighWaterEmitted();
 	}
 
 	/**
@@ -1225,7 +1844,9 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 			final PageEmission<InvertedIndex.LeafPage> emission = this.invertedIndex.collectChangedPages();
 			for (final InvertedIndex.LeafPage page : emission.changedPages()) {
 				sink.addChangeToStore(
-					new FilterIndexLeafPagePart(entityIndexPrimaryKey, streamKey, page.pageSequence(), page.buckets())
+					new FilterIndexLeafPagePart(
+						entityIndexPrimaryKey, streamKey, page.pageSequence(), page.buckets(), page.valueIds()
+					)
 				);
 			}
 			// remove the leaf pages a merge dropped this commit so they don't leak (the OffsetIndex never reclaims an
@@ -1235,7 +1856,8 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 			}
 			return new BucketAxis(
 				EMPTY_HISTOGRAM_POINTS, true, emission.highWaterPageSequence(), emission.orderedPageSequences(),
-				emission.pageListChanged()
+				emission.pageListChanged(),
+				this.invertedIndex.getNextValueId(), null, this.invertedIndex.isValueIdHighWaterDirty()
 			);
 		}
 		// SINGLE shape: the index collapsed back to a single leaf. Remove every leaf page from its prior PAGED life
@@ -1252,7 +1874,8 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 		// SINGLE: the inline histogram rides the root and can change every commit, so force the root re-emit
 		// (listChanged=true)
 		return new BucketAxis(
-			this.invertedIndex.getValueToRecordBitmap(), false, -1, ArrayUtils.EMPTY_INT_ARRAY, true
+			this.invertedIndex.getValueToRecordBitmap(), false, -1, ArrayUtils.EMPTY_INT_ARRAY, true,
+			this.invertedIndex.getNextValueId(), this.invertedIndex.getValueIds(), true
 		);
 	}
 
@@ -1317,13 +1940,21 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 	 * @param listChanged      for a `PAGED` part, whether the live leaf-page list changed this commit (a leaf was
 	 *                         allocated or freed); meaningless (and forced `true`) for a `SINGLE` part whose inline
 	 *                         histogram always rides the root
+	 * @param nextValueId      the bucket axis's next-value-id high-water mark to persist on the root
+	 * @param inlineValueIds   the `SINGLE` part's inline value-id column, parallel to `histogramPoints`; `null` for a
+	 *                         `PAGED` part, whose value ids live in the leaf pages instead
+	 * @param valueIdHighWaterChanged whether the value-id high-water mark advanced this commit, forcing the root to
+	 *                         re-emit even when both axes are otherwise page-stable
 	 */
 	private record BucketAxis(
 		@Nonnull ValueToRecordBitmap[] histogramPoints,
 		boolean paged,
 		int highWaterPageSequence,
 		@Nonnull int[] leafPageSequences,
-		boolean listChanged
+		boolean listChanged,
+		int nextValueId,
+		@Nullable int[] inlineValueIds,
+		boolean valueIdHighWaterChanged
 	) {
 	}
 
@@ -1347,6 +1978,33 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 		@Nonnull int[] rangeLeafPageSequences,
 		boolean listChanged
 	) {
+	}
+
+	/**
+	 * Records, for the warm-up savepoint bracketing the current root entity mutation if one is open, that this index's
+	 * memoized bitmaps have to be left INVALIDATED should the mutation be rolled back (see {@link WarmUpSavepoint}).
+	 *
+	 * The forward mutators already null both memos, so the state a rollback finds them in would be correct — were it
+	 * not for reads. A query executed later within the same root entity mutation (uniqueness checks and reference
+	 * cascades routinely run one) repopulates them from the HALF-MUTATED index, and that value would then survive the
+	 * rollback of the data underneath it. Re-nulling on restore is what closes that window.
+	 *
+	 * The memos are re-invalidated rather than restored to their captured pre-images on purpose: an absolute restore of
+	 * the underlying inverted index costs the memos nothing but a recomputation, whereas a captured bitmap would have
+	 * to be trusted to have been valid, which nothing here can establish.
+	 *
+	 * The touch is recorded once per savepoint - the whole cached state is these two slots, so a single re-invalidation
+	 * covers every write - and only from the non-transactional branch, since inside a transaction no warm-up savepoint
+	 * is ever open. Outside a savepoint it costs one {@link ThreadLocal} read returning `null`.
+	 */
+	private void recordWarmUpSavepointTouch() {
+		final WarmUpSavepoint savepoint = WarmUpSavepoint.getIfOpen();
+		if (savepoint != null && savepoint.claimFirstTouch(this)) {
+			savepoint.pushPostRestoreInvalidation(() -> {
+				this.memoizedAllRecords = null;
+				this.memoizedRangeHistogramSubSet = null;
+			});
+		}
 	}
 
 	/**
@@ -1430,6 +2088,118 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 	}
 
 	/**
+	 * Folds an array attribute's raw elements onto the DISTINCT index keys they actually address.
+	 *
+	 * The {@link #invertedIndex} is a SET on its key axis — it holds exactly one bucket per key, and a record is in
+	 * that bucket or it is not, never in it twice. Several raw elements of one array may nevertheless address a
+	 * single bucket (two spellings of one string under NFD, two `BigDecimal`s at the same indexed scale, two
+	 * offsets denoting one instant, two strings a collator equates), and such an array does not describe the
+	 * record's key set until it has been folded.
+	 *
+	 * Leaving it unfolded is asymmetric rather than harmless: `addRecord` is idempotent per bucket, while
+	 * `removeRecord` asserts membership before it removes, so the second colliding element would find the record
+	 * already gone and fail an internal premise over perfectly valid data.
+	 *
+	 * **Two elements are one key exactly when the TREE says so.** The inverted index normalizes and then descends
+	 * a tree ordered by {@link #comparator}, so bucket identity is `comparator.compare(normalizer(a),
+	 * normalizer(b)) == 0`. This fold nevertheless compares the normalized keys with `equals`, which is exact
+	 * ONLY because every comparator this index is ever built with is consistent with equals: natural order is,
+	 * for every key class stored here (a scaled `Integer`, an `Instant`, a rescaled range whose equality is over
+	 * the very fields `compareTo` reads, a `String`), and the localized String order is made so by
+	 * {@link EqualsConsistentLocalizedStringComparator} — without whose tie-break the collation would equate
+	 * strings NFD leaves distinct and this fold would silently miss them. A comparator added here that is NOT
+	 * consistent with equals reopens exactly that hole, and would have to fold on the comparator instead.
+	 *
+	 * The RAW element is kept — the first one seen for each key — never the normalized form: the tree applies
+	 * {@link #normalizer} itself on the way in, so handing it an already-normalized value would fold the key twice
+	 * and address the wrong bucket (see {@link #removeRecordFromHistogramAndValueIndex}).
+	 *
+	 * @param values the verified raw array elements
+	 * @return `values` itself when every element already addresses its own bucket (the overwhelmingly common
+	 *         case), otherwise a shorter array holding the first raw element of each distinct key, in encounter
+	 *         order
+	 */
+	@Nonnull
+	private Comparable[] foldOntoDistinctIndexKeys(@Nonnull Comparable[] values) {
+		if (values.length < 2) {
+			return values;
+		}
+		final Set<Serializable> visitedKeys = CollectionUtils.createHashSet(values.length);
+		// the accepted elements are a prefix of `values` itself until the first collision forces a compacted copy
+		Comparable[] distinctValues = null;
+		int distinctCount = 0;
+		for (Comparable value : values) {
+			if (visitedKeys.add(this.normalizer.apply(value))) {
+				if (distinctValues != null) {
+					distinctValues[distinctCount] = value;
+				}
+				distinctCount++;
+			} else if (distinctValues == null) {
+				distinctValues = new Comparable[values.length - 1];
+				System.arraycopy(values, 0, distinctValues, 0, distinctCount);
+			}
+		}
+		return distinctValues == null ? values : Arrays.copyOf(distinctValues, distinctCount);
+	}
+
+	/**
+	 * Verifies that a delta names each index key at most once.
+	 *
+	 * A delta is not a set of contributions the way a whole-value write is — it states which keys the record is
+	 * joining or leaving *entirely*, so the same key twice is a contradiction rather than a duplicate to fold
+	 * away. Folding it would quietly accept a broken contract, and on the removal side it would still be wrong:
+	 * whether the record keeps a bucket through some element the delta does not mention is a question only the
+	 * caller's own multiplicity bookkeeping can answer (see
+	 * {@link io.evitadb.index.cardinality.AttributeCardinalityIndex}), never this index.
+	 *
+	 * Note what this does NOT catch, because no check local to this index could: a delta element whose bucket the
+	 * record still reaches through an element the delta does not mention (holding `{1.2, 1.4}` at scale 0 and
+	 * removing `{1.2}` names one key and still empties the bucket wrongly). The real contract of a bucket-axis
+	 * delta is "each element's key crosses the 0/1 boundary FOR THIS RECORD", which only the caller's own
+	 * multiplicity bookkeeping can establish. The range axis of the same two methods is self-sufficient by
+	 * contrast — it reads the record's remaining ranges back out of the index — so the asymmetry is deliberate and
+	 * must not be "harmonized" away.
+	 *
+	 * Every production caller already satisfies the contract: the delta arrays are assembled from the values whose
+	 * cardinality crossed that boundary, counted under the very same canonical key this index buckets by.
+	 *
+	 * Distinctness is measured the way {@link #foldOntoDistinctIndexKeys} measures it — by `equals` of the
+	 * normalized values, which is exact for the reason that method's javadoc gives. This delegates to the fold
+	 * rather than restating it precisely so the two can never drift apart.
+	 *
+	 * @param values    the verified raw array elements of the delta
+	 * @param operation what the delta does to the record, for the failure message
+	 * @throws GenericEvitaInternalError when two elements address one index key
+	 */
+	private void assertIndexKeysAreDistinct(@Nonnull Comparable[] values, @Nonnull String operation) {
+		if (values.length < 2) {
+			return;
+		}
+		// the fold is the definition of "distinct" - reuse it rather than restate it, and inherit its linear fast
+		// path. It returns the array it was given exactly when nothing collided
+		Assert.isPremiseValid(
+			foldOntoDistinctIndexKeys(values) == values,
+			() -> "The values being " + operation + " must address distinct index keys, but `" +
+				unknownToString(values) + "` contains elements that share one!"
+		);
+	}
+
+	/**
+	 * Guards the delta entry points against a non-`Range` array reaching a range-backed index, mirroring the check
+	 * {@link #addRecord(int, Object, ValueLifecycleSink)} performs for whole values. Hoisted out of the range
+	 * branch so it runs before either axis is mutated.
+	 *
+	 * @param value the raw delta array
+	 * @throws EvitaInvalidUsageException when this index maintains a range axis and the array is not of ranges
+	 */
+	private void assertRangeTypeWhenRangeIndexed(@Nonnull Object[] value) {
+		if (this.rangeIndex != null && !(value instanceof Range[])) {
+			throw new EvitaInvalidUsageException(
+				"Value `" + unknownToString(value) + "` is expected to be Range but it is not!");
+		}
+	}
+
+	/**
 	 * Drops a single value→record association from the backing {@link #invertedIndex}. This is the shared
 	 * removal primitive behind both {@link #removeRecord(int, Object)} (whole value) and
 	 * {@link #removeRecordDelta(int, Object[])} (partial array contents), invoked once per scalar value item.
@@ -1441,20 +2211,29 @@ public abstract sealed class FilterIndex implements IndexDataStructure, Serializ
 	 * its own comparator-driven normalization during removal — normalizing here as well would double-fold the key
 	 * and miss the bucket. The normalizer's output therefore feeds the sanity check only, never the write.
 	 *
+	 * The premise is deliberately strict — do not relax it into a skip. The tree below already ignores a removal it
+	 * cannot match ({@link InvertedIndex#removeRecord(Serializable, int...)}: "nothing happens"), so this check is the
+	 * engine's only detector of a structure that describes the entries — a cardinality counter, an array fold —
+	 * disagreeing with the tree, and it is what surfaced #1620 from production. Skipping instead would silence every
+	 * symptom of that family and keep the wrong query results.
+	 *
 	 * @param recordId the record id to detach from the value's bucket
 	 * @param value    the raw attribute value whose association is removed
+	 * @param sink     learns when this removal takes the value out of existence, or `null` when nobody is interested
 	 * @param <T>      the attribute value type
 	 * @throws EvitaInvalidUsageException when the record is not registered for the (normalized) value — signals a
 	 *                                    mismatch between the mutation being applied and the index state
 	 */
-	private <T extends Serializable> void removeRecordFromHistogramAndValueIndex(int recordId, @Nonnull T value) {
+	private <T extends Serializable> void removeRecordFromHistogramAndValueIndex(
+		int recordId, @Nonnull T value, @Nullable ValueLifecycleSink sink
+	) {
 		// sanity check first - the record must currently be assigned to this value's bucket
 		final Serializable normalizedValue = this.normalizer.apply(value);
 		isTrue(
 			this.invertedIndex.getRecordsEqualTo(normalizedValue).contains(recordId),
 			"Sanity check - record not found!"
 		);
-		this.invertedIndex.removeRecord(value, recordId);
+		this.invertedIndex.removeRecord(value, sink, recordId);
 	}
 
 }

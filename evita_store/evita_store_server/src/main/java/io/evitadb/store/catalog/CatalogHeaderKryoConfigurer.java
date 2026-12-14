@@ -36,12 +36,14 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.index.HistogramInde
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.LeafStreamKey;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.PriceLeafStreamKey;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.ReferenceTypeCardinalityLeafStreamKey;
+import io.evitadb.spi.store.catalog.persistence.storageParts.index.VirtualReferencePartitionLeafStreamKey;
 import io.evitadb.store.catalog.serializer.CatalogHeaderSerializer;
 import io.evitadb.store.catalog.serializer.CatalogHeaderSerializer_2024_05;
 import io.evitadb.store.catalog.serializer.CatalogHeaderSerializer_2024_08;
 import io.evitadb.store.catalog.serializer.CatalogHeaderSerializer_2025_6;
 import io.evitadb.store.catalog.serializer.EntityCollectionHeaderSerializer;
 import io.evitadb.store.catalog.serializer.EntityCollectionHeaderSerializer_2024_11;
+import io.evitadb.store.catalog.serializer.EntityCollectionHeaderSerializer_2026_2;
 import io.evitadb.store.catalog.serializer.EntityCollectionHeaderSerializer_2024_5;
 import io.evitadb.store.entity.serializer.AttributesSetKeySerializer;
 import io.evitadb.store.entity.serializer.EnumNameSerializer;
@@ -55,6 +57,7 @@ import io.evitadb.store.index.serializer.LeafStreamKeySerializer;
 import io.evitadb.store.index.serializer.PriceIndexKeySerializer;
 import io.evitadb.store.index.serializer.PriceLeafStreamKeySerializer;
 import io.evitadb.store.index.serializer.ReferenceTypeCardinalityLeafStreamKeySerializer;
+import io.evitadb.store.index.serializer.VirtualReferencePartitionLeafStreamKeySerializer;
 import io.evitadb.store.model.header.EntityCollectionFileHeader;
 import io.evitadb.store.schema.serializer.CatalogSchemaSerializer;
 import io.evitadb.store.schema.serializer.CatalogSchemaSerializer_2026_1;
@@ -95,6 +98,7 @@ public class CatalogHeaderKryoConfigurer implements Consumer<Kryo> {
 		kryo.register(
 			EntityCollectionFileHeader.class,
 			new SerialVersionBasedSerializer<>(new EntityCollectionHeaderSerializer(), EntityCollectionFileHeader.class)
+				.addBackwardCompatibleSerializer(-2149051526452828365L, new EntityCollectionHeaderSerializer_2026_2())
 				.addBackwardCompatibleSerializer(6342590529867272012L, new EntityCollectionHeaderSerializer_2024_11())
 				.addBackwardCompatibleSerializer(1079906797886901404L, new EntityCollectionHeaderSerializer_2024_5()),
 			index++
@@ -146,6 +150,16 @@ public class CatalogHeaderKryoConfigurer implements Consumer<Kryo> {
 		kryo.register(
 			HistogramLeafStreamKey.class,
 			new SerialVersionBasedSerializer<>(new HistogramLeafStreamKeySerializer(), HistogramLeafStreamKey.class),
+			index++
+		);
+
+		// the virtual reference partition index page-stream identity key - a brand-new key type with no
+		// backward-compatible reader. Appended last to keep the preceding registration ids stable.
+		kryo.register(
+			VirtualReferencePartitionLeafStreamKey.class,
+			new SerialVersionBasedSerializer<>(
+				new VirtualReferencePartitionLeafStreamKeySerializer(), VirtualReferencePartitionLeafStreamKey.class
+			),
 			index++
 		);
 

@@ -50,13 +50,9 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.EXPRESSION;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Tests for object access operators, access steps, null coalescing, and
@@ -201,6 +197,36 @@ class ObjectAccessTest {
 	@DisplayName("ElementAccessStep")
 	class ElementAccessStepTests {
 
+		/**
+		 * Exercises the indexed default through the map accessor selected by EvitaEL.
+		 */
+		@Test
+		@DisplayName("should report indexed access on a map")
+		void shouldThrowWhenMapIsAccessedByIndex() {
+			final ExpressionEvaluationContext context =
+				new MultiVariableEvaluationContext(Map.of("map", Map.of("a", 1)));
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class,
+				() -> ExpressionFactory.parse("$map[0]").compute(context)
+			);
+			assertEquals("Indexed access is not supported for this value.", exception.getPublicMessage());
+		}
+
+		/**
+		 * Exercises the keyed default through the list accessor selected by EvitaEL.
+		 */
+		@Test
+		@DisplayName("should report keyed access on a list")
+		void shouldThrowWhenListIsAccessedByKey() {
+			final ExpressionEvaluationContext context =
+				new MultiVariableEvaluationContext(Map.of("list", List.of("a")));
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class,
+				() -> ExpressionFactory.parse("$list['a']").compute(context)
+			);
+			assertEquals("Keyed access is not supported for this value.", exception.getPublicMessage());
+		}
+
 		@Test
 		@DisplayName(
 			"should throw when operand is null"
@@ -286,6 +312,27 @@ class ObjectAccessTest {
 
 			assertEquals("?.name", step.toString());
 		}
+
+		@Test
+		@DisplayName("should equal a step wrapping an equal next step")
+		void shouldEqualStepWithEqualNextStep() {
+			final NullSafeAccessStep step = new NullSafeAccessStep(new PropertyAccessStep("name", null));
+			final NullSafeAccessStep sameStep = new NullSafeAccessStep(new PropertyAccessStep("name", null));
+
+			assertEquals(step, sameStep);
+			assertEquals(step.hashCode(), sameStep.hashCode());
+			assertNotEquals(step, new NullSafeAccessStep(new PropertyAccessStep("code", null)));
+		}
+
+		@Test
+		@DisplayName("should make two parses of a null-safe expression equal")
+		void shouldMakeParsedNullSafeExpressionsEqual() {
+			// schemas compare their expressions by value - an expression that never equals its own re-parse makes
+			// an unchanged schema look changed
+			final String expression = "$reference.groupEntity?.attributes['mode'] == 'LIST'";
+
+			assertEquals(ExpressionFactory.parse(expression), ExpressionFactory.parse(expression));
+		}
 	}
 
 	@Nested
@@ -321,6 +368,29 @@ class ObjectAccessTest {
 				);
 
 			assertEquals(".*[$]", step.toString());
+		}
+
+		@Test
+		@DisplayName("should equal a step with equal mapping, compactness and next step")
+		void shouldEqualStepWithEqualContent() {
+			final SpreadAccessStep step = new SpreadAccessStep(new VariableOperand(null), false, null);
+			final SpreadAccessStep sameStep = new SpreadAccessStep(new VariableOperand(null), false, null);
+
+			assertEquals(step, sameStep);
+			assertEquals(step.hashCode(), sameStep.hashCode());
+			assertNotEquals(step, new SpreadAccessStep(new VariableOperand(null), true, null));
+			assertNotEquals(step, new SpreadAccessStep(new VariableOperand("item"), false, null));
+			assertNotEquals(
+				step, new SpreadAccessStep(new VariableOperand(null), false, new PropertyAccessStep("name", null))
+			);
+		}
+
+		@Test
+		@DisplayName("should make two parses of a spread expression equal")
+		void shouldMakeParsedSpreadExpressionsEqual() {
+			final String expression = "$entity.references['categories'].*[$.attributes['priority']]";
+
+			assertEquals(ExpressionFactory.parse(expression), ExpressionFactory.parse(expression));
 		}
 
 		@Test
@@ -444,7 +514,7 @@ class ObjectAccessTest {
 					42,
 					Map.of(
 						"list",
-						(Serializable) new java.util.ArrayList<>(
+						new java.util.ArrayList<>(
 							java.util.Arrays.asList(1, null, 3)
 						)
 					)
@@ -459,7 +529,7 @@ class ObjectAccessTest {
 			final Serializable result = op.compute(ctx);
 
 			assertNotNull(result);
-			assertTrue(result instanceof List<?>);
+			assertInstanceOf(List.class, result);
 			final List<?> resultList = (List<?>) result;
 			assertEquals(3, resultList.size());
 			assertEquals(1, resultList.get(0));

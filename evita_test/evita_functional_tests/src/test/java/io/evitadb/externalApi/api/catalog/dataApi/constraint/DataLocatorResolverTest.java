@@ -95,6 +95,8 @@ public class DataLocatorResolverTest {
 			Arguments.of(new EntityDataLocator(new ManagedEntityTypePointer(Entities.PRODUCT)), ConstraintDomain.DEFAULT, new EntityDataLocator(new ManagedEntityTypePointer(Entities.PRODUCT))),
 			Arguments.of(new EntityDataLocator(new ManagedEntityTypePointer(Entities.PRODUCT)), ConstraintDomain.ENTITY, new EntityDataLocator(new ManagedEntityTypePointer(Entities.PRODUCT))),
 			Arguments.of(new EntityDataLocator(new ManagedEntityTypePointer(Entities.PRODUCT)), ConstraintDomain.SEGMENT, new SegmentDataLocator(new ManagedEntityTypePointer(Entities.PRODUCT))),
+			// the parts of a query profile, entered from the top-level `require` through `queryTelemetry`
+			Arguments.of(new GenericDataLocator(new ManagedEntityTypePointer(Entities.PRODUCT)), ConstraintDomain.QUERY_TELEMETRY, new QueryTelemetryDataLocator(new ManagedEntityTypePointer(Entities.PRODUCT))),
 			Arguments.of(new HierarchyDataLocator(new ManagedEntityTypePointer(Entities.PRODUCT), Entities.CATEGORY), ConstraintDomain.HIERARCHY, new HierarchyDataLocator(new ManagedEntityTypePointer(Entities.PRODUCT), Entities.CATEGORY)),
 
 			// from basic reference to entity

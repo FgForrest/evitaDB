@@ -330,9 +330,9 @@ duration of the probe.</dd>
 
 <dl>
   <dt><code>io_evitadb_storage_catalog_checkpoint_cadence_milliseconds</code> (GAUGE)</dt>
-  <dd><strong>Checkpoint cadence in milliseconds</strong>: The time elapsed since the previous completed checkpoint. Compare against the configured checkpoint interval - sustained higher values mean checkpointing is not keeping up with the write rate.</dd>
+  <dd><strong>Checkpoint cadence in milliseconds</strong>: The time elapsed since the previous completed checkpoint. On its own this says only how often checkpoints happen, not whether that is healthy - a value above the configured checkpoint interval is the normal reading for a rarely written catalog. Alert on fence depth instead, and read this alongside it.</dd>
   <dt><code>io_evitadb_storage_catalog_checkpoint_fence_depth_milliseconds</code> (GAUGE)</dt>
-  <dd><strong>Fence depth in milliseconds</strong>: How long the oldest change covered by this checkpoint waited to become durable. Bounds both the write-ahead log retention and the amount of replay a restart has to perform. Zero when the round checkpointed without deferring.</dd>
+  <dd><strong>Fence depth in milliseconds</strong>: How long the oldest change covered by this checkpoint waited to become durable - measured from the end of the first round that deferred, not from the start of the force. Bounds both the write-ahead log retention and the amount of replay a restart has to perform. Zero when the round checkpointed without deferring.</dd>
   <dt><code>io_evitadb_storage_catalog_checkpoint_files_forced</code> (GAUGE)</dt>
   <dd><strong>Number of files forced</strong>: The number of data files that were forced to the physical device by this checkpoint.</dd>
   <dt><code>io_evitadb_storage_catalog_checkpoint_force_duration_milliseconds</code> (GAUGE)</dt>
@@ -345,16 +345,18 @@ duration of the probe.</dd>
   <dd><strong>Total occupied disk space in Bytes</strong>: The total amount of disk space used by the catalog in Bytes.</dd>
   <dt><code>io_evitadb_storage_catalog_statistics_oldest_catalog_version_timestamp_seconds</code> (GAUGE)</dt>
   <dd><strong>Timestamp of the oldest catalog version available in seconds</strong>: The age of the oldest available catalog version, in seconds. This value determines the furthest back in time the catalog can go.</dd>
+  <dt><code>io_evitadb_storage_catalog_statistics_retained_history_size_bytes</code> (GAUGE)</dt>
+  <dd><strong>Retained history size in Bytes</strong>: The disk space occupied by historical data files kept for time travel, on top of the active data set. Always zero unless time travel is enabled, and bounded by `timeTravelSizeLimitBytes`.</dd>
   <dt><code>io_evitadb_storage_data_file_compact_duration_milliseconds</code> (HISTOGRAM)</dt>
   <dd>Duration of OffsetIndex compaction.<br/><br/><strong>Labels:</strong> <Term>fileType</Term>, <Term>name</Term><br/></dd>
   <dt><code>io_evitadb_storage_data_file_compact_total</code> (COUNTER)</dt>
   <dd>OffsetIndex compaction.<br/><br/><strong>Labels:</strong> <Term>fileType</Term>, <Term>name</Term><br/></dd>
   <dt><code>io_evitadb_storage_observable_output_change_occupied_memory_bytes</code> (GAUGE)</dt>
-  <dd><strong>Memory occupied by opened output buffers in Bytes</strong>: The amount of memory in bytes occupied by open OffsetIndex output buffers.</dd>
+  <dd><strong>Memory occupied by borrowed and idle frame buffers in bytes</strong>: The total size in bytes of borrowed and idle arrays in the JVM-wide frame buffer pool.</dd>
   <dt><code>io_evitadb_storage_observable_output_change_opened_buffers</code> (GAUGE)</dt>
-  <dd><strong>Number of opened output buffers</strong>: The number of open buffers used to write data to OffsetIndexes.</dd>
+  <dd><strong>Number of borrowed and idle frame buffers</strong>: The total number of borrowed and idle arrays in the JVM-wide frame buffer pool.</dd>
   <dt><code>io_evitadb_storage_observable_output_change_total</code> (COUNTER)</dt>
-  <dd>ObservableOutput buffer count changes.</dd>
+  <dd>Shared frame buffer allocations and drops.</dd>
   <dt><code>io_evitadb_storage_offset_index_flush_active_disk_size_bytes</code> (GAUGE)</dt>
   <dd><strong>Active part of disk size in Bytes</strong>: The size in Bytes of the active part of the OffsetIndex on disk.<br/><br/><strong>Labels:</strong> <Term>fileType</Term>, <Term>name</Term><br/></dd>
   <dt><code>io_evitadb_storage_offset_index_flush_active_records</code> (GAUGE)</dt>
@@ -430,6 +432,8 @@ duration of the probe.</dd>
   <dd><strong>Maximum session inactivity time in seconds</strong>: Configured threshold for the maximum session inactivity time in seconds (`server.closeSessionsAfterSecondsOfInactivity`).<br/><br/><strong>Labels:</strong> <Term>instanceId</Term>, <Term>serverVersion</Term><br/></dd>
   <dt><code>io_evitadb_system_evita_statistics_time_travel_enabled</code> (GAUGE)</dt>
   <dd><strong>Time travel enabled</strong>: Flag indicating whether the time travel is enabled.<br/><br/><strong>Labels:</strong> <Term>instanceId</Term>, <Term>serverVersion</Term><br/></dd>
+  <dt><code>io_evitadb_system_evita_statistics_time_travel_size_limit_bytes</code> (GAUGE)</dt>
+  <dd><strong>Time travel size limit in Bytes</strong>: Configured upper bound on the disk space retained history may occupy on top of the active data set, per catalog (`storage.timeTravelSizeLimitBytes`). Negative means no limit.<br/><br/><strong>Labels:</strong> <Term>instanceId</Term>, <Term>serverVersion</Term><br/></dd>
   <dt><code>io_evitadb_system_evita_statistics_total</code> (COUNTER)</dt>
   <dd>Evita started total<br/><br/><strong>Labels:</strong> <Term>instanceId</Term>, <Term>serverVersion</Term><br/></dd>
   <dt><code>io_evitadb_system_evita_statistics_traffic_recording_enabled</code> (GAUGE)</dt>

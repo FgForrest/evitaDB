@@ -28,12 +28,11 @@ import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract;
-import io.evitadb.api.requestResponse.schema.builder.InternalSchemaBuilderHelper.MutationCombinationResult;
 import io.evitadb.api.requestResponse.schema.dto.EntitySortableAttributeCompoundSchema;
 import io.evitadb.api.requestResponse.schema.dto.SortableAttributeCompoundSchema;
-import io.evitadb.api.requestResponse.schema.mutation.CombinableLocalEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.LocalEntitySchemaMutation;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.NamingConvention;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 
@@ -46,8 +45,14 @@ import java.io.Serial;
 /**
  * Mutation is responsible for renaming an existing {@link SortableAttributeCompoundSchema} in {@link EntitySchemaContract}.
  * Mutation can be used for altering also the existing {@link SortableAttributeCompoundSchema} alone.
- * Mutation implements {@link CombinableLocalEntitySchemaMutation} allowing to resolve conflicts with the same mutation
- * if the mutation is placed twice in the mutation pipeline.
+ * The mutation never combines with another one: a renamed name stands for two compounds in one pipeline, and a
+ * second rename of the same name addresses a compound that no longer has it.
+ *
+ * The rename moves the compound to the new name and frees the old name. The renamed compound
+ * gets the variants of its new name. The rename is refused with `InvalidSchemaMutationException` if the new name
+ * or one of its variants conflicts with another compound of the entity or reference. A conflict with an attribute is
+ * not judged here, because the mutation is also replayed: the session that applies the update refuses it with the
+ * builder's error.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
@@ -56,7 +61,7 @@ import java.io.Serial;
 @EqualsAndHashCode(callSuper = true)
 public class ModifySortableAttributeCompoundSchemaNameMutation
 	extends AbstractSortableAttributeCompoundSchemaMutation
-	implements CombinableLocalEntitySchemaMutation, ReferenceSortableAttributeCompoundSchemaMutation {
+	implements LocalEntitySchemaMutation, ReferenceSortableAttributeCompoundSchemaMutation {
 	@Serial private static final long serialVersionUID = 836864915349561680L;
 	@Getter @Nonnull private final String newName;
 
@@ -65,6 +70,16 @@ public class ModifySortableAttributeCompoundSchemaNameMutation
 		this.newName = newName;
 	}
 
+	/**
+	 * Builds the compound with its new name and corresponding naming variants.
+	 *
+	 * @param entitySchema the entity owning the compound or the reference
+	 * @param referenceSchema the reference owning the compound, or `null` for an entity compound
+	 * @param existingSchema the compound being renamed
+	 * @param <T> the compound schema type
+	 * @return the compound under its new name
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when the existing compound is missing
+	 */
 	@Nullable
 	@Override
 	public <T extends SortableAttributeCompoundSchemaContract> T mutate(
@@ -77,7 +92,7 @@ public class ModifySortableAttributeCompoundSchemaNameMutation
 			//noinspection unchecked
 			return (T) EntitySortableAttributeCompoundSchema._internalBuild(
 				this.newName,
-				existingSchema.getNameVariants(),
+				NamingConvention.generate(this.newName),
 				existingSchema.getDescription(),
 				existingSchema.getDeprecationNotice(),
 				existingSchema.getIndexedInScopes(),
@@ -87,28 +102,12 @@ public class ModifySortableAttributeCompoundSchemaNameMutation
 			//noinspection unchecked
 			return (T) SortableAttributeCompoundSchema._internalBuild(
 				this.newName,
-				existingSchema.getNameVariants(),
+				NamingConvention.generate(this.newName),
 				existingSchema.getDescription(),
 				existingSchema.getDeprecationNotice(),
 				existingSchema.getIndexedInScopes(),
 				existingSchema.getAttributeElements()
 			);
-		}
-	}
-
-	@Nullable
-	@Override
-	public MutationCombinationResult<LocalEntitySchemaMutation> combineWith(
-		@Nonnull CatalogSchemaContract currentCatalogSchema,
-		@Nonnull EntitySchemaContract currentEntitySchema,
-		@Nonnull LocalEntitySchemaMutation existingMutation
-	) {
-		if (existingMutation instanceof ModifySortableAttributeCompoundSchemaNameMutation theExistingMutation &&
-			this.name.equals(theExistingMutation.getName())
-		) {
-			return new MutationCombinationResult<>(null, this);
-		} else {
-			return null;
 		}
 	}
 

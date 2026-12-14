@@ -23,6 +23,7 @@
 
 package io.evitadb.api.requestResponse.data.structure.predicate;
 
+import io.evitadb.annotation.Internal;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.exception.ContextMissingException;
 import io.evitadb.api.requestResponse.EvitaRequest;
@@ -32,6 +33,7 @@ import io.evitadb.api.requestResponse.EvitaRequest.RequirementContext;
 import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.structure.SerializablePredicate;
+import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 import lombok.Getter;
@@ -73,9 +75,14 @@ import static java.util.Optional.ofNullable;
  * **Underlying predicate pattern**: Supports an optional underlying predicate that represents the original entity's
  * complete reference scope. This pattern is used when creating limited views from fully-fetched entities.
  *
- * **Empty map semantics**: An empty `referenceSet` map means "all references are allowed" when
- * `requiresEntityReferences` is true **and** no named reference content was requested - a named requirement never
- * reaches `referenceSet` yet does narrow the entity, see {@link #getVisibleReferenceNames()}.
+ * **Empty map semantics**: An empty `referenceSet` map does **not** mean "all references are allowed", and a
+ * non-empty one does not mean the opposite. A present `defaultAttributeRequest` says the query also carried a
+ * catch-all `referenceContent` requirement, and the fetcher loads every reference the specific entries do not name
+ * from that requirement. Such a reference is therefore visible too, and it is the default request - not an empty
+ * one - that shapes its attributes; the specific entries only override the baseline for the references they name.
+ * A **named** requirement, meanwhile, narrows the entity without reaching `referenceSet` at all. The rule is
+ * therefore stated once and nowhere else - by {@link #visibleReferenceNames}, which every name question is
+ * answered from, one reference at a time or a whole schema at once.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
@@ -85,8 +92,8 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 
 	/**
 	 * Map of reference names to their associated attribute requirements. Each entry specifies which attributes
-	 * should be fetched for a particular reference type. This map alone does not decide which references are
-	 * visible - {@link #visibleReferenceNames} does, because a named requirement never lands here.
+	 * should be fetched for a particular reference type. An empty map means all references are allowed when
+	 * `requiresEntityReferences` is true; otherwise specific references are filtered by name.
 	 */
 	@Nonnull @Getter private final Map<String, AttributeRequest> referenceSet;
 	/**
@@ -102,10 +109,10 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 	 *
 	 * These never reach {@link #referenceSet}: {@link EvitaRequest#getReferenceEntityFetch()} routes named
 	 * requirements into a separate map keyed by instance name, because attribute requirements of a named reference
-	 * are resolved per instance rather than per reference name. That leaves `referenceSet` empty for such a query,
-	 * which on its own reads as "no name was asked for" - i.e. as a request for everything. This set restores what
-	 * the query actually asked for, and {@link #visibleReferenceNames} folds the two together so that both the
-	 * storage read and the visibility of the composed entity are decided by the same names.
+	 * are resolved per instance rather than per reference name. That makes `referenceSet` empty for such a query and
+	 * {@link #test(ReferenceContract)} consequently let everything through - correct for visibility, but useless as
+	 * a description of what the query actually asked for. This set restores that description so the storage layer can
+	 * decode only the references some requirement names (see {@link #getVisibleReferenceNames()}).
 	 */
 	@Nonnull private final Set<String> namedReferenceNames;
 	/**
@@ -136,11 +143,12 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 	 * the constructor because it is consulted per reference on the entity composition path and the union of
 	 * {@link #referenceSet} and {@link #namedReferenceNames} would otherwise be rebuilt on every single call.
 	 *
-	 * This is the single source of truth of *what this predicate is about*: both the storage layer, which decodes
-	 * only these names, and the visibility methods, which hide everything else, read it through
-	 * {@link #getVisibleReferenceNames()} and {@link #isReferenceNameVisible(String)}. Keeping the two sides on one
-	 * field is what stops the read from being narrower than the visibility - a divergence that answers "this entity
-	 * has no such reference" for a reference the entity does have.
+	 * This is the single source of truth of *what this predicate is about*. Every question about names is answered
+	 * from it - the storage layer decodes only these names through {@link #getVisibleReferenceNames()}, the entity
+	 * indexes exactly these names through {@link #getRequestedReferenceNames(EntitySchemaContract)}, and the
+	 * visibility methods hide everything else through {@link #isReferenceCovered(String)}. Keeping all three on one
+	 * field is what stops them from drifting apart: a name the entity indexes but the predicate hides is answered
+	 * with a {@link ContextMissingException} for a reference the entity was asked for and does hold.
 	 */
 	@Nullable private final Set<String> visibleReferenceNames;
 	/**
@@ -296,6 +304,19 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 	 * @param evitaRequest the request containing reference and attribute requirements
 	 */
 	public ReferenceContractSerializablePredicate(@Nonnull EvitaRequest evitaRequest) {
+		this(evitaRequest, (EntitySchemaContract) null);
+	}
+
+	/**
+	 * Creates a reference predicate with decode coverage resolved using the owner's schema.
+	 *
+	 * @param evitaRequest request containing reference and attribute requirements
+	 * @param entitySchema owner's schema, or null for a request with no schema context
+	 */
+	public ReferenceContractSerializablePredicate(
+		@Nonnull EvitaRequest evitaRequest,
+		@Nullable EntitySchemaContract entitySchema
+	) {
 		this.requiresEntityReferences = evitaRequest.isRequiresEntityReferences();
 		this.referenceSet = getReferenceSet(evitaRequest);
 		this.namedReferenceNames = getNamedReferenceNames(evitaRequest);
@@ -305,7 +326,7 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 		this.implicitLocale = evitaRequest.getImplicitLocale();
 		this.locales = evitaRequest.getRequiredLocales();
 		this.underlyingPredicate = null;
-		this.referenceKeyNarrowing = evitaRequest.getReferenceKeyNarrowing();
+		this.referenceKeyNarrowing = evitaRequest.getReferenceKeyNarrowing(entitySchema);
 		this.visibleReferenceNames = computeVisibleReferenceNames();
 	}
 
@@ -454,14 +475,14 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 	/**
 	 * Checks whether references with the specified name were fetched with the entity.
 	 *
-	 * A name outside {@link #getVisibleReferenceNames()} is a name the storage read skipped, so the entity does not
-	 * carry it even when it has such references - see {@link #isReferenceNameVisible(String)}.
+	 * An empty `referenceSet` means all references were fetched (when `requiresEntityReferences` is true), and so
+	 * does a present `defaultAttributeRequest` beside a non-empty one - see {@link #isReferenceCovered(String)}.
 	 *
 	 * @param referenceName the reference name to check
 	 * @return true if the reference is accessible
 	 */
 	public boolean wasFetched(@Nonnull String referenceName) {
-		return this.requiresEntityReferences && isReferenceNameVisible(referenceName);
+		return this.requiresEntityReferences && isReferenceCovered(referenceName);
 	}
 
 	/**
@@ -486,7 +507,7 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 	 * @throws ContextMissingException if the reference was not fetched with the entity
 	 */
 	public void checkFetched(@Nonnull String referenceName) throws ContextMissingException {
-		if (!(this.requiresEntityReferences && isReferenceNameVisible(referenceName))) {
+		if (!(this.requiresEntityReferences && isReferenceCovered(referenceName))) {
 			throw ContextMissingException.referenceContextMissing(referenceName);
 		}
 	}
@@ -497,7 +518,8 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 	 * A reference passes the test if all of the following conditions are met:
 	 * - References are required (`requiresEntityReferences` is true)
 	 * - The reference exists (not dropped)
-	 * - The reference name is one of {@link #getVisibleReferenceNames()}
+	 * - The reference is covered, i.e. it is named by `referenceSet`, or `referenceSet` is empty, or a
+	 *   `defaultAttributeRequest` covers everything the set does not name
 	 *
 	 * Note: This method only tests reference-level visibility, not attribute-level filtering within the reference.
 	 *
@@ -507,7 +529,7 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 	@Override
 	public boolean test(ReferenceContract reference) {
 		if (this.requiresEntityReferences) {
-			return reference.exists() && isReferenceNameVisible(reference.getReferenceName());
+			return reference.exists() && isReferenceCovered(reference.getReferenceName());
 		} else {
 			return false;
 		}
@@ -572,14 +594,14 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 
 	/**
 	 * Determines if a reference with a given name has been requested based on the current state
-	 * of reference requirements and the reference names this predicate lets through.
+	 * of reference requirements and the reference set.
 	 *
 	 * @param referenceName the name of the reference to check.
-	 * @return `true` if references are required and the reference name is one of
-	 * {@link #getVisibleReferenceNames()}; `false` otherwise.
+	 * @return `true` if references are required and the reference is covered per
+	 * {@link #isReferenceCovered(String)}; `false` otherwise.
 	 */
 	public boolean isReferenceRequested(@Nonnull String referenceName) {
-		return this.requiresEntityReferences && isReferenceNameVisible(referenceName);
+		return this.requiresEntityReferences && isReferenceCovered(referenceName);
 	}
 
 	/**
@@ -598,23 +620,11 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 	 * @param referenceName name of the reference to decide about
 	 * @return TRUE when only a named requirement asked for this reference name
 	 */
+	@Internal("ask isReferenceRequested(String)")
 	public boolean isReferenceRequestedOnlyAsNamed(@Nonnull String referenceName) {
 		return this.defaultAttributeRequest == null
 			&& this.namedReferenceNames.contains(referenceName)
 			&& !this.referenceSet.containsKey(referenceName);
-	}
-
-	/**
-	 * Tells whether `referenceName` is one of the names {@link #getVisibleReferenceNames()} lets through.
-	 *
-	 * Callers are expected to have verified {@code isRequiresEntityReferences()} first - a predicate that requires
-	 * no references at all narrows nothing by name and would be answered `true` here.
-	 *
-	 * @param referenceName name of the reference to decide about
-	 * @return TRUE when the name is visible, FALSE when the predicate narrows it away
-	 */
-	private boolean isReferenceNameVisible(@Nonnull String referenceName) {
-		return this.visibleReferenceNames == null || this.visibleReferenceNames.contains(referenceName);
 	}
 
 	/**
@@ -628,16 +638,14 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 	 * mentions is widened rather than kept narrow. Widening only ever costs a decode; keeping a narrowing the other
 	 * side never agreed to would drop references, and enrichment is far too rare to trade that risk for the saving.
 	 *
-	 * @param evitaRequest the request being merged in
+	 * @param requestNarrowing decode narrowing resolved for the enriching request
 	 * @return the combined narrowing, never NULL
 	 */
 	@Nonnull
-	private Map<String, int[]> combineReferenceKeyNarrowing(@Nonnull EvitaRequest evitaRequest) {
-		if (this.referenceKeyNarrowing.isEmpty()) {
-			return Collections.emptyMap();
-		}
-		final Map<String, int[]> requestNarrowing = evitaRequest.getReferenceKeyNarrowing();
-		if (requestNarrowing.isEmpty()) {
+	private Map<String, int[]> combineReferenceKeyNarrowing(
+		@Nonnull Map<String, int[]> requestNarrowing
+	) {
+		if (this.referenceKeyNarrowing.isEmpty() || requestNarrowing.isEmpty()) {
 			return Collections.emptyMap();
 		}
 		final Map<String, int[]> combined = CollectionUtils.createHashMap(this.referenceKeyNarrowing.size());
@@ -651,15 +659,52 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 	}
 
 	/**
-	 * Creates a richer copy of the current `ReferenceContractSerializablePredicate` instance
-	 * by combining its existing state with the details from the provided `EvitaRequest`.
+	 * Enriches the reference predicate with the requirements of a request without schema context.
 	 *
-	 * @param evitaRequest the `EvitaRequest` containing additional requirements and state to merge into the new instance.
-	 * @return a new `ReferenceContractSerializablePredicate` instance that combines the state from the current instance
-	 * with the requirements from the provided `EvitaRequest`.
+	 * Without the owner's schema the request's decode narrowing cannot tell which names an ordering needs in full, so
+	 * none of it is taken and the copy decodes every reference whole. A copy that keeps a narrowing needs
+	 * {@link #createRicherCopyWith(EntitySchemaContract, EvitaRequest)} or a narrowing resolved by the caller.
+	 *
+	 * @param evitaRequest request containing additional reference requirements
+	 * @return predicate covering the previous and new requirements
 	 */
 	@Nonnull
 	public ReferenceContractSerializablePredicate createRicherCopyWith(@Nonnull EvitaRequest evitaRequest) {
+		return createRicherCopyWith(evitaRequest, Collections.emptyMap());
+	}
+
+	/**
+	 * Enriches the reference predicate with the requirements and schema used for the fetch.
+	 * A reference decoded in full remains fully decoded, so only a previously narrowed predicate
+	 * needs to inspect the schema to determine whether its coverage expands.
+	 *
+	 * @param entitySchema owner's schema for checking the required decode coverage
+	 * @param evitaRequest request containing additional reference requirements
+	 * @return predicate covering the previous and new requirements
+	 */
+	@Nonnull
+	public ReferenceContractSerializablePredicate createRicherCopyWith(
+		@Nonnull EntitySchemaContract entitySchema,
+		@Nonnull EvitaRequest evitaRequest
+	) {
+		return this.referenceKeyNarrowing.isEmpty() ?
+			createRicherCopyWith(evitaRequest) :
+			createRicherCopyWith(evitaRequest, evitaRequest.getReferenceKeyNarrowing(entitySchema));
+	}
+
+	/**
+	 * Combines reference requirements monotonically, keeping all reference names, attributes, and rows covered
+	 * by either side. A catch-all requirement contributes its defaults to the names requested by the other side.
+	 *
+	 * @param evitaRequest request containing additional reference requirements
+	 * @param requestNarrowing decode narrowing resolved using the schema and effective aliases for the fetch
+	 * @return predicate covering the previous and new requirements
+	 */
+	@Nonnull
+	public ReferenceContractSerializablePredicate createRicherCopyWith(
+		@Nonnull EvitaRequest evitaRequest,
+		@Nonnull Map<String, int[]> requestNarrowing
+	) {
 		final Set<Locale> requiredLocales = PredicateLocaleHelper.combineLocales(this.locales, evitaRequest);
 		PredicateLocaleHelper.assertImplicitLocalesConsistent(this.implicitLocale, evitaRequest);
 
@@ -670,7 +715,7 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 			.map(RequirementContext::attributeRequest)
 			.orElse(null);
 
-		final Map<String, int[]> combinedKeyNarrowing = combineReferenceKeyNarrowing(evitaRequest);
+		final Map<String, int[]> combinedKeyNarrowing = combineReferenceKeyNarrowing(requestNarrowing);
 
 		if ((this.requiresEntityReferences || !doesRequireEntityReferences) &&
 			Objects.equals(this.referenceSet, requiredReferencedEntities) &&
@@ -700,18 +745,46 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 	/**
 	 * Retrieves a predicate that can be used to filter attribute values for a specific reference.
 	 *
+	 * The entry `referenceSet` holds for the reference wins, because a reference-specific requirement overrides the
+	 * baseline. A reference the set does not name falls back to `defaultAttributeRequest` - it was fetched from the
+	 * catch-all requirement that request describes, so its attributes are the ones that requirement asked for. Only
+	 * when there is no default at all does the reference end up with no attributes.
+	 *
 	 * @param referenceName the name of the reference for which to obtain the attribute predicate.
 	 * @return a `ReferenceAttributeValueSerializablePredicate` configured for the specified reference name.
 	 */
 	@Nonnull
 	public ReferenceAttributeValueSerializablePredicate getAttributePredicate(@Nonnull String referenceName) {
+		final AttributeRequest specificRequest = this.referenceSet.get(referenceName);
+		final AttributeRequest fallbackRequest = this.defaultAttributeRequest == null ?
+			AttributeRequest.EMPTY : this.defaultAttributeRequest;
 		return new ReferenceAttributeValueSerializablePredicate(
 			this.implicitLocale,
 			this.locales,
-			this.referenceSet.isEmpty() ?
-				(this.defaultAttributeRequest == null ? AttributeRequest.EMPTY : this.defaultAttributeRequest) :
-				this.referenceSet.getOrDefault(referenceName, AttributeRequest.EMPTY)
+			specificRequest == null ? fallbackRequest : specificRequest
 		);
+	}
+
+	/**
+	 * Returns names of the references the query asked for, i.e. the names a fetched entity has to expose - every one
+	 * of them, including those that came back holding nothing.
+	 *
+	 * This is {@link #isReferenceCovered(String)} answered for the whole schema at once - it reads the same
+	 * {@link #visibleReferenceNames} and therefore cannot disagree with it - and it exists because the caller needs
+	 * the names before it has any reference in hand: an entity indexes its references by name, and a name missing
+	 * from that index reads as "no such references" rather than "none matched".
+	 *
+	 * @param entitySchema schema whose reference names are returned when the query asked for all of them
+	 * @return names of the references the query asked for
+	 */
+	@Nonnull
+	public Set<String> getRequestedReferenceNames(@Nonnull EntitySchemaContract entitySchema) {
+		// deriving this from `referenceSet` alone names every reference in the schema for a named-only query, whose
+		// requirements never reach that map - and the entity then indexes a name `isReferenceCovered` refuses to
+		// hand back, which surfaces as a ContextMissingException for a reference the query did ask for
+		return this.visibleReferenceNames == null ?
+			entitySchema.getReferences().keySet() :
+			this.visibleReferenceNames;
 	}
 
 	/**
@@ -731,16 +804,32 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 	/**
 	 * Retrieves a set of all locales available in the current instance. If an implicit locale is set and
 	 * no explicit locales are available, a set containing only the implicit locale is returned. If both
-	 * implicit and explicit locales are present, a merged set of both is returned. If no implicit locale
-	 * is set, the explicit locales are returned.
+	 * implicit and explicit locales are present, a merged set of both is returned - unless the explicit set is
+	 * empty, which means all locales and is returned as is. If no implicit locale is set, the explicit locales
+	 * are returned.
 	 *
-	 * @return a set of available locales, potentially empty, or null if no locales are defined.
+	 * @return a set of available locales, empty when every locale is available, or null if no locales are defined.
 	 */
 	@Nullable
 	public Set<Locale> getAllLocales() {
 		return PredicateLocaleHelper.getAllLocales(this.implicitLocale, this.locales);
 	}
 
+	/**
+	 * Combines and merges referenced entity attribute requests from the provided EvitaRequest.
+	 *
+	 * A reference one side names specifically and the other side covers only by its catch-all requirement is merged
+	 * with **that side's default**, not with nothing: the catch-all is the requirement the reference was fetched
+	 * from there, so its attributes are already on the entity and dropping them would make
+	 * {@link #createRicherCopyWith(EvitaRequest)} hide what an earlier fetch had made visible. Seeding the merged
+	 * map from the two per-name maps alone creates an entry narrower than the default the merged predicate keeps,
+	 * and {@link #getAttributePredicate(String)} prefers that entry over the default - which is exactly how
+	 * `referenceContentAllWithAttributes()` followed by a bare `referenceContent(<name>)` used to lose the
+	 * attributes of the named reference. The merged default itself is left to the caller.
+	 *
+	 * @param evitaRequest the EvitaRequest containing the reference entity fetch requirements.
+	 * @return a map of combined AttributeRequests for referenced entities.
+	 */
 	/**
 	 * Combines the named reference names already carried by this predicate with those of the passed request, the same
 	 * way {@link #combineReferencedEntities(EvitaRequest)} combines the unnamed ones. An enrichment must never narrow
@@ -765,15 +854,6 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 		return result;
 	}
 
-	/**
-	 * Combines the unnamed reference attribute requirements already carried by this predicate ({@link #referenceSet})
-	 * with those of the passed request, merging the attribute requests of references present in both - the map
-	 * counterpart of {@link #combineNamedReferenceNames(EvitaRequest)}, which combines the named reference names the
-	 * same way.
-	 *
-	 * @param evitaRequest the request whose unnamed reference requirements are to be merged in
-	 * @return the combined map of reference names to their merged attribute requests
-	 */
 	@Nonnull
 	private Map<String, AttributeRequest> combineReferencedEntities(@Nonnull EvitaRequest evitaRequest) {
 		final Map<String, AttributeRequest> requiredReferences;
@@ -781,11 +861,25 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 		if (!this.requiresEntityReferences) {
 			requiredReferences = getReferenceSet(evitaRequest);
 		} else if (evitaRequest.isRequiresEntityReferences()) {
+			final AttributeRequest newDefaultAttributeRequest =
+				ofNullable(evitaRequest.getDefaultReferenceRequirement())
+					.map(RequirementContext::attributeRequest)
+					.orElse(null);
 			requiredReferences = new HashMap<>(this.referenceSet.size() + referenceEntityFetch.size());
-			requiredReferences.putAll(this.referenceSet);
+			for (Entry<String, AttributeRequest> existingEntry : this.referenceSet.entrySet()) {
+				final String referenceName = existingEntry.getKey();
+				requiredReferences.put(
+					referenceName,
+					referenceEntityFetch.containsKey(referenceName) ?
+						existingEntry.getValue() :
+						mergeAttributeRequests(existingEntry.getValue(), newDefaultAttributeRequest)
+				);
+			}
 			for (Entry<String, RequirementContext> newEntry : referenceEntityFetch.entrySet()) {
 				final String referenceName = newEntry.getKey();
-				final AttributeRequest existingAttributeRequest = requiredReferences.get(referenceName);
+				final AttributeRequest existingAttributeRequest = this.referenceSet.getOrDefault(
+					referenceName, this.defaultAttributeRequest
+				);
 				final AttributeRequest newAttributeRequest = newEntry.getValue().attributeRequest();
 				final AttributeRequest mergedAttributeRequest = mergeAttributeRequests(
 					existingAttributeRequest, newAttributeRequest
@@ -796,6 +890,32 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 			requiredReferences = this.referenceSet;
 		}
 		return requiredReferences;
+	}
+
+	/**
+	 * Returns TRUE when the query asked for the named reference, i.e. when the reference was fetched along with the
+	 * entity and may therefore be handed to the client.
+	 *
+	 * Three shapes cover a reference, and they mirror what the fetcher does:
+	 *
+	 * - an **empty** `referenceSet` - the query named no reference specifically, so every one of them is fetched
+	 * - a `referenceSet` **naming** the reference - the reference has its own requirement
+	 * - a present `defaultAttributeRequest` - the query carried a catch-all `referenceContent` requirement beside the
+	 *   reference-specific ones, and the fetcher loads every reference the specific ones do not name from it
+	 *
+	 * The third case is the one easy to miss: leaving it out hides references that were fetched, which surfaces to
+	 * the client as a `ContextMissingException` telling it to add a `referenceContent` requirement the query already
+	 * has. This method does **not** consider `requiresEntityReferences` - every caller gates on that separately,
+	 * because "no references at all" is reported differently from "not this reference".
+	 *
+	 * @param referenceName name of the reference to check
+	 * @return TRUE when the reference was fetched along with the entity
+	 */
+	private boolean isReferenceCovered(@Nonnull String referenceName) {
+		// this admits exactly the names the storage read was narrowed to, because it reads the very set that
+		// narrowed it - deciding it a second time from `referenceSet` is what let a named-only query report every
+		// schema reference as fetched while the read had skipped all but the named ones
+		return this.visibleReferenceNames == null || this.visibleReferenceNames.contains(referenceName);
 	}
 
 }

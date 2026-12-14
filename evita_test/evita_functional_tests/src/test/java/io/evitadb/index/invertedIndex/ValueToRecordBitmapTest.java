@@ -41,8 +41,7 @@ import static io.evitadb.test.TestTags.CACHE;
 
 /**
  * Tests for {@link ValueToRecordBitmap} covering construction,
- * non-transactional operations, STM commit/rollback, equality,
- * makeClone, and edge cases.
+ * non-transactional operations, STM commit/rollback, equality and edge cases.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
@@ -338,33 +337,6 @@ class ValueToRecordBitmapTest implements TimeBoundedTestSupport {
 	}
 
 	@Nested
-	@DisplayName("makeClone")
-	class MakeCloneTest {
-
-		@Test
-		@DisplayName("clone is different instance with equal data")
-		void shouldCloneWithSameData() {
-			final ValueToRecordBitmap original =
-				new ValueToRecordBitmap("val", 1, 2, 3);
-			final ValueToRecordBitmap clone = original.makeClone();
-			assertNotSame(original, clone);
-			assertTrue(original.deepEquals(clone));
-			assertEquals(original.getValue(), clone.getValue());
-		}
-
-		@Test
-		@DisplayName("mutating clone does not affect original")
-		void shouldNotAffectOriginalOnCloneMutation() {
-			final ValueToRecordBitmap original =
-				new ValueToRecordBitmap("val", 1, 2);
-			final ValueToRecordBitmap clone = original.makeClone();
-			clone.addRecord(99);
-			assertFalse(original.getRecordIds().contains(99));
-			assertEquals(2, original.getRecordIds().size());
-		}
-	}
-
-	@Nested
 	@DisplayName("equals / hashCode / compareTo / deepEquals")
 	class EqualityTest {
 
@@ -407,11 +379,15 @@ class ValueToRecordBitmapTest implements TimeBoundedTestSupport {
 
 		@Test
 		@DisplayName("equals(null) and equals(wrongType) return false")
+		@SuppressWarnings({"SimplifiableAssertion", "EqualsBetweenInconvertibleTypes", "ObjectEqualsNull"})
 		void shouldHandleNullAndWrongType() {
 			final ValueToRecordBitmap bucket =
 				new ValueToRecordBitmap("val");
-			assertNotEquals(null, bucket);
-			assertNotEquals("string", bucket);
+			// deliberately not `assertNotEquals`: it calls `equals` on its first argument, and the IDE's argument-order
+			// fix moves the literal there, so `String.equals` would be tested instead of the class under test - and
+			// with `null` first it calls no `equals` at all
+			assertFalse(bucket.equals(null));
+			assertFalse(bucket.equals("string"));
 		}
 
 		@Test

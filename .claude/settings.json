@@ -2,17 +2,12 @@
   "hooks": {
     "PostToolUse": [
       {
-        "matcher": "Edit|Write",
+        "matcher": "Edit|Write|MultiEdit",
         "hooks": [
           {
             "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/lint-proto-on-edit.sh",
-            "timeout": 30
-          },
-          {
-            "type": "command",
-            "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/editorconfig-check-on-edit.sh",
-            "timeout": 10
+            "command": "bash \"$CLAUDE_PROJECT_DIR/tools/run-agent-edit-check.sh\"",
+            "timeout": 40
           }
         ]
       }

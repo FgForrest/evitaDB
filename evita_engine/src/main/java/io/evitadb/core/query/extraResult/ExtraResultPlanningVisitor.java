@@ -29,6 +29,8 @@ import io.evitadb.api.query.ConstraintLeaf;
 import io.evitadb.api.query.ConstraintVisitor;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.OrderConstraint;
+import io.evitadb.api.query.QueryConstraints;
+import io.evitadb.api.query.QueryUtils;
 import io.evitadb.api.query.RequireConstraint;
 import io.evitadb.api.query.filter.FacetHaving;
 import io.evitadb.api.query.filter.FilterBy;
@@ -50,6 +52,7 @@ import io.evitadb.core.query.QueryPlanner;
 import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
+import io.evitadb.core.query.algebra.base.NotFormula;
 import io.evitadb.core.query.algebra.deferred.DeferredFormula;
 import io.evitadb.core.query.algebra.deferred.FormulaWrapper;
 import io.evitadb.core.query.algebra.facet.FacetHavingFormula;
@@ -65,9 +68,6 @@ import io.evitadb.core.query.extraResult.translator.RequireInScopeTranslator;
 import io.evitadb.core.query.extraResult.translator.RequireTranslator;
 import io.evitadb.core.query.extraResult.translator.facet.FacetSummaryOfReferenceTranslator;
 import io.evitadb.core.query.extraResult.translator.facet.FacetSummaryTranslator;
-import io.evitadb.core.query.extraResult.translator.reference.ReferenceHistogramStatisticsTranslator;
-import io.evitadb.core.query.extraResult.translator.reference.ReferenceSummaryOfReferenceTranslator;
-import io.evitadb.core.query.extraResult.translator.reference.ReferenceSummaryTranslator;
 import io.evitadb.core.query.extraResult.translator.hierarchyStatistics.HierarchyChildrenTranslator;
 import io.evitadb.core.query.extraResult.translator.hierarchyStatistics.HierarchyFromNodeTranslator;
 import io.evitadb.core.query.extraResult.translator.hierarchyStatistics.HierarchyFromRootTranslator;
@@ -84,6 +84,9 @@ import io.evitadb.core.query.extraResult.translator.reference.EntityGroupFetchTr
 import io.evitadb.core.query.extraResult.translator.reference.HierarchyContentTranslator;
 import io.evitadb.core.query.extraResult.translator.reference.PriceContentTranslator;
 import io.evitadb.core.query.extraResult.translator.reference.ReferenceContentTranslator;
+import io.evitadb.core.query.extraResult.translator.reference.ReferenceHistogramStatisticsTranslator;
+import io.evitadb.core.query.extraResult.translator.reference.ReferenceSummaryOfReferenceTranslator;
+import io.evitadb.core.query.extraResult.translator.reference.ReferenceSummaryTranslator;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.indexSelection.TargetIndexes;
 import io.evitadb.core.query.sort.NestedContextSorter;
@@ -190,11 +193,6 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 	 */
 	@Getter private final FilterByVisitor filterByVisitor;
 	/**
-	 * Contains prepared sorter implementation that takes output of the {@link #filteringFormula} and sorts the entity
-	 * primary keys according to {@link OrderConstraint} in {@link EvitaRequest}.
-	 */
-	@Getter private final Collection<Sorter> sorters;
-	/**
 	 * The outer query plan's {@link PrefetchFormulaVisitor}. Nested filter plans produced by
 	 * {@link #getFilteringFormulaForStatisticsBase} merge their prefetch demand into this visitor so the outer
 	 * query plan can fold them into its single one-shot prefetch decision. May be {@code null} in test contexts
@@ -213,6 +211,12 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 	 * Contemporary stack for auxiliary data resolved for each level of the query.
 	 */
 	private final Deque<ProcessingScope> scope = new ArrayDeque<>(32);
+	/**
+	 * The first separate content container on the active path through the require tree. It is set while that
+	 * container is visited and null outside it, so that {@link #executeEntityFetchInContext} can tell the main
+	 * fetch, which is the container itself, from a fetch nested in it or in another container.
+	 */
+	@Nullable private SeparateEntityContentRequireContainer outermostSeparateEntityContent;
 	/**
 	 * Performance shortcut: caches the last producer returned by {@link #findExistingProducer(Class, java.util.function.Predicate)}.
 	 * Avoids a full linear scan of {@link #extraResultProducers} when multiple translators ask for the same producer
@@ -250,14 +254,12 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 		@Nonnull TargetIndexes<?> indexSetToUse,
 		@Nonnull Formula filteringFormula,
 		@Nonnull FilterByVisitor filterByVisitor,
-		@Nullable Collection<Sorter> sorters,
 		@Nullable PrefetchFormulaVisitor outerPrefetchFormulaVisitor
 	) {
 		this.queryContext = queryContext;
 		this.indexSetToUse = indexSetToUse;
 		this.filteringFormula = filteringFormula;
 		this.filterByVisitor = filterByVisitor;
-		this.sorters = sorters;
 		this.outerPrefetchFormulaVisitor = outerPrefetchFormulaVisitor;
 		this.attributeSchemaAccessor = new AttributeSchemaAccessor(queryContext);
 		final LinkedList<Set<Scope>> requestedScopes = new LinkedList<>();
@@ -349,13 +351,40 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 	@Nonnull
 	public Formula getFilteringFormulaWithoutUserFilter() {
 		if (this.filteringFormulaWithoutUserFilter == null) {
-			this.filteringFormulaWithoutUserFilter = ofNullable(
-				FormulaCloner.clone(
-					this.filteringFormula,
-					formula -> formula instanceof UserFilterFormula ? null : formula
-				)).orElseGet(this::getSuperSetFormula);
+			final Formula superSetFormula = getSuperSetFormula();
+			this.filteringFormulaWithoutUserFilter = ofNullable(withoutUserFilter(this.filteringFormula, superSetFormula))
+				.orElse(superSetFormula);
 		}
 		return this.filteringFormulaWithoutUserFilter;
+	}
+
+	/**
+	 * Returns the passed formula stripped of all {@link UserFilterFormula} parts. A negated constraint next to the user
+	 * filter is planned as a {@link NotFormula} subtracting the constraint from the user filter, and stripping the user
+	 * filter from it would leave nothing to subtract from and drop the negated constraint as well - so the constraint
+	 * is subtracted from the superset instead, as if the user filter had never been there.
+	 *
+	 * @param formula         the formula to strip
+	 * @param superSetFormula the formula of all entities the filtering formula is planned over
+	 * @return the stripped formula, or NULL when nothing but the user filter is left
+	 */
+	@Nullable
+	private static Formula withoutUserFilter(@Nonnull Formula formula, @Nonnull Formula superSetFormula) {
+		return FormulaCloner.clone(
+			formula,
+			examinedFormula -> {
+				if (examinedFormula instanceof UserFilterFormula) {
+					return null;
+				} else if (examinedFormula instanceof NotFormula notFormula &&
+					notFormula.getSupersetFormula() instanceof UserFilterFormula) {
+					final Formula subtractedFormula = withoutUserFilter(notFormula.getSubtractedFormula(), superSetFormula);
+					return subtractedFormula == null ?
+						superSetFormula : notFormula.getCloneWithInnerFormulas(subtractedFormula, superSetFormula);
+				} else {
+					return examinedFormula;
+				}
+			}
+		);
 	}
 
 	/**
@@ -432,7 +461,9 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 	 *    - Reference-hierarchy with a non-partitioned reference schema — REDUCED_ENTITY of the same reference is
 	 *      tagged with `EligibilityObstacle.NOT_PARTITIONED_INDEX` and is not picked as the primary plan.
 	 *    - Reference-hierarchy whose schema is `FOR_FILTERING_AND_PARTITIONING` for every active scope — the
-	 *      planner may have selected REDUCED_ENTITY of the same reference, breaking this prerequisite.
+	 *      planner may have selected REDUCED_ENTITY of the same reference, breaking this prerequisite. (A
+	 *      REDUCED_ENTITY built inside `inScope(...)` for fewer scopes than the query requests is tagged with
+	 *      `EligibilityObstacle.PARTIAL_SCOPE_COVERAGE` and never selected, but the gate does not rely on it.)
 	 *
 	 * 2. **No having/excluding filter to preserve** — when the user's `hierarchyWithin` / `hierarchyWithinRoot`
 	 *    carries a `having(...)` or `excluding(...)` clause, those predicates are baked into the
@@ -448,8 +479,10 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 	 * `UserFilterFormula.getCloneWithInnerFormulas([])` collapses into {@link EmptyFormula} (the "empty result"
 	 * sentinel). {@link FormulaCloner} now generalises this: any wrapper whose `getCloneWithInnerFormulas([])`
 	 * returns {@link EmptyFormula} is dropped as the identity element of its parent — covering not only
-	 * `UserFilterFormula` but also nested `AndFormula`/`OrFormula`/`ScopeContainerFormula` chains that the
-	 * strip mutators can empty out, so the shortcut handles all three modes safely.
+	 * `UserFilterFormula` but also nested `AndFormula`/`OrFormula` chains that the strip mutators can empty out.
+	 * A `ScopeContainerFormula` built by `restrictingScope` takes a third path when emptied this way: it is
+	 * replaced by a substitute standing for its whole scope rather than dropped, so a scope whose only constraint
+	 * was stripped is still counted in full instead of disappearing from the statistics base.
 	 */
 	private boolean canUseShortcut(@Nullable ReferenceSchemaContract referenceSchema) {
 		final String referenceName = referenceSchema == null ? null : referenceSchema.getName();
@@ -784,25 +817,29 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 		);
 	}
 
-	/**
-	 * Method finds sorter of specified type in the current {@link #sorters} or sorters that are chained in it as secondary
-	 * or tertiary sorters.
-	 */
-	@Nullable
-	public <T extends Sorter> T findSorter(@Nonnull Class<T> sorterType) {
-		for (Sorter sorter : this.sorters) {
-			if (sorterType.isInstance(sorter)) {
-				//noinspection unchecked
-				return (T) sorter;
-			}
-		}
-		return null;
-	}
-
 	@Override
 	public void visit(@Nonnull Constraint<?> constraint) {
 		final RequireConstraint requireConstraint = (RequireConstraint) constraint;
+		if (this.outermostSeparateEntityContent != null
+			|| !(requireConstraint instanceof final SeparateEntityContentRequireContainer separateContent)) {
+			visitRequirement(requireConstraint);
+			return;
+		}
 
+		this.outermostSeparateEntityContent = separateContent;
+		try {
+			visitRequirement(requireConstraint);
+		} finally {
+			this.outermostSeparateEntityContent = null;
+		}
+	}
+
+	/**
+	 * Dispatches a requirement and traverses any children that its translator leaves to the visitor.
+	 *
+	 * @param requireConstraint the requirement after entering any separate content boundary
+	 */
+	private void visitRequirement(@Nonnull RequireConstraint requireConstraint) {
 		if (requireConstraint instanceof ExtraResultRequireConstraint) {
 			@SuppressWarnings("unchecked") final RequireConstraintTranslator<RequireConstraint> translator =
 				(RequireConstraintTranslator<RequireConstraint>) TRANSLATORS.get(requireConstraint.getClass());
@@ -871,6 +908,7 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 	 * child constraints, so that the child translators (e.g. `ReferenceHistogramStatisticsTranslator`) can retrieve
 	 * the active reference schema via {@link ProcessingScope#getReferenceSchema()}.
 	 *
+	 * @param <T> the result type of the planning callback
 	 * @param requirement             the require constraint being processed — recorded in the scope and surfaced via
 	 *                                {@link #getEntityContentRequireChain(EntityContentRequire)}
 	 * @param referenceSchemaSupplier supplier that returns the reference schema for the current context, or `null`
@@ -880,15 +918,66 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 	 * @param lambda                  code to execute within the new scope; its return value is forwarded to the caller
 	 * @return the value returned by `lambda`
 	 */
+	@Nullable
 	public final <T> T executeInContext(
 		@Nonnull RequireConstraint requirement,
 		@Nonnull Supplier<ReferenceSchemaContract> referenceSchemaSupplier,
 		@Nonnull Supplier<EntitySchemaContract> entitySchemaSupplier,
 		@Nonnull Supplier<T> lambda
 	) {
+		return executeInContext(
+			requirement, getProcessingScope().getScopes(), referenceSchemaSupplier, entitySchemaSupplier, lambda
+		);
+	}
+
+	/**
+	 * Plans the content of an `entityFetch` in a fresh frame. The main fetch - the outermost separate content
+	 * container on the active path - is applied to every returned entity, so its frame starts with the query's
+	 * searched scopes even below a require-level `inScope`. Any other fetch inherits the enclosing processing scopes.
+	 *
+	 * @param <T> the result type of the planning callback
+	 * @param entityFetch the fetch whose content is planned
+	 * @param entitySchemaSupplier supplier of the schema of the fetched entities
+	 * @param lambda code that plans the children of the fetch
+	 * @return the value returned by `lambda`
+	 */
+	@Nullable
+	public final <T> T executeEntityFetchInContext(
+		@Nonnull EntityFetch entityFetch,
+		@Nonnull Supplier<EntitySchemaContract> entitySchemaSupplier,
+		@Nonnull Supplier<T> lambda
+	) {
+		final Set<Scope> processingScopes = getProcessingScope().getScopes();
+		final Set<Scope> queryScopes = this.queryContext.getScopes();
+		// only a require-level `inScope` makes the two differ, so a query without one takes the inherited scopes
+		final boolean isMainFetchBelowNarrowedScope = this.outermostSeparateEntityContent == entityFetch
+			&& !processingScopes.equals(queryScopes);
+		final Set<Scope> fetchScopes = isMainFetchBelowNarrowedScope ? queryScopes : processingScopes;
+		return executeInContext(entityFetch, fetchScopes, () -> null, entitySchemaSupplier, lambda);
+	}
+
+	/**
+	 * Enters a fresh processing frame and restores the enclosing frame when planning leaves it.
+	 *
+	 * @param <T> the result type of the planning callback
+	 * @param requirement the container recorded in the fetch chain
+	 * @param activeScopes the initial scopes for the frame
+	 * @param referenceSchemaSupplier supplier of the reference schema, or of null outside a reference
+	 * @param entitySchemaSupplier supplier of the entity schema, or of null at the query level
+	 * @param lambda code that runs inside the frame
+	 * @return the value returned by `lambda`
+	 */
+	@Nullable
+	private <T> T executeInContext(
+		@Nonnull RequireConstraint requirement,
+		@Nonnull Set<Scope> activeScopes,
+		@Nonnull Supplier<ReferenceSchemaContract> referenceSchemaSupplier,
+		@Nonnull Supplier<EntitySchemaContract> entitySchemaSupplier,
+		@Nonnull Supplier<T> lambda
+	) {
 		try {
 			final LinkedList<Set<Scope>> scopes = new LinkedList<>();
-			scopes.add(getProcessingScope().getScopes());
+			scopes.add(activeScopes);
 			this.scope.push(
 				new ProcessingScope(
 					requirement,
@@ -916,7 +1005,7 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 	}
 
 	/**
-	 * Return the {@link ReferenceSchemaContract} valid for current context or null.
+	 * Returns the requirements that pushed the active scopes, from the outermost inward, followed by `current`.
 	 */
 	@Nonnull
 	public Stream<RequireConstraint> getEntityContentRequireChain(@Nonnull EntityContentRequire current) {
@@ -930,6 +1019,121 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 				.filter(Objects::nonNull),
 			Stream.of(current)
 		);
+	}
+
+	/**
+	 * Derives the request of the body containing the requirement, from the outermost fetch inward. Each body resolves
+	 * its own locale before inheriting its enclosing body's locale; a fetch without its own `dataInLocales` inherits
+	 * the requirement of the enclosing fetch (see {@link #deriveBodyRequest}). Reference attributes remain at their
+	 * owner's body level. A body no level resolves a locale for gets a request without one. Every level is derived
+	 * afresh: unlike {@link #isBodyLocaleAvailable()}, this method neither reads nor stores the request a fetch frame
+	 * caches.
+	 *
+	 * @param current the content requirement being validated; it opens a body level of its own only when it is also
+	 *                an {@link EntityFetchRequire}, otherwise the request of the innermost active fetch is returned,
+	 *                or the query's own request when no fetch is active
+	 * @return the request that will fetch its data
+	 * @throws io.evitadb.exception.EvitaInvalidUsageException when a reference filter names conflicting locales on one
+	 *                                                         level
+	 */
+	@Nonnull
+	public EvitaRequest getEntityFetchRequest(@Nonnull EntityContentRequire current) {
+		return getEntityFetchRequest(current instanceof EntityFetchRequire fetch ? fetch : null, false);
+	}
+
+	/**
+	 * Tests locale availability for attribute and associated data validation. The first read in a fetch frame
+	 * derives its request at the original validation point. Later reads in the same activation share this request.
+	 * A fresh frame under another reference resolves that reference's own locale.
+	 *
+	 * @return whether the enclosing body has required locales or an implicit locale
+	 */
+	public boolean isBodyLocaleAvailable() {
+		final EvitaRequest request = getEntityFetchRequest(null, true);
+		return request.getRequiredLocales() != null || request.getImplicitLocale() != null;
+	}
+
+	/**
+	 * Walks the active frames from the root to the current body, optionally reusing their derived requests. When
+	 * reusing, a fetch frame without a cached request stores the one derived for it. A derivation that throws stores
+	 * nothing, so the next locale reader repeats it and fails at the same point as the first one.
+	 *
+	 * @param currentFetch a fetch requirement that has yet to enter a frame, or null; its request is never cached
+	 * @param reuseDerivedRequests whether to reuse the requests cached in the fetch frames and cache the missing ones
+	 * @return the request for the final body
+	 */
+	@Nonnull
+	private EvitaRequest getEntityFetchRequest(
+		@Nullable EntityFetchRequire currentFetch, boolean reuseDerivedRequests
+	) {
+		EvitaRequest request = getEvitaRequest();
+		ReferenceContent enclosing = null;
+		final Iterator<ProcessingScope> chain = this.scope.descendingIterator();
+		while (chain.hasNext()) {
+			final ProcessingScope frame = chain.next();
+			final RequireConstraint requirement = frame.requirement();
+			if (requirement instanceof ReferenceContent referenceContent) {
+				enclosing = referenceContent;
+			} else if (requirement instanceof EntityFetchRequire fetch) {
+				if (reuseDerivedRequests && frame.bodyRequest != null) {
+					request = frame.bodyRequest;
+				} else {
+					request = deriveEnclosedBodyRequest(request, enclosing, fetch);
+					if (reuseDerivedRequests) {
+						frame.bodyRequest = request;
+					}
+				}
+				enclosing = null;
+			}
+		}
+		return currentFetch == null ? request : deriveEnclosedBodyRequest(request, enclosing, currentFetch);
+	}
+
+	/**
+	 * Resolves the locale of the incoming reference edge before deriving its entity or group body.
+	 *
+	 * @param parent the enclosing body's request
+	 * @param enclosing the reference supplying the filter for this fetch, if present
+	 * @param fetch the content of this body
+	 * @return the freshly derived request
+	 */
+	@Nonnull
+	private static EvitaRequest deriveEnclosedBodyRequest(
+		@Nonnull EvitaRequest parent,
+		@Nullable ReferenceContent enclosing,
+		@Nonnull EntityFetchRequire fetch
+	) {
+		final Locale locale = enclosing == null ? parent.getRequiredOrImplicitLocale() :
+			QueryUtils.resolveReferenceBodyLocale(
+				enclosing.getFilterBy().orElse(null), fetch instanceof EntityGroupFetch,
+				parent.getRequiredOrImplicitLocale()
+			);
+		return deriveBodyRequest(
+			parent, parent.getEntityType(), new FilterBy(QueryConstraints.entityLocaleEquals(locale)), fetch
+		);
+	}
+
+	/**
+	 * Derives the request of a nested body from the request of its enclosing level. The derived copy takes over the
+	 * memoized required locales of `parent` instead of computing them, so they are computed here first: a fetch that
+	 * names no `dataInLocales` then inherits the requirement of the enclosing fetch, as the bodies do when they are
+	 * fetched after their owners.
+	 *
+	 * @param parent     the request of the enclosing level
+	 * @param entityType the entity type of the body
+	 * @param filterBy   the filter supplying the locale of the body, NULL to keep the locale of `parent`
+	 * @param fetch      the fetch requirement of the body
+	 * @return the request fetching the body
+	 */
+	@Nonnull
+	public static EvitaRequest deriveBodyRequest(
+		@Nonnull EvitaRequest parent,
+		@Nullable String entityType,
+		@Nullable FilterBy filterBy,
+		@Nonnull EntityFetchRequire fetch
+	) {
+		parent.getRequiredLocales();
+		return parent.deriveCopyWith(entityType, filterBy, null, fetch);
 	}
 
 	/**
@@ -974,30 +1178,70 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 	 * and popped on exit. The root scope (pushed in the visitor's constructor) has a null requirement and provides
 	 * the query's own entity/reference schemas.
 	 *
-	 * @param requirement             the require constraint being processed in this scope; `null` in the root scope
-	 *                                (no enclosing constraint). Surfaced via
-	 *                                {@link ExtraResultPlanningVisitor#getEntityContentRequireChain(EntityContentRequire)}
-	 *                                so translators can reconstruct the chain of enclosing requirements.
-	 * @param requiredScopes          stack of active {@link Scope} sets. The top element (peeked by
-	 *                                {@link #getScopes()}) is the effective scope set for the current context; the
-	 *                                stack grows when a translator calls {@link #doWithScope(Scope, Supplier)} to
-	 *                                temporarily narrow the active scope and shrinks automatically on return.
-	 * @param referenceSchemaAccessor supplier returning the {@link ReferenceSchemaContract} that is in effect for
-	 *                                the current scope, or `null` at top level where no reference is being processed.
-	 *                                Invoked lazily so translators can capture whichever reference they push without
-	 *                                eagerly resolving it at construction time.
-	 * @param entitySchemaAccessor    supplier returning the {@link EntitySchemaContract} that is in effect for the
-	 *                                current scope. Translators use this to resolve attribute and reference schemas
-	 *                                relative to whichever entity collection the nested require is being evaluated
-	 *                                against (which may differ from the query's target collection when resolving
-	 *                                referenced entities).
+	 * Like the visitor, a scope is not thread-safe: {@link #doWithScope(Scope, Supplier)} pushes onto its scope stack
+	 * in place, and the visitor caches a derived body request in it.
+	 *
+	 * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
 	 */
-	public record ProcessingScope(
-		@Nullable RequireConstraint requirement,
-		@Nonnull Deque<Set<Scope>> requiredScopes,
-		@Nonnull Supplier<ReferenceSchemaContract> referenceSchemaAccessor,
-		@Nonnull Supplier<EntitySchemaContract> entitySchemaAccessor
-	) {
+	public static final class ProcessingScope {
+		/**
+		 * The require constraint that pushed this scope, null in the root scope. Read in stack order, these
+		 * reconstruct the chain of enclosing requirements.
+		 */
+		@Nullable private final RequireConstraint requirement;
+		/**
+		 * Stack of active scope sets whose top element is in effect; {@link #doWithScope(Scope, Supplier)} pushes
+		 * a single-scope set for the duration of its callback.
+		 */
+		@Nonnull private final Deque<Set<Scope>> requiredScopes;
+		/**
+		 * Supplies the reference schema in effect, null outside a reference. It is invoked lazily, so a translator
+		 * can push a scope for whichever reference it processes without resolving its schema up front.
+		 */
+		@Nonnull private final Supplier<ReferenceSchemaContract> referenceSchemaAccessor;
+		/**
+		 * Supplies the entity schema the nested requirements are resolved against, which inside a referenced body is
+		 * the schema of the referenced collection rather than the queried one; null in the root scope.
+		 */
+		@Nonnull private final Supplier<EntitySchemaContract> entitySchemaAccessor;
+		/**
+		 * The request derived for this fetch frame by the first locale check that walks through it
+		 * ({@link ExtraResultPlanningVisitor#isBodyLocaleAvailable()}), whether that check runs in this frame or in
+		 * one nested inside it; the later checks of the same activation reuse it. It stays null in a frame that is
+		 * not a fetch and after a derivation that threw, which the next check repeats. Every push creates a fresh
+		 * frame, so the request never outlives the activation it was derived for.
+		 */
+		@Nullable private EvitaRequest bodyRequest;
+
+		/**
+		 * Creates a frame with lazy accessors for the schemas used by the nested translators.
+		 *
+		 * @param requirement the require constraint that pushed this scope, or null at the root
+		 * @param requiredScopes the stack of active scope sets, narrowed temporarily by {@link #doWithScope}
+		 * @param referenceSchemaAccessor the current reference schema supplier
+		 * @param entitySchemaAccessor the current entity schema supplier
+		 */
+		public ProcessingScope(
+			@Nullable RequireConstraint requirement,
+			@Nonnull Deque<Set<Scope>> requiredScopes,
+			@Nonnull Supplier<ReferenceSchemaContract> referenceSchemaAccessor,
+			@Nonnull Supplier<EntitySchemaContract> entitySchemaAccessor
+		) {
+			this.requirement = requirement;
+			this.requiredScopes = requiredScopes;
+			this.referenceSchemaAccessor = referenceSchemaAccessor;
+			this.entitySchemaAccessor = entitySchemaAccessor;
+		}
+
+		/**
+		 * Returns the requirement that pushed this scope.
+		 *
+		 * @return the requirement, null in the root scope
+		 */
+		@Nullable
+		public RequireConstraint requirement() {
+			return this.requirement;
+		}
 
 		/**
 		 * Returns reference schema if any.

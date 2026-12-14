@@ -34,6 +34,7 @@ import io.evitadb.exception.UnexpectedIOException;
 import io.evitadb.export.s3.configuration.S3ExportOptions;
 import io.evitadb.spi.export.ExportService;
 import io.evitadb.spi.export.model.ExportFileHandle;
+import io.evitadb.spi.export.model.ExportFileSizeLimit;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.FileUtils;
@@ -285,7 +286,7 @@ public class ExportS3Service implements ExportService {
 			null,
 			"S3 export file service purging task",
 			scheduler,
-			this::purgeFiles,
+			this::purgeFilesLoggingFailure,
 			5, TimeUnit.MINUTES
 		);
 		this.purgeTask.schedule();
@@ -380,11 +381,11 @@ public class ExportS3Service implements ExportService {
 		// Prepare user metadata
 		final Map<String, String> userMetadata = CollectionUtils.createHashMap(8);
 		userMetadata.put(META_FILE_ID, fileId.toString());
-		userMetadata.put(META_NAME, fileName);
-		userMetadata.put(META_DESCRIPTION, description != null ? description : "");
-		userMetadata.put(META_CONTENT_TYPE, contentType);
+		userMetadata.put(META_NAME, FileForFetch.singleLine(fileName));
+		userMetadata.put(META_DESCRIPTION, description != null ? FileForFetch.singleLine(description) : "");
+		userMetadata.put(META_CONTENT_TYPE, FileForFetch.singleLine(contentType));
 		userMetadata.put(META_CREATED, created.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME));
-		userMetadata.put(META_ORIGIN, origin != null ? origin : "");
+		userMetadata.put(META_ORIGIN, origin != null ? FileForFetch.singleLine(origin) : "");
 
 		// Parse origin tags
 		final String[] originTags = origin == null ? null : Arrays.stream(origin.split(","))
@@ -407,18 +408,20 @@ public class ExportS3Service implements ExportService {
 			description,
 			created,
 			originTags,
-			fileForFetchFuture,
-			this.s3Options.getRequestTimeoutInMillis()
+			fileForFetchFuture
 		);
 
 		return new ExportFileHandleS3(
 			fileId,
 			fileForFetchFuture
 				.thenApply(fileForFetch -> {
-					this.files.add(0, fileForFetch);
+					this.files.addFirst(fileForFetch);
 					return fileForFetch;
 				}),
 			objectKey,
+			new ExportFileSizeLimit(
+				this.s3Options.getSizeLimitBytes(), this.s3Options.getSizeLimitBytes(), "export.s3.sizeLimitBytes"
+			),
 			uploadOutputStream
 		);
 	}
@@ -484,6 +487,29 @@ public class ExportS3Service implements ExportService {
 		}
 	}
 
+	/**
+	 * Runs one purge pass the way {@link #purgeFiles()} does, but logs a failure of the whole pass instead of throwing
+	 * it. The periodic purge is planned again only by its own run, and only when that run returns: a pass that threw
+	 * would stop the purge until the engine restarts, and in {@link #close()} it would keep the S3 client open. The
+	 * guards around each delete inside the pass still let it carry on past a single file; this guard catches what fails
+	 * the pass as a whole, such as an expiration too long for its cutoff to be a date.
+	 *
+	 * @return `0`, the value a successful pass returns, so that the task plans its next run one full period after
+	 * this one and never sooner
+	 */
+	private long purgeFilesLoggingFailure() {
+		try {
+			return purgeFiles();
+		} catch (RuntimeException e) {
+			log.error(
+				"Purging the exported files from S3 failed; whatever this pass did not delete stays until the next " +
+					"purge.",
+				e
+			);
+			return 0L;
+		}
+	}
+
 	@Override
 	public long purgeFiles() {
 		final OffsetDateTime thresholdDate = OffsetDateTime.now().minusSeconds(
@@ -493,20 +519,26 @@ public class ExportS3Service implements ExportService {
 		return 0L;
 	}
 
+	/**
+	 * Purges the exported objects created before the threshold, then the oldest ones until the bucket fits its size
+	 * limit.
+	 *
+	 * Both passes walk a snapshot of the file list, because other callers - a client delete, a removal notification -
+	 * remove files from the live list while the purge waits for S3. Indexing the live list would then run past its
+	 * end, and the pass would stop short of the remaining expired files and of the size trim.
+	 *
+	 * @param thresholdDate files strictly older than this date are removed
+	 */
 	@Override
 	public void purgeFiles(@Nonnull OffsetDateTime thresholdDate) {
-		// Delete files older than threshold
+		// Delete files older than threshold, oldest first - from a snapshot, as other callers shrink the live list
 		final CopyOnWriteArrayList<FileForFetch> fileList = getFiles();
-		final int size = fileList.size();
-		for (int i = size - 1; i >= 0; i--) {
-			final FileForFetch file = fileList.get(i);
+		final FileForFetch[] filesToCheck = fileList.toArray(new FileForFetch[0]);
+		for (int i = filesToCheck.length - 1; i >= 0; i--) {
+			final FileForFetch file = filesToCheck[i];
 			if (file.created().isBefore(thresholdDate)) {
 				log.info("Purging file from S3, because it has been created before {}: {}", thresholdDate, file);
-				try {
-					deleteFile(file.fileId());
-				} catch (Exception e) {
-					log.error("Failed to purge file from S3: {}", file, e);
-				}
+				purgeFile(file);
 			}
 		}
 
@@ -525,15 +557,11 @@ public class ExportS3Service implements ExportService {
 				long savedSize = 0L;
 				for (final FileForFetch file : sortedFiles) {
 					log.info("Purging the oldest file from S3, because the storage grew too big: {}", file);
-					try {
-						final long fileSize = file.totalSizeInBytes();
-						deleteFile(file.fileId());
-						savedSize += fileSize;
+					if (purgeFile(file)) {
+						savedSize += file.totalSizeInBytes();
 						if (totalSize - savedSize <= this.s3Options.getSizeLimitBytes()) {
 							break;
 						}
-					} catch (Exception e) {
-						log.error("Failed to purge file from S3: {}", file, e);
 					}
 				}
 			}
@@ -542,6 +570,34 @@ public class ExportS3Service implements ExportService {
 		}
 	}
 
+	/**
+	 * Deletes one selected export, accepting deletions completed by another caller after the selection.
+	 *
+	 * @param file the export selected for purging
+	 * @return true when the export has left the listing, removed here or by another caller, even if its remote
+	 * object could not be removed; false when the deletion failed
+	 */
+	private boolean purgeFile(@Nonnull FileForFetch file) {
+		try {
+			deleteFile(file.fileId());
+			return true;
+		} catch (FileForFetchNotFoundException e) {
+			// This removal also frees space that the size trim counted in its snapshot.
+			log.debug("File {} was deleted by another caller before the purge reached it.", file);
+			return true;
+		} catch (Exception e) {
+			log.error("Failed to purge file from S3: {}", file, e);
+			return false;
+		}
+	}
+
+	/**
+	 * Stops the periodic purge and refresh, runs one last purge pass and closes the S3 client. A failure of the last
+	 * pass is logged rather than thrown, so that it cannot keep the client open.
+	 *
+	 * @throws IOException declared by the {@link java.io.Closeable} contract; this implementation absorbs the failure
+	 * of every step
+	 */
 	@Override
 	public void close() throws IOException {
 		// Stop purging task
@@ -552,8 +608,8 @@ public class ExportS3Service implements ExportService {
 				closeIfNotNull(this.notificationIterator);
 			}
 		);
-		// Run final purge
-		purgeFiles();
+		// Run final purge - guarded, so that a failing pass cannot keep the S3 client below from being closed
+		purgeFilesLoggingFailure();
 		// Close MinIO client
 		IOUtils.closeQuietly(this.minioClient::close);
 	}
@@ -812,7 +868,7 @@ public class ExportS3Service implements ExportService {
 					break;
 				}
 			}
-			current.add(0, file);
+			current.addFirst(file);
 		} catch (Exception e) {
 			log.debug("Failed to refresh cache entry for object key {}", objectKey, e);
 		}
@@ -898,14 +954,27 @@ public class ExportS3Service implements ExportService {
 	 * @param fileId             ID of the file
 	 * @param fileForFetchFuture Future that will be completed when the file is uploaded
 	 * @param objectKey          S3 object key
+	 * @param sizeLimit          Whole configured limit; nothing is reserved because metadata lives on the object
 	 * @param outputStream       Output stream the file can be written to
 	 */
 	public record ExportFileHandleS3(
 		@Nonnull UUID fileId,
 		@Nonnull CompletableFuture<FileForFetch> fileForFetchFuture,
 		@Nonnull String objectKey,
+		@Nonnull ExportFileSizeLimit sizeLimit,
 		@Nonnull S3UploadOutputStream outputStream
 	) implements ExportFileHandle {
+
+		@Override
+		public boolean discard() {
+			if (!this.outputStream.discard()) {
+				return false;
+			}
+			// Cancel the exposed dependent before its source can complete it exceptionally.
+			this.fileForFetchFuture.cancel(false);
+			this.outputStream.fileForFetchFuture.cancel(false);
+			return true;
+		}
 
 		@Override
 		public long size() {
@@ -949,7 +1018,6 @@ public class ExportS3Service implements ExportService {
 		private final OffsetDateTime created;
 		private final String[] originTags;
 		private final CompletableFuture<FileForFetch> fileForFetchFuture;
-		private final long requestTimeoutInMillis;
 		private boolean closed;
 
 		S3UploadOutputStream(
@@ -965,8 +1033,7 @@ public class ExportS3Service implements ExportService {
 			@Nullable String description,
 			@Nonnull OffsetDateTime created,
 			@Nullable String[] originTags,
-			@Nonnull CompletableFuture<FileForFetch> fileForFetchFuture,
-			long requestTimeoutInMillis
+			@Nonnull CompletableFuture<FileForFetch> fileForFetchFuture
 		) {
 			try {
 				final File theFile = tempFilePath.toFile();
@@ -997,28 +1064,65 @@ public class ExportS3Service implements ExportService {
 			this.created = created;
 			this.originTags = originTags;
 			this.fileForFetchFuture = fileForFetchFuture;
-			this.requestTimeoutInMillis = requestTimeoutInMillis;
 			this.closed = false;
 		}
 
 		@Override
 		public void write(int b) throws IOException {
+			assertOpen();
 			this.delegate.write(b);
 		}
 
 		@Override
 		public void write(@Nonnull byte[] b) throws IOException {
+			assertOpen();
 			this.delegate.write(b);
 		}
 
 		@Override
 		public void write(@Nonnull byte[] b, int off, int len) throws IOException {
+			assertOpen();
 			this.delegate.write(b, off, len);
 		}
 
 		@Override
 		public void flush() throws IOException {
 			this.delegate.flush();
+		}
+
+		/**
+		 * Refuses a write after the stream was closed or discarded. The delegate cannot be relied on for this: it is
+		 * buffered, so a late write would quietly land in its buffer.
+		 *
+		 * @throws IOException if the stream is no longer open
+		 */
+		private void assertOpen() throws IOException {
+			if (this.closed) {
+				throw new IOException("Export stream is closed.");
+			}
+		}
+
+		/**
+		 * Closes the delegate and removes the temporary file without starting an upload.
+		 *
+		 * @return whether this call abandoned an open stream
+		 */
+		public boolean discard() {
+			if (this.closed) {
+				return false;
+			}
+			this.closed = true;
+			try {
+				this.delegate.close();
+			} catch (Exception e) {
+				log.error("Failed to close discarded S3 export: {}", this.path, e);
+			}
+			try {
+				FileUtils.deleteFileIfExists(this.path);
+			} catch (Exception e) {
+				log.error("Failed to delete discarded S3 export: {}", this.path, e);
+			}
+			return true;
 		}
 
 		@Override
@@ -1049,7 +1153,6 @@ public class ExportS3Service implements ExportService {
 				// Start async upload, complete the future and clean resources on completion
 				this.minioClient
 					.putObject(putObjectArgsBuilder.build())
-					.orTimeout(this.requestTimeoutInMillis, TimeUnit.MILLISECONDS)
 					.whenComplete((ignored, throwable) -> {
 						try {
 							if (throwable == null) {

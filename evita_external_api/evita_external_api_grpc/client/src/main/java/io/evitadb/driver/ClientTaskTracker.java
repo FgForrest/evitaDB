@@ -224,16 +224,21 @@ public class ClientTaskTracker implements Closeable {
 	 * - those that have empty {@link WeakReference} - which means there is no one waiting for their future result
 	 * - those that are finished - which means they are not needed to be tracked anymore
 	 *
-	 * All still active tasks are added back to the queue.
+	 * Active tasks are added back to the queue. The initial queue size is the stopping threshold for the total
+	 * number of entries drained, and the final batch can overshoot it. The scan ends early if a drain finds
+	 * the queue empty.
 	 */
 	private void purgeFinishedTasks() {
-		// go through the entire queue, but only once
-		final int bufferSize = Math.min(this.tasks.size(), 512);
-		final ArrayList<WeakReference<ClientTask<?, ?>>> buffer = new ArrayList<>(bufferSize);
 		final int queueSize = this.tasks.size();
+		final int bufferSize = Math.min(queueSize, 512);
+		final ArrayList<WeakReference<ClientTask<?, ?>>> buffer = new ArrayList<>(bufferSize);
 		for (int i = 0; i < queueSize; ) {
-			// effectively withdraw first block of tasks from the queue
-			i += this.tasks.drainTo(buffer, bufferSize);
+			final int drained = this.tasks.drainTo(buffer, bufferSize);
+			if (drained == 0) {
+				// The refresh and a caller adding a task can drain the same queue.
+				break;
+			}
+			i += drained;
 			// now go through all of them
 			// if task is finished, remove it from the queue
 			buffer.removeIf(task -> ofNullable(task.get()).map(ClientTask::isCompleted).orElse(true));

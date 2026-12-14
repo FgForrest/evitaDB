@@ -197,6 +197,9 @@ class ChainIndexLegacyLoadTransactionalFlushTest {
 	@DisplayName("First flush after a legacy load")
 	class FirstFlushTest {
 
+		/**
+		 * Stamps page sequences on leaves the transaction never touched without tripping the sealed layer.
+		 */
 		@Test
 		@DisplayName("stamps page sequences on leaves the transaction never touched without tripping the sealed layer")
 		void shouldStampUntouchedLeavesDuringSealedCommitFlush() {
@@ -225,7 +228,7 @@ class ChainIndexLegacyLoadTransactionalFlushTest {
 			);
 			assertEquals(
 				RECORD_COUNT + 1,
-				committed.getUnorderedLookup().size(),
+				committed.getUnorderedLookup().getArray().length,
 				"The appended record must be part of the merged index!"
 			);
 		}
@@ -254,7 +257,7 @@ class ChainIndexLegacyLoadTransactionalFlushTest {
 					"the commit merge, otherwise every leaf would look fresh again!"
 			);
 			assertEquals(
-				2, outcome.leafPages().get(0).getPageSequence(),
+				2, outcome.leafPages().getFirst().getPageSequence(),
 				"The mutation lands in the last leaf, so its already-allocated page must be reused!"
 			);
 			// a content-only commit leaves the persisted leaf-page list byte-identical, so the root is skipped; a

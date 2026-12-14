@@ -37,6 +37,7 @@ import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract;
+import io.evitadb.api.requestResponse.schema.builder.InternalSchemaBuilderHelper;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedHistogramIndexDefinition;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedBucketedPartially;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedFacetedPartially;
@@ -429,6 +430,10 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 	 * Returns new map that contains all the attributes of the reference and the reflected reference except the ones
 	 * that are excluded from inheritance.
 	 *
+	 * A name the filter selects must not also be among `attributes` - the merge treats that as a broken premise, not
+	 * as a user error. For a bound reference, {@link #withAttributeInheritance(AttributeInheritanceBehavior, String...)}
+	 * refuses a filter that would select a local declaration.
+	 *
 	 * @param attributes                    the attributes of the reference
 	 * @param reflectedAttributes           the attributes of the reflected reference (inherited ones)
 	 * @param attributesInheritanceBehavior the inheritance mode to use
@@ -443,10 +448,10 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 		@Nonnull AttributeInheritanceBehavior attributesInheritanceBehavior,
 		@Nonnull String[] attributeInheritanceFilter
 	) {
-		final Set<String> filteredAttributes = Set.of(attributeInheritanceFilter);
 		final HashMap<String, V> result = new HashMap<>(attributes);
-		final Predicate<String> attributeFilter = attributesInheritanceBehavior == AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED ?
-			filteredAttributes::contains : attribute -> !filteredAttributes.contains(attribute);
+		final Predicate<String> attributeFilter = createInheritancePredicate(
+			reflectedAttributes, attributesInheritanceBehavior, attributeInheritanceFilter
+		);
 		for (Entry<String, V> reflectedEntry : reflectedAttributes.entrySet()) {
 			if (attributeFilter.test(reflectedEntry.getKey())) {
 				Assert.isPremiseValid(
@@ -461,13 +466,58 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 	}
 
 	/**
-	 * Returns a new map that contains the attributes from the "unionAttributes" map that satisfy the given predicate
-	 * "isOriginalPredicate". This method is used to inverse the effect of {@link #union(Map, Map, AttributeInheritanceBehavior, String[])} method.
+	 * Selects names present on the original reference and included by the inheritance filter. Attributes and sortable
+	 * compounds share this rule so that excluding an original name leaves room for an independent local declaration.
+	 *
+	 * @param originalSchemas original attributes or sortable compounds
+	 * @param inheritanceBehavior whether the filter includes or excludes names
+	 * @param inheritanceFilter names the behavior includes or excludes
+	 * @return predicate identifying inherited declarations
+	 */
+	@Nonnull
+	private static Predicate<String> createInheritancePredicate(
+		@Nonnull Map<String, ?> originalSchemas,
+		@Nonnull AttributeInheritanceBehavior inheritanceBehavior,
+		@Nonnull String[] inheritanceFilter
+	) {
+		final Set<String> filteredNames = Set.of(inheritanceFilter);
+		final Predicate<String> selected = inheritanceBehavior == AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED ?
+			filteredNames::contains : name -> !filteredNames.contains(name);
+		return name -> originalSchemas.containsKey(name) && selected.test(name);
+	}
+
+	/**
+	 * Resolves the attribute names a reflected reference with the given inheritance settings takes over from its
+	 * original reference.
+	 *
+	 * @param reflectedReference            the bound original reference, or `null` while it is not bound
+	 * @param attributesInheritanceBehavior whether the filter includes or excludes names
+	 * @param attributeInheritanceFilter    names the behavior includes or excludes
+	 * @return inherited attribute names, empty while the original reference is not bound
+	 */
+	@Nonnull
+	private static Set<String> resolveInheritedAttributes(
+		@Nullable ReferenceSchemaContract reflectedReference,
+		@Nonnull AttributeInheritanceBehavior attributesInheritanceBehavior,
+		@Nonnull String[] attributeInheritanceFilter
+	) {
+		return reflectedReference == null ? Collections.emptySet() :
+			reflectedReference.getAttributes().keySet().stream()
+				.filter(createInheritancePredicate(
+					reflectedReference.getAttributes(), attributesInheritanceBehavior, attributeInheritanceFilter
+				))
+				.collect(Collectors.toSet());
+	}
+
+	/**
+	 * Returns a new map with the entries of `unionAttributes` whose names the predicate does not match. Given the
+	 * inheritance predicate, it keeps the locally declared entries and so reverses
+	 * {@link #union(Map, Map, AttributeInheritanceBehavior, String[])}.
 	 *
 	 * @param unionAttributes     the map containing the attributes
-	 * @param isOriginalPredicate the predicate to filter the attributes
+	 * @param isOriginalPredicate identifies the inherited names, whose entries are dropped
 	 * @param <V>                 the type of the attributes
-	 * @return a new map with the intersected attributes
+	 * @return a new map without the entries the predicate matches
 	 */
 	@Nonnull
 	private static <V> Map<String, V> intersect(
@@ -557,7 +607,10 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 	 * that accept raw arrays. When indexed scopes are inherited
 	 * (null), components inherit too unless explicitly provided.
 	 * When indexed scopes are explicit, defaults apply when
-	 * components are not specified.
+	 * components are not specified. Explicit components are taken
+	 * verbatim - a scope they leave uncovered is completed once
+	 * the reference is bound, see
+	 * {@link #withReferencedSchemaAfterSchemaChange}.
 	 *
 	 * @param indexedComponentsInScopes explicit components array,
 	 *        or null
@@ -715,23 +768,9 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 		);
 		this.attributesInheritanceBehavior = attributesInheritanceBehavior;
 		this.attributeInheritanceFilter = attributeInheritanceFilter == null ? ArrayUtils.EMPTY_STRING_ARRAY : attributeInheritanceFilter;
-		if (this.reflectedReference == null) {
-			this.inheritedAttributes = Collections.emptySet();
-		} else {
-			switch (this.attributesInheritanceBehavior) {
-				case INHERIT_ONLY_SPECIFIED -> {
-					this.inheritedAttributes = Arrays.stream(this.attributeInheritanceFilter).collect(Collectors.toCollection(HashSet::new));
-					this.inheritedAttributes.retainAll(this.reflectedReference.getAttributes().keySet());
-				}
-				case INHERIT_ALL_EXCEPT -> {
-					this.inheritedAttributes = new HashSet<>(this.reflectedReference.getAttributes().keySet());
-					Arrays.asList(this.attributeInheritanceFilter).forEach(this.inheritedAttributes::remove);
-				}
-				default -> throw new GenericEvitaInternalError(
-					"Unsupported attribute inheritance behavior: " + this.attributesInheritanceBehavior
-				);
-			}
-		}
+		this.inheritedAttributes = resolveInheritedAttributes(
+			this.reflectedReference, this.attributesInheritanceBehavior, this.attributeInheritanceFilter
+		);
 	}
 
 	ReflectedReferenceSchema(
@@ -797,23 +836,9 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 		this.facetedInherited = facetedInherited;
 		this.attributesInheritanceBehavior = attributesInheritanceBehavior;
 		this.attributeInheritanceFilter = attributeInheritanceFilter == null ? ArrayUtils.EMPTY_STRING_ARRAY : attributeInheritanceFilter;
-		if (this.reflectedReference == null) {
-			this.inheritedAttributes = Collections.emptySet();
-		} else {
-			switch (this.attributesInheritanceBehavior) {
-				case INHERIT_ONLY_SPECIFIED -> {
-					this.inheritedAttributes = Arrays.stream(this.attributeInheritanceFilter).collect(Collectors.toCollection(HashSet::new));
-					this.inheritedAttributes.retainAll(this.reflectedReference.getAttributes().keySet());
-				}
-				case INHERIT_ALL_EXCEPT -> {
-					this.inheritedAttributes = new HashSet<>(this.reflectedReference.getAttributes().keySet());
-					Arrays.asList(this.attributeInheritanceFilter).forEach(this.inheritedAttributes::remove);
-				}
-				default -> throw new GenericEvitaInternalError(
-					"Unsupported attribute inheritance behavior: " + this.attributesInheritanceBehavior
-				);
-			}
-		}
+		this.inheritedAttributes = resolveInheritedAttributes(
+			this.reflectedReference, this.attributesInheritanceBehavior, this.attributeInheritanceFilter
+		);
 	}
 
 	@Nonnull
@@ -881,6 +906,33 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 	@Override
 	public boolean isReflectedReferenceAvailable() {
 		return this.reflectedReference != null;
+	}
+
+	/**
+	 * Tests whether this reflection already holds the supplied source by value. When the source is itself a reflected
+	 * reference (a legacy chain), its declaration, effective metadata and own binding down the chain must all agree.
+	 *
+	 * @param source the current source reference
+	 * @return true when this reflection is already bound to that source by value
+	 */
+	public boolean isBoundTo(@Nonnull ReferenceSchemaContract source) {
+		if (this.reflectedReference == source) {
+			return true;
+		}
+		if (this.reflectedReference instanceof ReflectedReferenceSchema previous &&
+			source instanceof ReflectedReferenceSchema current) {
+			return previous.hasSameBinding(current);
+		}
+		return source.equals(this.reflectedReference);
+	}
+
+	/**
+	 * Compares a reflected source's declaration and effective schema, then its binding farther down the chain.
+	 */
+	private boolean hasSameBinding(@Nonnull ReflectedReferenceSchema source) {
+		return equals(source) && super.equals(source) &&
+			(source.reflectedReference == null ?
+				this.reflectedReference == null : isBoundTo(source.reflectedReference));
 	}
 
 	@Nullable
@@ -1041,16 +1093,30 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 						);
 					}
 				}
-				if (this.reflectedReference.getCardinality().allowsDuplicates()) {
-					if (!this.getCardinality().allowsDuplicates()) {
-						referenceErrors = Stream.concat(
-							referenceErrors,
-							Stream.of(
-								"Reflected reference `" + this.getName() + "` cannot disallow duplicates, " +
-									"because the original reflected reference `" + this.reflectedReferenceName + "` in entity `" + referencedEntityType + "` allows them!"
-							)
-						);
-					}
+				// evaluated only here, with the reflected reference bound: inherited scopes and components resolve
+				// through it, and they are what the indexer reads - whether declared on this side or inherited
+				referenceErrors = Stream.concat(
+					referenceErrors,
+					ReferenceSchema.validateEntityComponentIndexed(this, entitySchema.getName())
+				);
+				// both sides must agree on duplicates - the engine propagates references between them by looking up
+				// the partitions of one side with the duplicate setting of the other, and a mismatch makes it miss
+				final boolean originalAllowsDuplicates = this.reflectedReference.getCardinality().allowsDuplicates();
+				if (originalAllowsDuplicates != this.getCardinality().allowsDuplicates()) {
+					referenceErrors = Stream.concat(
+						referenceErrors,
+						Stream.of(
+							"Reflected reference `" + this.getName() + "` cannot " +
+								(originalAllowsDuplicates ? "disallow" : "allow") + " duplicates, " +
+								"because the original reflected reference `" + this.reflectedReferenceName + "` " +
+								"in entity `" + referencedEntityType + "` " +
+								(originalAllowsDuplicates ? "allows" : "disallows") + " them! " +
+								"Align the cardinality of both references, for example by letting the reflected " +
+								"reference inherit the cardinality of the original one."
+						)
+					);
+				}
+				if (originalAllowsDuplicates) {
 					final Set<String> representativeAttributes;
 					if (this.reflectedReference instanceof ReferenceSchema rs) {
 						representativeAttributes = new HashSet<>(
@@ -1065,16 +1131,16 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 							.map(NamedSchemaContract::getName)
 							.collect(Collectors.toSet());
 					}
-					this.getAttributes().keySet().forEach(
-						representativeAttributes::remove
-					);
+					// a same-named local declaration does not count: propagation fills only inherited attributes
+					representativeAttributes.removeAll(this.inheritedAttributes);
 					if (!representativeAttributes.isEmpty()) {
 						referenceErrors = Stream.concat(
 							referenceErrors,
 							Stream.of(
-								"Reflected reference `" + this.getName() + "` must contain all representative attributes " +
-									"of the original reflected reference `" + this.reflectedReferenceName + "` in entity `" + referencedEntityType + "`! " +
-									"Missing representative attributes: " + String.join(", ", representativeAttributes)
+								"Reflected reference `" + this.getName() + "` must inherit all representative attributes " +
+									"of the original reflected reference `" + this.reflectedReferenceName + "` " +
+									"in entity `" + referencedEntityType + "`! " +
+									"Representative attributes not inherited: " + String.join(", ", representativeAttributes)
 							)
 						);
 					}
@@ -1140,6 +1206,10 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 			}
 		}
 
+		if (this.isReflectedReferenceAvailable()) {
+			referenceErrors = Stream.concat(referenceErrors, validateSortableAttributeCompoundAttributes());
+		}
+
 		if (
 			this.isReflectedReferenceAvailable() ||
 				this.attributesInheritanceBehavior == AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED &&
@@ -1157,6 +1227,63 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 				"Reference schema `" + this.name + "` contains validation errors:\n" + String.join("\n", errors)
 			);
 		}
+	}
+
+	/**
+	 * Validates that every exposed sortable compound can resolve all of its attribute elements on this reference.
+	 * Inheriting a compound requests that ordering; dropping it when an attribute is excluded would silently change
+	 * which orderings exist. Rejecting the schema lets the user choose which attributes or compounds to inherit.
+	 * This check runs only during validation with the original reference available, so construction and catalog loading
+	 * can still accept intermediate or previously stored schemas. For an inherited compound the advice extends the
+	 * current inheritance filter - by the missing attributes for an allow list, by the compound's name for an except
+	 * list - and for a compound declared on this reference it names the compound's removal, which no filter achieves.
+	 *
+	 * @return validation errors for compounds whose attributes are missing
+	 */
+	@Nonnull
+	private Stream<String> validateSortableAttributeCompoundAttributes() {
+		final Set<String> attributeNames = this.getAttributes().keySet();
+		return this.getSortableAttributeCompounds().values().stream().flatMap(compound -> {
+			final List<String> missingAttributes = compound.getAttributeElements().stream()
+				.map(SortableAttributeCompoundSchemaContract.AttributeElement::attributeName)
+				.filter(attributeName -> !attributeNames.contains(attributeName))
+				.distinct()
+				.toList();
+			if (missingAttributes.isEmpty()) {
+				return Stream.empty();
+			}
+			final Stream<String> currentFilter = Arrays.stream(this.attributeInheritanceFilter);
+			final String repair;
+			if (this.getDeclaredSortableAttributeCompound(compound.getName()).isPresent()) {
+				// the compound is declared on this reference, so no inheritance filter removes it
+				repair = "Either inherit the missing attributes again, or remove the compound with " +
+					"`withoutSortableAttributeCompound(\"" + compound.getName() + "\")`.";
+			} else if (this.attributesInheritanceBehavior == AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED) {
+				repair = "Either inherit the missing attributes too, for example `withAttributesInherited(" +
+					quotedNames(Stream.concat(currentFilter, missingAttributes.stream())) + ")`, or exclude the " +
+					"compound from that inheritance filter by leaving `" + compound.getName() + "` out of it.";
+			} else {
+				repair = "Either inherit the missing attributes too, or exclude the compound by name in the same " +
+					"inheritance filter, for example `withAttributesInheritedExcept(" +
+					quotedNames(Stream.concat(currentFilter, Stream.of(compound.getName()))) + ")`.";
+			}
+			return Stream.of(
+				"Reflected reference `" + this.getName() + "` exposes sortable attribute compound `" +
+					compound.getName() + "` but is missing its attributes: `" +
+					String.join("`, `", missingAttributes) + "`. " + repair
+			);
+		});
+	}
+
+	/**
+	 * Formats names as the argument list of an inheritance filter call, keeping the first occurrence of each.
+	 *
+	 * @param names the names in the order the call should list them
+	 * @return the names in double quotes, separated by commas
+	 */
+	@Nonnull
+	private static String quotedNames(@Nonnull Stream<String> names) {
+		return names.distinct().map(name -> "\"" + name + "\"").collect(Collectors.joining(", "));
 	}
 
 	@Nonnull
@@ -1208,25 +1335,41 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 		return super.getSortableAttributeCompoundsForAttribute(attributeName);
 	}
 
+	/**
+	 * Relabels the reflected source's collection, leaving the effective metadata and binding for the catalog pass.
+	 *
+	 * @param newReferencedEntityType the source collection's new name
+	 * @return the reflection using the new collection name
+	 */
 	@Nonnull
 	@Override
 	public ReferenceSchemaContract withUpdatedReferencedEntityType(@Nonnull String newReferencedEntityType) {
 		return new ReflectedReferenceSchema(
-			this.getName(),
-			this.getNameVariants(),
-			this.descriptionInherited ? null : this.getDescription(),
-			this.deprecatedInherited ? null : this.getDeprecationNotice(),
-			this.cardinalityInherited ? null : this.getCardinality(),
+			this.name,
+			this.nameVariants,
+			this.description,
+			this.deprecationNotice,
+			this.cardinality,
 			newReferencedEntityType,
+			this.entityTypeNameVariants,
+			this.referencedGroupType,
+			this.groupTypeNameVariants,
+			this.referencedGroupTypeManaged,
 			this.reflectedReferenceName,
-			this.indexedInherited ? null : this.indexedInScopes,
-			this.indexedComponentsInherited ? null : this.indexedComponentsInScopes,
-			this.facetedInherited ? null : this.facetedInScopes,
-			this.facetedInherited ? null : this.facetedPartiallyInScopes,
+			this.indexedInScopes,
+			this.indexedComponentsInScopes,
+			this.facetedInScopes,
+			this.facetedPartiallyInScopes,
 			this.bucketedInScopes,
 			this.bucketedPartiallyInScopes,
-			collectAttributeSchemas(),
-			collectAttributeCompoundSchemas(),
+			super.getAttributes(),
+			super.getSortableAttributeCompounds(),
+			this.descriptionInherited,
+			this.deprecatedInherited,
+			this.cardinalityInherited,
+			this.indexedInherited,
+			this.indexedComponentsInherited,
+			this.facetedInherited,
 			this.attributesInheritanceBehavior,
 			this.attributeInheritanceFilter,
 			this.reflectedReference
@@ -1241,88 +1384,203 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 		);
 	}
 
+	/**
+	 * Returns a hash code consistent with {@link #equals(Object)}: derived from the own definition of the reflected
+	 * reference only.
+	 *
+	 * @return the hash code of the own definition
+	 */
 	@Override
 	public int hashCode() {
-		int result = super.hashCode();
+		int result = this.name.hashCode();
+		result = 31 * result + this.referencedEntityType.hashCode();
 		result = 31 * result + this.reflectedReferenceName.hashCode();
-		result = 31 * result + Boolean.hashCode(this.descriptionInherited);
-		result = 31 * result + Boolean.hashCode(this.deprecatedInherited);
-		result = 31 * result + Boolean.hashCode(this.cardinalityInherited);
-		result = 31 * result + Boolean.hashCode(this.indexedInherited) + (this.indexedInherited ? 0 : this.indexedInScopes.hashCode());
-		result = 31 * result + Boolean.hashCode(this.indexedComponentsInherited) + (this.indexedComponentsInherited ? 0 : this.indexedComponentsInScopes.hashCode());
-		result = 31 * result + Boolean.hashCode(this.facetedInherited) + (this.facetedInherited ? 0 : this.facetedInScopes.hashCode());
-		result = 31 * result + this.bucketedInScopes.hashCode();
+		result = 31 * result + (this.descriptionInherited ? 1 : 31 + Objects.hashCode(this.description));
+		result = 31 * result + (this.deprecatedInherited ? 1 : 31 + Objects.hashCode(this.deprecationNotice));
+		result = 31 * result + (this.cardinalityInherited ? 1 : 31 + Objects.hashCode(this.cardinality));
+		result = 31 * result + (this.indexedInherited ? 1 : 31 + Objects.hashCode(this.indexedInScopes));
+		result = 31 * result + (this.indexedComponentsInherited ? 1 : 31 + Objects.hashCode(this.indexedComponentsInScopes));
+		result = 31 * result + (this.facetedInherited ? 1 : 31 + Objects.hashCode(this.facetedInScopes));
+		result = 31 * result + Objects.hashCode(this.facetedPartiallyInScopes);
+		result = 31 * result + Objects.hashCode(this.bucketedInScopes);
+		result = 31 * result + Objects.hashCode(this.bucketedPartiallyInScopes);
 		result = 31 * result + this.attributesInheritanceBehavior.hashCode();
 		result = 31 * result + Arrays.hashCode(this.attributeInheritanceFilter);
+		result = 31 * result + getDeclaredAttributes().hashCode();
+		result = 31 * result + getDeclaredSortableAttributeCompounds().hashCode();
 		return result;
 	}
 
+	/**
+	 * Two reflected references are equal when their own definitions are equal: the set of properties the reflected
+	 * reference declares itself, which is exactly what gets persisted. A property the reference inherits is compared
+	 * only by its inheritance flag, and the attributes and compounds only by their declared part. The state taken
+	 * over from the original reference is not compared, because it depends on whether and to which version of the
+	 * original the copy is bound: a copy read from storage is not bound at all, a copy produced by a mutation keeps
+	 * the original but not the values it took from it. The original itself is identified by the referenced entity
+	 * type and the reflected reference name, which are compared, and its content is a schema element of its own.
+	 *
+	 * Every property a mutation can change must be compared here, otherwise schema builders would drop a genuine
+	 * change of it - `ReflectedReferenceSchemaTest` fails when the schema gains an unclassified field.
+	 *
+	 * @param o the object to compare with
+	 * @return true when `o` is a reflected reference with the same own definition
+	 */
 	@Override
 	public boolean equals(Object o) {
 		if (this == o) return true;
 		if (o == null || getClass() != o.getClass()) return false;
-		if (!super.equals(o)) return false;
 
-		ReflectedReferenceSchema that = (ReflectedReferenceSchema) o;
-		return this.descriptionInherited == that.descriptionInherited &&
-			this.deprecatedInherited == that.deprecatedInherited &&
-			this.cardinalityInherited == that.cardinalityInherited &&
-			this.indexedInherited == that.indexedInherited &&
-			Objects.equals(this.indexedInScopes, that.indexedInScopes) &&
-			this.indexedComponentsInherited == that.indexedComponentsInherited &&
-			Objects.equals(this.indexedComponentsInScopes, that.indexedComponentsInScopes) &&
-			this.facetedInherited == that.facetedInherited &&
-			Objects.equals(this.facetedInScopes, that.facetedInScopes) &&
-			Objects.equals(this.bucketedInScopes, that.bucketedInScopes) &&
-			this.attributesInheritanceBehavior == that.attributesInheritanceBehavior &&
+		final ReflectedReferenceSchema that = (ReflectedReferenceSchema) o;
+		return this.name.equals(that.name) &&
+			Objects.equals(this.nameVariants, that.nameVariants) &&
+			this.referencedEntityType.equals(that.referencedEntityType) &&
 			this.reflectedReferenceName.equals(that.reflectedReferenceName) &&
-			Arrays.equals(this.attributeInheritanceFilter, that.attributeInheritanceFilter);
+			this.referencedEntityTypeManaged == that.referencedEntityTypeManaged &&
+			this.conflictResolutionOverride == that.conflictResolutionOverride &&
+			this.descriptionInherited == that.descriptionInherited &&
+			(this.descriptionInherited || Objects.equals(this.description, that.description)) &&
+			this.deprecatedInherited == that.deprecatedInherited &&
+			(this.deprecatedInherited || Objects.equals(this.deprecationNotice, that.deprecationNotice)) &&
+			this.cardinalityInherited == that.cardinalityInherited &&
+			(this.cardinalityInherited || this.cardinality == that.cardinality) &&
+			this.indexedInherited == that.indexedInherited &&
+			(this.indexedInherited || Objects.equals(this.indexedInScopes, that.indexedInScopes)) &&
+			this.indexedComponentsInherited == that.indexedComponentsInherited &&
+			(this.indexedComponentsInherited || Objects.equals(this.indexedComponentsInScopes, that.indexedComponentsInScopes)) &&
+			this.facetedInherited == that.facetedInherited &&
+			(this.facetedInherited || Objects.equals(this.facetedInScopes, that.facetedInScopes)) &&
+			// compared always: a reference inheriting its faceting carries no expression in any valid state
+			Objects.equals(this.facetedPartiallyInScopes, that.facetedPartiallyInScopes) &&
+			Objects.equals(this.bucketedInScopes, that.bucketedInScopes) &&
+			Objects.equals(this.bucketedPartiallyInScopes, that.bucketedPartiallyInScopes) &&
+			this.attributesInheritanceBehavior == that.attributesInheritanceBehavior &&
+			Arrays.equals(this.attributeInheritanceFilter, that.attributeInheritanceFilter) &&
+			getDeclaredAttributes().equals(that.getDeclaredAttributes()) &&
+			getDeclaredSortableAttributeCompounds().equals(that.getDeclaredSortableAttributeCompounds());
 	}
 
+	/**
+	 * Returns the attribute declared on this reflected reference itself. A name inherited from the original reference
+	 * yields empty, while a local attribute sharing a name the inheritance filter keeps out is returned.
+	 *
+	 * @param attributeName name of the attribute
+	 * @return the locally declared attribute, or empty when the name is inherited or not declared at all
+	 */
 	@Nonnull
-	public Optional<AttributeSchemaContract> getDeclaredAttribute(String attributeName) {
+	public Optional<AttributeSchemaContract> getDeclaredAttribute(@Nonnull String attributeName) {
 		// when attribute is inherited - return empty result
-		if (this.reflectedReference != null && this.reflectedReference.getAttribute(attributeName).isPresent()) {
+		if (this.inheritedAttributes.contains(attributeName)) {
 			return Optional.empty();
 		}
 		return super.getAttribute(attributeName);
 	}
 
+	/**
+	 * Returns the attributes declared on this reflected reference itself, without the ones inherited from the
+	 * original reference. While the original reference is not bound, every attribute counts as declared.
+	 *
+	 * @return locally declared attributes by name
+	 */
 	@Nonnull
 	public Map<String, AttributeSchemaContract> getDeclaredAttributes() {
-		// when attribute is inherited - return empty result
+		// inherited attributes are merged in only while the original reference is bound
 		if (this.reflectedReference != null) {
 			// this method always creates new map and is suboptimal, if it becomes bottleneck, we should memoize the product
 			return intersect(
 				super.getAttributes(),
-				attributeName -> this.reflectedReference.getAttribute(attributeName).isPresent()
+				this.inheritedAttributes::contains
 			);
 		} else {
 			return super.getAttributes();
 		}
 	}
 
+	/**
+	 * Returns the sortable compounds declared on this reflected reference itself, without the ones inherited from the
+	 * original reference. Compounds follow the membership rule of attributes: an original compound is inherited only
+	 * when the inheritance filter selects its name. While the original reference is not bound, every compound counts
+	 * as declared.
+	 *
+	 * @return locally declared sortable compounds by name
+	 */
 	@Nonnull
 	public Map<String, SortableAttributeCompoundSchemaContract> getDeclaredSortableAttributeCompounds() {
-		// when attribute is inherited - return empty result
+		// inherited compounds are merged in only while the original reference is bound
 		if (this.reflectedReference != null) {
 			// this method always creates new map and is suboptimal, if it becomes bottleneck, we should memoize the product
 			return intersect(
 				super.getSortableAttributeCompounds(),
-				attributeName -> this.reflectedReference.getSortableAttributeCompound(attributeName).isPresent()
+				createCompoundInheritancePredicate(this.reflectedReference)
 			);
 		} else {
 			return super.getSortableAttributeCompounds();
 		}
 	}
 
+	/**
+	 * Returns the sortable compound declared on this reflected reference itself, under the membership rule described
+	 * at {@link #getDeclaredSortableAttributeCompounds()}.
+	 *
+	 * @param name name of the sortable compound
+	 * @return the locally declared compound, or empty when the name is inherited or not declared at all
+	 */
 	@Nonnull
 	public Optional<SortableAttributeCompoundSchemaContract> getDeclaredSortableAttributeCompound(@Nonnull String name) {
 		// when sortable attribute compound is inherited - return empty result
-		if (this.reflectedReference != null && this.reflectedReference.getSortableAttributeCompound(name).isPresent()) {
+		if (this.reflectedReference != null && createCompoundInheritancePredicate(this.reflectedReference).test(name)) {
 			return Optional.empty();
 		}
 		return super.getSortableAttributeCompound(name);
+	}
+
+	/**
+	 * Identifies the sortable compounds of the original reference this reference inherits under its own inheritance
+	 * settings.
+	 *
+	 * @param originalReference the bound original reference
+	 * @return predicate matching inherited compound names
+	 */
+	@Nonnull
+	private Predicate<String> createCompoundInheritancePredicate(@Nonnull ReferenceSchemaContract originalReference) {
+		return createInheritancePredicate(
+			originalReference.getSortableAttributeCompounds(), this.attributesInheritanceBehavior,
+			this.attributeInheritanceFilter
+		);
+	}
+
+	/**
+	 * Checks an inherited compound rename against this reflected reference's own declarations. The source
+	 * mutation checks the source namespace. The inheritance filter determines whether the reflection will
+	 * expose the renamed compound. It compares compounds only: a clash with an attribute is judged on the finished
+	 * schema when a session applies the update.
+	 *
+	 * @param source the current source reference
+	 * @param compound the renamed source compound, already under its new name
+	 * @throws InvalidSchemaMutationException when the destination or a variant conflicts on this reflection
+	 */
+	public void verifyCompoundRenameAgainstInheritance(
+		@Nonnull ReferenceSchemaContract source,
+		@Nonnull SortableAttributeCompoundSchemaContract compound
+	) {
+		if (!createCompoundInheritancePredicate(source).test(compound.getName())) {
+			return;
+		}
+		final Map<String, SortableAttributeCompoundSchemaContract> compounds = getDeclaredSortableAttributeCompounds();
+		final String destination = compound.getName();
+		final String message = "Cannot use sortable attribute compound rename destination `" + destination +
+			"` on reflected reference `" + this.name + "`";
+		if (compounds.containsKey(destination)) {
+			throw new InvalidSchemaMutationException(message + " because the name is already in use.");
+		}
+		InternalSchemaBuilderHelper.checkNamesAreUniqueInAllNamingConventions(
+			compounds.values().stream(),
+			compound,
+			(it, variant) -> new InvalidSchemaMutationException(
+				message + " because `" + it.getName() + "` has the same name `" + variant.getValue() +
+					"` in `" + variant.getKey() + "` convention."
+			)
+		);
 	}
 
 	/**
@@ -1487,49 +1745,25 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 	}
 
 	/**
-	 * Retrieves a map of attribute compounds specific to the current context. If a reflected reference is not present,
-	 * this method directly retrieves the sortable attribute compounds from the superclass. Otherwise, it merges the
-	 * sortable attribute compounds from the current context and the reflected reference using a union function and filters
-	 * out attributes to retain only those added on the reflected reference itself.
+	 * Extracts local sortable compounds from the merged schema for copy methods. A same-named original compound is
+	 * inherited only when selected by the inheritance filter.
 	 *
-	 * @return a map of sortable attribute compounds where the keys are attribute names and the values are
-	 *         instances of {@code SortableAttributeCompoundSchemaContract}.
+	 * @return sortable compounds declared on this reference
 	 */
 	@Nonnull
 	private Map<String, SortableAttributeCompoundSchemaContract> collectAttributeCompoundSchemas() {
-		return this.reflectedReference == null ?
-			// when reflected reference is not present, only attributes unique for reflected ones are present
-			super.getSortableAttributeCompounds() :
-			// if the reflected reference is present, attributes are merged using union function and we need to
-			// filter them out to leave attributes added on the reflected reference only
-			intersect(
-				this.getSortableAttributeCompounds(),
-				sortableAttributeCompoundName -> this.reflectedReference.getSortableAttributeCompound(
-					sortableAttributeCompoundName).isPresent()
-			);
+		return getDeclaredSortableAttributeCompounds();
 	}
 
 	/**
-	 * Retrieves a map of attribute schemas where the keys are attribute names
-	 * and the values are their corresponding {@link AttributeSchemaContract} instances.
-	 * If the reflected reference is not present, this method returns the attributes
-	 * unique to the current reference. If the reflected reference is present,
-	 * it returns a filtered set of attributes that are specific to the reflected reference.
+	 * Extracts local attributes from the merged schema for copy methods. A same-named original attribute is inherited
+	 * only when selected by the inheritance filter.
 	 *
-	 * @return a map of attribute names to their corresponding {@link AttributeSchemaContract}
-	 *         instances, filtered based on the presence of a reflected reference.
+	 * @return attributes declared on this reference
 	 */
 	@Nonnull
 	private Map<String, AttributeSchemaContract> collectAttributeSchemas() {
-		return this.reflectedReference == null ?
-			// when reflected reference is not present, only attributes unique for reflected ones are present
-			super.getAttributes() :
-			// if the reflected reference is present, attributes are merged using union function and we need to
-			// filter them out to leave attributes added on the reflected reference only
-			intersect(
-				this.getAttributes(),
-				attributeName -> this.reflectedReference.getAttribute(attributeName).isPresent()
-			);
+		return getDeclaredAttributes();
 	}
 
 	/**
@@ -1537,11 +1771,18 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 	 * It means that the indexed property is inherited from the reflected reference. Empty array means that the reflected
 	 * reference is not indexed.
 	 *
+	 * When the scopes become inherited and the reflected reference is already bound, they are resolved from it right
+	 * away, exactly as {@link #withReferencedSchema(ReferenceSchemaContract)} would. Left unresolved, the copy would
+	 * report no indexed scope at all, and whatever judges the scopes it is indexed in against the scopes it was
+	 * indexed in before - {@link #withDefaultComponentsInUncoveredScopes} and
+	 * {@link #withReferencedSchemaAfterSchemaChange} - would miss every scope it keeps.
+	 *
 	 * @param indexedInScopes new value of indexed property
 	 * @return copy of the schema with applied changes
 	 */
 	@Nonnull
 	public ReflectedReferenceSchemaContract withIndexed(@Nullable ScopedReferenceIndexType[] indexedInScopes) {
+		final ReferenceSchemaContract theReflectedReference = this.reflectedReference;
 		return new ReflectedReferenceSchema(
 			this.name,
 			this.nameVariants,
@@ -1555,7 +1796,20 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 			this.referencedGroupTypeManaged,
 			this.reflectedReferenceName,
 			indexedInScopes == null ?
-				null :
+				(
+					theReflectedReference == null ?
+						null :
+						Arrays.stream(Scope.values())
+							.filter(theReflectedReference::isIndexedInScope)
+							.collect(
+								Collectors.toMap(
+									Function.identity(),
+									theReflectedReference::getReferenceIndexType,
+									(existing, replacement) -> existing,
+									() -> new EnumMap<>(Scope.class)
+								)
+							)
+				) :
 				Arrays.stream(indexedInScopes)
 					.collect(
 						Collectors.toMap(
@@ -1811,12 +2065,15 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 	 * @param inheritanceBehavior        attribute inheritance property
 	 * @param attributeInheritanceFilter set of attributes inherited / excluded from inheritance
 	 * @return copy of the schema with applied changes
+	 * @throws InvalidSchemaMutationException when the reference is bound and the new settings would inherit a name
+	 *                                        it declares locally, as an attribute or a sortable compound
 	 */
 	@Nonnull
 	public ReflectedReferenceSchemaContract withAttributeInheritance(
 		@Nonnull AttributeInheritanceBehavior inheritanceBehavior,
 		@Nonnull String... attributeInheritanceFilter
 	) {
+		this.assertNoLocalInheritanceClash(inheritanceBehavior, attributeInheritanceFilter);
 		return new ReflectedReferenceSchema(
 			this.name,
 			this.nameVariants,
@@ -1846,6 +2103,44 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 			inheritanceBehavior,
 			attributeInheritanceFilter,
 			this.reflectedReference
+		);
+	}
+
+	/**
+	 * Refuses inheritance that would replace a local definition with an original definition of the same name.
+	 * The two definitions have independently stored values: replacing the local schema would leave those values
+	 * divergent and change query answers when the bidirectional rewriter starts using the original side.
+	 * This refusal applies even when no data exists. An unbound reference has no original maps to compare and passes
+	 * unchecked; a clash surfacing once it is bound trips the premise assertion in `union`, not this refusal.
+	 *
+	 * @param inheritanceBehavior requested inheritance behavior
+	 * @param inheritanceFilter requested included or excluded names
+	 * @throws InvalidSchemaMutationException if an actual original attribute or compound would replace a local one
+	 */
+	private void assertNoLocalInheritanceClash(
+		@Nonnull AttributeInheritanceBehavior inheritanceBehavior, @Nonnull String[] inheritanceFilter
+	) {
+		if (this.reflectedReference == null) {
+			return;
+		}
+		final Predicate<String> inheritedAttribute = createInheritancePredicate(
+			this.reflectedReference.getAttributes(), inheritanceBehavior, inheritanceFilter
+		);
+		final Predicate<String> inheritedCompound = createInheritancePredicate(
+			this.reflectedReference.getSortableAttributeCompounds(), inheritanceBehavior, inheritanceFilter
+		);
+		final String clashingNames = Stream.concat(
+			this.getDeclaredAttributes().keySet().stream().filter(inheritedAttribute),
+			this.getDeclaredSortableAttributeCompounds().keySet().stream().filter(inheritedCompound)
+		).distinct().sorted().map(name -> "`" + name + "`").collect(Collectors.joining(", "));
+		Assert.isTrue(
+			clashingNames.isEmpty(),
+			() -> new InvalidSchemaMutationException(
+				"Cannot change attribute inheritance of reflected reference `" + this.name + "` in entity `" +
+					this.reflectedReference.getReferencedEntityType() + "`: locally declared names " + clashingNames +
+					" would be inherited. Remove or rename the local declaration first, or keep the name " +
+					"excluded from inheritance."
+			)
 		);
 	}
 
@@ -1948,10 +2243,115 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 	}
 
 	/**
-	 * Creates a copy of this instance with different settings for:
+	 * Binds this reflected reference to the reference it reflects - exactly like
+	 * {@link #withReferencedSchema(ReferenceSchemaContract)} - and fills the default component set into every scope
+	 * that becomes indexed through this binding while the explicit components of this reference do not cover it.
+	 *
+	 * **Use it on schema-change paths only** - when this reference, or the reference it reflects, has just been
+	 * changed. A reflected reference with inherited scopes and explicit components otherwise picks up a newly indexed
+	 * scope from the reference it reflects with no component for it, and such a scope builds no index at all: it
+	 * reports itself indexed while nothing written to it is ever indexed.
+	 *
+	 * **Catalog load must keep calling {@link #withReferencedSchema(ReferenceSchemaContract)}.** A stored reference
+	 * that already carries such a scope never indexed anything there, so filling it would make the scope claim
+	 * {@link ReferenceIndexedComponents#REFERENCED_ENTITY} over indexes that were never built - silencing both the
+	 * schema rule in {@link #validate} and the query guard, which exist precisely to refuse that scope loudly. For the
+	 * same reason only scopes that were **not** indexed before this binding are eligible: a scope this reference was
+	 * already indexed in keeps whatever it stored, so an unrelated change to the reflected reference cannot quietly
+	 * turn a stored empty scope into one that looks healthy. A reference that was not bound yet has no previous scopes,
+	 * so every scope counts as newly indexed.
 	 *
 	 * @param originalReference the schema this schema reflects
-	 * @return copy of the schema with applied changes
+	 * @return copy of the schema bound to `originalReference`, with default components in the newly indexed scopes
+	 */
+	@Nonnull
+	public ReflectedReferenceSchema withReferencedSchemaAfterSchemaChange(
+		@Nonnull ReferenceSchemaContract originalReference
+	) {
+		final EnumSet<Scope> previouslyIndexed = EnumSet.noneOf(Scope.class);
+		if (this.reflectedReference != null) {
+			for (Entry<Scope, ReferenceIndexType> entry : this.indexedInScopes.entrySet()) {
+				if (entry.getValue() != ReferenceIndexType.NONE) {
+					previouslyIndexed.add(entry.getKey());
+				}
+			}
+		}
+		return withReferencedSchema(originalReference)
+			.withDefaultComponentsInScopes(scope -> !previouslyIndexed.contains(scope));
+	}
+
+	/**
+	 * Fills the default component set into every indexed scope that the explicit components of this reference leave
+	 * uncovered or empty - the reflected counterpart of {@link ReferenceSchema#withDefaultsForUncoveredScopes} - except
+	 * the scopes `previousSchema` was already indexed in with no component at all
+	 * (see {@link ReferenceSchema#mayDefaultComponentsInScope}).
+	 *
+	 * Meant for a mutation that changes the indexing of this very reference, where the caller has asked for the
+	 * scopes and components it gets. See {@link #withReferencedSchemaAfterSchemaChange} for why nothing that runs
+	 * on catalog load may call it.
+	 *
+	 * @param previousSchema this reference as it was before the mutation
+	 * @return the same instance when nothing had to be filled in, otherwise a completed copy
+	 */
+	@Nonnull
+	public ReflectedReferenceSchema withDefaultComponentsInUncoveredScopes(
+		@Nonnull ReferenceSchemaContract previousSchema
+	) {
+		return withDefaultComponentsInScopes(scope -> ReferenceSchema.mayDefaultComponentsInScope(previousSchema, scope));
+	}
+
+	/**
+	 * Fills the default component set into every indexed scope accepted by `eligible` that the explicit components
+	 * leave uncovered or empty. Inherited components are left alone - they resolve through the reflected reference -
+	 * and so are explicit components whose indexed scopes are inherited from a reflected reference that is not bound
+	 * yet, because those scopes are unknown until it is.
+	 *
+	 * @param eligible decides which indexed scopes may be filled
+	 * @return the same instance when nothing had to be filled in, otherwise a completed copy
+	 */
+	@Nonnull
+	private ReflectedReferenceSchema withDefaultComponentsInScopes(@Nonnull Predicate<Scope> eligible) {
+		if (this.indexedComponentsInherited || (this.indexedInherited && this.reflectedReference == null)) {
+			return this;
+		}
+		EnumMap<Scope, Set<ReferenceIndexedComponents>> completed = null;
+		for (Entry<Scope, ReferenceIndexType> entry : this.indexedInScopes.entrySet()) {
+			final Scope scope = entry.getKey();
+			if (entry.getValue() == ReferenceIndexType.NONE || !eligible.test(scope)) {
+				continue;
+			}
+			final Set<ReferenceIndexedComponents> declared = this.indexedComponentsInScopes.get(scope);
+			if (declared != null && !declared.isEmpty()) {
+				continue;
+			}
+			if (completed == null) {
+				completed = new EnumMap<>(Scope.class);
+				completed.putAll(this.indexedComponentsInScopes);
+			}
+			completed.put(scope, Collections.unmodifiableSet(EnumSet.of(ReferenceIndexedComponents.REFERENCED_ENTITY)));
+		}
+		if (completed == null) {
+			return this;
+		}
+		final ScopedReferenceIndexedComponents[] completedArray =
+			new ScopedReferenceIndexedComponents[completed.size()];
+		int i = 0;
+		for (Entry<Scope, Set<ReferenceIndexedComponents>> entry : completed.entrySet()) {
+			completedArray[i++] = new ScopedReferenceIndexedComponents(
+				entry.getKey(), entry.getValue().toArray(ReferenceIndexedComponents.EMPTY)
+			);
+		}
+		return (ReflectedReferenceSchema) withIndexedComponents(completedArray);
+	}
+
+	/**
+	 * Resolves the values inherited from the source reference. The source supplies all group metadata.
+	 *
+	 * @param originalReference the schema this schema reflects
+	 * @return the copy bound to the source reference
+	 * @throws InvalidSchemaMutationException when the source is indexed in no scope, when the resolved scope settings
+	 *                                        are inconsistent, or when the reflection would inherit faceting from a
+	 *                                        source that declares partial faceting expressions
 	 */
 	@Nonnull
 	public ReflectedReferenceSchema withReferencedSchema(@Nonnull ReferenceSchemaContract originalReference) {
@@ -1996,6 +2396,12 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 			)
 		);
 
+		final boolean managedGroup = originalReference.isReferencedGroupTypeManaged();
+		final Map<NamingConvention, String> groupNameVariants = managedGroup ?
+			Map.of() :
+			originalReference.getGroupTypeNameVariants(groupType -> {
+				throw new GenericEvitaInternalError("Unmanaged group names must come from the reference schema.");
+			});
 		return new ReflectedReferenceSchema(
 			this.name,
 			this.nameVariants,
@@ -2004,9 +2410,9 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 			this.cardinalityInherited ? originalReference.getCardinality() : this.cardinality,
 			this.referencedEntityType,
 			this.entityTypeNameVariants,
-			this.referencedGroupType,
-			this.groupTypeNameVariants,
-			this.referencedGroupTypeManaged,
+			originalReference.getReferencedGroupType(),
+			groupNameVariants,
+			managedGroup,
 			this.reflectedReferenceName,
 			indexedScopes,
 			indexedComponents,

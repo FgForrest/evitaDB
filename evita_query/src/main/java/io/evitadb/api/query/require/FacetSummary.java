@@ -48,8 +48,8 @@ import java.util.Optional;
  * The `facetSummary` requirement triggers the calculation of the
  * {@link io.evitadb.api.requestResponse.extraResult.FacetSummary} extra result, which contains facet statistics for
  * all entity references that are marked as **faceted** in the entity schema. The facet summary is computed as a side
- * effect of the main entity query and always reflects the same filtering scope — it only counts entities that would
- * actually be returned by the current query.
+ * effect of the main entity query and always reflects the same filtering scope except the `userFilter` part — it
+ * counts only entities the current query would return if its `userFilter` part were left out.
  *
  * ## Result structure
  *
@@ -71,18 +71,26 @@ import java.util.Optional;
  *
  * `COUNTS` is the implicit default and is omitted from the EvitaQL string representation.
  *
+ * The group belongs to the reference, not to the facet, so a facet referenced under several groups is listed in each of
+ * them. Each of these entries counts the entities referencing the facet under its own group - or, in a group the query
+ * negates, the entities not referencing it under that group - so the entries of one facet may count differently, and
+ * an entry counting no entity is left out, while the impact of every entry predicts the same selection, because
+ * selecting the facet selects it in all of its groups.
+ *
  * ## Default facet calculation rules
  *
  * Unless overridden by {@link FacetCalculationRules} or the per-group behavior constraints
  * ({@link FacetGroupsConjunction}, {@link FacetGroupsDisjunction}, {@link FacetGroupsNegation},
  * {@link FacetGroupsExclusivity}), the following rules apply:
  *
- * 1. The facet summary covers only entities returned in the current query result.
+ * 1. The facet summary counts only entities the current query would return if its `userFilter` part were left out.
  * 2. Filter constraints placed **outside** `userFilter` are always respected and cannot be overridden by facet
  *    selection.
  * 3. Facets **within the same group** are combined with logical OR (disjunction) — selecting blue OR red.
- * 4. Facets **across different groups or references** are combined with logical AND (conjunction) — must be blue AND
- *    large.
+ * 4. Facets **across different groups** of the same reference are combined with logical AND (conjunction) — must be
+ *    blue AND large.
+ * 5. Facets of **different references** are always combined with logical AND (conjunction) — no constraint overrides
+ *    this, because `userFilter` combines its constraints the way `and` does.
  *
  * ## Entity fetch requirements
  *
@@ -108,9 +116,13 @@ import java.util.Optional;
  * ## Interaction with FacetSummaryOfReference
  *
  * A generic `facetSummary` can coexist in the same `require()` container with one or more
- * {@link FacetSummaryOfReference} constraints. When both are present, `facetSummaryOfReference` **completely overrides**
- * all constraints from the generic `facetSummary` for that particular reference — the constraints are not merged. This
- * pattern lets you define common defaults once and specialize only the references that need different behaviour.
+ * {@link FacetSummaryOfReference} constraints. When both are present, `facetSummaryOfReference` **completely
+ * overrides** all constraints from the generic `facetSummary` for that particular reference — the constraints are not
+ * merged. A `facetSummaryOfReference` therefore **must define all of its own requirements**: neither the entity fetch,
+ * nor the group entity fetch, nor the filters or the ordering written on the generic constraint reach the reference it
+ * names. The generic constraint keeps governing every reference that has no `facetSummaryOfReference` of its own,
+ * which is what lets you define common defaults once and specialize only the references that need different
+ * behaviour.
  *
  * ## Performance note
  *
@@ -165,6 +177,26 @@ import java.util.Optional;
 public class FacetSummary extends AbstractRequireConstraintContainer
 	implements ConstraintWithDefaults<RequireConstraint>, FacetConstraint<RequireConstraint>, SeparateEntityContentRequireContainer, ExtraResultRequireConstraint {
 	@Serial private static final long serialVersionUID = 2377379601711709241L;
+
+	/**
+	 * Memoized results of the accessors that scan FacetSummary's arguments, children or additional children. The constraint
+	 * is immutable, so each of those scans can only ever produce one answer and repeating it merely re-walks the
+	 * same array - query planning asks most of these several times per query, and the Kryo serializer asks them
+	 * again.
+	 *
+	 * A `null` field means *either* not computed yet *or* computed and absent - the two are deliberately not
+	 * distinguished, because the scan that decides it is an allocation-free walk over a handful of children and
+	 * a flag to tell them apart would cost more than repeating it. The fields are `volatile` because
+	 * a constraint may be shared between threads and a racy publication of an array is not covered by the
+	 * final-field guarantee, and `transient` because they are derived state that a deserialized instance
+	 * recomputes on demand.
+	 */
+	@Nullable private transient volatile EntityFetch memoizedFacetEntityRequirement;
+	@Nullable private transient volatile EntityGroupFetch memoizedGroupEntityRequirement;
+	@Nullable private transient volatile FilterBy memoizedFilterBy;
+	@Nullable private transient volatile FilterGroupBy memoizedFilterGroupBy;
+	@Nullable private transient volatile OrderBy memoizedOrderBy;
+	@Nullable private transient volatile OrderGroupBy memoizedOrderGroupBy;
 
 	private FacetSummary(@Nonnull Serializable[] arguments, @Nonnull RequireConstraint[] children, @Nonnull Constraint<?>... additionalChildren) {
 		super(arguments, children, additionalChildren);
@@ -259,10 +291,17 @@ public class FacetSummary extends AbstractRequireConstraintContainer
 	 */
 	@Nonnull
 	public Optional<EntityFetch> getFacetEntityRequirement() {
-		return Arrays.stream(getChildren())
-			.filter(EntityFetch.class::isInstance)
-			.map(EntityFetch.class::cast)
-			.findFirst();
+		EntityFetch memoized = this.memoizedFacetEntityRequirement;
+		if (memoized == null) {
+			for (final RequireConstraint child : getChildren()) {
+				if (child instanceof EntityFetch entityFetch) {
+					memoized = entityFetch;
+					break;
+				}
+			}
+			this.memoizedFacetEntityRequirement = memoized;
+		}
+		return Optional.ofNullable(memoized);
 	}
 
 	/**
@@ -270,10 +309,17 @@ public class FacetSummary extends AbstractRequireConstraintContainer
 	 */
 	@Nonnull
 	public Optional<EntityGroupFetch> getGroupEntityRequirement() {
-		return Arrays.stream(getChildren())
-			.filter(EntityGroupFetch.class::isInstance)
-			.map(EntityGroupFetch.class::cast)
-			.findFirst();
+		EntityGroupFetch memoized = this.memoizedGroupEntityRequirement;
+		if (memoized == null) {
+			for (final RequireConstraint child : getChildren()) {
+				if (child instanceof EntityGroupFetch entityGroupFetch) {
+					memoized = entityGroupFetch;
+					break;
+				}
+			}
+			this.memoizedGroupEntityRequirement = memoized;
+		}
+		return Optional.ofNullable(memoized);
 	}
 
 	/**
@@ -281,10 +327,17 @@ public class FacetSummary extends AbstractRequireConstraintContainer
 	 */
 	@Nonnull
 	public Optional<FilterBy> getFilterBy() {
-		return Arrays.stream(getAdditionalChildren())
-			.filter(FilterBy.class::isInstance)
-			.map(FilterBy.class::cast)
-			.findFirst();
+		FilterBy memoized = this.memoizedFilterBy;
+		if (memoized == null) {
+			for (final Constraint<?> child : getAdditionalChildren()) {
+				if (child instanceof FilterBy filterBy) {
+					memoized = filterBy;
+					break;
+				}
+			}
+			this.memoizedFilterBy = memoized;
+		}
+		return Optional.ofNullable(memoized);
 	}
 
 	/**
@@ -292,10 +345,17 @@ public class FacetSummary extends AbstractRequireConstraintContainer
 	 */
 	@Nonnull
 	public Optional<FilterGroupBy> getFilterGroupBy() {
-		return Arrays.stream(getAdditionalChildren())
-			.filter(FilterGroupBy.class::isInstance)
-			.map(FilterGroupBy.class::cast)
-			.findFirst();
+		FilterGroupBy memoized = this.memoizedFilterGroupBy;
+		if (memoized == null) {
+			for (final Constraint<?> child : getAdditionalChildren()) {
+				if (child instanceof FilterGroupBy filterGroupBy) {
+					memoized = filterGroupBy;
+					break;
+				}
+			}
+			this.memoizedFilterGroupBy = memoized;
+		}
+		return Optional.ofNullable(memoized);
 	}
 
 	/**
@@ -303,10 +363,17 @@ public class FacetSummary extends AbstractRequireConstraintContainer
 	 */
 	@Nonnull
 	public Optional<OrderBy> getOrderBy() {
-		return Arrays.stream(getAdditionalChildren())
-			.filter(OrderBy.class::isInstance)
-			.map(OrderBy.class::cast)
-			.findFirst();
+		OrderBy memoized = this.memoizedOrderBy;
+		if (memoized == null) {
+			for (final Constraint<?> child : getAdditionalChildren()) {
+				if (child instanceof OrderBy orderBy) {
+					memoized = orderBy;
+					break;
+				}
+			}
+			this.memoizedOrderBy = memoized;
+		}
+		return Optional.ofNullable(memoized);
 	}
 
 	/**
@@ -314,10 +381,17 @@ public class FacetSummary extends AbstractRequireConstraintContainer
 	 */
 	@Nonnull
 	public Optional<OrderGroupBy> getOrderGroupBy() {
-		return Arrays.stream(getAdditionalChildren())
-			.filter(OrderGroupBy.class::isInstance)
-			.map(OrderGroupBy.class::cast)
-			.findFirst();
+		OrderGroupBy memoized = this.memoizedOrderGroupBy;
+		if (memoized == null) {
+			for (final Constraint<?> child : getAdditionalChildren()) {
+				if (child instanceof OrderGroupBy orderGroupBy) {
+					memoized = orderGroupBy;
+					break;
+				}
+			}
+			this.memoizedOrderGroupBy = memoized;
+		}
+		return Optional.ofNullable(memoized);
 	}
 
 	@AliasForParameter("requirements")

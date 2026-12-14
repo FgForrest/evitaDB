@@ -154,6 +154,16 @@ public interface ReferenceSortableAttributeCompoundSchemaMutation extends Sortab
 	/**
 	 * Replaces existing sortable attribute compound schema with updated one but only when those schemas differ.
 	 * Otherwise, the non-changed, original reference schema is returned.
+	 *
+	 * The existing compound is taken out by its own name, so a rename moves the compound to the new name rather than
+	 * adding it next to the original. A rename is refused when the new name conflicts with another compound.
+	 * For a bound reflection this includes inherited compounds.
+	 *
+	 * @param referenceSchema the reference schema containing the compound, never `null`
+	 * @param existingSchema  the current version of the compound schema, never `null`
+	 * @param updatedSchema   the new version of the compound schema, never `null`
+	 * @return the original reference schema if no change occurred, or a new schema with the updated compound
+	 * @throws InvalidSchemaMutationException when the new name or a naming variant conflicts
 	 */
 	@Nonnull
 	default ReferenceSchemaContract replaceSortableAttributeCompoundIfDifferent(
@@ -162,14 +172,31 @@ public interface ReferenceSortableAttributeCompoundSchemaMutation extends Sortab
 		@Nonnull SortableAttributeCompoundSchemaContract updatedSchema
 	) {
 		if (existingSchema.equals(updatedSchema)) {
-			// we don't need to update entity schema - the associated data already contains the requested change
+			// The compound already has the requested definition.
 			return referenceSchema;
 		} else {
+			final String existingName = existingSchema.getName();
+			if (!existingName.equals(updatedSchema.getName())) {
+				if (referenceSchema instanceof ReflectedReferenceSchema reflected &&
+					!reflected.isReflectedReferenceAvailable()) {
+					SortableAttributeCompoundSchemaMutation.verifyCompoundRename(
+						reflected, reflected.getDeclaredSortableAttributeCompounds(),
+						existingName, updatedSchema
+					);
+				} else {
+					SortableAttributeCompoundSchemaMutation.verifyCompoundRename(
+						referenceSchema, referenceSchema.getSortableAttributeCompounds(), existingName, updatedSchema
+					);
+				}
+			}
 			if (referenceSchema instanceof ReflectedReferenceSchema reflectedReferenceSchema) {
 				return reflectedReferenceSchema
 					.withDeclaredSortableAttributeCompounds(
 						Stream.concat(
-								reflectedReferenceSchema.getDeclaredSortableAttributeCompounds().values().stream().filter(it -> !updatedSchema.getName().equals(it.getName())),
+								reflectedReferenceSchema.getDeclaredSortableAttributeCompounds()
+									.values()
+									.stream()
+									.filter(it -> !existingName.equals(it.getName())),
 								Stream.of(updatedSchema)
 							)
 							.collect(
@@ -202,7 +229,10 @@ public interface ReferenceSortableAttributeCompoundSchemaMutation extends Sortab
 					referenceSchema.getBucketedPartiallyInScopes(),
 					referenceSchema.getAttributes(),
 					Stream.concat(
-							referenceSchema.getSortableAttributeCompounds().values().stream().filter(it -> !updatedSchema.getName().equals(it.getName())),
+							referenceSchema.getSortableAttributeCompounds()
+								.values()
+								.stream()
+								.filter(it -> !existingName.equals(it.getName())),
 							Stream.of(updatedSchema)
 						)
 						.collect(

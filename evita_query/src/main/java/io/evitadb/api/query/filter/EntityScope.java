@@ -34,6 +34,7 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serial;
 import java.io.Serializable;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Set;
@@ -65,7 +66,10 @@ import java.util.Set;
  *
  * **Scope Priority for Duplicates**: If the same entity exists in multiple scopes (which should be rare but is technically possible during
  * transitions), evitaDB prioritizes the entity from the **first declared scope** in the argument list. For example, `scope(LIVE, ARCHIVED)` will
- * return the LIVE version of an entity if it exists in both scopes.
+ * return the LIVE version of an entity if it exists in both scopes. The same rule decides a lookup by a unique value that several requested
+ * scopes hold (see below): `attributeEquals` / `attributeInSet` on a unique attribute - of the entity, of the catalog, or of a reference
+ * inside `referenceHaving` - returns the entity from the scope listed first, and a negation of such a lookup complements that answer. The
+ * order therefore is part of the constraint: `scope(LIVE, ARCHIVED)` and `scope(ARCHIVED, LIVE)` are not equal.
  *
  * **Unique Constraint Enforcement**: Unique attribute constraints are enforced **within each scope independently**, not globally. This means two
  * entities in different scopes can have the same value for a unique attribute without violating uniqueness. For example, an ARCHIVED entity and
@@ -157,7 +161,30 @@ import java.util.Set;
  * **Scope Isolation**: Each scope maintains independent indexes, so queries that operate on a single scope never "see" entities from other scopes
  * unless explicitly requested via multi-scope queries.
  *
- * [Visit detailed user documentation](https://evitadb.io/documentation/query/filtering/behavioral#scope)
+ * ## Where the Constraint Applies
+ *
+ * The constraint selects the scopes of its whole entity level and may appear once per level: directly at the
+ * root of that level's filter or below a chain of {@link And} containers from the root. An {@link Or} with a
+ * single child is transparent on that path too. Two scope constraints in one level are refused even when equal;
+ * name all scopes in one constraint in the order you prefer them. Repeated values within one constraint are allowed.
+ *
+ * Within the same level, placement below {@link Not}, multi-child {@link Or}, {@link FilterInScope},
+ * {@link UserFilter} or any other container outside the allowed root path is refused. The constraint produces no
+ * entity predicate. Name the scopes at the root of the same level and keep only conditions inside `inScope`, for
+ * example `scope(LIVE, ARCHIVED), inScope(LIVE, attributeEquals("code", "a"))` to return every archived entity and
+ * the live entities with that code.
+ *
+ * A {@link SeparateEntityScopeContainer} starts a new level. {@link EntityHaving} and {@link GroupHaving} read
+ * their own scope, even when an outer logical container encloses them. A scope in any other separate container's
+ * own level, such as {@link ReferenceHaving}, {@link FacetHaving} or a hierarchy filter, is refused as having no
+ * effect, including below `and`. Each filter in the require section has its own root; `referenceContent` accepts
+ * the same root path.
+ *
+ * Two accepted roots are exceptions to scope selection: a hierarchy requirement's `node` filter and a `segment`'s
+ * `entityHaving` validate their scope's placement and uniqueness, but the root scope has no effect. They evaluate
+ * against the supplied hierarchy index or enclosing processing scopes instead.
+ *
+ * [Visit detailed user documentation](https://evitadb.io/documentation/query/filtering/constant#scope)
  *
  * @see Scope
  * @see FilterInScope
@@ -168,7 +195,7 @@ import java.util.Set;
 	name = "scope",
 	shortDescription = "The constraint controls the scope of the entity search, accepting one or more scopes (LIVE, ARCHIVED)" +
 		" where entities should be searched.",
-	userDocsLink = "/documentation/query/filtering/behavioral#scope",
+	userDocsLink = "/documentation/query/filtering/constant#scope",
 	supportedIn = ConstraintDomain.ENTITY
 )
 public class EntityScope extends AbstractFilterConstraintLeaf implements GenericConstraint<FilterConstraint> {
@@ -188,7 +215,8 @@ public class EntityScope extends AbstractFilterConstraintLeaf implements Generic
 	}
 
 	/**
-	 * Returns requested scopes.
+	 * Returns requested scopes as a set answering membership only - see {@link #getScopesInRequestedOrder()} for the
+	 * order they were requested in.
 	 */
 	@Nonnull
 	public Set<Scope> getScope() {
@@ -205,6 +233,28 @@ public class EntityScope extends AbstractFilterConstraintLeaf implements Generic
 		}
 	}
 
+	/**
+	 * Returns the requested scopes in the order the constraint lists them, each scope once (a repeated scope keeps its
+	 * first position).
+	 *
+	 * Unlike {@link #getScope()}, which answers membership only, the order is meaningful: a lookup by a unique value
+	 * that lives in several of the requested scopes prefers the scope listed first.
+	 *
+	 * @return the distinct requested scopes in the requested order
+	 */
+	@Nonnull
+	public Scope[] getScopesInRequestedOrder() {
+		final Serializable[] arguments = getArguments();
+		final Scope[] ordered = new Scope[arguments.length];
+		int count = 0;
+		for (final Serializable argument : arguments) {
+			if (argument instanceof Scope scope && !contains(ordered, count, scope)) {
+				ordered[count++] = scope;
+			}
+		}
+		return count == ordered.length ? ordered : Arrays.copyOf(ordered, count);
+	}
+
 	@Override
 	public boolean isApplicable() {
 		return isArgumentsNonNull() && getArguments().length >= 1;
@@ -216,16 +266,40 @@ public class EntityScope extends AbstractFilterConstraintLeaf implements Generic
 		return new EntityScope(newArguments);
 	}
 
+	/**
+	 * Answers whether the scope is among the first `count` items of the array.
+	 *
+	 * @param scopes the array
+	 * @param count  number of valid items at its start
+	 * @param scope  the scope looked for
+	 * @return true when present
+	 */
+	private static boolean contains(@Nonnull Scope[] scopes, int count, @Nonnull Scope scope) {
+		for (int i = 0; i < count; i++) {
+			if (scopes[i] == scope) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Compares the distinct scopes in their requested order. The order decides which scope a unique lookup prefers,
+	 * so two orders are two different queries; a repeated scope changes nothing and is ignored.
+	 */
 	@Override
 	public boolean equals(@Nullable Object o) {
 		if (this == o) return true;
 		if (o == null || getClass() != o.getClass()) return false;
 		final EntityScope that = (EntityScope) o;
-		return getScope().equals(that.getScope());
+		return Arrays.equals(getScopesInRequestedOrder(), that.getScopesInRequestedOrder());
 	}
 
+	/**
+	 * Hashes the distinct scopes in their requested order - see {@link #equals(Object)}.
+	 */
 	@Override
 	public int hashCode() {
-		return getScope().hashCode();
+		return Arrays.hashCode(getScopesInRequestedOrder());
 	}
 }

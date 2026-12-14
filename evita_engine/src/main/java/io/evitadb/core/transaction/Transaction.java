@@ -32,6 +32,7 @@ import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
 import io.evitadb.core.transaction.memory.TransactionalLayerMaintainerFinalizer;
 import io.evitadb.core.transaction.memory.TransactionalStateProducer;
 import io.evitadb.core.transaction.memory.TransactionalMemory;
+import io.evitadb.core.transaction.memory.WarmUpSavepoint;
 import io.evitadb.exception.EvitaInternalError;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.spi.store.catalog.persistence.StorageDescriptor;
@@ -185,6 +186,16 @@ public final class Transaction implements TransactionContract {
 
 	/**
 	 * Returns true if transaction is present and usable.
+	 *
+	 * An index structure must not branch on this to decide what it writes outside a transaction. Warm-up writes go in
+	 * place to the delegate, and a warm-up savepoint reverts only what the structure journals on that branch; a gate
+	 * that picks a different write for the no-transaction case is where writes escaped the journal before the
+	 * savepoint existed. The gates that remain read or drop a recomputable memo, guard a `createLayer()` factory only a
+	 * transaction reaches, flag a freshly built node, refuse a call outright, run on a schema change rather than on an
+	 * entity mutation, or take a faster path that journals as well - none of them lets a write escape the journal. See
+	 * {@link WarmUpSavepoint#open()}.
+	 *
+	 * @return true when a transaction is bound to the current thread
 	 */
 	public static boolean isTransactionAvailable() {
 		return CURRENT_TRANSACTION.get() != null;
@@ -240,6 +251,16 @@ public final class Transaction implements TransactionContract {
 
 	/**
 	 * Returns transactional states for passed layer creator object, that is isolated for this thread.
+	 *
+	 * A `null` result sends the caller down its delegate branch, writing in place instead of into a diff layer. That
+	 * is the branch a warm-up savepoint has to be able to rewind, so when one is open the creator is required to
+	 * declare that its delegate branch is rewindable — see
+	 * {@link WarmUpSavepoint#verifyRollbackSupported(TransactionalLayerCreator)} for the check, its cost, and why the
+	 * declaration is needed at all.
+	 *
+	 * Only the no-transaction branch is guarded. The other way this method yields `null` — a creator suppressed inside
+	 * a live transaction — cannot coincide with an open warm-up savepoint, because a savepoint is opened only where
+	 * there is no transactional maintainer to open a transactional one instead.
 	 */
 	@Nullable
 	public static <T> T getOrCreateTransactionalMemoryLayer(@Nonnull TransactionalLayerCreator<T> layerCreator) {
@@ -249,6 +270,7 @@ public final class Transaction implements TransactionContract {
 		if (transaction != null) {
 			return transaction.transactionalMemory.getOrCreateTransactionalMemoryLayer(layerCreator);
 		} else {
+			WarmUpSavepoint.verifyRollbackSupported(layerCreator);
 			return null;
 		}
 	}

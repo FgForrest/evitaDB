@@ -28,9 +28,11 @@ import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
 import io.evitadb.dataType.ConsistencySensitiveDataStructure.ConsistencyReport;
 import io.evitadb.dataType.ConsistencySensitiveDataStructure.ConsistencyState;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.index.bPlusTree.TransactionalElementBPlusTree.BPlusLeafTreeNode;
 import io.evitadb.index.price.model.priceRecord.PriceRecord;
 import io.evitadb.index.price.model.priceRecord.PriceRecordContract;
 import io.evitadb.utils.ArrayUtils;
+import io.evitadb.utils.JolHeapSize;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
@@ -45,6 +47,7 @@ import java.util.PrimitiveIterator.OfInt;
 import java.util.Random;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.ToIntFunction;
 
 import static io.evitadb.test.TestTags.DATA_TYPE;
@@ -56,6 +59,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -147,10 +151,11 @@ class TransactionalElementBPlusTreeTest {
 
 		// reverse element iteration: descending keys
 		index = expectedKeys.length;
-		final Iterator<PriceRecordContract> reverse = tree.valueReverseIterator();
+		final OfInt reverse = tree.keyReverseIterator();
 		while (reverse.hasNext()) {
-			final PriceRecordContract record = reverse.next();
-			assertEquals(expectedKeys[--index], record.internalPriceId(), "Reverse iterator key mismatch at " + index);
+			final int key = reverse.nextInt();
+			assertEquals(expectedKeys[--index], key, "Reverse iterator key mismatch at " + index);
+			assertEquals(rec(key), tree.search(key), "Reverse iterator content mismatch at " + index);
 		}
 		assertEquals(0, index, "Reverse iterator produced a different element count");
 		assertThrows(NoSuchElementException.class, reverse::next, "Reverse iterator should be exhausted");
@@ -314,6 +319,123 @@ class TransactionalElementBPlusTreeTest {
 	class DeleteOperationsTest {
 
 		@Test
+		@DisplayName("deleting an absent key in a transaction opens no write layer on its leaf")
+		void shouldOpenNoWriteLayerWhenDeletingAbsentKey() {
+			final TransactionalElementBPlusTree<PriceRecordContract> tree = treeOf(3);
+			tree.insert(rec(1));
+			tree.insert(rec(2));
+			// both keys fit one leaf, so the root IS the leaf every removal below lands on
+			final BPlusLeafTreeNode<PriceRecordContract> leaf = (BPlusLeafTreeNode<PriceRecordContract>) tree.getRoot();
+			assertStateAfterCommit(
+				tree,
+				tested -> {
+					tested.delete(99);
+					assertNull(
+						Transaction.getTransactionalMemoryLayerIfExists(leaf),
+						"an absent key must be settled on the current state: no layer opened, nothing copied"
+					);
+				},
+				(original, committed) -> {
+					assertEquals(2, committed.size());
+					assertEquals(rec(1), committed.search(1));
+					assertEquals(rec(2), committed.search(2));
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("deleting a present key in a transaction writes through a layer on its leaf")
+		void shouldWriteThroughLayerWhenDeletingPresentKey() {
+			final TransactionalElementBPlusTree<PriceRecordContract> tree = treeOf(3);
+			tree.insert(rec(1));
+			tree.insert(rec(2));
+			// both keys fit one leaf, so the root IS the leaf every removal below lands on
+			final BPlusLeafTreeNode<PriceRecordContract> leaf = (BPlusLeafTreeNode<PriceRecordContract>) tree.getRoot();
+			assertStateAfterCommit(
+				tree,
+				tested -> {
+					tested.delete(1);
+					assertNotNull(
+						Transaction.getTransactionalMemoryLayerIfExists(leaf),
+						"a removal that changes the leaf must write into the transaction's layer, not the shared node"
+					);
+				},
+				(original, committed) -> {
+					assertEquals(2, original.size());
+					assertEquals(rec(1), original.search(1));
+					assertEquals(1, committed.size());
+					assertNull(committed.search(1));
+					assertEquals(rec(2), committed.search(2));
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("deleting a key after an insert in the same transaction shifted its position removes that key")
+		void shouldDeleteKeyWhosePositionAnEarlierInsertShifted() {
+			final TransactionalElementBPlusTree<PriceRecordContract> tree = treeOf(8);
+			tree.insert(rec(2));
+			tree.insert(rec(4));
+			tree.insert(rec(6));
+			assertFalse(tree.isRootInternal(), "all keys must share one leaf for the insert to shift the deleted one");
+			assertStateAfterCommit(
+				tree,
+				tested -> {
+					// the insert moves key 4 from the second to the third slot of the transaction's layer
+					tested.insert(rec(1));
+					tested.delete(4);
+				},
+				(original, committed) -> {
+					verifyTreeConsistency(original, 2, 4, 6);
+					verifyTreeConsistency(committed, 1, 2, 6);
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("deleting a key inserted earlier in the same transaction removes it")
+		void shouldDeleteKeyInsertedEarlierInSameTransaction() {
+			final TransactionalElementBPlusTree<PriceRecordContract> tree = treeOf(8);
+			tree.insert(rec(2));
+			tree.insert(rec(4));
+			tree.insert(rec(6));
+			assertStateAfterCommit(
+				tree,
+				tested -> {
+					// key 5 lives only in the transaction's layer, never in the shared node
+					tested.insert(rec(5));
+					tested.delete(5);
+					assertNull(tested.search(5), "the key must be gone from the transaction's own view");
+				},
+				(original, committed) -> {
+					verifyTreeConsistency(original, 2, 4, 6);
+					verifyTreeConsistency(committed, 2, 4, 6);
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("deleting a key twice in one transaction removes it once")
+		void shouldDeleteKeyOnceWhenDeletedTwiceInSameTransaction() {
+			final TransactionalElementBPlusTree<PriceRecordContract> tree = treeOf(8);
+			tree.insert(rec(2));
+			tree.insert(rec(4));
+			tree.insert(rec(6));
+			assertStateAfterCommit(
+				tree,
+				tested -> {
+					tested.delete(4);
+					// the key is still in the shared node, but no longer in the transaction's layer
+					tested.delete(4);
+				},
+				(original, committed) -> {
+					verifyTreeConsistency(original, 2, 4, 6);
+					verifyTreeConsistency(committed, 2, 6);
+				}
+			);
+		}
+
+		@Test
 		@DisplayName("ignores deletion of an absent key")
 		void shouldIgnoreAbsentKey() {
 			final TransactionalElementBPlusTree<PriceRecordContract> tree = treeOf(3);
@@ -379,7 +501,7 @@ class TransactionalElementBPlusTreeTest {
 		void shouldIterateEmptyTree() {
 			final TransactionalElementBPlusTree<PriceRecordContract> tree = treeOf(4);
 			assertFalse(tree.valueIterator().hasNext());
-			assertFalse(tree.valueReverseIterator().hasNext());
+			assertFalse(tree.keyReverseIterator().hasNext());
 			assertFalse(tree.keyIterator().hasNext());
 			assertEquals(0, tree.toArray().length);
 		}
@@ -397,28 +519,11 @@ class TransactionalElementBPlusTreeTest {
 			while (it.hasNext()) {
 				seen.add(it.next().internalPriceId());
 			}
-			assertEquals(16, seen.get(0));
-			assertEquals(38, seen.get(seen.size() - 1));
+			assertEquals(16, seen.getFirst());
+			assertEquals(38, seen.getLast());
 			assertEquals(12, seen.size());
 		}
 
-		@Test
-		@DisplayName("lesser-or-equal element iterator starts at the last matching key")
-		void shouldIterateLesserOrEqual() {
-			final TransactionalElementBPlusTree<PriceRecordContract> tree = treeOf(3);
-			for (int i = 0; i < 20; i++) {
-				tree.insert(rec(i << 1)); // even keys 0..38
-			}
-			// start on an absent key -> first element with a lesser key
-			final Iterator<PriceRecordContract> it = tree.lesserOrEqualValueIterator(15);
-			final List<Integer> seen = new ArrayList<>();
-			while (it.hasNext()) {
-				seen.add(it.next().internalPriceId());
-			}
-			assertEquals(14, seen.get(0));
-			assertEquals(0, seen.get(seen.size() - 1));
-			assertEquals(8, seen.size());
-		}
 	}
 
 	@Nested
@@ -723,6 +828,25 @@ class TransactionalElementBPlusTreeTest {
 			}
 			assertTrue(dirtyOrNew >= 1, "The mutated leaf must be flagged for re-emission");
 			assertTrue(dirtyOrNew <= 3, "A single deletion must not dirty the whole tree (" + dirtyOrNew + ")");
+		}
+
+		@Test
+		@DisplayName("deleting an absent key outside a transaction flags no leaf for re-emission")
+		void shouldFlagNoLeafDirtyWhenDeletingAbsentKey() {
+			final TransactionalElementBPlusTree<PriceRecordContract> tree = treeOf(4);
+			for (int key = 0; key < 80; key += 2) {
+				tree.insert(rec(key));
+			}
+			assertTrue(tree.isRootInternal(), "Test needs a multi-leaf tree so the absent key lands on an inner leaf");
+			emitPages(tree, new AtomicInteger(0));
+
+			// an odd key falls between two present keys of some leaf, which must stay untouched
+			tree.delete(41);
+
+			for (final LeafPageHandle<PriceRecordContract> handle : tree.<PriceRecordContract>leafPageHandles()) {
+				assertFalse(handle.isDirty(), "A delete that changed nothing must not flag its leaf for re-emission");
+			}
+			assertEquals(40, tree.size());
 		}
 
 		@Test
@@ -1584,4 +1708,384 @@ class TransactionalElementBPlusTreeTest {
 		}
 
 	}
+
+	@Nested
+	@DisplayName("Leaf array follows its content")
+	class LeafArraySizingTest {
+
+		/**
+		 * The leaf block size every fixture in this class is built with. Eight is the smallest power of two that
+		 * exposes all three sizing states a leaf passes through - the empty array, the four-slot floor and the block
+		 * size itself - with room left to reach the last one without the leaf splitting.
+		 */
+		private static final int BLOCK_SIZE = 8;
+
+		/**
+		 * Returns the tree's root as a leaf, failing when a split has replaced it with an internal node. Every
+		 * assertion here is about one leaf's backing array, and silently measuring a spine root instead would make
+		 * them vacuous.
+		 *
+		 * @param tree the tree whose root leaf is wanted
+		 * @return the root leaf
+		 */
+		@Nonnull
+		private BPlusLeafTreeNode<PriceRecordContract> rootLeaf(
+			@Nonnull TransactionalElementBPlusTree<PriceRecordContract> tree
+		) {
+			final BPlusTreeNode<?> root = tree.getRoot();
+			assertInstanceOf(
+				BPlusLeafTreeNode.class, root,
+				"the fixture must stay within a single leaf - a split would leave nothing to measure"
+			);
+			//noinspection unchecked
+			return (BPlusLeafTreeNode<PriceRecordContract>) root;
+		}
+
+		/**
+		 * Builds a tree whose single root leaf has grown its array all the way to the block size: the fifth insert
+		 * asks for more slots than the four-slot floor carries, and past half the block the growth goes straight to
+		 * the cap rather than doubling into it. Seven elements stop one short of full, so the leaf never splits and
+		 * the root stays the leaf under test.
+		 *
+		 * @return a tree whose root leaf holds seven elements on an array of length {@link #BLOCK_SIZE}
+		 */
+		@Nonnull
+		private TransactionalElementBPlusTree<PriceRecordContract> treeWithFullyGrownRootLeaf() {
+			final TransactionalElementBPlusTree<PriceRecordContract> tree = treeOf(BLOCK_SIZE);
+			for (int key = 0; key < BLOCK_SIZE - 1; key++) {
+				tree.insert(rec(key));
+			}
+
+			assertEquals(
+				BLOCK_SIZE, rootLeaf(tree).getValues().length, "the fixture needs an array grown to the whole block"
+			);
+			return tree;
+		}
+
+		@Test
+		@DisplayName("an empty leaf allocates no slots at all")
+		void shouldLeaveAnEmptyLeafOnAZeroLengthArray() {
+			final BPlusLeafTreeNode<PriceRecordContract> leaf = rootLeaf(treeOf(BLOCK_SIZE));
+
+			assertEquals(
+				0, leaf.getValues().length,
+				"an empty leaf must hold a zero-length array rather than allocate a block up front"
+			);
+		}
+
+		@Test
+		@DisplayName("the first insert allocates the four-slot floor rather than the whole block")
+		void shouldAllocateTheFloorOfFourOnTheFirstInsert() {
+			final TransactionalElementBPlusTree<PriceRecordContract> tree = treeOf(BLOCK_SIZE);
+
+			tree.insert(rec(0));
+
+			assertEquals(
+				4, rootLeaf(tree).getValues().length,
+				"one element must sit on the four-slot floor, neither on the block size nor on a single slot"
+			);
+		}
+
+		@Test
+		@DisplayName("commit trims the committed leaf only once the slack pays for the copy")
+		void shouldTrimTheCommittedLeafOnlyOnceTheSlackPaysForTheCopy() {
+			assertStateAfterCommit(
+				treeWithFullyGrownRootLeaf(),
+				tested -> {
+					for (int key = 2; key < BLOCK_SIZE - 1; key++) {
+						tested.delete(key);
+					}
+				},
+				(original, committed) -> {
+					assertEquals(2, committed.size(), "the transaction must leave two elements behind");
+					assertEquals(
+						4, rootLeaf(committed).getValues().length,
+						"two elements under eight slots is a wide enough gap to pay for the copy, so the committed "
+							+ "leaf must come back on the four-slot floor"
+					);
+					assertEquals(
+						BLOCK_SIZE, rootLeaf(original).getValues().length,
+						"the pre-commit tree must keep the array it had - the trim happens on the committed copy"
+					);
+				}
+			);
+
+			assertStateAfterCommit(
+				treeWithFullyGrownRootLeaf(),
+				tested -> {
+					for (int key = 4; key < BLOCK_SIZE - 1; key++) {
+						tested.delete(key);
+					}
+				},
+				(original, committed) -> {
+					assertEquals(4, committed.size(), "the transaction must leave four elements behind");
+					assertEquals(
+						BLOCK_SIZE, rootLeaf(committed).getValues().length,
+						"four elements under eight slots is too narrow a gap to trim - shrinking here is what would "
+							+ "make a leaf hovering around a power of two alternate grow and trim on every commit"
+					);
+				}
+			);
+		}
+
+	}
+
+	@Nested
+	@DisplayName("Session-free heap walk when a leaf peek runs ahead of its array")
+	class TornLeafReaderBoundTest {
+
+		/**
+		 * Builds a single-leaf tree left in exactly the shape a session-free management reader can observe: a `peek`
+		 * that belongs to a growth whose longer array is not visible beside it.
+		 *
+		 * A content-sized leaf sizes its array to its load, so a leaf holding four elements really does own a four-slot
+		 * array and a read one slot past it really does run off the end — which is what makes the bound an assertion
+		 * rather than a formality. Before the leaf array followed its content this shape was unreachable: every leaf
+		 * carried a full-block array, so the same torn read landed inside it and merely returned a stale element.
+		 *
+		 * @return a tree whose single leaf holds four live elements under a peek of four
+		 */
+		@Nonnull
+		private TransactionalElementBPlusTree<PriceRecordContract> tornSingleLeafTree() {
+			final TransactionalElementBPlusTree<PriceRecordContract> tree = treeOf(8);
+			for (int key = 0; key < 4; key++) {
+				tree.insert(rec(key));
+			}
+
+			//noinspection unchecked
+			final BPlusLeafTreeNode<PriceRecordContract> leaf =
+				(BPlusLeafTreeNode<PriceRecordContract>) tree.getRoot();
+			assertEquals(4, leaf.getValues().length, "the fixture needs a leaf sized exactly to its load");
+			assertEquals(3, leaf.getPeek(), "the fixture needs peek at the last occupied slot");
+
+			leaf.setPeek(leaf.getPeek() + 1);
+			assertEquals(4, leaf.getPeek(), "the fixture must leave peek one slot past the array");
+			assertEquals(4, leaf.getValues().length, "the array must stay at the length it was");
+			return tree;
+		}
+
+		@Test
+		@DisplayName("the heap walk stays inside the array it read")
+		void shouldBoundTheHeapWalkWhenPeekRunsAheadOfTheArray() {
+			// reached from EntityCollection#describeIndex, which takes no snapshot and holds no transaction
+			assertTrue(
+				tornSingleLeafTree().getHeapSizeInBytes(element -> 0L) > 0,
+				"the heap walk must survive the torn leaf"
+			);
+		}
+
+	}
+
+	/**
+	 * An internal node grows in place by storing the new child pointers, then raising `peek`, and shrinks by nulling
+	 * the vacated slot next to lowering it - plain stores with no ordering edge to a session-free reader. Such a reader
+	 * can hold a `peek` whose last slot reads `null`, and the heap walk that `EntityCollection#describeIndex` runs over
+	 * a live price index is exactly such a reader: it takes no snapshot, holds no transaction and runs on a management
+	 * thread while a warm-up load mutates the `priceRecords` tree. The internal node is the one
+	 * {@link AbstractIntKeyedInternalNode} this tree shares with {@link TransactionalIntToLongBPlusTree}, and each tree
+	 * pins it through its own fixture.
+	 *
+	 * The torn state is built through {@link UnpublishedChildSlotSupport#tear}, and each test asserts the figure the
+	 * walk reports rather than merely that nothing was thrown.
+	 */
+	@Nested
+	@DisplayName("Session-free heap walk over a child slot a grow has not published yet")
+	class UnpublishedChildSlot {
+		/**
+		 * The largest tree tried before a fixture gives up looking for the node shape it needs.
+		 */
+		private static final int MAX_FIXTURE_KEYS = 200;
+		/**
+		 * Rounds of the no-op run; each round churns in place and then inside a committed transaction.
+		 */
+		private static final int NO_OP_ROUNDS = 12;
+		/**
+		 * Mutations per churn phase of the no-op run.
+		 */
+		private static final int NO_OP_OPERATIONS = 60;
+		/**
+		 * Keys the no-op run draws from - enough for the tree to grow four levels deep and collapse again.
+		 */
+		private static final int NO_OP_KEY_RANGE = 150;
+		/**
+		 * The key extractor of the no-op run's trees. A named class rather than a method reference, because every leaf
+		 * holds the extractor, and a method reference is a hidden class whose field offsets JOL refuses to read - a
+		 * named class can be excluded from the measurement as the shared root it is.
+		 */
+		private static final ToIntFunction<PriceRecordContract> WALKABLE_KEY = new InternalPriceIdExtractor();
+
+		/**
+		 * Builds a tree with an internal block of three separators, so a few dozen keys already stack internal nodes
+		 * and most of them keep a free child slot.
+		 *
+		 * @param keyCount the number of keys to insert, `0 .. keyCount - 1` in ascending order
+		 * @return the tree, every node of it mutated in place
+		 */
+		@Nonnull
+		private static TransactionalElementBPlusTree<PriceRecordContract> treeOf(int keyCount) {
+			final TransactionalElementBPlusTree<PriceRecordContract> tree = emptyTree();
+			for (int key = 0; key < keyCount; key++) {
+				tree.insert(rec(key));
+			}
+			return tree;
+		}
+
+		/**
+		 * Creates the empty tree every fixture of this class starts from.
+		 *
+		 * @return an empty tree with a leaf block of eight and an internal block of three
+		 */
+		@Nonnull
+		private static TransactionalElementBPlusTree<PriceRecordContract> emptyTree() {
+			return new TransactionalElementBPlusTree<>(8, 3, 3, 1, PriceRecordContract.class, WALKABLE_KEY);
+		}
+
+		/**
+		 * Asserts that stepping over a `null` child cannot change the heap walk's figure on this tree: no live slot is
+		 * `null`, and the walk matches a JOL measurement of the same node graph with the stored records excluded.
+		 *
+		 * @param tree    the consistent tree to check
+		 * @param records every record the run has ever inserted, excluded from the measurement by identity
+		 */
+		private static void assertHeapWalkIsAnIdentity(
+			@Nonnull TransactionalElementBPlusTree<PriceRecordContract> tree,
+			@Nonnull List<PriceRecordContract> records
+		) {
+			UnpublishedChildSlotSupport.assertEveryLiveChildSlotPopulated(tree.getRoot());
+			final Object[] sharedRoots = new Object[records.size() + 2];
+			sharedRoots[0] = WALKABLE_KEY;
+			sharedRoots[1] = PriceRecordContract.class;
+			for (int i = 0; i < records.size(); i++) {
+				sharedRoots[i + 2] = records.get(i);
+			}
+			assertEquals(
+				JolHeapSize.ownedSize(tree.getRoot(), sharedRoots),
+				tree.getNodeGraphHeapSizeInBytes(element -> 0L),
+				"on a consistent tree the heap walk must report exactly the measured node graph"
+			);
+		}
+
+		/**
+		 * Inserts an absent key or deletes a present one, `operations` times, keeping `present` in step and recording
+		 * every inserted record in `records`.
+		 *
+		 * @param tree       the tree to mutate
+		 * @param present    the keys the tree holds
+		 * @param records    every record inserted so far
+		 * @param random     the source of keys
+		 * @param operations the number of mutations
+		 */
+		private static void churn(
+			@Nonnull TransactionalElementBPlusTree<PriceRecordContract> tree,
+			@Nonnull TreeMap<Integer, PriceRecordContract> present,
+			@Nonnull List<PriceRecordContract> records,
+			@Nonnull Random random,
+			int operations
+		) {
+			for (int i = 0; i < operations; i++) {
+				final int key = random.nextInt(NO_OP_KEY_RANGE);
+				if (present.remove(key) != null) {
+					tree.delete(key);
+				} else {
+					final PriceRecordContract record = rec(key);
+					tree.insert(record);
+					present.put(key, record);
+					records.add(record);
+				}
+			}
+		}
+
+		/**
+		 * Tears the fixture's node and asserts the heap walk reports exactly what it reported before the tear.
+		 *
+		 * @param fixture the tree and the node to tear
+		 */
+		private static void assertHeapWalkStepsOverTheUnpublishedSlot(
+			@Nonnull UnpublishedChildSlotSupport.TornSpine<TransactionalElementBPlusTree<PriceRecordContract>> fixture
+		) {
+			final TransactionalElementBPlusTree<PriceRecordContract> tree = fixture.tree();
+			final long heapBefore = tree.getHeapSizeInBytes(element -> 0L);
+
+			UnpublishedChildSlotSupport.tear(fixture.node());
+
+			assertEquals(
+				heapBefore, tree.getHeapSizeInBytes(element -> 0L),
+				"the heap walk must step over the unpublished slot - the torn node owns no more heap than before"
+			);
+		}
+
+		@Test
+		@DisplayName("a root above the leaves whose peek admits an unpublished child")
+		void shouldStepOverAnUnpublishedSlotOfARootAboveTheLeaves() {
+			assertHeapWalkStepsOverTheUnpublishedSlot(
+				UnpublishedChildSlotSupport.fixture(
+					UnpublishedChildSlot::treeOf, MAX_FIXTURE_KEYS, UnpublishedChildSlotSupport::rootAboveLeaves
+				)
+			);
+		}
+
+		@Test
+		@DisplayName("an inner node whose peek admits an unpublished child")
+		void shouldStepOverAnUnpublishedSlotOfAnInnerNode() {
+			// one recursion level down: the walk enters the torn node from its parent's loop
+			assertHeapWalkStepsOverTheUnpublishedSlot(
+				UnpublishedChildSlotSupport.fixture(
+					UnpublishedChildSlot::treeOf, MAX_FIXTURE_KEYS, UnpublishedChildSlotSupport::innerNodeAboveLeaves
+				)
+			);
+		}
+
+		@Test
+		@DisplayName("the step is a no-op on every consistent tree, in place and after a commit")
+		void shouldLeaveTheHeapWalkUnchangedOnAConsistentTree() {
+			// in-place churn is the warm-up writer's own view; the committed copies are what a transaction publishes.
+			// Deletes drive steals and merges, whose donors null their vacated slots - none of it may leave a `null`
+			// inside a live run a consistent observer sees
+			final Random random = new Random(42);
+			final TreeMap<Integer, PriceRecordContract> present = new TreeMap<>();
+			final List<PriceRecordContract> records = new ArrayList<>(NO_OP_ROUNDS * NO_OP_OPERATIONS * 2);
+			final AtomicReference<TransactionalElementBPlusTree<PriceRecordContract>> tree =
+				new AtomicReference<>(emptyTree());
+			int deepest = 0;
+			for (int round = 0; round < NO_OP_ROUNDS; round++) {
+				churn(tree.get(), present, records, random, NO_OP_OPERATIONS);
+				assertHeapWalkIsAnIdentity(tree.get(), records);
+				deepest = Math.max(deepest, depthOf(tree.get().getRoot()));
+
+				assertStateAfterCommit(
+					tree.get(),
+					tested -> churn(tested, present, records, random, NO_OP_OPERATIONS),
+					(original, committed) -> {
+						assertHeapWalkIsAnIdentity(committed, records);
+						tree.set(committed);
+					}
+				);
+			}
+			assertTrue(deepest >= 3, "the churn must stack internal nodes, the deepest tree had " + deepest + " levels");
+		}
+
+		/**
+		 * The number of levels of the subtree, leaves included.
+		 *
+		 * @param node the subtree root
+		 * @return its depth
+		 */
+		private static int depthOf(@Nonnull BPlusTreeNode<?> node) {
+			return node instanceof InternalBPlusTreeNode<?> internal ? 1 + depthOf(internal.getChildren()[0]) : 1;
+		}
+
+		/**
+		 * Extracts {@link PriceRecordContract#internalPriceId()} - see {@link #WALKABLE_KEY} for why it is a named
+		 * class.
+		 */
+		private static final class InternalPriceIdExtractor implements ToIntFunction<PriceRecordContract> {
+
+			@Override
+			public int applyAsInt(PriceRecordContract value) {
+				return value.internalPriceId();
+			}
+		}
+
+	}
+
 }

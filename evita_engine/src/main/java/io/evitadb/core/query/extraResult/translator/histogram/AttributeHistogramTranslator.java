@@ -72,6 +72,14 @@ public class AttributeHistogramTranslator implements RequireConstraintTranslator
 
 		// get scopes the histogram will be created from
 		final ProcessingScope processingScope = extraResultPlanner.getProcessingScope();
+		// Entity attribute histograms resolve their indexes outside any reference scope. The producer keys its requests
+		// by attribute name alone and keeps the first registration, so a request resolved within a reference scope
+		// would share one slot with the entity attribute of the same name and only the indexes registered first
+		// would count.
+		Assert.isPremiseValid(
+			processingScope.getReferenceSchema().isEmpty(),
+			"Attribute histogram must not be planned within a reference scope!"
+		);
 		final Set<Scope> scopes = processingScope.getScopes();
 
 		// get all indexes that should be used for query execution
@@ -82,18 +90,19 @@ public class AttributeHistogramTranslator implements RequireConstraintTranslator
 			// retrieve attribute schema for requested attribute
 			final AttributeSchemaContract attributeSchema = getAttributeSchema(schema, scopes, attributeName);
 
-			// if there was no producer ready, create new one
+			// if there was no producer ready, create new one - one producer serves every attribute histogram in the
+			// query, so each attribute carries its own parameters and scopes
 			if (attributeHistogramProducer == null) {
 				attributeHistogramProducer = new AttributeHistogramProducer(
-					bucketCount,
-					behavior,
 					extraResultPlanner.getFilteringFormula()
 				);
 			}
 
 			// collect all FilterIndexes for requested attribute and requested language
 			final ReferenceSchemaContract referenceSchema = processingScope.getReferenceSchema().orElse(null);
+			// the scope restriction of an attribute histogram is this choice of indexes, not its filter formula
 			final List<FilterIndex> attributeIndexes = indexSetToUse.getIndexStream(EntityIndex.class)
+				.filter(index -> scopes.contains(index.getIndexKey().scope()))
 				.map(it -> it.getFilterIndex(referenceSchema, attributeSchema, language))
 				.filter(Objects::nonNull)
 				.collect(Collectors.toList());
@@ -103,6 +112,8 @@ public class AttributeHistogramTranslator implements RequireConstraintTranslator
 			// no need to forward the per-attribute formula set collected from the user filter tree anymore
 			attributeHistogramProducer.addAttributeHistogramRequest(
 				attributeSchema,
+				bucketCount,
+				behavior,
 				FilterIndex.getComparator(
 					AttributeIndex.createAttributeKey(
 						referenceSchema,
@@ -111,7 +122,8 @@ public class AttributeHistogramTranslator implements RequireConstraintTranslator
 					),
 					attributeSchema.getPlainType()
 				),
-				attributeIndexes
+				attributeIndexes,
+				scopes
 			);
 		}
 

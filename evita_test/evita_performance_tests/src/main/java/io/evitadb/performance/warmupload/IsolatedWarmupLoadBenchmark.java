@@ -45,6 +45,7 @@ import io.evitadb.driver.config.ClientTlsOptions;
 import io.evitadb.driver.config.EvitaClientConfiguration;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.export.file.configuration.FileSystemExportOptions;
+import io.evitadb.test.builder.CatalogCopySupport;
 import io.evitadb.test.builder.CopyExistingEntityBuilder;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.io.FileUtils;
@@ -211,16 +212,6 @@ public class IsolatedWarmupLoadBenchmark {
 	 * System property keeping the working directory on disk after the run instead of deleting it.
 	 */
 	public static final String KEEP_WORK_DIR_PROPERTY = "evita.warmup.keepWorkDir";
-	/**
-	 * Whether the embedded **source** engine reads compressed storage records. Production catalogs are
-	 * written with `storage.compress=true`, and the flag is a property of the *reader*: opening such a
-	 * snapshot without it fails during catalog activation with
-	 * `CorruptedRecordException: Record is compressed and ObservableInput has compression support disabled!`
-	 * — a message that names corruption rather than configuration. Defaults to `true` because every
-	 * catalog this harness is pointed at so far came from production; set it to `false` only for a
-	 * snapshot known to be uncompressed.
-	 */
-	public static final String SOURCE_COMPRESS_PROPERTY = "evita.warmup.sourceCompress";
 
 	/**
 	 * Exit code for a run whose load completed and was reported, but whose entity counts could not be
@@ -258,7 +249,7 @@ public class IsolatedWarmupLoadBenchmark {
 	private static final double GC_BOUND_WARNING_THRESHOLD = 15.0;
 	/**
 	 * Upper bound for a single gRPC message accepted by the client. Armeria's default is 10 MB; a rich
-	 * entity (a production `Product` with prices and references) plus schema payloads can approach it, and the
+	 * entity (a single-price-catalog `Product` with prices and references) plus schema payloads can approach it, and the
 	 * deframer aborts the whole run with `RESOURCE_EXHAUSTED` rather than degrading. 256 MB is ample
 	 * headroom while still guarding against a runaway message.
 	 */
@@ -315,7 +306,7 @@ public class IsolatedWarmupLoadBenchmark {
 	 */
 	private int run() throws Exception {
 		final Path pristineDataDir = Path.of(requiredProperty(PRISTINE_DATA_DIR_PROPERTY));
-		final String sourceCatalog = System.getProperty(CATALOG_NAME_PROPERTY, "catalog");
+		final String sourceCatalog = System.getProperty(CATALOG_NAME_PROPERTY, "single-price-catalog");
 		final TargetMode targetMode = TargetMode.valueOf(
 			System.getProperty(TARGET_MODE_PROPERTY, "remote").trim().toUpperCase()
 		);
@@ -506,12 +497,9 @@ public class IsolatedWarmupLoadBenchmark {
 	 */
 	@Nonnull
 	private static Evita bootSourceEngine(@Nonnull final Path workDataDir) {
-		final boolean sourceCompress = Boolean.parseBoolean(
-			System.getProperty(SOURCE_COMPRESS_PROPERTY, "true")
-		);
 		log.info(
-			"Booting embedded source engine against `{}` (reader max heap {}, compress {})...",
-			workDataDir, formatBytes(Runtime.getRuntime().maxMemory()), sourceCompress
+			"Booting embedded source engine against `{}` (reader max heap {})...",
+			workDataDir, formatBytes(Runtime.getRuntime().maxMemory())
 		);
 		final long bootStart = System.nanoTime();
 		final Evita evita = new Evita(
@@ -523,12 +511,7 @@ public class IsolatedWarmupLoadBenchmark {
 						.closeSessionsAfterSecondsOfInactivity(Integer.MAX_VALUE)
 						.build()
 				)
-				.storage(
-					StorageOptions.builder()
-						.storageDirectory(workDataDir)
-						.compress(sourceCompress)
-						.build()
-				)
+				.storage(StorageOptions.builder().storageDirectory(workDataDir).build())
 				.cache(CacheOptions.builder().build())
 				// The export directory defaults to `./export` RELATIVE TO THE WORKING DIRECTORY, and evitaDB
 				// takes an exclusive folder lock on it. The target server is normally launched from the same

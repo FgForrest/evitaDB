@@ -29,6 +29,7 @@ import io.evitadb.api.EntityCollectionContract;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.configuration.ServerOptions;
+import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
@@ -36,7 +37,7 @@ import io.evitadb.core.Evita;
 import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.dataType.Scope;
 import io.evitadb.index.EntityIndex;
-import io.evitadb.index.ReducedGroupEntityIndex;
+import io.evitadb.index.GroupHistogramEntityIndex;
 import io.evitadb.index.ReferencedTypeEntityIndex;
 import io.evitadb.index.attribute.FilterIndex;
 import io.evitadb.test.EvitaTestSupport;
@@ -95,6 +96,11 @@ class ConditionalBucketIndexingTest implements EvitaTestSupport, IndexingTestSup
 	private static final String REF_PARAM_BY_MULTI_SOURCE_OR = "paramByMultiSourceOr";
 	private static final String REF_PARAM_DUAL_FACET_HISTOGRAM = "paramDualFacetHistogram";
 	private static final String REF_PARAM_BY_LOCALIZED_ATTR = "paramByLocalizedAttr";
+	private static final String REF_PARAM_BY_REF_ENTITY_REF_ATTR = "paramByRefEntityRefAttr";
+	private static final String REF_PV_TAG = "pvTag";
+	private static final String REF_PARAM_BY_REF_ENTITY_AND = "paramByRefEntityAnd";
+	private static final String REF_PARAM_BY_PARENT_ATTR = "paramByParentAttr";
+	private static final String REF_PARAM_BY_PARENT_AND_REF_ENTITY = "paramByParentAndRefEntity";
 
 	private static final String ATTR_INPUT_WIDGET_TYPE = "inputWidgetType";
 	private static final String ATTR_BASIC_UNIT_VALUE = "basicUnitValue";
@@ -105,6 +111,7 @@ class ConditionalBucketIndexingTest implements EvitaTestSupport, IndexingTestSup
 	private static final String ATTR_SOME_VALUE = "someValue";
 	private static final String ATTR_IS_ACTIVE = "isActive";
 	private static final String ATTR_CODE = "code";
+	private static final String ATTR_TAG_WEIGHT = "tagWeight";
 
 	private static final String HISTOGRAM_VALUE = "valueHistogram";
 	private static final String HISTOGRAM_REF_ATTR = "refAttrHistogram";
@@ -117,6 +124,19 @@ class ConditionalBucketIndexingTest implements EvitaTestSupport, IndexingTestSup
 	private static final String HISTOGRAM_OR = "orHistogram";
 	private static final String HISTOGRAM_DUAL = "dualHistogram";
 	private static final String HISTOGRAM_LOCALIZED = "localizedHistogram";
+	private static final String HISTOGRAM_NESTED_REF = "nestedRefHistogram";
+	/**
+	 * A condition reading the references of the referenced entity: admitted in a facet condition, refused in a
+	 * histogram condition.
+	 */
+	private static final String NESTED_REFERENCE_CONDITION =
+		"$reference.referencedEntity.references['" + REF_PV_TAG + "'].any(($.attributes['" + ATTR_TAG_WEIGHT +
+			"'] ?? 0) > 5)";
+	private static final String HISTOGRAM_AND = "andHistogram";
+	private static final String HISTOGRAM_PARENT = "parentHistogram";
+	private static final String HISTOGRAM_PARENT_MIX = "parentMixHistogram";
+	private static final String REF_PARAM_BY_PARENT_AND_REF_ATTR = "paramByParentAndRefAttr";
+	private static final String HISTOGRAM_PARENT_REF_ATTR = "parentRefAttrHistogram";
 
 
 	private TestPaths paths;
@@ -183,6 +203,18 @@ class ConditionalBucketIndexingTest implements EvitaTestSupport, IndexingTestSup
 				ATTR_LOCALIZED_WEIGHT, BigDecimal.class,
 				whichIs -> whichIs.localized().filterable().nullable()
 			)
+			// reference carrying a DEFAULT-VALUED attribute: adding this reference without stating
+			// `tagWeight` makes `GENERATE_REFERENCE_ATTRIBUTES` synthesise the value as an implicit
+			// local mutation, which is the write Scenario B of #1470 is about
+			.withReferenceToEntity(
+				REF_PV_TAG, ENTITY_TAG, Cardinality.ZERO_OR_MORE,
+				whichIs -> whichIs
+					.indexedForFiltering()
+					.withAttribute(
+						ATTR_TAG_WEIGHT, Integer.class,
+						whichAttr -> whichAttr.filterable().nullable().withDefaultValue(10)
+					)
+			)
 			.updateVia(session);
 
 		// 4. Define Product (owner entity with all reference types)
@@ -190,6 +222,7 @@ class ConditionalBucketIndexingTest implements EvitaTestSupport, IndexingTestSup
 			.withHierarchy()
 			.withAttribute(ATTR_IS_ACTIVE, Boolean.class, whichIs -> whichIs.filterable().nullable())
 			.withAttribute(ATTR_CODE, String.class, whichIs -> whichIs.filterable().nullable())
+			.withAttribute(ATTR_STATUS, String.class, whichIs -> whichIs.filterable().nullable())
 
 			// --- Grouped: condition on group entity attribute, value from referenced entity ---
 			.withReferenceToEntity(
@@ -412,6 +445,100 @@ class ConditionalBucketIndexingTest implements EvitaTestSupport, IndexingTestSup
 					)
 			)
 
+			// --- Ungrouped: TWO predicates on the referenced entity, AND-combined ---
+			.withReferenceToEntity(
+				REF_PARAM_BY_REF_ENTITY_AND, ENTITY_PARAMETER_VALUE, Cardinality.ZERO_OR_MORE,
+				whichIs -> whichIs
+					.indexedForFilteringAndPartitioning()
+					.bucketed(
+						HISTOGRAM_AND,
+						ExpressionFactory.parse(
+							"$reference.referencedEntity?.attributes['basicUnitValue']"
+						)
+					)
+					.bucketedPartially(
+						ExpressionFactory.parse(
+							"($reference.referencedEntity.attributes['status'] ?? '') == 'ACTIVE'"
+								+ " && ($reference.referencedEntity.attributes['weight'] ?? 0) > 0"
+						)
+					)
+			)
+
+			// --- Ungrouped: FACET condition on a reference attribute OF the referenced entity ---
+			// a histogram condition may not read the references of the referenced entity (the insert and the
+			// removal of such a reference are not dispatched), so the read is exercised through a facet condition,
+			// which may; `shouldRefuseHistogramConditionReadingReferencesOfReferencedEntity` pins the refusal
+			.withReferenceToEntity(
+				REF_PARAM_BY_REF_ENTITY_REF_ATTR, ENTITY_PARAMETER_VALUE, Cardinality.ZERO_OR_MORE,
+				whichIs -> whichIs
+					.indexedForFilteringAndPartitioning()
+					.faceted()
+					.facetedPartially(ExpressionFactory.parse(NESTED_REFERENCE_CONDITION))
+			)
+
+			// --- Ungrouped: condition reads ONLY the owner's parent ---
+			// the condition is genuinely owner-level, so one answer per owner is the correct
+			// granularity here - this reference is the control for the mixed one below
+			.withReferenceToEntity(
+				REF_PARAM_BY_PARENT_ATTR, ENTITY_PARAMETER_VALUE, Cardinality.ZERO_OR_MORE,
+				whichIs -> whichIs
+					.indexedForFilteringAndPartitioning()
+					.bucketed(
+						HISTOGRAM_PARENT,
+						ExpressionFactory.parse(
+							"$reference.referencedEntity?.attributes['basicUnitValue']"
+						)
+					)
+					.bucketedPartially(
+						ExpressionFactory.parse(
+							"($entity.parentEntity?.attributes['status'] ?? '') == 'ACTIVE'"
+						)
+					)
+			)
+
+			// --- Ungrouped: condition mixes the owner's parent with the REFERENCED entity ---
+			// half the condition is owner-level, the other half differs per reference - so a single
+			// owner-level verdict cannot decide both, and a parent mutation must not apply one
+			.withReferenceToEntity(
+				REF_PARAM_BY_PARENT_AND_REF_ENTITY, ENTITY_PARAMETER_VALUE, Cardinality.ZERO_OR_MORE,
+				whichIs -> whichIs
+					.indexedForFilteringAndPartitioning()
+					.bucketed(
+						HISTOGRAM_PARENT_MIX,
+						ExpressionFactory.parse(
+							"$reference.referencedEntity?.attributes['basicUnitValue']"
+						)
+					)
+					.bucketedPartially(
+						ExpressionFactory.parse(
+							"($entity.parentEntity?.attributes['status'] ?? '') == 'ACTIVE'"
+								+ " && ($reference.referencedEntity.attributes['weight'] ?? 0) > 0"
+						)
+					)
+			)
+
+			// --- Ungrouped: condition mixes the owner's parent with the REFERENCE's own attribute ---
+			// the reference-attribute half differs per reference but reaches the query as a bare
+			// `referenceHaving`, carrying none of the scope containers the gate looks for
+			.withReferenceToEntity(
+				REF_PARAM_BY_PARENT_AND_REF_ATTR, ENTITY_PARAMETER_VALUE, Cardinality.ZERO_OR_MORE,
+				whichIs -> whichIs
+					.indexedForFilteringAndPartitioning()
+					.withAttribute(ATTR_PRIORITY, Integer.class, whichAttr -> whichAttr.filterable().nullable())
+					.bucketed(
+						HISTOGRAM_PARENT_REF_ATTR,
+						ExpressionFactory.parse(
+							"$reference.referencedEntity?.attributes['basicUnitValue']"
+						)
+					)
+					.bucketedPartially(
+						ExpressionFactory.parse(
+							"($entity.parentEntity?.attributes['status'] ?? '') == 'ACTIVE'"
+								+ " && ($reference.attributes['priority'] ?? 0) > 0"
+						)
+					)
+			)
+
 			// --- Ungrouped: localized histogram from referenced entity localized attribute ---
 			.withReferenceToEntity(
 				REF_PARAM_BY_LOCALIZED_ATTR, ENTITY_PARAMETER_VALUE, Cardinality.ZERO_OR_MORE,
@@ -457,11 +584,11 @@ class ConditionalBucketIndexingTest implements EvitaTestSupport, IndexingTestSup
 
 	/**
 	 * Asserts that the owner entity is present in the histogram FilterIndex bucket for the given value
-	 * in the specified group's ReducedGroupEntityIndex.
+	 * in the histogram store of the specified group.
 	 *
 	 * @param collection    the entity collection to inspect
 	 * @param referenceName the reference schema name
-	 * @param groupPK       the group entity primary key (group index discriminator)
+	 * @param groupPK       the group entity primary key (histogram store discriminator)
 	 * @param histogramName the histogram definition name
 	 * @param value         the expected histogram bucket value
 	 * @param ownerPK       the primary key of the owner entity (Product PK)
@@ -474,20 +601,15 @@ class ConditionalBucketIndexingTest implements EvitaTestSupport, IndexingTestSup
 		@Nonnull Serializable value,
 		int ownerPK
 	) {
-		final EntityIndex entityIndex = IndexingTestSupport.getReferencedGroupEntityIndex(
+		final GroupHistogramEntityIndex store = IndexingTestSupport.getGroupHistogramStore(
 			collection, Scope.LIVE, referenceName, groupPK
 		);
 		assertNotNull(
-			entityIndex,
-			"ReducedGroupEntityIndex for ref '" + referenceName
+			store,
+			"Histogram store for ref '" + referenceName
 				+ "' groupPK " + groupPK + " must exist"
 		);
-		assertInstanceOf(
-			ReducedGroupEntityIndex.class, entityIndex,
-			"Expected ReducedGroupEntityIndex but got " + entityIndex.getClass().getSimpleName()
-		);
-		final ReducedGroupEntityIndex groupIndex = (ReducedGroupEntityIndex) entityIndex;
-		final FilterIndex filterIndex = groupIndex.getHistogramFilterIndex(histogramName, null);
+		final FilterIndex filterIndex = store.getHistogramFilterIndex(histogramName, null);
 		assertNotNull(
 			filterIndex,
 			"Histogram FilterIndex '" + histogramName
@@ -502,11 +624,11 @@ class ConditionalBucketIndexingTest implements EvitaTestSupport, IndexingTestSup
 
 	/**
 	 * Asserts that the owner entity is NOT present in the histogram FilterIndex bucket for the given value
-	 * in the specified group's ReducedGroupEntityIndex.
+	 * in the histogram store of the specified group.
 	 *
 	 * @param collection    the entity collection to inspect
 	 * @param referenceName the reference schema name
-	 * @param groupPK       the group entity primary key (group index discriminator)
+	 * @param groupPK       the group entity primary key (histogram store discriminator)
 	 * @param histogramName the histogram definition name
 	 * @param value         the histogram bucket value that should NOT contain the owner
 	 * @param ownerPK       the primary key of the owner entity (Product PK)
@@ -519,18 +641,13 @@ class ConditionalBucketIndexingTest implements EvitaTestSupport, IndexingTestSup
 		@Nonnull Serializable value,
 		int ownerPK
 	) {
-		final EntityIndex entityIndex = IndexingTestSupport.getReferencedGroupEntityIndex(
+		final GroupHistogramEntityIndex store = IndexingTestSupport.getGroupHistogramStore(
 			collection, Scope.LIVE, referenceName, groupPK
 		);
-		if (entityIndex == null) {
-			return; // no group index = not indexed
+		if (store == null) {
+			return; // no histogram store = not indexed
 		}
-		assertInstanceOf(
-			ReducedGroupEntityIndex.class, entityIndex,
-			"Expected ReducedGroupEntityIndex but got " + entityIndex.getClass().getSimpleName()
-		);
-		final ReducedGroupEntityIndex groupIndex = (ReducedGroupEntityIndex) entityIndex;
-		final FilterIndex filterIndex = groupIndex.getHistogramFilterIndex(histogramName, null);
+		final FilterIndex filterIndex = store.getHistogramFilterIndex(histogramName, null);
 		if (filterIndex == null) {
 			return; // no histogram FilterIndex = not indexed
 		}
@@ -543,11 +660,11 @@ class ConditionalBucketIndexingTest implements EvitaTestSupport, IndexingTestSup
 
 	/**
 	 * Asserts that the owner entity is NOT present in any histogram FilterIndex bucket
-	 * in the specified group's ReducedGroupEntityIndex.
+	 * in the histogram store of the specified group.
 	 *
 	 * @param collection    the entity collection to inspect
 	 * @param referenceName the reference schema name
-	 * @param groupPK       the group entity primary key (group index discriminator)
+	 * @param groupPK       the group entity primary key (histogram store discriminator)
 	 * @param histogramName the histogram definition name
 	 * @param ownerPK       the primary key of the owner entity (Product PK)
 	 */
@@ -558,18 +675,13 @@ class ConditionalBucketIndexingTest implements EvitaTestSupport, IndexingTestSup
 		@Nonnull String histogramName,
 		int ownerPK
 	) {
-		final EntityIndex entityIndex = IndexingTestSupport.getReferencedGroupEntityIndex(
+		final GroupHistogramEntityIndex store = IndexingTestSupport.getGroupHistogramStore(
 			collection, Scope.LIVE, referenceName, groupPK
 		);
-		if (entityIndex == null) {
-			return; // no group index = not indexed
+		if (store == null) {
+			return; // no histogram store = not indexed
 		}
-		assertInstanceOf(
-			ReducedGroupEntityIndex.class, entityIndex,
-			"Expected ReducedGroupEntityIndex but got " + entityIndex.getClass().getSimpleName()
-		);
-		final ReducedGroupEntityIndex groupIndex = (ReducedGroupEntityIndex) entityIndex;
-		final FilterIndex filterIndex = groupIndex.getHistogramFilterIndex(histogramName, null);
+		final FilterIndex filterIndex = store.getHistogramFilterIndex(histogramName, null);
 		if (filterIndex == null) {
 			return; // no histogram FilterIndex = not indexed
 		}
@@ -1794,6 +1906,306 @@ class ConditionalBucketIndexingTest implements EvitaTestSupport, IndexingTestSup
 
 		@ParameterizedTest(name = "catalog state: {0}")
 		@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+		@DisplayName("Should drain owner from bucket when every sibling reference stops qualifying under a two-predicate condition")
+		void shouldDrainOwnerFromBucketWhenEverySiblingStopsQualifyingUnderTwoPredicateCondition(CatalogState state) {
+			withCatalogInState(
+				state,
+				session -> {
+					defineConditionalBucketSchema(session);
+
+					// identical to the single-predicate case above in every respect except the number of
+					// predicates the condition puts on the referenced entity. Two of them make the
+					// translator emit `referenceHaving(ref, and(entityHaving(..), entityHaving(..)))`,
+					// and the mutated-entity PK scope is then appended as a THIRD sibling instead of
+					// being merged - so the condition can be satisfied by a reference other than the
+					// one being re-evaluated.
+					session.createNewEntity(ENTITY_PARAMETER_VALUE, 1)
+						.setAttribute(ATTR_STATUS, "ACTIVE")
+						.setAttribute(ATTR_WEIGHT, 10)
+						.setAttribute(ATTR_BASIC_UNIT_VALUE, new BigDecimal("50"))
+						.upsertVia(session);
+					session.createNewEntity(ENTITY_PARAMETER_VALUE, 3)
+						.setAttribute(ATTR_STATUS, "ACTIVE")
+						.setAttribute(ATTR_WEIGHT, 10)
+						.setAttribute(ATTR_BASIC_UNIT_VALUE, new BigDecimal("50"))
+						.upsertVia(session);
+					session.createNewEntity(ENTITY_PRODUCT, 1)
+						.setReference(REF_PARAM_BY_REF_ENTITY_AND, 1)
+						.setReference(REF_PARAM_BY_REF_ENTITY_AND, 3)
+						.upsertVia(session);
+				},
+				session -> {
+					final EntityCollectionContract productCollection = getProductCollection();
+					assertUngroupedHistogramBucketContains(
+						productCollection, REF_PARAM_BY_REF_ENTITY_AND,
+						HISTOGRAM_AND, new BigDecimal("50"), 1
+					);
+					session.getEntity(ENTITY_PARAMETER_VALUE, 1, entityFetchAllContent())
+						.orElseThrow().openForWrite().setAttribute(ATTR_STATUS, "INACTIVE").upsertVia(session);
+					assertUngroupedHistogramBucketContains(
+						productCollection, REF_PARAM_BY_REF_ENTITY_AND,
+						HISTOGRAM_AND, new BigDecimal("50"), 1
+					);
+					session.getEntity(ENTITY_PARAMETER_VALUE, 3, entityFetchAllContent())
+						.orElseThrow().openForWrite().setAttribute(ATTR_STATUS, "INACTIVE").upsertVia(session);
+					assertUngroupedHistogramNotIndexed(
+						productCollection, REF_PARAM_BY_REF_ENTITY_AND, HISTOGRAM_AND, 1
+					);
+				}
+			);
+		}
+
+		@ParameterizedTest(name = "catalog state: {0}")
+		@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+		@DisplayName("Should drain owner from bucket when every sibling reference stops qualifying")
+		void shouldDrainOwnerFromBucketWhenEverySiblingReferenceStopsQualifying(CatalogState state) {
+			withCatalogInState(
+				state,
+				session -> {
+					defineConditionalBucketSchema(session);
+
+					// two qualifying references whose values normalise to the SAME bucket key, so they
+					// contend for one (ownerPK, value) cardinality counter
+					session.createNewEntity(ENTITY_PARAMETER_VALUE, 1)
+						.setAttribute(ATTR_STATUS, "ACTIVE")
+						.setAttribute(ATTR_BASIC_UNIT_VALUE, new BigDecimal("50"))
+						.upsertVia(session);
+					session.createNewEntity(ENTITY_PARAMETER_VALUE, 3)
+						.setAttribute(ATTR_STATUS, "ACTIVE")
+						.setAttribute(ATTR_BASIC_UNIT_VALUE, new BigDecimal("50"))
+						.upsertVia(session);
+
+					session.createNewEntity(ENTITY_PRODUCT, 1)
+						.setReference(REF_PARAM_BY_REF_ENTITY_ATTR, 1)
+						.setReference(REF_PARAM_BY_REF_ENTITY_ATTR, 3)
+						.upsertVia(session);
+				},
+				session -> {
+					final EntityCollectionContract productCollection = getProductCollection();
+					assertUngroupedHistogramBucketContains(
+						productCollection, REF_PARAM_BY_REF_ENTITY_ATTR,
+						HISTOGRAM_STATUS, new BigDecimal("50"), 1
+					);
+
+					// one contribution withdrawn, one still standing
+					session.getEntity(ENTITY_PARAMETER_VALUE, 1, entityFetchAllContent())
+						.orElseThrow()
+						.openForWrite()
+						.setAttribute(ATTR_STATUS, "INACTIVE")
+						.upsertVia(session);
+
+					assertUngroupedHistogramBucketContains(
+						productCollection, REF_PARAM_BY_REF_ENTITY_ATTR,
+						HISTOGRAM_STATUS, new BigDecimal("50"), 1
+					);
+
+					// the last contribution withdrawn - the owner must leave the bucket
+					session.getEntity(ENTITY_PARAMETER_VALUE, 3, entityFetchAllContent())
+						.orElseThrow()
+						.openForWrite()
+						.setAttribute(ATTR_STATUS, "INACTIVE")
+						.upsertVia(session);
+
+					assertUngroupedHistogramNotIndexed(
+						productCollection, REF_PARAM_BY_REF_ENTITY_ATTR,
+						HISTOGRAM_STATUS, 1
+					);
+				}
+			);
+		}
+
+		@ParameterizedTest(name = "catalog state: {0}")
+		@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+		@DisplayName("Should drain owner from bucket when every sibling reference stops qualifying under a compound condition")
+		void shouldDrainOwnerFromBucketWhenEverySiblingStopsQualifyingUnderCompoundCondition(CatalogState state) {
+			withCatalogInState(
+				state,
+				session -> {
+					defineConditionalBucketSchema(session);
+
+					// the group branch of the OR is false throughout, so the condition collapses to the
+					// PER-REFERENCE predicate on the referenced entity's `status` - exactly the shape
+					// `shouldDrainOwnerFromBucketWhenEverySiblingReferenceStopsQualifying` above proves
+					// correct for a single-source condition
+					session.createNewEntity(ENTITY_PARAMETER, 10)
+						.setAttribute(ATTR_INPUT_WIDGET_TYPE, "CHECKBOX")
+						.upsertVia(session);
+
+					session.createNewEntity(ENTITY_PARAMETER_VALUE, 1)
+						.setAttribute(ATTR_STATUS, "ACTIVE")
+						.setAttribute(ATTR_BASIC_UNIT_VALUE, new BigDecimal("50"))
+						.upsertVia(session);
+					session.createNewEntity(ENTITY_PARAMETER_VALUE, 3)
+						.setAttribute(ATTR_STATUS, "ACTIVE")
+						.setAttribute(ATTR_BASIC_UNIT_VALUE, new BigDecimal("50"))
+						.upsertVia(session);
+
+					// both references sit in the SAME group, so per-group condition evaluation cannot
+					// tell them apart either
+					session.createNewEntity(ENTITY_PRODUCT, 1)
+						.setReference(
+							REF_PARAM_BY_MULTI_SOURCE_OR, 1,
+							whichIs -> whichIs.setGroup(ENTITY_PARAMETER, 10)
+						)
+						.setReference(
+							REF_PARAM_BY_MULTI_SOURCE_OR, 3,
+							whichIs -> whichIs.setGroup(ENTITY_PARAMETER, 10)
+						)
+						.upsertVia(session);
+				},
+				session -> {
+					final EntityCollectionContract productCollection = getProductCollection();
+					assertHistogramBucketContains(
+						productCollection, REF_PARAM_BY_MULTI_SOURCE_OR, 10,
+						HISTOGRAM_OR, new BigDecimal("50"), 1
+					);
+
+					// PV#1 stops qualifying. Its contribution must be withdrawn and NOT re-added - but the
+					// parameterised condition filter carries two sibling `entityHaving` clauses, so it is
+					// still satisfied via PV#3, and the add side reinstates the withdrawn unit.
+					session.getEntity(ENTITY_PARAMETER_VALUE, 1, entityFetchAllContent())
+						.orElseThrow()
+						.openForWrite()
+						.setAttribute(ATTR_STATUS, "INACTIVE")
+						.upsertVia(session);
+
+					assertHistogramBucketContains(
+						productCollection, REF_PARAM_BY_MULTI_SOURCE_OR, 10,
+						HISTOGRAM_OR, new BigDecimal("50"), 1
+					);
+
+					// no reference qualifies any more, so the owner must be gone from the bucket
+					session.getEntity(ENTITY_PARAMETER_VALUE, 3, entityFetchAllContent())
+						.orElseThrow()
+						.openForWrite()
+						.setAttribute(ATTR_STATUS, "INACTIVE")
+						.upsertVia(session);
+
+					assertHistogramNotIndexed(
+						productCollection, REF_PARAM_BY_MULTI_SOURCE_OR, 10,
+						HISTOGRAM_OR, 1
+					);
+				}
+			);
+		}
+
+		/**
+		 * Verifies that a histogram whose `bucketedPartially` condition reads the references of the referenced entity
+		 * is refused when it is defined, naming that read, and that the refused definition leaves no histogram on the
+		 * reference, in a warming-up and in a live catalog alike.
+		 *
+		 * @param state the state of the catalog the histogram is defined in
+		 */
+		@ParameterizedTest(name = "catalog state: {0}")
+		@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+		@DisplayName("Should refuse a histogram condition reading the references of the referenced entity")
+		void shouldRefuseHistogramConditionReadingReferencesOfReferencedEntity(CatalogState state) {
+			withCatalogInState(
+				state,
+				ConditionalBucketIndexingTest::defineConditionalBucketSchema,
+				session -> {
+					// the insert and the removal of the referenced entity's own reference are not dispatched to the
+					// owners, so evitaDB could not keep such a histogram current - the definition is refused before
+					// anything of it is applied
+					final InvalidSchemaMutationException refusal = assertThrows(
+						InvalidSchemaMutationException.class,
+						() -> session.getEntitySchemaOrThrowException(ENTITY_PRODUCT)
+							.openForWrite()
+							.withReferenceToEntity(
+								REF_PARAM_BY_REF_ENTITY_REF_ATTR, ENTITY_PARAMETER_VALUE, Cardinality.ZERO_OR_MORE,
+								whichIs -> whichIs
+									.indexedForFilteringAndPartitioning()
+									.bucketed(
+										HISTOGRAM_NESTED_REF,
+										ExpressionFactory.parse(
+											"$reference.referencedEntity?.attributes['basicUnitValue']"
+										)
+									)
+									.bucketedPartially(ExpressionFactory.parse(NESTED_REFERENCE_CONDITION))
+							)
+							.updateVia(session)
+					);
+					assertTrue(
+						refusal.getMessage().contains("cannot read `$reference.referencedEntity.references`"),
+						refusal.getMessage()
+					);
+					assertTrue(
+						session.getEntitySchemaOrThrowException(ENTITY_PRODUCT)
+							.getReference(REF_PARAM_BY_REF_ENTITY_REF_ATTR)
+							.orElseThrow()
+							.getAllHistogramIndexDefinitions()
+							.isEmpty(),
+						"the refused histogram must not be defined"
+					);
+				}
+			);
+		}
+
+		/**
+		 * The referenced entity's `pvTag` reference is inserted without stating `tagWeight`, so its default arrives as
+		 * an implicit local mutation, and the facet condition reading it must still be re-evaluated for the owners.
+		 */
+		@ParameterizedTest(name = "catalog state: {0}")
+		@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+		@DisplayName("Should fire cross-entity facet trigger for an implicitly defaulted reference attribute")
+		void shouldFireCrossEntityFacetTriggerForImplicitlyDefaultedReferenceAttribute(CatalogState state) {
+			withCatalogInState(
+				state,
+				session -> {
+					defineConditionalBucketSchema(session);
+					session.createNewEntity(ENTITY_TAG, 100).upsertVia(session);
+
+					// neither parameter value carries the `pvTag` reference yet, so the condition
+					// (`tagWeight ?? 0 > 5`) is false for both and neither product is faceted
+					session.createNewEntity(ENTITY_PARAMETER_VALUE, 1)
+						.setAttribute(ATTR_BASIC_UNIT_VALUE, new BigDecimal("50"))
+						.upsertVia(session);
+					session.createNewEntity(ENTITY_PARAMETER_VALUE, 2)
+						.setAttribute(ATTR_BASIC_UNIT_VALUE, new BigDecimal("75"))
+						.upsertVia(session);
+
+					session.createNewEntity(ENTITY_PRODUCT, 1)
+						.setReference(REF_PARAM_BY_REF_ENTITY_REF_ATTR, 1)
+						.upsertVia(session);
+					session.createNewEntity(ENTITY_PRODUCT, 2)
+						.setReference(REF_PARAM_BY_REF_ENTITY_REF_ATTR, 2)
+						.upsertVia(session);
+				},
+				session -> {
+					final EntityCollectionContract productCollection = getProductCollection();
+					assertFacetNotIndexed(productCollection, REF_PARAM_BY_REF_ENTITY_REF_ATTR, 1, null, 1);
+					assertFacetNotIndexed(productCollection, REF_PARAM_BY_REF_ENTITY_REF_ATTR, 2, null, 2);
+
+					// CONTROL - PV#2 states `tagWeight` explicitly, so the root batch carries a
+					// ReferenceAttributeMutation and trigger discovery sees it. This pins the fixture:
+					// the schema, the condition and the trigger registration all work.
+					session.getEntity(ENTITY_PARAMETER_VALUE, 2, entityFetchAllContent())
+						.orElseThrow()
+						.openForWrite()
+						.setReference(
+							REF_PV_TAG, 100,
+							whichIs -> whichIs.setAttribute(ATTR_TAG_WEIGHT, 10)
+						)
+						.upsertVia(session);
+
+					assertFacetIndexed(productCollection, REF_PARAM_BY_REF_ENTITY_REF_ATTR, 2, null, 2);
+
+					// PV#1 leaves `tagWeight` unstated, so the value 10 arrives as an implicit local mutation from
+					// GENERATE_REFERENCE_ATTRIBUTES. The condition flips false -> true in exactly the same way, and
+					// trigger discovery must see the implicit mutation too.
+					session.getEntity(ENTITY_PARAMETER_VALUE, 1, entityFetchAllContent())
+						.orElseThrow()
+						.openForWrite()
+						.setReference(REF_PV_TAG, 100)
+						.upsertVia(session);
+
+					assertFacetIndexed(productCollection, REF_PARAM_BY_REF_ENTITY_REF_ATTR, 1, null, 1);
+				}
+			);
+		}
+
+		@ParameterizedTest(name = "catalog state: {0}")
+		@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
 		@DisplayName("Should toggle histogram when referenced entity attribute changes (condition)")
 		void shouldToggleHistogramWhenReferencedEntityAttributeChangesCondition(CatalogState state) {
 			withCatalogInState(
@@ -2095,6 +2507,115 @@ class ConditionalBucketIndexingTest implements EvitaTestSupport, IndexingTestSup
 					assertHistogramNotIndexed(
 						productCollection, REF_PARAM_BY_GROUP_ATTR_WITH_DEFAULT, 10, HISTOGRAM_VALUE, 1
 					);
+				}
+			);
+		}
+
+
+		/**
+		 * Removing the collection's last value deletes its source FilterIndex. The remaining reference must
+		 * contribute its `??` default just as a newly written owner would in the same null-valued state.
+		 */
+		@ParameterizedTest(name = "catalog state: {0}")
+		@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+		@DisplayName("Should restore the default when the last source value is removed")
+		void shouldRestoreDefaultWhenLastSourceValueIsRemoved(CatalogState state) {
+			withCatalogInState(
+				state,
+				session -> {
+					defineConditionalBucketSchema(session);
+					session.createNewEntity(ENTITY_PARAMETER, 10)
+						.setAttribute(ATTR_INPUT_WIDGET_TYPE, "INTERVAL")
+						.upsertVia(session);
+					session.createNewEntity(ENTITY_PARAMETER_VALUE, 1)
+						.setAttribute(ATTR_BASIC_UNIT_VALUE, new BigDecimal("4"))
+						.upsertVia(session);
+					session.createNewEntity(ENTITY_PRODUCT, 1)
+						.setReference(
+							REF_PARAM_BY_GROUP_ATTR_WITH_DEFAULT, 1,
+							whichIs -> whichIs.setGroup(ENTITY_PARAMETER, 10)
+						)
+						.upsertVia(session);
+				},
+				session -> {
+					final EntityCollectionContract productCollection = getProductCollection();
+					assertHistogramBucketContains(
+						productCollection, REF_PARAM_BY_GROUP_ATTR_WITH_DEFAULT, 10,
+						HISTOGRAM_VALUE, new BigDecimal("4"), 1
+					);
+					session.getEntity(ENTITY_PARAMETER_VALUE, 1, entityFetchAllContent())
+						.orElseThrow().openForWrite()
+						.removeAttribute(ATTR_BASIC_UNIT_VALUE)
+						.upsertVia(session);
+
+					assertHistogramBucketNotContains(
+						productCollection, REF_PARAM_BY_GROUP_ATTR_WITH_DEFAULT, 10,
+						HISTOGRAM_VALUE, new BigDecimal("4"), 1
+					);
+					assertHistogramBucketContains(
+						productCollection, REF_PARAM_BY_GROUP_ATTR_WITH_DEFAULT, 10,
+						HISTOGRAM_VALUE, BigDecimal.ZERO, 1
+					);
+
+					// removing the only reference must consume exactly the restored default contribution
+					session.getEntity(ENTITY_PRODUCT, 1, entityFetchAllContent())
+						.orElseThrow().openForWrite()
+						.removeReference(REF_PARAM_BY_GROUP_ATTR_WITH_DEFAULT, 1)
+						.upsertVia(session);
+					assertHistogramNotIndexed(
+						productCollection, REF_PARAM_BY_GROUP_ATTR_WITH_DEFAULT, 10, HISTOGRAM_VALUE, 1
+					);
+				}
+			);
+		}
+
+		/**
+		 * A null-valued reference loses its default when its group stops qualifying. Restoring eligibility
+		 * must re-add that default even when no entity in the source collection has ever had a value.
+		 */
+		@ParameterizedTest(name = "catalog state: {0}")
+		@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+		@DisplayName("Should restore the default when a group qualifies without a source index")
+		void shouldRestoreDefaultWhenGroupQualifiesWithoutSourceIndex(CatalogState state) {
+			withCatalogInState(
+				state,
+				session -> {
+					defineConditionalBucketSchema(session);
+					session.createNewEntity(ENTITY_PARAMETER, 10)
+						.setAttribute(ATTR_INPUT_WIDGET_TYPE, "INTERVAL")
+						.upsertVia(session);
+					session.createNewEntity(ENTITY_PARAMETER_VALUE, 1).upsertVia(session);
+					session.createNewEntity(ENTITY_PRODUCT, 1)
+						.setReference(
+							REF_PARAM_BY_GROUP_ATTR_WITH_DEFAULT, 1,
+							whichIs -> whichIs.setGroup(ENTITY_PARAMETER, 10)
+						)
+						.upsertVia(session);
+				},
+				session -> {
+					final EntityCollectionContract productCollection = getProductCollection();
+					assertHistogramBucketContains(
+						productCollection, REF_PARAM_BY_GROUP_ATTR_WITH_DEFAULT, 10,
+						HISTOGRAM_VALUE, BigDecimal.ZERO, 1
+					);
+					// repeat the transition to catch a default counted more than once
+					for (int round = 0; round < 2; round++) {
+						session.getEntity(ENTITY_PARAMETER, 10, entityFetchAllContent())
+							.orElseThrow().openForWrite()
+							.setAttribute(ATTR_INPUT_WIDGET_TYPE, "CHECKBOX")
+							.upsertVia(session);
+						assertHistogramNotIndexed(
+							productCollection, REF_PARAM_BY_GROUP_ATTR_WITH_DEFAULT, 10, HISTOGRAM_VALUE, 1
+						);
+						session.getEntity(ENTITY_PARAMETER, 10, entityFetchAllContent())
+							.orElseThrow().openForWrite()
+							.setAttribute(ATTR_INPUT_WIDGET_TYPE, "INTERVAL")
+							.upsertVia(session);
+						assertHistogramBucketContains(
+							productCollection, REF_PARAM_BY_GROUP_ATTR_WITH_DEFAULT, 10,
+							HISTOGRAM_VALUE, BigDecimal.ZERO, 1
+						);
+					}
 				}
 			);
 		}
@@ -2470,6 +2991,83 @@ class ConditionalBucketIndexingTest implements EvitaTestSupport, IndexingTestSup
 
 		@ParameterizedTest(name = "catalog state: {0}")
 		@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+		@DisplayName("Should not inflate owner cardinality when a group mutation resolves a non-qualifying sibling contribution")
+		void shouldNotInflateOwnerCardinalityWhenGroupMutationResolvesNonQualifyingSibling(CatalogState state) {
+			withCatalogInState(
+				state,
+				session -> {
+					defineConditionalBucketSchema(session);
+
+					// group branch of the OR is false and stays false, so the condition collapses to the
+					// PER-REFERENCE predicate on the referenced entity's `status`
+					session.createNewEntity(ENTITY_PARAMETER, 10)
+						.setAttribute(ATTR_INPUT_WIDGET_TYPE, "CHECKBOX")
+						.upsertVia(session);
+
+					// same bucket key, so both contend for one (ownerPK, value) cardinality counter,
+					// but only PV#1 qualifies - PV#2 contributes nothing
+					session.createNewEntity(ENTITY_PARAMETER_VALUE, 1)
+						.setAttribute(ATTR_STATUS, "ACTIVE")
+						.setAttribute(ATTR_BASIC_UNIT_VALUE, new BigDecimal("50"))
+						.upsertVia(session);
+					session.createNewEntity(ENTITY_PARAMETER_VALUE, 2)
+						.setAttribute(ATTR_STATUS, "INACTIVE")
+						.setAttribute(ATTR_BASIC_UNIT_VALUE, new BigDecimal("50"))
+						.upsertVia(session);
+
+					// both references in the SAME group: one GROUP mutation therefore resolves BOTH
+					// (referencedEntityPK, groupPK) contributions of this single owner
+					session.createNewEntity(ENTITY_PRODUCT, 1)
+						.setReference(
+							REF_PARAM_BY_MULTI_SOURCE_OR, 1,
+							whichIs -> whichIs.setGroup(ENTITY_PARAMETER, 10)
+						)
+						.setReference(
+							REF_PARAM_BY_MULTI_SOURCE_OR, 2,
+							whichIs -> whichIs.setGroup(ENTITY_PARAMETER, 10)
+						)
+						.upsertVia(session);
+				},
+				session -> {
+					final EntityCollectionContract productCollection = getProductCollection();
+					assertHistogramBucketContains(
+						productCollection, REF_PARAM_BY_MULTI_SOURCE_OR, 10,
+						HISTOGRAM_OR, new BigDecimal("50"), 1
+					);
+
+					// CHECKBOX -> SELECT is semantically inert for this condition: both are non-INTERVAL,
+					// so every contribution's qualification is unchanged and this must be
+					// cardinality-neutral. GROUP dependencies are evaluated with a single owner-level
+					// answer (the per-contribution gate excludes them), which cannot say "PV#1 qualifies,
+					// PV#2 does not" - so the add side reinstates a unit for PV#2 as well.
+					session.getEntity(ENTITY_PARAMETER, 10, entityFetchAllContent())
+						.orElseThrow()
+						.openForWrite()
+						.setAttribute(ATTR_INPUT_WIDGET_TYPE, "SELECT")
+						.upsertVia(session);
+
+					assertHistogramBucketContains(
+						productCollection, REF_PARAM_BY_MULTI_SOURCE_OR, 10,
+						HISTOGRAM_OR, new BigDecimal("50"), 1
+					);
+
+					// withdraw the one contribution that genuinely exists - the owner must leave the bucket
+					session.getEntity(ENTITY_PARAMETER_VALUE, 1, entityFetchAllContent())
+						.orElseThrow()
+						.openForWrite()
+						.setAttribute(ATTR_STATUS, "INACTIVE")
+						.upsertVia(session);
+
+					assertHistogramNotIndexed(
+						productCollection, REF_PARAM_BY_MULTI_SOURCE_OR, 10,
+						HISTOGRAM_OR, 1
+					);
+				}
+			);
+		}
+
+		@ParameterizedTest(name = "catalog state: {0}")
+		@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
 		@DisplayName("Should remove histogram when group entity is removed")
 		void shouldRemoveHistogramWhenGroupEntityIsRemoved(CatalogState state) {
 			withCatalogInState(
@@ -2560,6 +3158,190 @@ class ConditionalBucketIndexingTest implements EvitaTestSupport, IndexingTestSup
 					assertHistogramBucketContains(
 						productCollection, REF_PARAM_BY_GROUP_ATTR, 10,
 						HISTOGRAM_VALUE, new BigDecimal("50"), 1
+					);
+				}
+			);
+		}
+	}
+
+	/**
+	 * Tests verifying cross-entity trigger propagation when the owner's parent entity is mutated.
+	 */
+	@Nested
+	@DisplayName("Cross-entity triggers \u2014 parent entity mutations")
+	class CrossEntityParentEntityTriggerTest {
+
+		@ParameterizedTest(name = "catalog state: {0}")
+		@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+		@DisplayName("Should index every reference when a parent-only condition turns true")
+		void shouldIndexEveryReferenceWhenParentOnlyConditionTurnsTrue(CatalogState state) {
+			withCatalogInState(
+				state,
+				session -> {
+					defineConditionalBucketSchema(session);
+
+					// the control: the condition reads nothing but the owner's parent, so every one of the
+					// owner's references shares a single verdict and an owner-level answer is the correct
+					// granularity. It differs from the mixed case below in exactly one respect - the second
+					// predicate - so a failure there cannot be blamed on the parent machinery as such.
+					session.createNewEntity(ENTITY_PARAMETER_VALUE, 1)
+						.setAttribute(ATTR_WEIGHT, 10)
+						.setAttribute(ATTR_BASIC_UNIT_VALUE, new BigDecimal("50"))
+						.upsertVia(session);
+					session.createNewEntity(ENTITY_PARAMETER_VALUE, 3)
+						.setAttribute(ATTR_WEIGHT, 0)
+						.setAttribute(ATTR_BASIC_UNIT_VALUE, new BigDecimal("90"))
+						.upsertVia(session);
+
+					// parent first - the child's condition reads it at index time
+					session.createNewEntity(ENTITY_PRODUCT, 100)
+						.setAttribute(ATTR_STATUS, "INACTIVE")
+						.upsertVia(session);
+					session.createNewEntity(ENTITY_PRODUCT, 1)
+						.setParent(100)
+						.setReference(REF_PARAM_BY_PARENT_ATTR, 1)
+						.setReference(REF_PARAM_BY_PARENT_ATTR, 3)
+						.upsertVia(session);
+				},
+				session -> {
+					final EntityCollectionContract productCollection = getProductCollection();
+					assertUngroupedHistogramNotIndexed(
+						productCollection, REF_PARAM_BY_PARENT_ATTR, HISTOGRAM_PARENT, 1
+					);
+
+					session.getEntity(ENTITY_PRODUCT, 100, entityFetchAllContent())
+						.orElseThrow()
+						.openForWrite()
+						.setAttribute(ATTR_STATUS, "ACTIVE")
+						.upsertVia(session);
+
+					// both references qualify, because the condition never looks at them
+					assertUngroupedHistogramBucketContains(
+						productCollection, REF_PARAM_BY_PARENT_ATTR,
+						HISTOGRAM_PARENT, new BigDecimal("50"), 1
+					);
+					assertUngroupedHistogramBucketContains(
+						productCollection, REF_PARAM_BY_PARENT_ATTR,
+						HISTOGRAM_PARENT, new BigDecimal("90"), 1
+					);
+				}
+			);
+		}
+
+		@ParameterizedTest(name = "catalog state: {0}")
+		@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+		@DisplayName("Should not index a non-qualifying reference when a parent mutation fires")
+		void shouldNotIndexNonQualifyingReferenceWhenParentMutationFires(CatalogState state) {
+			withCatalogInState(
+				state,
+				session -> {
+					defineConditionalBucketSchema(session);
+
+					// identical fixture to the control above, on a reference whose condition adds ONE
+					// predicate reading the referenced entity. That predicate separates the two references:
+					// PV#1 (weight 10) qualifies, PV#3 (weight 0) does not.
+					session.createNewEntity(ENTITY_PARAMETER_VALUE, 1)
+						.setAttribute(ATTR_WEIGHT, 10)
+						.setAttribute(ATTR_BASIC_UNIT_VALUE, new BigDecimal("50"))
+						.upsertVia(session);
+					session.createNewEntity(ENTITY_PARAMETER_VALUE, 3)
+						.setAttribute(ATTR_WEIGHT, 0)
+						.setAttribute(ATTR_BASIC_UNIT_VALUE, new BigDecimal("90"))
+						.upsertVia(session);
+
+					session.createNewEntity(ENTITY_PRODUCT, 100)
+						.setAttribute(ATTR_STATUS, "INACTIVE")
+						.upsertVia(session);
+					session.createNewEntity(ENTITY_PRODUCT, 1)
+						.setParent(100)
+						.setReference(REF_PARAM_BY_PARENT_AND_REF_ENTITY, 1)
+						.setReference(REF_PARAM_BY_PARENT_AND_REF_ENTITY, 3)
+						.upsertVia(session);
+				},
+				session -> {
+					final EntityCollectionContract productCollection = getProductCollection();
+					// parent half is false, so neither reference is indexed yet
+					assertUngroupedHistogramNotIndexed(
+						productCollection, REF_PARAM_BY_PARENT_AND_REF_ENTITY, HISTOGRAM_PARENT_MIX, 1
+					);
+
+					// the parent mutation resolves BOTH of the owner's references in one go. The trigger
+					// filter is left unscoped for parent dependencies, so it answers once for the owner -
+					// "product 1 qualifies", which is true only by way of PV#1 - and that single verdict is
+					// then applied to PV#3 as well.
+					session.getEntity(ENTITY_PRODUCT, 100, entityFetchAllContent())
+						.orElseThrow()
+						.openForWrite()
+						.setAttribute(ATTR_STATUS, "ACTIVE")
+						.upsertVia(session);
+
+					assertUngroupedHistogramBucketContains(
+						productCollection, REF_PARAM_BY_PARENT_AND_REF_ENTITY,
+						HISTOGRAM_PARENT_MIX, new BigDecimal("50"), 1
+					);
+					// PV#3 carries weight 0 and can never satisfy the condition
+					assertUngroupedHistogramBucketNotContains(
+						productCollection, REF_PARAM_BY_PARENT_AND_REF_ENTITY,
+						HISTOGRAM_PARENT_MIX, new BigDecimal("90"), 1
+					);
+				}
+			);
+		}
+
+		@ParameterizedTest(name = "catalog state: {0}")
+		@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+		@DisplayName("Should not index a non-qualifying reference attribute when a parent mutation fires")
+		void shouldNotIndexNonQualifyingReferenceAttributeWhenParentMutationFires(CatalogState state) {
+			withCatalogInState(
+				state,
+				session -> {
+					defineConditionalBucketSchema(session);
+
+					session.createNewEntity(ENTITY_PARAMETER_VALUE, 1)
+						.setAttribute(ATTR_BASIC_UNIT_VALUE, new BigDecimal("50"))
+						.upsertVia(session);
+					session.createNewEntity(ENTITY_PARAMETER_VALUE, 3)
+						.setAttribute(ATTR_BASIC_UNIT_VALUE, new BigDecimal("90"))
+						.upsertVia(session);
+
+					session.createNewEntity(ENTITY_PRODUCT, 100)
+						.setAttribute(ATTR_STATUS, "INACTIVE")
+						.upsertVia(session);
+					// PV#1 carries priority 5 (qualifies), PV#3 carries priority 0 (never qualifies)
+					session.createNewEntity(ENTITY_PRODUCT, 1)
+						.setParent(100)
+						.setReference(
+							REF_PARAM_BY_PARENT_AND_REF_ATTR, 1,
+							whichIs -> whichIs.setAttribute(ATTR_PRIORITY, 5)
+						)
+						.setReference(
+							REF_PARAM_BY_PARENT_AND_REF_ATTR, 3,
+							whichIs -> whichIs.setAttribute(ATTR_PRIORITY, 0)
+						)
+						.upsertVia(session);
+				},
+				session -> {
+					final EntityCollectionContract productCollection = getProductCollection();
+					assertUngroupedHistogramNotIndexed(
+						productCollection, REF_PARAM_BY_PARENT_AND_REF_ATTR,
+						HISTOGRAM_PARENT_REF_ATTR, 1
+					);
+
+					session.getEntity(ENTITY_PRODUCT, 100, entityFetchAllContent())
+						.orElseThrow()
+						.openForWrite()
+						.setAttribute(ATTR_STATUS, "ACTIVE")
+						.upsertVia(session);
+
+					// PV#1 (priority 5) legitimately qualifies
+					assertUngroupedHistogramBucketContains(
+						productCollection, REF_PARAM_BY_PARENT_AND_REF_ATTR,
+						HISTOGRAM_PARENT_REF_ATTR, new BigDecimal("50"), 1
+					);
+					// PV#3 (priority 0) can NEVER satisfy the condition
+					assertUngroupedHistogramBucketNotContains(
+						productCollection, REF_PARAM_BY_PARENT_AND_REF_ATTR,
+						HISTOGRAM_PARENT_REF_ATTR, new BigDecimal("90"), 1
 					);
 				}
 			);
@@ -3256,6 +4038,153 @@ class ConditionalBucketIndexingTest implements EvitaTestSupport, IndexingTestSup
 					assertUngroupedLocalizedHistogramBucketContains(
 						productCollection, REF_PARAM_BY_LOCALIZED_ATTR,
 						HISTOGRAM_LOCALIZED, Locale.ENGLISH, new BigDecimal("17.64"), 2
+					);
+				}
+			);
+		}
+
+		/**
+		 * Deleting the last value in one locale must restore its default without duplicating the untouched locale.
+		 */
+		@ParameterizedTest(name = "catalog state: {0}")
+		@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+		@DisplayName("Should restore a localized default when the last source value is removed")
+		void shouldRestoreLocalizedDefaultWhenLastSourceValueIsRemoved(CatalogState state) {
+			withCatalogInState(
+				state,
+				session -> {
+					defineConditionalBucketSchema(session);
+					// keep English on the entity after its last English numeric value is removed
+					session.defineEntitySchema(ENTITY_PARAMETER_VALUE)
+						.withAttribute(ATTR_CODE, String.class, whichIs -> whichIs.localized().nullable())
+						.updateVia(session);
+					session.defineEntitySchema(ENTITY_PRODUCT)
+						.withReferenceToEntity(
+							REF_PARAM_BY_LOCALIZED_ATTR, ENTITY_PARAMETER_VALUE, Cardinality.ZERO_OR_MORE,
+							whichIs -> whichIs.bucketed(
+								HISTOGRAM_LOCALIZED,
+								ExpressionFactory.parse(
+									"$reference.referencedEntity?.localizedAttributes['localizedWeight'] ?? 0"
+								)
+							)
+						)
+						.updateVia(session);
+					session.createNewEntity(ENTITY_PARAMETER_VALUE, 1)
+						.setAttribute(ATTR_STATUS, "ACTIVE")
+						.setAttribute(ATTR_CODE, Locale.ENGLISH, "value")
+						.setAttribute(ATTR_LOCALIZED_WEIGHT, Locale.ENGLISH, new BigDecimal("4"))
+						.setAttribute(ATTR_LOCALIZED_WEIGHT, new Locale("cs"), new BigDecimal("50"))
+						.upsertVia(session);
+					session.createNewEntity(ENTITY_PRODUCT, 1)
+						.setReference(REF_PARAM_BY_LOCALIZED_ATTR, 1)
+						.upsertVia(session);
+				},
+				session -> {
+					final EntityCollectionContract productCollection = getProductCollection();
+					assertUngroupedLocalizedHistogramBucketContains(
+						productCollection, REF_PARAM_BY_LOCALIZED_ATTR,
+						HISTOGRAM_LOCALIZED, Locale.ENGLISH, new BigDecimal("4"), 1
+					);
+					session.getEntity(ENTITY_PARAMETER_VALUE, 1, entityFetchAllContent())
+						.orElseThrow().openForWrite()
+						.removeAttribute(ATTR_LOCALIZED_WEIGHT, Locale.ENGLISH)
+						.upsertVia(session);
+					assertUngroupedLocalizedHistogramBucketContains(
+						productCollection, REF_PARAM_BY_LOCALIZED_ATTR,
+						HISTOGRAM_LOCALIZED, Locale.ENGLISH, BigDecimal.ZERO, 1
+					);
+					assertUngroupedLocalizedHistogramBucketContains(
+						productCollection, REF_PARAM_BY_LOCALIZED_ATTR,
+						HISTOGRAM_LOCALIZED, new Locale("cs"), new BigDecimal("50"), 1
+					);
+					session.getEntity(ENTITY_PRODUCT, 1, entityFetchAllContent())
+						.orElseThrow().openForWrite()
+						.removeReference(REF_PARAM_BY_LOCALIZED_ATTR, 1)
+						.upsertVia(session);
+					assertUngroupedLocalizedHistogramNotIndexed(
+						productCollection, REF_PARAM_BY_LOCALIZED_ATTR, HISTOGRAM_LOCALIZED, Locale.ENGLISH, 1
+					);
+					assertUngroupedLocalizedHistogramNotIndexed(
+						productCollection, REF_PARAM_BY_LOCALIZED_ATTR, HISTOGRAM_LOCALIZED, new Locale("cs"), 1
+					);
+				}
+			);
+		}
+
+		/**
+		 * An absent locale-specific FilterIndex must not hide defaults when a cross-entity condition becomes true.
+		 */
+		@ParameterizedTest(name = "catalog state: {0}")
+		@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+		@DisplayName("Should restore a localized default when the condition qualifies without a source index")
+		void shouldRestoreLocalizedDefaultWhenConditionQualifiesWithoutSourceIndex(CatalogState state) {
+			withCatalogInState(
+				state,
+				session -> {
+					defineConditionalBucketSchema(session);
+					// keep English on the entity after its last English numeric value is removed
+					session.defineEntitySchema(ENTITY_PARAMETER_VALUE)
+						.withAttribute(ATTR_CODE, String.class, whichIs -> whichIs.localized().nullable())
+						.updateVia(session);
+					session.defineEntitySchema(ENTITY_PRODUCT)
+						.withReferenceToEntity(
+							REF_PARAM_BY_LOCALIZED_ATTR, ENTITY_PARAMETER_VALUE, Cardinality.ZERO_OR_MORE,
+							whichIs -> whichIs.bucketed(
+								HISTOGRAM_LOCALIZED,
+								ExpressionFactory.parse(
+									"$reference.referencedEntity?.localizedAttributes['localizedWeight'] ?? 0"
+								)
+							)
+						)
+						.updateVia(session);
+					session.createNewEntity(ENTITY_PARAMETER_VALUE, 1)
+						.setAttribute(ATTR_STATUS, "ACTIVE")
+						.setAttribute(ATTR_CODE, Locale.ENGLISH, "value")
+						.setAttribute(ATTR_LOCALIZED_WEIGHT, Locale.ENGLISH, new BigDecimal("4"))
+						.setAttribute(ATTR_LOCALIZED_WEIGHT, new Locale("cs"), new BigDecimal("50"))
+						.upsertVia(session);
+					session.getEntity(ENTITY_PARAMETER_VALUE, 1, entityFetchAllContent())
+						.orElseThrow().openForWrite()
+						.removeAttribute(ATTR_LOCALIZED_WEIGHT, Locale.ENGLISH)
+						.upsertVia(session);
+					session.createNewEntity(ENTITY_PRODUCT, 1)
+						.setReference(REF_PARAM_BY_LOCALIZED_ATTR, 1)
+						.upsertVia(session);
+				},
+				session -> {
+					final EntityCollectionContract productCollection = getProductCollection();
+					assertUngroupedLocalizedHistogramBucketContains(
+						productCollection, REF_PARAM_BY_LOCALIZED_ATTR,
+						HISTOGRAM_LOCALIZED, Locale.ENGLISH, BigDecimal.ZERO, 1
+					);
+					session.getEntity(ENTITY_PARAMETER_VALUE, 1, entityFetchAllContent())
+						.orElseThrow().openForWrite()
+						.setAttribute(ATTR_STATUS, "INACTIVE")
+						.upsertVia(session);
+					assertUngroupedLocalizedHistogramNotIndexed(
+						productCollection, REF_PARAM_BY_LOCALIZED_ATTR, HISTOGRAM_LOCALIZED, Locale.ENGLISH, 1
+					);
+					session.getEntity(ENTITY_PARAMETER_VALUE, 1, entityFetchAllContent())
+						.orElseThrow().openForWrite()
+						.setAttribute(ATTR_STATUS, "ACTIVE")
+						.upsertVia(session);
+					assertUngroupedLocalizedHistogramBucketContains(
+						productCollection, REF_PARAM_BY_LOCALIZED_ATTR,
+						HISTOGRAM_LOCALIZED, Locale.ENGLISH, BigDecimal.ZERO, 1
+					);
+					assertUngroupedLocalizedHistogramBucketContains(
+						productCollection, REF_PARAM_BY_LOCALIZED_ATTR,
+						HISTOGRAM_LOCALIZED, new Locale("cs"), new BigDecimal("50"), 1
+					);
+					session.getEntity(ENTITY_PRODUCT, 1, entityFetchAllContent())
+						.orElseThrow().openForWrite()
+						.removeReference(REF_PARAM_BY_LOCALIZED_ATTR, 1)
+						.upsertVia(session);
+					assertUngroupedLocalizedHistogramNotIndexed(
+						productCollection, REF_PARAM_BY_LOCALIZED_ATTR, HISTOGRAM_LOCALIZED, Locale.ENGLISH, 1
+					);
+					assertUngroupedLocalizedHistogramNotIndexed(
+						productCollection, REF_PARAM_BY_LOCALIZED_ATTR, HISTOGRAM_LOCALIZED, new Locale("cs"), 1
 					);
 				}
 			);

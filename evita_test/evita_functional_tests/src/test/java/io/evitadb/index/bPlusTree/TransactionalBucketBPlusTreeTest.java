@@ -29,15 +29,20 @@ import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
 import io.evitadb.core.transaction.memory.TransactionalLayerProducer;
 import io.evitadb.dataType.ConsistencySensitiveDataStructure.ConsistencyReport;
 import io.evitadb.dataType.ConsistencySensitiveDataStructure.ConsistencyState;
+import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.index.bPlusTree.BucketCountChanges.BucketCountMemento;
 import io.evitadb.index.bPlusTree.TransactionalBucketBPlusTree.BPlusInternalTreeNode;
 import io.evitadb.index.bPlusTree.TransactionalBucketBPlusTree.BPlusLeafTreeNode;
 import io.evitadb.index.bPlusTree.TransactionalBucketBPlusTree.BPlusTreeNode;
 import io.evitadb.index.bPlusTree.TransactionalBucketBPlusTree.BucketCursor;
+import io.evitadb.index.bPlusTree.TransactionalBucketBPlusTree.LeafPageHandle;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.index.bitmap.SingleRecordBitmap;
 import io.evitadb.index.bitmap.TransactionalBitmap;
+import io.evitadb.index.page.PageEmission;
+import io.evitadb.index.page.PageStreamRegistry;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
@@ -47,23 +52,31 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.text.Collator;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.ToLongFunction;
 
 import static io.evitadb.test.TestTags.CACHE;
 import static io.evitadb.test.TestTags.DATA_TYPE;
 import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.SERIALIZATION;
 import static io.evitadb.test.TestTags.TRANSACTION;
+import static io.evitadb.utils.AssertionUtils.assertSavepointCommitKeeps;
+import static io.evitadb.utils.AssertionUtils.assertSavepointRollbackRestores;
 import static io.evitadb.utils.AssertionUtils.assertStateAfterCommit;
 import static io.evitadb.utils.AssertionUtils.assertStateAfterRollback;
 import static org.junit.jupiter.api.Assertions.*;
@@ -73,9 +86,11 @@ import static org.junit.jupiter.api.Assertions.*;
  * inverted index. Exercises bucket insert/promotion/demotion, single↔multi representation, point
  * lookups, ordered forward / from-key / reverse cursors, leaf split / merge / steal rebalancing, bucket delete +
  * collapse, negative primary keys (including {@link Integer#MIN_VALUE}) as single and multi members, and the full
- * MVCC machinery (isolation, rollback, commit merge including a deep-committed overflow bitmap, and the
- * delete-a-multi-bucket-then-commit path that proves the discarded bitmap layer is released). Bounded fixed-seed
- * randomized churn guards the rebalancing/commit machinery against regressions.
+ * MVCC machinery (isolation, rollback, commit merge including a deep-committed overflow bitmap, the
+ * delete-a-multi-bucket-then-commit path that proves the discarded bitmap layer is released, and the bucket count's
+ * own diff layer — its isolation from a session-free reader, its registration and commit sweep, and its
+ * savepoint rollback/commit fidelity against the node graph it counts). Bounded fixed-seed randomized churn guards
+ * the rebalancing/commit machinery against regressions.
  *
  * @author Jan Novotny (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
@@ -161,7 +176,7 @@ class TransactionalBucketBPlusTreeTest {
 	 */
 	@Nonnull
 	private static TreeTuple prepareRandomTree(long seed, int totalKeys) {
-		final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+		final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class, null);
 		final Random random = new Random(seed);
 		final List<Integer> order = new ArrayList<>(totalKeys);
 		for (int i = 0; i < totalKeys; i++) {
@@ -188,7 +203,7 @@ class TransactionalBucketBPlusTreeTest {
 	 */
 	@Nonnull
 	private static TreeTuple prepareRandomMultiTree(long seed, int totalKeys, int multiStride) {
-		final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+		final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class, null);
 		final Random random = new Random(seed);
 		final List<Integer> order = new ArrayList<>(totalKeys);
 		for (int i = 0; i < totalKeys; i++) {
@@ -260,7 +275,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("creates single-record buckets in sorted order")
 		void shouldInsertSingleRecords() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			assertStateAfterCommit(
 				tree,
 				tested -> {
@@ -283,7 +300,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("returns a lean single-record bitmap for a single bucket")
 		void shouldExposeSingleRecordBitmap() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(7, 70);
 			final Bitmap records = tree.getRecordsEqualTo(7);
 			assertInstanceOf(SingleRecordBitmap.class, records, "Single bucket must yield a SingleRecordBitmap view!");
@@ -295,7 +314,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("promotes a single bucket to a bitmap on a second distinct record")
 		void shouldPromoteOnSecondRecord() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			assertStateAfterCommit(
 				tree,
 				tested -> {
@@ -315,7 +336,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("keeps a single bucket compact when re-adding its sole record")
 		void shouldStaySingleWhenReaddingSameRecord() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(5, 100);
 			tree.addRecord(5, 100);
 			assertEquals(1, tree.cardinalityOf(5));
@@ -325,7 +348,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("creates a single bucket from a one-element vararg, a multi from many")
 		void shouldHandleVarargAdd() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(1, new int[]{10});
 			tree.addRecord(2, 20, 21, 22);
 			assertInstanceOf(
@@ -338,7 +363,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("keeps a single bucket compact when the only vararg id is the held one")
 		void shouldStaySingleWhenVarargReaddsSameRecord() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(5, 100);
 			tree.addRecord(5, new int[]{100});
 			assertEquals(1, tree.cardinalityOf(5));
@@ -348,7 +375,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("promotes a single bucket when a vararg add includes other ids")
 		void shouldPromoteOnVarargWithOtherIds() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(5, 100);
 			tree.addRecord(5, 100, 200);
 			assertEquals(2, tree.cardinalityOf(5));
@@ -358,14 +387,18 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("rejects an empty vararg add")
 		void shouldRejectEmptyVarargAdd() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
-			assertThrows(IllegalArgumentException.class, () -> tree.addRecord(5, new int[0]));
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+			assertThrows(IllegalArgumentException.class, () -> tree.addRecord(5));
 		}
 
 		@Test
 		@DisplayName("splits a leaf when capacity is exceeded")
 		void shouldSplitLeafWhenFull() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			assertStateAfterCommit(
 				tree,
 				tested -> {
@@ -384,7 +417,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("stays balanced over a long ascending run")
 		void shouldStayBalanced() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			final AtomicReference<int[]> keys = new AtomicReference<>(new int[0]);
 			assertStateAfterCommit(
 				tree,
@@ -409,7 +444,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("reports absence with empty bitmap, zero cardinality and contains==false")
 		void shouldReportAbsence() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(5, 50);
 			assertSame(EmptyBitmap.INSTANCE, tree.getRecordsEqualTo(9));
 			assertEquals(0, tree.cardinalityOf(9));
@@ -420,7 +457,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("treats null lookups as absent")
 		void shouldHandleNullLookups() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(5, 50);
 			assertSame(EmptyBitmap.INSTANCE, tree.getRecordsEqualTo(null));
 			assertEquals(0, tree.cardinalityOf(null));
@@ -430,7 +469,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("counts total records across single and multi buckets")
 		void shouldCountRecords() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(1, 10);
 			tree.addRecord(2, 20, 21, 22);
 			tree.addRecord(3, 30);
@@ -444,9 +485,174 @@ class TransactionalBucketBPlusTreeTest {
 	class RemoveOperationsTest {
 
 		@Test
+		@DisplayName("removing records of an absent value in a transaction opens no write layer on its leaf")
+		void shouldOpenNoWriteLayerWhenRemovingRecordsOfAbsentValue() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+			tree.addRecord(1, 10);
+			tree.addRecord(2, 20);
+			// both keys fit one leaf, so the root IS the leaf every removal below lands on
+			final BPlusLeafTreeNode<Integer> leaf = (BPlusLeafTreeNode<Integer>) tree.getRoot();
+			assertStateAfterCommit(
+				tree,
+				tested -> {
+					tested.removeRecord(99, 10);
+					assertNull(
+						Transaction.getTransactionalMemoryLayerIfExists(leaf),
+						"an absent key must be settled on the current state: no layer opened, nothing copied"
+					);
+				},
+				(original, committed) -> {
+					assertEquals(2, committed.bucketCount());
+					verifyTreeConsistency(committed, 1, 2);
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("removing records of a present value in a transaction writes through a layer on its leaf")
+		void shouldWriteThroughLayerWhenRemovingRecordsOfPresentValue() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+			tree.addRecord(1, 10);
+			tree.addRecord(2, 20);
+			// both keys fit one leaf, so the root IS the leaf every removal below lands on
+			final BPlusLeafTreeNode<Integer> leaf = (BPlusLeafTreeNode<Integer>) tree.getRoot();
+			assertStateAfterCommit(
+				tree,
+				tested -> {
+					tested.removeRecord(1, 10);
+					assertNotNull(
+						Transaction.getTransactionalMemoryLayerIfExists(leaf),
+						"a removal that changes the leaf must write into the transaction's layer, not the shared node"
+					);
+				},
+				(original, committed) -> {
+					assertEquals(2, original.bucketCount());
+					verifyTreeConsistency(original, 1, 2);
+					assertEquals(1, committed.bucketCount());
+					verifyTreeConsistency(committed, 2);
+				}
+			);
+		}
+
+		@Test
+		@DisplayName(
+			"removing records of a value after an insert in the same transaction shifted it removes from that value"
+		)
+		void shouldRemoveRecordsOfValueWhosePositionAnEarlierInsertShifted() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				8, Integer.class, null
+			);
+			tree.addRecord(2, 20);
+			tree.addRecord(4, 40);
+			tree.addRecord(6, 60);
+			assertEquals(
+				1, tree.enumerateLeaves().size(), "all values must share one leaf for the insert to shift one"
+			);
+			assertStateAfterCommit(
+				tree,
+				tested -> {
+					// the insert moves value 4 from the second to the third slot of the transaction's layer
+					tested.addRecord(1, 10);
+					tested.removeRecord(4, 40);
+				},
+				(original, committed) -> {
+					assertEquals(3, original.bucketCount());
+					verifyTreeConsistency(original, 2, 4, 6);
+					assertEquals(3, committed.bucketCount());
+					verifyTreeConsistency(committed, 1, 2, 6);
+					assertArrayEquals(new int[]{20}, recordsOf(committed, 2));
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("removing records of a value added earlier in the same transaction removes them")
+		void shouldRemoveRecordsOfValueAddedEarlierInSameTransaction() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				8, Integer.class, null
+			);
+			tree.addRecord(2, 20);
+			tree.addRecord(4, 40);
+			tree.addRecord(6, 60);
+			assertStateAfterCommit(
+				tree,
+				tested -> {
+					// value 5 lives only in the transaction's layer, never in the shared node
+					tested.addRecord(5, 50, 51);
+					tested.removeRecord(5, 50, 51);
+					assertFalse(tested.contains(5), "the bucket must be gone from the transaction's own view");
+				},
+				(original, committed) -> {
+					assertEquals(3, committed.bucketCount());
+					verifyTreeConsistency(committed, 2, 4, 6);
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("removing the last record of a value twice in one transaction deletes the bucket once")
+		void shouldDeleteBucketOnceWhenLastRecordRemovedTwiceInSameTransaction() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				8, Integer.class, null
+			);
+			tree.addRecord(2, 20);
+			tree.addRecord(4, 40);
+			// the successor shares the removed record, so a second removal landing on it would show
+			tree.addRecord(6, 40, 60);
+			assertStateAfterCommit(
+				tree,
+				tested -> {
+					tested.removeRecord(4, 40);
+					// the value is still in the shared node, but no longer in the transaction's layer, where its slot
+					// is now held by the successor
+					tested.removeRecord(4, 40);
+				},
+				(original, committed) -> {
+					assertEquals(3, original.bucketCount());
+					verifyTreeConsistency(original, 2, 4, 6);
+					assertEquals(2, committed.bucketCount());
+					verifyTreeConsistency(committed, 2, 6);
+					assertArrayEquals(new int[]{40, 60}, recordsOf(committed, 6));
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("removing records of an absent value outside a transaction flags no leaf for re-emission")
+		void shouldFlagNoLeafDirtyWhenRemovingRecordsOfAbsentValue() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+			for (int value = 0; value < 40; value += 2) {
+				tree.addRecord(value, value * 10);
+			}
+			final List<? extends PagedLeafHandle> handles = tree.leafPageHandles();
+			assertTrue(handles.size() > 2, "Test needs a multi-leaf tree so the absent value lands on an inner leaf");
+			// model a flush: every leaf gets a page and is clean afterwards
+			for (int i = 0; i < handles.size(); i++) {
+				handles.get(i).setPageSequence(i);
+				handles.get(i).clearDirty();
+			}
+
+			// an odd value falls between two present values of some leaf, which must stay untouched
+			tree.removeRecord(21, 210);
+
+			for (final PagedLeafHandle handle : tree.leafPageHandles()) {
+				assertFalse(handle.isDirty(), "A removal that changed nothing must not flag its leaf for re-emission");
+			}
+			assertEquals(20, tree.bucketCount());
+		}
+
+		@Test
 		@DisplayName("deletes a single bucket when its sole record is removed")
 		void shouldDeleteSingleBucket() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			assertStateAfterCommit(
 				tree,
 				tested -> {
@@ -466,7 +672,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("removes a single record from a multi bucket and keeps the bucket")
 		void shouldRemoveFromMultiBucket() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(5, 100, 200, 300);
 			tree.removeRecord(5, 200);
 			assertEquals(2, tree.cardinalityOf(5));
@@ -476,7 +684,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("deletes a multi bucket when its last record is removed")
 		void shouldDeleteMultiBucketWhenEmptied() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(5, 100, 200);
 			tree.removeRecord(5, 100, 200);
 			assertFalse(tree.contains(5));
@@ -486,7 +696,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("does not demote mid-operation on a non-transactional remove (demotion is deferred to commit)")
 		void shouldNotDemoteOnNonTransactionalRemove() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(5, 100, 200);
 			tree.removeRecord(5, 200);
 			assertEquals(1, tree.cardinalityOf(5));
@@ -502,7 +714,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("is a no-op when removing a non-existent value")
 		void shouldNoOpOnRemoveOfMissingValue() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(5, 100);
 			tree.removeRecord(9, 999);
 			assertEquals(1, tree.bucketCount());
@@ -512,7 +726,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("is a no-op when removing a record id absent from the bucket")
 		void shouldNoOpOnRemoveOfMissingRecord() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(5, 100);
 			tree.removeRecord(5, 999);
 			assertEquals(1, tree.cardinalityOf(5));
@@ -522,15 +738,50 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("rejects an empty vararg remove")
 		void shouldRejectEmptyVarargRemove() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(5, 100);
-			assertThrows(IllegalArgumentException.class, () -> tree.removeRecord(5, new int[0]));
+			assertThrows(IllegalArgumentException.class, () -> tree.removeRecord(5));
+		}
+
+		@Test
+		@DisplayName("a tree drained to empty still answers every session-free walk")
+		void shouldAnswerEverySessionFreeWalkOnATreeDrainedToEmpty() {
+			// A full drain collapses the spine level by level, and BOTH merge directions finish by emptying their
+			// donor with `setPeek(-1)` one statement before `consolidate` unlinks it. This is the negative control
+			// for `isEmptiedSubtree`: a legitimately empty leaf carries exactly the `peek == -1` an emptied donor
+			// does, so a walk that steps over emptied subtrees must still answer `0` here rather than skipping its
+			// way into a wrong answer or failing outright. `shouldConsolidateOnDeletes` drains only half the
+			// buckets, and `shouldDeleteMultiBucketWhenEmptied` drains fully but never walks afterwards.
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+			for (int i = 1; i <= 30; i++) {
+				tree.addRecord(i, i * 10);
+			}
+			assertEquals(30, tree.recordCount(), "the fixture must fill the tree before it drains it");
+			for (int i = 1; i <= 30; i++) {
+				tree.removeRecord(i, i * 10);
+			}
+
+			assertEquals(0, tree.size(), "every bucket was removed");
+			assertEquals(0, tree.recordCount(), "the forward walk must reach the end of a drained tree");
+			assertFalse(tree.cursor().next(), "the forward cursor must be exhausted immediately");
+			assertFalse(tree.reverseCursor().next(), "the reverse cursor must be exhausted immediately");
+			assertFalse(tree.cursor(1).next(), "the keyed cursor must be exhausted immediately");
+			assertTrue(
+				tree.getHeapSizeInBytes(element -> 0L) > 0,
+				"the heap walk must still price a drained tree rather than fail on it"
+			);
 		}
 
 		@Test
 		@DisplayName("collapses tree structure as buckets are deleted")
 		void shouldConsolidateOnDeletes() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			final AtomicReference<TreeSet<Integer>> keys = new AtomicReference<>(new TreeSet<>());
 			assertStateAfterCommit(
 				tree,
@@ -558,7 +809,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("demotes a multi bucket drained to a single record back to the primitive single form at commit")
 		void shouldDemoteMultiBucketDrainedToSingleAtCommit() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(9, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				9, Integer.class, null
+			);
 			assertStateAfterCommit(
 				tree,
 				tested -> {
@@ -579,7 +832,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("demotes keeping the surviving record, not the first promoted one")
 		void shouldDemoteKeepingTheSurvivingRecordNotTheFirstPromotedOne() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(9, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				9, Integer.class, null
+			);
 			assertStateAfterCommit(
 				tree,
 				tested -> {
@@ -601,7 +856,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("demotes at most once even when the bucket oscillates across the 1/2 boundary within a transaction")
 		void shouldNotOscillateWhenCrossingBoundaryRepeatedlyWithinTransaction() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(9, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				9, Integer.class, null
+			);
 			assertStateAfterCommit(
 				tree,
 				tested -> {
@@ -625,7 +882,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("demotes several buckets and keeps a multi bucket co-located in the same leaf")
 		void shouldDemoteMultipleBucketsAndKeepAMultiBucketInSameLeaf() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(9, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				9, Integer.class, null
+			);
 			assertStateAfterCommit(
 				tree,
 				tested -> {
@@ -655,7 +914,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("keeps a multi bucket that is reduced but not drained to a single record")
 		void shouldKeepMultiBucketWhenNotDrainedToSingle() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(9, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				9, Integer.class, null
+			);
 			assertStateAfterCommit(
 				tree,
 				tested -> {
@@ -676,7 +937,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("demotes a leftover cardinality-1 multi bitmap on a leaf touched for another bucket")
 		void shouldDemoteLeftoverSingleBitmapOnTouchedLeaf() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(9, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				9, Integer.class, null
+			);
 			// establish a cardinality-1 MULTI bitmap out-of-transaction: the non-transactional remove keeps the bitmap
 			// (demotion is a commit-time concern), so bucket 1 holds a size-1 bitmap {10}, NOT a primitive single
 			tree.addRecord(1, 10, 20);
@@ -704,7 +967,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("demotes when the surviving record is a negative primary key (setAt narrowing boundary)")
 		void shouldDemoteWhenSurvivingRecordIsANegativePrimaryKey() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(9, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				9, Integer.class, null
+			);
 			assertStateAfterCommit(
 				tree,
 				tested -> {
@@ -719,7 +984,9 @@ class TransactionalBucketBPlusTreeTest {
 				}
 			);
 			// a realistic externally-assigned negative pk as the survivor
-			final TransactionalBucketBPlusTree<Integer> tree2 = new TransactionalBucketBPlusTree<>(9, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree2 = new TransactionalBucketBPlusTree<>(
+				9, Integer.class, null
+			);
 			assertStateAfterCommit(
 				tree2,
 				tested -> {
@@ -736,7 +1003,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("demotes a drained bucket on a leaf that also splits in the same transaction")
 		void shouldDemoteWhenLeafSplitsInSameTransaction() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			// base: a full leaf (3 buckets) carrying a multi bucket; the transaction both drains it and splits the leaf
 			tree.addRecord(1, 10, 11);
 			tree.addRecord(2, 20);
@@ -823,7 +1092,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("moves multi buckets across leaves during rebalancing")
 		void shouldRebalanceMultiBuckets() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			final TreeSet<Integer> remaining = new TreeSet<>();
 			assertStateAfterCommit(
 				tree,
@@ -926,7 +1197,9 @@ class TransactionalBucketBPlusTreeTest {
 		void shouldEnsureOverflowWhenStealingMultiFromSibling() {
 			// hand-build a layout where a single-only leaf is adjacent to a leaf owning a multi bucket; deleting from
 			// the single-only leaf makes it underflow and steal the multi bucket - exercising ensureOverflowForSteal
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(1, 10);
 			tree.addRecord(2, 20);
 			tree.addRecord(3, 30);
@@ -953,7 +1226,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("splits a leaf containing multi buckets inside a txn and commits correctly")
 		void shouldSplitLeafWithMultiBucketsInTransaction() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			final TreeSet<Integer> keys = new TreeSet<>();
 			assertStateAfterCommit(
 				tree,
@@ -982,7 +1257,9 @@ class TransactionalBucketBPlusTreeTest {
 		@DisplayName("relocates a multi bucket whose bitmap was mutated earlier in the same txn")
 		void shouldRelocateMultiBucketMutatedEarlierInTransaction() {
 			// base layout: a multi bucket whose bitmap layer will be OPENED (mutated) before the move forces it across
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(1, 10);
 			tree.addRecord(2, 20);
 			tree.addRecord(3, 30, 31);
@@ -1018,7 +1295,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("forward cursor yields buckets ascending with correct representation")
 		void shouldIterateForward() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(3, 30);
 			tree.addRecord(1, 10, 11);
 			tree.addRecord(2, 20);
@@ -1044,7 +1323,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("reverse cursor yields buckets descending")
 		void shouldIterateReverse() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			for (int i = 1; i <= 10; i++) {
 				tree.addRecord(i, i * 10);
 			}
@@ -1059,7 +1340,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("from-key cursor starts at the first bucket >= the key")
 		void shouldIterateFromKey() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			for (int i = 0; i < 20; i += 2) {
 				tree.addRecord(i, i * 10);
 			}
@@ -1075,7 +1358,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("from-key cursor on a present key starts at that key")
 		void shouldIterateFromPresentKey() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			for (int i = 1; i <= 10; i++) {
 				tree.addRecord(i, i * 10);
 			}
@@ -1090,7 +1375,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("cursors over an empty tree yield nothing")
 		void shouldIterateEmptyTree() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			assertFalse(tree.cursor().next());
 			assertFalse(tree.reverseCursor().next());
 		}
@@ -1103,7 +1390,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("stores Integer.MIN_VALUE and -1 as single records")
 		void shouldStoreNegativeSingleRecords() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(1, Integer.MIN_VALUE);
 			tree.addRecord(2, -1);
 			assertInstanceOf(SingleRecordBitmap.class, tree.getRecordsEqualTo(1));
@@ -1115,7 +1404,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("promotes a bucket holding a negative single to a multi with another negative")
 		void shouldPromoteWithNegativeRecords() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(1, Integer.MIN_VALUE);
 			tree.addRecord(1, -1);
 			assertEquals(2, tree.cardinalityOf(1));
@@ -1127,7 +1418,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("creates and removes a multi bucket with negative members")
 		void shouldHandleNegativeMultiMembers() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(5, Integer.MIN_VALUE, -1, 0, 1);
 			assertEquals(4, tree.cardinalityOf(5));
 			tree.removeRecord(5, Integer.MIN_VALUE);
@@ -1140,7 +1433,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("deletes a single bucket holding a negative pk")
 		void shouldDeleteNegativeSingleBucket() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(1, -1);
 			tree.addRecord(2, 20);
 			tree.removeRecord(1, -1);
@@ -1156,7 +1451,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("isolates a pre-commit reader snapshot from writer mutations")
 		void shouldIsolateReaderSnapshot() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(1, 10);
 			tree.addRecord(2, 20);
 			assertStateAfterCommit(
@@ -1183,7 +1480,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("rolls back all changes, leaving the original untouched")
 		void shouldRollback() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(1, 10);
 			tree.addRecord(2, 20);
 			assertStateAfterRollback(
@@ -1205,7 +1504,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("deep-commits a mutated overflow bitmap")
 		void shouldDeepCommitMutatedOverflow() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(5, 100, 200);
 			assertStateAfterCommit(
 				tree,
@@ -1225,7 +1526,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("promotes a single bucket to multi within a transaction and commits it")
 		void shouldCommitPromotionInTransaction() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(5, 100);
 			assertStateAfterCommit(
 				tree,
@@ -1242,7 +1545,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("deletes a multi bucket inside a txn without leaving a stale layer")
 		void shouldDeleteMultiBucketThenCommit() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(1, 10);
 			tree.addRecord(5, 100, 200);
 			tree.addRecord(9, 90);
@@ -1266,7 +1571,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("deletes a freshly-created multi bucket inside the same txn and commits")
 		void shouldDeleteFreshMultiBucketThenCommit() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(1, 10);
 			tree.addRecord(9, 90);
 			assertStateAfterCommit(
@@ -1281,6 +1588,326 @@ class TransactionalBucketBPlusTreeTest {
 					verifyTreeConsistency(committed, 1, 9);
 				}
 			);
+		}
+	}
+
+	@Nested
+	@DisplayName("Bucket count MVCC")
+	class BucketCountMvccTest {
+
+		/**
+		 * Reads the tree's bucket count on a thread that has **no transaction bound**, which is the shape the
+		 * statistics and management walks take: a request thread asking a live tree how many buckets it holds while
+		 * another thread's transaction is mutating it. Such a reader must always see the committed count, never the
+		 * writer's in-flight one.
+		 *
+		 * @param tree the tree to interrogate
+		 * @return the bucket count as seen with no transaction bound
+		 * @throws InterruptedException when the reading thread is interrupted while being joined
+		 */
+		private static int bucketCountWithoutTransaction(@Nonnull TransactionalBucketBPlusTree<?> tree)
+			throws InterruptedException {
+			final AtomicInteger seen = new AtomicInteger();
+			final AtomicReference<Throwable> failure = new AtomicReference<>();
+			final Thread reader = new Thread(() -> seen.set(tree.bucketCount()));
+			// without this the reader's own failure would be swallowed and reported as a count of zero, hiding the very
+			// thing this helper probes behind an unrelated "expected 3 but was 0"
+			reader.setUncaughtExceptionHandler((thread, ex) -> failure.set(ex));
+			reader.start();
+			reader.join();
+			final Throwable readerFailure = failure.get();
+			if (readerFailure != null) {
+				throw new IllegalStateException("the session-free reader failed to read the count", readerFailure);
+			}
+			return seen.get();
+		}
+
+		/**
+		 * Renders the tree's bucket count together with the keys its forward cursor yields, as a single
+		 * `.equals`-comparable value. Pairing the two is what lets a savepoint assertion fail on a count that was
+		 * restored out of step with the node graph it is supposed to describe — a count-only oracle cannot see that,
+		 * and a contents-only oracle cannot see it either.
+		 *
+		 * @param tree the tree to read
+		 * @return the bucket count and the cursor keys, rendered as `count:key,key,...`
+		 */
+		@Nonnull
+		private static String countAndKeysOf(@Nonnull TransactionalBucketBPlusTree<Integer> tree) {
+			final StringBuilder sb = new StringBuilder(64).append(tree.bucketCount()).append(':');
+			final BucketCursor<Integer> cursor = tree.cursor();
+			while (cursor.next()) {
+				sb.append(cursor.value()).append(',');
+			}
+			return sb.toString();
+		}
+
+		@Test
+		@DisplayName("a transaction sees its own count while a session-free reader still sees the committed one")
+		void shouldIsolateTheBucketCountFromASessionFreeReader() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+			tree.addRecord(1, 10);
+			tree.addRecord(2, 20);
+			tree.addRecord(3, 30);
+
+			assertStateAfterCommit(
+				tree,
+				tested -> {
+					try {
+						// two buckets born inside the transaction, one through each of the two `addRecord` overloads -
+						// both are distinct increment sites
+						tested.addRecord(4, 40);
+						tested.addRecord(5, 50, 51);
+						assertEquals(5, tested.bucketCount(), "the writer must see its own inserts");
+						assertEquals(
+							3, bucketCountWithoutTransaction(tested),
+							"a reader resolving no transaction must still see the committed count"
+						);
+
+						// and one bucket deleted inside it - the decrement has to be visible to the writer alone too
+						tested.removeRecord(1, 10);
+						assertEquals(4, tested.bucketCount(), "the writer must see its own removal");
+						assertEquals(
+							3, bucketCountWithoutTransaction(tested),
+							"a removal inside the transaction must not move the committed count either"
+						);
+					} catch (InterruptedException ex) {
+						Thread.currentThread().interrupt();
+						throw new IllegalStateException("interrupted while reading the count off-transaction", ex);
+					}
+				},
+				(original, committed) -> {
+					assertEquals(3, original.bucketCount(), "the pre-merge tree keeps reporting the committed count");
+					assertEquals(4, committed.bucketCount(), "the merged tree carries the in-transaction count");
+					verifyTreeConsistency(committed, 2, 3, 4, 5);
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("a rolled-back transaction leaves the committed count untouched")
+		void shouldLeaveTheCommittedBucketCountUntouchedOnRollback() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+			for (int i = 0; i < 6; i++) {
+				tree.addRecord(i, i * 10);
+			}
+
+			assertStateAfterRollback(
+				tree,
+				tested -> {
+					tested.addRecord(100, 1_000);
+					tested.addRecord(101, 1_010);
+					tested.removeRecord(0, 0);
+					assertEquals(7, tested.bucketCount(), "the transaction must see its own count while it runs");
+				},
+				(original, committed) -> assertEquals(
+					6, original.bucketCount(),
+					"a rolled-back transaction must not have moved the committed count"
+				)
+			);
+		}
+
+		@Test
+		@DisplayName("dropping a tree's layers inside a transaction gives its count back and sweeps clean")
+		void shouldGiveTheBucketCountBackWhenTheLayerIsDropped() {
+			// the outer tree is never touched - it only provides the transactional context that drives the commit sweep
+			final TransactionalBucketBPlusTree<Integer> outer = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+			final TransactionalBucketBPlusTree<Integer> discarded =
+				new TransactionalBucketBPlusTree<>(3, Integer.class, null);
+			for (int i = 0; i < 6; i++) {
+				discarded.addRecord(i, i * 10);
+			}
+
+			assertStateAfterCommit(
+				outer,
+				tested -> {
+					// two births and one death, so the in-transaction count (7) differs from the committed one (6) and
+					// the assertion after the drop can tell the two apart
+					discarded.addRecord(100, 1_000);
+					discarded.addRecord(101, 1_010);
+					discarded.removeRecord(0, 0);
+					assertEquals(7, discarded.bucketCount(), "the transaction must see its own count before the drop");
+					// dropping the layers must release the tree's OWN bucket-count layer too - if it did not, the sweep
+					// below would refuse the commit with StaleTransactionMemoryException
+					discarded.removeLayer(Transaction.getTransactionalLayerMaintainer());
+					assertEquals(
+						6, discarded.bucketCount(),
+						"a dropped layer must give the committed count back, not keep the in-transaction one"
+					);
+					// the count fell back to the committed value - so must the graph it counts; the consistency report
+					// walks both cursors and cross-checks the walked bucket count against the one just asserted
+					verifyTreeConsistency(discarded, 0, 1, 2, 3, 4, 5);
+				},
+				(original, committed) -> assertEquals(0, committed.bucketCount())
+			);
+
+			assertEquals(6, discarded.bucketCount(), "the discarded tree keeps its pre-transaction committed count");
+		}
+
+		@Test
+		@DisplayName("a transaction that changes the count registers a layer of its own and the commit sweeps it")
+		void shouldRegisterAndSweepTheTreesOwnBucketCountLayer() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+			tree.addRecord(1, 10);
+
+			assertStateAfterCommit(
+				tree,
+				tested -> {
+					assertNull(
+						Transaction.getTransactionalMemoryLayerIfExists(tested),
+						"a transaction that has not moved the count must not have opened a layer for it"
+					);
+					assertEquals(1, tested.bucketCount(), "and a bare read must not open one either");
+					assertNull(Transaction.getTransactionalMemoryLayerIfExists(tested));
+
+					tested.addRecord(2, 20);
+					final BucketCountChanges layer = Transaction.getTransactionalMemoryLayerIfExists(tested);
+					assertNotNull(layer, "a bucket born inside the transaction must open the tree's own count layer");
+					assertEquals(2, layer.getBucketCount());
+				},
+				// the harness verifies the whole transactional memory was swept - a tree-level layer left ALIVE would
+				// fail the commit here rather than reach these assertions
+				(original, committed) -> {
+					assertEquals(1, original.bucketCount());
+					assertEquals(2, committed.bucketCount());
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("a savepoint rollback returns the count to the value it had when the savepoint opened")
+		void shouldRestoreTheBucketCountOnSavepointRollback() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+			tree.addRecord(1, 10);
+
+			// the baseline insert opens the count layer BEFORE the savepoint, so the rollback has to restore that layer
+			// from its memento rather than take the cheaper drop-a-layer-created-inside-the-savepoint arm
+			assertSavepointRollbackRestores(
+				tree,
+				t -> t.addRecord(2, 20),
+				BucketCountMvccTest::countAndKeysOf,
+				t -> {
+					t.addRecord(3, 30);
+					t.addRecord(4, 40);
+					t.removeRecord(1, 10);
+					assertEquals(3, t.bucketCount(), "the savepoint's own changes must be visible while it is open");
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("a savepoint rollback drops a count layer that was born inside it")
+		void shouldDropTheBucketCountLayerBornInsideTheSavepoint() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+			tree.addRecord(1, 10);
+
+			// the baseline only adds a record to an EXISTING bucket, so it opens the leaf's own layer while leaving the
+			// count untouched - no count layer exists when the savepoint opens, and the rollback therefore has to drop
+			// the layer born inside it entirely rather than restore it from a memento
+			assertSavepointRollbackRestores(
+				tree,
+				t -> {
+					t.addRecord(1, 11);
+					assertNull(
+						Transaction.getTransactionalMemoryLayerIfExists(t),
+						"a mutation that creates no bucket must not open the count layer"
+					);
+				},
+				BucketCountMvccTest::countAndKeysOf,
+				t -> {
+					t.addRecord(2, 20);
+					t.addRecord(3, 30);
+					assertEquals(
+						3, t.bucketCount(),
+						"the buckets born inside the savepoint are visible while it is open"
+					);
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("a committed savepoint keeps the count it moved to")
+		void shouldKeepTheBucketCountWhenTheSavepointIsCommitted() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+			tree.addRecord(1, 10);
+
+			assertSavepointCommitKeeps(
+				tree,
+				t -> t.addRecord(2, 20),
+				BucketCountMvccTest::countAndKeysOf,
+				t -> {
+					// a NON-ZERO net count change: the harness captures the oracle AFTER these operations, so a
+					// commitSavepoint that wrongly restored the memento (count 2, keys 1,2) instead of releasing it
+					// would be visible here as a mismatch against the count 3, keys 2,3,4 it must keep
+					t.addRecord(3, 30);
+					t.addRecord(4, 40);
+					t.removeRecord(1, 10);
+				}
+			);
+		}
+	}
+
+	@Nested
+	@DisplayName("Bucket count diff layer")
+	class BucketCountChangesTest {
+
+		@Test
+		@DisplayName("counts up and down from the committed value it was created with")
+		void shouldCountUpAndDownFromTheCommittedValue() {
+			final BucketCountChanges layer = new BucketCountChanges(7);
+			assertEquals(7, layer.getBucketCount());
+
+			layer.increment();
+			layer.increment();
+			layer.decrement();
+
+			assertEquals(8, layer.getBucketCount());
+		}
+
+		@Test
+		@DisplayName("restores the same memento any number of times")
+		void shouldRestoreTheSameMementoRepeatedly() {
+			final BucketCountChanges layer = new BucketCountChanges(7);
+			layer.increment();
+			final BucketCountMemento memento = layer.snapshot();
+			assertEquals(8, memento.bucketCount());
+
+			layer.increment();
+			layer.increment();
+			layer.restore(memento);
+			assertEquals(8, layer.getBucketCount(), "the first restore must return the captured count");
+
+			// the memento holds a primitive, so it is untouched by either the mutations above or the restore itself
+			layer.decrement();
+			layer.decrement();
+			layer.restore(memento);
+			assertEquals(8, layer.getBucketCount(), "the same memento must still be faithful on a second restore");
+			assertEquals(8, memento.bucketCount(), "a restore must not consume the memento");
+		}
+
+		@Test
+		@DisplayName("refuses to count below zero")
+		void shouldRefuseToCountBelowZero() {
+			final BucketCountChanges layer = new BucketCountChanges(1);
+			layer.decrement();
+			assertEquals(0, layer.getBucketCount(), "the last bucket the layer saw may still be counted away");
+
+			// a count that outlives the buckets it counts would surface far from its cause - as a wrong distinct value
+			// count reported to the user, and as an estimated path length silently collapsing through NaN to zero
+			assertThrows(GenericEvitaInternalError.class, layer::decrement);
 		}
 	}
 
@@ -1310,8 +1937,12 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("returns a stable and unique id across instances")
 		void shouldReturnStableAndUniqueId() {
-			final TransactionalBucketBPlusTree<Integer> tree1 = new TransactionalBucketBPlusTree<>(3, Integer.class);
-			final TransactionalBucketBPlusTree<Integer> tree2 = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree1 = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+			final TransactionalBucketBPlusTree<Integer> tree2 = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 
 			final long id1 = tree1.getId();
 			final long id2 = tree2.getId();
@@ -1326,7 +1957,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("commits a leaf-only-root tree through the leaf branch")
 		void shouldCommitTreeWithSingleLeafRoot() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			// a single bucket keeps the root a leaf
 			assertStateAfterCommit(
 				tree,
@@ -1343,7 +1976,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("yields a different instance with a distinct id after a committing mutation")
 		void shouldReturnDifferentInstanceAfterCommit() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			assertStateAfterCommit(
 				tree,
 				tested -> tested.addRecord(1, 10),
@@ -1432,13 +2067,21 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("rejects a block size below 3")
 		void shouldRejectTooSmallBlockSize() {
-			assertThrows(Exception.class, () -> new TransactionalBucketBPlusTree<>(2, Integer.class));
+			assertThrows(Exception.class, () -> new TransactionalBucketBPlusTree<>(2, Integer.class, null));
 		}
 
+		/**
+		 * Builds a tree from a valid set of explicit block sizes and proves it accepts a record, as the counterpart of
+		 * the rejection cases around it.
+		 */
 		@Test
-		@DisplayName("accepts the default-block-size constructor")
-		void shouldAcceptDefaultConstructor() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(Integer.class);
+		@DisplayName("accepts a valid set of explicit block sizes")
+		void shouldAcceptValidExplicitBlockSizes() {
+			final TransactionalBucketBPlusTree<Integer> tree =
+				new TransactionalBucketBPlusTree<>(
+					64, 31, 31, 15, Integer.class, null,
+					capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
+				);
 			tree.addRecord(1, 10);
 			assertEquals(1, tree.bucketCount());
 		}
@@ -1449,7 +2092,10 @@ class TransactionalBucketBPlusTreeTest {
 			// internalNodeBlockSize must be odd
 			assertThrows(
 				GenericEvitaInternalError.class,
-				() -> new TransactionalBucketBPlusTree<>(4, 1, 4, 1, Integer.class, null)
+				() -> new TransactionalBucketBPlusTree<>(
+					4, 1, 4, 1, Integer.class, null,
+					capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
+				)
 			);
 		}
 
@@ -1459,7 +2105,10 @@ class TransactionalBucketBPlusTreeTest {
 			// internalNodeBlockSize must not exceed valueBlockSize
 			assertThrows(
 				GenericEvitaInternalError.class,
-				() -> new TransactionalBucketBPlusTree<>(3, 1, 5, 1, Integer.class, null)
+				() -> new TransactionalBucketBPlusTree<>(
+					3, 1, 5, 1, Integer.class, null,
+					capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
+				)
 			);
 		}
 
@@ -1468,7 +2117,10 @@ class TransactionalBucketBPlusTreeTest {
 		void shouldRejectMinValueBlockSizeBelowOne() {
 			assertThrows(
 				GenericEvitaInternalError.class,
-				() -> new TransactionalBucketBPlusTree<>(3, 0, 3, 1, Integer.class, null)
+				() -> new TransactionalBucketBPlusTree<>(
+					3, 0, 3, 1, Integer.class, null,
+					capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
+				)
 			);
 		}
 
@@ -1478,7 +2130,10 @@ class TransactionalBucketBPlusTreeTest {
 			// valueBlockSize=3, ceil(3/2)-1 = 1, so minValueBlockSize=2 is invalid
 			assertThrows(
 				GenericEvitaInternalError.class,
-				() -> new TransactionalBucketBPlusTree<>(3, 2, 3, 1, Integer.class, null)
+				() -> new TransactionalBucketBPlusTree<>(
+					3, 2, 3, 1, Integer.class, null,
+					capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
+				)
 			);
 		}
 
@@ -1487,22 +2142,10 @@ class TransactionalBucketBPlusTreeTest {
 		void shouldRejectKeyTypeImplementingTransactionalLayerProducer() {
 			assertThrows(
 				GenericEvitaInternalError.class,
-				() -> new TransactionalBucketBPlusTree<>(3, TransactionalComparableKey.class)
+				() -> new TransactionalBucketBPlusTree<>(3, TransactionalComparableKey.class, null)
 			);
 		}
 
-		@Test
-		@DisplayName("exposes the configured block sizes through its getters")
-		void shouldExposeConfiguredBlockSizes() {
-			final TransactionalBucketBPlusTree<Integer> tree =
-				new TransactionalBucketBPlusTree<>(7, 2, 7, 2, Integer.class, null);
-			assertEquals(7, tree.getValueBlockSize());
-			assertEquals(2, tree.getMinValueBlockSize());
-			assertEquals(7, tree.getInternalNodeBlockSize());
-			assertEquals(2, tree.getMinInternalNodeBlockSize());
-			assertSame(Integer.class, tree.getKeyType());
-			assertEquals(0, tree.bucketCount());
-		}
 	}
 
 	@Nested
@@ -1519,7 +2162,7 @@ class TransactionalBucketBPlusTreeTest {
 		 */
 		private static void runTransactionalChurn(long seed, int blockSize) {
 			final TransactionalBucketBPlusTree<Integer> tree =
-				new TransactionalBucketBPlusTree<>(blockSize, Integer.class);
+				new TransactionalBucketBPlusTree<>(blockSize, Integer.class, null);
 			final TreeMap<Integer, TreeSet<Integer>> oracle = new TreeMap<>();
 			final Random random = new Random(seed);
 			assertStateAfterCommit(
@@ -1613,7 +2256,9 @@ class TransactionalBucketBPlusTreeTest {
 		 * @param seed the random seed
 		 */
 		private static void runChurn(long seed) {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			final TreeMap<Integer, TreeSet<Integer>> oracle = new TreeMap<>();
 			final Random random = new Random(seed);
 			for (int op = 0; op < 400; op++) {
@@ -1712,7 +2357,8 @@ class TransactionalBucketBPlusTreeTest {
 			// internal-node block size is a fixed odd value (its own constraint, must not exceed the leaf block size);
 			// only the leaf block size + minimum vary, since the bug lives entirely in the leaf overflow column
 			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
-				valueBlockSize, minBlockSize, 3, 1, Integer.class, null
+				valueBlockSize, minBlockSize, 3, 1, Integer.class, null,
+				capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
 			);
 			final int n = 60;
 			final TreeMap<Integer, TreeSet<Integer>> oracle = new TreeMap<>();
@@ -1797,11 +2443,13 @@ class TransactionalBucketBPlusTreeTest {
 		@DisplayName("round-trips a tree whose root is a single leaf")
 		@Tag(INDEXING)
 		void shouldRoundTripSingleLeafTree() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(5, 50);
 			tree.addRecord(1, 10);
 			assertEquals(1, tree.enumerateLeaves().size(), "Fixture should be a single-leaf tree.");
-			assertRoundTrip(tree, new int[] {1, 5});
+			assertRoundTrip(tree, 1, 5);
 		}
 
 		@Test
@@ -1816,9 +2464,11 @@ class TransactionalBucketBPlusTreeTest {
 		@DisplayName("round-trips an empty tree exposing a single empty leaf")
 		@Tag(INDEXING)
 		void shouldRoundTripEmptyTree() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			assertEquals(1, tree.enumerateLeaves().size(), "An empty tree must expose a single empty leaf.");
-			assertRoundTrip(tree, new int[0]);
+			assertRoundTrip(tree);
 		}
 
 		@Test
@@ -1854,7 +2504,8 @@ class TransactionalBucketBPlusTreeTest {
 		) {
 			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
 				valueBlockSize, minValueBlockSize, internalNodeBlockSize, minInternalNodeBlockSize,
-				Integer.class, null
+				Integer.class, null,
+				capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
 			);
 			final Random random = new Random(99L);
 			final List<Integer> order = new ArrayList<>(totalKeys);
@@ -1918,199 +2569,242 @@ class TransactionalBucketBPlusTreeTest {
 	}
 
 	/**
-	 * Verifies {@link TransactionalBucketBPlusTree#collectRebuiltNodesSince(TransactionalBucketBPlusTree)} — the
-	 * Option-2 dirty-page detector for the granular FilterIndex layout. The rebuilt set it reports must
-	 * equal, by instance identity, the set the transactional merge actually rebuilt (committed nodes absent from the
-	 * prior committed tree), it must prune clean subtrees, and — the case a leaf-layer-only predicate would miss — it
-	 * must flag a leaf whose record set changed only through an overflow bitmap mutated outside the leaf's own methods.
+	 * Verifies that the page emitter can identify the leaves rebuilt by a commit, including when a tree mutator
+	 * changes the records of a bucket that stays in the bitmap tier.
 	 */
 	@Nested
-	@DisplayName("Committed-page diff (Option-2 rebuilt-node detection)")
+	@DisplayName("Committed-page dirty tracking")
 	@Tag(TRANSACTION)
 	class CommittedPageDiff {
 
+		/** Checks that a no-op commit shares the root and leaves every page clean. */
 		@Test
-		@DisplayName("reports no rebuilt nodes for a no-op commit")
+		@DisplayName("flags no leaf pages for a no-op commit")
 		@Tag(INDEXING)
 		void shouldReportNoRebuiltNodesForNoOpCommit() {
 			final TreeTuple prepared = prepareRandomTree(11L, 200);
+			markBaselinePagesWritten(prepared.tree());
 			assertStateAfterCommit(
 				prepared.tree(),
-				tree -> {
-					// no mutation at all
-				},
-				(original, committed) -> {
-					assertSame(original.getRoot(), committed.getRoot(), "A no-op commit must share the root by identity.");
-					assertTrue(
-						committed.collectRebuiltNodesSince(original).isEmpty(),
-						"A no-op commit must rebuild nothing."
-					);
-				}
+				tree -> assertTrue(
+					tree.leafPageHandles().stream().noneMatch(PagedLeafHandle::isDirty),
+					"A no-op commit must leave every leaf page clean."
+				),
+				(original, committed) -> assertSame(
+					original.getRoot(), committed.getRoot(), "A no-op commit must share the root by identity."
+				)
 			);
 		}
 
+		/** Checks that a single-bucket mutation dirties exactly one leaf page. */
 		@Test
-		@DisplayName("reports exactly the root-to-leaf path for a single changed bucket")
+		@DisplayName("flags exactly one leaf page for a single changed bucket")
 		@Tag(INDEXING)
 		void shouldReportRootToLeafPathForSingleChangedBucket() {
 			final TreeTuple prepared = prepareRandomTree(12L, 300);
-			assertStateAfterCommit(
-				prepared.tree(),
-				tree -> tree.addRecord(150, 1_500, 9_999), // promote one existing bucket to multi
-				(original, committed) -> {
-					final List<BPlusTreeNode<Integer, ?>> rebuilt = committed.collectRebuiltNodesSince(original);
-					assertRebuiltMatchesMergeSet(original, committed, rebuilt);
-					// the change touches one leaf, so only that leaf + its spine path are rebuilt — far fewer than all
-					assertTrue(rebuilt.size() < original.bucketCount(), "Must not rebuild the whole tree.");
-					assertEquals(1, leafCount(rebuilt), "Exactly one leaf must be rebuilt for a single-bucket change.");
-				}
-			);
-		}
-
-		@Test
-		@DisplayName("flags the leaf when a record set changes only through its overflow bitmap")
-		@Tag(INDEXING)
-		void shouldReportLeafForOverflowOnlyBitmapMutation() {
-			// value 0 is a multi bucket (0 % 5 == 0) holding {0, 1}
-			final TreeTuple prepared = prepareRandomMultiTree(13L, 300, 5);
+			markBaselinePagesWritten(prepared.tree());
+			final List<Boolean> emissionFlags = new ArrayList<>();
 			assertStateAfterCommit(
 				prepared.tree(),
 				tree -> {
-					// mutate the live overflow bitmap directly, bypassing the leaf's addRecord — so the leaf node
-					// itself never acquires a transactional layer (the case the old leaf-layer predicate missed)
-					final Bitmap records = tree.getRecordsEqualTo(0);
-					assertInstanceOf(TransactionalBitmap.class, records, "Value 0 must be a multi-record bucket.");
-					((TransactionalBitmap) records).add(9_999);
+					tree.addRecord(150, 1_500, 9_999); // promote one existing bucket to multi
+					captureEmissionFlags(tree, emissionFlags);
 				},
 				(original, committed) -> {
-					final List<BPlusTreeNode<Integer, ?>> rebuilt = committed.collectRebuiltNodesSince(original);
-					assertRebuiltMatchesMergeSet(original, committed, rebuilt);
-					assertEquals(1, leafCount(rebuilt), "The overflow mutation must rebuild exactly its one leaf.");
-					assertArrayEquals(
-						new int[] {0, 1, 9_999}, committed.getRecordsEqualTo(0).getArray(),
-						"The committed tree must carry the overflow-added record."
+					assertDirtyLeavesMatchRebuiltLeaves(original, committed, emissionFlags);
+					assertEquals(
+						1, emissionFlags.stream().filter(Boolean::booleanValue).count(),
+						"Exactly one leaf must be rebuilt for a single-bucket change."
 					);
 				}
 			);
 		}
 
+		/** Checks that adding a record to a bitmap-tier bucket dirties its leaf and commits the exact set. */
 		@Test
-		@DisplayName("matches the merge rebuilt set across split-inducing inserts")
+		@DisplayName("flags one dirty leaf when adding to a bitmap-tier bucket")
+		@Tag(INDEXING)
+		void shouldFlagOneDirtyLeafWhenAddingToBitmapTierBucket() {
+			final int[] expected = new int[OverflowRecords.SMALL_BUCKET_THRESHOLD + 3];
+			Arrays.setAll(expected, index -> index);
+
+			assertBitmapTierMutation(tree -> tree.addRecord(0, expected.length - 1), expected);
+		}
+
+		/** Checks that removing a record from a bitmap-tier bucket dirties its leaf and commits the exact set. */
+		@Test
+		@DisplayName("flags one dirty leaf when removing from a bitmap-tier bucket")
+		@Tag(INDEXING)
+		void shouldFlagOneDirtyLeafWhenRemovingFromBitmapTierBucket() {
+			final int[] expected = new int[OverflowRecords.SMALL_BUCKET_THRESHOLD + 1];
+			Arrays.setAll(expected, index -> index + 1);
+
+			assertBitmapTierMutation(tree -> tree.removeRecord(0, 0), expected);
+		}
+
+		/**
+		 * Checks that a mutation dirties and emits only the page holding bucket zero, with the updated records.
+		 * Also checks that the same records remain in the bitmap tier after commit.
+		 *
+		 * @param mutate   changes the records in bucket zero
+		 * @param expected the expected record IDs after the mutation
+		 */
+		private static void assertBitmapTierMutation(
+			@Nonnull Consumer<TransactionalBucketBPlusTree<Integer>> mutate, @Nonnull int[] expected
+		) {
+			final TransactionalBucketBPlusTree<Integer> prepared = prepareBitmapTierBucket();
+			final List<LeafPageHandle<Integer>> baseline = prepared.leafPageHandles();
+			final int streamId = 0;
+			final PageStreamRegistry registry =
+				PageStreamRegistry.restoredFrom(streamId, baseline.size() - 1, baseline);
+
+			assertStateAfterCommit(
+				prepared,
+				tree -> {
+					assertInstanceOf(TransactionalBitmap.class, tree.getRecordsEqualTo(0));
+					mutate.accept(tree);
+
+					final List<LeafPageHandle<Integer>> handles = tree.leafPageHandles();
+					int bucketPageSequence = PagedLeafHandle.UNASSIGNED_PAGE_SEQUENCE;
+					for (final LeafPageHandle<Integer> handle : handles) {
+						final BucketCursor<Integer> cursor = handle.cursor();
+						// The fixture has non-negative, ascending keys, so zero is the first key on its page.
+						final boolean holdsBucketZero = cursor.next() && cursor.value() == 0;
+						assertEquals(
+							holdsBucketZero, handle.isDirty(),
+							"Dirty flag for page " + handle.getPageSequence() +
+								" (holds bucket 0: " + holdsBucketZero + ")"
+						);
+						if (holdsBucketZero) {
+							bucketPageSequence = handle.getPageSequence();
+						}
+					}
+					assertNotEquals(PagedLeafHandle.UNASSIGNED_PAGE_SEQUENCE, bucketPageSequence);
+
+					final PageEmission<Entry<Integer, int[]>> emission = registry.collectChangedPages(
+						streamId, handles, (pageSequence, handle) -> {
+							final BucketCursor<Integer> cursor = handle.cursor();
+							assertTrue(cursor.next(), "The emitted page must contain bucket 0.");
+							assertEquals(0, cursor.value(), "The emitted page must start with bucket 0.");
+							return Map.entry(pageSequence, cursor.records().getArray());
+						}
+					);
+					assertEquals(1, emission.changedPages().size());
+					final Entry<Integer, int[]> emitted = emission.changedPages().getFirst();
+					assertEquals(bucketPageSequence, emitted.getKey());
+					assertArrayEquals(expected, emitted.getValue());
+				},
+				(original, committed) -> {
+					assertInstanceOf(TransactionalBitmap.class, committed.getRecordsEqualTo(0));
+					assertArrayEquals(expected, committed.getRecordsEqualTo(0).getArray());
+				}
+			);
+		}
+
+		/**
+		 * Builds a committed tree whose value zero contains enough records to stay bitmap-tier after one removal.
+		 *
+		 * @return the tree with its baseline pages marked written
+		 */
+		@Nonnull
+		private static TransactionalBucketBPlusTree<Integer> prepareBitmapTierBucket() {
+			final TransactionalBucketBPlusTree<Integer> tree = prepareRandomTree(13L, 300).tree();
+			final int[] filler = new int[OverflowRecords.SMALL_BUCKET_THRESHOLD + 1];
+			Arrays.setAll(filler, index -> index + 1);
+			tree.addRecord(0, filler);
+			markBaselinePagesWritten(tree);
+			return tree;
+		}
+
+		/** Checks that a split flags exactly the rebuilt leaf pages. */
+		@Test
+		@DisplayName("flags exactly the rebuilt leaf pages across split-inducing inserts")
 		@Tag(INDEXING)
 		void shouldMatchMergeSetForSplitInducingInserts() {
 			final TreeTuple prepared = prepareRandomTree(14L, 200);
+			markBaselinePagesWritten(prepared.tree());
+			final List<Boolean> emissionFlags = new ArrayList<>();
 			assertStateAfterCommit(
 				prepared.tree(),
 				tree -> {
 					for (int i = 1_000; i < 1_120; i++) {
 						tree.addRecord(i, i * 10);
 					}
+					captureEmissionFlags(tree, emissionFlags);
 				},
-				(original, committed) -> assertRebuiltMatchesMergeSet(
-					original, committed, committed.collectRebuiltNodesSince(original)
-				)
+				(original, committed) -> assertDirtyLeavesMatchRebuiltLeaves(original, committed, emissionFlags)
 			);
 		}
 
+		/** Checks that a merge flags exactly the rebuilt leaf pages. */
 		@Test
-		@DisplayName("matches the merge rebuilt set across merge-inducing removals")
+		@DisplayName("flags exactly the rebuilt leaf pages across merge-inducing removals")
 		@Tag(INDEXING)
 		void shouldMatchMergeSetForMergeInducingRemovals() {
 			final TreeTuple prepared = prepareRandomTree(15L, 200);
+			markBaselinePagesWritten(prepared.tree());
+			final List<Boolean> emissionFlags = new ArrayList<>();
 			assertStateAfterCommit(
 				prepared.tree(),
 				tree -> {
 					for (int i = 0; i < 150; i++) {
 						tree.removeRecord(i, i * 10);
 					}
+					captureEmissionFlags(tree, emissionFlags);
 				},
-				(original, committed) -> assertRebuiltMatchesMergeSet(
-					original, committed, committed.collectRebuiltNodesSince(original)
-				)
+				(original, committed) -> assertDirtyLeavesMatchRebuiltLeaves(original, committed, emissionFlags)
 			);
 		}
 
 		/**
-		 * Asserts the reported rebuilt set equals, by identity, the merge's actual rebuilt set — the committed nodes
-		 * not identity-present in the prior tree — computed here independently via a full (unpruned) walk of both trees.
-		 * Also asserts the report has no duplicates and that no reported node was carried over from the prior tree.
+		 * Assigns pages and clears dirty flags as the page emitter does after writing the baseline.
 		 *
-		 * @param prior     the pre-commit committed tree
-		 * @param committed the post-commit committed tree
-		 * @param rebuilt   the nodes the detector reported as rebuilt
+		 * @param tree the tree whose baseline pages have been written
 		 */
-		private static void assertRebuiltMatchesMergeSet(
+		private static void markBaselinePagesWritten(@Nonnull TransactionalBucketBPlusTree<Integer> tree) {
+			final List<? extends PagedLeafHandle> handles = tree.leafPageHandles();
+			for (int i = 0; i < handles.size(); i++) {
+				handles.get(i).setPageSequence(i);
+				handles.get(i).clearDirty();
+			}
+		}
+
+		/**
+		 * Samples the flags while the transaction is active. The emitter writes fresh leaves and dirty pages.
+		 *
+		 * @param tree the tree with transactional mutations applied
+		 * @param flags the accumulator for emission decisions in leaf order
+		 */
+		private static void captureEmissionFlags(
+			@Nonnull TransactionalBucketBPlusTree<Integer> tree, @Nonnull List<Boolean> flags
+		) {
+			for (final PagedLeafHandle handle : tree.leafPageHandles()) {
+				flags.add(handle.isDirty() || handle.getPageSequence() == PagedLeafHandle.UNASSIGNED_PAGE_SEQUENCE);
+			}
+		}
+
+		/**
+		 * Checks every committed leaf against the pre-commit leaf identities.
+		 *
+		 * @param prior the pre-commit tree with clean pages
+		 * @param committed the tree produced by the commit
+		 * @param emissionFlags the pre-commit emission decisions in leaf order
+		 */
+		private static void assertDirtyLeavesMatchRebuiltLeaves(
 			@Nonnull TransactionalBucketBPlusTree<Integer> prior,
 			@Nonnull TransactionalBucketBPlusTree<Integer> committed,
-			@Nonnull List<BPlusTreeNode<Integer, ?>> rebuilt
+			@Nonnull List<Boolean> emissionFlags
 		) {
-			final Set<BPlusTreeNode<Integer, ?>> priorNodes = identityNodesOf(prior);
-			final Set<BPlusTreeNode<Integer, ?>> committedNodes = identityNodesOf(committed);
-			final Set<BPlusTreeNode<Integer, ?>> oracle = Collections.newSetFromMap(new IdentityHashMap<>());
-			for (final BPlusTreeNode<Integer, ?> node : committedNodes) {
-				if (!priorNodes.contains(node)) {
-					oracle.add(node);
-				}
+			final Set<BPlusLeafTreeNode<Integer>> priorLeaves = Collections.newSetFromMap(new IdentityHashMap<>());
+			priorLeaves.addAll(prior.enumerateLeaves());
+			final List<BPlusLeafTreeNode<Integer>> leaves = committed.enumerateLeaves();
+			assertEquals(leaves.size(), emissionFlags.size(), "Each committed leaf must have had exactly one handle.");
+			for (int i = 0; i < leaves.size(); i++) {
+				assertEquals(
+					!priorLeaves.contains(leaves.get(i)), emissionFlags.get(i).booleanValue(),
+					"Exactly the rebuilt leaves must be flagged for page emission at leaf " + i + "."
+				);
 			}
-			final Set<BPlusTreeNode<Integer, ?>> reported = Collections.newSetFromMap(new IdentityHashMap<>());
-			reported.addAll(rebuilt);
-			assertEquals(rebuilt.size(), reported.size(), "The report must not contain duplicate nodes.");
-			for (final BPlusTreeNode<Integer, ?> node : rebuilt) {
-				assertFalse(priorNodes.contains(node), "A reported node must not be one carried over from the prior tree.");
-			}
-			assertEquals(oracle.size(), reported.size(), "Reported set size must equal the merge rebuilt set.");
-			assertTrue(reported.containsAll(oracle), "Reported set must contain every node the merge rebuilt.");
-			assertTrue(oracle.containsAll(reported), "Reported set must contain only nodes the merge rebuilt.");
-		}
-
-		/**
-		 * Collects every node of the tree into an identity set via a full walk.
-		 *
-		 * @param tree the tree to index
-		 * @return the identity set of all its nodes
-		 */
-		@Nonnull
-		private static Set<BPlusTreeNode<Integer, ?>> identityNodesOf(
-			@Nonnull TransactionalBucketBPlusTree<Integer> tree
-		) {
-			final Set<BPlusTreeNode<Integer, ?>> nodes = Collections.newSetFromMap(new IdentityHashMap<>());
-			walkNodes(tree.getRoot(), nodes);
-			return nodes;
-		}
-
-		/**
-		 * Recursively adds `node` and its descendants to `out`.
-		 *
-		 * @param node the subtree root
-		 * @param out  the identity set accumulator
-		 */
-		private static void walkNodes(
-			@Nonnull BPlusTreeNode<Integer, ?> node, @Nonnull Set<BPlusTreeNode<Integer, ?>> out) {
-			out.add(node);
-			if (node instanceof BPlusInternalTreeNode<?> internal) {
-				@SuppressWarnings("unchecked") final BPlusInternalTreeNode<Integer> internalNode =
-					(BPlusInternalTreeNode<Integer>) internal;
-				final BPlusTreeNode<Integer, ?>[] children = internalNode.getChildren();
-				for (int i = 0; i <= internalNode.getPeek(); i++) {
-					walkNodes(children[i], out);
-				}
-			}
-		}
-
-		/**
-		 * Counts how many of the reported nodes are leaves.
-		 *
-		 * @param nodes the reported nodes
-		 * @return the leaf count
-		 */
-		private static int leafCount(@Nonnull List<BPlusTreeNode<Integer, ?>> nodes) {
-			int count = 0;
-			for (final BPlusTreeNode<Integer, ?> node : nodes) {
-				if (node instanceof BPlusLeafTreeNode<?>) {
-					count++;
-				}
-			}
-			return count;
 		}
 	}
 
@@ -2130,11 +2824,13 @@ class TransactionalBucketBPlusTreeTest {
 		@Tag(INDEXING)
 		@Tag(SERIALIZATION)
 		void shouldDefaultPageSequenceToUnassignedForFreshTree() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			final List<BPlusLeafTreeNode<Integer>> leaves = tree.enumerateLeaves();
 			assertEquals(1, leaves.size(), "A fresh tree is a single empty leaf.");
 			assertEquals(
-				TransactionalBucketBPlusTree.UNASSIGNED_PAGE_SEQUENCE, leaves.get(0).getPageSequence(),
+				TransactionalBucketBPlusTree.UNASSIGNED_PAGE_SEQUENCE, leaves.getFirst().getPageSequence(),
 				"A freshly built leaf must start unassigned."
 			);
 		}
@@ -2182,12 +2878,14 @@ class TransactionalBucketBPlusTreeTest {
 		@Tag(SERIALIZATION)
 		void shouldLeaveSplitBornLeavesUnassigned() {
 			// a tiny tree that is still a single leaf, with a page already assigned
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(1, 10);
 			tree.addRecord(2, 20);
 			final List<BPlusLeafTreeNode<Integer>> before = tree.enumerateLeaves();
 			assertEquals(1, before.size(), "Setup must be a single leaf.");
-			before.get(0).setPageSequence(42);
+			before.getFirst().setPageSequence(42);
 
 			assertStateAfterCommit(
 				tree,
@@ -2243,7 +2941,7 @@ class TransactionalBucketBPlusTreeTest {
 		@Nonnull
 		private static BPlusLeafTreeNode<Integer> leafOwning(
 			@Nonnull List<BPlusLeafTreeNode<Integer>> leaves, int value) {
-			BPlusLeafTreeNode<Integer> owner = leaves.get(0);
+			BPlusLeafTreeNode<Integer> owner = leaves.getFirst();
 			for (final BPlusLeafTreeNode<Integer> leaf : leaves) {
 				if (leaf.getLeftBoundaryKey() <= value) {
 					owner = leaf;
@@ -2265,17 +2963,23 @@ class TransactionalBucketBPlusTreeTest {
 		@Tag(SERIALIZATION)
 		void shouldThrowWhenSingleLeafTreesOverlapAcrossBoundary() {
 			// block size 9 keeps three buckets in a single leaf, so each source tree rebuilds to exactly one leaf page
-			final TransactionalBucketBPlusTree<Integer> treeA = new TransactionalBucketBPlusTree<>(9, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> treeA = new TransactionalBucketBPlusTree<>(
+				9, Integer.class, null
+			);
 			treeA.addRecord(1, 10);
 			treeA.addRecord(2, 20);
 			treeA.addRecord(3, 30);
 			// tree B's first key (2) does not sort strictly after tree A's last key (3): a stale-twin overlap shape
-			final TransactionalBucketBPlusTree<Integer> treeB = new TransactionalBucketBPlusTree<>(9, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> treeB = new TransactionalBucketBPlusTree<>(
+				9, Integer.class, null
+			);
 			treeB.addRecord(2, 20);
 			treeB.addRecord(3, 30);
 			treeB.addRecord(4, 40);
 
-			final TransactionalBucketBPlusTree<Integer> target = new TransactionalBucketBPlusTree<>(9, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> target = new TransactionalBucketBPlusTree<>(
+				9, Integer.class, null
+			);
 			final GenericEvitaInternalError ex = assertThrows(
 				GenericEvitaInternalError.class,
 				() -> target.assembleFromSingleLeafTrees(
@@ -2320,16 +3024,22 @@ class TransactionalBucketBPlusTreeTest {
 			// predecessor page 0 spans [1..10]; successor page 1 spans [3..5], entirely inside it — the nested shape a
 			// stale-donor twin leaves behind. The overlap trigger still fires (10 does not sort before 3) but the
 			// containment fact must now read true, distinguishing this shape from a partial overlap
-			final TransactionalBucketBPlusTree<Integer> treeA = new TransactionalBucketBPlusTree<>(9, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> treeA = new TransactionalBucketBPlusTree<>(
+				9, Integer.class, null
+			);
 			treeA.addRecord(1, 10);
 			treeA.addRecord(2, 20);
 			treeA.addRecord(10, 100);
-			final TransactionalBucketBPlusTree<Integer> treeB = new TransactionalBucketBPlusTree<>(9, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> treeB = new TransactionalBucketBPlusTree<>(
+				9, Integer.class, null
+			);
 			treeB.addRecord(3, 30);
 			treeB.addRecord(4, 40);
 			treeB.addRecord(5, 50);
 
-			final TransactionalBucketBPlusTree<Integer> target = new TransactionalBucketBPlusTree<>(9, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> target = new TransactionalBucketBPlusTree<>(
+				9, Integer.class, null
+			);
 			final GenericEvitaInternalError ex = assertThrows(
 				GenericEvitaInternalError.class,
 				() -> target.assembleFromSingleLeafTrees(
@@ -2368,7 +3078,10 @@ class TransactionalBucketBPlusTreeTest {
 			// build a sound single-leaf source tree, then corrupt its interior key order in place (swap two keys) to
 			// simulate a serializer bug / truncated write / bit rot; the intra-leaf order check must reject it
 			final TransactionalBucketBPlusTree<Integer> corrupt =
-				new TransactionalBucketBPlusTree<>(10, 1, 3, 1, Integer.class, null);
+				new TransactionalBucketBPlusTree<>(
+					10, 1, 3, 1, Integer.class, null,
+					capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
+				);
 			corrupt.addRecord(1, 10);
 			corrupt.addRecord(2, 20);
 			corrupt.addRecord(3, 30);
@@ -2380,7 +3093,10 @@ class TransactionalBucketBPlusTreeTest {
 			keys[1] = swap;
 
 			final TransactionalBucketBPlusTree<Integer> target =
-				new TransactionalBucketBPlusTree<>(10, 1, 3, 1, Integer.class, null);
+				new TransactionalBucketBPlusTree<>(
+					10, 1, 3, 1, Integer.class, null,
+					capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
+				);
 			final GenericEvitaInternalError ex = assertThrows(
 				GenericEvitaInternalError.class,
 				() -> target.assembleFromSingleLeafTrees(
@@ -2426,7 +3142,9 @@ class TransactionalBucketBPlusTreeTest {
 		@DisplayName("mutating one bucket re-mints only its leaf's id; sibling leaves keep theirs")
 		void mutationChangesOnlyTouchedLeafVersion() {
 			// small block size -> a handful of buckets already spans several leaves
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			for (int value = 10; value <= 120; value += 10) {
 				tree.addRecord(value, value * 100);
 			}
@@ -2476,7 +3194,9 @@ class TransactionalBucketBPlusTreeTest {
 		@Test
 		@DisplayName("currentLeafId before the first positioning fails fast")
 		void currentLeafIdBeforePositioningThrows() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			tree.addRecord(10, 100);
 			tree.addRecord(20, 200);
 
@@ -2501,7 +3221,10 @@ class TransactionalBucketBPlusTreeTest {
 		@Nonnull
 		private static TransactionalBucketBPlusTree<Integer> singleLeaf(@Nonnull int... keys) {
 			final TransactionalBucketBPlusTree<Integer> tree =
-				new TransactionalBucketBPlusTree<>(10, 1, 3, 1, Integer.class, null);
+				new TransactionalBucketBPlusTree<>(
+					10, 1, 3, 1, Integer.class, null,
+					capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
+				);
 			for (final int key : keys) {
 				tree.addRecord(key, key * 10);
 			}
@@ -2525,7 +3248,10 @@ class TransactionalBucketBPlusTreeTest {
 			for (int i = 0; i < pageSequences.length; i++) {
 				pageSequences[i] = i;
 			}
-			return new TransactionalBucketBPlusTree<>(10, 1, 3, 1, Integer.class, null)
+			return new TransactionalBucketBPlusTree<>(
+				10, 1, 3, 1, Integer.class, null,
+				capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
+			)
 				.assembleFromSingleLeafTrees(leaves, pageSequences, "bucket B+ tree op-time boundary test");
 		}
 
@@ -2686,7 +3412,9 @@ class TransactionalBucketBPlusTreeTest {
 		void shouldNotThrowOnSequentialInsertions() {
 			// ascending adds are all tail inserts (Check T runs on the rightmost leaf and finds no fence);
 			// descending adds are all head inserts on the leftmost leaf (Check H finds no predecessor)
-			final TransactionalBucketBPlusTree<Integer> ascending = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> ascending = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			assertDoesNotThrow(() -> {
 				for (int i = 1; i <= 256; i++) {
 					ascending.addRecord(i, i * 10);
@@ -2696,7 +3424,7 @@ class TransactionalBucketBPlusTreeTest {
 			assertEquals(ConsistencyState.CONSISTENT, ascendingReport.state(), ascendingReport.report());
 
 			final TransactionalBucketBPlusTree<Integer> descending =
-				new TransactionalBucketBPlusTree<>(3, Integer.class);
+				new TransactionalBucketBPlusTree<>(3, Integer.class, null);
 			assertDoesNotThrow(() -> {
 				for (int i = 256; i >= 1; i--) {
 					descending.addRecord(i, i * 10);
@@ -3020,7 +3748,8 @@ class TransactionalBucketBPlusTreeTest {
 		private static TransactionalBucketBPlusTree<Integer> newConfiguredTree() {
 			return new TransactionalBucketBPlusTree<>(
 				VALUE_BLOCK_SIZE, MIN_VALUE_BLOCK_SIZE, INTERNAL_NODE_BLOCK_SIZE, MIN_INTERNAL_NODE_BLOCK_SIZE,
-				Integer.class, null
+				Integer.class, null,
+				capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
 			);
 		}
 
@@ -3189,7 +3918,10 @@ class TransactionalBucketBPlusTreeTest {
 		@Nonnull
 		private static TransactionalBucketBPlusTree<MutableIntKey> singleLeaf(@Nonnull int... keys) {
 			final TransactionalBucketBPlusTree<MutableIntKey> tree =
-				new TransactionalBucketBPlusTree<>(10, 1, 3, 1, MutableIntKey.class, null);
+				new TransactionalBucketBPlusTree<>(
+					10, 1, 3, 1, MutableIntKey.class, null,
+					capacity -> new BoxedObjectColumn<>(MutableIntKey.class, capacity)
+				);
 			for (final int key : keys) {
 				tree.addRecord(new MutableIntKey(key), key * 10);
 			}
@@ -3204,7 +3936,10 @@ class TransactionalBucketBPlusTreeTest {
 			for (int i = 0; i < pageSequences.length; i++) {
 				pageSequences[i] = i;
 			}
-			return new TransactionalBucketBPlusTree<>(10, 1, 3, 1, MutableIntKey.class, null)
+			return new TransactionalBucketBPlusTree<>(
+				10, 1, 3, 1, MutableIntKey.class, null,
+				capacity -> new BoxedObjectColumn<>(MutableIntKey.class, capacity)
+			)
 				.assembleFromSingleLeafTrees(leaves, pageSequences, "bucket B+ tree scope test");
 		}
 
@@ -3221,7 +3956,7 @@ class TransactionalBucketBPlusTreeTest {
 				singleLeaf(1, 2), singleLeaf(5, 6), singleLeaf(10, 11)
 			));
 			// the registry keeps probe KEYS, not node objects; each key relocates to the leaf that owns it
-			assertDoesNotThrow(() -> tree.validateDirtyScope(List.<Object>of(
+			assertDoesNotThrow(() -> tree.validateDirtyScope(List.of(
 				new MutableIntKey(1), new MutableIntKey(5), new MutableIntKey(10)
 			)));
 		}
@@ -3240,7 +3975,7 @@ class TransactionalBucketBPlusTreeTest {
 			// relocate by the leaf's own (unchanged) first key 5 — the descent lands on it and the tail half-invariant fires
 			final AbstractTransactionalBPlusTree.BPlusTreeCorruptedException ex = assertThrows(
 				AbstractTransactionalBPlusTree.BPlusTreeCorruptedException.class,
-				() -> tree.validateDirtyScope(List.<Object>of(new MutableIntKey(5)))
+				() -> tree.validateDirtyScope(List.of(new MutableIntKey(5)))
 			);
 			assertTrue(
 				ex.getMessage().contains("successor leaf boundary"),
@@ -3263,7 +3998,7 @@ class TransactionalBucketBPlusTreeTest {
 			// predecessor's corrupted last key
 			final AbstractTransactionalBPlusTree.BPlusTreeCorruptedException ex = assertThrows(
 				AbstractTransactionalBPlusTree.BPlusTreeCorruptedException.class,
-				() -> tree.validateDirtyScope(List.<Object>of(new MutableIntKey(5)))
+				() -> tree.validateDirtyScope(List.of(new MutableIntKey(5)))
 			);
 			assertTrue(
 				ex.getMessage().contains("predecessor leaf boundary"),
@@ -3277,8 +4012,11 @@ class TransactionalBucketBPlusTreeTest {
 			// an empty tree routes any probe key to its empty root leaf (peek < 0) — the scope validation must skip
 			// it rather than dereference the peek slot
 			final TransactionalBucketBPlusTree<MutableIntKey> tree =
-				new TransactionalBucketBPlusTree<>(10, 1, 3, 1, MutableIntKey.class, null);
-			assertDoesNotThrow(() -> tree.validateDirtyScope(List.<Object>of(new MutableIntKey(42))));
+				new TransactionalBucketBPlusTree<>(
+					10, 1, 3, 1, MutableIntKey.class, null,
+					capacity -> new BoxedObjectColumn<>(MutableIntKey.class, capacity)
+				);
+			assertDoesNotThrow(() -> tree.validateDirtyScope(List.of(new MutableIntKey(42))));
 		}
 
 		@Test
@@ -3400,7 +4138,10 @@ class TransactionalBucketBPlusTreeTest {
 		void shouldRegisterBothHalvesOnLeafSplit() {
 			// block size 3 splits the root leaf as these four distinct keys are added
 			final TransactionalBucketBPlusTree<MutableIntKey> tree =
-				new TransactionalBucketBPlusTree<>(3, 1, 3, 1, MutableIntKey.class, null);
+				new TransactionalBucketBPlusTree<>(
+					3, 1, 3, 1, MutableIntKey.class, null,
+					capacity -> new BoxedObjectColumn<>(MutableIntKey.class, capacity)
+				);
 			assertStateAfterCommit(
 				tree,
 				t -> {
@@ -3419,5 +4160,1564 @@ class TransactionalBucketBPlusTreeTest {
 			);
 		}
 
+	}
+
+	/**
+	 * Pins the leaf-side half of the content-sized storage design: a column's backing array follows what the leaf
+	 * holds, while the leaf keeps deciding to split, rebalance and page on the **logical** block size.
+	 *
+	 * The two failure modes these guard are asymmetric, and the worse one is silent. If `capacity()` ever came back
+	 * as the backing array's length, a five-value tree would report itself full and split — turning a memory
+	 * optimization into a storage-shape change. Worse, the split's own end bound is that same capacity, so the right
+	 * half would copy the empty range and half the leaf would simply vanish, with no exception and no failing
+	 * consistency report. Hence a content assertion after every split here, not merely a shape one.
+	 */
+	@Nested
+	@DisplayName("Content-sized leaf storage behind a logical capacity")
+	@Tag(INDEXING)
+	class ContentSizedLeafStorage {
+
+		/**
+		 * Sums the heap of a leaf's key and record columns — the proxy this test uses for "how long are the backing
+		 * arrays", since the arrays themselves are private to the columns.
+		 *
+		 * @param leaf the leaf to measure
+		 * @return the bytes its two mandatory columns occupy
+		 */
+		private static long columnBytesOf(@Nonnull BPlusLeafTreeNode<Integer> leaf) {
+			// both getters are transaction-aware: inside a transaction they answer for the leaf's LAYER, so this
+			// measures the base leaf only outside one. Use the two-column overload to measure captured references
+			return columnBytesOf(leaf.getKeyColumn(), leaf.getRecords());
+		}
+
+		/**
+		 * Sums the heap of one key column and one record column, for a caller holding the two references directly.
+		 *
+		 * @param keys    the key column to measure
+		 * @param records the single-record column to measure
+		 * @return the bytes the two occupy
+		 */
+		private static long columnBytesOf(@Nonnull ValueColumn<Integer> keys, @Nonnull RecordColumn records) {
+			return keys.getHeapSizeInBytes(element -> 0L) + records.getHeapSizeInBytes();
+		}
+
+		@Test
+		@DisplayName("a leaf whose backing arrays are shorter than the block size still does not split")
+		void shouldNotSplitALeafWhoseBackingArraysAreShorterThanTheBlockSize() {
+			// a production-sized block against five values: the backing arrays hold eight slots, the leaf holds 255
+			// (the single-argument constructor derives the minimum as blockSize / 2 and demands it be strictly below
+			// half, so an odd block is the largest legal one it accepts)
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				255, Integer.class, null
+			);
+			for (int i = 0; i < 5; i++) {
+				tree.addRecord(i, i * 10);
+			}
+
+			final List<BPlusLeafTreeNode<Integer>> leaves = tree.enumerateLeaves();
+			assertEquals(1, leaves.size(), "five values must never outgrow a 255-bucket leaf");
+			assertInstanceOf(BPlusLeafTreeNode.class, tree.getRoot(), "the root must still be the leaf itself");
+
+			final BPlusLeafTreeNode<Integer> leaf = leaves.getFirst();
+			assertEquals(5, leaf.getKeyColumn().size(), "the key column holds exactly the five live values");
+			assertEquals(255, leaf.getKeyColumn().capacity(), "the LOGICAL capacity is the block size, unchanged");
+			assertEquals(255, leaf.getRecords().capacity());
+			assertEquals(255, leaf.capacity(), "the leaf answers the logical capacity, not its storage");
+			assertFalse(leaf.isFull());
+			assertFalse(leaf.isNearlyFull());
+			verifyTreeConsistency(tree, 0, 1, 2, 3, 4);
+		}
+
+		@Test
+		@DisplayName("a real split keeps every bucket of both halves")
+		void shouldKeepEveryBucketOfBothHalvesWhenALeafSplits() {
+			// block size 5 with six values forces exactly one split, so both halves can be read back whole
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				5, Integer.class, null
+			);
+			for (int i = 0; i < 6; i++) {
+				tree.addRecord(i, i * 10);
+			}
+
+			final List<BPlusLeafTreeNode<Integer>> leaves = tree.enumerateLeaves();
+			assertEquals(2, leaves.size(), "the fixture must actually split");
+
+			// the content assertion is the point: a split whose end bound collapsed to `mid` would leave the right
+			// leaf empty and lose half the tree without throwing anything at all
+			final BPlusLeafTreeNode<Integer> right = leaves.get(1);
+			assertTrue(right.size() > 0, "the right half of a split must never be empty");
+
+			int total = 0;
+			for (final BPlusLeafTreeNode<Integer> leaf : leaves) {
+				total += leaf.size();
+				assertEquals(leaf.getPeek() + 1, leaf.getKeyColumn().size(), "every column covers exactly the leaf");
+				assertEquals(leaf.getPeek() + 1, leaf.getRecords().size());
+			}
+			assertEquals(6, total, "a split must not lose a single bucket");
+			verifyTreeConsistency(tree, 0, 1, 2, 3, 4, 5);
+			for (int i = 0; i < 6; i++) {
+				assertArrayEquals(new int[]{i * 10}, recordsOf(tree, i), "records lost at value " + i);
+			}
+		}
+
+		@Test
+		@DisplayName("a low-cardinality tree in which every bucket is multi-record stays whole")
+		void shouldKeepEveryRecordWhenEveryBucketIsMultiRecord() {
+			// the shape the overflow column dominates: few distinct values, every one of them promoted
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				255, Integer.class, null
+			);
+			for (int value = 0; value < 6; value++) {
+				tree.addRecord(value, value * 100, value * 100 + 1, value * 100 + 2);
+			}
+
+			final BPlusLeafTreeNode<Integer> leaf = tree.enumerateLeaves().getFirst();
+			assertNotNull(leaf.getOverflow(), "every bucket is multi, so the overflow column must exist");
+			assertEquals(6, leaf.getOverflow().size(), "the overflow column covers exactly the live buckets");
+			assertEquals(255, leaf.getOverflow().capacity(), "its logical capacity is still the block size");
+			for (int value = 0; value < 6; value++) {
+				assertNotNull(
+					leaf.getOverflow().recordsAt(value), "bucket " + value + " must carry a multi-record set"
+				);
+				assertArrayEquals(
+					new int[]{value * 100, value * 100 + 1, value * 100 + 2}, recordsOf(tree, value),
+					"records lost at value " + value
+				);
+			}
+			verifyTreeConsistency(tree, 0, 1, 2, 3, 4, 5);
+
+			// deleting every record of the middle bucket collapses it, and the overflow column must shrink with the
+			// rest rather than leave a stale bitmap aliased past the live run
+			tree.removeRecord(3, 300, 301, 302);
+			assertEquals(5, leaf.getOverflow().size());
+			verifyTreeConsistency(tree, 0, 1, 2, 4, 5);
+		}
+
+		@Test
+		@DisplayName("a steal between leaves of different physical lengths moves every bucket")
+		void shouldRebalanceWhenDonorAndReceiverHaveDifferentPhysicalLengths() {
+			// small blocks so a handful of removals force a real steal / merge, and the two leaves reach it with
+			// arrays grown to different lengths because they were filled at different times
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+			for (int i = 0; i < 24; i++) {
+				tree.addRecord(i, i * 10);
+			}
+			// promote a scattering of buckets so the overflow column takes part in the rebalance too
+			for (int i = 0; i < 24; i += 3) {
+				tree.addRecord(i, i * 10 + 1);
+			}
+			verifyTreeConsistency(
+				tree, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23);
+
+			for (int i = 0; i < 24; i += 2) {
+				tree.removeRecord(i, i * 10, i * 10 + 1);
+			}
+			verifyTreeConsistency(tree, 1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23);
+			for (final BPlusLeafTreeNode<Integer> leaf : tree.enumerateLeaves()) {
+				assertEquals(
+					leaf.getPeek() + 1, leaf.getKeyColumn().size(), "a rebalance must leave the columns aligned");
+				assertEquals(leaf.getPeek() + 1, leaf.getRecords().size());
+				if (leaf.getOverflow() != null) {
+					assertEquals(leaf.getPeek() + 1, leaf.getOverflow().size());
+				}
+			}
+			for (int i = 1; i < 24; i += 2) {
+				assertArrayEquals(
+					i % 3 == 0 ? new int[]{i * 10, i * 10 + 1} : new int[]{i * 10}, recordsOf(tree, i),
+					"records lost at value " + i
+				);
+			}
+		}
+
+		@Test
+		@DisplayName("a commit that changes nothing keeps every leaf by identity")
+		@Tag(TRANSACTION)
+		void shouldKeepEveryLeafByIdentityWhenACommitChangesNothing() {
+			final TreeTuple prepared = prepareRandomTree(4_242L, 300);
+			final List<BPlusLeafTreeNode<Integer>> before = prepared.tree().enumerateLeaves();
+			assertStateAfterCommit(
+				prepared.tree(),
+				tree -> {
+					// deliberately no mutation: the trim at the commit merge must be reached only where a new
+					// committed leaf is being built anyway, never on the untouched fast path
+				},
+				(original, committed) -> {
+					final List<BPlusLeafTreeNode<Integer>> after = committed.enumerateLeaves();
+					assertEquals(before.size(), after.size());
+					for (int i = 0; i < before.size(); i++) {
+						assertSame(
+							before.get(i), after.get(i),
+							"a no-op commit must not rebuild - and therefore must not trim - leaf " + i
+						);
+					}
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("the commit merge gives back the slack of a leaf that has drained")
+		@Tag(TRANSACTION)
+		void shouldTrimTheColumnsOfADrainedLeafWhenTheCommitMergeRebuildsIt() {
+			// one leaf grown to sixteen buckets, then drained to three inside a transaction: at commit the rebuilt
+			// leaf carries columns sized to what is left rather than to the high-water mark
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				255, Integer.class, null
+			);
+			for (int i = 0; i < 16; i++) {
+				tree.addRecord(i, i * 10);
+			}
+			final long grownBytes = columnBytesOf(tree.enumerateLeaves().getFirst());
+
+			assertStateAfterCommit(
+				tree,
+				t -> {
+					for (int i = 3; i < 16; i++) {
+						t.removeRecord(i, i * 10);
+					}
+				},
+				(original, committed) -> {
+					final BPlusLeafTreeNode<Integer> leaf = committed.enumerateLeaves().getFirst();
+					assertEquals(3, leaf.size(), "three buckets must survive");
+					assertEquals(3, leaf.getKeyColumn().size());
+					assertEquals(255, leaf.getKeyColumn().capacity(), "trimming never moves the logical capacity");
+					assertTrue(
+						columnBytesOf(leaf) < grownBytes,
+						"the commit merge must give the drained leaf's slack back - was "
+							+ columnBytesOf(leaf) + ", grown to " + grownBytes
+					);
+					verifyTreeConsistency(committed, 0, 1, 2);
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("a growth inside a savepoint never reaches the committed columns")
+		@Tag(TRANSACTION)
+		void shouldLeaveTheCommittedColumnsUntouchedWhenASavepointGrowsALeaf() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				255, Integer.class, null
+			);
+			tree.addRecord(10, 100);
+
+			final BPlusLeafTreeNode<Integer> committedLeaf = tree.enumerateLeaves().getFirst();
+			final ValueColumn<Integer> committedKeys = committedLeaf.getKeyColumn();
+			final RecordColumn committedRecords = committedLeaf.getRecords();
+			final long committedBytes = columnBytesOf(committedLeaf);
+			final int committedSize = committedKeys.size();
+
+			// five more distinct values force at least one reallocation of the four-slot backing arrays
+			assertSavepointRollbackRestores(
+				tree,
+				t -> {
+				},
+				t -> {
+					final TreeMap<Integer, String> content = new TreeMap<>();
+					final BucketCursor<Integer> cursor = t.cursor();
+					while (cursor.next()) {
+						content.put(cursor.value(), cursor.records().toString());
+					}
+					return content;
+				},
+				t -> {
+					for (int i = 0; i < 5; i++) {
+						t.addRecord(20 + i, 200 + i);
+					}
+				}
+			);
+
+			assertSame(committedKeys, committedLeaf.getKeyColumn(), "the committed key column must not be replaced");
+			assertSame(committedRecords, committedLeaf.getRecords());
+			assertEquals(committedSize, committedKeys.size(), "the committed column must not have grown");
+			assertEquals(
+				committedBytes, columnBytesOf(committedLeaf),
+				"a grow inside a savepoint must reallocate the LAYER's array, never the committed one"
+			);
+			assertEquals(10, committedKeys.keyAt(0), "the committed content must be exactly what it was");
+		}
+
+		@Test
+		@DisplayName("a leaf whose columns have fallen out of step with its peek is refused")
+		void shouldRefuseALeafWhoseColumnsHaveFallenOutOfStepWithItsPeek() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				255, Integer.class, null
+			);
+			for (int i = 0; i < 5; i++) {
+				tree.addRecord(i, i * 10);
+			}
+			final BPlusLeafTreeNode<Integer> leaf = tree.enumerateLeaves().getFirst();
+
+			// outside a transaction `setPeek` takes the `layer == null` arm, and an UPWARD move raises `peek` without
+			// growing a single column - the one shape that reaches the invariant deterministically through a public
+			// method. The leaf is left corrupt because `peek` is assigned before the check runs, so this tree must
+			// not be reused after the assertions below
+			final GenericEvitaInternalError exception = assertThrows(
+				GenericEvitaInternalError.class,
+				() -> leaf.setPeek(leaf.getPeek() + 1),
+				"a leaf whose peek runs ahead of every column must never be published"
+			);
+			final String message = exception.getMessage();
+			assertTrue(message.contains("peek + 1 == 6"), "the report must name the expected run, got: " + message);
+			assertTrue(message.contains("keys=5"), "the report must name the key column, got: " + message);
+			assertTrue(message.contains("records=5"), "the report must name the record column, got: " + message);
+			assertTrue(message.contains("valueIds=n/a"), "the report must name the id column, got: " + message);
+			assertTrue(message.contains("overflow=n/a"), "the report must name the overflow column, got: " + message);
+		}
+
+		@Test
+		@DisplayName("a cursor over a leaf whose peek runs ahead of its columns walks only what is live")
+		void shouldBoundTheCursorByTheColumnLiveRunWhenALeafPeekRunsAhead() {
+			// a bulk-loaded page sizes every column EXACTLY to the page, so a read one slot past the live run really
+			// does run off the end of the backing array - which is what makes the bound below an assertion rather
+			// than a formality. This is the state a session-free management or statistics reader can observe while a
+			// warm-up bulk load is still growing a column the leaf's `peek` has already moved past
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				255, Integer.class, null
+			);
+			tree.bulkLoadPage(new Object[]{10, 20, 30}, new long[]{1, 2, 3}, null, 3);
+			final BPlusLeafTreeNode<Integer> leaf = tree.enumerateLeaves().getFirst();
+
+			// the invariant refuses the move, but `peek` is already assigned by the time it does, so the leaf stays
+			// in exactly the torn shape the cursors have to survive
+			assertThrows(GenericEvitaInternalError.class, () -> leaf.setPeek(leaf.getPeek() + 1));
+			assertEquals(3, leaf.getPeek(), "the fixture must leave peek one slot ahead of the columns");
+			assertEquals(3, leaf.getKeyColumn().size(), "the columns must be the exactly-sized ones the page built");
+
+			assertEquals(3, tree.recordCount(), "the record count must stop at the column's own live run");
+			final List<Integer> forward = new ArrayList<>();
+			final BucketCursor<Integer> cursor = tree.cursor();
+			while (cursor.next()) {
+				forward.add(cursor.value());
+			}
+			assertEquals(List.of(10, 20, 30), forward, "the forward walk must stop at the live run");
+		}
+
+		@Test
+		@DisplayName("a steal whose donor overflow column is short is refused rather than demoting the stolen bucket")
+		void shouldRefuseAShortDonorOverflowColumnOnASteal() {
+			// a `null` in the overflow column is not an empty slot - it IS the leaf's single/multi discriminator. A
+			// donor whose overflow column is shorter than the range its key column donates would hand the receiver
+			// every multi bucket in the shortfall marked single, keeping one record out of each bucket's whole set.
+			// The key column cannot catch it: the two are driven with the same range, the key column is copied first,
+			// and it is intact - so the overflow column has to answer for itself
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				9, 4, 3, 1, Integer.class, null,
+				capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
+			);
+			for (int i = 0; i < 12; i++) {
+				tree.addRecord(i, i * 10);
+			}
+			final List<BPlusLeafTreeNode<Integer>> leaves = tree.enumerateLeaves();
+			assertTrue(leaves.size() >= 2, "the fixture needs two sibling leaves");
+			final BPlusLeafTreeNode<Integer> donor = leaves.get(0);
+			final BPlusLeafTreeNode<Integer> receiver = leaves.get(1);
+			assertTrue(
+				receiver.size() < receiver.capacity(),
+				"the receiver must have room for the bucket it steals"
+			);
+
+			// promote the donor's LAST bucket - the one a steal-from-left takes - to a multi one, which is also what
+			// allocates the donor's overflow column in the first place
+			tree.addRecord(donor.keyAt(donor.size() - 1), 9_000);
+			final OverflowColumn donorOverflow = donor.getOverflow();
+			assertNotNull(donorOverflow, "promoting a bucket must have given the donor an overflow column");
+			assertEquals(donor.size(), donorOverflow.size(), "the fixture starts from an aligned donor");
+
+			// one slot short of the range the donor's key column is about to donate
+			donorOverflow.fillEmpty(donorOverflow.size() - 1, donorOverflow.size());
+
+			// the steal is abandoned part-way, which leaves this tree unusable - that is what an internal error
+			// means, and nothing below reads the tree again
+			final GenericEvitaInternalError exception = assertThrows(
+				GenericEvitaInternalError.class, () -> receiver.stealFromLeft(1, donor),
+				"a donor that cannot answer for the bucket it donates must not be stolen from"
+			);
+			assertTrue(
+				exception.getMessage().contains("Overflow column source range"),
+				"the overflow column must be the one that refuses, got: " + exception.getMessage()
+			);
+		}
+
+		@Test
+		@DisplayName("creating a layer over a misaligned leaf is refused before the committed column is touched")
+		void shouldRefuseToCreateALayerOverAMisalignedLeaf() {
+			// `createLayer()` passes the leaf's own columns as BOTH origin and target of the split-copy constructor,
+			// so the copy and the size-authoritative fill behind it rewrite the committed leaf in place. They are
+			// inert only while every column's live run is exactly `peek + 1`, which is why the leaf has to be
+			// refused before the first of them runs rather than after the last
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				255, Integer.class, null
+			);
+			for (int i = 0; i < 5; i++) {
+				tree.addRecord(i, i * 10);
+			}
+			final BPlusLeafTreeNode<Integer> leaf = tree.enumerateLeaves().getFirst();
+			final ValueColumn<Integer> committedKeys = leaf.getKeyColumn();
+
+			// one key appended straight onto the committed column, past the run the leaf's peek covers
+			committedKeys.insertKeyAt(committedKeys.size(), 99);
+			assertEquals(6, committedKeys.size(), "the fixture must leave the key column one slot longer than peek");
+			assertEquals(4, leaf.getPeek());
+
+			final GenericEvitaInternalError exception = assertThrows(
+				GenericEvitaInternalError.class, leaf::createLayer,
+				"a layer must never be created over a leaf whose columns disagree with its peek"
+			);
+			final String message = exception.getMessage();
+			assertTrue(message.contains("peek + 1 == 5"), "the report must name the expected run, got: " + message);
+			assertTrue(message.contains("keys=6"), "the report must name the key column, got: " + message);
+			assertEquals(
+				6, committedKeys.size(),
+				"a refused layer must leave the committed key column exactly as it found it"
+			);
+		}
+
+		@Test
+		@DisplayName("a savepoint that is committed keeps the growth it caused")
+		@Tag(TRANSACTION)
+		void shouldKeepTheGrowthWhenASavepointIsCommitted() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				255, Integer.class, null
+			);
+			tree.addRecord(10, 100);
+
+			assertSavepointCommitKeeps(
+				tree,
+				t -> {
+				},
+				t -> {
+					final TreeMap<Integer, String> content = new TreeMap<>();
+					final BucketCursor<Integer> cursor = t.cursor();
+					while (cursor.next()) {
+						content.put(cursor.value(), cursor.records().toString());
+					}
+					return content;
+				},
+				t -> {
+					for (int i = 0; i < 5; i++) {
+						t.addRecord(20 + i, 200 + i);
+					}
+				}
+			);
+		}
+
+		/**
+		 * Builds a throw-away tree whose single leaf holds exactly `count` buckets, and returns the bytes its two
+		 * mandatory columns occupy. Growth doubles from a floor of four, so a run of `count` inserts lands on a
+		 * backing array of exactly `count` slots whenever `count` is a power of two at or above the floor — which
+		 * makes this the footprint a leaf with `count`-slot columns has, and the expectation the physical-length
+		 * assertions below compare against.
+		 *
+		 * @param count how many buckets the reference leaf holds; a power of two at or above four
+		 * @return the bytes a leaf with `count`-slot columns occupies
+		 */
+		private static long columnBytesOfLeafSizedTo(int count) {
+			final TransactionalBucketBPlusTree<Integer> reference =
+				new TransactionalBucketBPlusTree<>(255, Integer.class, null);
+			for (int i = 0; i < count; i++) {
+				reference.addRecord(i, i);
+			}
+			return columnBytesOf(reference.enumerateLeaves().getFirst());
+		}
+
+		/**
+		 * Builds a tree holding the eight buckets `0, 10, 20 .. 70`, which leaves its single leaf's columns EXACTLY
+		 * full: growth runs 4 -> 8 and the eighth insert still fits, so both backing arrays end at eight slots for
+		 * eight live buckets. That is the shape both halves of every split are born in, and the shape every page
+		 * replayed from disk arrives in.
+		 *
+		 * @return the populated tree
+		 */
+		@Nonnull
+		private static TransactionalBucketBPlusTree<Integer> exactlyFullLeafTree() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				255, Integer.class, null
+			);
+			for (int i = 0; i < 8; i++) {
+				tree.addRecord(i * 10, i);
+			}
+			return tree;
+		}
+
+		@Test
+		@DisplayName("an exactly-full committed leaf is decoupled with room for the insert that follows")
+		@Tag(TRANSACTION)
+		void shouldDecoupleAnExactlyFullLeafWithRoomForTheInsert() {
+			// copying an exactly-full column at its short length and growing it on the very next insert is two
+			// allocations where one would do. The decouple's insert path therefore copies straight to
+			// grownLength(8, 9, 255) == 16, which is what the layer's footprint below has to show
+			final TransactionalBucketBPlusTree<Integer> tree = exactlyFullLeafTree();
+			final BPlusLeafTreeNode<Integer> committed = tree.enumerateLeaves().getFirst();
+			final ValueColumn<Integer> committedKeys = committed.getKeyColumn();
+			final RecordColumn committedRecords = committed.getRecords();
+			final long committedBytes = columnBytesOf(committedKeys, committedRecords);
+			assertEquals(8, committedKeys.size(), "the fixture must leave the columns exactly full");
+			assertEquals(columnBytesOfLeafSizedTo(8), committedBytes, "eight buckets must occupy eight slots");
+			// measured OUTSIDE the transaction on purpose: the reference tree is never committed, so building it in
+			// here would leave its leaf's layer behind and the commit would refuse the whole transaction as stale
+			final long sixteenSlotBytes = columnBytesOfLeafSizedTo(16);
+
+			assertStateAfterCommit(
+				tree,
+				t -> {
+					t.addRecord(1, 101);
+
+					final BPlusLeafTreeNode<Integer> layer =
+						Transaction.getTransactionalMemoryLayerIfExists(committed);
+					assertNotNull(layer, "the insert must have created a layer over the committed leaf");
+
+					// the committed leaf is untouched. Its columns are read through the references captured before
+					// the transaction, because the leaf's own getters are transaction-aware and answer for the layer
+					assertNotSame(committedKeys, layer.getKeyColumn(), "the layer must decouple its key column");
+					assertNotSame(committedRecords, layer.getRecords(), "the layer must decouple its record column");
+					assertEquals(8, committedKeys.size(), "the committed leaf must not observe the layer's insert");
+					assertEquals(
+						committedBytes, columnBytesOf(committedKeys, committedRecords),
+						"the committed columns must never be grown"
+					);
+
+					// the layer landed at sixteen slots, and stays there for the seven inserts that fill them
+					final long layerBytes = columnBytesOf(layer);
+					assertEquals(
+						sixteenSlotBytes, layerBytes,
+						"the decoupled columns must be grownLength(8, 9, 255) == 16 slots long"
+					);
+					assertTrue(layerBytes > committedBytes, "the layer must be physically longer than the base");
+					for (int key = 2; key <= 8; key++) {
+						t.addRecord(key, 100 + key);
+						assertEquals(
+							layerBytes, columnBytesOf(layer),
+							"no insert up to the sixteenth bucket may reallocate, failed at key " + key
+						);
+					}
+					assertEquals(16, layer.size(), "the layer must now hold sixteen buckets");
+				},
+				(t, committedTree) -> {
+					// back outside the transaction the leaf's getters answer for the BASE again, and the base is the
+					// pre-transaction tree — so this is where the committed columns' identity can actually be read
+					assertSame(committedKeys, committed.getKeyColumn(), "the base key column was replaced");
+					assertSame(committedRecords, committed.getRecords(), "the base record column was replaced");
+					assertEquals(committedBytes, columnBytesOf(committed), "the base kept its eight-slot columns");
+
+					// the merged leaf holds every bucket the fixture and the transaction contributed between them
+					verifyTreeConsistency(committedTree, 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 20, 30, 40, 50, 60, 70);
+					assertArrayEquals(new int[]{0}, recordsOf(committedTree, 0));
+					assertArrayEquals(new int[]{101}, recordsOf(committedTree, 1));
+					assertArrayEquals(new int[]{108}, recordsOf(committedTree, 8));
+					assertArrayEquals(new int[]{7}, recordsOf(committedTree, 70));
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("an add that joins an existing bucket decouples an exactly-full leaf verbatim")
+		@Tag(TRANSACTION)
+		void shouldDecoupleAnExactlyFullLeafVerbatimWhenAnAddJoinsAnExistingBucket() {
+			// the headroom is for a bucket that is actually being added. An add landing on a key the leaf already
+			// holds gains no slot, and taking the headroom for it would grow an exactly-full leaf's columns for
+			// good — the commit merge's 4:1 trim gap never reclaims a single doubling. On the reduced trees this
+			// work exists for, where a four-key leaf sits on four-slot arrays, that is the whole prize given back
+			final TransactionalBucketBPlusTree<Integer> tree = exactlyFullLeafTree();
+			final BPlusLeafTreeNode<Integer> committed = tree.enumerateLeaves().getFirst();
+			final ValueColumn<Integer> committedKeys = committed.getKeyColumn();
+			final RecordColumn committedRecords = committed.getRecords();
+			final long committedBytes = columnBytesOf(committedKeys, committedRecords);
+
+			assertStateAfterCommit(
+				tree,
+				t -> {
+					// a second record on a key the fixture already holds. The bucket is promoted to a multi one,
+					// which legitimately materializes the overflow column — but the key and record columns, which
+					// are the two `columnBytesOf` measures, must not move a slot
+					t.addRecord(70, 999);
+
+					final BPlusLeafTreeNode<Integer> layer =
+						Transaction.getTransactionalMemoryLayerIfExists(committed);
+					assertNotNull(layer, "the add must have created a layer over the committed leaf");
+					assertNotSame(committedKeys, layer.getKeyColumn(), "a join must still decouple");
+					assertEquals(
+						committedBytes, columnBytesOf(layer),
+						"a join adds no key, so its decouple must copy the columns verbatim"
+					);
+					assertEquals(8, layer.size(), "the layer must still hold exactly eight buckets");
+				},
+				(t, committedTree) -> {
+					assertSame(committedKeys, committed.getKeyColumn(), "the base key column was replaced");
+					assertSame(committedRecords, committed.getRecords(), "the base record column was replaced");
+					assertEquals(committedBytes, columnBytesOf(committed), "the base kept its eight-slot columns");
+					assertEquals(
+						committedBytes, columnBytesOf(committedTree.enumerateLeaves().getFirst()),
+						"the merged leaf must carry the committed physical length rather than a doubling"
+					);
+					verifyTreeConsistency(committedTree, 0, 10, 20, 30, 40, 50, 60, 70);
+					assertArrayEquals(new int[]{7, 999}, recordsOf(committedTree, 70));
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("a join followed by a new key still ends at the grown length with every value present")
+		@Tag(TRANSACTION)
+		void shouldGrowOnceWhenAJoinIsFollowedByANewKey() {
+			final TransactionalBucketBPlusTree<Integer> tree = exactlyFullLeafTree();
+			final BPlusLeafTreeNode<Integer> committed = tree.enumerateLeaves().getFirst();
+			final long committedBytes = columnBytesOf(committed);
+			// measured outside the transaction: a reference tree built in here would leave its leaf's layer unswept
+			final long sixteenSlotBytes = columnBytesOfLeafSizedTo(16);
+
+			assertStateAfterCommit(
+				tree,
+				t -> {
+					t.addRecord(70, 999);
+
+					final BPlusLeafTreeNode<Integer> layer =
+						Transaction.getTransactionalMemoryLayerIfExists(committed);
+					assertNotNull(layer, "the add must have created a layer over the committed leaf");
+					assertEquals(committedBytes, columnBytesOf(layer), "the join must leave the columns at eight");
+
+					// the new key has to grow them itself. The columns are already decoupled by the join, so the
+					// headroom copy is no longer on offer and the ordinary geometric growth takes over — one
+					// reallocation, landing on the same sixteen slots a bare insert would have reached
+					t.addRecord(1, 101);
+					assertEquals(sixteenSlotBytes, columnBytesOf(layer), "the new key must grow the columns to 16");
+					assertEquals(9, layer.size(), "the layer must hold nine buckets");
+				},
+				(t, committedTree) -> {
+					verifyTreeConsistency(committedTree, 0, 1, 10, 20, 30, 40, 50, 60, 70);
+					assertArrayEquals(new int[]{101}, recordsOf(committedTree, 1));
+					assertArrayEquals(new int[]{7, 999}, recordsOf(committedTree, 70));
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("a removal decouples an exactly-full leaf verbatim, with no headroom")
+		@Tag(TRANSACTION)
+		void shouldDecoupleAnExactlyFullLeafVerbatimForARemoval() {
+			// the headroom is for an insert and nothing else: a decouple whose mutation is about to SHRINK the
+			// columns would be over-allocating for slots that mutation is giving back
+			final TransactionalBucketBPlusTree<Integer> tree = exactlyFullLeafTree();
+			final BPlusLeafTreeNode<Integer> committed = tree.enumerateLeaves().getFirst();
+			final ValueColumn<Integer> committedKeys = committed.getKeyColumn();
+			final RecordColumn committedRecords = committed.getRecords();
+			final long committedBytes = columnBytesOf(committedKeys, committedRecords);
+
+			assertStateAfterCommit(
+				tree,
+				t -> {
+					t.removeRecord(70, 7);
+
+					final BPlusLeafTreeNode<Integer> layer =
+						Transaction.getTransactionalMemoryLayerIfExists(committed);
+					assertNotNull(layer, "the removal must have created a layer over the committed leaf");
+					assertNotSame(committedKeys, layer.getKeyColumn(), "a removal must still decouple");
+					assertEquals(
+						committedBytes, columnBytesOf(layer),
+						"a decouple for a removal must copy the columns verbatim"
+					);
+					assertEquals(7, layer.size(), "the layer must have dropped the bucket");
+					assertEquals(8, committedKeys.size(), "the committed leaf must not observe the removal");
+					assertEquals(
+						committedBytes, columnBytesOf(committedKeys, committedRecords),
+						"the committed columns must never be touched"
+					);
+				},
+				(t, committedTree) -> {
+					assertSame(committedKeys, committed.getKeyColumn(), "the base key column was replaced");
+					assertSame(committedRecords, committed.getRecords(), "the base record column was replaced");
+					assertEquals(committedBytes, columnBytesOf(committed), "the base kept its eight-slot columns");
+					verifyTreeConsistency(committedTree, 0, 10, 20, 30, 40, 50, 60);
+				}
+			);
+		}
+	}
+
+	/**
+	 * Pins the internal-node half of the content-sized storage design. An internal node now allocates four key slots
+	 * and four child slots instead of a whole block, sizes a split product to the half it copied, grows on demand and
+	 * gives the slack back at the commit merge — the same rule the leaf columns follow.
+	 *
+	 * The dangerous half is `isFull()`. It asks whether `peek` has reached the **block size**, and the moment it goes
+	 * back to asking whether `peek` has reached `children.length - 1` a four-slot node reports itself full holding
+	 * three children and splits a node that holds two. That is the exact mirror of the silent failure the leaf's own
+	 * content-sizing tests guard, so the cases below always assert the node's content alongside its shape.
+	 */
+	@Nested
+	@DisplayName("Content-sized internal nodes behind a logical block size")
+	@Tag(INDEXING)
+	class ContentSizedInternalNodes {
+
+		/**
+		 * Leaf and internal block size of the fixtures that must not split an internal node. The tree refuses an
+		 * internal block above the leaf block and refuses an even one, and derives nothing here — both are given
+		 * explicitly so the numbers below read as the ones the node actually holds.
+		 */
+		private static final int WIDE_BLOCK = 127;
+
+		/**
+		 * Collects every internal node of the tree in pre-order.
+		 *
+		 * @param tree the tree to walk
+		 * @return the internal nodes, root first
+		 */
+		@Nonnull
+		private static List<BPlusInternalTreeNode<Integer>> internalNodesOf(
+			@Nonnull TransactionalBucketBPlusTree<Integer> tree
+		) {
+			final List<BPlusInternalTreeNode<Integer>> nodes = new ArrayList<>();
+			collectInternalNodes(tree.getRoot(), nodes);
+			return nodes;
+		}
+
+		/**
+		 * Recursively adds `node` and its internal descendants to `out`.
+		 *
+		 * @param node the subtree root
+		 * @param out  the accumulator
+		 */
+		private static void collectInternalNodes(
+			@Nonnull BPlusTreeNode<Integer, ?> node, @Nonnull List<BPlusInternalTreeNode<Integer>> out
+		) {
+			if (node instanceof BPlusInternalTreeNode<?> internal) {
+				@SuppressWarnings("unchecked") final BPlusInternalTreeNode<Integer> internalNode =
+					(BPlusInternalTreeNode<Integer>) internal;
+				out.add(internalNode);
+				final BPlusTreeNode<Integer, ?>[] children = internalNode.getChildren();
+				for (int i = 0; i <= internalNode.getPeek(); i++) {
+					collectInternalNodes(children[i], out);
+				}
+			}
+		}
+
+		/**
+		 * Returns the ascending key array `0 .. count - 1`, the content every fixture below inserts.
+		 *
+		 * @param count how many keys the tree holds
+		 * @return the expected sorted key array
+		 */
+		@Nonnull
+		private static int[] ascendingKeys(int count) {
+			final int[] keys = new int[count];
+			for (int i = 0; i < count; i++) {
+				keys[i] = i;
+			}
+			return keys;
+		}
+
+		@Test
+		@DisplayName("an internal node whose arrays are full but whose block is not does not split")
+		void shouldNotSplitAnInternalNodeWhoseArraysAreShorterThanTheBlockSize() {
+			final TransactionalBucketBPlusTree<Integer> tree =
+				new TransactionalBucketBPlusTree<>(
+					WIDE_BLOCK, 63, WIDE_BLOCK, 63, Integer.class, null,
+					capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
+				);
+
+			// insert until the root's child array is exactly filled - the one occupancy at which reading fullness off
+			// the array length rather than off the block size would answer "full" and split a node holding four
+			// children out of a hundred and twenty-eight
+			int inserted = 0;
+			BPlusInternalTreeNode<Integer> root = null;
+			while (root == null) {
+				tree.addRecord(inserted, inserted * 10);
+				inserted++;
+				assertTrue(inserted < 100_000, "the fixture never filled the root's child array");
+				if (tree.getRoot() instanceof BPlusInternalTreeNode<?> internal) {
+					@SuppressWarnings("unchecked") final BPlusInternalTreeNode<Integer> candidate =
+						(BPlusInternalTreeNode<Integer>) internal;
+					if (candidate.getPeek() + 1 == candidate.getChildren().length) {
+						root = candidate;
+					}
+				}
+			}
+
+			assertTrue(
+				root.getChildren().length < WIDE_BLOCK + 1,
+				"the fixture must reach a full array well below the block size, was " + root.getChildren().length
+			);
+			assertFalse(
+				root.isFull(),
+				"a node whose ARRAY is full but whose BLOCK is not must never report itself full - it holds "
+					+ (root.getPeek() + 1) + " of " + (WIDE_BLOCK + 1) + " children"
+			);
+			assertEquals(root.getPeek(), root.keyCount(), "the separator count is one below the child count");
+			assertTrue(
+				root.getKeys().length >= root.keyCount(),
+				"the key array must cover every separator the node holds"
+			);
+			verifyTreeConsistency(tree, ascendingKeys(inserted));
+		}
+
+		@Test
+		@DisplayName("a root born from the first split allocates the floor, not the block")
+		void shouldAllocateAFreshRootAtTheFloorRatherThanTheBlockSize() {
+			final TransactionalBucketBPlusTree<Integer> tree =
+				new TransactionalBucketBPlusTree<>(
+					WIDE_BLOCK, 63, WIDE_BLOCK, 63, Integer.class, null,
+					capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
+				);
+
+			int inserted = 0;
+			while (tree.getRoot() instanceof BPlusLeafTreeNode<?>) {
+				tree.addRecord(inserted, inserted * 10);
+				inserted++;
+				assertTrue(inserted < 100_000, "the fixture never split the root leaf");
+			}
+
+			@SuppressWarnings("unchecked") final BPlusInternalTreeNode<Integer> root =
+				(BPlusInternalTreeNode<Integer>) tree.getRoot();
+			assertEquals(1, root.getPeek(), "a root born from one split separates exactly two children");
+			assertEquals(1, root.keyCount());
+			assertEquals(4, root.getChildren().length, "a two-child root allocates the four-slot floor");
+			assertEquals(4, root.getKeys().length, "and its separator array follows the same floor");
+			assertFalse(root.isFull());
+			verifyTreeConsistency(tree, ascendingKeys(inserted));
+		}
+
+		@Test
+		@DisplayName("an internal node grows on demand and keeps every child across the growth")
+		void shouldGrowAnInternalNodeOnDemandAndKeepEveryChild() {
+			final TransactionalBucketBPlusTree<Integer> tree =
+				new TransactionalBucketBPlusTree<>(
+					WIDE_BLOCK, 63, WIDE_BLOCK, 63, Integer.class, null,
+					capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
+				);
+
+			int inserted = 0;
+			BPlusInternalTreeNode<Integer> root = null;
+			while (root == null) {
+				tree.addRecord(inserted, inserted * 10);
+				inserted++;
+				assertTrue(inserted < 100_000, "the fixture never drove the root past the four-slot floor");
+				if (tree.getRoot() instanceof BPlusInternalTreeNode<?> internal) {
+					@SuppressWarnings("unchecked") final BPlusInternalTreeNode<Integer> candidate =
+						(BPlusInternalTreeNode<Integer>) internal;
+					if (candidate.getPeek() + 1 > ColumnSizing.MIN_PHYSICAL_LENGTH) {
+						root = candidate;
+					}
+				}
+			}
+
+			assertTrue(
+				root.getChildren().length > ColumnSizing.MIN_PHYSICAL_LENGTH,
+				"the child array must have grown past the floor, was " + root.getChildren().length
+			);
+			assertTrue(
+				root.getChildren().length <= WIDE_BLOCK + 1, "growth must never overshoot the logical block size");
+			assertEquals(root.getPeek(), root.keyCount());
+			assertTrue(root.getKeys().length >= root.keyCount());
+			for (int i = 0; i <= root.getPeek(); i++) {
+				assertNotNull(root.getChildren()[i], "a grown node must not lose the child at slot " + i);
+			}
+			verifyTreeConsistency(tree, ascendingKeys(inserted));
+		}
+
+		@Test
+		@DisplayName("both halves of an internal split are sized to the half they copied")
+		void shouldSizeASplitInternalNodeToTheHalfItCopied() {
+			// a nine-key internal block splits after ten children, which a handful of leaves reaches - and the origin
+			// is at the block size by then, so the halves being shorter is a real comparison rather than a tautology
+			final TransactionalBucketBPlusTree<Integer> tree =
+				new TransactionalBucketBPlusTree<>(
+					9, 4, 9, 4, Integer.class, null,
+					capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
+				);
+
+			int inserted = 0;
+			BPlusTreeNode<Integer, ?> previousRoot = tree.getRoot();
+			BPlusInternalTreeNode<Integer> splitOrigin = null;
+			while (splitOrigin == null) {
+				tree.addRecord(inserted, inserted * 10);
+				inserted++;
+				assertTrue(inserted < 100_000, "the fixture never split an internal node");
+				final BPlusTreeNode<Integer, ?> currentRoot = tree.getRoot();
+				if (currentRoot != previousRoot && previousRoot instanceof BPlusInternalTreeNode<?> internal) {
+					@SuppressWarnings("unchecked") final BPlusInternalTreeNode<Integer> origin =
+						(BPlusInternalTreeNode<Integer>) internal;
+					splitOrigin = origin;
+				}
+				previousRoot = currentRoot;
+			}
+
+			@SuppressWarnings("unchecked") final BPlusInternalTreeNode<Integer> newRoot =
+				(BPlusInternalTreeNode<Integer>) tree.getRoot();
+			assertEquals(1, newRoot.getPeek(), "the root the split installed separates the two halves");
+
+			for (int half = 0; half <= 1; half++) {
+				@SuppressWarnings("unchecked") final BPlusInternalTreeNode<Integer> product =
+					(BPlusInternalTreeNode<Integer>) newRoot.getChildren()[half];
+				assertEquals(
+					product.getPeek() + 1, product.getChildren().length,
+					"half " + half + " must be sized exactly to the children it copied"
+				);
+				assertTrue(
+					product.getChildren().length < splitOrigin.getChildren().length,
+					"half " + half + " must not inherit the origin's full-block child array"
+				);
+				assertTrue(
+					product.getKeys().length < splitOrigin.getKeys().length,
+					"half " + half + " must not inherit the origin's full-block separator array"
+				);
+				assertFalse(product.isFull(), "a half-full split product must not report itself full");
+			}
+			verifyTreeConsistency(tree, ascendingKeys(inserted));
+		}
+
+		@Test
+		@DisplayName("the commit merge gives back the slack of an internal node that has drained")
+		@Tag(TRANSACTION)
+		void shouldTrimADrainedInternalNodeWhenTheCommitMergeRebuildsIt() {
+			final TransactionalBucketBPlusTree<Integer> tree =
+				new TransactionalBucketBPlusTree<>(
+					31, 15, 31, 15, Integer.class, null,
+					capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
+				);
+
+			// grow the root well past the four-slot floor so a drained node has real slack to give back
+			int inserted = 0;
+			BPlusInternalTreeNode<Integer> root = null;
+			while (root == null) {
+				tree.addRecord(inserted, inserted * 10);
+				inserted++;
+				assertTrue(inserted < 100_000, "the fixture never grew the root to eighteen children");
+				if (tree.getRoot() instanceof BPlusInternalTreeNode<?> internal) {
+					@SuppressWarnings("unchecked") final BPlusInternalTreeNode<Integer> candidate =
+						(BPlusInternalTreeNode<Integer>) internal;
+					if (candidate.getPeek() + 1 >= 18) {
+						root = candidate;
+					}
+				}
+			}
+			final int grownChildren = root.getChildren().length;
+			final int grownKeys = root.getKeys().length;
+			final int survivors = 32;
+			final int total = inserted;
+
+			assertStateAfterCommit(
+				tree,
+				t -> {
+					for (int i = survivors; i < total; i++) {
+						t.removeRecord(i, i * 10);
+					}
+				},
+				(original, committed) -> {
+					assertInstanceOf(
+						BPlusInternalTreeNode.class, committed.getRoot(),
+						"thirty-two values cannot fit one thirty-one-bucket leaf, so the spine must survive the drain"
+					);
+					@SuppressWarnings("unchecked") final BPlusInternalTreeNode<Integer> committedRoot =
+						(BPlusInternalTreeNode<Integer>) committed.getRoot();
+					assertTrue(
+						committedRoot.getChildren().length < grownChildren,
+						"the commit merge must give the drained node's child slack back - was "
+							+ committedRoot.getChildren().length + ", grown to " + grownChildren
+					);
+					assertTrue(
+						committedRoot.getKeys().length < grownKeys,
+						"and its separator slack with it - was " + committedRoot.getKeys().length
+							+ ", grown to " + grownKeys
+					);
+					assertTrue(
+						committedRoot.getChildren().length >= committedRoot.getPeek() + 1,
+						"a trim must never cut into the children the node still holds"
+					);
+					assertEquals(committedRoot.getPeek(), committedRoot.keyCount());
+					verifyTreeConsistency(committed, ascendingKeys(survivors));
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("a commit that changes nothing keeps every internal node by identity")
+		@Tag(TRANSACTION)
+		void shouldKeepEveryInternalNodeByIdentityWhenACommitChangesNothing() {
+			final TreeTuple prepared = prepareRandomTree(4_711L, 300);
+			final List<BPlusInternalTreeNode<Integer>> before = internalNodesOf(prepared.tree());
+			assertFalse(before.isEmpty(), "the fixture must build a multi-level spine");
+
+			assertStateAfterCommit(
+				prepared.tree(),
+				tree -> {
+					// deliberately no mutation: the trim at the commit merge must be reached only where a new
+					// committed node is being built anyway, never on the untouched fast path
+				},
+				(original, committed) -> {
+					final List<BPlusInternalTreeNode<Integer>> after = internalNodesOf(committed);
+					assertEquals(before.size(), after.size());
+					for (int i = 0; i < before.size(); i++) {
+						assertSame(
+							before.get(i), after.get(i),
+							"a no-op commit must not rebuild - and therefore must not trim - internal node " + i
+						);
+					}
+				}
+			);
+		}
+
+		/**
+		 * Builds a tree whose root is internal and whose children are internal nodes in turn, so a whole subtree can
+		 * be emptied beneath it.
+		 *
+		 * @param recordCount the number of records to insert
+		 * @return the tree
+		 */
+		@Nonnull
+		private TransactionalBucketBPlusTree<Integer> deepTree(int recordCount) {
+			final TransactionalBucketBPlusTree<Integer> tree =
+				new TransactionalBucketBPlusTree<>(
+					3, 1, 3, 1, Integer.class, null,
+					capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
+				);
+			for (int i = 0; i < recordCount; i++) {
+				tree.addRecord(i, (i + 1) * 10);
+			}
+			assertTrue(tree.isRootInternal(), "the fixture needs a spine to empty a node inside");
+			return tree;
+		}
+
+		/**
+		 * Builds a tree whose root is internal and whose children are LEAVES, so the emptied donor of a leaf merge
+		 * can be reached directly under the root.
+		 *
+		 * @return the tree, holding the keys `0 .. size() - 1`
+		 */
+		@Nonnull
+		private TransactionalBucketBPlusTree<Integer> shallowTree() {
+			final TransactionalBucketBPlusTree<Integer> tree =
+				new TransactionalBucketBPlusTree<>(
+					3, 1, 3, 1, Integer.class, null,
+					capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
+				);
+			for (int i = 0; i < 100; i++) {
+				tree.addRecord(i, (i + 1) * 10);
+				if (tree.getRoot() instanceof BPlusInternalTreeNode<?> internal
+					&& internal.getPeek() >= 2 && internal.getChildren()[0] instanceof BPlusLeafTreeNode<?>) {
+					return tree;
+				}
+			}
+			throw new IllegalStateException("the fixture never grew a root with three leaf children");
+		}
+
+		/**
+		 * Empties the root child at `victimIndex` while the root still references it — the state `consolidate` leaves
+		 * behind between `mergeWithLeft` and `removeChildOnIndex` — and asserts the session-free forward walk and the
+		 * record count it backs step over it.
+		 *
+		 * @param tree        the tree to damage, holding the dense key range `0 .. recordCount - 1`
+		 * @param recordCount the number of keys the healthy tree holds
+		 * @param victimIndex the index of the root child to empty
+		 */
+		private void assertWalksSurviveAnEmptiedChild(
+			@Nonnull TransactionalBucketBPlusTree<Integer> tree,
+			int recordCount,
+			int victimIndex
+		) {
+			@SuppressWarnings("unchecked") final BPlusInternalTreeNode<Integer> root =
+				(BPlusInternalTreeNode<Integer>) tree.getRoot();
+			assertTrue(root.getPeek() >= victimIndex, "the root must actually have a child at that index");
+			final BPlusTreeNode<Integer, ?>[] rootChildren = root.getChildren();
+			final BPlusTreeNode<Integer, ?> victim = rootChildren[victimIndex];
+
+			// the key range the emptied child owns, read while it still has content to answer for it
+			final int victimLowerBound = victim.getLeftBoundaryKey();
+			final int victimUpperBound = victimIndex < root.getPeek()
+				? rootChildren[victimIndex + 1].getLeftBoundaryKey() : Integer.MAX_VALUE;
+			final List<Integer> expectedAfterUnlink = new ArrayList<>(recordCount);
+			for (int i = 0; i < recordCount; i++) {
+				if (i < victimLowerBound || i >= victimUpperBound) {
+					expectedAfterUnlink.add(i);
+				}
+			}
+			assertFalse(expectedAfterUnlink.isEmpty(), "emptying one child must not empty the whole tree");
+			assertTrue(
+				expectedAfterUnlink.size() < recordCount, "the emptied child must actually own some of the keys"
+			);
+			assertEquals(recordCount, tree.recordCount(), "the healthy count must see every record");
+
+			// `setPeek(-1)` is exactly what both merge directions perform on their donor - for an internal node down
+			// to nulling its whole child array, for a leaf down to emptying all four columns - and outside a
+			// transaction it takes the same `layer == null` arm the warm-up delete path takes
+			if (victim instanceof BPlusInternalTreeNode<?> internal) {
+				internal.setPeek(-1);
+			} else if (victim instanceof BPlusLeafTreeNode<?> leaf) {
+				leaf.setPeek(-1);
+			} else {
+				fail("Unexpected child type: " + victim.getClass());
+			}
+			assertEquals(-1, victim.getPeek(), "the fixture must leave the victim with nothing live");
+			assertSame(
+				victim, root.getChildren()[victimIndex],
+				"the parent must still reference the emptied node - that window IS the defect"
+			);
+
+			// `recordCount()` is documented as advisory and, explicitly, as a walk that must not FAIL. The emptied
+			// child contributes nothing, so the honest answer under-reports by exactly its own range
+			assertEquals(
+				expectedAfterUnlink.size(), tree.recordCount(),
+				"the session-free count must step over the child being unlinked, not fail on it"
+			);
+
+			final List<Integer> forward = new ArrayList<>(recordCount);
+			final BucketCursor<Integer> cursor = tree.cursor();
+			while (cursor.next()) {
+				forward.add(cursor.value());
+			}
+			assertEquals(expectedAfterUnlink, forward, "the forward walk must step over the emptied child");
+		}
+
+		@Test
+		@DisplayName("a walk whose FIRST subtree is being unlinked under-reports it instead of failing")
+		void shouldWalkPastAnEmptiedLeftmostSubtreeTheParentStillReferences() {
+			// `consolidate` empties the donor of a merge BEFORE unlinking it: `mergeWithLeft` ends with
+			// `previousNode.setPeek(-1)`, which for an internal donor also nulls its whole child array, and only the
+			// NEXT statement calls `parent.removeChildOnIndex`. Between those two the parent still points at a node
+			// with no children, and a session-free reader that read the parent's array a moment earlier walks
+			// straight into it - no reordering required, just the window between two plain stores.
+			//
+			// the forward walk behind `recordCount()` is the walk that reaches this with no session and no
+			// catalog-state guard, and its contract is explicit: the count is advisory and may under-report, but it
+			// must not FAIL. The asymmetry that breaks it is that `observableInternalPeek` answers `-1` for an emptied
+			// node and the descents then use that answer as an INDEX, where `getHeapSizeInBytes` and `trimmed()`
+			// survive the same `-1` by consuming it as a loop bound a negative count simply skips.
+			//
+			// At index 0 the leftmost descent itself lands inside the emptied node, so the forward walk fails while
+			// the cursor is still being built
+			assertWalksSurviveAnEmptiedChild(deepTree(40), 40, 0);
+		}
+
+		@Test
+		@DisplayName("a walk whose LAST subtree is being unlinked under-reports it instead of failing")
+		void shouldWalkPastAnEmptiedRightmostSubtreeTheParentStillReferences() {
+			// the mirror of the test above: at the rightmost index the leftmost descent succeeds and the forward walk
+			// only meets the emptied node when it steps into it, so the walk has to survive a step as well as an
+			// initial descent
+			assertWalksSurviveAnEmptiedChild(deepTree(40), 40, 1);
+		}
+
+		@Test
+		@DisplayName("a walk over a leaf being unlinked under-reports it instead of failing")
+		void shouldWalkPastAnEmptiedLeafTheParentStillReferences() {
+			// the leaf half of the same window: `BPlusLeafTreeNode#mergeWithLeft` and `#mergeWithRight` empty their
+			// donor with the same `setPeek(-1)` (which empties all four of its columns) and are unlinked by the same
+			// following statement. The failure here is quieter than the internal one - no index runs negative, the
+			// leaf simply reports `leafPeek < 0` and a walk that reads that as "the tree ends here" loses every
+			// bucket AFTER the donor as well as the donor itself
+			final TransactionalBucketBPlusTree<Integer> probe = shallowTree();
+			final int recordCount = probe.recordCount();
+			@SuppressWarnings("unchecked") final BPlusInternalTreeNode<Integer> probeRoot =
+				(BPlusInternalTreeNode<Integer>) probe.getRoot();
+			final int childCount = probeRoot.getPeek() + 1;
+			assertTrue(childCount >= 3, "the fixture needs a MIDDLE leaf, not only a first and a last one");
+			for (int victimIndex = 0; victimIndex < childCount; victimIndex++) {
+				// a fresh tree per victim: emptying a child is not undone, and every position has to be swept -
+				// the first and the last are met by an initial descent, the middle ones only by a step
+				assertWalksSurviveAnEmptiedChild(shallowTree(), recordCount, victimIndex);
+			}
+		}
+	}
+
+	/**
+	 * An internal node grows in place by storing the new separator, then the new child pointers, then raising `peek`
+	 * - plain stores with no ordering edge to a session-free reader. On hardware that does not keep stores in program
+	 * order a reader can see the raised `peek` while the slot it admits still reads `null` (and the separator before
+	 * it, too). The only session-free readers are the management walks - the forward walk behind `recordCount()` and
+	 * the heap walk - and they must step over such a slot rather than fail on it.
+	 *
+	 * These tests build that state deterministically on a real tree: {@link BPlusInternalTreeNode#setPeek} raised
+	 * outside a transaction moves `peek` up without touching either array, which is exactly what such a reader
+	 * observes. The separator of the admitted slot is written in one variant and left `null` in the other, because
+	 * the reader may see either. The torn node's last child still owns every key the admitted slot would claim, so a
+	 * walk that steps over the slot answers exactly what the tree held before the grow - which is what every
+	 * assertion here checks, rather than merely that nothing was thrown.
+	 */
+	@Nested
+	@DisplayName("Session-free walks over a child slot a grow has not published yet")
+	@Tag(INDEXING)
+	class UnpublishedChildSlot {
+		/**
+		 * Leaf and internal block size of the fixtures: small enough for a few hundred keys to build three levels, and
+		 * above the four-slot floor an internal node's arrays start at, so a node that grew in place carries slack.
+		 */
+		private static final int BLOCK = 9;
+		/**
+		 * Minimum occupancy accepted for {@link #BLOCK}.
+		 */
+		private static final int MIN_BLOCK = 4;
+		/**
+		 * Keys of a fixture whose root sits directly above the leaves.
+		 */
+		private static final int TWO_LEVEL_KEYS = 40;
+		/**
+		 * Keys of a fixture whose root sits above internal nodes.
+		 */
+		private static final int THREE_LEVEL_KEYS = 240;
+		/**
+		 * Shuffle seeds tried before a fixture gives up looking for the node shape it needs.
+		 */
+		private static final int SEED_BUDGET = 1_000;
+		/**
+		 * Prices every key at zero, so the heap walk's figure depends on the tree's shape alone.
+		 */
+		private static final ToLongFunction<Object> FREE_ELEMENT_SIZER = element -> 0L;
+		/**
+		 * Mutations in one no-op run - enough for the tree to grow three levels deep and collapse again.
+		 */
+		private static final int NO_OP_CHURN_OPERATIONS = 600;
+		/**
+		 * Mutations between two full checks of a no-op run.
+		 */
+		private static final int NO_OP_CHECK_INTERVAL = 25;
+		/**
+		 * Values the no-op runs draw from.
+		 */
+		private static final int NO_OP_VALUE_RANGE = 120;
+		/**
+		 * Record ids the no-op runs draw from, starting at `1` so none of them reads as the reserved key.
+		 */
+		private static final int NO_OP_RECORD_RANGE = 400;
+
+		/**
+		 * A tree and the internal node in it that is about to be torn.
+		 *
+		 * @param tree     the tree holding the dense key range `0 .. keyCount - 1`
+		 * @param node     the internal node whose `peek` will run ahead of its published children
+		 * @param keyCount the number of keys the tree holds
+		 */
+		private record TornFixture(
+			@Nonnull TransactionalBucketBPlusTree<Integer> tree,
+			@Nonnull BPlusInternalTreeNode<Integer> node,
+			int keyCount
+		) {
+		}
+
+		/**
+		 * The record stored under a key - never `0`, which is {@link EvitaDataTypes#RESERVED_PRIMARY_KEY} and would
+		 * be indistinguishable from "no predecessor".
+		 *
+		 * @param key the key
+		 * @return its only record
+		 */
+		private static int recordOf(int key) {
+			return (key + 1) * 10;
+		}
+
+		/**
+		 * Whether the node has room for one more separator and one more child without growing an array - the state a
+		 * raised `peek` must be observed in for the admitted slot to read `null` rather than run off the array.
+		 *
+		 * @param node the node to test
+		 * @return true when both arrays carry slack past the live run
+		 */
+		private static boolean hasSlack(@Nonnull BPlusInternalTreeNode<Integer> node) {
+			return node.getPeek() + 1 < node.getChildren().length && node.getPeek() < node.getKeys().length;
+		}
+
+		/**
+		 * Builds trees from shuffled inserts - so internal nodes grow in place rather than only at the right edge -
+		 * until `selector` finds the node shape a test needs.
+		 *
+		 * @param keyCount the number of keys to insert
+		 * @param selector picks the node to tear from the root, or answers `null` when this tree has none
+		 * @return the fixture
+		 */
+		@Nonnull
+		private static TornFixture fixture(
+			int keyCount,
+			@Nonnull Function<BPlusInternalTreeNode<Integer>, BPlusInternalTreeNode<Integer>> selector
+		) {
+			for (long seed = 0; seed < SEED_BUDGET; seed++) {
+				final TransactionalBucketBPlusTree<Integer> tree =
+					new TransactionalBucketBPlusTree<>(
+						BLOCK, MIN_BLOCK, BLOCK, MIN_BLOCK, Integer.class, null,
+						capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
+					);
+				final List<Integer> keys = new ArrayList<>(keyCount);
+				for (int key = 0; key < keyCount; key++) {
+					keys.add(key);
+				}
+				Collections.shuffle(keys, new Random(seed));
+				for (final int key : keys) {
+					tree.addRecord(key, recordOf(key));
+				}
+				if (tree.getRoot() instanceof BPlusInternalTreeNode<?> root) {
+					@SuppressWarnings("unchecked") final BPlusInternalTreeNode<Integer> selected =
+						selector.apply((BPlusInternalTreeNode<Integer>) root);
+					if (selected != null) {
+						return new TornFixture(tree, selected, keyCount);
+					}
+				}
+			}
+			throw new IllegalStateException("No seed produced the node shape this fixture needs.");
+		}
+
+		/**
+		 * Raises the node's `peek` by one without publishing the child - the state a session-free reader observes
+		 * when the writer's `peek` store overtakes its child store.
+		 *
+		 * @param node             the node to tear
+		 * @param separatorVisible whether the admitted slot's separator is observed written (it may be either)
+		 */
+		private static void tear(@Nonnull BPlusInternalTreeNode<Integer> node, boolean separatorVisible) {
+			final int peek = node.getPeek();
+			if (separatorVisible) {
+				// a split of the last child promotes a key from INSIDE that child's range, and the child itself stays
+				// in place until the stores behind the separator become visible
+				node.getKeysForUpdate()[peek] = node.getChildren()[peek].getLeftBoundaryKey() + 1;
+			}
+			node.setPeek(peek + 1);
+			assertEquals(peek + 1, node.getPeek(), "the fixture must raise peek");
+			assertNull(
+				node.getChildren()[peek + 1], "the admitted slot must read null - that unpublished slot IS the defect"
+			);
+		}
+
+		/**
+		 * Collects the keys a cursor yields.
+		 *
+		 * @param cursor the cursor to drain
+		 * @return the keys in the order yielded
+		 */
+		@Nonnull
+		private static List<Integer> keysOf(@Nonnull BucketCursor<Integer> cursor) {
+			final List<Integer> keys = new ArrayList<>(THREE_LEVEL_KEYS);
+			while (cursor.next()) {
+				keys.add(cursor.value());
+			}
+			return keys;
+		}
+
+		/**
+		 * The dense key range `from .. to - 1`, ascending.
+		 *
+		 * @param from the first key, inclusive
+		 * @param to   the last key, exclusive
+		 * @return the keys
+		 */
+		@Nonnull
+		private static List<Integer> ascending(int from, int to) {
+			final List<Integer> keys = new ArrayList<>(Math.max(0, to - from));
+			for (int key = from; key < to; key++) {
+				keys.add(key);
+			}
+			return keys;
+		}
+
+		/**
+		 * Tears the fixture's node and asserts that every session-free walk still answers exactly what the tree held
+		 * before the tear: the torn node's last child still owns every key the unpublished slot would claim.
+		 *
+		 * @param fixture          the fixture to tear
+		 * @param separatorVisible whether the admitted slot's separator is observed written
+		 */
+		private static void assertEveryWalkAnswersThePreGrowthTree(
+			@Nonnull TornFixture fixture,
+			boolean separatorVisible
+		) {
+			final TransactionalBucketBPlusTree<Integer> tree = fixture.tree();
+			final int keyCount = fixture.keyCount();
+			assertEquals(keyCount, tree.recordCount(), "the healthy fixture must hold every key");
+			final long heapBefore = tree.getHeapSizeInBytes(FREE_ELEMENT_SIZER);
+
+			tear(fixture.node(), separatorVisible);
+
+			assertEquals(keyCount, tree.recordCount(), "the session-free count must not lose the torn node's tail");
+			assertEquals(ascending(0, keyCount), keysOf(tree.cursor()), "the forward walk");
+			assertEquals(
+				heapBefore, tree.getHeapSizeInBytes(FREE_ELEMENT_SIZER),
+				"the heap walk must step over the unpublished slot - the torn node owns no more heap than before"
+			);
+		}
+
+		@Test
+		@DisplayName("a root above the leaves whose peek admits an unpublished child")
+		void shouldAnswerFromThePreGrowthChildWhenARootOverLeavesAdmitsAnUnpublishedSlot() {
+			// the forward walk steps from the root's last published leaf into the leaf slot the split has not
+			// published yet
+			for (final boolean separatorVisible : new boolean[]{true, false}) {
+				assertEveryWalkAnswersThePreGrowthTree(
+					fixture(
+						TWO_LEVEL_KEYS,
+						root -> root.getChildren()[0] instanceof BPlusLeafTreeNode<?> && hasSlack(root) ? root : null
+					),
+					separatorVisible
+				);
+			}
+		}
+
+		@Test
+		@DisplayName("a root above internal nodes whose peek admits an unpublished child")
+		void shouldAnswerFromThePreGrowthChildWhenARootOverInternalNodesAdmitsAnUnpublishedSlot() {
+			// one level higher the forward walk meets the null while re-descending from the root, where it used to
+			// fail the "Internal node expected!" premise, and the heap walk refused the null outright
+			for (final boolean separatorVisible : new boolean[]{true, false}) {
+				assertEveryWalkAnswersThePreGrowthTree(
+					fixture(
+						THREE_LEVEL_KEYS,
+						root -> root.getChildren()[0] instanceof BPlusInternalTreeNode<?> && hasSlack(root) ? root : null
+					),
+					separatorVisible
+				);
+			}
+		}
+
+		@Test
+		@DisplayName("an inner node with a following sibling whose peek admits an unpublished child")
+		void shouldAnswerFromThePreGrowthChildWhenAnInnerNodeAdmitsAnUnpublishedSlot() {
+			// a torn node that is NOT the rightmost one: the forward walk steps into the slot its raised peek admits
+			// and has to carry on into the following sibling rather than end the walk there
+			for (final boolean separatorVisible : new boolean[]{true, false}) {
+				assertEveryWalkAnswersThePreGrowthTree(
+					fixture(
+						THREE_LEVEL_KEYS,
+						root -> {
+							for (int i = 0; i < root.getPeek(); i++) {
+								if (root.getChildren()[i] instanceof BPlusInternalTreeNode<?> child
+									&& child.getChildren()[0] instanceof BPlusLeafTreeNode<?>) {
+									@SuppressWarnings("unchecked") final BPlusInternalTreeNode<Integer> inner =
+										(BPlusInternalTreeNode<Integer>) child;
+									if (hasSlack(inner)) {
+										return inner;
+									}
+								}
+							}
+							return null;
+						}
+					),
+					separatorVisible
+				);
+			}
+		}
+
+		@Test
+		@DisplayName("every guard is a no-op for a transaction reading its own layers through splits, merges and steals")
+		void shouldLeaveEveryTransactionalReadUnchanged() {
+			// the guards exist only for a reader that shares no happens-before edge with the writer. A transaction
+			// reading its own layers is the opposite case, and there every one of them must return its input untouched
+			final TransactionalBucketBPlusTree<Integer> tree =
+				new TransactionalBucketBPlusTree<>(
+					5, 2, 5, 2, Integer.class, null,
+					capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
+				);
+			final TreeMap<Integer, TreeSet<Integer>> oracle = new TreeMap<>();
+			final Random random = new Random(7L);
+			assertStateAfterCommit(
+				tree,
+				tested -> {
+					for (int op = 1; op <= NO_OP_CHURN_OPERATIONS; op++) {
+						churnOnce(tested, oracle, random, op);
+						if (op % NO_OP_CHECK_INTERVAL == 0) {
+							assertGuardsAreNoOps(tested, oracle, "in transaction after op " + op);
+						}
+					}
+				},
+				(original, committed) -> assertGuardsAreNoOps(committed, oracle, "after commit")
+			);
+		}
+
+		@Test
+		@DisplayName("every guard is a no-op for the warm-up writer reading the nodes it mutates in place")
+		void shouldLeaveEveryInPlaceWriterReadUnchanged() {
+			// the in-place path the session-free reader races: here the reader IS the writer, so it sees every store
+			// in program order and no guard may change a single answer
+			final TransactionalBucketBPlusTree<Integer> tree =
+				new TransactionalBucketBPlusTree<>(
+					5, 2, 5, 2, Integer.class, null,
+					capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
+				);
+			final TreeMap<Integer, TreeSet<Integer>> oracle = new TreeMap<>();
+			final Random random = new Random(11L);
+			for (int op = 1; op <= NO_OP_CHURN_OPERATIONS; op++) {
+				churnOnce(tree, oracle, random, op);
+				if (op % NO_OP_CHECK_INTERVAL == 0) {
+					assertGuardsAreNoOps(tree, oracle, "in place after op " + op);
+				}
+			}
+		}
+
+		/**
+		 * Applies one random mutation: mostly adds during the first half of the run and mostly removals of a present
+		 * record during the second, so a single run grows the tree through splits and shrinks it again through steals
+		 * and merges.
+		 *
+		 * @param tree      the tree to mutate
+		 * @param oracle    the reference content, updated alongside
+		 * @param random    the source of the operation
+		 * @param operation the one-based index of this operation within the run
+		 */
+		private static void churnOnce(
+			@Nonnull TransactionalBucketBPlusTree<Integer> tree,
+			@Nonnull TreeMap<Integer, TreeSet<Integer>> oracle,
+			@Nonnull Random random,
+			int operation
+		) {
+			final boolean growing = operation <= NO_OP_CHURN_OPERATIONS / 2;
+			final boolean add = oracle.isEmpty() || random.nextInt(10) < (growing ? 8 : 2);
+			if (add) {
+				final int value = random.nextInt(NO_OP_VALUE_RANGE);
+				final int pk = 1 + random.nextInt(NO_OP_RECORD_RANGE);
+				tree.addRecord(value, pk);
+				oracle.computeIfAbsent(value, k -> new TreeSet<>()).add(pk);
+			} else {
+				final Integer probe = oracle.ceilingKey(random.nextInt(NO_OP_VALUE_RANGE));
+				final int value = probe == null ? oracle.firstKey() : probe;
+				final TreeSet<Integer> records = oracle.get(value);
+				final int pk = records.first();
+				tree.removeRecord(value, pk);
+				records.remove(pk);
+				if (records.isEmpty()) {
+					oracle.remove(value);
+				}
+			}
+		}
+
+		/**
+		 * Asserts the state that makes every guard an identity, and then that every guarded walk answers exactly what
+		 * the oracle answers.
+		 *
+		 * The structural half is the proof: each guard returns its input unchanged precisely when every internal node
+		 * the reader can reach has `peek >= 0`, a child array at least `peek + 1` long and no `null` among its
+		 * children `[0, peek]`. The behavioural half confirms it end to end on the forward walk and the record count
+		 * it backs.
+		 *
+		 * @param tree   the tree to inspect, read through the calling thread's transactional layers when one is open
+		 * @param oracle the reference content
+		 * @param phase  where in the run this check sits, for failure messages
+		 */
+		private static void assertGuardsAreNoOps(
+			@Nonnull TransactionalBucketBPlusTree<Integer> tree,
+			@Nonnull TreeMap<Integer, TreeSet<Integer>> oracle,
+			@Nonnull String phase
+		) {
+			assertEveryReachableNodeIsFullyPublished(tree.getRoot(), phase);
+			assertEquals(new ArrayList<>(oracle.keySet()), keysOf(tree.cursor()), phase + ": forward walk");
+			assertEquals(
+				oracle.values().stream().mapToInt(TreeSet::size).sum(), tree.recordCount(), phase + ": recordCount"
+			);
+		}
+
+		/**
+		 * Asserts that no internal node reachable from `node` holds any of the states the guards exist for.
+		 *
+		 * @param node  the subtree root
+		 * @param phase where in the run this check sits, for failure messages
+		 */
+		private static void assertEveryReachableNodeIsFullyPublished(
+			@Nonnull BPlusTreeNode<Integer, ?> node,
+			@Nonnull String phase
+		) {
+			if (node instanceof BPlusInternalTreeNode<?> internal) {
+				@SuppressWarnings("unchecked") final BPlusInternalTreeNode<Integer> internalNode =
+					(BPlusInternalTreeNode<Integer>) internal;
+				final int peek = internalNode.getPeek();
+				final BPlusTreeNode<Integer, ?>[] children = internalNode.getChildren();
+				assertTrue(peek >= 0, phase + ": a reachable internal node is emptied");
+				assertTrue(children.length >= peek + 1, phase + ": peek runs past the child array");
+				for (int i = 0; i <= peek; i++) {
+					assertNotNull(children[i], phase + ": child " + i + " of " + peek + " is null");
+					assertEveryReachableNodeIsFullyPublished(children[i], phase);
+				}
+			}
+		}
 	}
 }

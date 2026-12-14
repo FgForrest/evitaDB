@@ -26,7 +26,7 @@ package io.evitadb.externalApi.rest.api.catalog.resolver.mutation;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.evitadb.externalApi.api.resolver.mutation.MutationObjectMapper;
-import lombok.RequiredArgsConstructor;
+import io.evitadb.externalApi.rest.api.resolver.serializer.ObjectJsonSerializer;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -38,11 +38,23 @@ import javax.annotation.Nullable;
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2022
  * @author Martin Veska, FG Forrest a.s. (c) 2022
  */
-@RequiredArgsConstructor
 public class RestMutationObjectMapper implements MutationObjectMapper {
 
 	@Nonnull
 	private final ObjectMapper objectMapper;
+	/** Serializer of mutation values emitted in the response. */
+	@Nonnull
+	private final ObjectJsonSerializer objectJsonSerializer;
+
+	/**
+	 * Keeps the configured mapper for parsing and uses the REST scalar serializer for mutation output.
+	 *
+	 * @param objectMapper shared REST mapper
+	 */
+	public RestMutationObjectMapper(@Nonnull ObjectMapper objectMapper) {
+		this.objectMapper = objectMapper;
+		this.objectJsonSerializer = new ObjectJsonSerializer(objectMapper);
+	}
 
 	@Nullable
 	@Override
@@ -53,6 +65,6 @@ public class RestMutationObjectMapper implements MutationObjectMapper {
 	@Nullable
 	@Override
 	public Object serialize(@Nullable Object outputMutationObject) {
-		return this.objectMapper.valueToTree(outputMutationObject);
+		return this.objectJsonSerializer.serializeDto(outputMutationObject);
 	}
 }

@@ -79,6 +79,7 @@ public interface EntityAttributeSchemaDescriptor extends AttributeSchemaDescript
 			DEPRECATION_NOTICE,
 			UNIQUENESS_TYPE,
 			FILTERABLE,
+			ACCELERATED,
 			SORTABLE,
 			LOCALIZED,
 			NULLABLE,

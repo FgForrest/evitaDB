@@ -28,10 +28,13 @@ import io.evitadb.core.expression.trigger.DependencyType;
 import io.evitadb.core.transaction.Transaction;
 import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
 import io.evitadb.core.transaction.memory.VoidTransactionMemoryProducer;
+import io.evitadb.core.transaction.memory.WarmUpSavepoint;
+import io.evitadb.core.transaction.memory.WarmUpTouchStamped;
 import io.evitadb.dataType.array.CompositeLongArray;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.AbstractReducedEntityIndex;
 import io.evitadb.index.IndexDataStructure;
+import io.evitadb.index.IndexHeapSize;
 import io.evitadb.index.ReferencedTypeEntityIndex;
 import io.evitadb.index.bPlusTree.LongPayloadBucketTree;
 import io.evitadb.index.bPlusTree.TransactionalBucketBPlusTree;
@@ -44,7 +47,7 @@ import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
 import io.evitadb.index.bitmap.TransactionalBitmap;
 import io.evitadb.index.bool.TransactionalBoolean;
-import io.evitadb.index.map.TransactionalMap;
+import io.evitadb.index.map.PersistentTransactionalProducerMap;
 import io.evitadb.index.page.PageEmission;
 import io.evitadb.index.page.PageStreamRegistry;
 import io.evitadb.index.result.CardinalityChange;
@@ -57,9 +60,11 @@ import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.NumberUtils;
 import io.evitadb.roaringbitmap.FastAggregation;
 import io.evitadb.roaringbitmap.IntIterator;
+import io.evitadb.utils.VMLayout;
+import lombok.Getter;
+import lombok.Setter;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.roaringbitmap.RoaringBitmapWriter;
-import lombok.Getter;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -102,8 +107,16 @@ import static java.util.Optional.ofNullable;
  */
 @SuppressWarnings({"rawtypes", "unchecked"})
 public class ReferenceTypeCardinalityIndex
-	implements VoidTransactionMemoryProducer<ReferenceTypeCardinalityIndex>, IndexDataStructure, Serializable {
+	implements VoidTransactionMemoryProducer<ReferenceTypeCardinalityIndex>, IndexDataStructure,
+	WarmUpTouchStamped, Serializable {
 	@Serial private static final long serialVersionUID = -7416602590381722682L;
+	/**
+	 * This structure's first-touch mark for the warm-up savepoint mechanism: the stamp of the
+	 * {@link WarmUpSavepoint} that most recently captured its pre-image. {@link WarmUpTouchStamped}
+	 * carries the requirements the field has to meet, and why breaking one of them corrupts a
+	 * rollback rather than merely slowing it down.
+	 */
+	@Getter @Setter private transient long warmUpTouchStamp;
 
 	/**
 	 * Block-size geometry of the cardinality bucket tree — a 256-entry leaf with the matching minimum split thresholds
@@ -144,7 +157,8 @@ public class ReferenceTypeCardinalityIndex
 	 * Index that for each referenced entity primary key keeps the bitmap of all reduced entity index primary keys that
 	 * contains entity primary keys referencing this entity.
 	 */
-	@Nonnull @Getter private final TransactionalMap<Integer, TransactionalBitmap> referencedPrimaryKeysIndex;
+	@Nonnull @Getter
+	private final PersistentTransactionalProducerMap<Integer, TransactionalBitmap> referencedPrimaryKeysIndex;
 	/**
 	 * Helper bitmap that contains all referenced entity primary keys that are present in keys of
 	 * {@link #referencedPrimaryKeysIndex}.
@@ -226,7 +240,7 @@ public class ReferenceTypeCardinalityIndex
 		this.dirty = new TransactionalBoolean();
 		this.cardinalities = createEmptyTree();
 		this.pageStreamRegistry = new PageStreamRegistry();
-		this.referencedPrimaryKeysIndex = new TransactionalMap<>(
+		this.referencedPrimaryKeysIndex = new PersistentTransactionalProducerMap<>(
 			CollectionUtils.createHashMap(16), TransactionalBitmap.class, TransactionalBitmap::new);
 	}
 
@@ -251,7 +265,7 @@ public class ReferenceTypeCardinalityIndex
 		}
 		this.cardinalities = tree;
 		this.pageStreamRegistry = new PageStreamRegistry();
-		this.referencedPrimaryKeysIndex = new TransactionalMap<>(
+		this.referencedPrimaryKeysIndex = new PersistentTransactionalProducerMap<>(
 			referencedPrimaryKeys, TransactionalBitmap.class, TransactionalBitmap::new);
 	}
 
@@ -262,7 +276,7 @@ public class ReferenceTypeCardinalityIndex
 	 *
 	 * @param committedTree         the already-built cardinality tree to adopt
 	 * @param pageStreamRegistry    the per-index page bookkeeping, carried BY REFERENCE
-	 * @param referencedPrimaryKeys the companion map to re-wrap into a {@link TransactionalMap}
+	 * @param referencedPrimaryKeys the companion map to re-wrap into a {@link io.evitadb.index.map.TransactionalMap}
 	 */
 	private ReferenceTypeCardinalityIndex(
 		@Nonnull LongPayloadBucketTree committedTree,
@@ -272,7 +286,7 @@ public class ReferenceTypeCardinalityIndex
 		this.dirty = new TransactionalBoolean();
 		this.cardinalities = committedTree;
 		this.pageStreamRegistry = pageStreamRegistry;
-		this.referencedPrimaryKeysIndex = new TransactionalMap<>(
+		this.referencedPrimaryKeysIndex = new PersistentTransactionalProducerMap<>(
 			referencedPrimaryKeys, TransactionalBitmap.class, TransactionalBitmap::new);
 	}
 
@@ -321,10 +335,15 @@ public class ReferenceTypeCardinalityIndex
 				indexIdBitmap = new TransactionalBitmap();
 				this.referencedPrimaryKeysIndex.put(referencedEntityPrimaryKey, indexIdBitmap);
 			}
+			// the bitmap mutates through its own diff layer, which the map cannot see - declare it so the commit walks
+			// only this key. Harmless when the branch above has just put the entry: a created key already takes
+			// precedence over the mark
+			this.referencedPrimaryKeysIndex.markValueMutated(referencedEntityPrimaryKey);
 			indexIdBitmap.add(indexPrimaryKey);
 		}
 
 		if (!isTransactionAvailable()) {
+			recordWarmUpSavepointTouch();
 			this.memoizedAllReferencedPrimaryKeys = null;
 		}
 		this.dirty.setToTrue();
@@ -359,7 +378,9 @@ public class ReferenceTypeCardinalityIndex
 				() -> new GenericEvitaInternalError(
 					"Referenced entity primary key " + referencedEntityPrimaryKey + " is unexpectedly not found in the index!")
 			);
-			// remove the index primary key from the bitmap
+			// remove the index primary key from the bitmap - same in-place mutation as on the insert path, and a
+			// subsequent map-remove of an emptied bitmap is tracked separately as a removal, which wins over the mark
+			this.referencedPrimaryKeysIndex.markValueMutated(referencedEntityPrimaryKey);
 			indexIdBitmap.remove(indexPrimaryKey);
 			// clean up empty bitmap to avoid memory leaks
 			if (indexIdBitmap.isEmpty()) {
@@ -373,10 +394,31 @@ public class ReferenceTypeCardinalityIndex
 			}
 		}
 		if (!isTransactionAvailable()) {
+			recordWarmUpSavepointTouch();
 			this.memoizedAllReferencedPrimaryKeys = null;
 		}
 		this.dirty.setToTrue();
 		return removed ? CardinalityChange.BOUNDARY_CROSSED : CardinalityChange.NO_BOUNDARY_CROSSING;
+	}
+
+	/**
+	 * Records, for the warm-up savepoint bracketing the current root entity mutation if one is open, that
+	 * {@link #memoizedAllReferencedPrimaryKeys} has to be left INVALIDATED should the mutation be rolled back (see
+	 * {@link WarmUpSavepoint}).
+	 *
+	 * Both mutators already null the memo on the forward path; the journal entry covers a read performed LATER inside
+	 * the same root entity mutation, which would repopulate it from the half-mutated cardinalities and leave it stale
+	 * once those are rewound. Re-invalidating on restore costs one recomputation and makes no claim about a captured
+	 * bitmap's validity.
+	 *
+	 * Recorded once per savepoint, and only from the non-transactional branch - inside a transaction no warm-up
+	 * savepoint is ever open. Outside a savepoint it costs one {@link ThreadLocal} read returning `null`.
+	 */
+	private void recordWarmUpSavepointTouch() {
+		final WarmUpSavepoint savepoint = WarmUpSavepoint.getIfOpen();
+		if (savepoint != null && savepoint.claimFirstTouch(this)) {
+			savepoint.pushPostRestoreInvalidation(() -> this.memoizedAllReferencedPrimaryKeys = null);
+		}
 	}
 
 	/**
@@ -459,6 +501,23 @@ public class ReferenceTypeCardinalityIndex
 		return ofNullable(this.referencedPrimaryKeysIndex.get(referencedEntityPrimaryKey))
 			.map(TransactionalBitmap::getArray)
 			.orElse(ArrayUtils.EMPTY_INT_ARRAY);
+	}
+
+	/**
+	 * Iterates a target's advertised partition primary keys in the current transaction view, without the `int[]`
+	 * copy {@link #getAllReferenceIndexes(int)} makes.
+	 *
+	 * The iterator is a view over the target's bitmap, not a copy, so the index must not be mutated while it is
+	 * consumed. Its `nextInt()` throws `NoSuchElementException` past the last key.
+	 *
+	 * @param referencedEntityPrimaryKey the primary key of the referenced entity
+	 * @return the partition primary key iterator, empty when the target has no advertisements
+	 */
+	@Nonnull
+	public OfInt getReferenceIndexPrimaryKeyIterator(int referencedEntityPrimaryKey) {
+		final TransactionalBitmap partitionPrimaryKeys =
+			this.referencedPrimaryKeysIndex.get(referencedEntityPrimaryKey);
+		return partitionPrimaryKeys == null ? EmptyBitmap.INSTANCE.iterator() : partitionPrimaryKeys.iterator();
 	}
 
 	/**
@@ -549,11 +608,11 @@ public class ReferenceTypeCardinalityIndex
 				Objects.requireNonNull(this.referencedPrimaryKeysIndex.get(it.next()))
 			);
 		}
-		// `partitions` are the LIVE bitmaps of this index, so the aggregation must not borrow from them: the naive
-		// fold (FastAggregation#or) appends the tail of each input by structural sharing, which writes the sharing
-		// flags back into the source - an unsynchronised write into index state from a read path, and a window in
-		// which the answer still aliases the index's own containers. The horizontal merge clones every container it
-		// takes, leaving the inputs untouched.
+		// `partitions` are LIVE index bitmaps. For multiple matches, `horizontal_or` builds owned containers without
+		// writing to the inputs. The single-match `clone()` shares containers and backing arrays: it freezes the
+		// source's container array and sets the source's `lent` field, leaving its per-slot `shared[]` flags alone.
+		// Both writes are idempotent and reallocate nothing, so concurrent queries cloning the same bitmap cannot
+		// lose each other's; the owner expands `lent` into per-slot flags before its next mutation.
 		return matchCount == 1 ?
 			new BaseBitmap(partitions[0].clone()) :
 			new BaseBitmap(FastAggregation.horizontal_or(partitions));
@@ -681,6 +740,50 @@ public class ReferenceTypeCardinalityIndex
 		this.dirty.reset();
 	}
 
+	/**
+	 * Returns the heap this index occupies, in bytes — its own object, its dirty flag, the cardinality tree, the
+	 * referenced-key index and the helper bitmap over it when one has been built.
+	 *
+	 * # What is charged, and what is not
+	 *
+	 * The cardinality tree's keys are composed `long`s under natural order, so its leaves keep them inline in a
+	 * primitive column - but its **internal nodes still box one separator key per leaf boundary**, and with the
+	 * leaves storing values nothing else holds those boxes. They are therefore priced through
+	 * {@link IndexHeapSize#OWNED_KEY_SIZER} like any other key this structure owns; the tree itself decides which of
+	 * its keys the sizer is asked about.
+	 *
+	 * {@link #memoizedAllReferencedPrimaryKeys} is charged in full. It is built from the map's **keys** through a
+	 * fresh writer rather than by unioning the value bitmaps, so it aliases nothing that is also charged below.
+	 * Being lazily built it makes the figure **jump on first use**, the same way every memoized projection in this
+	 * layer does.
+	 *
+	 * {@link #pageStreamRegistry} is excluded: single-writer flush bookkeeping carried by reference across commits,
+	 * not index content.
+	 *
+	 * Walking the cardinality tree is `O(entries / blockSize)` rather than `O(1)`, so this belongs to
+	 * the index detail call and must never be called from a query path.
+	 *
+	 * @return the owned heap footprint in bytes, including alignment padding
+	 */
+	public long getHeapSizeInBytes() {
+		final VMLayout layout = VMLayout.current();
+		final long boxedInteger = layout.sizeOfObject(Integer.BYTES);
+		// warmUpTouchStamp + the dirty / cardinalities / pageStreamRegistry / referencedPrimaryKeysIndex /
+		// memoizedAllReferencedPrimaryKeys slots
+		long size = layout.sizeOfObject(Long.BYTES + 5L * layout.referenceSize())
+			+ this.dirty.getHeapSizeInBytes()
+			+ this.cardinalities.getHeapSizeInBytes(IndexHeapSize.OWNED_KEY_SIZER)
+			+ this.referencedPrimaryKeysIndex.getHeapSizeInBytes(
+				key -> boxedInteger, TransactionalBitmap::getHeapSizeInBytes
+			);
+		// read the volatile field ONCE: a concurrent reader can publish or drop the projection between two reads
+		final PersistentRoaringBitmap allReferenced = this.memoizedAllReferencedPrimaryKeys;
+		if (allReferenced != null) {
+			size += allReferenced.getHeapSizeInBytes(RoaringBitmapBackedBitmap.ROARING_HEAP_LAYOUT);
+		}
+		return size;
+	}
+
 	/*
 		TransactionalLayerProducer implementation
 	 */
@@ -711,8 +814,8 @@ public class ReferenceTypeCardinalityIndex
 			// This is the EARLIEST publish point on the transactional path only; it is not the only one — a staged set
 			// that never reaches a merge (the warm-up path has no merge at all) is published by the next flush instead,
 			// see `publishPreviousFlush`. (No discard counterpart is needed: a pre-flush abort never stages, and a
-			// failed flush suspends this catalog's transaction processing — on the warm-up path it poisons the
-			// collection's buffer instead, the same invariant in another dress — so no later flush ever diffs against
+			// failed flush suspends this catalog's transaction processing — on the warm-up path it marks the
+			// catalog unpublishable instead, the same invariant in another dress — so no later flush ever diffs against
 			// the baseline a failed one left behind; restart rebuilds a clean registry from disk.)
 			this.pageStreamRegistry.publishStaged();
 			return new ReferenceTypeCardinalityIndex(
@@ -820,11 +923,11 @@ public class ReferenceTypeCardinalityIndex
 	 *
 	 * Publishing a staged set HERE — rather than only at the merge — is correct for every path, because of one
 	 * invariant: **a failed flush is never followed by another flush of the same data**. Note that this publish runs at
-	 * COLLECT time, before this flush has written anything (the baseline-capture pass re-enters this pipeline), so it
+	 * COLLECT time, before this flush has written anything, so it
 	 * cannot lean on the previous flush's bytes having landed by now. It does not need to: a flush that fails during
 	 * trunk incorporation SUSPENDS the catalog's transaction processing ({@code TransactionManager.suspend}), and a
-	 * flush that fails on the warm-up path POISONS the collection's buffer
-	 * ({@code WarmUpDataStoreMemoryBuffer.poison}), so every later collect of it refuses deterministically. Those two
+	 * flush that fails on the warm-up path makes the catalog UNPUBLISHABLE
+	 * ({@code Catalog.markUnpublishable}), so every later flush of it refuses deterministically. Those two
 	 * are the same invariant in different dresses: after a failed flush no later flush of that data ever runs, so
 	 * nothing can ever diff against the baselines it left behind. A flush that does NOT fail leaves `staged` holding
 	 * exactly the page set it wrote — the baseline the next flush must diff against — regardless of which path staged

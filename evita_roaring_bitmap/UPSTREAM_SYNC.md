@@ -12,7 +12,7 @@ incorporated. Update it on every sync — see the `roaring-bitmap-sync` skill fo
 | Upstream repo | https://github.com/RoaringBitmap/RoaringBitmap |
 | Upstream default branch | `master` |
 | **Base commit** (fork point our sources derive from) | `952f8ce7aef1510eff07a3f325a5f8093151d993` — release **v1.6.12** (2026-02-26) |
-| **Reviewed through** (last upstream commit inspected) | `ba92f4978cb3f4c2f0d6e26342040fc59fe25508` — the post-release bump of `gradle.properties` to the next development version `1.6.16` (2026-07-23). It is `master`'s tip and the only commit after the `1.6.15` tag; **there is no 1.6.16 release.** |
+| **Reviewed through** (last upstream commit inspected) | `0f02d33a8bba78a3f6bbaef921721ae79d91e1e7` — #912, `findIndex` for heap bitmaps (2026-11-23). It is `master`'s tip, eight commits past the newest release tag `1.6.29` (`e0c9d3c4`, #908, 2026-11-14); of those eight, #909's iterator fix, #910's array-copy cleanup and #914's `priorityqueue_or` fix are the changes to vendored classes, and they are **not yet released** — `gradle.properties` reads the untagged next version `1.6.30`. |
 | Vendored via fork | github.com/novoj/RoaringBitmap @ `f27cd538` (= v1.6.12 + CopyOnWriteRoaringBitmapV2 prototype) |
 
 > The **base commit** is the upstream point our vendored `.java` sources branched from. The
@@ -26,12 +26,17 @@ Upstream changes confined to these are **never applicable** (skip without furthe
 
 - `org.roaringbitmap.buffer.*` — Mutable/Immutable/Mappeable/CopyOnWriteRoaringBitmap (not vendored).
 - `org.roaringbitmap.insights.*` — bitmap insights (not vendored).
-- `FrozenRoaringBitmap`, `FastRankRoaringBitmap` — not vendored.
+- `FrozenRoaringBitmap`, `FastRankRoaringBitmap`, `RangeBitmap` — not vendored.
 - `longlong/Roaring64NavigableMap` — **not vendored**. Our 64-bit class
   `PersistentLongRoaringBitmap` derives from the ART-based `Roaring64Bitmap`, **not** from
   `Roaring64NavigableMap`. The two share no internal machinery; NavigableMap-only fixes
   (its `sortedHighs` / `firstHighNotValid` / `ensureCumulatives` / `ensureOne` cumulative-high
   cache) do not apply.
+- **Members deleted here because nothing called them** — an upstream change to one of them is N/A, and their
+  absence is not a botched port:
+  - `longlong/RoaringIntPacking.unsignedComparator()`, `compareUnsigned(int, int)`, `toUnsignedString(long)` —
+    deleted in Review 5 instead of taking #905's delegation to the JDK.
+  - `RoaringArray.append(RoaringArray)` — removed as defect E10 (see "Local defect fixes").
 - Build/release/docs files: `gradle.properties`, `build.gradle.kts`, `README.md`, `AGENTS.md`,
   `jmh/`, `fuzz-tests/`, `examples/`, `bsi/`, benchmarks.
 
@@ -69,6 +74,276 @@ modifications were applied. When replaying upstream changes, **keep** these:
   `PeekableCharIterator`, plus `FastAggregation`/`BitSetUtil`/the iterator flyweights remain `public`
   in the exported package. Hiding them needs either relocation into a non-exported `internal` pkg
   (with member promotion) or confirmation they're unused by evita; deferred to the Part 2 migration.
+
+## Local API additions (evita divergence — preserve on re-sync)
+
+Two **additive** methods that exist only in this fork. Both were introduced for `RangeCountKernel`
+(`evita_engine`, issue #1546), whose shape is thousands of tiny operands scanned together; both are
+widenings of an existing contract rather than new exposure of container internals, so neither moves
+the `Container`/`RoaringArray` encapsulation boundary the module is built around. On a re-sync,
+**re-apply them** — upstream has no counterpart and will never conflict semantically, only textually.
+
+### `BatchIterator.nextBatch(int[] buffer, int offset, int length)`
+
+Upstream `BatchIterator` fills a whole caller-owned array from index `0`. The bounded form lets many
+iterators share one arena array, each owning a fixed slice, instead of each allocating a buffer of
+its own — at k = 7,602 operands averaging 3.8 values each, per-iterator buffers are ~240 KB of
+short-lived 32-byte arrays per query, and scattering them defeats the locality of every pass over
+the cursors.
+
+- `BatchIterator.nextBatch(int[])` became a `default` delegating to the bounded form; every existing
+  call site is unchanged.
+- `RoaringBatchIterator` implements the bounded form and no longer declares the one-argument one.
+- `ContainerBatchIterator.next(int key, int[] buffer, int offset)` gained a `limit` parameter the
+  same way — `next(key, buffer, offset, limit)` is now the abstract method, the two shorter forms are
+  defaults. `ArrayBatchIterator`, `BitmapBatchIterator` and `RunBatchIterator` read `limit` where
+  they read `buffer.length` before. **That substitution is the whole change in those three classes**;
+  an upstream diff touching their fill loops maps onto it directly.
+
+### `RoaringBitmapWriter.addChunk(char key, long[] words, int fromWord, int toWord)`
+
+Hands one whole 65,536-value chunk to the writer as the caller's own word bitmap. A caller that
+already holds a chunk as `long[1024]` would otherwise decompose it into ints only for
+`ConstantMemoryContainerAppender.add(int)` to set the very same bits again in its own word buffer of
+exactly that layout — a round trip of one `numberOfTrailingZeros` plus one masked OR per set id.
+
+- Declared as a `default` on `RoaringBitmapWriter` that loops `add(int)`, so `ContainerAppender` and
+  any future implementation inherit correct behaviour with no work.
+- Overridden in `ConstantMemoryContainerAppender` as a word-wise OR into its buffer. Its out-of-order
+  key branch calls `RoaringBitmapWriter.super.addChunk(...)` rather than repeating the decompose loop,
+  so the two are one implementation and cannot drift apart across a re-sync. It ORs rather than copies
+  so a chunk handed over this way may be mixed with `add(int)` calls carrying the same key.
+
+**Not applicable upstream.** Both are shaped by evitaDB's own call site; neither is a fix to anything
+upstream does wrong, so there is nothing to report or contribute.
+
+### Where a botched re-apply gets caught
+
+Both additions are pinned by tests in this module, so a re-sync that reapplies them slightly wrong
+fails here rather than somewhere downstream in `evita_engine`:
+
+- `TestRoaringBitmapWriter#addChunkHonoursItsWordRange`, `#addChunkBelowTheCurrentKeyStillLands`,
+  `#addChunkMergesWithSingleValueAddsOnTheSameKey` — run against every writer configuration, so they
+  cover the interface default and the constant-memory override together.
+- `RoaringBitmapBatchIteratorTest#testBoundedNextBatchHonoursOffsetAndLength`,
+  `#testBoundedNextBatchTruncatesInsideARunContainer` — the bound holding across a container crossing
+  and inside a single run, which is where `limit` replaced `buffer.length`.
+
+## Computation kernels (evita-only files — preserve on re-sync)
+
+Upstream has no counterpart to any of the following; they are evitaDB's own and must survive every sync.
+
+- **`io/evitadb/roaringbitmap/kernel/`** (package deliberately **not** exported) — the word- and value-level
+  loops the container operators run on, behind an interface with two implementations. `BitmapKernels` /
+  `ScalarBitmapKernels` / `VectorBitmapKernels` are the 1024-word kernels (population counts, the four
+  boolean operations, fused variants that store and count in one pass, and the five `extract*` kernels that
+  decode set bits into a value list); `ArrayKernels` / `ScalarArrayKernels` are the sorted-`char[]` merge,
+  scalar only so far; `VectorKernels` is the holder that picks an implementation once per JVM and records
+  why.
+- **`io/evitadb/roaringbitmap/RoaringKernels.java`** (exported) — one method, `vectorKernelsSummary()`,
+  through which evitaDB's engine reads that decision and logs it at startup. It exists because the kernel
+  package is not exported and this module has (and must keep) no logging dependency.
+- **`module-info.java`** gains `requires static jdk.incubator.vector` (optional at run time — the incubating
+  Vector API is never in the default root set, so a launcher without `--add-modules jdk.incubator.vector`
+  runs the scalar kernels) and `requires java.management` (the provider reads the JVM's own command line to
+  see whether an optimizing JIT is available).
+- **`ScalarArrayKernels` delegates to the public `Util.unsignedIntersect2by2` dispatcher** (galloping or merge by
+  the operands' sizes) rather than to the package-private merge, so no visibility of `Util` had to change for the
+  sparse-container seam.
+
+**What this means when replaying an upstream change.** `BitmapContainer`'s `and` / `andCardinality` / `andNot`
+/ `iand` / `iandNot` / `or` / `ior` / `xor` / `ixor` / `rank` / `validate` / `computeCardinality` /
+`fillLeastSignificant16bits`, and `Util`'s `cardinalityInBitmapRange` / `fillArray` / `fillArrayAND` /
+`fillArrayANDNOT` / `fillArrayXOR`, no longer hold their loops inline — they call `VectorKernels.BITMAP`. An
+upstream edit to one of those loops therefore lands in `ScalarBitmapKernels` (the reference implementation,
+whose loops are those loops) **and** in `VectorBitmapKernels`, not in the container or in `Util`. An upstream
+edit to the surrounding logic — a demotion threshold, a `RunContainer.full()` promotion, a lazy-cardinality
+branch, the length check `fillArrayAND` throws on — still lands where it always did.
+
+**The extraction kernels are density-gated, and every kernel signature carrying a trailing `cardinality` is
+evita's.** `extract` (both forms), `extractAndNot` and `extractXor` have a second overload taking the
+population count the caller already knows; `VectorBitmapKernels` skips empty blocks only up to
+`SPARSE_EXTRACTION_BOUND` (512) and runs the scalar walk above it, because the skip was measured at 1.2x the
+scalar walk with 256 values set and 0.50x with 1024. `Util.fillArray` / `fillArrayANDNOT` / `fillArrayXOR`
+mirror the overload, `BitmapContainer`'s demotion sites and `fillLeastSignificant16bits` and
+`ArrayContainer.loadData` pass the count they hold, and the hint-less forms keep the unconditional skip for
+the caller that cannot count (a lazy container). An upstream edit to any of those call sites lands on
+whichever overload the site already uses; the hint never changes the values written.
+
+**Four vector kernels are deliberately delegated to the scalar ones.** `VectorBitmapKernels`'
+`andCardinality` / `orCardinality` / `xorCardinality` / `andNotCardinality` call `ScalarBitmapKernels`,
+because JMH measured the lane version at 0.83-0.90x of the auto-vectorized scalar reduction. They are
+delegations rather than deletions so the measurement stays next to the code it condemns; re-vectorizing one
+needs a new measurement, not a revert. `BitmapContainer.or` is one behavioural divergence
+to keep in mind while diffing: upstream clones and unions in place, the vendored copy unions straight into a
+fresh container in a single pass, with the same `RunContainer.full()` promotion at the end.
+
+Correctness of the vector implementations is pinned two ways: `VectorKernels` self-tests every kernel against
+its scalar twin at class-init and falls back on any mismatch, and `VectorKernelsDifferentialTest` /
+`VectorArrayKernelsDifferentialTest` compare the two directly across densities, seeds, word-boundary and
+lane-boundary bit placements, randomly drawn ranges, and value-list lengths either side of a vector block. The
+module's surefire runs the whole suite twice — once as the JVM offers it, once with
+`-Devita.roaring.vector=false` — so both implementations are exercised by every vendored test, not only by the
+kernel tests.
+
+`LazyArrayUnionTest` sits outside that pairing on purpose, because what it protects is the container
+behaviour described in the next section rather than either kernel implementation; it runs on whichever one
+the provider selected, in both surefire executions.
+
+## Container hash codes (evita-specific divergence — preserve on re-sync)
+
+All three containers hash the chunk's **canonical 1,024-word form** rather than their own storage, through the
+package-private `ContainerHash`:
+
+```
+hash = SEED + Σ  mixWord(word) * 31^wordIndex      over the container's non-empty words
+```
+
+`BitmapContainer` folds its own words; `ArrayContainer` groups its ascending values into words as it reads
+them; `RunContainer` paints the words each run spans. None materializes an array, and the sum is
+order-independent — but **each occupied word must be folded exactly once**, which is why `RunContainer` defers
+a fold until the word index changes (two runs can share one word).
+
+**This replaces three upstream defects, and a re-sync must keep this side of all three.** They are present in
+the released upstream artifacts — the `+=` is visible in `RoaringBitmap-0.9.15` bytecode — and **none has been
+reported upstream**; this fork diverges rather than waiting.
+
+| upstream | what is wrong with it |
+|---|---|
+| `ArrayContainer.hashCode`, `RunContainer.hashCode`: `hash += 31 * hash + entry` | the `+=` makes it `hash = 32 * hash + entry`, base `2^5`. The entry `j` places from the end carries `2^(5 * j)`, and `2^35` is `0` in a 32-bit `int`, so **only the last seven entries contribute at all** — and inside that window only the low `32 - 5j` bits of each. A 4,096-value container was hashed from seven values. |
+| `RunContainer` folds `value, length` run pairs; `ArrayContainer` folds values | one set, two hashes. `RunContainer.equals(ArrayContainer)` reports the two **equal**, so this is a live `equals`/`hashCode` break — reachable with nothing but `runOptimize()`. |
+| `BitmapContainer.hashCode` is `Arrays.hashCode(bitmap)` | that folds each word as `(int) (e ^ (e >>> 32))`, which is `0` for `-1L` exactly as it is for `0L`, so **an all-ones word is invisible**. Two disjoint 4,160-value chunks, built with nothing but `add(int)`, hashed identically. |
+
+`ContainerHash.mixWord` exists because of the third row: it is a 64-to-32 finalizer rather than `Long#hashCode`,
+and it maps `0L` to `0` — which is load-bearing, since skipping an empty word and folding it must be the same
+act. The `31^i` weights are what let a sparse container skip the words it does not occupy at all; a sequential
+`hash = 31 * hash + word` would cost every container 1,024 steps.
+
+Cost: `BitmapContainer` walks 1,024 words and `ArrayContainer` its values (≤ 4,096). `RunContainer` takes one
+step per word each run touches, i.e. `nbrruns + 1023` at worst — neither term bounds it alone, since one run
+covering the chunk costs 1,024 steps at `nbrruns == 1` while 32,768 single-value runs cost 32,768 over 1,024
+distinct words. **Folds** stay ≤ 1,024 in every case, a fold happening only when the word index changes.
+
+`SEED` is a constant offset and nothing more: `hash == SEED` is **not** an emptiness test, because `mixWord` is
+a 64-to-32 map and a word mixing to `0` (or to `-SEED`) puts a non-empty container back on the seed (or on
+`0`). `ContainerHashCodeTest.SeedCarriesNoMeaning` constructs both witnesses.
+
+`ContainerHashCodeTest` pins all of it — each encoding against a reference that materializes the words the slow
+way, the three against each other, and the three defects above as regressions that fail on upstream's code.
+
+**What was deliberately NOT changed: `Container.equals` is still not transitive.** `RunContainer.equals`
+answers against any `Container`, while `ArrayContainer` and `BitmapContainer` know only their own type and
+`RunContainer` — so `Array == Run` and `Run == Bitmap` while `Array != Bitmap`. No public API path reaches it
+(a chunk's encoding is decided by its cardinality, so an array and a bitmap never hold the same set; `remove`,
+`and`, `andNot`, `xor` and `FastAggregation.naive_or` were all checked and demote correctly), and the hash
+agrees across all three encodings regardless. `ContainerHashCodeTest.KnownEqualsAsymmetry` records the state so
+that the fixed hash is not read as evidence that container equality is sound.
+
+## Sparse lazy union (evita-specific divergence — preserve on re-sync)
+
+`PersistentRoaringBitmap.naivelazyor` promoted the accumulator's chunk to a `BitmapContainer` on the **first**
+shared key, whatever the two cardinalities were; upstream still does. The vendored copy keeps two sparse chunks
+sparse while their combined cardinality fits `PersistentRoaringBitmap.LAZY_ARRAY_UNION_BOUND`, merging them as
+value lists through `ArrayContainer.ior(ArrayContainer)` and leaving the cardinality **known** rather than
+lazy. This is CRoaring's `ARRAY_LAZY_LOWERBOUND` branch (`src/containers/mixed_union.c`), which the Java port
+never reached from a multi-way union (the container-level `ArrayContainer.lazyor` carries the same branch with
+`ARRAY_LAZY_LOWERBOUND = 1024`, but `naivelazyor` promoted the accumulator before merging, so it was bypassed); the
+bound on the multi-way path is lower because the Java `ior` copies the accumulator on every fold, which makes the
+array fold quadratic in the number of inputs — the input-count guard in `FastAggregation.naive_or` is the other half.
+
+The shape of the divergence, for a diff:
+
+- `naivelazyor` gained a `(PersistentRoaringBitmap, boolean)` overload; the one-argument form delegates with
+  the policy on and is what upstream's signature maps to.
+- `lazyUnionInto` is the single place the policy lives, and it is reached from both `naivelazyor`'s own
+  shared-key branch **and** `mergeBulk`'s `MERGE_LAZY_OR` branch, which finishes the same fold once the
+  receiver runs out of keys. `MERGE_LAZY_OR_PROMOTE` is the same merge with the policy declined.
+- `FastAggregation.naive_or(PersistentRoaringBitmap...)` declines the policy above
+  `LAZY_ARRAY_UNION_MAX_INPUTS` inputs; the `Iterator` form cannot count its inputs and keeps it.
+- `lazyor` (the non-promoting lazy union) is untouched — it never promoted in the first place.
+
+`LazyArrayUnionTest` pins all of it, including that the policy does not change the answer and that a co-owned
+accumulator is cloned before it is merged into.
+
+## Array-to-bitmap scatter helpers (structural divergence only — the loops are upstream's)
+
+`BitmapContainer`'s four array-operand write paths — `ilazyor(ArrayContainer)`, `ior(ArrayContainer)`,
+`or(ArrayContainer)` and `loadData(ArrayContainer)` — set one bit per value with `bitmap[v >>> 6] |= 1L << v`
+inside the value loop, exactly as upstream does. The vendored copy merely hoists that loop into two private
+statics, `scatterInto` (no cardinality bookkeeping, used by `ilazyor` and `loadData`) and `scatterIntoCounting`
+(returns the number of bits the writes newly set via upstream's `(before - after) >>> 63`, used by `ior` and
+`or`), so the four sites share one loop. `loadData` merges its words with `|=` rather than assigning them, as
+upstream's loop does. An upstream diff of the four methods therefore shows only the extracted call.
+
+**A word-batched variant was measured and reverted; do not reintroduce it without a per-operation
+measurement.** Accumulating the bits of the current word in a register and writing once per distinct word
+measured 1.42x on a JMH *batch* replay of 300 operand pairs recorded from a production e-commerce catalog
+(21.8 vs 31.0 ns per pair), and then cost 7.3 % on the catalog-wide facet summaries of the same catalog end to
+end (19,178 → 20,577 ms on a quiet box; back to 19,372 ms with the per-value loop, with the fuse-first
+intersection change from the same commit kept). The batch weights by value and its time is dominated by the
+few long operands (mean 42 values, 81 % of values sharing a word with their predecessor, 5.35x fewer writes
+overall); the engine weights by operation — `ilazyor(ArrayContainer)` is 92.7 % of all container operations —
+and the median operation scatters four values that each sit in their own word, where the batched loop performs
+the same writes plus a data-dependent branch per value. The decision record
+`documentation/adr/2026-09-19-roaring-simd-kernels-and-lazy-union/` carries both measurements.
+
+`ScatterAndFuseFirstIntersectionTest` pins the four methods differentially against inline per-value reference
+loops, so the helpers cannot drift from upstream's semantics unnoticed.
+
+## Fuse-first bitmap intersection (evita-specific divergence — preserve on re-sync)
+
+Upstream decides the result container type *before* it writes anything: `and(BitmapContainer)`,
+`iand(BitmapContainer)` and `iandNot(BitmapContainer)` run a cardinality-only pass over both operands, then
+either write the words or extract the values. The vendored copy inverts that for three of the four
+bitmap-by-bitmap paths — it runs the fused kernel first (which stores the words *and* returns their population
+count in a single pass) and demotes afterwards, extracting out of the already-computed words with
+`Util.fillArray` instead of the two-operand `fillArrayAND` / `fillArrayANDNOT`.
+
+| method | policy here | why |
+|---|---|---|
+| `and(BitmapContainer)` | **fuse first** into a fresh container, demote after | 99.94 % of real intersections stay dense, so the count pass almost never saves the 8 KiB it is there to save |
+| `iand(BitmapContainer)`, non-lazy branch | **fuse first** in place, demote after | same, and the words are overwritten either way |
+| `iandNot(BitmapContainer)` | **fuse first** in place, demote after | the difference is written into the receiver either way, so an early count avoids no allocation at all |
+| `andNot(BitmapContainer)` | **count first** (upstream's shape, unchanged) | 47.8 % of real differences demote, so here the count pass does save the allocation |
+
+Measured on a replay of 300 bitmap-pair intersections recorded from a production e-commerce catalog: 246 ns
+per pair for the two-pass form, 257 ns for count-then-fused, 152 ns scalar / 157 ns vector for the single
+fused pass (1.6x). The census behind the density figures counted 85,050 of 85,100 real bitmap-by-bitmap
+intersections staying dense.
+
+Two consequences worth keeping in view on a re-sync:
+
+- **`iand` and `iandNot` now overwrite the receiver even when they demote.** Upstream's sparse branch left the
+  receiver's words intact because it read both operands to fill the array. Every call site replaces the
+  receiver with the returned container (`PersistentRoaringBitmap#and` / `#andNot` call `copyIfShared` first,
+  `PersistentLongRoaringBitmap` owns its containers outright), so this is within the in-place contract — but
+  a future caller that reads the receiver after a demoting `iand` would now see the intersection, not the
+  original.
+- **`and(BitmapContainer)`'s inclusion-exclusion shortcut is gone.** It existed to skip the count pass for a
+  pair whose sizes already proved the result dense (`|a ∩ b| >= |a| + |b| - 65536`); with no count pass left
+  there is nothing for it to skip.
+
+`ScatterAndFuseFirstIntersectionTest.BitmapIntersectionPolicy` pins the container type and the values on both sides of the
+demotion threshold for all three; `TestBitmapContainer`'s intersection tests cover the same ground from the
+upstream side.
+
+## Local defect fixes (evita divergence — preserve on re-sync)
+
+Defects found while auditing the vendored code (issue #1754) and fixed here. Unless a row says otherwise,
+upstream `0f02d33a` carries the defective code, so a re-sync that takes upstream's version of one of these
+methods brings the defect back; each pinning test fails on upstream's shape. When upstream fixes one, compare
+the two fixes, keep whichever is stricter, and move the row to the sync log. Rows marked *copy-on-write only*
+are defects of this fork's sharing layer: upstream's code is correct there, because nothing is shared, and
+must not be taken over as-is.
+
+| # | Where | Upstream at `0f02d33a` | Here | Pinned by |
+|---|---|---|---|---|
+| E1 | `RunContainer.ior(RunContainer x)` with `x == this`, and `Container.lazyIOR`, which dispatches run/run to it | shifts its own runs into the scratch tail and merges them back while reading `x` from the same array, so a self-union adds a spurious run at 0 | returns `this` when `x == this`. Not reachable through the bitmap API today (the horizontal xor aliasing that once reached it is fixed); defence in depth. Every other in-place operation of all three containers was checked with itself as the operand and is correct | `ContainerSelfOperandTest` |
+| E7 | `FastAggregation.priorityqueue_or` (both overloads), `priorityqueue_xor` | with one input the merge loop never runs and the input itself is returned; the union first calls `repairAfterLazy()` on it, which can replace its containers (a non-minimal run `[7,7]` becomes the array `{7}`). Mutating the result then mutates the operand | returns `PersistentRoaringBitmap.fromBitmap(input)`, a deep copy that writes nothing into the input (the `horizontal_*` folds' convention, rather than `clone()`, whose copy-on-write marking writes the operand's flags) | `SingleInputAggregationTest` (every public aggregation, one input) |
+| E8 | `PersistentRoaringBitmap.trim()` → `RoaringArray.trim()` (*copy-on-write only*) | `RoaringArray.trim()` calls `Container.trim()` on every container, which is right upstream; here it also replaced the backing arrays of containers flagged `shared`, an in-place write to a container other bitmaps (possibly published ones) still read | `RoaringArray.trim()` trims only its own key and value arrays; `PersistentRoaringBitmap.trim()` trims the containers of owned slots (no flag, or an index beyond `shared.length`) | `TrimSharedContainersTest`; upstream #882 fixed the same defect in its own `buffer/CopyOnWriteRoaringBitmap`, not in `RoaringArray.trim()`, so this row stays |
+| E10 | `RoaringArray.append(RoaringArray)` (*copy-on-write only*) | appends another array's containers by reference, which is fine upstream; here it aliased containers without any shared flag, and nothing in production called it | removed. The remaining by-reference `append(sa, from, to)` documents that its caller owns the flags; its three callers (`appendTailWithSharing`, `appendLentRange`, `appendConsumedTail`) were audited. `RunContainer.valueslength` is package-private (was `private`), like `ArrayContainer.content` and `BitmapContainer.bitmap`, so the fuzz can compare backing arrays without reflection | `SharedContainerLockstepFuzzTest` (now also checks that distinct containers never share a backing array and that a co-owned container keeps its backing array across every step), `RoaringArrayTest` |
+| E14 | `RunContainerCharRankIterator.advanceIfNeeded` | overrides the method #909 fixed in its superclass and still sets the in-run offset outright, so a target behind values already consumed moves the cursor back, returns those values again and lowers `peekNextRank()` | moves only forward, and the rank grows by exactly the values skipped. No evitaDB code reaches a rank iterator (`getCharRankIterator()` has no production caller); fixed because it is the sibling #909 missed | `AdvanceIfNeededNoRewindTest$RunRankIterator` |
+| E15 | `ReverseBitmapContainerCharIterator.advanceIfNeeded` | when the bound lies in the current word, reloads that word from the bitmap before masking it, which brings back the values of the word already returned | masks the residual `word` instead and reloads only when it moves to a lower word. Reachable through `getReverseIntIterator()` and `ReverseIntIteratorFlyweight`, though no evitaDB code seeks a reverse iterator | `AdvanceIfNeededNoRewindTest$ReverseBitmapIterator` |
 
 ## Sync log
 
@@ -116,7 +391,13 @@ pre-existing evita divergences; the rest are build/docs. Effective upstream vers
 **v1.6.15** — the newest actual release, whose tag `1.6.15` points at `ef131a71` (#840, incorporated).
 The reviewed-through commit sits one purely-editorial commit beyond it.
 
-#### Reverse-cursor exhaustion fix surfaced by the #837 port (evita divergence — preserve on re-sync)
+#### Reverse-cursor exhaustion fix surfaced by the #837 port (upstreamed as #841 — no longer a divergence)
+
+> **Since Review 3** upstream carries this fix as #841 (released in `1.6.17`): its
+> `ReverseArrayContainerCharIterator` re-tests `content[0]` and its `ReverseBitmapContainerCharIterator`
+> descends into word 0 and exhausts on an empty result — the same logic, line for line, as below. A re-sync of
+> either cursor now has nothing evita-specific to keep. The section stays as the record of why the fix exists.
+
 
 `PeekableCharIterator.advanceIfNeeded` is direction-aware: after the call a reverse cursor must be
 either exhausted or positioned at a value `<=` the bound. The three reverse cursors did not agree on
@@ -141,7 +422,13 @@ Deliberately **not** changed: `advanceIfNeeded` (both directions, every shape) a
 probe sequence, and probing backwards can re-emit already-consumed values. That is upstream's
 documented intersection idiom, shared by the forward cursors, and no caller violates it.
 
-#### Flyweight `clone()` independence fix (evita divergence — preserve on re-sync)
+#### Flyweight `clone()` independence fix (upstreamed as #842 — the shape still differs)
+
+> **Since Review 3** upstream fixes the same aliasing as #842 (released in `1.6.16`), by reassigning the three
+> cached cursors after `super.clone()`. The behaviour is now identical; only the shape differs, because the
+> vendored fields are `final` and the fork is built from the no-arg constructor instead. **Keep the vendored
+> shape on a re-sync** — matching upstream would mean dropping `final` from the three fields for no
+> behavioural gain.
 
 `IntIteratorFlyweight` and `ReverseIntIteratorFlyweight` cache one reusable char cursor per container
 shape (`arrIter` / `bitmapIter` / `runIter`) so that stepping between chunks allocates nothing.
@@ -162,8 +449,8 @@ The per-bitmap `RoaringIntIterator` / `RoaringReverseIntIterator` inner classes 
 they allocate a fresh char cursor per chunk, so `super.clone()` plus `iter.clone()` is sufficient
 there. Both are covered by the same test to stop the two families from drifting apart again.
 
-If upstream ever fixes this, drop the divergence; until then re-apply it after any re-sync of these
-two files.
+On a re-sync of these two files, take upstream's #842 behaviour as already present and keep the
+fresh-instance shape described above.
 
 #### `orNot` installs rebuilt arrays through `adopt` (evita divergence — preserve on re-sync)
 
@@ -204,18 +491,11 @@ unflagged; a chunk lent from a single operand is flagged, via `flagLentLast` / `
 `newAllSharedResult` is gone. The result is reachable only by the caller until it is published, so
 per-slot tracking is unconditionally safe there.
 
-**The operand side is deliberately left as the wholesale `markAllShared` fill**, and that is now
-documented on the method so it is not "optimised" later. `TransactionalBitmap` is `@ThreadSafe` and
-hands the same live `PersistentRoaringBitmap` to every concurrent read-only query thread, so one
-bitmap can be an operand of two queries at once while `shared[]` is written without synchronisation.
-A full fill is idempotent: an update lost to a racing `ensureSharedCapacity` reallocation is
-re-established by the next caller, and the value it converges on is the conservative one. Sparse
-per-slot writes have no such convergence, and the value a lost sparse write leaves behind is the
-*unsafe* one — an unflagged slot over a container the result aliases, which is exactly the
-precondition for silent cross-bitmap corruption. Narrowing this side was measured at −32 % allocation
-on the diff-layer shape and is therefore worth revisiting, but only behind two things it does not have
-today: a hard `shared.length >= size` invariant (so `ensureSharedCapacity` can never reallocate a
-published bitmap out from under a concurrent writer) and a decision about publishing those writes.
+**The operand side stays wholesale**, now as the single `lent` field described in the next section
+rather than the `markAllShared` fill of `shared[]` it replaced. Narrowing it to the chunks actually lent
+was measured at −32 % allocation on the diff-layer shape and is still worth revisiting, but a per-slot
+record written by non-owners is exactly what the next section removes; it would need a design that
+publishes those writes safely.
 
 `andNot` still never marks its subtrahend, since no container is ever carried out of it. Sizing note:
 the result flag array is allocated once at the operation's upper bound (`length1 + length2`, or
@@ -248,3 +528,222 @@ producers too; deliberately dropping a lent chunk's flag makes that fuzz fail at
 **Not applicable upstream.** `shared[]` has no upstream counterpart — upstream `RoaringBitmap` results
 are freely mutable by contract, which is exactly why it clones on carry-over instead of sharing. There
 is nothing to report or contribute here.
+
+#### Operand flags are a single `lent` field (evita divergence — preserve on re-sync)
+
+Operations that only read a bitmap used to write into its `shared[]` array: the in-place
+`or`/`xor`/`lazyor`/`naivelazyor` for the argument bitmap (`borrowAndInsert`, `appendTailWithSharing`,
+`mergeBulk`), the range-bounded `and`/`or`/`xor`/`andNot` (`selectRangeWithoutCopy`), `clone()` for its
+source, and the static `or`/`xor`/`andNot` (`markAllShared`). Several of them wrote single slots, after
+growing the array with `ensureSharedCapacity` when it was shorter than the container array. Query
+threads run these operations concurrently on the same published index bitmaps, so a reallocation by one
+thread could lose another thread's slot write, leaving an unflagged slot over a container that a result
+still aliases.
+
+Non-owners now write one field, `lent = true` ("every container of mine may be shared"). The write is
+idempotent and reallocates nothing, so a concurrent writer cannot lose it. The owner turns it into
+per-slot flags in `unlend()`, the first statement of every mutating method, and `isShared(i)` reads
+`lent || shared[i]`. That ordering is sound because every operation that used a bitmap as an operand
+must happen-before the bitmap's next mutation, which Java requires of any conflicting access anyway.
+`RoaringArray.frozen`, set by `clone()` on both sides, was already a write of the same kind and is
+unchanged.
+
+The flag array now has a strict invariant: `shared.length >= size`, with every entry past `size` false.
+It replaces the old rule that an index beyond `shared.length` means owned, together with the tolerance
+branches in `copyIfShared`, `clearSharedAt`, `sharedRemoveAt`, `sharedRemoveRange`, `mergeBulk`, `trim` and
+the in-place `andNot`/`orNot`. Builders that append owned containers straight into `highLowContainer` size
+the array once at the end, through `sealOwned()`.
+
+**The price:** a bitmap that lent anything clones every container it writes afterwards, not only the
+ones it actually lent. Static `or`/`xor`/`andNot` and `clone()` already marked every operand slot, so
+nothing changes for them. The in-place unions and the range-bounded operations become coarser for their
+argument bitmaps.
+
+Measured with JMH `-prof gc` (`RoaringOperandFlagBenchmark` in `evita_performance_tests`, 64-chunk receiver,
+128-chunk operand, half of the operand's chunks disjoint from the receiver), two control and two treatment
+rounds interleaved on a quiet box. The values are the means of the two rounds; the floor arm moved by 2-5 %
+between rounds, which is the error bar for time. Allocation is deterministic.
+
+| arm | containers | time | allocation per operation |
+|---|---|---|---|
+| in-place `or`, then the operand writes into every chunk | bitmap | 99.6 → 122.1 µs (+22.6 %) | 2,109,889 → 2,636,737 B (+25.0 %) |
+| the same | array | 38.6 → 41.7 µs (+8.0 %) | 245,592 → 273,752 B (+11.5 %) |
+| range-bounded `and`, then the operand writes into every chunk | bitmap | 103.8 → 126.1 µs (+21.5 %) | 2,383,345 → 2,926,601 B (+22.8 %) |
+| the same | array | 21.9 → 22.8 µs (+4.2 %) | 209,720 → 238,672 B (+13.8 %) |
+| the operations alone (in-place `or`, range `and`, static `or`/`xor`/`andNot`), and the receiver writing afterwards | both | within the error bar | unchanged |
+
+The extra allocation is exactly one clone per operand chunk that was not lent (64 × 8,232 B for bitmap
+chunks). No production path in evitaDB pays it today: the two in-place unions in `evita_engine`
+(`BitmapChanges.restore`, which borrows every container of the memento into an empty receiver, and
+`ReevaluateExpressionExecutor`, whose lending bitmap is a temporary that is never written afterwards) lend
+nothing that is later written, and the transactional path clones published bitmaps instead of writing
+into them.
+
+Pinned by `OperandFlagOwnershipTest` (no non-owner writes or reallocates an operand's `shared[]`; `lent`
+is set by a lending operation and expanded by the next mutation; mutations on either side stay
+invisible to the other), `SharedContainerLockstepFuzzTest` (now enforces the strict invariant after every
+step), and `OperandFlagConcurrencyTest` (eight threads borrowing from one published bitmap, followed by
+an alias audit).
+
+### Review 3 — `ba92f497` → `eaa61caf`
+
+18 upstream commits triaged. **Five functional changes incorporated** (#845 `rank(0xFFFF)`, #851 and #853 in
+the 64-bit bitmap, #858 and #856 in `BitSetUtil`); #842 and #841 were already satisfied — both are fixes that
+originated in this fork and were upstreamed; #847 was declined; the rest are build/docs or dropped subsets.
+
+| upstream | kind | touches | disposition |
+|---|---|---|---|
+| `167af565` Give flyweight iterator clones their own cached cursors (#842) | code | `IntIteratorFlyweight`, `ReverseIntIteratorFlyweight` (+`buffer/*`, tests) | **Already satisfied.** The fork's own Review 2 fix, upstreamed. Upstream reassigns the cached cursors after `super.clone()`; ours builds the fork from the no-arg constructor because the fields are `final`. Same behaviour; shape kept (see the flyweight section above). Upstream's two tests are covered by `IteratorCloneIndependenceTest`. |
+| `00e3135b` new version commit 1.6.17 | build | `gradle.properties` | N/A. |
+| `37ea47f7` Fix reverse advanceIfNeeded leaving the cursor above the bound (#841) | code | `ArrayContainer`, `BitmapContainer` (+`buffer/*`, tests) | **Already satisfied.** The fork's own Review 2 reverse-cursor fix, upstreamed; both cursors match ours line for line. Upstream's array-container and 64-bit tests were already covered by `ReverseAdvanceIfNeededContractTest`; its bitmap test — a value in word 0 found by the descent — was not, and is ported as `bitmapContainerSeekDescendsIntoWordZero`. |
+| `c0e6a59e` new version commit 1.6.18 | build | `gradle.properties` | N/A. |
+| `cd799a7e` Minor optimisations in 32 bit bit-slices (#843) | code | `bsi/*` | N/A — `bsi` is not vendored. |
+| `2dfd0fb9` new version commit 1.6.19 | build | `gradle.properties` | N/A. |
+| `684531c1` Optimize rank(0xFFFF) to use container cardinality (#845) | code | `ArrayContainer`, `BitmapContainer`, `RunContainer` (+`buffer/*`, tests) | **Incorporated, with one divergence.** `rank(Character.MAX_VALUE)` returns the cardinality without searching (array) or scanning 1,024 words (bitmap); `rangeCardinality` ending on a chunk boundary is the caller. In `BitmapContainer` the shortcut applies only when the cardinality is known: upstream computes and **stores** it for a lazy container, which would stop `repairAfterLazy` demoting it — see the section below. Upstream's tests ported to `TestRankIteratorsOfContainers`, the lazy case rewritten to pin the opposite outcome. |
+| `c105fce5` new version commit 1.6.20 | build | `gradle.properties` | N/A. |
+| `2d78571b` Add portable serialization to Roaring64Bitmap (#847) | code | `Roaring64Bitmap` (+README, tests) | **Declined.** Adds `serializePortable` / `deserializePortable` / `portableSerializedSizeInBytes`: a new cross-language interchange format, not a fix. evitaDB has no caller — the 64-bit bitmap's only production user, `TrafficRecordingIndex`, never serializes it — and the repository rule forbids production code without a production caller. Port it if evitaDB ever needs to exchange 64-bit bitmaps with another Roaring implementation. |
+| `861f2525` new version commit 1.6.21 | build | `gradle.properties` | N/A. |
+| `c3143731` fix for issue 850 (#851) | code | `Roaring64Bitmap` (+tests) | **Incorporated.** In-place `xor`, static `xor` and single-value `flip(long)` kept an **emptied** container registered in the ART, which breaks `first()` / `last()` and `equals` against a bitmap built from the same values. All three now drop it, as the vendored `and` / `andNot` / `flip(range)` / `removeLong` already did. Upstream's four tests ported to `TestRoaring64Bitmap` (`SymmetricDifference`, `Flip`), plus one asserting that a fully cancelling `xor` equals an empty bitmap. |
+| `4bae5be3` new version commit 1.6.22 | build | `gradle.properties` | N/A. |
+| `f2289086` new version commit 1.6.23 | build | `gradle.properties` | N/A. |
+| `c037cc6e` Preserve replacement containers in Roaring64Bitmap.remove (#853) | code | `Roaring64Bitmap` (+tests) | **Incorporated.** `remove(long)` discarded the container `Container.remove(char)` hands back, so a bitmap chunk falling from 4,097 to 4,096 values stayed a `BitmapContainer` below its threshold — never demoted afterwards, and unequal to the array container a fresh bitmap holds for the same values. It now delegates to `removeLong`, which already stored the replacement. Upstream's test round-trips through `serializePortable` (declined above); the port asserts the same defect through `equals` instead (`Removal.testRemoveKeepsTheContainerItDemotesTo`), since `Container.equals` does not equate an array and a bitmap container. The vendored serializer writes a per-container type tag, so the defect never reached a serialized form here. |
+| `7f2b0a58` new version commit 1.6.24 | build | `gradle.properties` | N/A. |
+| `c1cc24ab` Update Maven badge URL in README.md (#855) | docs | `README.md` | N/A. |
+| `b0a2e364` Fix BitSetUtil.toByteArray length and write it without an intermediate long[] (#858) | code | `BitSetUtil` (+`RoaringBitSetTest`, tests) | **Incorporated.** `toByteArray` sized its buffer in bits rather than bytes, returning 8x too many bytes (and overflowing for a value ≥ 2^31 - 64); it now returns `last() / 8 + 1` bytes like `BitSet.toByteArray()`, written straight from the containers with one 8 KB scratch block. Ported in full rather than only the length fix, to stay textually close to upstream. `RoaringBitSetTest` is N/A (`RoaringBitSet` is not vendored); the `TestBitSetUtil` changes are ported. evitaDB has no caller of `toByteArray`. |
+| `eaa61caf` Fix BitSetUtil.toLongArray trailing zero word for bitmaps below 64 (#856) | code | `BitSetUtil` (+tests) | **Incorporated.** `toLongArray` returned a second, always-zero word whenever the last value was below 64. Word count is now `last / 64 + 1`. Tests ported; `assertEqualBitsets` now compares both arrays exactly, since `BitSet.valueOf` ignores trailing zeros and could not see either defect. |
+
+**Net result:** incorporated #845, #851, #853, #858 and #856; #842 and #841 were the fork's own Review 2 fixes
+coming back from upstream; #847 declined for want of a caller. Effective upstream version coverage: **v1.6.23**
+(`c037cc6e`, #853) plus the two unreleased `BitSetUtil` fixes #858 and #856.
+
+#### `rank(Character.MAX_VALUE)` leaves a lazy cardinality unknown (evita divergence — preserve on re-sync)
+
+Upstream's #845 short-circuits `BitmapContainer.rank(Character.MAX_VALUE)` to the cardinality and, when the
+container is lazy (`cardinality < 0`), calls `computeCardinality()` first — which **stores** the count. The
+vendored copy takes the shortcut only when the cardinality is already known and otherwise falls through to the
+ordinary 1,024-word scan, which writes nothing.
+
+The `-1` is not a stale cache. It is the signal `repairAfterLazy()` acts on: it recomputes the count **and
+demotes** the container if it turned out sparse, but only while the cardinality is still negative. A rank
+query that fills the count in turns that repair into a no-op, and a three-value chunk stays an 8 KiB
+`BitmapContainer` for good — correct values, wrong identity, the failure `LazyCardinalityProtocolTest` exists
+to catch. No caller reaches `rank` on a lazy container today (lazy containers live only inside a multi-way
+union or a work-shy intersection, and `rankLong` / `rangeCardinality` read `getCardinality()` of neighbouring
+chunks, which would already be wrong on one), so this guards a protocol rather than fixing a live defect. It
+also keeps `rank` a pure read, which matters for a container a published bitmap shares across query threads.
+
+Pinned by `TestRankIteratorsOfContainers#rankOfMaxOnLazyContainerKeepsCardinalityUnknown` (the count stays `-1`)
+and `#rankOfMaxOnSparseLazyContainerStillDemotes` (a later `repairAfterLazy` still returns an
+`ArrayContainer`); both fail on upstream's shape. Not reported upstream: in upstream the same sequence is
+equally unreachable, and its own test asserts the repair on purpose.
+
+### Review 4 — `eaa61caf` → `f6643240`
+
+26 upstream commits triaged. **Five functional changes incorporated**: #864 and #888 in the containers, #886 in
+the 64-bit bitmap, #890 and #895 in deserialization. **Eight were already satisfied.** Seven of them are this fork's
+own "Local defect fixes" coming back from upstream: #866 = E2, #868 = E3, #859 = E4, #861 = E5, #884 = E6,
+#863 = E12 and #881 = E13. Those rows moved to the table below. The eighth, #876, was already fixed here too.
+#892 was declined. Three fixes to upstream's own copy-on-write class (#874, #882, #883) have no code counterpart
+here, because that class is not vendored, but they describe this fork's `shared[]` design; each now has a pinning
+test, and #883's failure path was a real gap, fixed below. The rest are dropped subsets, build or docs.
+
+| upstream | kind | touches | disposition |
+|---|---|---|---|
+| `2242bc0e` Fix nextAbsentValue and previousAbsentValue for keys from 32768 on (#881) | code | `RoaringBitmap` (+`buffer/*`, tests) | **Already satisfied** — E13, this fork's fix (reported as #880); upstream's three one-line changes are the same ones. Row moved below. |
+| `b20370a0` Fix XOR aggregations sharing containers and keeping empty ones (#876) | code | `FastAggregation`, `RunContainer` (+`buffer/*`, tests) | **Already satisfied.** `RunContainer.lazyxor` / `lazyandNot` already return a copy for an empty operand and `horizontal_xor` already skips a block whose inputs cancel; pinned by `HorizontalXorEmptyChunkTest`. |
+| `aacb84f5` Fix `CopyOnWriteRoaringBitmap` writing into its source (#874) | code | `buffer/CopyOnWriteRoaringBitmap` (+tests) | **No code counterpart; verified.** Upstream's class kept a flag per container index that nothing moved when a write inserted or removed a container, and several writers skipped the copy. Here `shared[]` moves with every insert and removal, and every writer upstream lists already goes through the copy guard: `SharedContainerLockstepFuzzTest` drives all of them. Added `CopyOnWriteEdgeCases#writesAfterContainerMovesCopyOnlyChangedContainers`, `#rangeFlipPreservesPeerValuesAndStorage` and `#resultMutationsPreserveSourcesAndBackingArrays`; all passed on the unchanged code. |
+| `053a4046` CopyOnWriteRoaringBitmap.trim: leave the shared containers alone (#882) | code | `buffer/CopyOnWriteRoaringBitmap` (+tests) | **No code counterpart.** It is upstream's analog of E8, which stays a divergence: upstream's `RoaringArray.trim` still trims every container. Added `CopyOnWriteEdgeCases#trimAfterCopyingOneContainerPreservesPeerStorage`. |
+| `f5791e9c` CopyOnWriteRoaringBitmap: forget the shared containers when replacing the content (#883) | code | `buffer/CopyOnWriteRoaringBitmap` (+tests) | **No code counterpart; one gap fixed.** `clear`, `deserialize` and `readExternal` already rebuilt `shared[]` after a successful read, but not after a failed one — see "A failed deserialization leaves an empty, unshared bitmap" below. Added `CopyOnWriteEdgeCases#replacementsForgetSharingAndPreservePeer`. |
+| `e0ede571` Fix stale FastRankRoaringBitmap rank cache after clone and other writes (#872) | code | `FastRankRoaringBitmap` | N/A — not vendored. |
+| `db7112de` Discard out-of-range containers in addOffset for multiples of 65536 (#868) | code | `RoaringBitmap` (+`buffer/*`, tests) | **Already satisfied** — E3; the same range check before the cast. Row moved below. |
+| `08a78d39` Discard unflushed values in the constant-memory writer's reset() (#866) | code | `ConstantMemoryContainerAppender` (+tests) | **Already satisfied** — E2. Upstream zeroes the scratch words only when the writer is dirty, this fork always; a clean buffer is already zero, so the two are equivalent. Row moved below. |
+| `ffa685e6` Size and/andNot array results by cardinality, not backing capacity (#864) | code | `ArrayContainer`, `BitmapContainer` (+`buffer/*`, tests) | **Incorporated.** `BitmapContainer.and(ArrayContainer)` and `ArrayContainer.andNot(BitmapContainer)` size the result by the input's cardinality. Tests `TestBitmapContainer#andWithArraySizesResultByCardinality`, `TestArrayContainer#andNotBitmapSizesResultByCardinality`. |
+| `baea79f8` Fix contains(long, long) for ranges ending in an absent key or at the end (#863) | code | `RoaringBitmap` (+`buffer/*`, tests) | **Already satisfied** — E12, equivalent; this fork keeps a redundant `(supremum & 0xFFFF) == 0 ? 0x10000 : sup` in the single-key branch that upstream dropped. Row moved below. |
+| `51fa3d6d` Fix limit() overflow when maxcardinality is near Integer.MAX_VALUE (#861) | code | `RoaringBitmap` (+`buffer/*`, tests) | **Already satisfied** — E5, equivalent: upstream counts a remaining budget down, this fork compares the sum as a `long`. Row moved below. |
+| `cdf71a3a` Fix two orNot bugs: bits leaking past rangeEnd and dropped last key (#859) | code | `RoaringBitmap` (+`buffer/*`, tests) | **Already satisfied, ours stricter** — E4. Upstream fixes (a) the capacity estimate and (c) the boundary complement the same way; it does not handle (b) `rangeEnd == 0`, which still throws `NegativeArraySizeException` there. Keep ours. Row moved below. |
+| `9654bf52` validate(): check that bitmaps are well formed, not that run containers are minimal (#884) | code | `RoaringBitmap`, `RunContainer` (+`buffer/*`, tests) | **Already satisfied, ours stricter** — E6. Same rules, but this fork also rejects a run container with no runs. Upstream's new `validate()` JavaDoc paragraph is ported. Row moved below. |
+| `dda30fae` new version commit 1.6.25 | build | `gradle.properties` | N/A. |
+| `c8e7a43a` Document that runOptimize() recovers space after mutations; fix Roaring64Bitmap.runOptimize() (#886) | code | `RoaringBitmap`, `Roaring64Bitmap`, `Roaring64NavigableMap` (+README, tests) | **Incorporated.** `PersistentLongRoaringBitmap.runOptimize()` replaced a container only when the result was a run container, so a run container that had stopped being minimal was never converted back. It now stores every changed container; the return value still says whether a run container remains. JavaDoc of both `runOptimize()` methods ported. Test `TestRoaring64Bitmap$RangeOperations#testRunOptimizeConvertsRunsThatAreNoLongerCompact`. The NavigableMap part is N/A. |
+| `f3d94bdc` new version commit 1.6.26 | build | `gradle.properties` | N/A. |
+| `7d480025` Fix off-by-one in BitmapContainer.contains(RunContainer) (#888) | code | `BitmapContainer` (+`buffer/*`, tests) | **Incorporated.** The last value of each run was never checked, so `contains(PersistentRoaringBitmap)` could report a non-subset. Its one production caller, `AttributeIsTranslator.subtractionMayYieldRecords`, could not hit it: the cardinality comparison before the loop rejects every strict subset, and a wrong answer needs a "carrier" record the index does not track. Tests `TestBitmapContainer#testContainsRunContainer_Issue887`, `#testContainsRunContainerEndingAtMax_Issue887`, `TestRoaringBitmap#testContainsBitmapOfRunContainer_Issue887`. |
+| `3b76930a` new version commit 1.6.27 | build | `gradle.properties` | N/A. |
+| `de84fdbd` Handle short skipBytes when deserializing from DataInput (#890) | code | `RoaringArray`, `Util` (+`buffer/*`, tests) | **Incorporated.** `Util.skipFully` replaces both `skipBytes` calls over the offset table. Test `TestSerialization#testDeserializeWhenSkipBytesFallsShort`. |
+| `6448e487` new version commit 1.6.28 | build | `gradle.properties` | N/A. |
+| `f1dd1073` Add validate() to Roaring64Bitmap and Roaring64NavigableMap (#892) | code | `art/*`, `HighLowContainer`, `Roaring64Bitmap` (+NavigableMap, tests) | **Declined.** Purely additive. The 64-bit bitmap's only production user, `TrafficRecordingIndex`, never deserializes it, and the repository rule forbids production code without a production caller — the reasoning of #847 in Review 3. Port it together with #847 if evitaDB ever reads 64-bit bitmaps from outside. |
+| `1add1bd9` new version commit 1.6.29 | build | `gradle.properties` | N/A. |
+| `4b39aecb` Fix equals of MutableRoaringArray and ImmutableRoaringArray (#893) | code | `buffer/*` | N/A. |
+| `210b69bf` Make Roaring64NavigableMap.deserializePortable strict (#894) | code | `Roaring64NavigableMap` | N/A. |
+| `1366bbaa` Port missing tests from CRoaring and the Go library (#895) | code + tests | `RoaringArray` (+`buffer/*`, `bsi`, tests, fixtures) | **Incorporated.** A failed deserialization left the array with its new size over half-read slots; a negative container count threw `NegativeArraySizeException`. Every reader now checks `size < 0`, and publishes the size only after the last container. `clear()` already used empty arrays. Tests `TestAdversarialInputs#failedDeserializationLeavesAnEmptyValidBitmap`, `#negativeContainerCountIsRejected`. 55 test scenarios for kept classes were ported, with small fixtures inlined as literals. Skipped: anything for `buffer`, `bsi`, NavigableMap, FastRank or Frozen; the 64-bit portable format (#847); fixtures above ~6 KB (`crashproneinput8.bin`, `bitmapwithruns.bin`, `bitmapwithoutruns.bin`, the `bitmaps_only`/`mixed` portable files, `issue330.txt`, `go-runs-key4272.base64.txt`, `addoffsetinput.bin`). |
+| `f6643240` Add more known users to the README (#898) | docs | `README.md` | N/A. |
+
+**Net result:** incorporated #864, #888, #886, #890 and #895; #866, #868, #859, #861, #884, #863 and #881 were
+the fork's own defect fixes coming back from upstream (#859 and #884 are weaker there), and #876 was already
+satisfied; #892 declined for want of a caller. Effective upstream version coverage: **v1.6.28** (`f1dd1073`, #892)
+plus the unreleased #895; the other unreleased commits (#893, #894, #898) touch nothing vendored.
+
+#### Rows moved from "Local defect fixes" (fixed upstream in this range)
+
+| # | Upstream fix | Kept here | Pinned by |
+|---|---|---|---|
+| E2 | #866 | ours (always zeroes the scratch words; equivalent) | `TestRoaringBitmapWriter#resetDiscards*` |
+| E3 | #868 | ours (identical) | `AddOffsetRangeTest` |
+| E4 | #859 (a) and (c) | **ours — stricter**: also `rangeEnd == 0` | `OrNotRangeBoundaryTest` |
+| E5 | #861 | ours (equivalent) | `LimitOverflowTest` |
+| E6 | #884 | **ours — stricter**: also rejects zero runs | `RunContainerValidateTest` |
+| E12 | #863 | ours (equivalent) | `ContainsRangeTest` |
+| E13 | #881 | ours (identical) | `AbsentValueUnsignedKeyTest` |
+
+#### A failed deserialization leaves an empty, unshared bitmap (evita divergence — preserve on re-sync)
+
+Upstream #895 makes a failed read leave an empty `RoaringArray`. Here that is not enough: `PersistentRoaringBitmap`
+reset its `shared[]` flags only after a successful read, so a failed one left the old flags over an emptied array.
+Those flags conservatively overstate sharing — a later write copies a container it did not need to — but they break
+the lockstep invariant (`SharedContainerLockstepFuzzTest#assertLockstep`). All four entry points
+(`deserialize(DataInput)`, `deserialize(DataInput, byte[])`, `deserialize(ByteBuffer)`, `readExternal`) now reset
+`shared[]` in a `finally`.
+
+That `finally` made one ordering matter: `RoaringArray.deserialize(DataInput, byte[])` validated its scratch buffer
+before `clear()`, so an invalid buffer would have left the OLD containers in place while the `finally` marked them
+all owned — and the next write would have gone into a container another bitmap still reads. It now clears first, so
+an invalid scratch buffer also leaves an empty bitmap, the same as any other failed read. Do not move `clear()` back
+below the buffer check on a re-sync. Pinned by `TestAdversarialInputs#failedDeserializationResetsSharedContainers`
+and `#invalidScratchBufferLeavesAnEmptyUnsharedBitmap`.
+
+### Review 5 — `f6643240` → `0f02d33a`
+
+13 upstream commits triaged. **Three fixes incorporated** — #902 (`RunContainer.forEach` at the ends of the unsigned
+range), #909 (run iterators rewinding in `advanceIfNeeded`) and #914 (`priorityqueue_or` given a subclass-typed
+array) — together with the #900 `contains` speedup and two behaviour-neutral cleanups, #905 and #910. Porting #909
+surfaced the same rewind in two iterators upstream did not touch; both are fixed here as E14 and E15. Two additive
+APIs, #907/#908 and #912, were declined for want of a caller. The rest are dropped subsets or build files.
+
+| upstream | kind | touches | disposition |
+|---|---|---|---|
+| `0b422495` Fix run container forEach at the ends of the unsigned value range (#902) | code | `RunContainer` (+`buffer/*`, tests) | **Incorporated.** The run walk bounded a signed value, so a run in a chunk keyed `0x8000` or above whose start is below its length was skipped whole, and a single-value run at `0x7FFFFFFF` never ended. It now counts over the run's length. Tests `TestForEach#testRunAtIntegerMinValue`, `#testRunAtIntegerMaxValue`. |
+| `5f1d0764` Speed up contains for all bitmap types (#900) | code | `ArrayContainer`, `RoaringBitmap`, `RunContainer`, `Util` (+`buffer/*`, jmh, tests) | **Incorporated.** Point `contains` finds the chunk key and searches an array container with `Util.searchForContains` — a lower-bound search with no early exit, finished by a linear scan of at most 32 elements — and a run container with a branchless bisection down to 16 runs, a linear scan and a single unsigned range check. Both helpers are narrower here than upstream's `public` ones — `Util.searchForContains` is package-private and the static `RunContainer.contains` is `private` — since nothing outside their callers needs them. **The speedup is upstream's `PointContainsBenchmark` measurement and was not re-measured here.** The 64-bit bitmap inherits the container half through `Container.contains`. Test `ContainsRandomisedTest`: upstream's heap scenarios plus a sweep of every container at all 65,536 values; disabling either bisection fails 11 of its 16 seeds. |
+| `7a82426b` Delegate JDK 8 duplicates to the JDK methods (#905) | code | `Util`, `longlong/RoaringIntPacking` | **Incorporated, with a deletion.** `Util.toUnsignedLong` delegates to `Integer.toUnsignedLong`. `RoaringIntPacking.unsignedComparator`, `compareUnsigned` and `toUnsignedString` had no caller in main or test code, so they were **deleted** rather than modernized, under the repository's no-dead-code rule (as E10 was). They are listed among the exclusions, so an upstream change to them is N/A from now on. |
+| `00cf1b95` Add compressed unsigned 64-bit bitmap offset operation (#907) | code | `Roaring64Bitmap` (+README, jmh, tests) | **Declined.** A new static `addOffset(Roaring64Bitmap, long)`; nothing in evitaDB shifts a 64-bit bitmap, and the repository rule forbids production code without a production caller — the reasoning of #847 and #892. |
+| `e0c9d3c4` Roaring64Bitmap.addOffset: compact split runs, skip dropped keys, avoid lookups (#908) | code | `Roaring64Bitmap` (+tests) | **Declined** with #907: every hunk lies inside the `addOffset` / `putOffsetContainer` code that #907 added. Port the two together if a caller ever appears. This commit is release `1.6.29`. |
+| `117ac93f` [Gradle Release Plugin] - new version commit: '1.6.30' | build | `gradle.properties` | N/A. |
+| `5268d717` Prevent run container iterators from rewinding in advanceIfNeeded (#909) | code | `RunContainer` (+`buffer/*`, tests) | **Incorporated, and extended.** The forward and reverse run char iterators set the in-run offset outright, so a target behind values already consumed moved the cursor back and returned them again; the offset now only grows. Upstream missed two siblings with the same defect, fixed here as E14 (`RunContainerCharRankIterator`, which overrides the method) and E15 (`ReverseBitmapContainerCharIterator`, which reloads its word). Test `AdvanceIfNeededNoRewindTest`: upstream's heap scenarios plus both siblings. Its four rewind tests failed on the unchanged code and its three "still moves" guards passed on both sides, as they must; the reverse-run half, masked by the forward failure in the same test, was proven by restoring its old line alone. |
+| `e3c09e9e` FastRankRoaringBitmap: fix rankLong and select beyond 2^31 values (#913) | code | `FastRankRoaringBitmap` | N/A — not vendored. |
+| `ee04085c` Use clone() and ArraysShim instead of hand-rolled array code (#910) | code | `BitmapContainer`, `RunContainer`, `RoaringArray`, `FastAggregation`, `ArraysShim`, `art/*`, `HighLowContainer` (+`buffer/*`, tests) | **Incorporated where the code exists.** A full-length `Arrays.copyOf` became `clone()` in the `BitmapContainer` and `RunContainer` private constructors and in `Containers.clone()`; `Node4.remove` shifts with `System.arraycopy`; `HighLowContainer.hashCode` uses `Arrays.hashCode(byte[])`, the same formula. N/A: `ArraysShim` (dropped here), `RoaringArray.append(RoaringArray)` (removed as E10), and the `FastAggregation` line, which #914 rewrote again. |
+| `49e120da` Skip redundant slices in RangeBitmap range queries (#911) | code | `RangeBitmap` (+jmh, tests) | N/A — not vendored; `RangeBitmap` is now listed among the exclusions. |
+| `b4b0ba16` Fix ArrayStoreException in priorityqueue_or with subtype arrays (#914) | code | `FastAggregation` (+`buffer/*`, tests) | **Incorporated.** The merge buffer kept the varargs array's runtime type, so an array typed as a `PersistentRoaringBitmap` subclass rejected the temporary bitmaps stored into it. It is now copied into a `PersistentRoaringBitmap[]`. A single input never reaches the buffer, since E7 returns a copy first. Test `TestFastAggregation$Or#priorityQueueOrAcceptsSubtypeArray`. |
+| `e9989536` Address CodeQL notes in priorityqueue_or subtype tests (#915) | tests | tests | Folded into the #914 test port (the `add(long, long)` overload). |
+| `0f02d33a` Add findIndex for heap bitmaps (#912) | code | `ArrayContainer`, `Container`, `RoaringBitmap`, `RunContainer`, `FastRankRoaringBitmap` (+README, jmh, tests) | **Declined.** Purely additive. Its nearest evitaDB counterpart, `RoaringBitmapBackedBitmap.indexOf` (rank, then select), must return the insertion point on a miss, which `findIndex`'s `-1` does not give, so it is not a drop-in; nothing else would call it. |
+
+**Net result:** incorporated #902, #900, #905, #909, #910 and #914 (with #915's test change); fixed E14 and E15,
+which #909 missed; declined #907/#908 and #912 for want of a caller. Effective upstream version coverage:
+**v1.6.29** (`e0c9d3c4`, #908) plus the unreleased #909, #910 and #914; the other unreleased commits (#911, #912,
+#913, #915) touch nothing vendored or were declined.
+
+#### Found while porting #909, deliberately left as is: the batch iterators move backwards too
+
+`ArrayBatchIterator`, `BitmapBatchIterator` and `RunBatchIterator` reposition from scratch in `advanceIfNeeded` —
+a binary search over the whole array, a jump to the target's word, an in-run offset set outright — so a target
+behind the cursor moves them back, although `ContainerBatchIterator#advanceIfNeeded` documents "a no-op when
+already at or past `target`". Upstream `0f02d33a` has the same three bodies. Not fixed here: it is a different
+interface from the one #909 covered, and no evitaDB code calls `advanceIfNeeded` on a roaring batch iterator — the
+price formulas that use them call `nextBatch` only. Decided to leave both the code and the JavaDoc unchanged while
+nothing calls it; fix the code (forward-only, as #909 did) together with the first caller that seeks a batch iterator.

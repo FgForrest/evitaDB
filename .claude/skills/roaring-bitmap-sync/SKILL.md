@@ -1,6 +1,6 @@
 ---
 name: roaring-bitmap-sync
-description: Replay upstream RoaringBitmap changes onto the vendored evita_roaring_bitmap module. Walks upstream/master since the recorded base, triages each commit against the vendored subset, incorporates relevant fixes, and updates the sync ledger. Invoke when checking for or applying upstream RoaringBitmap updates.
+description: "Replay upstream RoaringBitmap changes onto the vendored evita_roaring_bitmap module. Walks upstream/master since the recorded base, triages each commit against the vendored subset, incorporates relevant fixes, and updates the sync ledger. Invoke when checking for or applying upstream RoaringBitmap updates."
 allowed-tools: Read, Edit, Write, Grep, Glob, Bash(git *), Bash(grep *), Bash(rg *), Bash(batcat *), Bash(cd *), Bash(ls *), Bash(mvn *), AskUserQuestion
 ---
 
@@ -15,11 +15,14 @@ The authoritative state lives in **`evita_roaring_bitmap/UPSTREAM_SYNC.md`** —
 
 ## Key facts (do not re-derive from scratch)
 
-- **Vendored module**: `evita_roaring_bitmap/` (standalone Maven module, NOT in the root reactor — build from its own dir).
-- **Upstream working clone**: `documentation/RoaringBitmap/` (untracked in the evita repo). It has two remotes:
+- **Vendored module**: `evita_roaring_bitmap/` — a module of the root reactor, but it builds and tests on its own from
+  its directory. Its suite runs twice, once per kernel configuration (`target/surefire-reports` and
+  `target/surefire-reports-scalar`), so read both XML directories.
+- **Upstream working clone**: `documentation/RoaringBitmap/` (untracked in the evita repo), with two remotes:
   `origin` = fork `novoj/RoaringBitmap`, `upstream` = `RoaringBitmap/RoaringBitmap`. Upstream default branch is `master`.
-  If this clone is absent, clone `https://github.com/RoaringBitmap/RoaringBitmap.git` somewhere and add it as `upstream`.
-- **Indentation**: the vendored sources keep upstream's **2-space** indent (deliberate exception to evita's tab rule) for re-sync friendliness. Preserve it when porting.
+  The clone has been absent in recent reviews; then clone `https://github.com/RoaringBitmap/RoaringBitmap.git`
+  into the scratchpad (`--filter=blob:none` is enough) and use its `origin` as `upstream`.
+- **Indentation**: the vendored sources use evitaDB's **tab** indent since the house-standard pass of 2026-07-06 (`e2ad313839`); upstream keeps 2 spaces. Re-indent every ported hunk to tabs, and expect upstream diffs never to apply textually.
 - **COW fold**: `PersistentRoaringBitmap` folds in `CopyOnWriteRoaringBitmapV2` — it carries a parallel
   `boolean[] shared` array alongside `highLowContainer`. **Any ported code that populates `highLowContainer`
   must keep `shared` sized in lockstep** (call `ensureSharedCapacity(highLowContainer.size())` after growth,
@@ -57,8 +60,11 @@ For each commit, classify by the files it touches, using the **exclusions** and 
 `UPSTREAM_SYNC.md`:
 
 - **Skip immediately** (record as N/A) if it only touches dropped subsets: `buffer/*`, `insights/*`,
-  `FrozenRoaringBitmap`, `FastRankRoaringBitmap`, `longlong/Roaring64NavigableMap`, or build/docs files
+  `FrozenRoaringBitmap`, `FastRankRoaringBitmap`, `RangeBitmap`, `longlong/Roaring64NavigableMap`, or build/docs files
   (`gradle.properties`, `build.gradle.kts`, `README.md`, `AGENTS.md`, `jmh/`, `fuzz-tests/`, `examples/`, `bsi/`).
+- **Check the ledger's "Local defect fixes" table first.** This fork reports the defects it fixes upstream, so a
+  new upstream fix is often one of those rows coming back (seven of Review 4's fixes were). Compare the two fixes,
+  keep the stricter, and move the row to the review's sync-log section, saying which one was kept and why.
 - **Investigate** if it touches a class we kept. The two that matter most:
   - `org.roaringbitmap.RoaringBitmap` → our `PersistentRoaringBitmap`
   - `org.roaringbitmap.longlong.Roaring64Bitmap` → our `PersistentLongRoaringBitmap` (**ART-based**)
@@ -92,7 +98,7 @@ Decide:
 ### 5. Incorporate applicable changes
 
 Apply the upstream hunk to the mapped file by hand (don't `git cherry-pick` — packages and class names
-differ). Preserve 2-space indent. Rename `org.roaringbitmap` → `io.evitadb.roaringbitmap`,
+differ). Re-indent to tabs. Rename `org.roaringbitmap` → `io.evitadb.roaringbitmap`,
 `RoaringBitmap` → `PersistentRoaringBitmap`, `Roaring64Bitmap` → `PersistentLongRoaringBitmap`.
 
 ⚠️ **Respect the JPMS encapsulation reshaping** documented in `UPSTREAM_SYNC.md` (its "JPMS
@@ -115,6 +121,10 @@ with the same renames, unless it targets a dropped type.
   containers and all of them size `shared[]`.
 - **Defensive design** (evita rule): never silently no-op an unexpected branch; throw
   `GenericEvitaInternalError` on truly-unreachable paths.
+- **An upstream fix names the methods it changed, not every method with the defect.** Before recording a fix as
+  incorporated, grep for overrides of the changed method and for siblings implementing the same contract, and run
+  the ported test's scenario against them. #909 fixed two run iterators and missed the rank iterator overriding one
+  of them and the reverse bitmap iterator (Review 5, E14 and E15).
 
 ### 6. Update the ledger and NOTICE
 
@@ -129,10 +139,10 @@ In `NOTICE`: update the "reviewed through commit … (effective coverage vX.Y.Z)
 ### 7. Verify and commit
 
 ```bash
-cd evita_roaring_bitmap && mvn -o test         # standalone module; not in root reactor
+cd evita_roaring_bitmap && mvn -o test         # builds this module alone; runs the suite twice
 ```
 
-Module suite must stay green (17,8xx+ tests). Then — **only with Johnny's go-ahead** (the standing
+Module suite must stay green (19,2xx+ tests in each of the two executions, summed from the XML reports). Then — **only with Johnny's go-ahead** (the standing
 no-git-without-permission rule applies) — commit on the task branch:
 
 ```

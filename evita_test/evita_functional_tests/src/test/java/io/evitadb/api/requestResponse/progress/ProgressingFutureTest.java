@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -68,21 +69,32 @@ import static io.evitadb.test.TestTags.TASK;
 @Tag(TASK)
 class ProgressingFutureTest {
 
-	private Executor executor;
+	private ExecutorService executor;
 
 	@BeforeEach
 	void setUp() {
 		this.executor = Executors.newFixedThreadPool(4);
 	}
 
+	/**
+	 * Shuts the pool down after each test via an explicit `shutdownNow()`.
+	 *
+	 * `ExecutorService` implements `AutoCloseable` only since JDK 19, so the `instanceof AutoCloseable`
+	 * guard this method used to carry was dead code on JDK 17 and merely leaked the pool. On JDK 21 it
+	 * comes alive, and the live version is far worse than the leak: `ExecutorService#close` calls
+	 * `shutdown()`, which does **not** interrupt already-running tasks, and then loops on
+	 * `awaitTermination(1, DAYS)` until the pool terminates. Several tests here deliberately abandon a
+	 * task parked on a latch that is never counted down - see
+	 * {@link #shouldCallOnFailureWhenManuallyCompletedExceptionally()} - so that loop never exits and the
+	 * whole surefire JVM wedges silently, truncating the rest of the suite rather than failing it.
+	 *
+	 * `shutdownNow()` interrupts the parked task instead and returns immediately. Mirrors
+	 * `ProgressRecordTest.RealExecutorIntegrationTest#tearDown`, which already carries this fix.
+	 */
 	@AfterEach
 	void tearDown() {
-		if (this.executor instanceof AutoCloseable) {
-			try {
-				((AutoCloseable) this.executor).close();
-			} catch (Exception e) {
-				// ignore
-			}
+		if (this.executor != null) {
+			this.executor.shutdownNow();
 		}
 	}
 
@@ -572,7 +584,7 @@ class ProgressingFutureTest {
 
 		assertEquals(testException, exception.getCause());
 		assertEquals(1, onFailureCalls.size());
-		assertEquals("Failed with init: null, error: Initializer failed", onFailureCalls.get(0));
+		assertEquals("Failed with init: null, error: Initializer failed", onFailureCalls.getFirst());
 	}
 
 	/**
@@ -605,7 +617,7 @@ class ProgressingFutureTest {
 
 		assertEquals(testException, exception.getCause());
 		assertEquals(1, onFailureCalls.size());
-		assertEquals("Failed with init: null, error: NestedFutureFactory failed", onFailureCalls.get(0));
+		assertEquals("Failed with init: null, error: NestedFutureFactory failed", onFailureCalls.getFirst());
 	}
 
 	/**
@@ -641,7 +653,7 @@ class ProgressingFutureTest {
 
 		assertEquals(testException, exception.getCause());
 		assertEquals(1, onFailureCalls.size());
-		assertEquals("Failed with init: initial data, error: java.lang.RuntimeException: Nested future failed", onFailureCalls.get(0));
+		assertEquals("Failed with init: initial data, error: java.lang.RuntimeException: Nested future failed", onFailureCalls.getFirst());
 	}
 
 	/**
@@ -676,7 +688,7 @@ class ProgressingFutureTest {
 
 		assertEquals(testException, exception.getCause());
 		assertEquals(1, onFailureCalls.size());
-		assertEquals("Failed with init: initial data, error: java.lang.RuntimeException: ResultMapper failed", onFailureCalls.get(0));
+		assertEquals("Failed with init: initial data, error: java.lang.RuntimeException: ResultMapper failed", onFailureCalls.getFirst());
 	}
 
 	/**
@@ -732,7 +744,7 @@ class ProgressingFutureTest {
 		);
 		// onFailure might be called multiple times when manually completing exceptionally
 		// while nested futures are running (once for manual completion, once for nested future cancellation)
-		assertTrue(!onFailureCalls.isEmpty(), "onFailure should be called at least once");
+		assertFalse(onFailureCalls.isEmpty(), "onFailure should be called at least once");
 		assertTrue(
 			onFailureCalls.stream().anyMatch(call -> call.contains("Manual exception")),
 			"At least one onFailure call should contain the manual exception"
@@ -780,7 +792,7 @@ class ProgressingFutureTest {
 		);
 		assertEquals(1, onFailureCalls.size());
 		assertTrue(
-			onFailureCalls.get(0).contains("initial data"),
+			onFailureCalls.getFirst().contains("initial data"),
 			"onFailure should be called with correct init result"
 		);
 	}
@@ -820,7 +832,7 @@ class ProgressingFutureTest {
 		}
 
 		assertEquals(1, onFailureCalls.size());
-		assertEquals("Failed with init: null, error: Initializer failed", onFailureCalls.get(0));
+		assertEquals("Failed with init: null, error: Initializer failed", onFailureCalls.getFirst());
 		// Progress should be updated to completion even on failure
 		assertTrue(progressUpdates.contains("6/6")); // 5 + 1 = 6
 	}

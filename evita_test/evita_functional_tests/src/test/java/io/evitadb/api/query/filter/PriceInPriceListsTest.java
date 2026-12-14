@@ -89,12 +89,49 @@ class PriceInPriceListsTest {
 			assertArrayEquals(new String[]{"basic", "reference"}, constraint.getPriceLists());
 		}
 
+		/**
+		 * Omits the filter when a single value is undefined.
+		 */
 		@Test
-		@DisplayName("should return null from factory for null variable")
-		void shouldReturnNullFromFactoryForNullVariable() {
-			final String nullString = null;
+		@DisplayName("should leave the constraint out for a null variable")
+		void shouldReturnNullForNullVariable() {
+			final String value = null;
 
-			assertNull(priceInPriceLists(nullString));
+			assertNull(priceInPriceLists(value));
+		}
+
+		/**
+		 * Keeps the filter applicable with no matches when an explicit list contains only nulls.
+		 */
+		@Test
+		@DisplayName("should match nothing for a list of only nulls")
+		void shouldMatchNothingWhenValueItemIsNull() {
+			assertArrayEquals(new String[0], priceInPriceLists(new String[]{null}).getPriceLists());
+			assertArrayEquals(new String[0], priceInPriceLists(null, null).getPriceLists());
+		}
+
+		/**
+		 * Compares a defined single value with a one-item list of the same value.
+		 */
+		@Test
+		@DisplayName("should produce equal constraints for a single value and a one-item list")
+		void shouldMatchOneItemListForSingleValue() {
+			assertEquals(priceInPriceLists(new String[]{"basic"}), priceInPriceLists("basic"));
+		}
+
+		/**
+		 * Omits the filter for blank variables and literals.
+		 */
+		@Test
+		@DisplayName("should leave the constraint out for a blank price list")
+		void shouldReturnNullForBlankPriceList() {
+			final String priceList = " ";
+
+			assertAll(
+				() -> assertNull(priceInPriceLists(priceList)),
+				() -> assertNull(priceInPriceLists(" ")),
+				() -> assertNull(priceInPriceLists(""))
+			);
 		}
 
 		@Test

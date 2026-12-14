@@ -28,19 +28,24 @@ import io.evitadb.api.query.require.AccompanyingPriceContent;
 import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.requestResponse.data.PricesContract.AccompanyingPrice;
 import io.evitadb.api.requestResponse.data.PricesContract.PriceForSaleWithAccompanyingPrices;
+import io.evitadb.api.requestResponse.data.PricesContract.SumPriceForDiscount;
 import io.evitadb.api.requestResponse.data.structure.AbstractBuilderTest;
 import io.evitadb.api.requestResponse.data.structure.CumulatedPrice;
 import io.evitadb.api.requestResponse.data.structure.InitialPricesBuilder;
 import io.evitadb.api.requestResponse.data.structure.Price;
 import io.evitadb.api.requestResponse.data.structure.Price.PriceKey;
 import io.evitadb.api.requestResponse.data.structure.Prices;
+import io.evitadb.core.query.algebra.price.predicate.PricePredicate;
 import io.evitadb.dataType.DateTimeRange;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.ArrayUtils;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
 
@@ -238,7 +243,7 @@ class PricesContractTest extends AbstractBuilderTest {
 				currency, moment, convertToClassifiers(priceLists), accompanyingPrices
 			);
 			assertEquals(1, allPricesResult.size());
-			assertEquals(priceForSaleWithAccompanyingPrices, allPricesResult.get(0));
+			assertEquals(priceForSaleWithAccompanyingPrices, allPricesResult.getFirst());
 		}
 	}
 
@@ -304,7 +309,7 @@ class PricesContractTest extends AbstractBuilderTest {
 			currency, moment, convertToClassifiers(priceLists), accompanyingPrices
 		);
 		assertEquals(1, allPricesResult.size());
-		assertEquals(priceForSaleWithAccompanyingPrices, allPricesResult.get(0));
+		assertEquals(priceForSaleWithAccompanyingPrices, allPricesResult.getFirst());
 	}
 
 	/**
@@ -1714,6 +1719,49 @@ class PricesContractTest extends AbstractBuilderTest {
 	}
 
 	/**
+	 * Discount references must be indexed and match the original inner id, even when the selling map uses key zero.
+	 */
+	@Test
+	@DisplayName("uses indexed exact-id references and fills missing mixed-VAT components from the sale")
+	void shouldUseSellingComponentWhenAnIndexedExactReferenceIsMissing() {
+		final PriceContract zeroVat = new Price(
+			new PriceKey(1, BASIC, CZK), null, new BigDecimal("5.005"), BigDecimal.ZERO,
+			new BigDecimal("5.005"), null, true
+		);
+		final PriceContract standardVat = new Price(
+			new PriceKey(2, BASIC, CZK), 2, new BigDecimal("7.005"), new BigDecimal("21"),
+			new BigDecimal("8.47605"), null, true
+		);
+		final PriceContract unindexed = new Price(
+			new PriceKey(3, REFERENCE, CZK), null, new BigDecimal("6"), BigDecimal.ZERO,
+			new BigDecimal("6"), null, false
+		);
+		final PriceContract mismatched = new Price(
+			new PriceKey(4, REFERENCE, CZK), 3, new BigDecimal("7"), BigDecimal.ZERO,
+			new BigDecimal("7"), null, true
+		);
+		final PriceContract indexed = new Price(
+			new PriceKey(5, REFERENCE, CZK), 2, new BigDecimal("8.005"), new BigDecimal("21"),
+			new BigDecimal("9.68605"), null, true
+		);
+
+		final SumPriceForDiscount discount = PricesContract.computeSumPriceForDiscount(
+			List.of(zeroVat, standardVat, unindexed, mismatched, indexed), CZK, null,
+			new String[]{BASIC}, Map.of(REFERENCE, 0), QueryPriceMode.WITH_TAX, 2
+		);
+		assertNotNull(discount);
+		assertEquals(Map.of(0, zeroVat, 2, standardVat), discount.sellingComponents());
+		assertEquals(List.of(zeroVat, indexed), discount.referenceComponents());
+		assertEquals(
+			1349, PricePredicate.toIndexedPrice(discount.sellingComponents().values(), 2, QueryPriceMode.WITH_TAX)
+		);
+		assertEquals(1470, PricePredicate.toIndexedPrice(discount.referenceComponents(), 2, QueryPriceMode.WITH_TAX));
+		assertEquals(
+			1302, PricePredicate.toIndexedPrice(discount.referenceComponents(), 2, QueryPriceMode.WITHOUT_TAX)
+		);
+	}
+
+	/**
 	 * Regression guard for the SUM accompanying-price helper: when several prices share the same
 	 * `(innerRecord, priceList)` and `atTheMoment` is `null` (so multiple non-overlapping validities all pass
 	 * the validity gate), the per-bucket map must pick the winner deterministically. Before the fix, the raw
@@ -2040,6 +2088,380 @@ class PricesContractTest extends AbstractBuilderTest {
 		// (a single representative candidate is chosen deterministically for the upper bound as well)
 		assertEquals(combineIntoId(5, 1), rangeNatural.highestPrice().priceId());
 		assertEquals(combineIntoId(5, 1), rangeReversed.highestPrice().priceId());
+	}
+
+	/**
+	 * Two inner records tie on the amount without tax and on the price id: price 1 of the basic price list has no
+	 * inner record (100 without tax, 121 with tax), price 1 of the VIP price list belongs to inner record 1 (100
+	 * without tax, 110 with tax). The price index represents a missing inner record id by `0` and lets the lower inner
+	 * record id win such a tie, so the price without inner record sells the entity, whatever order its prices come in.
+	 * The entity puts a missing inner record id before every other one, which is the same order because a price
+	 * accepts no inner record id below `1`.
+	 */
+	@Test
+	@DisplayName("LOWEST_PRICE breaks a tie of a missing and a present inner record id as the price index does")
+	void shouldBreakTieOfMissingAndPresentInnerRecordIdAsPriceIndexDoes() {
+		final Price withoutInnerRecord = new Price(
+			new PriceKey(1, BASIC, EUR), null,
+			new BigDecimal("100"), new BigDecimal("21"), new BigDecimal("121"), null, true
+		);
+		final Price ofInnerRecord = new Price(
+			new PriceKey(1, VIP, EUR), 1,
+			new BigDecimal("100"), new BigDecimal("10"), new BigDecimal("110"), null, true
+		);
+
+		assertAll(
+			() -> assertNull(
+				PricesContract.computePriceForSale(
+					List.of(withoutInnerRecord, ofInnerRecord), PriceInnerRecordHandling.LOWEST_PRICE,
+					EUR, null, new String[]{BASIC, VIP}, Objects::nonNull, QueryPriceMode.WITHOUT_TAX
+				).orElseThrow().innerRecordId()
+			),
+			() -> assertNull(
+				PricesContract.computePriceForSale(
+					List.of(ofInnerRecord, withoutInnerRecord), PriceInnerRecordHandling.LOWEST_PRICE,
+					EUR, null, new String[]{BASIC, VIP}, Objects::nonNull, QueryPriceMode.WITHOUT_TAX
+				).orElseThrow().innerRecordId()
+			),
+			() -> assertThrows(
+				EvitaInvalidUsageException.class,
+				() -> new Price(
+					new PriceKey(2, VIP, EUR), -1,
+					new BigDecimal("100"), new BigDecimal("10"), new BigDecimal("110"), null, true
+				)
+			)
+		);
+	}
+
+	/**
+	 * The tie rule the entity and the engine share: the lower price id wins, then the lower inner record id, where `0`
+	 * stands for a price without inner record and wins against any positive inner record id of the same price id.
+	 * Equal ids are no win, so the incumbent stays.
+	 *
+	 * @param candidatePriceId       price id of the price examined now
+	 * @param candidateInnerRecordId inner record id of the price examined now, `0` when it has none
+	 * @param currentPriceId         price id of the price selected so far
+	 * @param currentInnerRecordId   inner record id of the price selected so far, `0` when it has none
+	 * @param expected               whether the price examined now takes the place of the price selected so far
+	 */
+	@ParameterizedTest(name = "price {0} inner record {1} against price {2} inner record {3}: {4}")
+	@CsvSource({
+		"1, 5, 2, 1, true",
+		"2, 1, 1, 5, false",
+		"3, 1, 3, 2, true",
+		"3, 2, 3, 1, false",
+		"3, 0, 3, 1, true",
+		"3, 1, 3, 0, false",
+		"3, 0, 3, 0, false",
+		"3, 4, 3, 4, false"
+	})
+	@DisplayName("should break a tie by the lower price id, then the lower inner record id, a missing one first")
+	void shouldBreakTieByPriceIdThenInnerRecordId(
+		int candidatePriceId,
+		int candidateInnerRecordId,
+		int currentPriceId,
+		int currentInnerRecordId,
+		boolean expected
+	) {
+		assertEquals(
+			expected,
+			PricesContract.isBetterByPriceIdThenInnerRecordId(
+				candidatePriceId, candidateInnerRecordId, currentPriceId, currentInnerRecordId
+			)
+		);
+	}
+
+	/**
+	 * Several prices of one inner record in one price list are all candidates when no moment is given, because their
+	 * validity is ignored then. Every selection among them picks the cheapest price without tax, a tie going to the
+	 * lower price id - the rule the price index applies when it pre-selects a price per inner record. Each test reaches
+	 * a different place of the selection through a different public method.
+	 */
+	@Nested
+	@DisplayName("Selection among several prices of one inner record in one price list")
+	class SelectionWithinPriceList {
+		private static final DateTimeRange FIRST_HALF_OF_2010 = DateTimeRange.between(
+			LocalDateTime.of(2010, 1, 1, 0, 0, 0, 0),
+			LocalDateTime.of(2010, 6, 30, 23, 59, 59, 0),
+			ZoneOffset.UTC
+		);
+		private static final DateTimeRange SECOND_HALF_OF_2010 = DateTimeRange.between(
+			LocalDateTime.of(2010, 7, 1, 0, 0, 0, 0),
+			LocalDateTime.of(2010, 12, 31, 23, 59, 59, 0),
+			ZoneOffset.UTC
+		);
+
+		/**
+		 * Creates a price without tax, so its amount with tax equals its amount without tax.
+		 *
+		 * @param priceId       id of the price
+		 * @param priceList     price list of the price
+		 * @param innerRecordId inner record of the price, `null` for none
+		 * @param amount        amount of the price
+		 * @param validity      validity of the price, `null` for a price valid at any moment
+		 * @param indexed       whether the price is indexed
+		 * @return the price
+		 */
+		@Nonnull
+		private static PriceContract price(
+			int priceId,
+			@Nonnull String priceList,
+			@Nullable Integer innerRecordId,
+			@Nonnull String amount,
+			@Nullable DateTimeRange validity,
+			boolean indexed
+		) {
+			return price(priceId, priceList, innerRecordId, amount, "0", validity, indexed);
+		}
+
+		/**
+		 * Creates a price with the passed tax rate. The competing prices of the fixtures order one way without tax and
+		 * the other way with tax, so that a selection comparing the wrong amount picks the other price.
+		 *
+		 * @param priceId       id of the price
+		 * @param priceList     price list of the price
+		 * @param innerRecordId inner record of the price, `null` for none
+		 * @param amount        amount of the price without tax
+		 * @param taxRate       tax rate of the price in percent
+		 * @param validity      validity of the price, `null` for a price valid at any moment
+		 * @param indexed       whether the price is indexed
+		 * @return the price
+		 */
+		@Nonnull
+		private static PriceContract price(
+			int priceId,
+			@Nonnull String priceList,
+			@Nullable Integer innerRecordId,
+			@Nonnull String amount,
+			@Nonnull String taxRate,
+			@Nullable DateTimeRange validity,
+			boolean indexed
+		) {
+			final BigDecimal value = new BigDecimal(amount);
+			final BigDecimal rate = new BigDecimal(taxRate);
+			final BigDecimal valueWithTax = value.add(value.multiply(rate).movePointLeft(2));
+			return new Price(
+				new PriceKey(priceId, priceList, CZK), innerRecordId, value, rate, valueWithTax, validity, indexed
+			);
+		}
+
+		/**
+		 * Returns prices of inner record 1 selling for 110 at 10 % - 121 with tax - (price 1) and for 100 at 25 % -
+		 * 125 with tax - (price 2) in different halves of the year 2010, and of inner record 2 selling for 150 without
+		 * tax (price 3).
+		 *
+		 * @return the prices
+		 */
+		@Nonnull
+		private static List<PriceContract> innerRecordWithTwoSellingPrices() {
+			return Arrays.asList(
+				price(1, BASIC, 1, "110", "10", FIRST_HALF_OF_2010, true),
+				price(2, BASIC, 1, "100", "25", SECOND_HALF_OF_2010, true),
+				price(3, BASIC, 2, "150", null, true)
+			);
+		}
+
+		/**
+		 * Returns prices of inner record 1 selling for 100 and of inner record 2 selling for 50, both without tax, with
+		 * two reference prices of inner record 1 - 300 without tax (price 11) and 250 at 25 %, 312.50 with tax
+		 * (price 12) - in different halves of the year 2010 and a reference price of inner record 2 of 60 at 25 %.
+		 *
+		 * @return the prices
+		 */
+		@Nonnull
+		private static List<PriceContract> innerRecordWithTwoReferencePrices() {
+			return Arrays.asList(
+				price(1, BASIC, 1, "100", null, true),
+				price(3, BASIC, 2, "50", null, true),
+				price(11, REFERENCE, 1, "300", FIRST_HALF_OF_2010, false),
+				price(12, REFERENCE, 1, "250", "25", SECOND_HALF_OF_2010, false),
+				price(13, REFERENCE, 2, "60", "25", null, false)
+			);
+		}
+
+		@Test
+		@DisplayName("should sell the cheapest price of an inner record under the lowest price handling")
+		void shouldSellCheapestPriceOfInnerRecordUnderLowestPriceHandling() {
+			final PricesContract prices = new Prices(
+				PRODUCT_SCHEMA, 1, innerRecordWithTwoSellingPrices(), PriceInnerRecordHandling.LOWEST_PRICE, true
+			);
+			assertEquals(2, prices.getPriceForSale(CZK, null, BASIC).orElseThrow().priceId());
+		}
+
+		@Test
+		@DisplayName("should sell the cheapest price of a price list without inner record handling")
+		void shouldSellCheapestPriceOfPriceListWithoutInnerRecordHandling() {
+			final PricesContract prices = new Prices(
+				PRODUCT_SCHEMA, 1,
+				Arrays.asList(
+					price(1, BASIC, null, "200", FIRST_HALF_OF_2010, true),
+					price(2, BASIC, null, "100", SECOND_HALF_OF_2010, true)
+				),
+				PriceInnerRecordHandling.NONE, true
+			);
+			assertEquals(2, prices.getPriceForSale(CZK, null, BASIC).orElseThrow().priceId());
+		}
+
+		@Test
+		@DisplayName("should sum the cheapest price of each inner record under the sum handling")
+		void shouldSumCheapestPriceOfEachInnerRecordUnderSumHandling() {
+			final PricesContract prices = new Prices(
+				PRODUCT_SCHEMA, 1,
+				Arrays.asList(
+					price(1, BASIC, 1, "110", "10", FIRST_HALF_OF_2010, true),
+					price(2, BASIC, 1, "100", "25", SECOND_HALF_OF_2010, true),
+					// the parts of a sum must share their tax rate
+					price(3, BASIC, 2, "50", "25", null, true)
+				),
+				PriceInnerRecordHandling.SUM, true
+			);
+			assertEquals(
+				0,
+				new BigDecimal("150").compareTo(
+					prices.getPriceForSale(CZK, null, BASIC).orElseThrow().priceWithoutTax()
+				)
+			);
+		}
+
+		/**
+		 * Unindexed accompanying amounts can exceed the range of an indexed price.
+		 */
+		@Test
+		@DisplayName("selects the lower stored accompanying amount above the integer range")
+		void shouldSelectLowerUnindexedReferenceAmount() {
+			final PriceContract higher = price(11, REFERENCE, null, "90000000.013", FIRST_HALF_OF_2010, false);
+			final PriceContract lower = price(12, REFERENCE, null, "90000000.009", SECOND_HALF_OF_2010, false);
+			final PricesContract prices = new Prices(
+				PRODUCT_SCHEMA, 1, List.of(price(1, BASIC, null, "100", null, true), higher, lower),
+				PriceInnerRecordHandling.NONE, true
+			);
+			final PriceForSaleWithAccompanyingPrices result = prices.getPriceForSaleWithAccompanyingPrices(
+				CZK, null, new String[]{BASIC}, new AccompanyingPrice[]{new AccompanyingPrice("ref", REFERENCE)}
+			).orElseThrow();
+			assertSame(lower, result.getAccompanyingPrice("ref").orElseThrow());
+		}
+
+		/**
+		 * The two reference quotes of inner record 1 tie when rounded to two decimal places, and the higher stored
+		 * amount carries the lower price id, so a selection at indexed precision would sum the other quote.
+		 */
+		@Test
+		@DisplayName("sums the lower stored accompanying amount of a bundle component")
+		void shouldSumLowerStoredAccompanyingAmountOfBundleComponent() {
+			final PricesContract prices = new Prices(
+				PRODUCT_SCHEMA, 1,
+				List.of(
+					price(1, BASIC, 1, "100", null, true),
+					price(3, BASIC, 2, "50", null, true),
+					price(11, REFERENCE, 1, "1.013", FIRST_HALF_OF_2010, false),
+					price(12, REFERENCE, 1, "1.009", SECOND_HALF_OF_2010, false),
+					price(13, REFERENCE, 2, "60", null, false)
+				),
+				PriceInnerRecordHandling.SUM, true
+			);
+
+			final PriceContract reference = prices.getPriceForSaleWithAccompanyingPrices(
+				CZK, null, new String[]{BASIC}, new AccompanyingPrice[]{new AccompanyingPrice("ref", REFERENCE)}
+			).orElseThrow().getAccompanyingPrice("ref").orElseThrow();
+
+			assertEquals(0, new BigDecimal("61.009").compareTo(reference.priceWithoutTax()));
+		}
+
+		@Test
+		@DisplayName("should sum the cheapest accompanying price of each inner record computed with the price for sale")
+		void shouldSumCheapestAccompanyingPriceOfEachInnerRecordComputedWithPriceForSale() {
+			final PriceForSaleWithAccompanyingPrices result = PricesContract.computePriceForSale(
+				innerRecordWithTwoReferencePrices(), PriceInnerRecordHandling.SUM,
+				CZK, null, new String[]{BASIC}, Objects::nonNull,
+				new AccompanyingPrice[]{new AccompanyingPrice("ref", REFERENCE)}
+			).orElseThrow();
+			assertEquals(
+				0,
+				new BigDecimal("310").compareTo(result.getAccompanyingPrice("ref").orElseThrow().priceWithoutTax())
+			);
+		}
+
+		@Test
+		@DisplayName("should sum the cheapest accompanying price of each inner record computed separately")
+		void shouldSumCheapestAccompanyingPriceOfEachInnerRecordComputedSeparately() {
+			final List<PriceContract> entityPrices = innerRecordWithTwoReferencePrices();
+			final PriceContract priceForSale = PricesContract.computePriceForSale(
+				entityPrices, PriceInnerRecordHandling.SUM, CZK, null, new String[]{BASIC}, Objects::nonNull
+			).orElseThrow();
+			final Map<String, Optional<PriceContract>> accompanyingPrices = PricesContract.calculateAccompanyingPrices(
+				priceForSale, entityPrices, PriceInnerRecordHandling.SUM, CZK, null,
+				new AccompanyingPrice[]{new AccompanyingPrice("ref", REFERENCE)}
+			);
+			assertEquals(
+				0,
+				new BigDecimal("310").compareTo(accompanyingPrices.get("ref").orElseThrow().priceWithoutTax())
+			);
+		}
+
+		@Test
+		@DisplayName("should accompany the price for sale by the cheapest price of its inner record")
+		void shouldAccompanyPriceForSaleByCheapestPriceOfItsInnerRecord() {
+			final PricesContract prices = new Prices(
+				PRODUCT_SCHEMA, 1,
+				Arrays.asList(
+					price(1, BASIC, 1, "100", null, true),
+					price(11, REFERENCE, 1, "300", FIRST_HALF_OF_2010, false),
+					price(12, REFERENCE, 1, "250", "25", SECOND_HALF_OF_2010, false)
+				),
+				PriceInnerRecordHandling.LOWEST_PRICE, true
+			);
+			final PriceForSaleWithAccompanyingPrices result = prices.getPriceForSaleWithAccompanyingPrices(
+				CZK, null, new String[]{BASIC}, new AccompanyingPrice[]{new AccompanyingPrice("ref", REFERENCE)}
+			).orElseThrow();
+			assertEquals(12, result.getAccompanyingPrice("ref").orElseThrow().priceId());
+		}
+
+		@Test
+		@DisplayName("should list the cheapest price of each inner record among all prices for sale")
+		void shouldListCheapestPriceOfEachInnerRecordAmongAllPricesForSale() {
+			final PricesContract prices = new Prices(
+				PRODUCT_SCHEMA, 1, innerRecordWithTwoSellingPrices(), PriceInnerRecordHandling.LOWEST_PRICE, true
+			);
+			final List<PriceContract> allPricesForSale = prices.getAllPricesForSale(CZK, null, BASIC);
+			assertEquals(List.of(2, 3), allPricesForSale.stream().map(PriceContract::priceId).toList());
+		}
+
+		@Test
+		@DisplayName("should test the cheapest price of an inner record against the interval")
+		void shouldTestCheapestPriceOfInnerRecordAgainstInterval() {
+			final PricesContract prices = new Prices(
+				PRODUCT_SCHEMA, 1, innerRecordWithTwoSellingPrices(), PriceInnerRecordHandling.LOWEST_PRICE, true
+			);
+			assertAll(
+				// price 2 stands for inner record 1: 100 without tax, 125 with tax
+				() -> assertTrue(
+					prices.hasPriceInInterval(
+						new BigDecimal("123"), new BigDecimal("127"), QueryPriceMode.WITH_TAX, CZK, null, BASIC
+					)
+				),
+				// only price 1 of inner record 1, which does not stand for it, sells for 110 without tax
+				() -> assertFalse(
+					prices.hasPriceInInterval(
+						new BigDecimal("108"), new BigDecimal("112"), QueryPriceMode.WITHOUT_TAX, CZK, null, BASIC
+					)
+				)
+			);
+		}
+
+		@Test
+		@DisplayName("should take the first position of a price list named twice")
+		void shouldTakeFirstPositionOfPriceListNamedTwice() {
+			final PricesContract prices = new Prices(
+				PRODUCT_SCHEMA, 1,
+				Arrays.asList(
+					price(1, VIP, null, "100", null, true),
+					price(2, BASIC, null, "200", null, true)
+				),
+				PriceInnerRecordHandling.NONE, true
+			);
+			assertEquals(1, prices.getPriceForSale(CZK, null, VIP, BASIC, VIP).orElseThrow().priceId());
+		}
+
 	}
 
 	/**

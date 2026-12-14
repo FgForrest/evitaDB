@@ -1,0 +1,12 @@
+query(
+    collection("Product"),
+    filterBy(
+        entityPrimaryKeyInSet(103885, 103886, 103887),
+        attributeEquals("status", "ACTIVE")
+    ),
+    require(
+        queryTelemetry(
+            plan()
+        )
+    )
+)

@@ -26,18 +26,26 @@ package io.evitadb.api.requestResponse.data.structure.predicate;
 import io.evitadb.api.exception.ContextMissingException;
 import io.evitadb.api.query.require.AttributeContent;
 import io.evitadb.api.query.require.ManagedReferencesBehaviour;
+import io.evitadb.api.query.require.ReferenceContent;
 import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.EvitaRequest.AttributeRequest;
 import io.evitadb.api.requestResponse.EvitaRequest.ReferenceContentKey;
 import io.evitadb.api.requestResponse.EvitaRequest.RequirementContext;
 import io.evitadb.api.requestResponse.chunk.NoTransformer;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
+import io.evitadb.api.requestResponse.data.SealedEntity;
+import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
+import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
+import io.evitadb.utils.CollectionUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
+import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
@@ -47,8 +55,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
-import org.junit.jupiter.api.Tag;
 
+import static io.evitadb.api.query.Query.query;
+import static io.evitadb.api.query.QueryConstraints.*;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -62,6 +71,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.test.TestTags.REFERENCE;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Tests for {@link ReferenceContractSerializablePredicate} verifying
@@ -809,6 +819,9 @@ class ReferenceContractSerializablePredicateTest {
 			);
 		}
 
+		/**
+		 * Requesting English widens a predicate with no localized reference content fetched yet.
+		 */
 		@Test
 		@DisplayName(
 			"creates richer copy when adding locales"
@@ -817,7 +830,7 @@ class ReferenceContractSerializablePredicateTest {
 			final ReferenceContractSerializablePredicate predicate =
 				new ReferenceContractSerializablePredicate(
 					Collections.emptyMap(), Collections.emptySet(), null, true,
-					null, Collections.emptySet()
+					null, null
 				);
 
 			final EvitaRequest evitaRequest =
@@ -1090,6 +1103,9 @@ class ReferenceContractSerializablePredicateTest {
 			);
 		}
 
+		/**
+		 * A subset of reference attributes at the same locale scope reuses the existing predicate.
+		 */
 		@Test
 		@DisplayName(
 			"returns same when ALL basis gets specific subset"
@@ -1122,7 +1138,7 @@ class ReferenceContractSerializablePredicateTest {
 			Mockito.when(evitaRequest.getImplicitLocale())
 				.thenReturn(null);
 			Mockito.when(evitaRequest.getRequiredLocales())
-				.thenReturn(Collections.emptySet());
+				.thenReturn(Set.of(Locale.ENGLISH));
 			Mockito.when(evitaRequest.getDefaultReferenceRequirement())
 				.thenReturn(null);
 
@@ -1141,7 +1157,7 @@ class ReferenceContractSerializablePredicateTest {
 			final ReferenceContractSerializablePredicate predicate =
 				new ReferenceContractSerializablePredicate(
 					Collections.emptyMap(), Collections.emptySet(), null, true,
-					null, Collections.emptySet()
+					null, null
 				);
 
 			final EvitaRequest evitaRequest =
@@ -1153,7 +1169,7 @@ class ReferenceContractSerializablePredicateTest {
 			Mockito.when(evitaRequest.getImplicitLocale())
 				.thenReturn(Locale.ENGLISH);
 			Mockito.when(evitaRequest.getRequiredLocales())
-				.thenReturn(Collections.emptySet());
+				.thenReturn(null);
 			Mockito.when(evitaRequest.getDefaultReferenceRequirement())
 				.thenReturn(null);
 
@@ -1370,6 +1386,500 @@ class ReferenceContractSerializablePredicateTest {
 	}
 
 	/**
+	 * A query may name some references specifically and cover the rest with a catch-all `referenceContent`
+	 * requirement. The fetcher loads both kinds, so the predicate has to admit both: a reference the specific
+	 * entries do not name is covered by the default attribute request, and that request is what shapes its
+	 * attributes. The reference-specific entries stay an override for the references they name, and a query with no
+	 * catch-all requirement keeps hiding everything it did not name.
+	 */
+	@Nested
+	@DisplayName("Default requirement beside reference specific ones")
+	class DefaultBesideSpecificTest {
+
+		private static final String COVERED_BY_DEFAULT = "B";
+
+		/**
+		 * Builds a predicate for the shape "one reference named specifically, everything else covered by the
+		 * catch-all requirement".
+		 *
+		 * @param defaultAttributes attributes the catch-all requirement asks for
+		 * @return the predicate to assert on
+		 */
+		@Nonnull
+		private static ReferenceContractSerializablePredicate createDefaultBesideSpecificPredicate(
+			@Nonnull String... defaultAttributes
+		) {
+			return new ReferenceContractSerializablePredicate(
+				Map.of("A", createRequirementContext("D", "E").attributeRequest()),
+				Collections.emptySet(),
+				createRequirementContext(defaultAttributes).attributeRequest(),
+				true, null, Collections.emptySet()
+			);
+		}
+
+		/**
+		 * Builds an entity schema declaring references of the passed names.
+		 *
+		 * @param referenceNames names of the references the schema declares
+		 * @return the mocked schema
+		 */
+		@Nonnull
+		private static EntitySchemaContract createSchemaWithReferences(@Nonnull String... referenceNames) {
+			final Map<String, ReferenceSchemaContract> references =
+				CollectionUtils.createLinkedHashMap(referenceNames.length);
+			for (final String referenceName : referenceNames) {
+				references.put(referenceName, Mockito.mock(ReferenceSchemaContract.class));
+			}
+			final EntitySchemaContract entitySchema = Mockito.mock(EntitySchemaContract.class);
+			Mockito.when(entitySchema.getReferences()).thenReturn(references);
+			return entitySchema;
+		}
+
+		/**
+		 * Builds an existing reference of the passed name.
+		 *
+		 * @param referenceName name the mocked reference carries
+		 * @return the mocked reference
+		 */
+		@Nonnull
+		private static ReferenceContract createReference(@Nonnull String referenceName) {
+			final ReferenceContract reference = Mockito.mock(ReferenceContract.class);
+			Mockito.when(reference.exists()).thenReturn(true);
+			Mockito.when(reference.getReferenceName()).thenReturn(referenceName);
+			return reference;
+		}
+
+		@Test
+		@DisplayName("reference covered by the default is fetched and visible")
+		void shouldTreatReferenceCoveredByDefaultAsFetched() {
+			final ReferenceContractSerializablePredicate predicate =
+				createDefaultBesideSpecificPredicate("F");
+
+			assertTrue(predicate.wasFetched(COVERED_BY_DEFAULT));
+			assertTrue(predicate.isReferenceRequested(COVERED_BY_DEFAULT));
+			assertTrue(predicate.test(createReference(COVERED_BY_DEFAULT)));
+			predicate.checkFetched(COVERED_BY_DEFAULT);
+		}
+
+		@Test
+		@DisplayName("reference covered by the default gets the default attributes")
+		void shouldGiveDefaultAttributesToReferenceCoveredByDefault() {
+			final ReferenceContractSerializablePredicate predicate =
+				createDefaultBesideSpecificPredicate("F");
+
+			assertEquals(
+				Set.of("F"),
+				predicate.getAttributePredicate(COVERED_BY_DEFAULT)
+					.getReferenceAttributes().attributeSet()
+			);
+		}
+
+		@Test
+		@DisplayName("reference named specifically keeps its own attributes")
+		void shouldKeepSpecificAttributesOfNamedReference() {
+			final ReferenceContractSerializablePredicate predicate =
+				createDefaultBesideSpecificPredicate("F");
+
+			assertTrue(predicate.wasFetched("A"));
+			assertEquals(
+				Set.of("D", "E"),
+				predicate.getAttributePredicate("A")
+					.getReferenceAttributes().attributeSet()
+			);
+		}
+
+		@Test
+		@DisplayName("reference not named is hidden when there is no default")
+		void shouldHideUnnamedReferenceWhenNoDefaultExists() {
+			final ReferenceContractSerializablePredicate predicate =
+				new ReferenceContractSerializablePredicate(
+					Map.of("A", createRequirementContext("D", "E").attributeRequest()),
+					Collections.emptySet(),
+					null, true, null, Collections.emptySet()
+				);
+
+			assertFalse(predicate.wasFetched(COVERED_BY_DEFAULT));
+			assertFalse(predicate.isReferenceRequested(COVERED_BY_DEFAULT));
+			assertFalse(predicate.test(createReference(COVERED_BY_DEFAULT)));
+			assertThrows(
+				ContextMissingException.class,
+				() -> predicate.checkFetched(COVERED_BY_DEFAULT)
+			);
+			assertEquals(
+				Set.of(),
+				predicate.getAttributePredicate(COVERED_BY_DEFAULT)
+					.getReferenceAttributes().attributeSet()
+			);
+		}
+
+		@Test
+		@DisplayName("every reference stays visible when only the default is present")
+		void shouldKeepEveryReferenceVisibleWithDefaultOnly() {
+			final ReferenceContractSerializablePredicate predicate =
+				new ReferenceContractSerializablePredicate(
+					Collections.emptyMap(),
+					Collections.emptySet(),
+					createRequirementContext("F").attributeRequest(),
+					true, null, Collections.emptySet()
+				);
+
+			assertTrue(predicate.wasFetched(COVERED_BY_DEFAULT));
+			assertTrue(predicate.test(createReference(COVERED_BY_DEFAULT)));
+			assertEquals(
+				Set.of("F"),
+				predicate.getAttributePredicate(COVERED_BY_DEFAULT)
+					.getReferenceAttributes().attributeSet()
+			);
+		}
+
+		@Test
+		@DisplayName("no reference is visible when references were not requested")
+		void shouldHideEveryReferenceWhenReferencesAreNotRequested() {
+			final ReferenceContractSerializablePredicate predicate =
+				new ReferenceContractSerializablePredicate(
+					Map.of("A", createRequirementContext("D", "E").attributeRequest()),
+					Collections.emptySet(),
+					createRequirementContext("F").attributeRequest(),
+					false, null, Collections.emptySet()
+				);
+
+			assertFalse(predicate.wasFetched());
+			assertFalse(predicate.wasFetched(COVERED_BY_DEFAULT));
+			assertFalse(predicate.isReferenceRequested(COVERED_BY_DEFAULT));
+			assertFalse(predicate.test(createReference(COVERED_BY_DEFAULT)));
+			assertThrows(
+				ContextMissingException.class,
+				() -> predicate.checkFetched(COVERED_BY_DEFAULT)
+			);
+		}
+
+		@Test
+		@DisplayName("every schema reference is requested when a default is present")
+		void shouldRequestEverySchemaReferenceWhenDefaultIsPresent() {
+			final ReferenceContractSerializablePredicate predicate =
+				createDefaultBesideSpecificPredicate("F");
+
+			assertEquals(
+				Set.of("A", COVERED_BY_DEFAULT),
+				predicate.getRequestedReferenceNames(
+					createSchemaWithReferences("A", COVERED_BY_DEFAULT)
+				)
+			);
+		}
+
+		@Test
+		@DisplayName("only the named references are requested without a default")
+		void shouldRequestOnlyNamedReferencesWithoutDefault() {
+			final ReferenceContractSerializablePredicate predicate =
+				new ReferenceContractSerializablePredicate(
+					Map.of("A", createRequirementContext("D", "E").attributeRequest()),
+					Collections.emptySet(),
+					null, true, null, Collections.emptySet()
+				);
+
+			assertEquals(
+				Set.of("A"),
+				predicate.getRequestedReferenceNames(
+					createSchemaWithReferences("A", COVERED_BY_DEFAULT)
+				)
+			);
+		}
+
+		@Test
+		@DisplayName("every schema reference is requested when nothing was named")
+		void shouldRequestEverySchemaReferenceWhenNothingWasNamed() {
+			final ReferenceContractSerializablePredicate predicate =
+				new ReferenceContractSerializablePredicate(
+					Collections.emptyMap(), Collections.emptySet(), null, true, null, Collections.emptySet()
+				);
+
+			assertEquals(
+				Set.of("A", COVERED_BY_DEFAULT),
+				predicate.getRequestedReferenceNames(
+					createSchemaWithReferences("A", COVERED_BY_DEFAULT)
+				)
+			);
+		}
+
+		@Test
+		@DisplayName("only the named references are requested by a named-only query")
+		void shouldRequestOnlyNamedReferencesForNamedOnlyQuery() {
+			// a named requirement never reaches the reference set, so reading emptiness of that set as "nothing was
+			// asked for" names every reference in the schema for the query shape every external API produces
+			final ReferenceContractSerializablePredicate predicate = namedOnlyPredicate("A");
+
+			assertEquals(
+				Set.of("A"),
+				predicate.getRequestedReferenceNames(
+					createSchemaWithReferences("A", COVERED_BY_DEFAULT)
+				)
+			);
+		}
+
+		@Test
+		@DisplayName("the named and the specifically requested references are requested together")
+		void shouldRequestNamedAndSpecificReferencesTogether() {
+			final ReferenceContractSerializablePredicate predicate =
+				new ReferenceContractSerializablePredicate(
+					Map.of(COVERED_BY_DEFAULT, createRequirementContext("D").attributeRequest()),
+					Set.of("A"),
+					null, true, null, Collections.emptySet()
+				);
+
+			assertEquals(
+				Set.of("A", COVERED_BY_DEFAULT),
+				predicate.getRequestedReferenceNames(
+					createSchemaWithReferences("A", COVERED_BY_DEFAULT, "C")
+				)
+			);
+		}
+
+		@Test
+		@DisplayName("no requested reference name is one the predicate would refuse to hand back")
+		void shouldRequestNoReferenceNameThePredicateRefuses() {
+			// the entity indexes its references under exactly these names and answers `getReferenceChunk` for each
+			// of them - a name in here that `checkFetched` refuses is a ContextMissingException raised for
+			// a reference the query did ask for, which is what naming them from the reference set alone caused
+			final ReferenceContractSerializablePredicate predicate = namedOnlyPredicate("A");
+
+			final Set<String> requested = predicate.getRequestedReferenceNames(
+				createSchemaWithReferences("A", COVERED_BY_DEFAULT)
+			);
+			assertFalse(requested.isEmpty(), "The query named a reference, so something has to be requested.");
+			for (final String referenceName : requested) {
+				assertTrue(
+					predicate.wasFetched(referenceName),
+					"Reference `" + referenceName + "` is requested but reported as not fetched."
+				);
+				assertDoesNotThrow(
+					() -> predicate.checkFetched(referenceName),
+					"Reference `" + referenceName + "` is requested but refused by the predicate."
+				);
+			}
+		}
+
+		@Test
+		@DisplayName("richer copy keeps the default beside the specific entries")
+		void shouldKeepDefaultBesideSpecificEntriesInRicherCopy() {
+			final ReferenceContractSerializablePredicate predicate =
+				createDefaultBesideSpecificPredicate("F");
+
+			final EvitaRequest evitaRequest = Mockito.mock(EvitaRequest.class);
+			Mockito.when(evitaRequest.isRequiresEntityReferences())
+				.thenReturn(true);
+			Mockito.when(evitaRequest.getReferenceEntityFetch())
+				.thenReturn(Map.of("A", createRequirementContext("X")));
+			Mockito.when(evitaRequest.getImplicitLocale())
+				.thenReturn(null);
+			Mockito.when(evitaRequest.getRequiredLocales())
+				.thenReturn(Collections.emptySet());
+			Mockito.when(evitaRequest.getDefaultReferenceRequirement())
+				.thenReturn(null);
+
+			final ReferenceContractSerializablePredicate richerCopy =
+				predicate.createRicherCopyWith(evitaRequest);
+
+			assertNotSame(predicate, richerCopy);
+			assertEquals(
+				Set.of("D", "E", "X"),
+				richerCopy.getAttributePredicate("A")
+					.getReferenceAttributes().attributeSet()
+			);
+			assertTrue(richerCopy.wasFetched(COVERED_BY_DEFAULT));
+			assertEquals(
+				Set.of("F"),
+				richerCopy.getAttributePredicate(COVERED_BY_DEFAULT)
+					.getReferenceAttributes().attributeSet()
+			);
+		}
+	}
+
+	@Nested
+	@DisplayName("Richer copy keeps what an earlier fetch made visible")
+	class EnrichmentMonotonicityTest {
+
+		private static final String NAMED_REFERENCE = "A";
+		private static final String OTHER_REFERENCE = "C";
+
+		/**
+		 * Builds the request an enrichment is driven by.
+		 *
+		 * @param defaultRequirement   requirement covering every reference the per-name map does not name, NULL when
+		 *                             the request carries no catch-all `referenceContent`
+		 * @param referenceEntityFetch requirements the request names specifically
+		 * @return the mocked request
+		 */
+		@Nonnull
+		private static EvitaRequest createEnrichingRequest(
+			@Nullable RequirementContext defaultRequirement,
+			@Nonnull Map<String, RequirementContext> referenceEntityFetch
+		) {
+			final EvitaRequest evitaRequest = Mockito.mock(EvitaRequest.class);
+			Mockito.when(evitaRequest.isRequiresEntityReferences())
+				.thenReturn(true);
+			Mockito.when(evitaRequest.getReferenceEntityFetch())
+				.thenReturn(referenceEntityFetch);
+			Mockito.when(evitaRequest.getImplicitLocale())
+				.thenReturn(null);
+			Mockito.when(evitaRequest.getRequiredLocales())
+				.thenReturn(Collections.emptySet());
+			Mockito.when(evitaRequest.getDefaultReferenceRequirement())
+				.thenReturn(defaultRequirement);
+			return evitaRequest;
+		}
+
+		/**
+		 * Returns the requirement a bare `referenceContent(<name>)` produces - the reference is fetched, none of its
+		 * attributes are.
+		 *
+		 * @return the requirement asking for no reference attribute
+		 */
+		@Nonnull
+		private static RequirementContext createBareRequirementContext() {
+			return new RequirementContext(
+				ManagedReferencesBehaviour.ANY,
+				null, null, null, null, null,
+				NoTransformer.INSTANCE
+			);
+		}
+
+		@Test
+		@DisplayName("bare named reference does not hide the attributes of a catch-all with all of them")
+		void shouldKeepAllAttributesOfCatchAllWhenEnrichedWithBareNamedReference() {
+			final ReferenceContractSerializablePredicate predicate =
+				new ReferenceContractSerializablePredicate(
+					Collections.emptyMap(),
+					Collections.emptySet(),
+					createRequirementContext().attributeRequest(),
+					true, null, Collections.emptySet()
+				);
+
+			final ReferenceContractSerializablePredicate richerCopy =
+				predicate.createRicherCopyWith(
+					createEnrichingRequest(
+						null,
+						Map.of(NAMED_REFERENCE, createBareRequirementContext())
+					)
+				);
+
+			assertTrue(
+				richerCopy.getAttributePredicate(NAMED_REFERENCE)
+					.getReferenceAttributes().isRequiresEntityAttributes()
+			);
+		}
+
+		@Test
+		@DisplayName("bare named reference does not hide the attributes of a catch-all")
+		void shouldKeepCatchAllAttributesWhenEnrichedWithBareNamedReference() {
+			final ReferenceContractSerializablePredicate predicate =
+				new ReferenceContractSerializablePredicate(
+					Collections.emptyMap(),
+					Collections.emptySet(),
+					createRequirementContext("F").attributeRequest(),
+					true, null, Collections.emptySet()
+				);
+
+			final ReferenceContractSerializablePredicate richerCopy =
+				predicate.createRicherCopyWith(
+					createEnrichingRequest(
+						null,
+						Map.of(NAMED_REFERENCE, createBareRequirementContext())
+					)
+				);
+
+			assertEquals(
+				Set.of("F"),
+				richerCopy.getAttributePredicate(NAMED_REFERENCE)
+					.getReferenceAttributes().attributeSet()
+			);
+		}
+
+		@Test
+		@DisplayName("catch-all of the enriching request reaches the reference named earlier")
+		void shouldGiveNewCatchAllAttributesToPreviouslyNamedReference() {
+			final ReferenceContractSerializablePredicate predicate =
+				new ReferenceContractSerializablePredicate(
+					Map.of(NAMED_REFERENCE, createRequirementContext("D", "E").attributeRequest()),
+					Collections.emptySet(),
+					null, true, null, Collections.emptySet()
+				);
+
+			final ReferenceContractSerializablePredicate richerCopy =
+				predicate.createRicherCopyWith(
+					createEnrichingRequest(
+						createRequirementContext("F"),
+						Collections.emptyMap()
+					)
+				);
+
+			assertEquals(
+				Set.of("D", "E", "F"),
+				richerCopy.getAttributePredicate(NAMED_REFERENCE)
+					.getReferenceAttributes().attributeSet()
+			);
+		}
+
+		@Test
+		@DisplayName("catch-all without attributes takes none away from the reference named earlier")
+		void shouldKeepNamedAttributesWhenCatchAllWithoutAttributesArrives() {
+			final ReferenceContractSerializablePredicate predicate =
+				new ReferenceContractSerializablePredicate(
+					Map.of(NAMED_REFERENCE, createRequirementContext("D", "E").attributeRequest()),
+					Collections.emptySet(),
+					null, true, null, Collections.emptySet()
+				);
+
+			final ReferenceContractSerializablePredicate richerCopy =
+				predicate.createRicherCopyWith(
+					createEnrichingRequest(
+						createBareRequirementContext(),
+						Collections.emptyMap()
+					)
+				);
+
+			assertEquals(
+				Set.of("D", "E"),
+				richerCopy.getAttributePredicate(NAMED_REFERENCE)
+					.getReferenceAttributes().attributeSet()
+			);
+		}
+
+		@Test
+		@DisplayName("enrichment naming references only keeps behaving as it did")
+		void shouldLeaveSpecificOnlyEnrichmentUnchanged() {
+			final ReferenceContractSerializablePredicate predicate =
+				new ReferenceContractSerializablePredicate(
+					Map.of(NAMED_REFERENCE, createRequirementContext("D", "E").attributeRequest()),
+					Collections.emptySet(),
+					null, true, null, Collections.emptySet()
+				);
+
+			final ReferenceContractSerializablePredicate richerCopy =
+				predicate.createRicherCopyWith(
+					createEnrichingRequest(
+						null,
+						Map.of(
+							NAMED_REFERENCE, createRequirementContext("X"),
+							OTHER_REFERENCE, createRequirementContext("Y")
+						)
+					)
+				);
+
+			assertEquals(
+				Set.of("D", "E", "X"),
+				richerCopy.getAttributePredicate(NAMED_REFERENCE)
+					.getReferenceAttributes().attributeSet()
+			);
+			assertEquals(
+				Set.of("Y"),
+				richerCopy.getAttributePredicate(OTHER_REFERENCE)
+					.getReferenceAttributes().attributeSet()
+			);
+			assertFalse(richerCopy.wasFetched("Z"));
+		}
+	}
+
+	/**
 	 * Covers the storage facing half of the predicate - the coverage it hands the decoder, and the rules by which
 	 * an enrichment combines one predicate's key narrowing with another request's.
 	 *
@@ -1427,9 +1937,10 @@ class ReferenceContractSerializablePredicateTest {
 				Map.of(NARROWED, new int[]{10, 30}), NARROWED
 			);
 
-			final ReferenceContractSerializablePredicate richer = predicate.createRicherCopyWith(
-				narrowingRequest(Map.of(NARROWED, new int[]{20, 30}), NARROWED)
-			);
+			final EvitaRequest request = narrowingRequest(Map.of(NARROWED, new int[]{20, 30}), NARROWED);
+
+			final ReferenceContractSerializablePredicate richer =
+				predicate.createRicherCopyWith(request, request.getReferenceKeyNarrowing());
 
 			final ReferenceDecodeCoverage coverage = richer.getDecodeCoverage();
 			assertNotNull(coverage);
@@ -1445,9 +1956,10 @@ class ReferenceContractSerializablePredicateTest {
 				Map.of(NARROWED, new int[]{10}), NARROWED
 			);
 
-			final ReferenceContractSerializablePredicate richer = predicate.createRicherCopyWith(
-				narrowingRequest(Collections.emptyMap(), NARROWED)
-			);
+			final EvitaRequest request = narrowingRequest(Collections.emptyMap(), NARROWED);
+
+			final ReferenceContractSerializablePredicate richer =
+				predicate.createRicherCopyWith(request, request.getReferenceKeyNarrowing());
 
 			assertNameDecodedWhole(richer, NARROWED);
 		}
@@ -1459,9 +1971,10 @@ class ReferenceContractSerializablePredicateTest {
 				Map.of(NARROWED, new int[]{10}), NARROWED
 			);
 
-			final ReferenceContractSerializablePredicate richer = predicate.createRicherCopyWith(
-				narrowingRequest(Map.of(WHOLE, new int[]{99}), WHOLE)
-			);
+			final EvitaRequest request = narrowingRequest(Map.of(WHOLE, new int[]{99}), WHOLE);
+
+			final ReferenceContractSerializablePredicate richer =
+				predicate.createRicherCopyWith(request, request.getReferenceKeyNarrowing());
 
 			// deliberately conservative in this direction: widening costs a decode, keeping a narrowing the other
 			// side never agreed to would drop references
@@ -1489,12 +2002,11 @@ class ReferenceContractSerializablePredicateTest {
 				Map.of(NARROWED, new int[]{10, 20}), NARROWED
 			);
 
+			final EvitaRequest request = narrowingRequest(Map.of(NARROWED, new int[]{10, 20}), NARROWED);
+
 			// identity, not equality: the enrichment compares predicates by reference and skips a storage round
 			// trip on it, so a copy allocated when nothing widened turns every enrichment into a re-read
-			assertSame(
-				predicate,
-				predicate.createRicherCopyWith(narrowingRequest(Map.of(NARROWED, new int[]{10, 20}), NARROWED))
-			);
+			assertSame(predicate, predicate.createRicherCopyWith(request, request.getReferenceKeyNarrowing()));
 		}
 
 		@Test
@@ -1562,23 +2074,25 @@ class ReferenceContractSerializablePredicateTest {
 		 *
 		 * @param referenceKeyNarrowing referenced primary keys each name is bound to
 		 * @param referenceNames        reference names the request asks for
-		 * @return the request stub
+		 * @return request with per-reference key filters
 		 */
 		@Nonnull
 		private EvitaRequest narrowingRequest(
 			@Nonnull Map<String, int[]> referenceKeyNarrowing,
 			@Nonnull String... referenceNames
 		) {
-			final EvitaRequest evitaRequest = Mockito.mock(EvitaRequest.class);
-			Mockito.when(evitaRequest.isRequiresEntityReferences()).thenReturn(true);
-			Mockito.when(evitaRequest.getReferenceEntityFetch())
-				.thenReturn(getDefaultRequirementContext(Arrays.asList(referenceNames)));
-			Mockito.when(evitaRequest.getNamedReferenceEntityFetch()).thenReturn(Collections.emptyMap());
-			Mockito.when(evitaRequest.getImplicitLocale()).thenReturn(null);
-			Mockito.when(evitaRequest.getRequiredLocales()).thenReturn(Collections.emptySet());
-			Mockito.when(evitaRequest.getDefaultReferenceRequirement()).thenReturn(null);
-			Mockito.when(evitaRequest.getReferenceKeyNarrowing()).thenReturn(referenceKeyNarrowing);
-			return evitaRequest;
+			final ReferenceContent[] references = Arrays.stream(referenceNames)
+				.map(name -> {
+					final int[] keys = referenceKeyNarrowing.get(name);
+					return keys == null ? referenceContent(name) : referenceContent(
+						name, filterBy(entityPrimaryKeyInSet(keys))
+					);
+				})
+				.toArray(ReferenceContent[]::new);
+			return new EvitaRequest(
+				query(collection("product"), require(entityFetch(references))),
+				OffsetDateTime.now(), SealedEntity.class, null
+			);
 		}
 	}
 

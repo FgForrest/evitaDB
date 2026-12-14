@@ -27,6 +27,8 @@ import io.swagger.v3.core.util.Json31;
 import io.swagger.v3.core.util.Yaml31;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectWriter;
 
 import javax.annotation.Nonnull;
 import java.io.IOException;
@@ -40,11 +42,43 @@ import java.io.OutputStream;
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public class OpenApiWriter {
 
+	/**
+	 * Writes an OpenAPI object as YAML.
+	 *
+	 * @param openApi the OpenAPI object to serialize
+	 * @param outputStream the destination for the YAML document
+	 * @throws IOException if serialization or writing fails
+	 */
 	public static void toYaml(@Nonnull Object openApi, @Nonnull OutputStream outputStream) throws IOException {
-		Yaml31.pretty().writeValue(outputStream, openApi);
+		write(Yaml31.pretty(), openApi, outputStream);
 	}
 
+	/**
+	 * Writes an OpenAPI object as JSON.
+	 *
+	 * @param openApi the OpenAPI object to serialize
+	 * @param outputStream the destination for the JSON document
+	 * @throws IOException if serialization or writing fails
+	 */
 	public static void toJson(@Nonnull Object openApi, @Nonnull OutputStream outputStream) throws IOException {
-		Json31.pretty().writeValue(outputStream, openApi);
+		write(Json31.pretty(), openApi, outputStream);
+	}
+
+	/**
+	 * Preserves the checked I/O failure contract when Swagger uses Jackson 3.
+	 *
+	 * @param writer the Swagger writer for the requested format
+	 * @param openApi the OpenAPI object to serialize
+	 * @param outputStream the destination for the document
+	 * @throws IOException if serialization or writing fails
+	 */
+	private static void write(
+		@Nonnull ObjectWriter writer, @Nonnull Object openApi, @Nonnull OutputStream outputStream
+	) throws IOException {
+		try {
+			writer.writeValue(outputStream, openApi);
+		} catch (JacksonException ex) {
+			throw new IOException(ex.getMessage(), ex);
+		}
 	}
 }

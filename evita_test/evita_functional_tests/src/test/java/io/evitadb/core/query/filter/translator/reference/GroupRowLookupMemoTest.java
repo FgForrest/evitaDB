@@ -23,6 +23,7 @@
 
 package io.evitadb.core.query.filter.translator.reference;
 
+import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.data.structure.RepresentativeReferenceKey;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
@@ -35,7 +36,6 @@ import io.evitadb.core.query.filter.translator.reference.HavingTranslatorHelper.
 import io.evitadb.core.query.filter.translator.reference.HavingTranslatorHelper.GroupRowLookup;
 import io.evitadb.dataType.Scope;
 import io.evitadb.index.EntityIndexKey;
-import io.evitadb.index.EntityIndexType;
 import io.evitadb.index.GlobalEntityIndex;
 import io.evitadb.index.ReducedGroupEntityIndex;
 import io.evitadb.index.bitmap.BaseBitmap;
@@ -71,9 +71,8 @@ import static org.mockito.Mockito.withSettings;
  * Pins that the matching groups' reduced group indexes of one `groupHaving` are resolved once per plan, however many
  * times the translation asks for them.
  *
- * Index discovery, the per-index pass and - on the filtered `referenceContent` fetch path - every single reduced
- * index ask for the same lookup, each time through a freshly built key: the fetch path re-translates its filter per
- * index and `histogramHaving` rewrites itself on every translation. A memo compared by the identity of a rebuilt
+ * Index discovery and the per-index pass ask for the same lookup, each time through a freshly built key:
+ * `histogramHaving` rewrites itself on every translation. A memo compared by the identity of a rebuilt
  * object never hits, answers correctly and silently costs the matching groups' index resolution once per call - so
  * no result-based test can see it. These tests count the resolutions instead.
  *

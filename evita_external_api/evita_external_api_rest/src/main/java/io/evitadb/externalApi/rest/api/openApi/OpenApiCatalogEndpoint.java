@@ -28,6 +28,7 @@ import com.linecorp.armeria.server.HttpService;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.core.Evita;
 import io.evitadb.externalApi.configuration.HeaderOptions;
+import io.evitadb.externalApi.http.MimeTypes;
 import io.evitadb.externalApi.rest.api.catalog.dataApi.model.header.EndpointHeaderDescriptor;
 import io.evitadb.externalApi.rest.api.catalog.resolver.endpoint.CatalogRestHandlingContext;
 import io.evitadb.externalApi.rest.api.dataType.DataTypesConverter;
@@ -85,7 +86,11 @@ public class OpenApiCatalogEndpoint extends OpenApiEndpoint<CatalogRestHandlingC
 		@Nonnull OpenApiSimpleType successResponse,
 		@Nonnull Function<CatalogRestHandlingContext, RestEndpointHandler<CatalogRestHandlingContext>> handlerBuilder
 	) {
-		super(method, path, localized, operationId, description, deprecationNotice, parameters, requestBody, successResponse, handlerBuilder);
+		super(
+			method, path, localized, operationId, description, deprecationNotice, parameters, requestBody,
+			successResponse,
+			handlerBuilder, MimeTypes.APPLICATION_JSON, MimeTypes.APPLICATION_JSON
+		);
 		this.catalogSchema = catalogSchema;
 	}
 

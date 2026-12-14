@@ -4,14 +4,6 @@
   "type" : "Category",
   "version" : 1,
   "scope" : "LIVE",
-  "parentEntity" : {
-    "primaryKey" : 66482,
-    "type" : "Category",
-    "parentEntity" : {
-      "primaryKey" : 66468,
-      "type" : "Category"
-    }
-  },
   "locales" : [
     "en"
   ],
@@ -25,7 +17,7 @@
       "code" : "wireless-headphones",
       "level" : 3,
       "order" : -1,
-      "published" : "2026-07-27T10:31:51.56+02:00",
+      "published" : "2026-11-30T15:16:50.138+01:00",
       "status" : "ACTIVE",
       "visibility" : "VISIBLE"
     },
@@ -59,6 +51,14 @@
   "representedCategory" : null,
   "media" : [ ],
   "tags" : [ ],
-  "products" : [ ]
+  "products" : [ ],
+  "parentEntity" : {
+    "primaryKey" : 66482,
+    "type" : "Category",
+    "parentEntity" : {
+      "primaryKey" : 66468,
+      "type" : "Category"
+    }
+  }
 }
 ```

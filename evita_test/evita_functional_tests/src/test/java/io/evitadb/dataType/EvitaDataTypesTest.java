@@ -23,16 +23,32 @@
 
 package io.evitadb.dataType;
 
+import com.esotericsoftware.kryo.Kryo;
+import com.esotericsoftware.kryo.io.Input;
+import com.esotericsoftware.kryo.io.Output;
+import io.evitadb.dataType.data.DataItem;
+import io.evitadb.dataType.data.DataItemArray;
+import io.evitadb.dataType.data.DataItemMap;
+import io.evitadb.dataType.data.DataItemValue;
 import io.evitadb.dataType.exception.InconvertibleDataTypeException;
 import io.evitadb.dataType.exception.UnsupportedDataTypeException;
+import io.evitadb.dataType.expression.Expression;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.store.shared.kryo.KryoFactory;
+import io.evitadb.utils.CollectionUtils;
+import io.evitadb.utils.JolHeapSize;
 import io.evitadb.utils.MemoryMeasuringConstants;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
+import java.io.ByteArrayOutputStream;
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -40,12 +56,18 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
 import java.util.Currency;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Tag;
+
+import javax.annotation.Nonnull;
 
 import static io.evitadb.dataType.EvitaDataTypes.formatValue;
 import static io.evitadb.dataType.EvitaDataTypes.getWrappingPrimitiveClass;
@@ -109,6 +131,31 @@ class EvitaDataTypesTest {
 		@DisplayName("should format String value")
 		void shouldFormatString() {
 			assertEquals("'5'", formatValue("5"));
+		}
+
+		@Test
+		@DisplayName("should escape the apostrophe and the backslash of a String value")
+		void shouldEscapeApostropheAndBackslashOfString() {
+			assertEquals("'it\\'s'", formatValue("it's"));
+			assertEquals("'C:\\\\new'", formatValue("C:\\new"));
+			assertEquals("'end\\\\'", formatValue("end\\"));
+		}
+
+		@Test
+		@DisplayName("should escape the control characters of a String value, which the grammar refuses raw")
+		void shouldEscapeControlCharactersOfString() {
+			assertEquals("'a\\bb\\fc\\nd\\re\\tf'", formatValue("a\bb\fc\nd\re\tf"));
+			assertEquals("'\\u0000\\u001f'", formatValue("\u0000\u001f"));
+			// the first character past the control range is written as it is
+			assertEquals("' '", formatValue(" "));
+		}
+
+		@Test
+		@DisplayName("should escape a char value the way it escapes a String value")
+		void shouldEscapeChar() {
+			assertEquals("'\\''", formatValue('\''));
+			assertEquals("'\\\\'", formatValue('\\'));
+			assertEquals("'\\n'", formatValue('\n'));
 		}
 
 		@Test
@@ -1164,6 +1211,39 @@ class EvitaDataTypesTest {
 				)
 			);
 		}
+
+		@Test
+		@DisplayName("should convert the literal formatValue writes for a char back to the same char")
+		void shouldConvertFormattedCharBack() {
+			for (final char character : new char[]{'A', '\'', '\\', '\n', (char) 1}) {
+				final String literal = formatValue(character);
+
+				assertEquals(
+					character,
+					EvitaDataTypes.toTargetType(literal, Character.class),
+					() -> "Literal: " + literal
+				);
+			}
+		}
+
+		@Test
+		@DisplayName("should convert the three-character literal older versions wrote for a backslash")
+		void shouldConvertUnescapedBackslashLiteral() {
+			assertEquals('\\', EvitaDataTypes.toTargetType("'\\'", Character.class));
+		}
+
+		@Test
+		@DisplayName("should fail to convert a malformed or multi-character escaped literal to Character")
+		void shouldFailToConvertMalformedEscapedCharLiteral() {
+			// an unknown escape, a Unicode escape cut short, and two escaped characters
+			for (final String literal : new String[]{"'\\x'", "'\\" + "u12'", "'\\n\\n'"}) {
+				assertThrows(
+					InconvertibleDataTypeException.class,
+					() -> EvitaDataTypes.toTargetType(literal, Character.class),
+					literal
+				);
+			}
+		}
 	}
 
 	@Nested
@@ -2218,6 +2298,34 @@ class EvitaDataTypesTest {
 			);
 		}
 
+		/**
+		 * Accepts supported types and their arrays, `Predecessor` included, as attribute types.
+		 *
+		 * @throws AssertionError when a supported type or its array is refused
+		 */
+		@Test
+		@DisplayName("should accept supported types and their arrays as attribute types")
+		void shouldAcceptSupportedTypeAsAttributeTypeWhenItIsNotExpression() {
+			assertTrue(EvitaDataTypes.isSupportedAttributeType(String.class));
+			assertTrue(EvitaDataTypes.isSupportedAttributeType(String[].class));
+			assertTrue(EvitaDataTypes.isSupportedAttributeType(Integer[].class));
+			assertTrue(EvitaDataTypes.isSupportedAttributeType(Predecessor.class));
+		}
+
+		/**
+		 * Refuses `Expression`, which the general type check accepts for queries, and types no check supports.
+		 *
+		 * @throws AssertionError when an expression, an expression array or an unsupported type is accepted
+		 */
+		@Test
+		@DisplayName("should refuse expressions, their arrays and unsupported types as attribute types")
+		void shouldRefuseAttributeTypeWhenItIsExpressionOrUnsupported() {
+			assertFalse(EvitaDataTypes.isSupportedAttributeType(Expression.class));
+			assertFalse(EvitaDataTypes.isSupportedAttributeType(Expression[].class));
+			assertFalse(EvitaDataTypes.isSupportedAttributeType(Float[].class));
+			assertFalse(EvitaDataTypes.isSupportedAttributeType(Object.class));
+		}
+
 		@Test
 		@DisplayName(
 			"should recognize supported enums"
@@ -2595,6 +2703,622 @@ class EvitaDataTypesTest {
 	}
 
 	@Nested
+	@DisplayName("Millisecond precision of temporal values")
+	class MillisecondPrecisionTest {
+
+		/**
+		 * A moment whose sub-millisecond digits are non-zero on purpose - `456789` nanoseconds beyond the
+		 * `123` milliseconds. Every expectation below names the truncated value explicitly, so an
+		 * implementation that stopped truncating would produce `...123456789` and fail the comparison.
+		 */
+		private static final OffsetDateTime NANO_PRECISE_MOMENT =
+			OffsetDateTime.of(2021, 6, 15, 10, 15, 30, 123_456_789, ZoneOffset.UTC);
+		private static final OffsetDateTime TRUNCATED_MOMENT =
+			OffsetDateTime.of(2021, 6, 15, 10, 15, 30, 123_000_000, ZoneOffset.UTC);
+		private static final LocalDateTime NANO_PRECISE_LOCAL_MOMENT =
+			LocalDateTime.of(2021, 6, 15, 10, 15, 30, 123_456_789);
+		private static final LocalDateTime TRUNCATED_LOCAL_MOMENT =
+			LocalDateTime.of(2021, 6, 15, 10, 15, 30, 123_000_000);
+		private static final LocalTime NANO_PRECISE_TIME =
+			LocalTime.of(10, 15, 30, 123_456_789);
+		private static final LocalTime TRUNCATED_TIME =
+			LocalTime.of(10, 15, 30, 123_000_000);
+		/**
+		 * The latest moment evitaDB holds, written out independently of the production constants: the last whole
+		 * millisecond of the highest epoch second whose millisecond count still fits a `long` with one second to
+		 * spare.
+		 */
+		private static final long LATEST_SUPPORTED_EPOCH_MILLI = (Long.MAX_VALUE / 1_000L - 1L) * 1_000L + 999L;
+		/**
+		 * The earliest moment evitaDB holds - the first millisecond of the lowest supported epoch second.
+		 */
+		private static final long EARLIEST_SUPPORTED_EPOCH_MILLI = (Long.MIN_VALUE / 1_000L + 1L) * 1_000L;
+		private static final Instant LATEST_SUPPORTED_INSTANT = Instant.ofEpochMilli(LATEST_SUPPORTED_EPOCH_MILLI);
+		private static final Instant EARLIEST_SUPPORTED_INSTANT = Instant.ofEpochMilli(EARLIEST_SUPPORTED_EPOCH_MILLI);
+
+		@Test
+		@DisplayName(
+			"should truncate an OffsetDateTime on"
+			+ " the storage path"
+		)
+		void shouldTruncateOffsetDateTimeOnStoragePath() {
+			final Serializable result =
+				EvitaDataTypes.toSupportedStoredType(
+					NANO_PRECISE_MOMENT
+				);
+
+			assertEquals(TRUNCATED_MOMENT, result);
+			assertEquals(
+				123_000_000,
+				((OffsetDateTime) result).getNano()
+			);
+		}
+
+		@Test
+		@DisplayName(
+			"should truncate an OffsetDateTime on"
+			+ " the query path"
+		)
+		void shouldTruncateOffsetDateTimeOnQueryPath() {
+			final Serializable result =
+				EvitaDataTypes.toSupportedType(
+					NANO_PRECISE_MOMENT
+				);
+
+			assertEquals(TRUNCATED_MOMENT, result);
+			assertEquals(
+				123_000_000,
+				((OffsetDateTime) result).getNano()
+			);
+		}
+
+		@Test
+		@DisplayName(
+			"should truncate a LocalDateTime and"
+			+ " keep its type when stored"
+		)
+		void shouldTruncateLocalDateTimeOnStoragePath() {
+			final Serializable result =
+				EvitaDataTypes.toSupportedStoredType(
+					NANO_PRECISE_LOCAL_MOMENT
+				);
+
+			assertInstanceOf(
+				LocalDateTime.class, result
+			);
+			assertEquals(
+				TRUNCATED_LOCAL_MOMENT, result
+			);
+			assertEquals(
+				123_000_000,
+				((LocalDateTime) result).getNano()
+			);
+		}
+
+		@Test
+		@DisplayName(
+			"should truncate a LocalDateTime before"
+			+ " rewriting it to UTC on the query path"
+		)
+		void shouldTruncateLocalDateTimeOnQueryPath() {
+			final Serializable result =
+				EvitaDataTypes.toSupportedType(
+					NANO_PRECISE_LOCAL_MOMENT
+				);
+
+			assertInstanceOf(
+				OffsetDateTime.class, result
+			);
+			assertEquals(
+				TRUNCATED_LOCAL_MOMENT
+					.atOffset(ZoneOffset.UTC),
+				result
+			);
+			assertEquals(
+				123_000_000,
+				((OffsetDateTime) result).getNano()
+			);
+		}
+
+		@Test
+		@DisplayName(
+			"should truncate a LocalTime on both"
+			+ " paths"
+		)
+		void shouldTruncateLocalTime() {
+			final Serializable stored =
+				EvitaDataTypes.toSupportedStoredType(
+					NANO_PRECISE_TIME
+				);
+			final Serializable queried =
+				EvitaDataTypes.toSupportedType(
+					NANO_PRECISE_TIME
+				);
+
+			assertEquals(TRUNCATED_TIME, stored);
+			assertEquals(TRUNCATED_TIME, queried);
+			assertEquals(
+				123_000_000,
+				((LocalTime) stored).getNano()
+			);
+			assertEquals(
+				123_000_000,
+				((LocalTime) queried).getNano()
+			);
+		}
+
+		@Test
+		@DisplayName(
+			"should truncate every element of a"
+			+ " temporal array"
+		)
+		void shouldTruncateTemporalArrays() {
+			final OffsetDateTime[] moments = {
+				NANO_PRECISE_MOMENT,
+				OffsetDateTime.of(
+					2021, 6, 16, 11, 45, 0,
+					999_999_999, ZoneOffset.UTC
+				)
+			};
+
+			final Serializable result =
+				EvitaDataTypes
+					.toSupportedStoredTypeOrItsArray(
+						moments
+					);
+
+			assertInstanceOf(
+				OffsetDateTime[].class, result
+			);
+			final OffsetDateTime[] normalized =
+				(OffsetDateTime[]) result;
+			assertEquals(
+				TRUNCATED_MOMENT, normalized[0]
+			);
+			assertEquals(
+				OffsetDateTime.of(
+					2021, 6, 16, 11, 45, 0,
+					999_000_000, ZoneOffset.UTC
+				),
+				normalized[1]
+			);
+		}
+
+		@Test
+		@DisplayName(
+			"should truncate every element of a"
+			+ " LocalDateTime and LocalTime array"
+		)
+		void shouldTruncateLocalTemporalArrays() {
+			final Serializable dateTimes =
+				EvitaDataTypes
+					.toSupportedStoredTypeOrItsArray(
+						new LocalDateTime[]{
+							NANO_PRECISE_LOCAL_MOMENT
+						}
+					);
+			final Serializable times =
+				EvitaDataTypes
+					.toSupportedStoredTypeOrItsArray(
+						new LocalTime[]{
+							NANO_PRECISE_TIME
+						}
+					);
+
+			assertInstanceOf(
+				LocalDateTime[].class, dateTimes
+			);
+			assertEquals(
+				TRUNCATED_LOCAL_MOMENT,
+				((LocalDateTime[]) dateTimes)[0]
+			);
+			assertInstanceOf(
+				LocalTime[].class, times
+			);
+			assertEquals(
+				TRUNCATED_TIME,
+				((LocalTime[]) times)[0]
+			);
+		}
+
+		@Test
+		@DisplayName(
+			"should leave an already truncated value"
+			+ " as the very same instance"
+		)
+		void shouldBeIdempotent() {
+			// truncation must not churn objects, and truncating twice must not move the value again
+			assertSame(
+				TRUNCATED_MOMENT,
+				EvitaDataTypes.toSupportedStoredType(
+					TRUNCATED_MOMENT
+				)
+			);
+			assertSame(
+				TRUNCATED_LOCAL_MOMENT,
+				EvitaDataTypes.toSupportedStoredType(
+					TRUNCATED_LOCAL_MOMENT
+				)
+			);
+			assertSame(
+				TRUNCATED_TIME,
+				EvitaDataTypes.toSupportedStoredType(
+					TRUNCATED_TIME
+				)
+			);
+			assertEquals(
+				TRUNCATED_MOMENT,
+				EvitaDataTypes.toSupportedStoredType(
+					EvitaDataTypes
+						.toSupportedStoredType(
+							NANO_PRECISE_MOMENT
+						)
+				)
+			);
+		}
+
+		@Test
+		@DisplayName(
+			"should cut a stored value and a query"
+			+ " probe to the same moment"
+		)
+		void shouldMakeStoredValueAndQueryProbeMeet() {
+			final Serializable stored =
+				EvitaDataTypes.toSupportedStoredType(
+					NANO_PRECISE_MOMENT
+				);
+			final Serializable probe =
+				EvitaDataTypes.toSupportedType(
+					NANO_PRECISE_MOMENT
+				);
+
+			// both halves are pinned to the exact truncated moment, so neither can drift together
+			assertEquals(TRUNCATED_MOMENT, stored);
+			assertEquals(TRUNCATED_MOMENT, probe);
+			assertEquals(stored, probe);
+			assertNotEquals(
+				NANO_PRECISE_MOMENT, stored
+			);
+		}
+
+		@Test
+		@DisplayName(
+			"should leave a LocalDate untouched"
+		)
+		void shouldLeaveLocalDateUntouched() {
+			// a local date carries no sub-day component at all
+			final LocalDate date =
+				LocalDate.of(2021, 6, 15);
+
+			assertSame(
+				date,
+				EvitaDataTypes.toSupportedStoredType(
+					date
+				)
+			);
+			assertSame(
+				date,
+				EvitaDataTypes.toSupportedType(date)
+			);
+		}
+
+		@Test
+		@DisplayName(
+			"should leave a DateTimeRange and its"
+			+ " sub-millisecond bounds untouched"
+		)
+		void shouldLeaveDateTimeRangeUntouched() {
+			// DateTimeRange compares at second granularity, so its bounds are deliberately not cut
+			final DateTimeRange range =
+				DateTimeRange.between(
+					NANO_PRECISE_MOMENT,
+					NANO_PRECISE_MOMENT.plusDays(1)
+				);
+
+			assertSame(
+				range,
+				EvitaDataTypes.toSupportedStoredType(
+					range
+				)
+			);
+			assertEquals(
+				123_456_789,
+				range.getPreciseFrom().getNano()
+			);
+		}
+
+		@Test
+		@DisplayName(
+			"should still build a DateTimeRange with"
+			+ " open bounds"
+		)
+		void shouldStillBuildOpenEndedRanges() {
+			// the open bounds are LocalDateTime.MIN / MAX internally - the guard must not reach them
+			final DateTimeRange since =
+				DateTimeRange.since(NANO_PRECISE_MOMENT);
+			final DateTimeRange until =
+				DateTimeRange.until(NANO_PRECISE_MOMENT);
+			final DateTimeRange widest =
+				DateTimeRange.between(
+					LocalDateTime.MIN, LocalDateTime.MAX,
+					ZoneOffset.UTC
+				);
+
+			assertSame(
+				since,
+				EvitaDataTypes.toSupportedStoredType(
+					since
+				)
+			);
+			assertSame(
+				until,
+				EvitaDataTypes.toSupportedStoredType(
+					until
+				)
+			);
+			assertSame(
+				widest,
+				EvitaDataTypes.toSupportedStoredType(
+					widest
+				)
+			);
+		}
+
+		@Test
+		@DisplayName("should clamp the JDK temporal sentinels to the edges of the supported window")
+		void shouldClampJdkSentinelsToSupportedWindow() {
+			final OffsetDateTime latest = (OffsetDateTime) EvitaDataTypes.toSupportedType(OffsetDateTime.MAX);
+			final OffsetDateTime earliest = (OffsetDateTime) EvitaDataTypes.toSupportedType(OffsetDateTime.MIN);
+
+			// the instant is clamped, the offset of the sentinel is kept
+			assertEquals(OffsetDateTime.ofInstant(LATEST_SUPPORTED_INSTANT, ZoneOffset.MIN), latest);
+			assertEquals("+292278994-08-16T13:12:54.999-18:00", latest.toString());
+			assertEquals(OffsetDateTime.ofInstant(EARLIEST_SUPPORTED_INSTANT, ZoneOffset.MAX), earliest);
+			// both edges encode as epoch milliseconds without overflow - what every temporal index key needs
+			assertEquals(LATEST_SUPPORTED_EPOCH_MILLI, latest.toInstant().toEpochMilli());
+			assertEquals(EARLIEST_SUPPORTED_EPOCH_MILLI, earliest.toInstant().toEpochMilli());
+
+			// a local date-time is clamped as the wall clock at UTC
+			assertEquals(
+				LocalDateTime.ofInstant(LATEST_SUPPORTED_INSTANT, ZoneOffset.UTC),
+				EvitaDataTypes.toSupportedStoredType(LocalDateTime.MAX)
+			);
+			assertEquals(
+				LocalDateTime.ofInstant(EARLIEST_SUPPORTED_INSTANT, ZoneOffset.UTC),
+				EvitaDataTypes.toSupportedStoredType(LocalDateTime.MIN)
+			);
+		}
+
+		@Test
+		@DisplayName("should clamp without truncating through the public clamp-only helper")
+		void shouldClampWithoutTruncatingThroughPublicHelper() {
+			assertEquals(
+				OffsetDateTime.ofInstant(LATEST_SUPPORTED_INSTANT, ZoneOffset.MIN),
+				EvitaDataTypes.clampToSupportedWindow(OffsetDateTime.MAX)
+			);
+			assertEquals(
+				LocalDateTime.ofInstant(EARLIEST_SUPPORTED_INSTANT, ZoneOffset.UTC),
+				EvitaDataTypes.clampToSupportedWindow(LocalDateTime.MIN)
+			);
+			assertEquals(LATEST_SUPPORTED_INSTANT, EvitaDataTypes.clampToSupportedWindow(Instant.MAX));
+			assertEquals(EARLIEST_SUPPORTED_INSTANT, EvitaDataTypes.clampToSupportedWindow(Instant.MIN));
+
+			// inside the window the very same instance returns, sub-millisecond digits included
+			final OffsetDateTime nanos = OffsetDateTime.of(2030, 1, 2, 3, 4, 5, 123_456_789, ZoneOffset.UTC);
+			assertSame(nanos, EvitaDataTypes.clampToSupportedWindow(nanos));
+			final LocalDateTime localNanos = LocalDateTime.of(2030, 1, 2, 3, 4, 5, 123_456_789);
+			assertSame(localNanos, EvitaDataTypes.clampToSupportedWindow(localNanos));
+			final Instant instantNanos = nanos.toInstant();
+			assertSame(instantNanos, EvitaDataTypes.clampToSupportedWindow(instantNanos));
+		}
+
+		@Test
+		@DisplayName("should keep every moment of the edge seconds through the public clamp-only helper")
+		void shouldKeepEveryMomentOfEdgeSecondsThroughPublicHelper() {
+			// the last nanosecond of the latest supported second lies inside the window - the helper compares seconds
+			final Instant lastNanosecond =
+				Instant.ofEpochSecond(LATEST_SUPPORTED_INSTANT.getEpochSecond(), 999_999_999L);
+			assertSame(lastNanosecond, EvitaDataTypes.clampToSupportedWindow(lastNanosecond));
+			final OffsetDateTime lastOffsetNanosecond = OffsetDateTime.ofInstant(lastNanosecond, ZoneOffset.UTC);
+			assertSame(lastOffsetNanosecond, EvitaDataTypes.clampToSupportedWindow(lastOffsetNanosecond));
+			final LocalDateTime lastLocalNanosecond = LocalDateTime.ofInstant(lastNanosecond, ZoneOffset.UTC);
+			assertSame(lastLocalNanosecond, EvitaDataTypes.clampToSupportedWindow(lastLocalNanosecond));
+			// and so does the first moment of the earliest one
+			assertSame(EARLIEST_SUPPORTED_INSTANT, EvitaDataTypes.clampToSupportedWindow(EARLIEST_SUPPORTED_INSTANT));
+			final OffsetDateTime earliest = OffsetDateTime.ofInstant(EARLIEST_SUPPORTED_INSTANT, ZoneOffset.UTC);
+			assertSame(earliest, EvitaDataTypes.clampToSupportedWindow(earliest));
+			final LocalDateTime localEarliest = LocalDateTime.ofInstant(EARLIEST_SUPPORTED_INSTANT, ZoneOffset.UTC);
+			assertSame(localEarliest, EvitaDataTypes.clampToSupportedWindow(localEarliest));
+
+			// one second beyond the latest one and one nanosecond before the earliest one are clamped onto the edges
+			assertEquals(
+				LATEST_SUPPORTED_INSTANT, EvitaDataTypes.clampToSupportedWindow(lastNanosecond.plusSeconds(1L))
+			);
+			assertEquals(
+				OffsetDateTime.ofInstant(LATEST_SUPPORTED_INSTANT, ZoneOffset.UTC),
+				EvitaDataTypes.clampToSupportedWindow(lastOffsetNanosecond.plusSeconds(1L))
+			);
+			assertEquals(
+				LocalDateTime.ofInstant(LATEST_SUPPORTED_INSTANT, ZoneOffset.UTC),
+				EvitaDataTypes.clampToSupportedWindow(lastLocalNanosecond.plusSeconds(1L))
+			);
+			assertEquals(
+				LocalDateTime.ofInstant(LATEST_SUPPORTED_INSTANT, ZoneOffset.UTC),
+				EvitaDataTypes.clampToSupportedWindow(LocalDateTime.MAX)
+			);
+			assertEquals(
+				EARLIEST_SUPPORTED_INSTANT,
+				EvitaDataTypes.clampToSupportedWindow(EARLIEST_SUPPORTED_INSTANT.minusNanos(1L))
+			);
+			assertEquals(earliest, EvitaDataTypes.clampToSupportedWindow(earliest.minusNanos(1L)));
+			assertEquals(localEarliest, EvitaDataTypes.clampToSupportedWindow(localEarliest.minusNanos(1L)));
+		}
+
+		@Test
+		@DisplayName("should clamp a stored value and a query probe of the same sentinel to the same moment")
+		void shouldClampStoredValueAndQueryProbeAlike() {
+			assertEquals(
+				EvitaDataTypes.toSupportedStoredType(OffsetDateTime.MAX),
+				EvitaDataTypes.toSupportedType(OffsetDateTime.MAX)
+			);
+			assertEquals(
+				EvitaDataTypes.toSupportedStoredType(OffsetDateTime.MIN),
+				EvitaDataTypes.toSupportedType(OffsetDateTime.MIN)
+			);
+			// the query path turns a local date-time into an offset one at UTC - after clamping, at the same instant
+			final OffsetDateTime probe = (OffsetDateTime) EvitaDataTypes.toSupportedType(LocalDateTime.MAX);
+			assertEquals(ZoneOffset.UTC, probe.getOffset());
+			assertEquals(
+				((LocalDateTime) EvitaDataTypes.toSupportedStoredType(LocalDateTime.MAX)).toInstant(ZoneOffset.UTC),
+				probe.toInstant()
+			);
+		}
+
+		@Test
+		@DisplayName("should keep the offset of a clamped moment whatever it is")
+		void shouldKeepOffsetOfClampedMoment() {
+			final ZoneOffset offset = ZoneOffset.ofHours(5);
+			final OffsetDateTime clamped = (OffsetDateTime) EvitaDataTypes.toSupportedStoredType(
+				LocalDateTime.MAX.atOffset(offset)
+			);
+
+			assertEquals(offset, clamped.getOffset());
+			assertEquals(LATEST_SUPPORTED_INSTANT, clamped.toInstant());
+		}
+
+		@Test
+		@DisplayName("should leave a moment inside the window untouched and never clamp below it")
+		void shouldLeaveMomentInsideWindowUntouched() {
+			// the last second of the window, half way through - accepted as the very same instance
+			final OffsetDateTime insideLastSecond = OffsetDateTime.ofInstant(
+				LATEST_SUPPORTED_INSTANT.minusMillis(499L), ZoneOffset.UTC
+			);
+			assertSame(insideLastSecond, EvitaDataTypes.toSupportedStoredType(insideLastSecond));
+			final OffsetDateTime insideFirstSecond =
+				OffsetDateTime.ofInstant(EARLIEST_SUPPORTED_INSTANT, ZoneOffset.UTC);
+			assertSame(insideFirstSecond, EvitaDataTypes.toSupportedStoredType(insideFirstSecond));
+
+			// one second beyond the window lands on its last millisecond, which sorts after anything accepted as is
+			final OffsetDateTime beyond = (OffsetDateTime) EvitaDataTypes.toSupportedStoredType(
+				OffsetDateTime.ofInstant(LATEST_SUPPORTED_INSTANT.plusSeconds(1L), ZoneOffset.UTC)
+			);
+			assertEquals(LATEST_SUPPORTED_INSTANT, beyond.toInstant());
+			assertTrue(beyond.isAfter(insideLastSecond));
+		}
+
+		@Test
+		@DisplayName("should clamp a sentinel inside a temporal array")
+		void shouldClampSentinelInsideArray() {
+			final Serializable result = EvitaDataTypes.toSupportedStoredTypeOrItsArray(
+				new LocalDateTime[]{NANO_PRECISE_LOCAL_MOMENT, LocalDateTime.MAX}
+			);
+
+			assertArrayEquals(
+				new LocalDateTime[]{
+					TRUNCATED_LOCAL_MOMENT,
+					LocalDateTime.ofInstant(LATEST_SUPPORTED_INSTANT, ZoneOffset.UTC)
+				},
+				(LocalDateTime[]) result
+			);
+		}
+
+		@Test
+		@DisplayName(
+			"should accept every realistic calendar"
+			+ " year"
+		)
+		void shouldAcceptRealisticYears() {
+			final LocalDateTime endOfYear9999 =
+				LocalDateTime.of(
+					9999, 12, 31, 23, 59, 59,
+					999_999_999
+				);
+			final LocalDateTime startOfYear1 =
+				LocalDateTime.of(1, 1, 1, 0, 0);
+
+			assertEquals(
+				LocalDateTime.of(
+					9999, 12, 31, 23, 59, 59,
+					999_000_000
+				),
+				EvitaDataTypes.toSupportedStoredType(
+					endOfYear9999
+				)
+			);
+			assertSame(
+				startOfYear1,
+				EvitaDataTypes.toSupportedStoredType(
+					startOfYear1
+				)
+			);
+		}
+
+		@Test
+		@DisplayName(
+			"should report temporal values as"
+			+ " requiring normalization"
+		)
+		void shouldReportTemporalValuesAsRequiringNormalization() {
+			// a supported *type* is not a normalized *value* - see EvitaDataTypes#requiresNormalization
+			assertTrue(
+				EvitaDataTypes.requiresNormalization(
+					TRUNCATED_MOMENT
+				)
+			);
+			assertTrue(
+				EvitaDataTypes.requiresNormalization(
+					TRUNCATED_LOCAL_MOMENT
+				)
+			);
+			assertTrue(
+				EvitaDataTypes.requiresNormalization(
+					TRUNCATED_TIME
+				)
+			);
+			assertTrue(
+				EvitaDataTypes.requiresNormalization(
+					3.14f
+				)
+			);
+			assertFalse(
+				EvitaDataTypes.requiresNormalization(
+					LocalDate.of(2021, 6, 15)
+				)
+			);
+			assertFalse(
+				EvitaDataTypes.requiresNormalization(
+					"code"
+				)
+			);
+			assertFalse(
+				EvitaDataTypes.requiresNormalization(
+					DateTimeRange.since(
+						TRUNCATED_MOMENT
+					)
+				)
+			);
+			// the ARRAY arm, which is load-bearing and otherwise unasserted: the scalar `toSupportedType` rejects an
+			// array outright, so an array-valued constraint argument has to reach `toSupportedTypeOrItsArray`
+			// instead. Were this to report `true`, `BaseConstraint.convertArgumentsIfNeeded`'s second pass would
+			// throw `UnsupportedDataTypeException` on every array-valued argument - including one whose components
+			// carry nanoseconds, which is why the probe below does
+			assertFalse(
+				EvitaDataTypes.requiresNormalization(
+					new OffsetDateTime[]{
+						TRUNCATED_MOMENT.plusNanos(123_456L),
+						TRUNCATED_MOMENT.plusNanos(654_321L)
+					}
+				)
+			);
+			assertFalse(
+				EvitaDataTypes.requiresNormalization(
+					new String[]{"code", "ean"}
+				)
+			);
+		}
+	}
+
+	@Nested
 	@DisplayName("Size estimation")
 	class EstimateSizeTest {
 
@@ -2630,13 +3354,8 @@ class EvitaDataTypesTest {
 			"should estimate size of Byte"
 		)
 		void shouldEstimateSizeOfByte() {
-			assertEquals(
-				MemoryMeasuringConstants
-					.OBJECT_HEADER_SIZE
-					+ MemoryMeasuringConstants
-					.BYTE_SIZE,
-				EvitaDataTypes.estimateSize((byte) 1)
-			);
+			final Byte value = (byte) 1;
+			assertEquals(JolHeapSize.shallowSize(value), EvitaDataTypes.estimateSize(value));
 		}
 
 		@Test
@@ -2644,15 +3363,8 @@ class EvitaDataTypesTest {
 			"should estimate size of Short"
 		)
 		void shouldEstimateSizeOfShort() {
-			assertEquals(
-				MemoryMeasuringConstants
-					.OBJECT_HEADER_SIZE
-					+ MemoryMeasuringConstants
-					.SMALL_SIZE,
-				EvitaDataTypes.estimateSize(
-					(short) 1
-				)
-			);
+			final Short value = (short) 1;
+			assertEquals(JolHeapSize.shallowSize(value), EvitaDataTypes.estimateSize(value));
 		}
 
 		@Test
@@ -2660,13 +3372,8 @@ class EvitaDataTypesTest {
 			"should estimate size of Integer"
 		)
 		void shouldEstimateSizeOfInteger() {
-			assertEquals(
-				MemoryMeasuringConstants
-					.OBJECT_HEADER_SIZE
-					+ MemoryMeasuringConstants
-					.INT_SIZE,
-				EvitaDataTypes.estimateSize(1)
-			);
+			final Integer value = 1;
+			assertEquals(JolHeapSize.shallowSize(value), EvitaDataTypes.estimateSize(value));
 		}
 
 		@Test
@@ -2674,13 +3381,8 @@ class EvitaDataTypesTest {
 			"should estimate size of Long"
 		)
 		void shouldEstimateSizeOfLong() {
-			assertEquals(
-				MemoryMeasuringConstants
-					.OBJECT_HEADER_SIZE
-					+ MemoryMeasuringConstants
-					.LONG_SIZE,
-				EvitaDataTypes.estimateSize(1L)
-			);
+			final Long value = 1L;
+			assertEquals(JolHeapSize.shallowSize(value), EvitaDataTypes.estimateSize(value));
 		}
 
 		@Test
@@ -2688,13 +3390,8 @@ class EvitaDataTypesTest {
 			"should estimate size of Boolean"
 		)
 		void shouldEstimateSizeOfBoolean() {
-			assertEquals(
-				MemoryMeasuringConstants
-					.OBJECT_HEADER_SIZE
-					+ MemoryMeasuringConstants
-					.BYTE_SIZE,
-				EvitaDataTypes.estimateSize(true)
-			);
+			final Boolean value = true;
+			assertEquals(JolHeapSize.shallowSize(value), EvitaDataTypes.estimateSize(value));
 		}
 
 		@Test
@@ -2702,13 +3399,8 @@ class EvitaDataTypesTest {
 			"should estimate size of Character"
 		)
 		void shouldEstimateSizeOfCharacter() {
-			assertEquals(
-				MemoryMeasuringConstants
-					.OBJECT_HEADER_SIZE
-					+ MemoryMeasuringConstants
-					.CHAR_SIZE,
-				EvitaDataTypes.estimateSize('A')
-			);
+			final Character value = 'A';
+			assertEquals(JolHeapSize.shallowSize(value), EvitaDataTypes.estimateSize(value));
 		}
 
 		@Test
@@ -2716,15 +3408,10 @@ class EvitaDataTypesTest {
 			"should estimate size of BigDecimal"
 		)
 		void shouldEstimateSizeOfBigDecimal() {
-			assertEquals(
-				MemoryMeasuringConstants
-					.OBJECT_HEADER_SIZE
-					+ MemoryMeasuringConstants
-					.BIG_DECIMAL_SIZE,
-				EvitaDataTypes.estimateSize(
-					new BigDecimal("1.23")
-				)
-			);
+			// `1.23` fits the inline `intCompact` long, so no BigInteger is allocated and the value owns
+			// its whole graph - which is what passing no shared roots asserts
+			final BigDecimal value = new BigDecimal("1.23");
+			assertEquals(JolHeapSize.ownedSize(value), EvitaDataTypes.estimateSize(value));
 		}
 
 		@Test
@@ -2732,19 +3419,13 @@ class EvitaDataTypesTest {
 			"should estimate size of OffsetDateTime"
 		)
 		void shouldEstimateSizeOfOffsetDateTime() {
-			final int expected =
-				MemoryMeasuringConstants
-					.OBJECT_HEADER_SIZE
-					+ MemoryMeasuringConstants
-					.LOCAL_DATE_TIME_SIZE
-					+ MemoryMeasuringConstants
-					.REFERENCE_SIZE;
-
+			// the ZoneOffset is interned by `ZoneOffset.ofTotalSeconds` and pulls the shared timezone-rules
+			// database in with it, so it belongs to the JVM rather than to this value - naming it here is what
+			// separates the ~96 bytes the value owns from the ~280 a naive deep walk reports
+			final OffsetDateTime value = OffsetDateTime.now();
 			assertEquals(
-				expected,
-				EvitaDataTypes.estimateSize(
-					OffsetDateTime.now()
-				)
+				JolHeapSize.ownedSize(value, value.getOffset()),
+				EvitaDataTypes.estimateSize(value)
 			);
 		}
 
@@ -2753,15 +3434,9 @@ class EvitaDataTypesTest {
 			"should estimate size of LocalDateTime"
 		)
 		void shouldEstimateSizeOfLocalDateTime() {
-			assertEquals(
-				MemoryMeasuringConstants
-					.OBJECT_HEADER_SIZE
-					+ MemoryMeasuringConstants
-					.LOCAL_DATE_TIME_SIZE,
-				EvitaDataTypes.estimateSize(
-					LocalDateTime.now()
-				)
-			);
+			// owns its LocalDate and LocalTime outright - nothing here is borrowed
+			final LocalDateTime value = LocalDateTime.now();
+			assertEquals(JolHeapSize.ownedSize(value), EvitaDataTypes.estimateSize(value));
 		}
 
 		@Test
@@ -2769,15 +3444,8 @@ class EvitaDataTypesTest {
 			"should estimate size of LocalDate"
 		)
 		void shouldEstimateSizeOfLocalDate() {
-			assertEquals(
-				MemoryMeasuringConstants
-					.OBJECT_HEADER_SIZE
-					+ MemoryMeasuringConstants
-					.LOCAL_DATE_SIZE,
-				EvitaDataTypes.estimateSize(
-					LocalDate.now()
-				)
-			);
+			final LocalDate value = LocalDate.now();
+			assertEquals(JolHeapSize.ownedSize(value), EvitaDataTypes.estimateSize(value));
 		}
 
 		@Test
@@ -2785,15 +3453,8 @@ class EvitaDataTypesTest {
 			"should estimate size of LocalTime"
 		)
 		void shouldEstimateSizeOfLocalTime() {
-			assertEquals(
-				MemoryMeasuringConstants
-					.OBJECT_HEADER_SIZE
-					+ MemoryMeasuringConstants
-					.LOCAL_TIME_SIZE,
-				EvitaDataTypes.estimateSize(
-					LocalTime.now()
-				)
-			);
+			final LocalTime value = LocalTime.now();
+			assertEquals(JolHeapSize.ownedSize(value), EvitaDataTypes.estimateSize(value));
 		}
 
 		@Test
@@ -2801,27 +3462,17 @@ class EvitaDataTypesTest {
 			"should estimate size of DateTimeRange"
 		)
 		void shouldEstimateSizeOfDateTimeRange() {
-			final OffsetDateTime now =
-				OffsetDateTime.now();
-			final DateTimeRange range =
-				DateTimeRange.between(now, now);
+			// the two endpoints must share NOTHING but the offset: the estimate describes a range holding two
+			// independent OffsetDateTime values, so any aliasing leaves JOL measuring less than the arithmetic
+			// counts. `between(now, now)` shares everything; even `from.plusDays(1)` still shares the LocalTime,
+			// since changing only the date reuses the time instance - which is a 24-byte discrepancy
+			final OffsetDateTime from = OffsetDateTime.of(2026, 8, 6, 7, 30, 15, 0, ZoneOffset.UTC);
+			final OffsetDateTime to = OffsetDateTime.of(2026, 8, 7, 9, 45, 30, 0, ZoneOffset.UTC);
+			final DateTimeRange range = DateTimeRange.between(from, to);
 
-			final int expected =
-				MemoryMeasuringConstants
-					.OBJECT_HEADER_SIZE
-					+ 2 * (
-					MemoryMeasuringConstants
-						.OBJECT_HEADER_SIZE
-						+ MemoryMeasuringConstants
-						.LOCAL_DATE_TIME_SIZE
-						+ MemoryMeasuringConstants
-						.REFERENCE_SIZE
-				)
-					+ 2 * MemoryMeasuringConstants
-					.LONG_SIZE;
-
+			// both endpoints share the same interned ZoneOffset, which belongs to the JVM
 			assertEquals(
-				expected,
+				JolHeapSize.ownedSize(range, from.getOffset()),
 				EvitaDataTypes.estimateSize(range)
 			);
 		}
@@ -2911,15 +3562,8 @@ class EvitaDataTypesTest {
 			"should estimate size of UUID"
 		)
 		void shouldEstimateSizeOfUUID() {
-			assertEquals(
-				MemoryMeasuringConstants
-					.OBJECT_HEADER_SIZE
-					+ 2 * MemoryMeasuringConstants
-					.LONG_SIZE,
-				EvitaDataTypes.estimateSize(
-					UUID.randomUUID()
-				)
-			);
+			final UUID value = UUID.randomUUID();
+			assertEquals(JolHeapSize.shallowSize(value), EvitaDataTypes.estimateSize(value));
 		}
 
 		@Test
@@ -3423,6 +4067,497 @@ class EvitaDataTypesTest {
 					.REFERENCE_SIZE,
 				MemoryMeasuringConstants
 					.getElementSize(String.class)
+			);
+		}
+	}
+
+
+	@Nested
+	@DisplayName("Telling stored values apart")
+	class StoredValueDiffersTest {
+
+		@Test
+		@DisplayName("should tell apart decimal ranges whose bounds encode to the same longs")
+		void shouldTellApartDecimalRangesEncodedToSameLongs() {
+			final BigDecimalNumberRange oneToTwo =
+				BigDecimalNumberRange.between(new BigDecimal("1.0"), new BigDecimal("2.0"));
+			final BigDecimalNumberRange tenToTwenty =
+				BigDecimalNumberRange.between(new BigDecimal("10"), new BigDecimal("20"));
+
+			// equality is the index identity and stays encoded
+			assertEquals(oneToTwo, tenToTwenty);
+			assertTrue(EvitaDataTypes.storedValueDiffers(oneToTwo, tenToTwenty));
+		}
+
+		@Test
+		@DisplayName("should treat decimal ranges of equal bounds and effective scale as the same value")
+		void shouldTreatDecimalRangesOfEqualBoundsAndEffectiveScaleAsSameValue() {
+			final BigDecimalNumberRange implicitScale =
+				BigDecimalNumberRange.between(new BigDecimal("1.0"), new BigDecimal("2.0"));
+
+			assertFalse(
+				EvitaDataTypes.storedValueDiffers(
+					implicitScale, BigDecimalNumberRange.between(new BigDecimal("1.0"), new BigDecimal("2.0"))
+				)
+			);
+			// the explicit scale equals the scale the bounds carry
+			assertFalse(
+				EvitaDataTypes.storedValueDiffers(
+					implicitScale, BigDecimalNumberRange.between(new BigDecimal("1.0"), new BigDecimal("2.0"), 1)
+				)
+			);
+			// the same bounds retained at another scale
+			assertTrue(
+				EvitaDataTypes.storedValueDiffers(
+					implicitScale, BigDecimalNumberRange.between(new BigDecimal("1.0"), new BigDecimal("2.0"), 2)
+				)
+			);
+			// the same numbers written at another scale, as for a plain BigDecimal
+			assertTrue(
+				EvitaDataTypes.storedValueDiffers(
+					implicitScale, BigDecimalNumberRange.between(new BigDecimal("1.00"), new BigDecimal("2.00"), 1)
+				)
+			);
+		}
+
+		@Test
+		@DisplayName("should tell apart date-time ranges naming the same instants at different offsets")
+		void shouldTellApartDateTimeRangesOfSameInstantsAtDifferentOffsets() {
+			final LocalDateTime noon = LocalDateTime.of(2024, 1, 1, 12, 0);
+			final DateTimeRange atTwo = DateTimeRange.between(
+				noon.atOffset(ZoneOffset.ofHours(2)), noon.plusHours(1).atOffset(ZoneOffset.ofHours(2))
+			);
+			final DateTimeRange atOne = DateTimeRange.between(
+				noon.minusHours(1).atOffset(ZoneOffset.ofHours(1)), noon.atOffset(ZoneOffset.ofHours(1))
+			);
+
+			assertEquals(atTwo, atOne);
+			assertTrue(EvitaDataTypes.storedValueDiffers(atTwo, atOne));
+			assertFalse(
+				EvitaDataTypes.storedValueDiffers(
+					atTwo,
+					DateTimeRange.between(
+						noon.atOffset(ZoneOffset.ofHours(2)), noon.plusHours(1).atOffset(ZoneOffset.ofHours(2))
+					)
+				)
+			);
+		}
+
+		@Test
+		@DisplayName("should tell apart an open long range from one with the materialized sentinel bound")
+		void shouldTellApartOpenLongRangeFromMaterializedSentinelBound() {
+			final LongNumberRange open = LongNumberRange.to(5L);
+			final LongNumberRange materialized = LongNumberRange.between(Long.MIN_VALUE, 5L);
+
+			assertEquals(open, materialized);
+			assertTrue(EvitaDataTypes.storedValueDiffers(open, materialized));
+			assertFalse(EvitaDataTypes.storedValueDiffers(open, LongNumberRange.to(5L)));
+		}
+
+		@Test
+		@DisplayName("should tell apart ranges of different classes with the same bounds")
+		void shouldTellApartRangesOfDifferentClasses() {
+			final IntegerNumberRange integerRange = IntegerNumberRange.between(1, 2);
+			final LongNumberRange longRange = LongNumberRange.between(1L, 2L);
+
+			assertEquals(integerRange, longRange);
+			assertTrue(EvitaDataTypes.storedValueDiffers(integerRange, longRange));
+		}
+
+		@Test
+		@DisplayName("should compare arrays element by element under the same rule")
+		void shouldCompareArraysElementByElement() {
+			final BigDecimalNumberRange[] ranges = {
+				BigDecimalNumberRange.between(new BigDecimal("1.0"), new BigDecimal("2.0"))
+			};
+
+			assertFalse(
+				EvitaDataTypes.storedValueDiffers(
+					ranges,
+					new BigDecimalNumberRange[]{
+						BigDecimalNumberRange.between(new BigDecimal("1.0"), new BigDecimal("2.0"))
+					}
+				)
+			);
+			assertTrue(
+				EvitaDataTypes.storedValueDiffers(
+					ranges,
+					new BigDecimalNumberRange[]{
+						BigDecimalNumberRange.between(new BigDecimal("10"), new BigDecimal("20"))
+					}
+				)
+			);
+			assertTrue(EvitaDataTypes.storedValueDiffers(ranges, new BigDecimalNumberRange[0]));
+			assertFalse(EvitaDataTypes.storedValueDiffers(new Integer[]{1, 2}, new Integer[]{1, 2}));
+			assertTrue(EvitaDataTypes.storedValueDiffers(new Integer[]{1, 2}, new Integer[]{1, 3}));
+			assertTrue(EvitaDataTypes.storedValueDiffers(new Integer[]{1}, 1));
+		}
+
+		@Test
+		@DisplayName("should compare arrays of primitives element by element")
+		void shouldCompareArraysOfPrimitivesElementByElement() {
+			assertFalse(EvitaDataTypes.storedValueDiffers(new int[]{1, 2}, new int[]{1, 2}));
+			assertTrue(EvitaDataTypes.storedValueDiffers(new int[]{1, 2}, new int[]{1, 3}));
+		}
+
+		@Test
+		@DisplayName("should compare other values by equals")
+		void shouldCompareOtherValuesByEquals() {
+			assertTrue(EvitaDataTypes.storedValueDiffers(new BigDecimal("1.0"), new BigDecimal("1.00")));
+			assertFalse(EvitaDataTypes.storedValueDiffers(new BigDecimal("1.0"), new BigDecimal("1.0")));
+			assertFalse(EvitaDataTypes.storedValueDiffers(null, null));
+			assertTrue(EvitaDataTypes.storedValueDiffers(null, "a"));
+			assertTrue(EvitaDataTypes.storedValueDiffers("a", null));
+		}
+
+		@Test
+		@DisplayName("should leave every value but a range to the base comparison")
+		void shouldLeaveEveryValueButRangeToBaseComparison() {
+			// the range question only - a rescaled decimal number is the business of the base comparison
+			assertFalse(EvitaDataTypes.rangeRepresentationDiffers(new BigDecimal("1.0"), new BigDecimal("1.00")));
+			assertFalse(EvitaDataTypes.rangeRepresentationDiffers(new Integer[]{1}, new Integer[]{1}));
+			assertFalse(EvitaDataTypes.rangeRepresentationDiffers(null, null));
+		}
+
+		@Test
+		@DisplayName("should tell apart ranges and arrays of ranges a base comparison finds the same")
+		void shouldTellApartRangesAndArraysOfRangesBaseComparisonFindsSame() {
+			final BigDecimalNumberRange oneToTwo =
+				BigDecimalNumberRange.between(new BigDecimal("1.0"), new BigDecimal("2.0"));
+			final BigDecimalNumberRange tenToTwenty =
+				BigDecimalNumberRange.between(new BigDecimal("10"), new BigDecimal("20"));
+
+			assertTrue(EvitaDataTypes.rangeRepresentationDiffers(oneToTwo, tenToTwenty));
+			assertFalse(
+				EvitaDataTypes.rangeRepresentationDiffers(
+					oneToTwo, BigDecimalNumberRange.between(new BigDecimal("1.0"), new BigDecimal("2.0"))
+				)
+			);
+			assertTrue(
+				EvitaDataTypes.rangeRepresentationDiffers(
+					new BigDecimalNumberRange[]{oneToTwo}, new BigDecimalNumberRange[]{tenToTwenty}
+				)
+			);
+			assertFalse(
+				EvitaDataTypes.rangeRepresentationDiffers(
+					new BigDecimalNumberRange[]{oneToTwo, null}, new BigDecimalNumberRange[]{oneToTwo, null}
+				)
+			);
+		}
+
+		/**
+		 * Complex data compare equal by their trees, and a range leaf of the tree compares equal by its encoded bounds,
+		 * so two complex objects differing only in such a leaf are equal. Each shape a range can sit in - a property of
+		 * a map, an item of nested arrays next to a null item, a property of a map inside an array root - must tell the
+		 * two apart on its own.
+		 */
+		@Test
+		@DisplayName("should tell apart complex data differing only in a range leaf encoded to the same longs")
+		void shouldTellApartComplexDataDifferingOnlyInRangeLeaf() {
+			final List<ComplexDataObject> oneToTwo = complexDataShapesHolding(
+				BigDecimalNumberRange.between(new BigDecimal("1.0"), new BigDecimal("2.0"))
+			);
+			final List<ComplexDataObject> tenToTwenty = complexDataShapesHolding(
+				BigDecimalNumberRange.between(new BigDecimal("10"), new BigDecimal("20"))
+			);
+			final List<ComplexDataObject> sameAsOneToTwo = complexDataShapesHolding(
+				BigDecimalNumberRange.between(new BigDecimal("1.0"), new BigDecimal("2.0"))
+			);
+
+			for (int i = 0; i < oneToTwo.size(); i++) {
+				final ComplexDataObject stored = oneToTwo.get(i);
+				final ComplexDataObject replacement = tenToTwenty.get(i);
+				final ComplexDataObject same = sameAsOneToTwo.get(i);
+				final String shape = "shape " + i + ": " + stored;
+				// equality of complex data reaches the range leaf, whose equality is the index identity
+				assertEquals(stored, replacement, shape);
+				assertTrue(EvitaDataTypes.storedValueDiffers(stored, replacement), shape);
+				assertTrue(EvitaDataTypes.rangeRepresentationDiffers(stored, replacement), shape);
+				assertFalse(EvitaDataTypes.storedValueDiffers(stored, same), shape);
+				assertFalse(EvitaDataTypes.rangeRepresentationDiffers(stored, same), shape);
+			}
+		}
+
+		/**
+		 * A leaf of complex data that is not a range is the business of the base comparison - a rescaled decimal number
+		 * is a change for `equals` and no change for `compareTo`, and the range question must answer neither way.
+		 */
+		@Test
+		@DisplayName("should leave complex data without a range leaf to the base comparison")
+		void shouldLeaveComplexDataWithoutRangeLeafToBaseComparison() {
+			assertFalse(
+				EvitaDataTypes.rangeRepresentationDiffers(
+					new ComplexDataObject(new DataItemMap(Map.of("amount", new DataItemValue(new BigDecimal("1.0"))))),
+					new ComplexDataObject(new DataItemMap(Map.of("amount", new DataItemValue(new BigDecimal("1.00")))))
+				)
+			);
+		}
+
+		@Test
+		@DisplayName("should treat complex data read back from the storage serialization as the same value")
+		void shouldTreatComplexDataReadBackFromStorageAsSameValue() {
+			final Kryo kryo = KryoFactory.createKryo();
+			final List<ComplexDataObject> values =
+				complexDataShapesHolding(BigDecimalNumberRange.between(new BigDecimal("1.0"), new BigDecimal("2.0")));
+			for (final ComplexDataObject stored : values) {
+				final ByteArrayOutputStream bytes = new ByteArrayOutputStream(256);
+				try (final Output output = new Output(bytes, 256)) {
+					kryo.writeClassAndObject(output, stored);
+				}
+				final Serializable readBack;
+				try (final Input input = new Input(bytes.toByteArray())) {
+					readBack = (Serializable) kryo.readClassAndObject(input);
+				}
+
+				assertNotSame(stored, readBack);
+				assertFalse(
+					EvitaDataTypes.storedValueDiffers(stored, readBack),
+					() -> "Value read back differs from the stored one: " +
+						Arrays.deepToString(new Object[]{stored, readBack})
+				);
+			}
+		}
+
+		@Test
+		@DisplayName("should treat a value read back from the storage serialization as the same value")
+		void shouldTreatValueReadBackFromStorageAsSameValue() {
+			final Kryo kryo = KryoFactory.createKryo();
+			final Serializable[] values = {
+				BigDecimalNumberRange.between(new BigDecimal("1.0"), new BigDecimal("2.0")),
+				BigDecimalNumberRange.between(new BigDecimal("1.0"), new BigDecimal("2.0"), 1),
+				BigDecimalNumberRange.from(new BigDecimal("1.5")),
+				LongNumberRange.from(5L),
+				LongNumberRange.between(Long.MIN_VALUE, Long.MAX_VALUE),
+				DateTimeRange.between(
+					OffsetDateTime.of(2024, 1, 1, 12, 0, 0, 123_456_789, ZoneOffset.ofHours(2)),
+					OffsetDateTime.of(2024, 1, 2, 12, 0, 0, 0, ZoneOffset.ofHours(2))
+				),
+				new BigDecimalNumberRange[]{
+					BigDecimalNumberRange.between(new BigDecimal("1.0"), new BigDecimal("2.0")),
+					BigDecimalNumberRange.between(new BigDecimal("10"), new BigDecimal("20"))
+				},
+				new Integer[]{1, 2}
+			};
+			for (final Serializable value : values) {
+				// the value as an upsert stores it
+				final Serializable stored = EvitaDataTypes.toSupportedStoredTypeOrItsArray(value);
+				final ByteArrayOutputStream bytes = new ByteArrayOutputStream(128);
+				try (final Output output = new Output(bytes, 128)) {
+					kryo.writeClassAndObject(output, stored);
+				}
+				final Serializable readBack;
+				try (final Input input = new Input(bytes.toByteArray())) {
+					readBack = (Serializable) kryo.readClassAndObject(input);
+				}
+
+				assertNotSame(stored, readBack);
+				assertFalse(
+					EvitaDataTypes.storedValueDiffers(stored, readBack),
+					() -> "Value read back differs from the stored one: " +
+						Arrays.deepToString(new Object[]{stored, readBack})
+				);
+			}
+		}
+
+		@Test
+		@DisplayName("should tell apart an open decimal range from one with the materialized sentinel bound")
+		void shouldTellApartOpenDecimalRangeFromMaterializedSentinelBound() {
+			final BigDecimalNumberRange open = BigDecimalNumberRange.from(new BigDecimal("1"));
+			final BigDecimalNumberRange materialized =
+				BigDecimalNumberRange.between(new BigDecimal("1"), new BigDecimal(Long.MAX_VALUE));
+
+			assertEquals(open, materialized);
+			assertTrue(EvitaDataTypes.storedValueDiffers(open, materialized));
+		}
+
+		@Test
+		@DisplayName("should compare object arrays holding null elements or nested arrays element by element")
+		void shouldCompareObjectArraysHoldingNullElementsOrNestedArraysElementByElement() {
+			assertFalse(EvitaDataTypes.storedValueDiffers(new Integer[]{1, null}, new Integer[]{1, null}));
+			assertTrue(EvitaDataTypes.storedValueDiffers(new Integer[]{1, null}, new Integer[]{1, 2}));
+			assertTrue(EvitaDataTypes.storedValueDiffers(new Integer[]{1, 2}, new Integer[]{1, null}));
+			assertFalse(
+				EvitaDataTypes.storedValueDiffers(new Integer[][]{{1}, {2, 3}}, new Integer[][]{{1}, {2, 3}})
+			);
+			assertTrue(
+				EvitaDataTypes.storedValueDiffers(new Integer[][]{{1}, {2, 3}}, new Integer[][]{{1}, {2, 4}})
+			);
+		}
+
+		/**
+		 * Only a range, an array of ranges or complex data stored so far puts the candidate the range question - any
+		 * other stored value leaves the decision to the base comparison, whatever the candidate is.
+		 */
+		@Test
+		@DisplayName("should tell a stored range apart from a candidate of another type, not the other way round")
+		void shouldTellStoredRangeApartFromCandidateOfAnotherTypeOnly() {
+			final BigDecimalNumberRange oneToTwo =
+				BigDecimalNumberRange.between(new BigDecimal("1.0"), new BigDecimal("2.0"));
+			final ComplexDataObject complexData =
+				new ComplexDataObject(new DataItemMap(Map.of("range", new DataItemValue(oneToTwo))));
+
+			assertTrue(EvitaDataTypes.rangeRepresentationDiffers(oneToTwo, null));
+			assertTrue(EvitaDataTypes.rangeRepresentationDiffers(oneToTwo, new BigDecimal("1.0")));
+			assertTrue(EvitaDataTypes.rangeRepresentationDiffers(new BigDecimalNumberRange[]{oneToTwo}, oneToTwo));
+			assertTrue(EvitaDataTypes.rangeRepresentationDiffers(complexData, oneToTwo));
+			assertFalse(EvitaDataTypes.rangeRepresentationDiffers(new BigDecimal("1.0"), oneToTwo));
+			assertFalse(EvitaDataTypes.rangeRepresentationDiffers(null, oneToTwo));
+		}
+
+		@Test
+		@DisplayName("should tell apart arrays of ranges of other length or with a null element on one side only")
+		void shouldTellApartArraysOfRangesOfOtherLengthOrWithNullElementOnOneSideOnly() {
+			final BigDecimalNumberRange oneToTwo =
+				BigDecimalNumberRange.between(new BigDecimal("1.0"), new BigDecimal("2.0"));
+
+			assertTrue(
+				EvitaDataTypes.rangeRepresentationDiffers(
+					new BigDecimalNumberRange[]{oneToTwo}, new BigDecimalNumberRange[]{oneToTwo, oneToTwo}
+				)
+			);
+			assertTrue(
+				EvitaDataTypes.rangeRepresentationDiffers(
+					new BigDecimalNumberRange[]{oneToTwo, null}, new BigDecimalNumberRange[]{oneToTwo, oneToTwo}
+				)
+			);
+			assertTrue(
+				EvitaDataTypes.rangeRepresentationDiffers(
+					new BigDecimalNumberRange[]{oneToTwo, oneToTwo}, new BigDecimalNumberRange[]{oneToTwo, null}
+				)
+			);
+		}
+
+		@Test
+		@DisplayName("should tell apart arrays of decimal ranges of equal bounds retained at another precision")
+		void shouldTellApartArraysOfDecimalRangesOfEqualBoundsRetainedAtAnotherPrecision() {
+			final BigDecimalNumberRange[] onePlace = {
+				BigDecimalNumberRange.between(new BigDecimal("1.0"), new BigDecimal("2.0"), 1)
+			};
+			final BigDecimalNumberRange[] twoPlaces = {
+				BigDecimalNumberRange.between(new BigDecimal("1.0"), new BigDecimal("2.0"), 2)
+			};
+
+			assertTrue(EvitaDataTypes.rangeRepresentationDiffers(onePlace, twoPlaces));
+			assertTrue(EvitaDataTypes.storedValueDiffers(onePlace, twoPlaces));
+		}
+
+		/**
+		 * The walk over complex data reports two trees of a different shape as told apart, whether or not they hold a
+		 * range leaf - none of the trees here does.
+		 *
+		 * @param shape     description of the difference
+		 * @param existing  root of the complex data stored so far
+		 * @param candidate root of the complex data about to be stored
+		 */
+		@ParameterizedTest(name = "{0}")
+		@MethodSource("complexDataOfDifferentShape")
+		@DisplayName("should tell apart complex data of a different shape")
+		void shouldTellApartComplexDataOfDifferentShape(
+			@Nonnull String shape,
+			@Nonnull DataItem existing,
+			@Nonnull DataItem candidate
+		) {
+			assertTrue(
+				EvitaDataTypes.rangeRepresentationDiffers(
+					new ComplexDataObject(existing), new ComplexDataObject(candidate)
+				),
+				shape
+			);
+		}
+
+		/**
+		 * Pairs of complex data roots that differ in shape only, none of them holding a range leaf.
+		 *
+		 * @return description of the difference, the root stored so far and the root about to be stored
+		 */
+		@Nonnull
+		static Stream<Arguments> complexDataOfDifferentShape() {
+			final DataItem one = new DataItemValue(1);
+			return Stream.of(
+				Arguments.of(
+					"value versus array",
+					new DataItemMap(Map.of("p", one)),
+					new DataItemMap(Map.of("p", new DataItemArray(new DataItem[]{one})))
+				),
+				Arguments.of(
+					"array versus map",
+					new DataItemMap(Map.of("p", new DataItemArray(new DataItem[]{one}))),
+					new DataItemMap(Map.of("p", new DataItemMap(Map.of("x", one))))
+				),
+				Arguments.of(
+					"map versus value",
+					new DataItemMap(Map.of("p", new DataItemMap(Map.of("x", one)))),
+					new DataItemMap(Map.of("p", one))
+				),
+				Arguments.of(
+					"map root versus array root",
+					new DataItemMap(Map.of("p", one)),
+					new DataItemArray(new DataItem[]{one})
+				),
+				Arguments.of(
+					"arrays of other length",
+					new DataItemMap(Map.of("p", new DataItemArray(new DataItem[]{one}))),
+					new DataItemMap(Map.of("p", new DataItemArray(new DataItem[]{one, one})))
+				),
+				Arguments.of(
+					"maps of other size",
+					new DataItemMap(Map.of("a", one)),
+					new DataItemMap(Map.of("a", one, "b", one))
+				),
+				Arguments.of(
+					"maps of the same size with another property name",
+					new DataItemMap(Map.of("a", one)),
+					new DataItemMap(Map.of("b", one))
+				),
+				Arguments.of(
+					"null leaf value on one side only",
+					new DataItemMap(Map.of("a", new DataItemValue(null))),
+					new DataItemMap(Map.of("a", one))
+				),
+				Arguments.of(
+					"null array item on one side only",
+					new DataItemMap(Map.of("p", new DataItemArray(new DataItem[]{null}))),
+					new DataItemMap(Map.of("p", new DataItemArray(new DataItem[]{one})))
+				)
+			);
+		}
+
+		/**
+		 * Builds a fresh complex object for every shape a range leaf can sit in, each holding the passed range as its
+		 * only range leaf next to leaves of other types.
+		 *
+		 * @param range the range leaf
+		 * @return complex objects in a stable order of shapes
+		 */
+		@Nonnull
+		private static List<ComplexDataObject> complexDataShapesHolding(@Nonnull BigDecimalNumberRange range) {
+			// a property of a map, next to a plain value and a null value
+			final Map<String, DataItem> mapProperties = CollectionUtils.createLinkedHashMap(3);
+			mapProperties.put("name", new DataItemValue("holder"));
+			mapProperties.put("missing", new DataItemValue(null));
+			mapProperties.put("range", new DataItemValue(range));
+			// an item of arrays nested in a map, next to a null item
+			final Map<String, DataItem> nestedProperties = CollectionUtils.createLinkedHashMap(1);
+			nestedProperties.put(
+				"ranges",
+				new DataItemArray(
+					new DataItem[]{
+						new DataItemArray(new DataItem[]{new DataItemValue(range)}),
+						null
+					}
+				)
+			);
+			// a property of a map inside an array root
+			final DataItemArray arrayRoot = new DataItemArray(
+				new DataItem[]{
+					new DataItemValue(1),
+					new DataItemMap(Map.of("range", new DataItemValue(range)))
+				}
+			);
+			return List.of(
+				new ComplexDataObject(new DataItemMap(mapProperties)),
+				new ComplexDataObject(new DataItemMap(nestedProperties)),
+				new ComplexDataObject(arrayRoot)
 			);
 		}
 	}

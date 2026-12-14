@@ -23,6 +23,7 @@
 
 package io.evitadb.index.price;
 
+import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.core.buffer.TrappedChanges;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.exception.PriceAlreadyAssignedToEntityException;
@@ -47,6 +48,7 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.index.PriceListAndC
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.PriceListAndCurrencySuperIndexLeafPageRemoval;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.PriceListAndCurrencySuperIndexStoragePart;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.VMLayout;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -56,6 +58,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import static io.evitadb.utils.CollectionUtils.createHashMap;
 import static java.util.Optional.of;
@@ -115,12 +118,13 @@ public class PriceListAndCurrencyPriceSuperIndex
 		// PersistentTransactionalMap defensive copy is sized to the distinct-entity count, instead of starting
 		// at the default capacity and rehashing repeatedly as the build loop populates it
 		final Map<Integer, EntityPrices> entityPricesBase = createHashMap(priceRecords.length);
+		final boolean groupedByInnerRecord = isGroupedByInnerRecord(priceIndexKey);
 		for (final PriceRecordContract priceRecord : priceRecords) {
 			entityPricesBase.compute(
 				priceRecord.entityPrimaryKey(),
 				(entityId, existingPriceRecords) -> existingPriceRecords == null ?
 					EntityPrices.create(priceRecord) :
-					EntityPrices.addPriceRecord(existingPriceRecords, priceRecord)
+					EntityPrices.addPriceRecord(existingPriceRecords, priceRecord, groupedByInnerRecord)
 			);
 		}
 		this.entityPrices = new PersistentTransactionalMap<>(entityPricesBase);
@@ -146,7 +150,7 @@ public class PriceListAndCurrencyPriceSuperIndex
 	 * page identities. Builds one leaf per persisted page (so in-memory leaf *i* is byte-identical to persisted page
 	 * *i*), stamps each leaf with its persisted page sequence, then derives the entity-id / price-id bitmaps and the
 	 * `entityPrices` map from the reassembled records and restores the page-stream bookkeeping (high-water + the
-	 * live-page set). The reconstructed leaves are flagged dirty by the replaying inserts and cleared afterwards because
+	 * live-page set). The reconstructed leaves are flagged dirty by construction and cleared afterwards because
 	 * they are exactly what is already on disk — a boundary-stable reload: a subsequent no-mutation commit rewrites
 	 * nothing, and the first real mutation rewrites only genuinely-changed leaves instead of re-paginating the whole
 	 * index.
@@ -175,7 +179,8 @@ public class PriceListAndCurrencyPriceSuperIndex
 		final List<TransactionalElementBPlusTree<PriceRecordContract>> pageTrees =
 			new ArrayList<>(orderedPageSequences.length);
 		for (final PriceRecordContract[] pageRecords : perPagePriceRecords) {
-			TransactionalElementBPlusTree<PriceRecordContract> pageTree = newPriceRecordTree(pageRecords);
+			final TransactionalElementBPlusTree<PriceRecordContract> pageTree =
+				newPriceRecordTree(pageRecords, priceIndexKey);
 			pageTrees.add(pageTree);
 		}
 		// assemble the spine over the per-page leaves, preserving boundaries and stamping each leaf's page sequence
@@ -192,6 +197,7 @@ public class PriceListAndCurrencyPriceSuperIndex
 		final Map<Integer, EntityPrices> entityPricesBase = createHashMap(records.length);
 		final int[] entityIds = new int[records.length];
 		final int[] priceIds = new int[records.length];
+		final boolean groupedByInnerRecord = isGroupedByInnerRecord(priceIndexKey);
 		for (int i = 0; i < records.length; i++) {
 			final PriceRecordContract record = records[i];
 			entityIds[i] = record.entityPrimaryKey();
@@ -200,7 +206,7 @@ public class PriceListAndCurrencyPriceSuperIndex
 				record.entityPrimaryKey(),
 				(entityId, existingPriceRecords) -> existingPriceRecords == null ?
 					EntityPrices.create(record) :
-					EntityPrices.addPriceRecord(existingPriceRecords, record)
+					EntityPrices.addPriceRecord(existingPriceRecords, record, groupedByInnerRecord)
 			);
 		}
 		return new PriceListAndCurrencyPriceSuperIndex(
@@ -231,7 +237,7 @@ public class PriceListAndCurrencyPriceSuperIndex
 		// add price to the translation tree (keyed by internal price id)
 		this.priceRecords.insert(priceRecord);
 		// make index dirty
-		markDirtyAndInvalidateCache();
+		markDirty();
 	}
 
 	/**
@@ -258,7 +264,7 @@ public class PriceListAndCurrencyPriceSuperIndex
 		// remove validity
 		removeValidity(validity, priceRecord.internalPriceId());
 		// make index dirty
-		markDirtyAndInvalidateCache();
+		markDirty();
 	}
 
 	@Nonnull
@@ -299,6 +305,28 @@ public class PriceListAndCurrencyPriceSuperIndex
 	public PriceRecordContract[] getLowestPriceRecordsForEntity(int entityId) {
 		assertNotTerminated();
 		return ofNullable(this.entityPrices.get(entityId)).map(EntityPrices::getLowestPriceRecords).orElse(null);
+	}
+
+	/**
+	 * Reads the entity's lowest price records straight out of its {@link EntityPrices} holder, so no price array is
+	 * built for an entity whose holder keeps a single price as a plain field - which is the shape of nearly every
+	 * holder in a real catalog, and this method runs once per entity of a result set.
+	 *
+	 * The array is what this saves, not every allocation on the path: the entity-keyed map is keyed by `Integer`, so
+	 * looking the holder up still boxes `entityId`.
+	 */
+	@Override
+	public boolean forEachLowestPriceRecordOfEntity(
+		int entityId,
+		@Nonnull Consumer<PriceRecordContract> priceConsumer
+	) {
+		assertNotTerminated();
+		final EntityPrices theEntityPrices = this.entityPrices.get(entityId);
+		if (theEntityPrices == null || theEntityPrices.getLowestPriceRecordCount() == 0) {
+			return false;
+		}
+		theEntityPrices.forEachLowestPriceRecord(priceConsumer);
+		return true;
 	}
 
 	@Nullable
@@ -408,11 +436,11 @@ public class PriceListAndCurrencyPriceSuperIndex
 	 *
 	 * Publishing a staged set HERE — rather than only at the merge — is correct for every path, because of one
 	 * invariant: **a failed flush is never followed by another flush of the same data**. Note that this publish runs at
-	 * COLLECT time, before this flush has written anything (the baseline-capture pass re-enters this pipeline), so it
+	 * COLLECT time, before this flush has written anything, so it
 	 * cannot lean on the previous flush's bytes having landed by now. It does not need to: a flush that fails during
 	 * trunk incorporation SUSPENDS the catalog's transaction processing ({@code TransactionManager.suspend}), and a
-	 * flush that fails on the warm-up path POISONS the collection's buffer
-	 * ({@code WarmUpDataStoreMemoryBuffer.poison}), so every later collect of it refuses deterministically. Those two
+	 * flush that fails on the warm-up path makes the catalog UNPUBLISHABLE
+	 * ({@code Catalog.markUnpublishable}), so every later flush of it refuses deterministically. Those two
 	 * are the same invariant in different dresses: after a failed flush no later flush of that data ever runs, so
 	 * nothing can ever diff against the baselines it left behind. A flush that does NOT fail leaves `staged` holding
 	 * exactly the page set it wrote — the baseline the next flush must diff against — regardless of which path staged
@@ -540,6 +568,41 @@ public class PriceListAndCurrencyPriceSuperIndex
 		return this.priceIndexKey.toString() + (isTerminated() ? " (TERMINATED)" : "");
 	}
 
+	/**
+	 * Returns the heap this index occupies, in bytes.
+	 *
+	 * # Where the price record bodies are charged
+	 *
+	 * A super index is the **owner** of every {@link PriceRecordContract} in its price list and currency, so its
+	 * {@link #priceRecords} tree prices the bodies in full. Everything else that reaches them holds the very same
+	 * instances and must not charge them again:
+	 *
+	 * - {@link #entityPrices} is, by its own definition, "the same information as in `priceRecords`, but indexed by
+	 *   entityId". Its map spine, its {@link EntityPrices} wrappers and their arrays are this index's and are charged;
+	 *   the records those arrays point at are not.
+	 * - a {@link PriceListAndCurrencyPriceRefIndex} copies references out of this index and prices its tree spine
+	 *   alone, for the same reason.
+	 *
+	 * {@link #pageStreamRegistry} contributes its **slot alone**: it is flush bookkeeping carried by reference across
+	 * commits rather than index content, and it is consulted only on the single-writer flush path.
+	 *
+	 * Like every tree walk this is `O(nodes)` rather than `O(1)`, so it belongs to the index detail call and must never
+	 * be called from a query path.
+	 *
+	 * @return the owned heap footprint in bytes, including alignment padding
+	 */
+	public long getHeapSizeInBytes() {
+		final VMLayout layout = VMLayout.current();
+		// the entityPrices and pageStreamRegistry slots, on top of the base's own fields
+		return getBaseHeapSizeInBytes(PRICE_RECORD_SIZER, 2L * layout.referenceSize())
+			// the map owns its spine and its values; the boxed entity id keys are its own, while the price records
+			// the values point at belong to the tree above - hence a zero value-side contribution for those bodies
+			+ this.entityPrices.getHeapSizeInBytes(
+				key -> layout.sizeOfObject(Integer.BYTES),
+				EntityPrices::getHeapSizeInBytes
+			);
+	}
+
 	@Nonnull
 	@Override
 	public PriceListAndCurrencyPriceSuperIndex createCopyWithMergedTransactionalMemory(
@@ -556,8 +619,8 @@ public class PriceListAndCurrencyPriceSuperIndex
 			// publish point on the transactional path only; it is not the only one — a staged set that never reaches a
 			// merge (the warm-up path has no merge at all) is published by the next flush instead, see
 			// `publishPreviousFlush`. (No discard counterpart is needed: a pre-flush abort never stages, and a failed
-			// flush suspends this catalog's transaction processing — on the warm-up path it poisons the collection's
-			// buffer instead, the same invariant in another dress — so no later flush ever diffs against the baseline
+			// flush suspends this catalog's transaction processing — on the warm-up path it marks the catalog
+			// unpublishable instead, the same invariant in another dress — so no later flush ever diffs against the baseline
 			// a failed one left behind; restart rebuilds a clean registry from disk.)
 			this.pageStreamRegistry.publishStaged();
 			final TransactionalElementBPlusTree<PriceRecordContract> newTriples =
@@ -597,7 +660,9 @@ public class PriceListAndCurrencyPriceSuperIndex
 				if (existingPriceRecords == null) {
 					return EntityPrices.create(priceRecord);
 				} else {
-					return EntityPrices.addPriceRecord(existingPriceRecords, priceRecord);
+					return EntityPrices.addPriceRecord(
+						existingPriceRecords, priceRecord, isGroupedByInnerRecord(this.priceIndexKey)
+					);
 				}
 			}
 		);
@@ -607,8 +672,23 @@ public class PriceListAndCurrencyPriceSuperIndex
 	private EntityPrices removeEntityPrice(@Nonnull PriceRecordContract priceRecord) {
 		return this.entityPrices.computeIfPresent(
 			priceRecord.entityPrimaryKey(),
-			(entityId, existingPriceRecords) -> EntityPrices.removePrice(existingPriceRecords, priceRecord)
+			(entityId, existingPriceRecords) -> EntityPrices.removePrice(
+				existingPriceRecords, priceRecord, isGroupedByInnerRecord(this.priceIndexKey)
+			)
 		);
+	}
+
+	/**
+	 * Tells whether the entities of the index keep the lowest price of each inner record. An entity without inner
+	 * record handling has a single price for sale per price list, so its index keeps a single lowest price of the
+	 * entity whatever inner record ids its prices carry - otherwise the query would see one price per inner record and
+	 * test, and sort by, a price the entity never sells for.
+	 *
+	 * @param priceIndexKey the price list, currency and inner record handling of the index
+	 * @return `false` for an index of entities without inner record handling, `true` otherwise
+	 */
+	private static boolean isGroupedByInnerRecord(@Nonnull PriceIndexKey priceIndexKey) {
+		return priceIndexKey.getRecordHandling() != PriceInnerRecordHandling.NONE;
 	}
 
 }

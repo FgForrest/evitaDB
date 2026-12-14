@@ -39,6 +39,7 @@ import io.evitadb.api.SchemaPostProcessorCapturingResult;
 import io.evitadb.api.SessionTraits;
 import io.evitadb.api.TransactionContract.CommitBehavior;
 import io.evitadb.api.exception.*;
+import io.evitadb.api.exception.ChangeCaptureResumePositionInvalidException.Reason;
 import io.evitadb.api.file.FileForFetch;
 import io.evitadb.api.proxy.ProxyFactory;
 import io.evitadb.api.proxy.SealedEntityProxy;
@@ -48,6 +49,7 @@ import io.evitadb.api.query.HeadConstraint;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.RequireConstraint;
 import io.evitadb.api.query.head.Head;
+import io.evitadb.api.query.require.DataInLocales;
 import io.evitadb.api.query.require.EntityContentRequire;
 import io.evitadb.api.query.require.EntityFetch;
 import io.evitadb.api.query.require.SeparateEntityContentRequireContainer;
@@ -114,6 +116,7 @@ import io.evitadb.externalApi.grpc.generated.EvitaSessionServiceGrpc.EvitaSessio
 import io.evitadb.externalApi.grpc.generated.EvitaSessionServiceGrpc.EvitaSessionServiceStub;
 import io.evitadb.externalApi.grpc.generated.GrpcBackupCatalogRequest.Builder;
 import io.evitadb.externalApi.grpc.query.QueryConverter;
+import io.evitadb.externalApi.grpc.requestResponse.ErrorInfoConverter;
 import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
 import io.evitadb.externalApi.grpc.requestResponse.ResponseConverter;
 import io.evitadb.externalApi.grpc.requestResponse.cdc.ChangeCaptureConverter;
@@ -128,6 +131,8 @@ import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.ReflectionLookup;
 import io.grpc.ClientCall;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
 import io.grpc.stub.ClientCalls;
 import io.grpc.stub.StreamObserver;
 import lombok.EqualsAndHashCode;
@@ -319,6 +324,40 @@ public class EvitaClientSession implements EvitaSessionContract {
 	}
 
 	/**
+	 * Adds the locales the enriched entity reports when the requirements select none, as the embedded session does:
+	 * the server then fetches the named localized data in those locales instead of refusing them. An entity that
+	 * reports no locale gets `dataInLocales()` with no locale, which selects all of them.
+	 *
+	 * @param entity       the entity or the proxy being enriched
+	 * @param requirements the content requirements of the caller
+	 * @return the requirements of the caller, with `dataInLocales` added when they hold none
+	 */
+	@Nonnull
+	private static EntityContentRequire[] propagateOriginalLocales(
+		@Nonnull Serializable entity,
+		@Nonnull EntityContentRequire[] requirements
+	) {
+		for (final EntityContentRequire requirement : requirements) {
+			if (requirement instanceof DataInLocales) {
+				return requirements;
+			}
+		}
+		final Set<Locale> locales;
+		if (entity instanceof EntityContract contract) {
+			locales = contract.getLocales();
+		} else if (entity instanceof SealedEntityProxy proxy) {
+			locales = proxy.entity().getLocales();
+		} else {
+			locales = Set.of();
+		}
+		// the caller's array may be typed narrower than `EntityContentRequire[]` and could not hold `dataInLocales`
+		final EntityContentRequire[] result =
+			Arrays.copyOf(requirements, requirements.length + 1, EntityContentRequire[].class);
+		result[requirements.length] = dataInLocales(locales.toArray(new Locale[0]));
+		return result;
+	}
+
+	/**
 	 * Combines the entity type derived from the expected result type with the header the caller wrote.
 	 *
 	 * Omitting the {@link io.evitadb.api.query.head.Collection} from the header is a legitimate caller shape - the
@@ -497,6 +536,12 @@ public class EvitaClientSession implements EvitaSessionContract {
 	 * takes longer than the streaming timeout to reach the requested behaviour keeps
 	 * the call alive as long as progress keeps flowing, while a silent/dead connection
 	 * unblocks the caller once the streaming timeout elapses without activity.
+	 *
+	 * @param commitBehaviour the phase to wait for
+	 * @return the versions received at the requested phase
+	 * @throws java.util.concurrent.CompletionException if the close fails before reaching the requested phase - with
+	 *         {@link InstanceTerminatedException} as the cause when the server answers that it has already
+	 *         terminated the session
 	 */
 	@Nonnull
 	@Override
@@ -507,6 +552,15 @@ public class EvitaClientSession implements EvitaSessionContract {
 			.join();
 	}
 
+	/**
+	 * {@inheritDoc}
+	 *
+	 * Successful go-live resolves every commit milestone with the catalog and schema versions returned by the server.
+	 *
+	 * @param progressObserver optional observer for go-live completion percentages
+	 * @return progress of the go-live operation, including the final commit versions
+	 * @throws InstanceTerminatedException if the session is inactive
+	 */
 	@Nonnull
 	@Override
 	public Progress<CommitVersions> goLiveAndCloseWithProgress(@Nullable IntConsumer progressObserver) {
@@ -562,7 +616,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 								);
 
 								final CommitProgressRecord cpr = new CommitProgressRecord();
-								cpr.complete(CommitBehavior.WAIT_FOR_CHANGES_VISIBLE, commitVersions);
+								cpr.complete(commitVersions);
 								EvitaClientSession.this.commitProgress = cpr;
 
 								if (this.catalogVersion > -1 && this.catalogSchemaVersion > -1) {
@@ -611,6 +665,9 @@ public class EvitaClientSession implements EvitaSessionContract {
 	 * being torn down — no further call may be issued on it — so there is nothing left to order against. Do
 	 * not copy the shape into a call that leaves the session usable; see
 	 * {@link #registerChangeCatalogCapture(ChangeCatalogCaptureRequest)} for the serialization invariant.
+	 *
+	 * When the server answers the close with `UNAUTHENTICATED` - it has already terminated the session while
+	 * suspending its catalog - the returned stage fails with {@link InstanceTerminatedException}.
 	 */
 	@Nonnull
 	@Override
@@ -645,7 +702,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 
 							@Override
 							public void onError(Throwable throwable) {
-								result.completeExceptionally(throwable);
+								result.completeExceptionally(mapCloseFailure(throwable));
 							}
 
 							@Override
@@ -727,6 +784,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 						this.streamingTimeout,
 						// capture callbacks get their own executor - never the shared client pool
 						this.evita.cdcCallbackExecutor(),
+						request,
 						subscriber -> {
 							final AsyncCallFunction<EvitaSessionServiceStub, Void> callFunction = evitaService -> {
 								evitaService.registerChangeCatalogCapture(
@@ -735,14 +793,20 @@ public class EvitaClientSession implements EvitaSessionContract {
 								);
 								return null;
 							};
+							// the stream belongs to the catalog of the session it is registered in - bound before the
+							// RPC starts, because the acknowledgement checked against it may arrive on another thread
+							// before the call below returns
 							if (this.isActive()) {
+								subscriber.bindRegisteringCatalogId(this.catalogId);
 								executeWithStreamingEvitaCdcSessionService(callFunction);
 							} else {
-								// when current session is no longer active, create new one
+								// when current session is no longer active, create new one - possibly in another
+								// incarnation of the catalog, if it has been replaced since this session was opened
 								final EvitaClientSession session = this.evita.createSession(
 									new SessionTraits(this.catalogName)
 								);
 								// and register the change capture on it
+								subscriber.bindRegisteringCatalogId(session.getCatalogId());
 								session.executeWithStreamingEvitaCdcSessionService(callFunction);
 							}
 						},
@@ -758,6 +822,10 @@ public class EvitaClientSession implements EvitaSessionContract {
 	 * missing acknowledgement gate is acceptable on a teardown path, and
 	 * {@link #registerChangeCatalogCapture(ChangeCatalogCaptureRequest)} for the serialization invariant that
 	 * any new asynchronous session API must respect.
+	 *
+	 * When the server answers the close with `UNAUTHENTICATED` - it has already terminated the session while
+	 * suspending its catalog - every milestone of the returned progress fails with
+	 * {@link InstanceTerminatedException}.
 	 */
 	@Nonnull
 	@Override
@@ -807,7 +875,9 @@ public class EvitaClientSession implements EvitaSessionContract {
 
 							@Override
 							public void onError(Throwable throwable) {
-								EvitaClientSession.this.commitProgress.completeExceptionally(throwable);
+								EvitaClientSession.this.commitProgress.completeExceptionally(
+									mapCloseFailure(throwable)
+								);
 							}
 
 							@Override
@@ -1115,43 +1185,27 @@ public class EvitaClientSession implements EvitaSessionContract {
 
 			final int[] primaryKeys;
 			final DataChunk<S> recordPage;
-			if (grpcResponse.getRecordPage().getBinaryEntitiesList().isEmpty()) {
-				primaryKeys = grpcResponse.getRecordPage().getSealedEntitiesList().stream()
-					.mapToInt(GrpcSealedEntity::getPrimaryKey)
-					.toArray();
-				// convert to Sealed entities
-				recordPage = ResponseConverter.convertToDataChunk(
-					grpcResponse,
-					grpcRecordPage -> EntityConverter.toEntities(
-						grpcRecordPage.getSealedEntitiesList(),
-						new EvitaRequest(
-							finalQuery,
-							OffsetDateTime.now(),
-							expectedType,
-							expectedEntityType
-						),
-						(entityType, schemaVersion) -> this.schemaCache.getEntitySchemaOrThrowException(
-							entityType, schemaVersion, this::fetchEntitySchema, this::getCatalogSchema
-						),
+			primaryKeys = grpcResponse.getRecordPage().getSealedEntitiesList().stream()
+				.mapToInt(GrpcSealedEntity::getPrimaryKey)
+				.toArray();
+			// convert to Sealed entities
+			recordPage = ResponseConverter.convertToDataChunk(
+				grpcResponse,
+				grpcRecordPage -> EntityConverter.toEntities(
+					grpcRecordPage.getSealedEntitiesList(),
+					new EvitaRequest(
+						finalQuery,
+						OffsetDateTime.now(),
 						expectedType,
-						this::createEntityProxy
-					)
-				);
-			} else {
-				primaryKeys = grpcResponse.getRecordPage().getBinaryEntitiesList().stream()
-					.mapToInt(GrpcBinaryEntity::getPrimaryKey)
-					.toArray();
-				// parse the entities
-				//noinspection unchecked
-				recordPage = ResponseConverter.convertToDataChunk(
-					grpcResponse,
-					grpcRecordPage -> grpcRecordPage.getBinaryEntitiesList()
-						.stream()
-						.map(EntityConverter::parseBinaryEntity)
-						.map(it -> (S) it)
-						.toList()
-				);
-			}
+						expectedEntityType
+					),
+					(entityType, schemaVersion) -> this.schemaCache.getEntitySchemaOrThrowException(
+						entityType, schemaVersion, this::fetchEntitySchema, this::getCatalogSchema
+					),
+					expectedType,
+					this::createEntityProxy
+				)
+			);
 
 			//noinspection unchecked
 			return (T) new EvitaEntityResponse<>(
@@ -1226,6 +1280,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 		assertActive();
 
 		/* TOBEDONE https://github.com/FgForrest/evitaDB/issues/13 */
+		final EntityContentRequire[] requirements = propagateOriginalLocales(partiallyLoadedEntity, require);
 		final EntityReference entityReference = toEntityReference(partiallyLoadedEntity);
 		final Class<?> expectedType = partiallyLoadedEntity instanceof SealedEntityProxy sealedEntityProxy ?
 			sealedEntityProxy.getProxyClass() : partiallyLoadedEntity.getClass();
@@ -1233,7 +1288,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 			Query.query(
 				collection(entityReference.type()),
 				require(
-					entityFetch(require)
+					entityFetch(requirements)
 				)
 			),
 			OffsetDateTime.now(),
@@ -1243,8 +1298,10 @@ public class EvitaClientSession implements EvitaSessionContract {
 		);
 
 		//noinspection unchecked
-		return (T) getEntityInternal(entityReference.type(), expectedType, this::createEntityProxy, entityReference.primaryKey(), evitaRequest, require)
-			.orElseThrow(() -> new EntityAlreadyRemovedException(entityReference.type(), entityReference.primaryKey()));
+		return (T) getEntityInternal(
+			entityReference.type(), expectedType, this::createEntityProxy, entityReference.primaryKey(), evitaRequest,
+			requirements
+		).orElseThrow(() -> new EntityAlreadyRemovedException(entityReference.type(), entityReference.primaryKey()));
 	}
 
 	@Nonnull
@@ -1253,6 +1310,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 		assertActive();
 
 		/* TOBEDONE https://github.com/FgForrest/evitaDB/issues/13 */
+		final EntityContentRequire[] requirements = propagateOriginalLocales(partiallyLoadedEntity, require);
 		final EntityReference entityReference = toEntityReference(partiallyLoadedEntity);
 		final Class<?> expectedType = partiallyLoadedEntity instanceof SealedEntityProxy sealedEntityProxy ?
 			sealedEntityProxy.getProxyClass() : partiallyLoadedEntity.getClass();
@@ -1261,7 +1319,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 			Query.query(
 				collection(entityReference.type()),
 				require(
-					entityFetch(require)
+					entityFetch(requirements)
 				)
 			),
 			OffsetDateTime.now(),
@@ -1271,8 +1329,10 @@ public class EvitaClientSession implements EvitaSessionContract {
 		);
 
 		//noinspection unchecked
-		return (T) getEntityInternal(entityReference.type(), expectedType, this::createEntityProxy, entityReference.primaryKey(), evitaRequest, require)
-			.orElseThrow(() -> new EntityAlreadyRemovedException(entityReference.type(), entityReference.primaryKey()));
+		return (T) getEntityInternal(
+			entityReference.type(), expectedType, this::createEntityProxy, entityReference.primaryKey(), evitaRequest,
+			requirements
+		).orElseThrow(() -> new EntityAlreadyRemovedException(entityReference.type(), entityReference.primaryKey()));
 	}
 
 	@Override
@@ -2005,9 +2065,10 @@ public class EvitaClientSession implements EvitaSessionContract {
 	@Override
 	public Stream<ChangeCatalogCapture> getMutationsHistoryReversed(@Nonnull ChangeCatalogCaptureRequest request) {
 		assertActive();
+		assertSameCatalogIncarnation(request);
 
 		// Observer reference that needs to be used for closing the stream
-		final MutationsStreamObserver streamObserver = new MutationsStreamObserver(this.streamingTimeout);
+		final MutationsStreamObserver streamObserver = new MutationsStreamObserver(this.streamingTimeout, this.catalogId);
 		// Call reference is needed for cancelling stream on the server side
 		final AtomicReference<ClientCall<?, ?>> callRef = new AtomicReference<>();
 
@@ -2054,9 +2115,10 @@ public class EvitaClientSession implements EvitaSessionContract {
 	@Override
 	public Stream<ChangeCatalogCapture> getMutationsHistoryForward(@Nonnull ChangeCatalogCaptureRequest request) {
 		assertActive();
+		assertSameCatalogIncarnation(request);
 
 		// Observer reference that needs to be used for closing the stream
-		final MutationsStreamObserver streamObserver = new MutationsStreamObserver(this.streamingTimeout);
+		final MutationsStreamObserver streamObserver = new MutationsStreamObserver(this.streamingTimeout, this.catalogId);
 		// Call reference is needed for cancelling stream on the server side
 		final AtomicReference<ClientCall<?, ?>> callRef = new AtomicReference<>();
 
@@ -2214,11 +2276,6 @@ public class EvitaClientSession implements EvitaSessionContract {
 	}
 
 	@Override
-	public boolean isBinaryFormat() {
-		return this.sessionTraits.isBinary();
-	}
-
-	@Override
 	public boolean isDryRun() {
 		return this.sessionTraits.isDryRun();
 	}
@@ -2253,7 +2310,26 @@ public class EvitaClientSession implements EvitaSessionContract {
 	}
 
 	/**
-	 * Method internally closes the session
+	 * Translates the failure of a close RPC. The server answers `UNAUTHENTICATED` to the close of a session it has
+	 * already terminated while suspending its catalog, so no commit result exists; the caller then sees
+	 * {@link InstanceTerminatedException} rather than a raw transport status. Any other failure passes unchanged.
+	 *
+	 * @param failure the failure reported by the close RPC
+	 * @return the session termination exception or the original failure
+	 */
+	@Nonnull
+	private static Throwable mapCloseFailure(@Nonnull Throwable failure) {
+		if (failure instanceof StatusRuntimeException status &&
+			status.getStatus().getCode() == Status.Code.UNAUTHENTICATED) {
+			return EvitaClient.transformStatusRuntimeException(status, () -> {});
+		}
+		return failure;
+	}
+
+	/**
+	 * Marks this session as closing and arranges local termination when its close completes.
+	 *
+	 * @return the future for the caller to complete, or the existing close future if the session is already closing
 	 */
 	@Nonnull
 	public CompletableFuture<CommitVersions> closeInternally() {
@@ -2443,26 +2519,16 @@ public class EvitaClientSession implements EvitaSessionContract {
 			//noinspection unchecked
 			return (List<S>) EntityConverter.toEntityReferences(entityReferencesList);
 		} else {
-			if (grpcResponse.getBinaryEntitiesList().isEmpty()) {
-				// convert to Sealed entities
-				return EntityConverter.toEntities(
-					grpcResponse.getSealedEntitiesList(),
-					evitaRequest,
-					(entityType, schemaVersion) -> this.schemaCache.getEntitySchemaOrThrowException(
-						entityType, schemaVersion, this::fetchEntitySchema, this::getCatalogSchema
-					),
-					expectedType,
-					typeConverter
-				);
-			} else {
-				// parse the entities
-				//noinspection unchecked
-				return grpcResponse.getBinaryEntitiesList()
-					.stream()
-					.map(EntityConverter::parseBinaryEntity)
-					.map(it -> (S) it)
-					.toList();
-			}
+			// convert to Sealed entities
+			return EntityConverter.toEntities(
+				grpcResponse.getSealedEntitiesList(),
+				evitaRequest,
+				(entityType, schemaVersion) -> this.schemaCache.getEntitySchemaOrThrowException(
+					entityType, schemaVersion, this::fetchEntitySchema, this::getCatalogSchema
+				),
+				expectedType,
+				typeConverter
+			);
 		}
 	}
 
@@ -2662,25 +2728,20 @@ public class EvitaClientSession implements EvitaSessionContract {
 				entityReference.getPrimaryKey()
 			));
 		} else {
-			if (grpcResponse.hasBinaryEntity()) {
-				// parse the entity!
-				return of(EntityConverter.parseBinaryEntity(grpcResponse.getBinaryEntity()));
-			} else {
-				if (!grpcResponse.hasSealedEntity()) {
-					return empty();
-				}
-				// convert to Sealed entity
-				final GrpcSealedEntity sealedEntity = grpcResponse.getSealedEntity();
-				return of(EntityConverter.toEntity(
-					entity -> this.schemaCache.getEntitySchemaOrThrowException(
-						entity.getEntityType(), entity.getSchemaVersion(), this::fetchEntitySchema, this::getCatalogSchema
-					),
-					evitaRequest,
-					sealedEntity,
-					expectedType,
-					typeConverter
-				));
+			if (!grpcResponse.hasSealedEntity()) {
+				return empty();
 			}
+			// convert to Sealed entity
+			final GrpcSealedEntity sealedEntity = grpcResponse.getSealedEntity();
+			return of(EntityConverter.toEntity(
+				entity -> this.schemaCache.getEntitySchemaOrThrowException(
+					entity.getEntityType(), entity.getSchemaVersion(), this::fetchEntitySchema, this::getCatalogSchema
+				),
+				evitaRequest,
+				sealedEntity,
+				expectedType,
+				typeConverter
+			));
 		}
 	}
 
@@ -3109,6 +3170,33 @@ public class EvitaClientSession implements EvitaSessionContract {
 	}
 
 	/**
+	 * Verifies that the resume position of a history request was recorded on the catalog incarnation this session
+	 * is bound to. A server that knows the identity checks it too, but a server that predates it ignores the field
+	 * and would stream an unrelated version sequence - or, for a version the new incarnation has not reached, an
+	 * empty one - with nothing telling the caller why. History reads have no acknowledgement that would reveal
+	 * which kind of server answers, so the check runs here for every server; on a newer one it merely comes first.
+	 *
+	 * @param request the history request whose position is checked
+	 * @throws ChangeCaptureResumePositionInvalidException when the request expects another incarnation
+	 */
+	private void assertSameCatalogIncarnation(@Nonnull ChangeCatalogCaptureRequest request) {
+		final UUID expectedCatalogId = request.catalogId();
+		if (expectedCatalogId != null && !expectedCatalogId.equals(this.catalogId)) {
+			throw new ChangeCaptureResumePositionInvalidException(
+				Reason.DIFFERENT_INCARNATION,
+				this.catalogId,
+				getCatalogVersion(),
+				// the client cannot tell how far back the server retains the history, and a guess would mislead
+				// a consumer reading it as the retention floor
+				null,
+				expectedCatalogId,
+				request.sinceVersion(),
+				request.sinceIndex()
+			);
+		}
+	}
+
+	/**
 	 * Stream observer that stores the values returned by the server into the underlying queue. The observer cancels
 	 * the transmission when closed.
 	 */
@@ -3119,6 +3207,12 @@ public class EvitaClientSession implements EvitaSessionContract {
 		 * This helps keep the streaming connection alive as long as messages are being received.
 		 */
 		private final Duration streamingTimeout;
+		/**
+		 * Identity of the catalog incarnation of the session the history is read in - the incarnation every
+		 * streamed capture belongs to, since the server streams the history of the session's catalog. The captures
+		 * are stamped with it, the wire does not carry it.
+		 */
+		private final UUID catalogId;
 		/**
 		 * Queue that holds the values returned by the server.
 		 */
@@ -3137,7 +3231,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 			// Convert the response and add to the queue
 			getMutationsHistoryResponse.getChangeCaptureList()
 				.stream()
-				.map(ChangeCaptureConverter::toChangeCatalogCapture)
+				.map(capture -> ChangeCaptureConverter.toChangeCatalogCapture(capture, this.catalogId))
 				.forEach(it -> this.queue.add(new StreamValueWrapper<>(it)));
 
 			// restart the response deadline from now so a silent stream unblocks the caller
@@ -3159,7 +3253,13 @@ public class EvitaClientSession implements EvitaSessionContract {
 		/**
 		 * Blocks the current thread until the next mutation is available.
 		 *
+		 * A server error that describes a recognised evitaDB exception - a refused resume position, history no
+		 * longer retained - is rethrown as that exception, rebuilt from the error details, so that the consumer can
+		 * catch it the same way as with an embedded evitaDB; any other failure is wrapped as before.
+		 *
 		 * @return next mutation or empty if the stream has been completed
+		 * @throws EvitaInvalidUsageException when the server terminated the stream with a recognised exception
+		 * @throws GenericEvitaInternalError  when the stream failed for any other reason
 		 */
 		@Nonnull
 		public Optional<ChangeCatalogCapture> take() {
@@ -3167,6 +3267,11 @@ public class EvitaClientSession implements EvitaSessionContract {
 				final StreamValueWrapper<ChangeCatalogCapture> valueWrapper = this.queue.take();
 				if (valueWrapper.completed()) {
 					if (valueWrapper.error() != null) {
+						final EvitaInvalidUsageException typedError =
+							ErrorInfoConverter.toTypedException(valueWrapper.error());
+						if (typedError != null) {
+							throw typedError;
+						}
 						throw new GenericEvitaInternalError(
 							"Error while retrieving a mutation stream.",
 							valueWrapper.error()

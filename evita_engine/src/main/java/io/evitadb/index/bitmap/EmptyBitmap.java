@@ -53,27 +53,7 @@ public class EmptyBitmap implements Bitmap {
 	}
 
 	@Override
-	public void addAll(int... recordId) {
-		throw new UnsupportedOperationException(ERROR_READ_ONLY);
-	}
-
-	@Override
 	public void addAll(@Nonnull Bitmap recordIds) {
-		throw new UnsupportedOperationException(ERROR_READ_ONLY);
-	}
-
-	@Override
-	public boolean remove(int recordId) {
-		throw new UnsupportedOperationException(ERROR_READ_ONLY);
-	}
-
-	@Override
-	public void removeAll(int... recordId) {
-		throw new UnsupportedOperationException(ERROR_READ_ONLY);
-	}
-
-	@Override
-	public void removeAll(@Nonnull Bitmap recordIds) {
 		throw new UnsupportedOperationException(ERROR_READ_ONLY);
 	}
 
@@ -85,11 +65,6 @@ public class EmptyBitmap implements Bitmap {
 	@Override
 	public int indexOf(int recordId) {
 		return -1;
-	}
-
-	@Override
-	public int get(int index) {
-		throw new IndexOutOfBoundsException(ERROR_EMPTY_BITMAP);
 	}
 
 	@Override
@@ -110,6 +85,17 @@ public class EmptyBitmap implements Bitmap {
 	@Override
 	public int[] getArray() {
 		return ArrayUtils.EMPTY_INT_ARRAY;
+	}
+
+	/**
+	 * Always zero. {@link #INSTANCE} is a JVM-wide singleton shared by every holder, so charging its 16-odd
+	 * bytes to each of them would bill one object thousands of times over and stop per-index figures from
+	 * summing to anything meaningful. What a holder genuinely pays is the reference slot pointing here, and
+	 * that is already counted inside the holder's own object size.
+	 */
+	@Override
+	public long getHeapSizeInBytes() {
+		return 0L;
 	}
 
 	@Nonnull

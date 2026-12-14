@@ -88,7 +88,7 @@ scope(
     </dd>
 </dl>
 
-The `scope` (<LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filtering/Scope.java</SourceClass></LS>
+The `scope` (<LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/EntityScope.java</SourceClass></LS>
 <LS to="c"><SourceClass>EvitaDB.Client/Queries/Filtering/Scope.cs</SourceClass></LS>) filtering allows you to specify
 the scope in which the result is searched. Two scopes are available:
 
@@ -108,6 +108,21 @@ will only get entities from the archive scope. You can also mix entities from bo
 `scope(LIVE, ARCHIVE)`, and in such a case the [`referenceHaving`](../filtering/references.md#reference-having)
 may also match entities from different scopes than the one being queried.
 
+The constraint selects the scopes of the whole entity level: the filter root or the body of an `entityHaving` /
+`groupHaving`. It may appear once per level, directly at the root or below a chain of `and` containers. An `or`
+with one child is transparent. A second `scope` in the same level is refused even if identical; name all the scopes
+in one constraint, in the order you prefer them. Repeated values inside that one constraint are allowed.
+Inside `not`, an `or` with several children, `inScope`, `userFilter` or any other container outside this root path,
+`scope` is refused. Keep the scope selection at the root of the same level and use `inScope` for conditions specific
+to one scope. A hierarchy `node` filter and a `segment`'s `entityHaving` validate their root scope but do not apply
+it. See [behavioral filtering](behavioral.md#in-scope) for the level boundaries, advice and exceptions.
+
+The hierarchy filters [`hierarchyWithin`](../filtering/hierarchy.md#hierarchy-within) and
+[`hierarchyWithinRoot`](../filtering/hierarchy.md#hierarchy-within-root) read the hierarchy tree of every queried
+scope. Each tree is searched exactly as in a query over its scope alone, and an entity of any queried scope matches
+when it references a node selected in any of those trees - so `scope(LIVE, ARCHIVED)` returns both an archived product
+placed in a live category and an archived product placed in an archived category.
+
 <Note type="warning">
 
 <NoteTitle toggles="true">
@@ -120,14 +135,28 @@ Unique constraints are only enforced within the same scope. This means that two 
 the same unique attribute value. When you move an entity from one scope to another, the unique constraints within
 the target scope are checked and if the entity violates the unique constraint, the move is refused.
 
-If you query entities in both scopes using [inScope](behavioral.md#in-scope) filter and use the filtering
-constraint that exactly matches the unique attribute ([attribute equals](../filtering/comparable.md#attribute-equals),
-[attribute in set](../filtering/comparable.md#attribute-in-set), [attribute is](../filtering/comparable.md#attribute-is)),
-evitaDB will prefer the entity from the first scope specified in `scope` constraint over the entities in scopes defined
-later in this `scope` constraint. This means that if you query a single entity by its unique attribute value (e.g. `URL`)
-and search for the entity in both scopes, you will always get the entity from the first scope you declare in your query.
-This behavior is not applied, when only partial match is used (e.g. [attribute starts with](../filtering/string.md#attribute-starts-with),
-etc.).
+If you query entities in several scopes and use a filtering constraint that exactly matches the unique attribute
+([attribute equals](../filtering/comparable.md#attribute-equals),
+[attribute in set](../filtering/comparable.md#attribute-in-set)), evitaDB prefers the entity from the first scope
+specified in the `scope` constraint over the entities in scopes listed later in it. This means that if you query
+a single entity by its unique attribute value (e.g. `URL`) and search for the entity in both scopes, you always get
+the entity from the first scope you declare in your query: `scope(LIVE, ARCHIVED)` returns the live entity,
+`scope(ARCHIVED, LIVE)` the archived one. The same applies to globally unique attributes and to unique reference
+attributes inside [`referenceHaving`](../filtering/references.md#reference-having), where the owner of the matching
+reference in the first listed scope wins.
+
+A negation of such a constraint (e.g. `not(attributeEquals('code', 'ABC-123'))`) is the complement of the preferred
+answer. It therefore returns the entity from the later scope, even though that entity carries the very value.
+
+The parent filter of [`hierarchyWithin`](../filtering/hierarchy.md#hierarchy-within) is resolved in each queried scope
+separately, in the hierarchy tree of that scope, and so are the `having`, `anyHaving` and `excluding` filters of
+[`hierarchyWithin`](../filtering/hierarchy.md#hierarchy-within) and
+[`hierarchyWithinRoot`](../filtering/hierarchy.md#hierarchy-within-root). A unique value held by one category in the
+live scope and by another in the archived scope therefore selects both categories, each in the tree of its own scope.
+
+This behavior is not applied when only a partial match is used (e.g.
+[attribute starts with](../filtering/string.md#attribute-starts-with), etc.), nor to
+[attribute is](../filtering/comparable.md#attribute-is), which considers all requested scopes.
 
 </Note>
 

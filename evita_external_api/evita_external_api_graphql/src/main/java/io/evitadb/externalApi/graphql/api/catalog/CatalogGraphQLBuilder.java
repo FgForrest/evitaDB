@@ -31,6 +31,8 @@ import graphql.schema.GraphQLSchema;
 import io.evitadb.api.CatalogContract;
 import io.evitadb.core.Evita;
 import io.evitadb.externalApi.graphql.api.GraphQLBuilder;
+import io.evitadb.externalApi.graphql.api.GraphQLDocumentCache;
+import io.evitadb.externalApi.graphql.api.QueryComplexityLimitsInstrumentation;
 import io.evitadb.externalApi.graphql.api.tracing.OperationTracingInstrumentation;
 import io.evitadb.externalApi.graphql.configuration.GraphQLOptions;
 import io.evitadb.externalApi.graphql.exception.EvitaDataFetcherExceptionHandler;
@@ -60,6 +62,7 @@ public class CatalogGraphQLBuilder implements GraphQLBuilder {
     @Override
     public GraphQL build(@Nonnull GraphQLOptions config) {
         final Instrumentation instrumentation = new ChainedInstrumentation(
+            new QueryComplexityLimitsInstrumentation(config),
             new OperationTracingInstrumentation(),
             new RequestMetricInstrumentation(this.catalog.getName()),
             new EvitaSessionManagingInstrumentation(this.evita, this.catalog.getName()),
@@ -67,9 +70,13 @@ public class CatalogGraphQLBuilder implements GraphQLBuilder {
         );
         final EvitaDataFetcherExceptionHandler dataFetcherExceptionHandler = new EvitaDataFetcherExceptionHandler();
 
-        return GraphQL.newGraphQL(this.graphQLSchema)
+        final GraphQL.Builder builder = GraphQL.newGraphQL(this.graphQLSchema)
             .instrumentation(instrumentation)
-            .defaultDataFetcherExceptionHandler(dataFetcherExceptionHandler)
-            .build();
+            .defaultDataFetcherExceptionHandler(dataFetcherExceptionHandler);
+        // a new cache per instance - a schema change builds a new instance and thus discards the old documents
+        if (config.getDocumentCacheSizeInBytes() > 0) {
+            builder.preparsedDocumentProvider(new GraphQLDocumentCache(config.getDocumentCacheSizeInBytes()));
+        }
+        return builder.build();
     }
 }

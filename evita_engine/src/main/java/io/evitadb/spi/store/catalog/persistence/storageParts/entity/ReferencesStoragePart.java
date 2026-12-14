@@ -23,6 +23,7 @@
 
 package io.evitadb.spi.store.catalog.persistence.storageParts.entity;
 
+import io.evitadb.api.exception.IdentifierOverflowException;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.mutation.reference.ComparableReferenceKey;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
@@ -89,7 +90,8 @@ public class ReferencesStoragePart implements EntityStoragePart {
 	private final int sizeInBytes;
 	/**
 	 * Contains last used primary key among all references in this container. This is needed for assigning new unique
-	 * reference internal primary keys when new references are added (we cannot allow to reuse keys of removed references).
+	 * reference internal primary keys when new references are added (we cannot allow to reuse keys of removed
+	 * references).
 	 */
 	@Getter private int lastUsedPrimaryKey;
 	/**
@@ -209,6 +211,37 @@ public class ReferencesStoragePart implements EntityStoragePart {
 	}
 
 	/**
+	 * Creates the pre-image of `source` (see {@link #createPreImage()}): every field is carried over, the working
+	 * array {@link #modifiedReferences} and the pending reassignment set are copied.
+	 *
+	 * {@link #references} is shared on purpose: no write ever lands in it — every mutator obtains its array through
+	 * {@link #getReferencesForUpdate()}, which copies it into {@link #modifiedReferences} first — so sharing it costs
+	 * nothing and keeps the pre-image at one array copy, which matters for the hot target of a reflected reference
+	 * that can carry hundreds of thousands of references.
+	 *
+	 * @param source the part whose current content is copied
+	 */
+	private ReferencesStoragePart(@Nonnull ReferencesStoragePart source) {
+		this.entityPrimaryKey = source.entityPrimaryKey;
+		this.sizeInBytes = source.sizeInBytes;
+		this.lastUsedPrimaryKey = source.lastUsedPrimaryKey;
+		this.references = source.references;
+		this.modifiedReferences = source.modifiedReferences == null ?
+			null : Arrays.copyOf(source.modifiedReferences, source.modifiedReferences.length);
+		this.dirty = source.dirty;
+		this.unassignedPrimaryKeys = source.unassignedPrimaryKeys;
+		this.referenceKeysForReassignment = source.referenceKeysForReassignment == null ?
+			null : new HashSet<>(source.referenceKeysForReassignment);
+		this.decodeCoverage = source.decodeCoverage;
+	}
+
+	@Nonnull
+	@Override
+	public ReferencesStoragePart createPreImage() {
+		return new ReferencesStoragePart(this);
+	}
+
+	/**
 	 * Returns true when this part carries every reference of the entity, false when it was decoded for a subset of
 	 * the reference names only.
 	 *
@@ -303,7 +336,8 @@ public class ReferencesStoragePart implements EntityStoragePart {
 	 * the `lastUsedPrimaryKey` field and assigns it to the reference.
 	 *
 	 * After the assignment procedure, the storage part marks itself as modified by setting the `dirty` field to true.
-	 * Finally, the `unassignedPrimaryKeys` field is set to false to indicate all missing primary keys have been assigned.
+	 * Finally, the `unassignedPrimaryKeys` field is set to false to indicate all missing primary keys have been
+	 * assigned.
 	 *
 	 * @return map of all reference keys that were assigned new primary keys during this operation
 	 */
@@ -315,13 +349,21 @@ public class ReferencesStoragePart implements EntityStoragePart {
 			final Set<ComparableReferenceKey> refKeysForReassignment = this.referenceKeysForReassignment == null ?
 				Collections.emptySet() : this.referenceKeysForReassignment;
 			final int lupkBefore = this.lastUsedPrimaryKey;
+			// the keys left cover any number of references unless the space is nearly used up - only then are the
+			// references needing a key counted, so that a refusal comes before the first of them is renumbered
+			if (theReferences.length > Integer.MAX_VALUE - lupkBefore) {
+				assertPrimaryKeysLeft(theReferences, refKeysForReassignment);
+			}
 			Map<ComparableReferenceKey, ReferenceKey> assignedKeys = null;
 			ReferenceKey previousReferenceKey = null;
 			for (int i = 0; i < theReferences.length; i++) {
 				Reference reference = theReferences[i];
+				// resolved once - `reference` is replaced below when a key gets assigned, and everything before
+				// that point must keep looking at the ORIGINAL key
+				final ReferenceKey referenceKey = reference.getReferenceKey();
 				if (previousReferenceKey != null) {
 					Assert.isPremiseValid(
-						ReferenceKey.FULL_COMPARATOR.compare(previousReferenceKey, reference.getReferenceKey()) < 0,
+						ReferenceKey.FULL_COMPARATOR.compare(previousReferenceKey, referenceKey) < 0,
 						() -> "References must be sorted in ascending order according to their business key: "
 							+ Arrays.stream(theReferences)
 							.map(Reference::getReferenceKey)
@@ -330,12 +372,15 @@ public class ReferencesStoragePart implements EntityStoragePart {
 					);
 				}
 				// remember the previous key for the next iteration
-				previousReferenceKey = reference.getReferenceKey();
+				previousReferenceKey = referenceKey;
 				// assign primary keys to references that don't have it yet (update the key)
-				if (
-					!reference.getReferenceKey().isKnownInternalPrimaryKey()
-						|| refKeysForReassignment.contains(new ComparableReferenceKey(reference.getReferenceKey()))
-				) {
+				//
+				// the membership test is deliberately NOT `refKeysForReassignment.contains(...)`: that can only be
+				// handed an object, so it allocated one wrapper per reference per call - and this loop revisits
+				// every reference on each call, including those keyed earlier, which made it 19.2% of all
+				// write-path allocation in the production-catalog WARM_UP profile. `containsEquivalent` also sidesteps a
+				// hash-bucket blind spot in the set itself; see its JavaDoc.
+				if (needsPrimaryKey(referenceKey, refKeysForReassignment)) {
 					reference = new Reference(++this.lastUsedPrimaryKey, reference);
 					theReferences[i] = reference;
 					this.dirty = true;
@@ -343,7 +388,8 @@ public class ReferencesStoragePart implements EntityStoragePart {
 						assignedKeys = new HashMap<>(16);
 					}
 					assignedKeys.put(
-						new ComparableReferenceKey(previousReferenceKey),
+						// the ORIGINAL key of this reference - `previousReferenceKey` was assigned from it above
+						new ComparableReferenceKey(referenceKey),
 						reference.getReferenceKey()
 					);
 				}
@@ -360,6 +406,57 @@ public class ReferencesStoragePart implements EntityStoragePart {
 				Collections.emptyMap() : assignedKeys;
 		}
 		return Collections.emptyMap();
+	}
+
+	/**
+	 * Returns true when {@link #assignMissingIdsAndSort()} has to give the reference a new internal primary key: it
+	 * has none yet, or the one it carries was not found among the references of the entity and must be reassigned.
+	 *
+	 * @param referenceKey           the key of the reference
+	 * @param refKeysForReassignment the keys whose known internal primary key must be reassigned
+	 * @return true when the reference needs a new internal primary key
+	 */
+	private static boolean needsPrimaryKey(
+		@Nonnull ReferenceKey referenceKey,
+		@Nonnull Set<ComparableReferenceKey> refKeysForReassignment
+	) {
+		return !referenceKey.isKnownInternalPrimaryKey()
+			|| ComparableReferenceKey.containsEquivalent(refKeysForReassignment, referenceKey);
+	}
+
+	/**
+	 * Refuses the assignment of {@link #assignMissingIdsAndSort()} before it renumbers anything when fewer internal
+	 * primary keys are left below `Integer.MAX_VALUE` than references need one. The keys are persisted with the
+	 * entity and never reused, so a key past the limit would wrap into the negative range, where a reference reads as
+	 * one that has no key yet.
+	 *
+	 * @param references             the references of the entity
+	 * @param refKeysForReassignment the keys whose known internal primary key must be reassigned
+	 * @throws IdentifierOverflowException when the keys left do not suffice
+	 */
+	private void assertPrimaryKeysLeft(
+		@Nonnull Reference[] references,
+		@Nonnull Set<ComparableReferenceKey> refKeysForReassignment
+	) {
+		int needed = 0;
+		for (final Reference reference : references) {
+			if (needsPrimaryKey(reference.getReferenceKey(), refKeysForReassignment)) {
+				needed++;
+			}
+		}
+		if (needed > Integer.MAX_VALUE - this.lastUsedPrimaryKey) {
+			throw new IdentifierOverflowException(
+				"The internal reference primary keys of the entity with primary key " + this.entityPrimaryKey +
+					" are exhausted: the last one used is " + this.lastUsedPrimaryKey + " and " + needed +
+					" references need a new one, but no key above " + Integer.MAX_VALUE + " exists and the next one " +
+					"would wrap into the negative range. The keys are persisted with the entity and never reused, " +
+					"so a restart does not reset them - the entity must be removed and inserted again.",
+				"The internal primary keys of the references of the entity with primary key " +
+					this.entityPrimaryKey + " are exhausted - every reference the entity has ever had used one up. " +
+					"They are persisted with the entity and never reused, so a restart does not help - remove the " +
+					"entity and insert it again."
+			);
+		}
 	}
 
 	/**
@@ -453,6 +550,31 @@ public class ReferencesStoragePart implements EntityStoragePart {
 	}
 
 	/**
+	 * Locates the start of the contiguous run of references to one target in the current sorted array.
+	 *
+	 * @param referenceName the reference name to look up
+	 * @param targetPrimaryKey the primary key of the referenced entity
+	 * @return the first matching index, or the insertion point if the run is absent
+	 */
+	public int findReferenceGroupStart(@Nonnull String referenceName, int targetPrimaryKey) {
+		assertReferenceNameDecoded(referenceName);
+		final Reference[] refs = getReferences();
+		int from = 0;
+		int to = refs.length;
+		while (from < to) {
+			final int middle = (from + to) >>> 1;
+			final ReferenceKey key = refs[middle].getReferenceKey();
+			final int nameComparison = key.referenceName().compareTo(referenceName);
+			if (nameComparison < 0 || (nameComparison == 0 && key.primaryKey() < targetPrimaryKey)) {
+				from = middle + 1;
+			} else {
+				to = middle;
+			}
+		}
+		return from;
+	}
+
+	/**
 	 * Returns reference array as collection so it can be easily used in {@link Entity}.
 	 */
 	@Nonnull
@@ -487,68 +609,6 @@ public class ReferencesStoragePart implements EntityStoragePart {
 	}
 
 	/**
-	 * Returns array of distinct primary keys of all referenced entities of particular `referenceName`.
-	 */
-	@Nonnull
-	public int[] getDistinctReferencedIds(@Nonnull String referenceName) {
-		final ReferenceRange range = findReferenceRange(referenceName);
-		if (range == null) {
-			return ArrayUtils.EMPTY_INT_ARRAY;
-		}
-
-		final int[] refIds = new int[range.maxSize()];
-		int index = 0;
-		for (int i = range.start(); i < range.refs().length && i < range.end(); i++) {
-			final Reference ref = range.refs()[i];
-			if (referenceName.equals(ref.getReferenceName())) {
-				if (ref.exists() && (index == 0 || refIds[index - 1] != ref.getReferencedPrimaryKey())) {
-					refIds[index++] = ref.getReferencedPrimaryKey();
-				}
-			} else {
-				break;
-			}
-		}
-
-		return refIds.length == index ? refIds : Arrays.copyOf(refIds, index);
-	}
-
-	/**
-	 * Returns array of distinct primary keys of all referenced entity groups of particular `referenceName`.
-	 */
-	@Nonnull
-	public int[] getDistinctReferencedGroupIds(@Nonnull String referenceName) {
-		final ReferenceRange range = findReferenceRange(referenceName);
-		if (range == null) {
-			return ArrayUtils.EMPTY_INT_ARRAY;
-		}
-
-		final int[] refIds = new int[range.maxSize()];
-		int index = 0;
-		for (int i = range.start(); i < range.refs().length && i < range.end(); i++) {
-			final Reference ref = range.refs()[i];
-			if (referenceName.equals(ref.getReferenceName())) {
-				if (ref.exists() && ref.getGroup().isPresent()) {
-					final int groupId = ref.getGroup().get().getPrimaryKeyOrThrowException();
-					final InsertionPosition position = ArrayUtils.computeInsertPositionOfIntInOrderedArray(
-						groupId, refIds, 0, index);
-					if (!position.alreadyPresent()) {
-						System.arraycopy(
-							refIds, position.position(), refIds, position.position() + 1,
-							index - position.position()
-						);
-						refIds[position.position()] = groupId;
-						index++;
-					}
-				}
-			} else {
-				break;
-			}
-		}
-
-		return refIds.length == index ? refIds : Arrays.copyOf(refIds, index);
-	}
-
-	/**
 	 * Computes the start and end positions of references matching the given `referenceName`
 	 * within the sorted references array using binary search boundaries.
 	 *
@@ -568,12 +628,13 @@ public class ReferencesStoragePart implements EntityStoragePart {
 			new ReferenceKey(referenceName, Integer.MIN_VALUE, Integer.MIN_VALUE),
 			refs, FULL_COMPARISON_FUNCTION
 		).position();
-		final int endPosition = ArrayUtils.computeInsertPositionOfObjInOrderedArray(
+		final InsertionPosition endPosition = ArrayUtils.computeInsertPositionOfObjInOrderedArray(
 			new ReferenceKey(referenceName, Integer.MAX_VALUE, Integer.MAX_VALUE),
 			refs, FULL_COMPARISON_FUNCTION
-		).position();
+		);
 
-		return new ReferenceRange(refs, startPosition, endPosition);
+		// If a reference equals the upper search key, include it in the range.
+		return new ReferenceRange(refs, startPosition, endPosition.position() + (endPosition.alreadyPresent() ? 1 : 0));
 	}
 
 	/**
@@ -752,12 +813,33 @@ public class ReferencesStoragePart implements EntityStoragePart {
 			Assert.isPremiseValid(
 				index + 1 == theReferences.length ||
 					!theReferences[index + 1].getReferenceKey().equals(referenceKey),
-				() -> "There is more than one reference " + referenceKey + " for entity `" + this.entityPrimaryKey + "`!"
+				() -> "There is more than one reference " + referenceKey +
+					" for entity `" + this.entityPrimaryKey + "`!"
 			);
 			return Optional.of(theReferences[index]);
 		} else {
 			return Optional.of(theReferences[index]);
 		}
+	}
+
+	/**
+	 * Finds the reference identified by `referenceKey` in this container, **including one that has been
+	 * dropped**.
+	 *
+	 * {@link #findReference(ReferenceKey)} collapses "this container never held such a reference" and "it held
+	 * one and the batch removed it" into the same empty result, which is the right reading for a caller that
+	 * wants a usable reference. A caller that needs to tell a *stale key* from a *removal* cannot use it: a
+	 * batch removing a reference would look indistinguishable from one naming a key the container cannot
+	 * resolve. This accessor answers the position question instead and leaves the `exists()` decision to the
+	 * caller.
+	 *
+	 * @param referenceKey the key to locate
+	 * @return the reference the key resolves to, dropped or not, or `null` when the container holds none
+	 */
+	@Nullable
+	public Reference findReferenceIncludingDropped(@Nonnull ReferenceKey referenceKey) {
+		final int index = findReferenceIndex(referenceKey);
+		return index < 0 ? null : getReferences()[index];
 	}
 
 	/**
@@ -887,6 +969,27 @@ public class ReferencesStoragePart implements EntityStoragePart {
 		}
 
 		return replaced;
+	}
+
+	/**
+	 * Replaces the keys of live mirror rows after their primaries have been assigned. Resolving all replacements
+	 * against the original keys allows two rows of one target to be rekeyed even if their keys overlap.
+	 *
+	 * @param replacements exact mirror keys before and after reconciliation
+	 */
+	public void replaceReferenceKeys(@Nonnull Map<ReferenceKey, ReferenceKey> replacements) {
+		final Reference[] references = getReferencesForUpdate();
+		for (int i = 0; i < references.length; i++) {
+			final Reference reference = references[i];
+			final ReferenceKey originalKey = reference.getReferenceKey();
+			final ReferenceKey replacement = reference.exists() ? replacements.get(originalKey) : null;
+			if (replacement != null && replacement.internalPrimaryKey() != originalKey.internalPrimaryKey()) {
+				references[i] = new Reference(replacement.internalPrimaryKey(), reference);
+				this.lastUsedPrimaryKey = Math.max(this.lastUsedPrimaryKey, replacement.internalPrimaryKey());
+				this.dirty = true;
+			}
+		}
+		Arrays.sort(references, ReferenceContract.FULL_COMPARATOR);
 	}
 
 	/**

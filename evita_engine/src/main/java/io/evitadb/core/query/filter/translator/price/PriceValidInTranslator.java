@@ -33,11 +33,10 @@ import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.query.algebra.infra.SkipFormula;
 import io.evitadb.core.query.algebra.prefetch.EntityFilteringFormula;
-import io.evitadb.core.query.algebra.prefetch.SelectionFormula;
 import io.evitadb.core.query.algebra.utils.FormulaFactory;
+import io.evitadb.core.query.algebra.price.predicate.PricePredicate;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.translator.FilteringConstraintTranslator;
-import io.evitadb.core.query.filter.translator.price.alternative.SellingPriceAvailableBitmapFilter;
 import io.evitadb.core.query.sort.price.translator.PriceDiscountTranslator;
 import io.evitadb.function.TriFunction;
 
@@ -58,6 +57,16 @@ import static java.util.Optional.ofNullable;
 public class PriceValidInTranslator extends AbstractPriceRelatedConstraintTranslator<PriceValidIn> {
 	static final PriceValidInTranslator INSTANCE = new PriceValidInTranslator();
 
+	/**
+	 * Builds the validity filter with the price lists and currency resolved in the constraint's conjunction.
+	 * Collection queries can use the prefetched alternative when the local criteria match the selling-price context.
+	 * Catalog-wide queries evaluate the filter on prefetched entities.
+	 *
+	 * @param priceValidIn    the validity constraint
+	 * @param filterByVisitor visitor resolving the conjunction and available indexes
+	 * @return the validity filter, an empty formula for empty lists, or a skip formula when a range constraint
+	 *         applies the validity restriction
+	 */
 	@Nonnull
 	@Override
 	public Formula translate(@Nonnull PriceValidIn priceValidIn, @Nonnull FilterByVisitor filterByVisitor) {
@@ -81,18 +90,17 @@ public class PriceValidInTranslator extends AbstractPriceRelatedConstraintTransl
 				.map(PriceInCurrency::getCurrency)
 				.orElse(null);
 
+			final boolean collectHistogram = filterByVisitor.isHistogramSideOutputApplicable();
 			if (filterByVisitor.isEntityTypeKnown()) {
 				final Formula filteringFormula = PriceListCompositionTerminationVisitor.translate(
 					createFormula(filterByVisitor, theMoment, isNow, priceLists, currency),
 					priceLists, currency, theMoment, filterByVisitor.getQueryPriceMode(), null,
-					filterByVisitor.isHistogramSideOutputApplicable()
+					collectHistogram
 				);
-				if (filterByVisitor.isPrefetchPossible()) {
-					return new SelectionFormula(
-						filteringFormula,
-						new SellingPriceAvailableBitmapFilter(
-							filterByVisitor.getEvitaRequest().getFetchesAdditionalPriceLists()
-						)
+				if (isSellingPricePrefetchPossible(filterByVisitor, priceLists, currency, theMoment)) {
+					return withPrefetchAlternative(
+						filterByVisitor, filteringFormula,
+						PricePredicate.ALL_CONTRACT_FILTER, collectHistogram
 					);
 				} else {
 					return filteringFormula;
@@ -100,9 +108,7 @@ public class PriceValidInTranslator extends AbstractPriceRelatedConstraintTransl
 			} else {
 				return new EntityFilteringFormula(
 					"price valid in filter",
-					new SellingPriceAvailableBitmapFilter(
-						filterByVisitor.getEvitaRequest().getFetchesAdditionalPriceLists()
-					)
+					createCatalogWidePriceFilter(filterByVisitor, priceLists, currency, theMoment)
 				);
 			}
 		}

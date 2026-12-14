@@ -23,6 +23,7 @@
 
 package io.evitadb.externalApi.rest.api.catalog;
 
+import io.evitadb.api.CatalogState;
 import io.evitadb.api.exception.CatalogGoingLiveException;
 import io.evitadb.api.requestResponse.cdc.ChangeSystemCapture;
 import io.evitadb.api.requestResponse.cdc.HostSystemEvent;
@@ -49,10 +50,12 @@ import java.util.concurrent.Flow.Subscription;
  *   engine mutations (default `ENGINE` area). The pre-existing branches handle catalog
  *   schema create / duplicate / rename / modify / mutability / state / removal.
  * - {@link HostSystemEvent} — host-local, non-replicable host events delivered when
- *   the subscription opted into the `HOST` area. These are the authoritative
- *   "catalog X is now usable / now gone on this host" signals and are required to recover
- *   from boot-time auto-upgrade and other transient-state transitions where the engine
- *   mutation alone does not announce settlement. The
+ *   the subscription opted into the `HOST` area. They report "catalog X is now usable / now gone
+ *   on this host" and are required to recover from boot-time auto-upgrade and other
+ *   transient-state transitions where the engine mutation alone does not announce settlement.
+ *   They may arrive after later engine mutations, so an inactive or removed report withdraws
+ *   endpoints only when {@link RestManager#getCatalogState(String)} shows no active catalog
+ *   under that name any more. The
  *   {@link HostSystemEvent.CatalogSchemaUpdated} variant is the coalesced schema-refresh
  *   signal, replacing the per-mutation reactions to `ModifyCatalogSchemaMutation` and
  *   `SetCatalogMutabilityMutation`.
@@ -81,57 +84,76 @@ public class SystemRestRefreshingObserver implements Subscriber<ChangeSystemCapt
 	public void onNext(ChangeSystemCapture item) {
 		try {
 			final SystemCaptureBody body = item.body();
-			if (body instanceof CreateCatalogSchemaMutation ccsm) {
-				// if the catalog schema is created, we need to register it
-				if (this.restManager.registerCatalog(ccsm.getCatalogName())) {
-					this.restManager.emitObservabilityEvents(ccsm.getCatalogName());
+			switch (body) {
+				case CreateCatalogSchemaMutation ccsm -> {
+					// if the catalog schema is created, we need to register it
+					if (this.restManager.registerCatalog(ccsm.getCatalogName())) {
+						this.restManager.emitObservabilityEvents(ccsm.getCatalogName());
+					}
 				}
-			} else if (body instanceof DuplicateCatalogMutation duplicate) {
-				// if the catalog schema is duplicated, we need to register the new one
-				if (this.restManager.registerCatalog(duplicate.getNewCatalogName())) {
-					this.restManager.emitObservabilityEvents(duplicate.getNewCatalogName());
+				case DuplicateCatalogMutation duplicate -> {
+					// if the catalog schema is duplicated, we need to register the new one
+					if (this.restManager.registerCatalog(duplicate.getNewCatalogName())) {
+						this.restManager.emitObservabilityEvents(duplicate.getNewCatalogName());
+					}
 				}
-			} else if (body instanceof ModifyCatalogSchemaNameMutation mcsnm) {
-				// remove the old catalog and register the new one
-				this.restManager.unregisterCatalog(mcsnm.getCatalogName());
-				if (mcsnm.isOverwriteTarget()) {
-					this.restManager.unregisterCatalog(mcsnm.getNewCatalogName());
+				case ModifyCatalogSchemaNameMutation mcsnm -> {
+					// Keep the target routed while its replacement is built.
+					// Refresh also registers a previously absent name.
+					boolean published = false;
+					try {
+						published = this.restManager.refreshCatalog(mcsnm.getNewCatalogName());
+						if (published) {
+							this.restManager.emitObservabilityEvents(mcsnm.getNewCatalogName());
+						}
+					} finally {
+						try {
+							// A failed replacement must not keep serving the catalog the engine removed.
+							if (!published) {
+								this.restManager.unregisterCatalog(mcsnm.getNewCatalogName());
+							}
+						} finally {
+							this.restManager.unregisterCatalog(mcsnm.getCatalogName());
+						}
+					}
 				}
-				if (this.restManager.registerCatalog(mcsnm.getNewCatalogName())) {
-					this.restManager.emitObservabilityEvents(mcsnm.getNewCatalogName());
+				case SetCatalogStateMutation setState -> {
+					// the engine mutation merely records intent; the authoritative "is the catalog
+					// usable now?" signal arrives as a `CatalogInstalledIntoLiveView` host event after
+					// the state transition completes. We deactivate eagerly here (active=false) but
+					// defer activation to the host event branch below.
+					if (!setState.isActive()) {
+						this.restManager.unregisterCatalog(setState.getCatalogName());
+					}
 				}
-			} else if (body instanceof SetCatalogStateMutation setState) {
-				// the engine mutation merely records intent; the authoritative "is the catalog
-				// usable now?" signal arrives as a `CatalogInstalledIntoLiveView` host event after
-				// the state transition completes. We deactivate eagerly here (active=false) but
-				// defer activation to the host event branch below.
-				if (!setState.isActive()) {
-					this.restManager.unregisterCatalog(setState.getCatalogName());
+				case RemoveCatalogSchemaMutation rccs ->
+					// the engine mutation marks intent to delete; actual removal from the live view is
+					// confirmed by the `CatalogRemovedFromLiveView` host event below.
+					this.restManager.unregisterCatalog(rccs.getCatalogName());
+				case UpgradeCatalogFormatMutation upgrade -> {
+					// defensive — the host event (`CatalogInstalledIntoLiveView`) is the primary signal
+					// for the actual register/refresh, but if the engine emits the upgrade mutation
+					// first and we already have an endpoint for the catalog, refresh it so consumers
+					// don't see a stale schema until the host event arrives.
+					if (this.restManager.refreshCatalog(upgrade.getCatalogName())) {
+						this.restManager.emitObservabilityEvents(upgrade.getCatalogName());
+					}
 				}
-			} else if (body instanceof RemoveCatalogSchemaMutation rccs) {
-				// the engine mutation marks intent to delete; actual removal from the live view is
-				// confirmed by the `CatalogRemovedFromLiveView` host event below.
-				this.restManager.unregisterCatalog(rccs.getCatalogName());
-			} else if (body instanceof UpgradeCatalogFormatMutation upgrade) {
-				// defensive — the host event (`CatalogInstalledIntoLiveView`) is the primary signal
-				// for the actual register/refresh, but if the engine emits the upgrade mutation
-				// first and we already have an endpoint for the catalog, refresh it so consumers
-				// don't see a stale schema until the host event arrives.
-				if (this.restManager.refreshCatalog(upgrade.getCatalogName())) {
-					this.restManager.emitObservabilityEvents(upgrade.getCatalogName());
+				case HostSystemEvent.CatalogSchemaUpdated schemaUpdated -> {
+					// Coalesced schema-refresh signal. Replaces the per-mutation
+					// `ModifyCatalogSchemaMutation` / `SetCatalogMutabilityMutation` reactions that
+					// each triggered a full REST schema rebuild.
+					if (this.restManager.refreshCatalog(schemaUpdated.catalogName())) {
+						this.restManager.emitObservabilityEvents(schemaUpdated.catalogName());
+					}
 				}
-			} else if (body instanceof HostSystemEvent.CatalogSchemaUpdated schemaUpdated) {
-				// Coalesced schema-refresh signal. Replaces the per-mutation
-				// `ModifyCatalogSchemaMutation` / `SetCatalogMutabilityMutation` reactions that
-				// each triggered a full REST schema rebuild.
-				if (this.restManager.refreshCatalog(schemaUpdated.catalogName())) {
-					this.restManager.emitObservabilityEvents(schemaUpdated.catalogName());
-				}
-			} else if (body instanceof HostSystemEvent.CatalogInstalledIntoLiveView installed) {
-				handleCatalogInstalled(installed);
-			} else if (body instanceof HostSystemEvent.CatalogRemovedFromLiveView removed) {
-				// the catalog is gone from the live view on this host — drop its REST endpoints
-				this.restManager.unregisterCatalog(removed.catalogName());
+				case HostSystemEvent.CatalogInstalledIntoLiveView installed -> handleCatalogInstalled(installed);
+				case HostSystemEvent.CatalogRemovedFromLiveView removed ->
+					// Drop endpoints only if the name still refers to a non-active or absent catalog.
+					unregisterCatalogIfInactive(removed.catalogName());
+				// every other capture body (and a header-only capture, whose body is NULL) describes a
+				// change the REST endpoint registry does not react to
+				case null, default -> { }
 			}
 		} catch (CatalogGoingLiveException ignored) {
 			// catalog is going live, we cannot update its REST schema now
@@ -150,7 +172,7 @@ public class SystemRestRefreshingObserver implements Subscriber<ChangeSystemCapt
 	 * and we either register it (first time we see it) or refresh it (already registered,
 	 * pick up the new live reference). For non-active settled states (`INACTIVE`,
 	 * `OUT_OF_DATE`, `CORRUPTED`, `MISSING`) the catalog is no longer addressable via REST
-	 * and we unregister it.
+	 * and we unregister it unless the engine already binds an active successor under that name.
 	 *
 	 * @param installed the host event reporting the settled state
 	 */
@@ -167,17 +189,38 @@ public class SystemRestRefreshingObserver implements Subscriber<ChangeSystemCapt
 			}
 		} else {
 			// settled into a non-queryable state (INACTIVE / MISSING / CORRUPTED / OUT_OF_DATE)
+			unregisterCatalogIfInactive(catalogName);
+		}
+	}
+
+	/**
+	 * Removes endpoints only when the engine no longer binds an active catalog under this name.
+	 * Host delivery can follow a later engine mutation that already published a successor's endpoints, so the
+	 * event's older view alone must not withdraw them.
+	 *
+	 * @param catalogName name reported inactive or removed by a host event
+	 */
+	private void unregisterCatalogIfInactive(@Nonnull String catalogName) {
+		if (!this.restManager.getCatalogState(catalogName).map(CatalogState::isActive).orElse(false)) {
 			this.restManager.unregisterCatalog(catalogName);
 		}
 	}
 
+	/**
+	 * Records a failed catalog routing subscription.
+	 *
+	 * @param throwable cause of the subscription failure
+	 */
 	@Override
-	public void onError(Throwable throwable) {
-		// do nothing, there are no resources to free, logging happens in the caller
+	public void onError(@Nonnull Throwable throwable) {
+		this.restManager.catalogRoutingSubscriptionTerminated(throwable);
 	}
 
+	/**
+	 * Records normal completion of the catalog routing subscription.
+	 */
 	@Override
 	public void onComplete() {
-		// do nothing, there are no resources to free
+		this.restManager.catalogRoutingSubscriptionTerminated(null);
 	}
 }

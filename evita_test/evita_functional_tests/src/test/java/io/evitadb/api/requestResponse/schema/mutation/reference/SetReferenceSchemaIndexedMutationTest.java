@@ -28,54 +28,48 @@ import io.evitadb.api.requestResponse.cdc.Operation;
 import io.evitadb.api.requestResponse.mutation.conflict.CollectionConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContext;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
-import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
+import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
+import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;
+import io.evitadb.api.requestResponse.schema.AttributeUniquenessType;
+import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
-import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
-import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
-import io.evitadb.api.requestResponse.schema.builder.InternalSchemaBuilderHelper.MutationCombinationResult;
-import io.evitadb.api.requestResponse.schema.AttributeUniquenessType;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexType;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
+import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
+import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
+import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract.AttributeInheritanceBehavior;
+import io.evitadb.api.requestResponse.schema.builder.InternalSchemaBuilderHelper.MutationCombinationResult;
 import io.evitadb.api.requestResponse.schema.dto.AttributeSchema;
+import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.schema.dto.ReferenceSchema;
 import io.evitadb.api.requestResponse.schema.dto.ReflectedReferenceSchema;
 import io.evitadb.api.requestResponse.schema.mutation.LocalEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.ReferenceSchemaMutator.ConsistencyChecks;
-import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedAttributeUniquenessType;
 import io.evitadb.dataType.Scope;
+import io.evitadb.utils.NamingConvention;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
-import io.evitadb.utils.NamingConvention;
-import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;
-
+import javax.annotation.Nonnull;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.junit.jupiter.api.Tag;
 
 import static io.evitadb.api.requestResponse.schema.mutation.reference.CreateReferenceSchemaMutationTest.REFERENCE_NAME;
 import static io.evitadb.api.requestResponse.schema.mutation.reference.CreateReferenceSchemaMutationTest.createExistingReferenceSchema;
 import static io.evitadb.api.requestResponse.schema.mutation.reference.CreateReferenceSchemaMutationTest.createExistingReflectedReferenceSchema;
-import static java.util.Optional.of;
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.test.TestTags.CONTRACT;
-import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.TestTags.REFERENCE;
+import static io.evitadb.test.TestTags.SCHEMA;
+import static java.util.Optional.of;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Tests for {@link SetReferenceSchemaIndexedMutation} verifying indexed flag mutations,
@@ -144,9 +138,10 @@ class SetReferenceSchemaIndexedMutationTest {
 		@Test
 		@DisplayName("should not throw NPE when this.indexedInScopes is null but existing is non-null")
 		void shouldNotThrowNpeWhenThisIndexedInScopesIsNullButExistingIsNonNull() {
+			// declaring no components, the mutation determines the components on its own and replaces the existing one
 			final SetReferenceSchemaIndexedMutation mutation =
 				new SetReferenceSchemaIndexedMutation(
-					REFERENCE_NAME, (ScopedReferenceIndexType[]) null
+					REFERENCE_NAME, null, ScopedReferenceIndexedComponents.EMPTY
 				);
 			final SetReferenceSchemaIndexedMutation existingMutation =
 				new SetReferenceSchemaIndexedMutation(
@@ -173,6 +168,142 @@ class SetReferenceSchemaIndexedMutationTest {
 			assertNull(
 				((SetReferenceSchemaIndexedMutation) result.current()[0]).getIndexedInScopes()
 			);
+		}
+
+		@Test
+		@DisplayName("should keep only the components of a mutation setting them when one leaving components follows")
+		void shouldKeepOnlyComponentsOfMutationOverriddenByOneLeavingComponents() {
+			// inheriting the index types without components leaves the components as the existing mutation makes
+			// them; its index types are overridden, but they would still merge into a later index declaration
+			final SetReferenceSchemaIndexedMutation leavingComponents =
+				new SetReferenceSchemaIndexedMutation(REFERENCE_NAME, (ScopedReferenceIndexType[]) null);
+			final SetReferenceSchemaIndexedMutation declaringComponents = new SetReferenceSchemaIndexedMutation(
+				REFERENCE_NAME,
+				new ScopedReferenceIndexType[]{new ScopedReferenceIndexType(Scope.LIVE, ReferenceIndexType.FOR_FILTERING)},
+				new ScopedReferenceIndexedComponents[]{
+					new ScopedReferenceIndexedComponents(
+						Scope.LIVE,
+						new ReferenceIndexedComponents[]{
+							ReferenceIndexedComponents.REFERENCED_ENTITY, ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY
+						}
+					)
+				}
+			);
+
+			final MutationCombinationResult<LocalEntitySchemaMutation> result = leavingComponents.combineWith(
+				Mockito.mock(CatalogSchemaContract.class), Mockito.mock(EntitySchemaContract.class), declaringComponents
+			);
+
+			assertNotNull(result);
+			assertEquals(
+				new SetReferenceSchemaIndexedMutation(
+					REFERENCE_NAME,
+					null,
+					new ScopedReferenceIndexedComponents[]{
+						new ScopedReferenceIndexedComponents(
+							Scope.LIVE,
+							new ReferenceIndexedComponents[]{
+								ReferenceIndexedComponents.REFERENCED_ENTITY,
+								ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY
+							}
+						)
+					}
+				),
+				result.origin()
+			);
+			assertArrayEquals(new LocalEntitySchemaMutation[]{leavingComponents}, result.current());
+			// the rewritten mutation declares no index types and is left as it is, so the two do not meet forever
+			assertNull(
+				leavingComponents.combineWith(
+					Mockito.mock(CatalogSchemaContract.class), Mockito.mock(EntitySchemaContract.class), result.origin()
+				)
+			);
+		}
+
+		@Test
+		@DisplayName("should make a mutation declaring index types declare none when one leaving components follows")
+		void shouldDeclareNoIndexTypesInMutationOverriddenByOneLeavingComponents() {
+			// the index types of the existing mutation are overridden, but they would still merge into a later index
+			// declaration - only the components it makes inherited outlive them, which takes declared index types
+			final SetReferenceSchemaIndexedMutation leavingComponents =
+				new SetReferenceSchemaIndexedMutation(REFERENCE_NAME, (ScopedReferenceIndexType[]) null);
+			final SetReferenceSchemaIndexedMutation inheritingComponents = new SetReferenceSchemaIndexedMutation(
+				REFERENCE_NAME,
+				new ScopedReferenceIndexType[]{
+					new ScopedReferenceIndexType(Scope.LIVE, ReferenceIndexType.FOR_FILTERING)
+				}
+			);
+
+			final MutationCombinationResult<LocalEntitySchemaMutation> result = leavingComponents.combineWith(
+				Mockito.mock(CatalogSchemaContract.class),
+				Mockito.mock(EntitySchemaContract.class),
+				inheritingComponents
+			);
+
+			assertNotNull(result);
+			assertEquals(
+				new SetReferenceSchemaIndexedMutation(REFERENCE_NAME, ScopedReferenceIndexType.EMPTY, null),
+				result.origin()
+			);
+			assertArrayEquals(new LocalEntitySchemaMutation[]{leavingComponents}, result.current());
+			// the rewritten mutation declares no index types and is left as it is, so the two do not meet forever
+			assertNull(
+				leavingComponents.combineWith(
+					Mockito.mock(CatalogSchemaContract.class), Mockito.mock(EntitySchemaContract.class), result.origin()
+				)
+			);
+		}
+
+		@Test
+		@DisplayName("should replace a mutation leaving the components with a later one setting them")
+		void shouldReplaceMutationLeavingComponentsWithLaterOneSettingThem() {
+			// the later mutation declares the index types, so nothing the existing one leaves outlives it
+			final SetReferenceSchemaIndexedMutation leavingComponents =
+				new SetReferenceSchemaIndexedMutation(REFERENCE_NAME, (ScopedReferenceIndexType[]) null);
+			final ScopedReferenceIndexType[] liveIndexType = {
+				new ScopedReferenceIndexType(Scope.LIVE, ReferenceIndexType.FOR_FILTERING)
+			};
+			final SetReferenceSchemaIndexedMutation declaringComponents = new SetReferenceSchemaIndexedMutation(
+				REFERENCE_NAME,
+				liveIndexType,
+				new ScopedReferenceIndexedComponents[]{
+					new ScopedReferenceIndexedComponents(
+						Scope.LIVE, new ReferenceIndexedComponents[]{ReferenceIndexedComponents.REFERENCED_ENTITY}
+					)
+				}
+			);
+			final SetReferenceSchemaIndexedMutation inheritingComponents =
+				new SetReferenceSchemaIndexedMutation(REFERENCE_NAME, liveIndexType);
+
+			for (SetReferenceSchemaIndexedMutation laterMutation : List.of(declaringComponents, inheritingComponents)) {
+				final MutationCombinationResult<LocalEntitySchemaMutation> result = laterMutation.combineWith(
+					Mockito.mock(CatalogSchemaContract.class),
+					Mockito.mock(EntitySchemaContract.class),
+					leavingComponents
+				);
+
+				assertNotNull(result, laterMutation.toString());
+				assertNull(result.origin(), laterMutation.toString());
+				assertArrayEquals(new LocalEntitySchemaMutation[]{laterMutation}, result.current());
+			}
+		}
+
+		@Test
+		@DisplayName("should replace an equal mutation leaving the components")
+		void shouldReplaceEqualMutationLeavingComponents() {
+			final SetReferenceSchemaIndexedMutation mutation =
+				new SetReferenceSchemaIndexedMutation(REFERENCE_NAME, (ScopedReferenceIndexType[]) null);
+			final SetReferenceSchemaIndexedMutation existingMutation =
+				new SetReferenceSchemaIndexedMutation(REFERENCE_NAME, (ScopedReferenceIndexType[]) null);
+
+			final MutationCombinationResult<LocalEntitySchemaMutation> result = mutation.combineWith(
+				Mockito.mock(CatalogSchemaContract.class), Mockito.mock(EntitySchemaContract.class), existingMutation
+			);
+
+			assertNotNull(result);
+			assertNull(result.origin());
+			assertNotNull(result.current());
+			assertSame(mutation, result.current()[0]);
 		}
 
 		@Test
@@ -307,6 +438,7 @@ class SetReferenceSchemaIndexedMutationTest {
 								)
 							},
 							new Scope[]{Scope.LIVE},
+							null,
 							Scope.NO_SCOPE,
 							false, false, false,
 							Integer.class, null, 0,
@@ -381,6 +513,7 @@ class SetReferenceSchemaIndexedMutationTest {
 								)
 							},
 							new Scope[]{Scope.LIVE},
+							null,
 							Scope.NO_SCOPE,
 							false, false, false,
 							Integer.class, null, 0,
@@ -453,6 +586,7 @@ class SetReferenceSchemaIndexedMutationTest {
 								)
 							},
 							new Scope[]{Scope.LIVE},
+							null,
 							Scope.NO_SCOPE,
 							false, false, false,
 							Integer.class, null, 0,
@@ -565,6 +699,238 @@ class SetReferenceSchemaIndexedMutationTest {
 		}
 
 		@Test
+		@DisplayName("should default components for an indexed scope the supplied array omits")
+		void shouldDefaultComponentsForIndexedScopeMissingFromSuppliedArray() {
+			// The components array is all-or-nothing today: `null` makes the mutation derive defaults for every
+			// indexed scope, while a non-null array is taken verbatim and any indexed scope it does not name ends
+			// up with NO components. That state is not merely cosmetic - indexed components are what decide
+			// whether reduced indexes are built at all, so the reference comes out claiming to be indexed in LIVE
+			// while silently indexing nothing there.
+			//
+			// The array below names ARCHIVED only, exactly as the builder forwards it when a reference that is
+			// already indexed somewhere gains a further scope.
+			final SetReferenceSchemaIndexedMutation mutation =
+				new SetReferenceSchemaIndexedMutation(
+					REFERENCE_NAME,
+					new ScopedReferenceIndexType[]{
+						new ScopedReferenceIndexType(
+							Scope.LIVE, ReferenceIndexType.FOR_FILTERING_AND_PARTITIONING
+						),
+						new ScopedReferenceIndexType(
+							Scope.ARCHIVED, ReferenceIndexType.FOR_FILTERING_AND_PARTITIONING
+						)
+					},
+					new ScopedReferenceIndexedComponents[]{
+						new ScopedReferenceIndexedComponents(
+							Scope.ARCHIVED,
+							new ReferenceIndexedComponents[]{ReferenceIndexedComponents.REFERENCED_ENTITY}
+						)
+					}
+				);
+
+			final ReferenceSchemaContract mutatedSchema =
+				mutation.mutate(
+					Mockito.mock(EntitySchemaContract.class),
+					createExistingReferenceSchema()
+				);
+
+			assertNotNull(mutatedSchema);
+			assertEquals(
+				ReferenceIndexType.FOR_FILTERING_AND_PARTITIONING,
+				mutatedSchema.getReferenceIndexType(Scope.LIVE),
+				"LIVE must carry the index type the mutation set"
+			);
+			assertFalse(
+				mutatedSchema.getIndexedComponents(Scope.LIVE).isEmpty(),
+				"LIVE is indexed, so it must carry indexed components - an indexed scope with none indexes "
+					+ "nothing, and the reference then reports itself indexed while no data reaches an index"
+			);
+			assertTrue(
+				mutatedSchema.getIndexedComponents(Scope.LIVE)
+					.contains(ReferenceIndexedComponents.REFERENCED_ENTITY),
+				"the omitted scope must fall back to the same default an absent array would have produced"
+			);
+			assertEquals(
+				Set.of(ReferenceIndexedComponents.REFERENCED_ENTITY),
+				mutatedSchema.getIndexedComponents(Scope.ARCHIVED),
+				"the scope the array did name must be left exactly as supplied"
+			);
+		}
+
+		@Test
+		@DisplayName("should restore components when a withdrawn scope is indexed again")
+		void shouldRestoreComponentsWhenWithdrawnScopeIsIndexedAgain() {
+			// The sequence a client actually performs, in the two mutations the builder emits for it: a reference
+			// indexed in both scopes has LIVE withdrawn, then given back. The second mutation forwards whatever
+			// components survived the first - which is ARCHIVED's only - so LIVE returns with an index type and
+			// an empty component set. Old partitions stay queryable and new writes are silently not indexed,
+			// which is what makes this quiet enough to ship.
+			//
+			// Built from the un-faceted fixture on purpose: a faceted scope must also be an indexed one, so
+			// withdrawing LIVE from the faceted default fixture would be refused before it could demonstrate
+			// anything about components.
+			final ReferenceSchemaContract bothScopes =
+				new SetReferenceSchemaIndexedMutation(
+					REFERENCE_NAME,
+					new ScopedReferenceIndexType[]{
+						new ScopedReferenceIndexType(
+							Scope.LIVE, ReferenceIndexType.FOR_FILTERING_AND_PARTITIONING
+						),
+						new ScopedReferenceIndexType(
+							Scope.ARCHIVED, ReferenceIndexType.FOR_FILTERING_AND_PARTITIONING
+						)
+					}
+				).mutate(Mockito.mock(EntitySchemaContract.class), createExistingReferenceSchema(false));
+			assertNotNull(bothScopes);
+			assertFalse(
+				bothScopes.getIndexedComponents(Scope.LIVE).isEmpty(),
+				"both scopes must start out with components, or this test proves nothing"
+			);
+
+			// LIVE withdrawn - ARCHIVED alone keeps the reference indexed somewhere
+			final ReferenceSchemaContract archivedOnly =
+				new SetReferenceSchemaIndexedMutation(
+					REFERENCE_NAME,
+					new ScopedReferenceIndexType[]{
+						new ScopedReferenceIndexType(
+							Scope.ARCHIVED, ReferenceIndexType.FOR_FILTERING_AND_PARTITIONING
+						)
+					},
+					toScopedComponents(bothScopes, Scope.ARCHIVED)
+				).mutate(Mockito.mock(EntitySchemaContract.class), bothScopes);
+			assertNotNull(archivedOnly);
+			assertTrue(
+				archivedOnly.getIndexedComponents(Scope.LIVE).isEmpty(),
+				"a withdrawn scope must hold no components"
+			);
+
+			// ... and given back, forwarding the components that survived, exactly as the builder does
+			final ReferenceSchemaContract restored =
+				new SetReferenceSchemaIndexedMutation(
+					REFERENCE_NAME,
+					new ScopedReferenceIndexType[]{
+						new ScopedReferenceIndexType(
+							Scope.LIVE, ReferenceIndexType.FOR_FILTERING_AND_PARTITIONING
+						),
+						new ScopedReferenceIndexType(
+							Scope.ARCHIVED, ReferenceIndexType.FOR_FILTERING_AND_PARTITIONING
+						)
+					},
+					toScopedComponents(archivedOnly, Scope.ARCHIVED)
+				).mutate(Mockito.mock(EntitySchemaContract.class), archivedOnly);
+
+			assertNotNull(restored);
+			assertEquals(
+				ReferenceIndexType.FOR_FILTERING_AND_PARTITIONING,
+				restored.getReferenceIndexType(Scope.LIVE),
+				"LIVE must be indexed again"
+			);
+			assertFalse(
+				restored.getIndexedComponents(Scope.LIVE).isEmpty(),
+				"LIVE must carry components again - restoring the index type without them leaves the reference "
+					+ "indexed in name only, and every write after the restoration goes unindexed"
+			);
+		}
+
+		/**
+		 * Renders one scope's indexed components as the array a builder would forward into the next mutation.
+		 *
+		 * @param schema the schema to read the components from
+		 * @param scope  the scope whose components are forwarded
+		 * @return the components array, carrying that one scope
+		 */
+		@Nonnull
+		private static ScopedReferenceIndexedComponents[] toScopedComponents(
+			@Nonnull ReferenceSchemaContract schema,
+			@Nonnull Scope scope
+		) {
+			return new ScopedReferenceIndexedComponents[]{
+				new ScopedReferenceIndexedComponents(
+					scope,
+					schema.getIndexedComponents(scope).toArray(ReferenceIndexedComponents.EMPTY)
+				)
+			};
+		}
+
+		@Test
+		@DisplayName("should leave the declared components of a reflected reference that inherits its index types again")
+		void shouldLeaveDeclaredComponentsWhenIndexTypesBecomeInherited() {
+			final SetReferenceSchemaIndexedMutation mutation =
+				new SetReferenceSchemaIndexedMutation(REFERENCE_NAME, (ScopedReferenceIndexType[]) null);
+
+			final ReflectedReferenceSchemaContract result = (ReflectedReferenceSchemaContract) mutation.mutate(
+				Mockito.mock(EntitySchemaContract.class), reflectedReferenceDeclaringEntityAndGroupComponents()
+			);
+
+			assertNull(mutation.getIndexedComponentsInScopes());
+			assertTrue(result.isIndexedInherited());
+			assertFalse(result.isIndexedComponentsInherited());
+			assertEquals(
+				Set.of(ReferenceIndexedComponents.REFERENCED_ENTITY, ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY),
+				result.getIndexedComponents(Scope.LIVE)
+			);
+		}
+
+		@Test
+		@DisplayName("should declare no components when inheriting the index types with an empty array, as the WAL holds it")
+		void shouldDeclareNoComponentsWhenIndexTypesBecomeInheritedWithEmptyComponents() {
+			// the form every mutation inheriting the index types had until null components got a meaning of their own;
+			// replaying it must give what it gave when it was written: the declaration cleared, the default restored
+			final SetReferenceSchemaIndexedMutation mutation = new SetReferenceSchemaIndexedMutation(
+				REFERENCE_NAME, null, ScopedReferenceIndexedComponents.EMPTY
+			);
+
+			final ReflectedReferenceSchemaContract result = (ReflectedReferenceSchemaContract) mutation.mutate(
+				Mockito.mock(EntitySchemaContract.class), reflectedReferenceDeclaringEntityAndGroupComponents()
+			);
+
+			assertTrue(result.isIndexedInherited());
+			assertFalse(result.isIndexedComponentsInherited());
+			assertEquals(Set.of(ReferenceIndexedComponents.REFERENCED_ENTITY), result.getIndexedComponents(Scope.LIVE));
+		}
+
+		/**
+		 * Returns a reflected reference bound to its original, both indexed for filtering in `LIVE`, that declares its
+		 * own indexing and the entity and group components.
+		 */
+		@Nonnull
+		private static ReflectedReferenceSchema reflectedReferenceDeclaringEntityAndGroupComponents() {
+			final Map<Scope, ReferenceIndexType> liveScope = Map.of(Scope.LIVE, ReferenceIndexType.FOR_FILTERING);
+			final Map<Scope, Set<ReferenceIndexedComponents>> entityAndGroup = Map.of(
+				Scope.LIVE,
+				Set.of(ReferenceIndexedComponents.REFERENCED_ENTITY, ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY)
+			);
+			final ReferenceSchema original = ReferenceSchema._internalBuild(
+				"originalRef", NamingConvention.generate("originalRef"),
+				null, null,
+				Cardinality.ZERO_OR_MORE,
+				"category", Collections.emptyMap(), true,
+				"categoryGroup", NamingConvention.generate("categoryGroup"), false,
+				liveScope,
+				entityAndGroup,
+				Collections.emptySet(),
+				Collections.emptyMap(),
+				Collections.emptyMap(),
+				Collections.emptyMap(),
+				Collections.emptyMap(),
+				Collections.emptyMap(),
+				ConflictResolutionOverride.INHERITED
+			);
+			return ReflectedReferenceSchema._internalBuild(
+				REFERENCE_NAME, NamingConvention.generate(REFERENCE_NAME),
+				null, null,
+				"category", "originalRef",
+				null,
+				liveScope, entityAndGroup,
+				null, null, null, null,
+				Collections.emptyMap(),
+				Collections.emptyMap(),
+				AttributeInheritanceBehavior.INHERIT_ALL_EXCEPT,
+				null
+			).withReferencedSchema(original);
+		}
+
+		@Test
 		@DisplayName("should default to REFERENCED_ENTITY when no components specified in constructor")
 		void shouldDefaultToReferencedEntityWhenNoComponents() {
 			final SetReferenceSchemaIndexedMutation mutation =
@@ -614,6 +980,54 @@ class SetReferenceSchemaIndexedMutationTest {
 			final ReflectedReferenceSchemaContract reflected =
 				(ReflectedReferenceSchemaContract) mutatedSchema;
 			assertFalse(reflected.isIndexedComponentsInherited());
+		}
+
+		/**
+		 * A reflected reference that was never bound to the reference it reflects cannot resolve its inherited scopes
+		 * - asking throws - and it cannot have indexed anything yet, so there is no stored empty scope to preserve.
+		 * The mutation making its scopes and components explicit must therefore default the scope its components
+		 * leave uncovered without consulting the previous shape.
+		 */
+		@Test
+		@DisplayName("should default an uncovered scope of a reflected reference that is not bound yet")
+		void shouldDefaultAnUncoveredScopeOfANotYetBoundReflectedReference() {
+			final ReflectedReferenceSchema unbound = ReflectedReferenceSchema._internalBuild(
+				REFERENCE_NAME, NamingConvention.generate(REFERENCE_NAME),
+				null, null,
+				"Product", "categories",
+				null,
+				// scopes and components both inherited
+				null, null, null, null, null, null,
+				Collections.emptyMap(),
+				Collections.emptyMap(),
+				AttributeInheritanceBehavior.INHERIT_ALL_EXCEPT,
+				null
+			);
+			assertFalse(unbound.isReflectedReferenceAvailable(), "The premise is a reflected reference not bound yet");
+			assertTrue(unbound.isIndexedInherited(), "The premise is a reflected reference inheriting its scopes");
+
+			final SetReferenceSchemaIndexedMutation mutation = new SetReferenceSchemaIndexedMutation(
+				REFERENCE_NAME,
+				new ScopedReferenceIndexType[]{
+					new ScopedReferenceIndexType(Scope.LIVE, ReferenceIndexType.FOR_FILTERING),
+					new ScopedReferenceIndexType(Scope.ARCHIVED, ReferenceIndexType.FOR_FILTERING)
+				},
+				new ScopedReferenceIndexedComponents[]{
+					new ScopedReferenceIndexedComponents(
+						Scope.LIVE, new ReferenceIndexedComponents[]{ReferenceIndexedComponents.REFERENCED_ENTITY}
+					)
+				}
+			);
+
+			final ReferenceSchemaContract mutatedSchema = assertDoesNotThrow(
+				() -> mutation.mutate(EntitySchema._internalBuild("Category"), unbound)
+			);
+
+			assertEquals(
+				Set.of(ReferenceIndexedComponents.REFERENCED_ENTITY),
+				mutatedSchema.getIndexedComponents(Scope.ARCHIVED),
+				"The scope the explicit components leave uncovered must get the default component"
+			);
 		}
 
 		@Test
@@ -1070,7 +1484,7 @@ class SetReferenceSchemaIndexedMutationTest {
 			);
 
 			assertEquals(1, keys.size());
-			assertInstanceOf(CollectionConflictKey.class, keys.get(0));
+			assertInstanceOf(CollectionConflictKey.class, keys.getFirst());
 		}
 
 		@Test

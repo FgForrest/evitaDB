@@ -92,8 +92,8 @@ filterConstraint
     | 'anyHaving'                           args = filterConstraintListArgs                                 # hierarchyAnyHavingConstraint
     | 'excludingRoot'                       emptyArgs                                                       # hierarchyExcludingRootConstraint
     | 'excluding'                           args = filterConstraintListArgs                                 # hierarchyExcludingConstraint
-    | 'entityHaving'                        args = filterConstraintArgs                                     # entityHavingConstraint
-    | 'groupHaving'                         args = filterConstraintArgs                                     # groupHavingConstraint
+    | 'entityHaving'                        args = filterConstraintListArgs                                 # entityHavingConstraint
+    | 'groupHaving'                         args = filterConstraintListArgs                                 # groupHavingConstraint
     | 'inScope'                             args = inScopeFilterArgs                                        # filterInScopeConstraint
     | 'scope'                               args = valueListArgs                                            # entityScopeConstraint
     ;
@@ -148,7 +148,8 @@ requireConstraint
     | 'referenceContentAllWithAttributes'   (emptyArgs | args = allRefsWithAttributesReferenceContent1Args) # allRefsWithAttributesReferenceContent1Constraint
     | 'referenceContentAllWithAttributes'   args = allRefsWithAttributesReferenceContent2Args               # allRefsWithAttributesReferenceContent2Constraint
     | 'referenceContentAllWithAttributes'   args = allRefsWithAttributesReferenceContent3Args               # allRefsWithAttributesReferenceContent3Constraint
-    | 'referenceContentWithAttributes'      args = singleRefReferenceContent1Args                           # singleRefReferenceContentWithAttributes1Constraint
+    | 'referenceContentWithAttributes' args = singleRefReferenceContentWithAttributeNamesArgs
+        # singleRefReferenceContentWithAttributes1Constraint
     | 'referenceContentWithAttributes'      args = singleRefReferenceContentWithAttributes0Args             # singleRefReferenceContentWithAttributes0Constraint
     | 'referenceContentWithAttributes'      args = singleRefReferenceContentWithAttributes1Args             # singleRefReferenceContentWithAttributes2Constraint
     | 'referenceContentWithAttributes'      args = singleRefReferenceContentWithAttributes2Args             # singleRefReferenceContentWithAttributes3Constraint
@@ -226,7 +227,8 @@ requireConstraint
     | 'hierarchyOfReference'                args = basicHierarchyOfReferenceWithBehaviourArgs               # basicHierarchyOfReferenceWithBehaviourConstraint
     | 'hierarchyOfReference'                args = fullHierarchyOfReferenceArgs                             # fullHierarchyOfReferenceConstraint
     | 'hierarchyOfReference'                args = fullHierarchyOfReferenceWithBehaviourArgs                # fullHierarchyOfReferenceWithBehaviourConstraint
-    | 'queryTelemetry'                      emptyArgs                                                       # queryTelemetryConstraint
+    | 'queryTelemetry'                      (emptyArgs | args = requireConstraintListArgs)                  # queryTelemetryConstraint
+    | 'plan'                                emptyArgs                                                       # queryTelemetryPlanConstraint
     | 'inScope'                             args = inScopeRequireArgs                                       # requireInScopeConstraint
     ;
 
@@ -369,9 +371,12 @@ allRefsWithAttributesReferenceContent2Args :        argsOpening (managedReferenc
 
 allRefsWithAttributesReferenceContent3Args :        argsOpening (managedReferencesBehaviour = valueToken ARGS_DELIMITER)? attributeContent = requireConstraint ARGS_DELIMITER entityRequirement = requireConstraint ARGS_DELIMITER groupEntityRequirement = requireConstraint (ARGS_DELIMITER requirement = requireConstraint)? argsClosing ;
 
-singleRequireHierarchyContentArgs :                 argsOpening requirement = requireConstraint argsClosing ;
+singleRequireHierarchyContentArgs :                 argsOpening (
+                                                        (parentsBehaviour = valueToken) |
+                                                        ((parentsBehaviour = valueToken ARGS_DELIMITER)? requirement = requireConstraint)
+                                                    ) argsClosing ;
 
-allRequiresHierarchyContentArgs :                   argsOpening stopAt = requireConstraint ARGS_DELIMITER entityRequirement = requireConstraint argsClosing ;
+allRequiresHierarchyContentArgs :                   argsOpening (parentsBehaviour = valueToken ARGS_DELIMITER)? stopAt = requireConstraint ARGS_DELIMITER entityRequirement = requireConstraint argsClosing ;
 
 facetSummary1Args :                                 argsOpening depth = valueToken argsClosing ;
 
@@ -424,7 +429,15 @@ referenceSummaryRequirementsArgs :                  requirements += requireConst
 
 histogramStatistics1Args :                          argsOpening requestedBucketCount = valueToken ARGS_DELIMITER values = variadicValueTokens argsClosing ;
 
-histogramStatistics2Args :                          argsOpening requestedBucketCount = valueToken ARGS_DELIMITER entityFetch = requireConstraint ARGS_DELIMITER values = variadicValueTokens argsClosing ;
+histogramStatistics2Args
+	: argsOpening requestedBucketCount = valueToken ARGS_DELIMITER
+	(
+		(behavior = valueToken ARGS_DELIMITER)? fetchBeforeValues = requireConstraint ARGS_DELIMITER
+			values = variadicValueTokens
+		| values = variadicValueTokens ARGS_DELIMITER fetchAfterValues = requireConstraint
+	)
+	argsClosing
+	;
 
 attributeHistogramArgs :                            argsOpening requestedBucketCount = valueToken ARGS_DELIMITER values = variadicValueTokens argsClosing ;
 
@@ -494,6 +507,11 @@ valueToken
     | DATE_TIME_RANGE                                                                                     # dateTimeRangeValueToken
     | UUID                                                                                                # uuidValueToken
     | ENUM                                                                                                # enumValueToken
+    ;
+
+// The first value can be the reference name or a managed-references behaviour, including when it is a parameter.
+singleRefReferenceContentWithAttributeNamesArgs
+    : argsOpening first = valueToken (ARGS_DELIMITER values += valueToken)* argsClosing
     ;
 
 

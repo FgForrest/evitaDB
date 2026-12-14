@@ -29,19 +29,26 @@ import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.query.algebra.price.filteredPriceRecords.FilteredPriceRecords;
 import io.evitadb.core.query.algebra.price.priceIndex.PriceIdContainerFormula;
 import io.evitadb.core.query.algebra.price.priceIndex.PriceIndexContainerFormula;
+import io.evitadb.core.transaction.Transaction;
 import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
 import io.evitadb.core.transaction.memory.TransactionalObjectVersion;
 import io.evitadb.core.transaction.memory.VoidTransactionMemoryProducer;
 import io.evitadb.dataType.DateTimeRange;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.IndexDataStructure;
 import io.evitadb.index.bPlusTree.TransactionalElementBPlusTree;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.TransactionalBitmap;
 import io.evitadb.index.bool.TransactionalBoolean;
 import io.evitadb.index.price.model.PriceIndexKey;
+import io.evitadb.index.price.model.priceRecord.PriceRecord;
 import io.evitadb.index.price.model.priceRecord.PriceRecordContract;
+import io.evitadb.index.price.model.priceRecord.PriceRecordInnerRecordSpecific;
 import io.evitadb.index.range.RangeIndex;
+import io.evitadb.utils.VMLayout;
 import lombok.Getter;
+import lombok.Setter;
+import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -53,8 +60,7 @@ import java.util.PrimitiveIterator.OfInt;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.ToIntFunction;
-
-import static io.evitadb.core.transaction.Transaction.isTransactionAvailable;
+import java.util.function.ToLongFunction;
 
 /**
  * Abstract base class for price list and currency price indexes. Contains shared fields and methods
@@ -63,6 +69,7 @@ import static io.evitadb.core.transaction.Transaction.isTransactionAvailable;
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
+@Slf4j
 public abstract class AbstractPriceListAndCurrencyPriceIndex<SELF extends AbstractPriceListAndCurrencyPriceIndex<SELF>>
 	implements VoidTransactionMemoryProducer<SELF>,
 	PriceListAndCurrencyPriceIndex<SELF>,
@@ -82,6 +89,28 @@ public abstract class AbstractPriceListAndCurrencyPriceIndex<SELF extends Abstra
 	 * element-keyed {@link #priceRecords} tree.
 	 */
 	private static final ToIntFunction<PriceRecordContract> PRICE_RECORD_KEY = PriceRecordContract::internalPriceId;
+	/**
+	 * Prices one stored price record body, for the index that owns it.
+	 *
+	 * Both shapes a {@link #priceRecords} tree can hold are flat records of `int` components, so each costs its header
+	 * and its own fields and reaches nothing further. A
+	 * {@link io.evitadb.index.price.model.priceRecord.CumulatedVirtualPriceRecord} is deliberately **not** handled: it
+	 * is cumulated during query evaluation and never stored in an index, so meeting one here means a query-scoped
+	 * object has been retained by an index and the figure would be wrong in a way worth failing over.
+	 */
+	protected static final ToLongFunction<Object> PRICE_RECORD_SIZER = priceRecord -> {
+		final VMLayout layout = VMLayout.current();
+		if (priceRecord instanceof PriceRecord) {
+			return layout.sizeOfObject(5L * Integer.BYTES);
+		} else if (priceRecord instanceof PriceRecordInnerRecordSpecific) {
+			return layout.sizeOfObject(6L * Integer.BYTES);
+		} else {
+			throw new GenericEvitaInternalError(
+				"Price record of type `" + priceRecord.getClass().getName() + "` is not one an index stores - its " +
+					"heap footprint cannot be priced."
+			);
+		}
+	};
 	/**
 	 * This is internal flag that tracks whether the index contents became dirty and needs to be persisted.
 	 */
@@ -117,10 +146,6 @@ public abstract class AbstractPriceListAndCurrencyPriceIndex<SELF extends Abstra
 	 * Contains flags that makes the index terminated and unusable.
 	 */
 	protected final TransactionalBoolean terminated;
-	/**
-	 * Contains cached result of {@link TransactionalBitmap#getArray()} call.
-	 */
-	@Nullable protected int[] memoizedIndexedPriceIds;
 
 	/**
 	 * Creates an empty index for the given price index key.
@@ -137,7 +162,8 @@ public abstract class AbstractPriceListAndCurrencyPriceIndex<SELF extends Abstra
 
 	/**
 	 * Creates an index from deserialized data with full price records.
-	 * Computes entity id and price id bitmaps from the price records.
+	 * Computes entity id and price id bitmaps from the price records; both scratch arrays are consumed by the bitmaps
+	 * and retained by nothing afterwards.
 	 */
 	protected AbstractPriceListAndCurrencyPriceIndex(
 		@Nonnull PriceIndexKey priceIndexKey,
@@ -148,7 +174,7 @@ public abstract class AbstractPriceListAndCurrencyPriceIndex<SELF extends Abstra
 		this.terminated = new TransactionalBoolean();
 		this.priceIndexKey = priceIndexKey;
 		this.validityIndex = validityIndex;
-		this.priceRecords = newPriceRecordTree(priceRecords);
+		this.priceRecords = newPriceRecordTree(priceRecords, priceIndexKey);
 
 		final int[] priceIds = new int[priceRecords.length];
 		final int[] entityIds = new int[priceRecords.length];
@@ -160,13 +186,16 @@ public abstract class AbstractPriceListAndCurrencyPriceIndex<SELF extends Abstra
 
 		this.indexedPriceEntityIds = new TransactionalBitmap(entityIds);
 		this.indexedPriceIds = new TransactionalBitmap(priceIds);
-		this.memoizedIndexedPriceIds = priceIds;
 	}
 
 	/**
 	 * Creates a minimal index from deserialized data with only price ids and validity.
 	 * Entity ids and price records are left uninitialized and must be set later
 	 * (e.g. during catalog attachment in {@link PriceListAndCurrencyPriceRefIndex}).
+	 *
+	 * `priceIds` is READ to seed {@link #indexedPriceIds} and then dropped - the index keeps no reference to the array
+	 * the storage part handed over, so it becomes garbage as soon as this constructor returns. This is the production
+	 * cold-load shape (reached from `PriceRefIndexLoader`) and the one that used to retain a second copy of every id.
 	 */
 	protected AbstractPriceListAndCurrencyPriceIndex(
 		@Nonnull PriceIndexKey priceIndexKey,
@@ -178,7 +207,6 @@ public abstract class AbstractPriceListAndCurrencyPriceIndex<SELF extends Abstra
 		this.priceIndexKey = priceIndexKey;
 		this.validityIndex = validityIndex;
 		this.indexedPriceIds = new TransactionalBitmap(priceIds);
-		this.memoizedIndexedPriceIds = priceIds;
 	}
 
 	/**
@@ -270,22 +298,25 @@ public abstract class AbstractPriceListAndCurrencyPriceIndex<SELF extends Abstra
 	}
 
 	/**
-	 * Method returns condensed bitmap of all {@link PriceRecordContract#internalPriceId()}
-	 * that can be used for the faster search for appropriate {@link PriceRecordContract} by the internal price id.
+	 * Returns the live condensed bitmap of every {@link PriceRecordContract#internalPriceId()} this index holds, used
+	 * to look a {@link PriceRecordContract} up by its internal price id.
+	 *
+	 * The bitmap itself is handed out - never a materialized `int[]` copy of it - which is what makes this method free.
+	 * It used to return an array memoized in a field alongside the bitmap, a duplicate of the same ids that both cold-load
+	 * constructors filled eagerly for a single cold defensive caller; on a production e-commerce catalog holding 283,275
+	 * price indexes over 33,806,439 indexed price references that memo cost up to about 140 MB of heap that the bitmap
+	 * already accounted for. Returning the bitmap removes both the duplicate and the per-call allocation an on-demand
+	 * `getArray()` would have replaced it with, and mirrors {@link #getIndexedPriceEntityIds()}, which has always exposed
+	 * its bitmap the same way. Callers that genuinely need an array ask the returned bitmap for one.
+	 *
+	 * The returned instance is this index's own {@link TransactionalBitmap}, so reads through it observe the transactional
+	 * overlay of the calling transaction, exactly as the array form did.
 	 */
 	@Nonnull
 	@Override
-	public int[] getIndexedPriceIds() {
+	public Bitmap getIndexedPriceIds() {
 		assertNotTerminated();
-		// if there is transaction open, there might be changes in the histogram data, and we can't easily use cache
-		if (isTransactionAvailable() && this.dirty.isTrue()) {
-			return this.indexedPriceIds.getArray();
-		} else {
-			if (this.memoizedIndexedPriceIds == null) {
-				this.memoizedIndexedPriceIds = this.indexedPriceIds.getArray();
-			}
-			return this.memoizedIndexedPriceIds;
-		}
+		return this.indexedPriceIds;
 	}
 
 	@Nonnull
@@ -425,6 +456,53 @@ public abstract class AbstractPriceListAndCurrencyPriceIndex<SELF extends Abstra
 		this.dirty.reset();
 	}
 
+	/**
+	 * Returns the heap this base occupies, in bytes — everything an implementation inherits from it, so a subclass
+	 * adds only what it declares itself.
+	 *
+	 * # What the caller decides, and why it cannot be decided here
+	 *
+	 * `priceRecordSizer` prices one {@link PriceRecordContract} body. A super index owns the bodies its tree stores
+	 * and passes a real sizer; a {@link PriceListAndCurrencyPriceRefIndex} stores **the very same instances** the super
+	 * index holds — a reference tree is built by copying references out of the super index, never by allocating new
+	 * records — so it passes a zero sizer and pays for the tree spine alone. Charging them in both places would bill
+	 * the same bodies once per price list and currency combination a reference index exists for.
+	 *
+	 * {@link #priceIndexKey} is **not** charged: the enclosing {@link AbstractPriceIndex}'s map is keyed by the very
+	 * instance handed to the constructor, so the container owns it and this index pays only for its reference slot.
+	 *
+	 * Like every tree walk this is `O(nodes)` rather than `O(1)`, so it belongs to the index detail call and must never
+	 * be called from a query path.
+	 *
+	 * @param priceRecordSizer prices one stored price record; returns `0` for records this index does not own
+	 * @param ownFieldBytes    the field bytes the concrete subclass adds to the base's own
+	 * @return the owned heap footprint of the inherited state, in bytes, including alignment padding
+	 */
+	protected long getBaseHeapSizeInBytes(@Nonnull ToLongFunction<Object> priceRecordSizer, long ownFieldBytes) {
+		final VMLayout layout = VMLayout.current();
+		// id, then the dirty/priceIndexKey/indexedPriceEntityIds/indexedPriceIds/validityIndex/priceRecords/terminated
+		// slots, plus whatever the concrete subclass declares - the instance carries ONE header, so the whole
+		// hierarchy's fields are sized in a single call.
+		//
+		// No memoized-id slot and no warm-up touch stamp: the memo this class used to hold was removed, and with it
+		// the only thing that ever claimed a first touch on this index. Every remaining field is itself a journalling
+		// participant, so the index needs no stamp of its own - which matters at this scale, where a dead long is 8
+		// bytes on each of a production catalog's hundreds of thousands of price indexes
+		long size = layout.sizeOfObject(Long.BYTES + 7L * layout.referenceSize() + ownFieldBytes);
+		size += this.dirty.getHeapSizeInBytes();
+		size += this.terminated.getHeapSizeInBytes();
+		size += this.indexedPriceIds.getHeapSizeInBytes();
+		size += this.validityIndex.getHeapSizeInBytes();
+		// both are initialised late in subclasses - a reference index has neither until it attaches to a catalog
+		if (this.indexedPriceEntityIds != null) {
+			size += this.indexedPriceEntityIds.getHeapSizeInBytes();
+		}
+		if (this.priceRecords != null) {
+			size += this.priceRecords.getHeapSizeInBytes(priceRecordSizer);
+		}
+		return size;
+	}
+
 	@Override
 	public void removeLayer(@Nonnull TransactionalLayerMaintainer transactionalLayer) {
 		this.dirty.removeLayer(transactionalLayer);
@@ -460,14 +538,14 @@ public abstract class AbstractPriceListAndCurrencyPriceIndex<SELF extends Abstra
 	}
 
 	/**
-	 * Marks the index as dirty and invalidates the memoized price ids cache.
-	 * Should be called after any mutation (add/remove price).
+	 * Marks the index as dirty so the next flush persists it. Must be called after any mutation (add / remove price).
+	 *
+	 * It used to also null out a memoized copy of {@link #getIndexedPriceIds()}; that memo is gone, so setting the flag
+	 * is now everything this does and the name says so. The name matches {@link io.evitadb.index.attribute.FilterIndex}'s
+	 * hook of the same purpose rather than inventing a second word for it.
 	 */
-	protected void markDirtyAndInvalidateCache() {
+	protected void markDirty() {
 		this.dirty.setToTrue();
-		if (!isTransactionAvailable()) {
-			this.memoizedIndexedPriceIds = null;
-		}
 	}
 
 	/**
@@ -482,22 +560,50 @@ public abstract class AbstractPriceListAndCurrencyPriceIndex<SELF extends Abstra
 	}
 
 	/**
-	 * Builds the element-keyed B+ tree backing {@link #priceRecords} from a (deserialized) price-record array, inserting
-	 * each record under its internal price id. The array is expected ascending by internal price id, so the inserts land
-	 * at the right edge and never need to re-sort.
+	 * Builds the price-record tree from a deserialized array. Strictly ascending input is bulk-built when no
+	 * transaction is bound. Other input retains insert semantics, including replacement of duplicate ids; an ordering
+	 * violation is logged once with the index identity and first offending pair so its upstream cause can be fixed.
 	 *
-	 * @param priceRecords the price records to seed the tree with
-	 * @return a price-record tree holding every passed record
+	 * @param priceRecords  the price records to seed the tree with
+	 * @param priceIndexKey the index identity used in the ordering diagnostic
+	 * @return a correct price-record tree holding every passed record
 	 */
 	@Nonnull
 	protected static TransactionalElementBPlusTree<PriceRecordContract> newPriceRecordTree(
-		@Nonnull PriceRecordContract[] priceRecords
+		@Nonnull PriceRecordContract[] priceRecords, @Nonnull PriceIndexKey priceIndexKey
 	) {
+		final int violation = firstNonAscendingPosition(priceRecords);
+		if (violation >= 0) {
+			log.error(
+				"Price index {} has non-ascending internal price ids at position {}: {} followed by {}. " +
+					"The tree was built by inserts and is correct.",
+				priceIndexKey, violation, priceRecords[violation - 1].internalPriceId(),
+				priceRecords[violation].internalPriceId()
+			);
+		} else if (!Transaction.isTransactionAvailable()) {
+			return TransactionalElementBPlusTree.bulkBuild(PriceRecordContract.class, PRICE_RECORD_KEY, priceRecords);
+		}
 		final TransactionalElementBPlusTree<PriceRecordContract> tree = newPriceRecordTree();
 		for (final PriceRecordContract priceRecord : priceRecords) {
 			tree.insert(priceRecord);
 		}
 		return tree;
+	}
+
+	/**
+	 * Finds the first record whose internal price id does not exceed its predecessor's — the pair that keeps the
+	 * input away from the bulk builder.
+	 *
+	 * @param priceRecords the price records in their deserialized order
+	 * @return the position of the later record of the first non-ascending pair, or `-1` when the ids strictly ascend
+	 */
+	private static int firstNonAscendingPosition(@Nonnull PriceRecordContract[] priceRecords) {
+		for (int i = 1; i < priceRecords.length; i++) {
+			if (priceRecords[i - 1].internalPriceId() >= priceRecords[i].internalPriceId()) {
+				return i;
+			}
+		}
+		return -1;
 	}
 
 	/**

@@ -41,6 +41,7 @@ import io.evitadb.api.exception.CatalogNotFoundException;
 import io.evitadb.api.exception.CatalogRequiresUpgradeException;
 import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.exception.ReadOnlyException;
+import io.evitadb.api.exception.TransactionTimedOutException;
 import io.evitadb.api.observability.trace.TracingContext;
 import io.evitadb.api.observability.trace.TracingContextProvider;
 import io.evitadb.api.proxy.ProxyFactory;
@@ -75,7 +76,10 @@ import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.catalog.UnusableCatalog;
 import io.evitadb.core.cdc.EngineStatisticsPublisher;
 import io.evitadb.core.cdc.SystemChangeObserver;
+import io.evitadb.core.engine.CatalogFolderContext;
+import io.evitadb.core.engine.CatalogFolderResolver;
 import io.evitadb.core.engine.ExpandedEngineState;
+import io.evitadb.core.engine.ExpandedEngineState.CatalogSwapOutcome;
 import io.evitadb.core.exception.CatalogCorruptedException;
 import io.evitadb.core.exception.CatalogInactiveException;
 import io.evitadb.core.exception.CatalogTransitioningException;
@@ -97,13 +101,22 @@ import io.evitadb.core.session.SessionRegistry;
 import io.evitadb.core.session.SuspendOperation;
 import io.evitadb.core.session.SuspensionInformation;
 import io.evitadb.core.session.task.SessionKiller;
+import io.evitadb.core.transaction.TransactionManager.CatalogPublicationSkippedException;
+import io.evitadb.core.transaction.engine.EngineMutationPrecondition;
+import io.evitadb.core.transaction.engine.EngineMutationProgressStatus;
 import io.evitadb.core.transaction.engine.EngineTransactionManager;
 import io.evitadb.core.transaction.engine.operators.DefaultUpgradeExecutor;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.exception.ObsoleteStorageProtocolException;
 import io.evitadb.function.Functions;
+import io.evitadb.index.mutation.local.MissingHistogramValueBehavior;
+import io.evitadb.roaringbitmap.RoaringKernels;
 import io.evitadb.spi.store.catalog.shared.model.LogRecordReference;
+import io.evitadb.spi.store.catalog.wal.VersionSource;
 import io.evitadb.spi.store.engine.EnginePersistenceService;
 import io.evitadb.spi.store.engine.EnginePersistenceServiceFactory;
+import io.evitadb.spi.store.engine.model.AdoptableCatalogFolder;
+import io.evitadb.spi.store.engine.model.CatalogFolderId;
 import io.evitadb.spi.store.engine.model.EngineState;
 import io.evitadb.spi.store.engine.model.CatalogInventoryDivergence;
 import io.evitadb.utils.ArrayUtils;
@@ -112,6 +125,7 @@ import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.ExceptionUtils;
 import io.evitadb.utils.ReflectionLookup;
 import io.evitadb.utils.StringUtils;
+import jdk.jfr.Event;
 import jdk.jfr.FlightRecorder;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
@@ -134,8 +148,10 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -166,6 +182,12 @@ import static java.util.Optional.ofNullable;
 @ThreadSafe
 @Slf4j
 public final class Evita implements EvitaContract {
+	/**
+	 * Guards the one-time report of which computation kernels the roaring bitmap containers run on. The
+	 * selection is a per-JVM fact, not a per-instance one, and a test run stands up hundreds of instances -
+	 * so the line is written by whichever instance is built first and by none of the rest.
+	 */
+	private static final AtomicBoolean ROARING_KERNELS_REPORTED = new AtomicBoolean(false);
 	/**
 	 * Data store shared among all instances of {@link SessionRegistry} that holds information about active sessions.
 	 */
@@ -201,6 +223,18 @@ public final class Evita implements EvitaContract {
 	 * Field contains the global - shared configuration for the entire Evita instance.
 	 */
 	@Getter private final EvitaConfiguration configuration;
+	/**
+	 * What a write does when it must withdraw a reference-histogram value the index does not hold for the entity -
+	 * resolved once, when this instance starts, by {@link MissingHistogramValueBehavior#fromSystemProperty()}, and
+	 * handed to every catalog this instance creates or loads, so that no catalog reads the system property itself.
+	 */
+	@Nonnull private final MissingHistogramValueBehavior missingHistogramValueBehavior;
+	/**
+	 * Resolves the on-disk directory holding a catalog's data. This is the single sanctioned way to answer
+	 * "which folder is catalog `X`?" — see {@link CatalogFolderResolver} for why the catalog
+	 * name must stop doubling as its on-disk identity.
+	 */
+	@Getter private final CatalogFolderContext catalogFolderContext;
 	/**
 	 * Reflection lookup is used to speed up reflection operation by memoizing the results for examined classes.
 	 */
@@ -277,6 +311,28 @@ public final class Evita implements EvitaContract {
 	 * Callback that will be called when an old session is closed.
 	 */
 	private final Consumer<EvitaSessionContract> onSessionTerminationCallback;
+	/**
+	 * Engine-wide JFR periodic hooks this instance registered through {@link #emitStartObservabilityEvents()},
+	 * kept so that {@link #retireStatisticsHooks()} can hand them back.
+	 *
+	 * {@link FlightRecorder#addPeriodicEvent(Class, Runnable)} appends to a registry that lives as long as the JVM
+	 * (`jdk.jfr.internal.RequestEngine#entries`), and the only way out of it is
+	 * {@link FlightRecorder#removePeriodicEvent(Runnable)}, which matches on object identity. Every hook here
+	 * captures this instance or one of its executors, so a hook left behind pins the whole engine graph - its
+	 * catalogs, their persistence services and the output buffers those hold - until the process ends. The hooks
+	 * have to be stored rather than re-derived on close: a method reference yields a fresh object on every
+	 * evaluation, so `removePeriodicEvent(this::emitEvitaStatistics)` would remove nothing and report no error.
+	 */
+	private final List<Runnable> engineStatisticsHooks = new CopyOnWriteArrayList<>();
+	/**
+	 * Per-catalog JFR periodic hooks, keyed by catalog name. At most one hook exists per name; see
+	 * {@link #engineStatisticsHooks} for why one that is never handed back costs the whole engine graph.
+	 *
+	 * The keying is what bounds the registry: {@link #emitCatalogStatistics(String)} runs on every catalog schema
+	 * modification, not only on creation, so registering unconditionally would add a hook per schema change - each
+	 * one emitting the same catalog's statistics again on every JFR period, and none of them ever released.
+	 */
+	private final Map<String, Runnable> catalogStatisticsHooks = CollectionUtils.createConcurrentHashMap(16);
 
 	/**
 	 * Shuts down passed executor service in a safe manner.
@@ -403,7 +459,8 @@ public final class Evita implements EvitaContract {
 	 * `EvitaServer`) and any caller that needs real (asynchronous) thread pools pass
 	 * `directExecutor=false`; embedded callers that omit the flag get the {@link DevelopmentConstants#isTestRun()}
 	 * default, which collapses the request pool and scheduler into an immediate (synchronous) executor
-	 * during test runs to keep embedded execution deterministic.
+	 * during test runs to keep embedded execution deterministic. The folder allocator is seeded before
+	 * startup reconciliation can alter the catalog inventory.
 	 *
 	 * @param configuration                       evita configuration; never `null`
 	 * @param scheduleCatalogLoading              `true` schedules loading immediately; `false` defers it to
@@ -420,11 +477,20 @@ public final class Evita implements EvitaContract {
 		@Nullable Consumer<EvitaSessionContract> onSessionTerminationCallback,
 		boolean directExecutor
 	) {
+		// reading the summary is what resolves the kernel selection, so it happens here rather than inside the
+		// first query; an operator who forgot `--add-modules jdk.incubator.vector` sees it in this line
+		if (ROARING_KERNELS_REPORTED.compareAndSet(false, true)) {
+			log.info(RoaringKernels.vectorKernelsSummary());
+		}
+
 		this.configuration = configuration;
 		this.onSessionCreationCallback = onSessionCreationCallback == null ?
 			Functions.noOpConsumer() : onSessionCreationCallback;
 		this.onSessionTerminationCallback = onSessionTerminationCallback == null ?
 			Functions.noOpConsumer() : onSessionTerminationCallback;
+		// resolved before any executor or storage exists, so that a malformed value stops the start with nothing to
+		// release, rather than failing a catalog load later as if the catalog were corrupted
+		this.missingHistogramValueBehavior = MissingHistogramValueBehavior.fromSystemProperty();
 
 		this.serviceExecutor = directExecutor ?
 			// in test environment we use immediate (synchronous) executor to avoid race conditions
@@ -468,10 +534,28 @@ public final class Evita implements EvitaContract {
 			.map(it -> it.create(configuration.storage(), configuration.transaction(), this.serviceExecutor))
 			.orElseThrow(StorageImplementationNotFoundException::new);
 
+		// Built only once the persistence service exists, because whole-folder operations are performed by the
+		// storage layer on the engine's behalf - the engine binds catalogs to opaque folder tokens and never
+		// joins one onto the storage root itself. See `CatalogFolderId` for the boundary rule.
+		final long folderGenerationSeed = enginePersistenceService.observedFolderGenerationPeak();
+		this.catalogFolderContext = new CatalogFolderContext(
+			catalogName -> this.engineState.get().boundFolderIdFor(catalogName),
+			enginePersistenceService,
+			configuration.storage().storageDirectory(),
+			folderGenerationSeed
+		);
+
 		this.management = new EvitaManagement(this);
 		this.proxyFactory = ProxyFactory.createInstance(this.reflectionLookup);
 
 		final EngineState<LogRecordReference> engineState = enginePersistenceService.getEngineState();
+
+		// The resolver above reads the engine state, and the stubs built below resolve their folder through it,
+		// so the persisted snapshot has to be published before the first lookup. It is published with no catalog
+		// instances attached and immediately superseded once the stubs exist - only the name-to-folder mapping is
+		// read in between.
+		this.engineState.set(ExpandedEngineState.create(engineState, Map.of()));
+
 		final HashMap<String, CatalogContract> catalogs = CollectionUtils.createHashMap(
 			engineState.activeCatalogs().length + engineState.inactiveCatalogs().length
 		);
@@ -483,19 +567,17 @@ public final class Evita implements EvitaContract {
 		// `UnusableCatalog(INACTIVE)` placeholder) before the catalog load futures are spawned.
 		Arrays.stream(engineState.inactiveCatalogs())
 		      .map(
-			      it -> new UnusableCatalog(
-				      it, CatalogState.INACTIVE,
-				      this.configuration.storage().storageDirectory().resolve(it),
-				      CatalogInactiveException::new
+			      it -> this.catalogFolderContext.createUnusableCatalog(
+				      it, CatalogState.INACTIVE, CatalogInactiveException::new
 			      )
 		      )
 		      .forEach(it -> catalogs.put(it.getName(), it));
 		Arrays.stream(engineState.activeCatalogs())
 		      .map(
-			      it -> new UnusableCatalog(
+			      it -> this.catalogFolderContext.createUnusableCatalog(
 				      it, CatalogState.BEING_ACTIVATED,
-				      this.configuration.storage().storageDirectory().resolve(it),
-				      (cn, path) -> new CatalogTransitioningException(cn, path, CatalogState.BEING_ACTIVATED)
+				      (cn, folderId, root) ->
+					      new CatalogTransitioningException(cn, folderId, root, CatalogState.BEING_ACTIVATED)
 			      )
 		      )
 		      .forEach(it -> catalogs.put(it.getName(), it));
@@ -520,7 +602,8 @@ public final class Evita implements EvitaContract {
 			this, this.changeObserver, this.transactionExecutor, enginePersistenceService,
 			new DefaultUpgradeExecutor(
 				this.configuration.storage(), this.configuration.transaction(),
-				this.serviceExecutor, this.management.exportService()
+				this.serviceExecutor, this.management.exportService(),
+				this.catalogFolderContext
 			)
 		);
 
@@ -578,7 +661,8 @@ public final class Evita implements EvitaContract {
 		).subscribe(
 			new EngineStatisticsPublisher(
 				this::emitEvitaStatistics,
-				this::emitCatalogStatistics
+				this::emitCatalogStatistics,
+				this::retireCatalogStatistics
 			)
 		);
 
@@ -665,22 +749,10 @@ public final class Evita implements EvitaContract {
 	 */
 	public void emitStartObservabilityEvents() {
 		// emit the statistics event
-		FlightRecorder.addPeriodicEvent(
-			EvitaStatisticsEvent.class,
-			this::emitEvitaStatistics
-		);
-		FlightRecorder.addPeriodicEvent(
-			RequestThreadPoolStatisticsEvent.class,
-			this.requestExecutor::emitStatistics
-		);
-		FlightRecorder.addPeriodicEvent(
-			TransactionThreadPoolStatisticsEvent.class,
-			this.transactionExecutor::emitStatistics
-		);
-		FlightRecorder.addPeriodicEvent(
-			ScheduledExecutorStatisticsEvent.class,
-			this.serviceExecutor::emitStatistics
-		);
+		registerEngineStatisticsHook(EvitaStatisticsEvent.class, this::emitEvitaStatistics);
+		registerEngineStatisticsHook(RequestThreadPoolStatisticsEvent.class, this.requestExecutor::emitStatistics);
+		registerEngineStatisticsHook(TransactionThreadPoolStatisticsEvent.class, this.transactionExecutor::emitStatistics);
+		registerEngineStatisticsHook(ScheduledExecutorStatisticsEvent.class, this.serviceExecutor::emitStatistics);
 	}
 
 	/**
@@ -814,6 +886,44 @@ public final class Evita implements EvitaContract {
 			new ModifyCatalogSchemaNameMutation(catalogNameToBeReplacedWith, catalogNameToBeReplaced, true));
 	}
 
+	/**
+	 * Replaces one catalog with another, but only while both names still hold the catalogs the caller issued the
+	 * operation against.
+	 *
+	 * This is the engine-internal form of {@link #replaceCatalogWithProgress(String, String)}, for work that
+	 * chooses its catalogs long before it swaps them - a restore names its target when it is requested and acts on
+	 * it once the data has been loaded, which can be minutes later. A name is not an identity over such an
+	 * interval: the target may be dropped, replaced, or - if it was free - taken. Replacing on the name alone
+	 * would then discard a catalog nobody asked to be discarded, and report success.
+	 *
+	 * Deliberately absent from {@link io.evitadb.api.EvitaContract}: an expectation is stated in terms of
+	 * {@link io.evitadb.spi.store.engine.model.CatalogFolderId}, which is the engine's private way of telling one
+	 * incarnation of a name from another, and it is only meaningful within the process that captured it. See
+	 * {@link EngineMutationPrecondition} for why the token is the identity used and what bounds that carries.
+	 *
+	 * The operation waits briefly for sessions and commits in progress and can be refused, on the terms described at
+	 * {@link EvitaContract#replaceCatalogWithProgress(String, String)}.
+	 *
+	 * @param catalogNameToBeReplacedWith name of the catalog that will take the other one's place
+	 * @param catalogNameToBeReplaced     name of the catalog that will be replaced
+	 * @param preconditions               what each name must still be bound to for the swap to go ahead
+	 * @return progress of the replacement
+	 * @throws io.evitadb.api.exception.UnexpectedCatalogIncarnationException when either name was substituted
+	 */
+	@Nonnull
+	public Progress<CommitVersions> replaceCatalogWithProgress(
+		@Nonnull String catalogNameToBeReplacedWith,
+		@Nonnull String catalogNameToBeReplaced,
+		@Nonnull EngineMutationPrecondition... preconditions
+	) {
+		assertActiveAndWritable();
+		return this.engineTransactionManager.applyMutation(
+			new ModifyCatalogSchemaNameMutation(catalogNameToBeReplacedWith, catalogNameToBeReplaced, true),
+			null,
+			preconditions
+		);
+	}
+
 	@Nonnull
 	@Override
 	public Optional<Progress<Void>> deleteCatalogIfExistsWithProgress(@Nonnull String catalogName) {
@@ -897,6 +1007,9 @@ public final class Evita implements EvitaContract {
 				ArrayUtils.insertRecordIntoArrayOnIndex(SessionFlags.READ_WRITE, flags, flags.length)
 		);
 		final CreatedSession createdSession = this.createSessionInternal(traits);
+		// read once, while the session is certainly open: a catalog instance never changes its state, and the session
+		// stays bound to its instance even when the updater takes the catalog live
+		final boolean warmingUp = createdSession.session().getCatalogState() == CatalogState.WARMING_UP;
 		try {
 			final T resultValue = createdSession.session().execute(updater);
 			// join the transaction future and return the result
@@ -909,8 +1022,17 @@ public final class Evita implements EvitaContract {
 				                     return resultValue;
 			                     });
 		} catch (RuntimeException ex) {
-			createdSession.commitProgress().completeExceptionally(ex);
-			throw ex;
+			final CommitProgress progress = createdSession.session().closeNowAfterFailure(commitBehaviour, ex);
+			if (!warmingUp) {
+				throw ex;
+			}
+			// in warm-up the failure is delivered only once the close has flushed the updater's earlier changes - see
+			// EvitaInternalSessionContract#closeNowAfterFailure - and it is the updater's own failure whatever the
+			// close's outcome, so the stage cannot report a success even when a drain's close completed the progress
+			return progress.on(commitBehaviour)
+			               .handle((__, closeFailure) -> {
+				               throw new CompletionException(ex);
+			               });
 		} finally {
 			createdSession.session().closeNow(commitBehaviour);
 		}
@@ -945,8 +1067,8 @@ public final class Evita implements EvitaContract {
 			theSession.execute(updater);
 			return createdSession.commitProgress();
 		} catch (Throwable ex) {
-			createdSession.commitProgress().completeExceptionally(ex);
-			return createdSession.commitProgress();
+			// in warm-up the returned progress fails only once the close has flushed the updater's earlier changes
+			return createdSession.session().closeNowAfterFailure(commitBehaviour, ex);
 		} finally {
 			createdSession.session().closeNow(commitBehaviour);
 		}
@@ -989,10 +1111,13 @@ public final class Evita implements EvitaContract {
 	}
 
 	/**
-	 * Checks whether the current object has been fully initialized.
+	 * Reports whether all initial engine catalog load futures have completed.
 	 *
-	 * @return true if the initialization process is complete, false otherwise
+	 * @return true if all initial engine catalog load futures are done
+	 * @deprecated Reports only the initial engine load futures. Use {@link #waitUntilFullyInitialized()} to await them
+	 *             and the server readiness probe to check whether the instance is ready to serve requests.
 	 */
+	@Deprecated(since = "2026.3")
 	public boolean isFullyInitialized() {
 		return this.fullyInitialized.isDone();
 	}
@@ -1067,6 +1192,44 @@ public final class Evita implements EvitaContract {
 	@Nonnull
 	public Stream<EngineMutation<?>> getCommittedMutationStream(long version) {
 		return this.engineTransactionManager.getCommittedMutationStream(version);
+	}
+
+	/**
+	 * Retrieves a stream of committed mutations starting with a {@link TransactionMutation} that will transition
+	 * the engine to `startVersion`, for a WAL that is being appended to while it is read. A failure to reach
+	 * `requestedVersion` surfaces as an exception instead of an exhausted stream, and no transaction past it is
+	 * delivered.
+	 *
+	 * BEWARE! Stream implements {@link java.io.Closeable} and needs to be closed to release resources.
+	 *
+	 * @param startVersion     version of the engine to start the stream with
+	 * @param requestedVersion the version the stream must reach, and does not pass
+	 * @param versionSource    who chose those versions
+	 * @return a stream containing committed mutations
+	 */
+	@Nonnull
+	public Stream<EngineMutation<?>> getCommittedLiveMutationStream(
+		long startVersion, long requestedVersion, @Nonnull VersionSource versionSource
+	) {
+		return this.engineTransactionManager.getCommittedLiveMutationStream(startVersion, requestedVersion, versionSource);
+	}
+
+	/**
+	 * Retrieves the last engine version written in the WAL.
+	 *
+	 * @return the last engine version written in the WAL
+	 */
+	public long getLastVersionInMutationStream() {
+		return this.engineTransactionManager.getLastVersionInMutationStream();
+	}
+
+	/**
+	 * Retrieves the first engine version the WAL can still replay once retention has removed older WAL files.
+	 *
+	 * @return the first replayable engine version, or `-1` when retention has not removed any WAL file
+	 */
+	public long getFirstReplayableVersion() {
+		return this.engineTransactionManager.getFirstReplayableVersion();
 	}
 
 	/**
@@ -1186,14 +1349,40 @@ public final class Evita implements EvitaContract {
 	}
 
 	/**
-	 * Discards the suspension state of the session registry associated with the given catalog name, if present.
-	 * The method resumes operations for the session registry if it exists for the provided catalog name.
+	 * Returns a publisher of the progress of the engine mutation with the given progress id. Every engine mutation
+	 * is tracked automatically; its id is available as {@link Progress#progressId()} of the progress returned by the
+	 * `...WithProgress` methods. Each subscriber first receives the current state of the operation, then every further
+	 * change; a successful operation ends with a final item carrying the resulting versions followed by `onComplete`,
+	 * a failed one with `onError` ({@link io.evitadb.core.exception.EngineMutationFailedException}), an unknown or
+	 * expired id with `onError` ({@link io.evitadb.core.exception.EngineMutationProgressNotFoundException}). When the
+	 * engine shuts down, open subscriptions end with `onComplete` **without** a final item - a subscriber that saw no
+	 * finished item before `onComplete` must treat the outcome as unknown. The outcome of a finished operation is
+	 * retained only for a limited time - see
+	 * {@link io.evitadb.api.configuration.ServerOptions#engineMutationProgressRetentionInSeconds()} - and in memory
+	 * only.
 	 *
-	 * @param catalogName The name of the catalog whose suspension state should be discarded. Must not be null.
+	 * The method is server-side only and therefore not part of {@link EvitaContract}.
+	 *
+	 * @param progressId id of the operation
+	 * @return publisher of the progress of the operation
 	 */
-	public void discardSuspension(@Nonnull String catalogName) {
-		ofNullable(this.catalogSessionRegistries.get(catalogName))
-			.ifPresent(SessionRegistry::resumeOperations);
+	@Nonnull
+	public Flow.Publisher<EngineMutationProgressStatus> subscribeToEngineMutationProgress(@Nonnull UUID progressId) {
+		return this.engineTransactionManager.subscribeToEngineMutationProgress(progressId);
+	}
+
+	/**
+	 * Returns the current status of an engine operation - running with its percentage, or its outcome once
+	 * finished - for clients that poll for it rather than subscribe via
+	 * {@link #subscribeToEngineMutationProgress(UUID)}. A finished outcome is available for the configured retention
+	 * and reading it does not extend it.
+	 *
+	 * @param progressId id of the operation, as returned by {@link Progress#progressId()}
+	 * @return the status, empty for an unknown or expired id
+	 */
+	@Nonnull
+	public Optional<EngineMutationProgressStatus> getEngineMutationProgressStatus(@Nonnull UUID progressId) {
+		return this.engineTransactionManager.getEngineMutationProgressStatus(progressId);
 	}
 
 	/**
@@ -1212,7 +1401,8 @@ public final class Evita implements EvitaContract {
 			this.management.exportService(),
 			this.management.fileManagementService(),
 			this::replaceCatalogReference,
-			this.tracingContext
+			this.tracingContext,
+			this.missingHistogramValueBehavior
 		);
 	}
 
@@ -1228,9 +1418,15 @@ public final class Evita implements EvitaContract {
 	 * side-effect when the retry succeeds. The first-attempt future still completes exceptionally, but boot continues
 	 * normally because the retry runs in the background and does not block `fullyInitialized`.
 	 *
+	 * **The future yields the instance the write-ahead log was replayed to**, not the one loaded at the version the
+	 * catalog's bootstrap record published. The success callback replays the log beyond that version and installs
+	 * the result into the engine state itself; a caller that installs the future's result as well - the activation
+	 * does - must install that same replayed instance, or it rolls the catalog back to the published version while
+	 * its transaction manager already stands at the head of the log.
+	 *
 	 * @param catalogName name of the catalog
 	 * @param readOnly    when {@code true} the catalog is opened in read-only mode
-	 * @return future that completes with the loaded {@link Catalog} instance
+	 * @return future that completes with the loaded {@link Catalog} instance its write-ahead log was replayed to
 	 */
 	@Nonnull
 	public ProgressingFuture<Catalog> loadCatalogInternal(@Nonnull String catalogName, boolean readOnly) {
@@ -1248,7 +1444,7 @@ public final class Evita implements EvitaContract {
 	 * @param mode        load mode — {@link LoadMode#INITIAL} for first attempts (auto-upgrade
 	 *                    enabled), {@link LoadMode#RETRY_AFTER_UPGRADE} for the post-upgrade retry
 	 *                    (auto-upgrade disabled)
-	 * @return future that completes with the loaded {@link Catalog} instance
+	 * @return future that completes with the loaded {@link Catalog} instance its write-ahead log was replayed to
 	 */
 	@Nonnull
 	private ProgressingFuture<Catalog> loadCatalogInternal(
@@ -1266,8 +1462,20 @@ public final class Evita implements EvitaContract {
 			this::replaceCatalogReference,
 			(cn, catalog) -> {
 				log.info("Catalog {} fully loaded in: {}", catalogName, StringUtils.formatNano(System.nanoTime() - start));
+				// The instance the future completes with. It starts as the one loaded at the published version and
+				// moves to the replayed one below, so whoever installs the future's result - the activation does -
+				// installs the state the write-ahead log reached, without reading it back from the engine state.
+				// Reading it back is not reliable: the install below is not taken under the engine state lock, so a
+				// concurrent engine mutation publishing a state it read before this install loses it. The consumer
+				// is skipped only when the replay reports no result, which `processEntireWriteAheadLog` does for a
+				// transaction manager that is suspended or already past the log - neither of which a catalog loaded
+				// a moment ago can be. Nothing was replayed onto the loaded instance then, so it stays the answer.
+				final AtomicReference<Catalog> settledCatalog = new AtomicReference<>(catalog);
 				catalog.processWriteAheadLog(
 					updatedCatalog -> {
+						if (updatedCatalog instanceof Catalog replayedCatalog) {
+							settledCatalog.set(replayedCatalog);
+						}
 						final ExpandedEngineState afterReplay = this.engineState.updateAndGet(
 							existingState -> {
 								if (existingState == null) {
@@ -1301,6 +1509,7 @@ public final class Evita implements EvitaContract {
 					}
 				);
 				this.emitCatalogStatistics(catalogName);
+				return settledCatalog.get();
 			},
 			(cn, exception) -> {
 				final Throwable cause = ExceptionUtils.unwrapCompletionWrappers(exception);
@@ -1310,10 +1519,15 @@ public final class Evita implements EvitaContract {
 					// real Catalog (or mark CORRUPTED itself if the upgrade mutation fails).
 					return;
 				}
-				log.error("Catalog {} is corrupted!", cn, exception);
+				if (cause instanceof ObsoleteStorageProtocolException) {
+					log.error("Catalog {} could not be loaded by this version and remains unavailable.", cn, cause);
+				} else {
+					log.error("Catalog {} is corrupted!", cn, exception);
+				}
 				markCatalogCorrupted(cn, exception);
 			},
-			this.tracingContext
+			this.tracingContext,
+			this.missingHistogramValueBehavior
 		);
 	}
 
@@ -1416,15 +1630,40 @@ public final class Evita implements EvitaContract {
 	 *    phase boundaries is what makes the ordering invariant load-bearing.
 	 * 2. Phase 2 — `reappeared` + `autoDiscovered`: `RestoreCatalogSchemaMutation` for each name. The two groups
 	 *    operate on disjoint name sets (a name cannot simultaneously reappear from the MISSING bucket and be newly
-	 *    auto-discovered), so they run in parallel.
+	 *    auto-discovered), so they run in parallel. Each auto-discovered folder is adopted first — renamed into
+	 *    the shape the engine allocates and reserved — so the mutation binds the catalog to the folder that
+	 *    rename produced.
+	 *
+	 * A crash between an adoption and its binding leaves a renamed, unreferenced folder, which classifies as
+	 * unclaimed: reported, never touched, and recoverable by renaming it back to a suffix-free name. That is the
+	 * same window `CatalogFolderContext#completeFolder` opens for create and restore, accepted here for the same
+	 * reason — closing it would need the binding to be committed before the folder is in its final place, which
+	 * trades a cosmetic gap for a live binding pointing at a directory that is about to move.
 	 *
 	 * Each phase awaits its `onCompletion` futures so the engine state is stable by the time we exit. Failures wedge
 	 * the boot loudly via `GenericEvitaInternalError` — silently degrading would mask the WAL/engine-state drift
 	 * this code is meant to prevent.
 	 *
+	 * **Known gap: the divergence is computed before forward replay and drained after it.** The persistence service
+	 * builds it in its constructor, from the folders it finds on disk against the bootstrap as the crash left it;
+	 * the transaction manager replays a crashed commit a layer up, and only then is this called. A catalog the
+	 * replay has just re-registered can therefore be marked MISSING here, on the strength of a reading taken before
+	 * the replay existed. The engine's own operations cannot produce it — every operator that unbinds a folder
+	 * deletes it strictly *after* its own commit, so a crash inside the commit window always leaves the folder
+	 * standing — but a folder that vanishes by other means (an external deletion, a filesystem failure) while an
+	 * unrecovered record sits in the log does. Closing it means recomputing the divergence after the replay rather
+	 * than reusing the one computed before it.
+	 *
 	 * @param divergence divergence record returned by the persistence service; never null
 	 */
 	private void drainPendingCatalogInventoryDivergence(@Nonnull CatalogInventoryDivergence divergence) {
+		// Noted before the emptiness check and outside it: confirming a tombstoned folder gone produces no
+		// mutation of its own, so a boot whose only finding is a discharged tombstone still has to record it.
+		// The entry is then dropped from persisted state by whichever engine mutation comes next - possibly one
+		// of the mutations dispatched below, possibly the first catalog operation of the run.
+		for (final CatalogFolderId drained : divergence.drainedFolders()) {
+			this.catalogFolderContext.noteFolderDrained(drained);
+		}
 		if (!divergence.isEmpty()) {
 			log.info(
 				"Draining boot-time catalog inventory divergence: {} becomeMissing, {} reappeared, {} autoDiscovered.",
@@ -1447,7 +1686,7 @@ public final class Evita implements EvitaContract {
 					CompletableFuture.allOf(phase1.toArray(CompletableFuture[]::new)).join();
 				}
 				// Phase 2 — `reappeared` and `autoDiscovered` operate on disjoint name sets, so they can run
-				// in parallel. The broadened applicability rules and operator path (`Builder#withRestoredFromMissing`)
+				// in parallel. The broadened applicability rules and operator path (`Builder#withCatalogNoLongerMissing`)
 				// handle the MISSING → INACTIVE bucket move for `reappeared`; for `autoDiscovered` names the
 				// missing-bucket clearance is a no-op.
 				final List<CompletableFuture<?>> phase2 = new ArrayList<>(
@@ -1460,10 +1699,19 @@ public final class Evita implements EvitaContract {
 							.onCompletion().toCompletableFuture()
 					);
 				}
-				for (final String name : divergence.autoDiscovered()) {
+				for (final AdoptableCatalogFolder discovered : divergence.autoDiscovered()) {
+					// Adopt before dispatching, never after: the operator reads the folder to bind from the
+					// reservation this call leaves behind, and it must already name the folder the rename
+					// produced. Doing it the other way round would bind the pre-rename name and then move the
+					// folder out from under a live binding.
+					//
+					// Adoption is deliberately sequential while the mutations that follow are parallel — these
+					// are directory renames drawing from a shared generation counter, and there is nothing to
+					// win by overlapping them.
+					this.catalogFolderContext.adoptFolderFor(discovered.catalogName(), discovered.folderId());
 					phase2.add(
 						this.engineTransactionManager
-							.applyMutation(new RestoreCatalogSchemaMutation(name), null)
+							.applyMutation(new RestoreCatalogSchemaMutation(discovered.catalogName()), null)
 							.onCompletion().toCompletableFuture()
 					);
 				}
@@ -1494,11 +1742,10 @@ public final class Evita implements EvitaContract {
 					return null;
 				} else {
 					return existingState.withUpdatedCatalogInstance(
-						new UnusableCatalog(
+						this.catalogFolderContext.createUnusableCatalog(
 							catalogName,
 							CatalogState.CORRUPTED,
-							this.configuration.storage().storageDirectory().resolve(catalogName),
-							(tcn, path) -> new CatalogCorruptedException(tcn, path, cause)
+							(tcn, folderId, root) -> new CatalogCorruptedException(tcn, folderId, root, cause)
 						)
 					);
 				}
@@ -1540,28 +1787,69 @@ public final class Evita implements EvitaContract {
 	}
 
 	/**
-	 * Registers a session registry for a specific catalog. This ensures that a session
-	 * registry is associated with the provided catalog name. If a session registry
-	 * for the given catalog name already exists, an error is thrown to prevent overwriting.
+	 * Suspends a catalog's sessions, **installing a registry for it when it has none**.
 	 *
-	 * @param catalogName the name of the catalog to associate with the session registry
-	 * @param sessionRegistry the session registry to register with the catalog
-	 * @throws GenericEvitaInternalError if a session registry for the specified catalog name already exists
+	 * {@link #closeAllSessionsAndSuspend(String, SuspendOperation)} suspends only a registry that already
+	 * exists, and a catalog nobody has opened a session on since boot has none — so an operation that quiesces
+	 * a catalog through it suspends nothing at all, and every session request arriving while the operation runs
+	 * is served against the catalog the operation is about to destroy. Measured on the replace path before this
+	 * existed: 850 sessions opened on a catalog while it was being replaced.
+	 *
+	 * Registering the registry *first* and suspending it after is what closes the window: session creation goes
+	 * through `computeIfAbsent` on the same map, so a racing request either builds nothing (this call got there
+	 * first) or is the one that built it (and this call suspends the very instance it built).
+	 *
+	 * **A name that names no catalog gets no registry**, so a request for it keeps answering
+	 * {@link CatalogNotFoundException} rather than the "terminated" that a placeholder would produce — a replace
+	 * is allowed to target a catalog that does not exist.
+	 *
+	 * The caller is responsible for what happens next: a registry this call created must be **resumed or
+	 * removed** if the operation fails, or the name is left permanently refusing sessions.
+	 *
+	 * **An operation that has to undo the suspension cannot use this method**, because the drain it performs
+	 * throws when the sessions refuse to leave — and it throws with the suspension already published, so the
+	 * caller never learns which registry it now owns. Such a caller takes ownership through
+	 * {@link #obtainCatalogSessionRegistry(String)} first and drains the registry itself.
+	 *
+	 * @param catalogName      catalog whose sessions are to be closed and suspended
+	 * @param suspendOperation how requests arriving during the suspension are to be treated
+	 * @return the registry now suspended under that name, or empty when the name names no catalog
 	 */
-	public void registerCatalogSessionRegistry(@Nonnull String catalogName, @Nonnull SessionRegistry sessionRegistry) {
-		this.catalogSessionRegistries.compute(
-			catalogName,
-			(__, existingRegistry) -> {
-				if (existingRegistry != null && existingRegistry != sessionRegistry) {
-					throw new GenericEvitaInternalError(
-						"Catalog session registry for catalog `" + catalogName + "` already exists! " +
-							"Cannot overwrite it with another one!"
-					);
-				} else {
-					// otherwise we register the new one
-					return sessionRegistry;
-				}
-			}
+	@Nonnull
+	public Optional<SessionRegistry> suspendCatalogSessions(
+		@Nonnull String catalogName,
+		@Nonnull SuspendOperation suspendOperation
+	) {
+		final Optional<SessionRegistry> registry = obtainCatalogSessionRegistry(catalogName);
+		registry.ifPresent(it -> it.closeAllActiveSessionsAndSuspend(suspendOperation));
+		return registry;
+	}
+
+	/**
+	 * Returns the session registry of the passed catalog, **installing one when it has none**.
+	 *
+	 * This is the half of {@link #suspendCatalogSessions(String, SuspendOperation)} that cannot fail: it takes
+	 * ownership of a registry without touching the sessions inside it. An operation that must be able to lift its
+	 * own suspension calls this first, records what it now owns, and only then drains — because the drain
+	 * publishes the suspension before it waits, and a drain that gives up throws with that suspension standing.
+	 *
+	 * The registry is installed through `computeIfAbsent` on the very map session creation uses, so a racing
+	 * request either finds the registry this call installed or is the one that installed it, and this call then
+	 * returns that same instance. **A name that names no catalog gets no registry**, so a request for it keeps
+	 * answering {@link CatalogNotFoundException} rather than the "terminated" a placeholder would produce.
+	 *
+	 * @param catalogName catalog whose registry is to be obtained
+	 * @return the registry registered under that name, or empty when the name names no catalog
+	 */
+	@Nonnull
+	public Optional<SessionRegistry> obtainCatalogSessionRegistry(@Nonnull String catalogName) {
+		return ofNullable(
+			this.catalogSessionRegistries.computeIfAbsent(
+				catalogName,
+				name -> getCatalogInstance(name)
+					.map(__ -> createSessionNewRegistry(new SessionTraits(name)))
+					.orElse(null)
+			)
 		);
 	}
 
@@ -1607,39 +1895,34 @@ public final class Evita implements EvitaContract {
 	}
 
 	/**
-	 * Replaces current catalog reference with updated one.
+	 * Publishes a finalized snapshot through the engine's live catalog binding and notifies the transaction
+	 * manager once the binding serves that snapshot. Emits host schema CDC when the swap advanced the schema.
 	 *
-	 * Delegates the swap (and the prior-vs-new schema-version comparison) to
-	 * {@link ExpandedEngineState#replaceCatalogReference(Catalog)}, which performs both atomically
-	 * and reports back whether the catalog schema version advanced. Emits a
-	 * {@link HostSystemEvent.CatalogSchemaUpdated} on the system CDC stream when it did, so HOST-area
-	 * subscribers (GraphQL / REST schema-refresh observers) coalesce a single refresh per real
-	 * schema bump instead of per-commit. Pure data-only commits emit nothing.
-	 *
-	 * Note: state-transition emits ({@link HostSystemEvent.CatalogInstalledIntoLiveView}) are NOT
-	 * issued here. This method is reached only via the commit pipeline (`TransactionManager#propagateCatalogSnapshot`),
-	 * where prior+new are always real `Catalog` instances of the same state. State transitions
-	 * (WARMING_UP→ALIVE, INACTIVE/MISSING/CORRUPTED settlements) flow through the matching
-	 * mutation-operator completion-phase callbacks which call `notifyCatalogStateSettled` directly.
+	 * @param catalog the finalized catalog snapshot
+	 * @throws CatalogPublicationSkippedException if the engine no longer serves the catalog incarnation
+	 * @throws TransactionTimedOutException if the current engine state still serves an older version
 	 */
 	private void replaceCatalogReference(@Nonnull Catalog catalog) {
-		notNull(catalog, "Sanity check.");
-
 		final ExpandedEngineState snapshot = this.engineState.get();
-		if (snapshot == null) {
-			// engine is shutting down — host events are best-effort on shutdown
-			return;
+		final CatalogSwapOutcome outcome = snapshot == null ?
+			CatalogSwapOutcome.SKIPPED : snapshot.replaceCatalogReference(catalog);
+		if (outcome == CatalogSwapOutcome.SKIPPED) {
+			throw new CatalogPublicationSkippedException(catalog.getName());
+		}
+		final ExpandedEngineState servingState = this.engineState.get();
+		if (servingState == null ||
+			!(servingState.getCatalog(catalog.getName()).orElse(null) instanceof Catalog servingCatalog) ||
+			!servingCatalog.getCatalogId().equals(catalog.getCatalogId())) {
+			throw new CatalogPublicationSkippedException(catalog.getName());
 		}
 
-		final boolean schemaAdvanced = snapshot.replaceCatalogReference(catalog);
-
-		// discard suspension of the session registry for the catalog, if present
-		discardSuspension(catalog.getName());
-
-		// notify callback that it's now a live snapshot
-		catalog.notifyCatalogPresentInLiveView();
-
-		if (schemaAdvanced) {
+		if (servingCatalog.getVersion() < catalog.getVersion()) {
+			throw new TransactionTimedOutException(
+				"The engine still serves an older version of `" + catalog.getName() + "`."
+			);
+		}
+		servingCatalog.notifyCatalogPresentInLiveView();
+		if (outcome == CatalogSwapOutcome.INSTALLED_SCHEMA_ADVANCED) {
 			notifyCatalogSchemaUpdated(catalog.getName(), catalog.getSchema().version());
 		}
 	}
@@ -1748,17 +2031,48 @@ public final class Evita implements EvitaContract {
 
 	/**
 	 * Creates {@link EvitaSession} instance and registers all appropriate termination callbacks along.
+	 *
+	 * **A transitional placeholder answers before the session registry gets a say.** A catalog that is going live,
+	 * being deactivated or being dropped is represented in the engine state by an {@link UnusableCatalog}, and this
+	 * method throws that placeholder's representative exception ahead of consulting the registry - left to the
+	 * registry, a REJECT suspension would answer {@link InstanceTerminatedException} and tell the client the catalog
+	 * is gone. Only the placeholder answer is decided here: a name that names **no** catalog is deliberately still
+	 * left to the registry, so a request arriving inside a rename's POSTPONE window waits the suspension out and
+	 * then succeeds rather than being refused {@link CatalogNotFoundException} ahead of it.
+	 *
+	 * @param sessionTraits the catalog to open the session on, and the flags the session is created with
+	 * @return the created session together with its commit progress record
+	 * @throws CatalogGoingLiveException     when the catalog is going live right now
+	 * @throws CatalogTransitioningException when the catalog is being deactivated or dropped
+	 * @throws CatalogNotFoundException      when the name names no catalog
+	 * @throws InstanceTerminatedException   when the registry is suspended because the catalog is being terminated
+	 * @throws io.evitadb.core.exception.SessionBusyException when a postponing suspension did not finish in time
+	 * @throws ReadOnlyException             when a read-write session is requested on a read-only engine or catalog
 	 */
 	@Nonnull
 	private CreatedSession createSessionInternal(@Nonnull SessionTraits sessionTraits) {
+		// a transitional placeholder must answer BEFORE the registry gets a say: the operators that quiesce
+		// a catalog - go-live, deactivation, drop - install the placeholder first and suspend the registry
+		// with REJECT second, and the registry's answer to a rejected request is InstanceTerminatedException,
+		// which tells the client the catalog is gone. For a catalog that is merely going live the contract is
+		// CatalogGoingLiveException (its own javadoc, and the "Catalog States" section of EvitaSessionContract),
+		// and CatalogTransitioningException for a catalog being deactivated or dropped.
+		//
+		// Only the PLACEHOLDER answer is decided here, never the not-found one: a rename publishes the target
+		// name's POSTPONE-suspended registry before its commit lands, and a session request arriving in that
+		// window has to wait the suspension out and then succeed, not be refused CatalogNotFoundException ahead
+		// of the registry
+		final CatalogContract catalogContract = getCatalogInstance(sessionTraits.catalogName()).orElse(null);
+		if (catalogContract instanceof UnusableCatalog unusableCatalog) {
+			throw unusableCatalog.getRepresentativeException();
+		}
+		// the registry's own catalog supplier keeps the same check too - a placeholder may be installed between
+		// this line and the supplier running
 		final SessionRegistry catalogSessionRegistry = this.catalogSessionRegistries.computeIfAbsent(
 			sessionTraits.catalogName(),
 			__ -> {
-				// we need first to verify whether the catalog exists and is not corrupted
-				final CatalogContract catalogContract = getCatalogInstanceOrThrowException(sessionTraits.catalogName());
-				if (catalogContract instanceof UnusableCatalog unusableCatalog) {
-					throw unusableCatalog.getRepresentativeException();
-				}
+				// a name that names no catalog must get no registry - see `Evita#suspendCatalogSessions`
+				getCatalogInstanceOrThrowException(sessionTraits.catalogName());
 				return createSessionNewRegistry(sessionTraits);
 			}
 		);
@@ -1784,10 +2098,13 @@ public final class Evita implements EvitaContract {
 						this.onSessionTerminationCallback.accept(session);
 					};
 
+				// the session is built on the catalog the registry hands over, NOT on `catalog` above: the registry pins
+				// the version before it resolves the instance, and a session built on an instance resolved earlier
+				// would read at a version nothing protects - see `SessionRegistry#registerNewSession`
 				final EvitaInternalSessionContract internalSession = sessionRegistry.addSession(
 					catalog.supportsTransaction(),
-					() -> new EvitaSession(
-						this, catalog, this.reflectionLookup,
+					pinnedCatalog -> new EvitaSession(
+						this, pinnedCatalog, this.reflectionLookup,
 						terminationCallback,
 						ofNullable(sessionTraits.commitBehaviour()).orElse(CommitBehavior.defaultBehaviour()),
 						sessionTraits,
@@ -1808,6 +2125,33 @@ public final class Evita implements EvitaContract {
 	}
 
 	/**
+	 * Resolves the current catalog for both newly created and renamed session registries.
+	 *
+	 * Both suppliers must preserve transitional placeholders' representative exceptions: a lifecycle operation
+	 * publishes its placeholder before draining sessions, whose close must still finish through the registry.
+	 *
+	 * @param catalogName current name served by the registry
+	 * @return the usable catalog
+	 * @throws CatalogNotFoundException when the name resolves to no catalog
+	 * @throws RuntimeException the placeholder's representative exception when the name resolves to an
+	 *                          {@link UnusableCatalog}
+	 */
+	@Nonnull
+	public Catalog getCatalogForSessionRegistry(@Nonnull String catalogName) {
+		return this.getEngineState().getCatalog(catalogName)
+			.map(it -> {
+				if (it instanceof Catalog catalog) {
+					return catalog;
+				} else if (it instanceof UnusableCatalog unusableCatalog) {
+					throw unusableCatalog.getRepresentativeException();
+				} else {
+					throw new GenericEvitaInternalError("Could not happen!");
+				}
+			})
+			.orElseThrow(() -> new CatalogNotFoundException(catalogName));
+	}
+
+	/**
 	 * Creates and initializes a new instance of SessionRegistry using the provided session traits.
 	 *
 	 * @param sessionTraits the traits of the session, including catalog name and other properties,
@@ -1819,18 +2163,7 @@ public final class Evita implements EvitaContract {
 		final String catalogName = sessionTraits.catalogName();
 		return new SessionRegistry(
 			this.tracingContext,
-			() -> this.getEngineState()
-			          .getCatalog(catalogName)
-			          .map(it -> {
-				          if (it instanceof Catalog catalog) {
-					          return catalog;
-				          } else if (it instanceof UnusableCatalog unusableCatalog) {
-					          throw unusableCatalog.getRepresentativeException();
-				          } else {
-					          throw new GenericEvitaInternalError("Could not happen!");
-				          }
-			          })
-			          .orElseThrow(() -> new CatalogNotFoundException(catalogName)),
+			() -> getCatalogForSessionRegistry(catalogName),
 			this.sessionRegistryDataStore
 		);
 	}
@@ -1858,48 +2191,91 @@ public final class Evita implements EvitaContract {
 	 * @param catalogName name of the catalog
 	 */
 	private void emitCatalogStatistics(@Nonnull String catalogName) {
-		// register regular metrics extraction of the catalog
-		FlightRecorder.addPeriodicEvent(
-			CatalogStatisticsEvent.class,
-			new Runnable() {
-				@Override
-				public void run() {
-					try {
-						if (Evita.this.isActive()) {
-							final ExpandedEngineState theEngineState = Evita.this.getEngineState();
-							// in very rare race conditions the engine state may be null here
-							// (if evita is closed already)
-							// noinspection ConstantValue
-							if (theEngineState != null) {
-								theEngineState
-									.getCatalog(catalogName)
-									.ifPresentOrElse(
-										catalogContract -> {
-											if (catalogContract instanceof Catalog monitoredCatalog) {
-												monitoredCatalog.emitObservabilityEvents();
-											} else {
-												FlightRecorder.removePeriodicEvent(this);
-											}
-										},
-										() -> {
-											log.warn("Catalog {} does not exist, cannot emit statistics!", catalogName);
-											FlightRecorder.removePeriodicEvent(this);
-										}
-									);
-							}
-						}
-					} catch (Throwable t) {
-						log.error("Emitting observability events failed!", t);
-					}
-				}
-			}
-		);
+		// a closing engine has already drained its hooks; one registered after that drain would never be handed
+		// back, because nothing walks the registry again and periodic hooks run only while a recording is active
+		if (!isActive()) {
+			return;
+		}
+		// register regular metrics extraction of the catalog - at most once per catalog name, because this method
+		// also runs on every schema modification and a JFR hook is never released unless we hand it back
+		final CatalogStatisticsHook hook = new CatalogStatisticsHook(catalogName);
+		// register first and record second: a hook that reaches the JFR registry without reaching the map would be
+		// invisible to #retireStatisticsHooks, whereas a map entry whose hook is not yet registered is inert
+		FlightRecorder.addPeriodicEvent(CatalogStatisticsEvent.class, hook);
+		if (this.catalogStatisticsHooks.putIfAbsent(catalogName, hook) != null) {
+			// another registration for this catalog won the race - only one hook per name may survive
+			FlightRecorder.removePeriodicEvent(hook);
+		} else if (!isActive()) {
+			// `close()` ran between the check at the top of this method and the write above, so its drain has
+			// already passed this entry and nothing will walk the map again. Retire the hook here instead.
+			hook.retire();
+		}
+	}
+
+	/**
+	 * Registers an engine-wide JFR periodic hook and remembers it for {@link #retireStatisticsHooks()}.
+	 *
+	 * @param eventType type of the event the hook emits
+	 * @param hook      the hook itself - the very instance that will have to be handed back on close
+	 */
+	private void registerEngineStatisticsHook(@Nonnull Class<? extends Event> eventType, @Nonnull Runnable hook) {
+		// see #emitCatalogStatistics for why a closed engine must not register anything further
+		if (!isActive()) {
+			return;
+		}
+		// register first and record second, for the same reason as #emitCatalogStatistics: the reverse order lets
+		// a concurrent `retireStatisticsHooks()` read this hook out of the list and call `removePeriodicEvent` on
+		// it before it is registered - a no-op - and then clear the list, stranding the registration that follows
+		FlightRecorder.addPeriodicEvent(eventType, hook);
+		this.engineStatisticsHooks.add(hook);
+		if (!isActive()) {
+			// `close()` ran between the check above and the write, so the drain has already passed this list.
+			// The two orders interlock: this thread writes the list then reads `active`, while `close()` writes
+			// `active` then reads the list, so at least one of the two always observes the other.
+			this.engineStatisticsHooks.remove(hook);
+			FlightRecorder.removePeriodicEvent(hook);
+		}
+	}
+
+	/**
+	 * Hands the statistics hook of a single catalog back to {@link FlightRecorder}. Called when the catalog stops
+	 * existing under this name - it is dropped, or renamed away - so that neither the hook nor the engine it
+	 * captures waits for a JFR period that may never come to notice.
+	 *
+	 * @param catalogName name of the catalog whose hook is no longer wanted
+	 */
+	private void retireCatalogStatistics(@Nonnull String catalogName) {
+		final Runnable hook = this.catalogStatisticsHooks.remove(catalogName);
+		if (hook != null) {
+			FlightRecorder.removePeriodicEvent(hook);
+		}
+	}
+
+	/**
+	 * Hands every JFR periodic hook this instance has registered back to {@link FlightRecorder}.
+	 *
+	 * This is the counterpart of the registrations described on {@link #engineStatisticsHooks}, and the only thing
+	 * that keeps a closed engine collectable: the JFR registry is a static of the JDK and therefore a GC root, so
+	 * a hook that stays in it holds this instance - and everything it owns - for the life of the process.
+	 */
+	private void retireStatisticsHooks() {
+		for (Runnable hook : this.engineStatisticsHooks) {
+			FlightRecorder.removePeriodicEvent(hook);
+		}
+		this.engineStatisticsHooks.clear();
+		for (String catalogName : this.catalogStatisticsHooks.keySet()) {
+			retireCatalogStatistics(catalogName);
+		}
 	}
 
 	/**
 	 * Attempts to close all resources of evitaDB.
 	 */
 	private void closeInternal() {
+		// hand the JFR hooks back first - they are held by a static of the JDK, so one left behind outlives every
+		// other resource released below and pins this instance along with it
+		retireStatisticsHooks();
+
 		RuntimeException exception = null;
 		try {
 			// first close all sessions
@@ -2035,6 +2411,72 @@ public final class Evita implements EvitaContract {
 		@Override
 		public void close() {
 			this.session.close();
+		}
+
+	}
+
+	/**
+	 * JFR periodic hook that emits {@link CatalogStatisticsEvent} for one catalog of this engine.
+	 *
+	 * It is an inner class on purpose - it needs the engine to reach the catalog - and that is exactly what makes
+	 * it dangerous to leave registered: the JFR registry is a JVM-lifetime static, so a live hook is a GC root for
+	 * the whole engine. {@link Evita#catalogStatisticsHooks} tracks every instance so that
+	 * {@link Evita#retireStatisticsHooks()} can release them all; {@link #retire()} is the second line of defence,
+	 * for a catalog that disappeared through a path that did not announce itself.
+	 */
+	private final class CatalogStatisticsHook implements Runnable {
+		/**
+		 * Name of the catalog whose statistics this hook emits, and the key it is filed under.
+		 */
+		private final String catalogName;
+
+		CatalogStatisticsHook(@Nonnull String catalogName) {
+			this.catalogName = catalogName;
+		}
+
+		@Override
+		public void run() {
+			try {
+				if (!Evita.this.isActive()) {
+					// the engine is gone; retire rather than return, because nothing else will come back for this
+					// hook - and while it stays registered, the closed engine it captures cannot be collected
+					retire();
+					return;
+				}
+				final ExpandedEngineState theEngineState = Evita.this.getEngineState();
+				// in very rare race conditions the engine state may be null here
+				// (if evita is closed already)
+				// noinspection ConstantValue
+				if (theEngineState == null) {
+					return;
+				}
+				theEngineState
+					.getCatalog(this.catalogName)
+					.ifPresentOrElse(
+						catalogContract -> {
+							if (catalogContract instanceof Catalog monitoredCatalog) {
+								monitoredCatalog.emitObservabilityEvents();
+							} else {
+								retire();
+							}
+						},
+						() -> {
+							log.warn("Catalog {} does not exist, cannot emit statistics!", this.catalogName);
+							retire();
+						}
+					);
+			} catch (Throwable t) {
+				log.error("Emitting observability events failed!", t);
+			}
+		}
+
+		/**
+		 * Unregisters this hook, and drops the map entry only if it still points at this instance - a catalog
+		 * dropped and recreated under the same name is served by a different hook, which must not be retired here.
+		 */
+		private void retire() {
+			Evita.this.catalogStatisticsHooks.remove(this.catalogName, this);
+			FlightRecorder.removePeriodicEvent(this);
 		}
 
 	}

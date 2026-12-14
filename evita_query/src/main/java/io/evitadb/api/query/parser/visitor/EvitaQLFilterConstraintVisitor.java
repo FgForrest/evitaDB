@@ -24,6 +24,7 @@
 package io.evitadb.api.query.parser.visitor;
 
 import io.evitadb.api.query.FilterConstraint;
+import io.evitadb.api.query.QueryConstraints;
 import io.evitadb.api.query.filter.*;
 import io.evitadb.api.query.parser.Value;
 import io.evitadb.api.query.parser.exception.EvitaSyntaxException;
@@ -39,6 +40,9 @@ import io.evitadb.api.query.parser.grammar.EvitaQLParser.HierarchyAnyHavingConst
 import io.evitadb.api.query.parser.grammar.EvitaQLVisitor;
 import io.evitadb.dataType.Scope;
 
+import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
+import java.io.Serializable;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.Currency;
@@ -54,12 +58,20 @@ import java.util.Locale;
  */
 public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor<FilterConstraint> {
 
-	protected final EvitaQLValueTokenVisitor comparableValueTokenVisitor = EvitaQLValueTokenVisitor.withComparableTypesAllowed();
+	/**
+	 * Parses serializable attribute values for comparison and membership filters.
+	 */
+	@Nonnull
+	protected final EvitaQLValueTokenVisitor attributeValueTokenVisitor =
+		EvitaQLValueTokenVisitor.withAttributeValueTypesAllowed();
 	protected final EvitaQLValueTokenVisitor stringValueTokenVisitor = EvitaQLValueTokenVisitor.withAllowedTypes(String.class);
+	/**
+	 * Parses a list of strings. A bound array or collection is the whole list only when it is bound to a lone
+	 * parameter, so it is not an allowed item of a longer sequence.
+	 */
+	@Nonnull
 	protected final EvitaQLValueTokenVisitor stringValueListTokenVisitor = EvitaQLValueTokenVisitor.withAllowedTypes(
-		String.class,
-		String[].class,
-		Iterable.class
+		String.class
 	);
 	protected final EvitaQLValueTokenVisitor intValueTokenVisitor = EvitaQLValueTokenVisitor.withAllowedTypes(
 		byte.class,
@@ -71,6 +83,10 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 		long.class,
 		Long.class
 	);
+	/**
+	 * Parses range points as numbers or date-times. The Java factory normalizes finite floats and doubles to decimals.
+	 */
+	@Nonnull
 	protected final EvitaQLValueTokenVisitor inRangeValueTokenVisitor = EvitaQLValueTokenVisitor.withAllowedTypes(
 		byte.class,
 		Byte.class,
@@ -80,6 +96,8 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 		Integer.class,
 		long.class,
 		Long.class,
+		Float.class,
+		Double.class,
 		BigDecimal.class,
 		OffsetDateTime.class
 	);
@@ -94,6 +112,10 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 		Long.class,
 		BigDecimal.class
 	);
+	/**
+	 * Parses numeric histogram bounds, including finite floats and doubles that convert to decimals.
+	 */
+	@Nonnull
 	protected final EvitaQLValueTokenVisitor numericValueTokenVisitor = EvitaQLValueTokenVisitor.withAllowedTypes(
 		byte.class,
 		Byte.class,
@@ -103,6 +125,8 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 		Integer.class,
 		long.class,
 		Long.class,
+		Float.class,
+		Double.class,
 		BigDecimal.class
 	);
 	protected final EvitaQLValueTokenVisitor offsetDateTimeValueTokenVisitor = EvitaQLValueTokenVisitor.withAllowedTypes(OffsetDateTime.class);
@@ -115,7 +139,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitFilterByConstraint(EvitaQLParser.FilterByConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new FilterBy(
+			() -> QueryConstraints.filterBy(
 				ctx.args.constraints
 					.stream()
 					.map(c -> visitChildConstraint(c, FilterConstraint.class))
@@ -128,7 +152,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitFilterGroupByConstraint(EvitaQLParser.FilterGroupByConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new FilterGroupBy(
+			() -> QueryConstraints.filterGroupBy(
 				ctx.args.constraints
 					.stream()
 					.map(c -> visitChildConstraint(c, FilterConstraint.class))
@@ -143,9 +167,9 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 			ctx,
 			() -> {
 				if (ctx.args == null) {
-					return new And();
+					return QueryConstraints.and();
 				}
-				return new And(
+				return QueryConstraints.and(
 					ctx.args.constraints
 						.stream()
 						.map(fc -> visitChildConstraint(fc, FilterConstraint.class))
@@ -161,9 +185,9 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 			ctx,
 			() -> {
 				if (ctx.args == null) {
-					return new Or();
+					return QueryConstraints.or();
 				}
-				return new Or(
+				return QueryConstraints.or(
 					ctx.args.constraints
 						.stream()
 						.map(fc -> visitChildConstraint(fc, FilterConstraint.class))
@@ -177,7 +201,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitNotConstraint(EvitaQLParser.NotConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new Not(visitChildConstraint(ctx.args.filter, FilterConstraint.class))
+			() -> QueryConstraints.not(visitChildConstraint(ctx.args.filter, FilterConstraint.class))
 		);
 	}
 
@@ -187,9 +211,9 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 			ctx,
 			() -> {
 				if (ctx.args == null) {
-					return new UserFilter();
+					return QueryConstraints.userFilter();
 				}
-				return new UserFilter(
+				return QueryConstraints.userFilter(
 					ctx.args.constraints
 						.stream()
 						.map(fc -> visitChildConstraint(fc, FilterConstraint.class))
@@ -199,92 +223,148 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 		);
 	}
 
+	/**
+	 * Parses a filter that matches an attribute equal to the supplied value.
+	 *
+	 * @param ctx attribute name and value to match
+	 * @return the equality filter, or null when the value is undefined
+	 */
+	@Nullable
 	@Override
-	public FilterConstraint visitAttributeEqualsConstraint(EvitaQLParser.AttributeEqualsConstraintContext ctx) {
+	public FilterConstraint visitAttributeEqualsConstraint(
+		@Nonnull EvitaQLParser.AttributeEqualsConstraintContext ctx
+	) {
 		return parse(
 			ctx,
-			() -> new AttributeEquals(
+			() -> QueryConstraints.attributeEquals(
 				ctx.args.classifier.accept(this.stringValueTokenVisitor).asString(),
-				ctx.args.value.accept(this.comparableValueTokenVisitor).asSerializableAndComparable()
+				ctx.args.value.accept(this.attributeValueTokenVisitor).asSerializable()
 			)
 		);
 	}
 
+	/**
+	 * Parses a filter that matches an attribute greater than a threshold.
+	 *
+	 * @param ctx attribute name and exclusive lower bound
+	 * @return the lower-bound filter, or null when the threshold is undefined
+	 */
+	@Nullable
 	@Override
-	public FilterConstraint visitAttributeGreaterThanConstraint(EvitaQLParser.AttributeGreaterThanConstraintContext ctx) {
+	public FilterConstraint visitAttributeGreaterThanConstraint(
+		@Nonnull EvitaQLParser.AttributeGreaterThanConstraintContext ctx
+	) {
 		return parse(
 			ctx,
-			() -> new AttributeGreaterThan(
+			() -> QueryConstraints.attributeGreaterThan(
 				ctx.args.classifier.accept(this.stringValueTokenVisitor).asString(),
-				ctx.args.value.accept(this.comparableValueTokenVisitor).asSerializableAndComparable()
+				ctx.args.value.accept(this.attributeValueTokenVisitor).asSerializable()
 			)
 		);
 	}
 
+	/**
+	 * Parses a filter that matches an attribute greater than or equal to a threshold.
+	 *
+	 * @param ctx attribute name and inclusive lower bound
+	 * @return the lower-bound filter, or null when the threshold is undefined
+	 */
+	@Nullable
 	@Override
-	public FilterConstraint visitAttributeGreaterThanEqualsConstraint(EvitaQLParser.AttributeGreaterThanEqualsConstraintContext ctx) {
+	public FilterConstraint visitAttributeGreaterThanEqualsConstraint(
+		@Nonnull EvitaQLParser.AttributeGreaterThanEqualsConstraintContext ctx
+	) {
 		return parse(
 			ctx,
-			() -> new AttributeGreaterThanEquals(
+			() -> QueryConstraints.attributeGreaterThanEquals(
 				ctx.args.classifier.accept(this.stringValueTokenVisitor).asString(),
-				ctx.args.value.accept(this.comparableValueTokenVisitor).asSerializableAndComparable()
+				ctx.args.value.accept(this.attributeValueTokenVisitor).asSerializable()
 			)
 		);
 	}
 
+	/**
+	 * Parses a filter that matches an attribute less than a threshold.
+	 *
+	 * @param ctx attribute name and exclusive upper bound
+	 * @return the upper-bound filter, or null when the threshold is undefined
+	 */
+	@Nullable
 	@Override
-	public FilterConstraint visitAttributeLessThanConstraint(EvitaQLParser.AttributeLessThanConstraintContext ctx) {
+	public FilterConstraint visitAttributeLessThanConstraint(
+		@Nonnull EvitaQLParser.AttributeLessThanConstraintContext ctx
+	) {
 		return parse(
 			ctx,
-			() -> new AttributeLessThan(
+			() -> QueryConstraints.attributeLessThan(
 				ctx.args.classifier.accept(this.stringValueTokenVisitor).asString(),
-				ctx.args.value.accept(this.comparableValueTokenVisitor).asSerializableAndComparable()
+				ctx.args.value.accept(this.attributeValueTokenVisitor).asSerializable()
 			)
 		);
 	}
 
+	/**
+	 * Parses a filter that matches an attribute less than or equal to a threshold.
+	 *
+	 * @param ctx attribute name and inclusive upper bound
+	 * @return the upper-bound filter, or null when the threshold is undefined
+	 */
+	@Nullable
 	@Override
-	public FilterConstraint visitAttributeLessThanEqualsConstraint(EvitaQLParser.AttributeLessThanEqualsConstraintContext ctx) {
+	public FilterConstraint visitAttributeLessThanEqualsConstraint(
+		@Nonnull EvitaQLParser.AttributeLessThanEqualsConstraintContext ctx
+	) {
 		return parse(
 			ctx,
-			() -> new AttributeLessThanEquals(
+			() -> QueryConstraints.attributeLessThanEquals(
 				ctx.args.classifier.accept(this.stringValueTokenVisitor).asString(),
-				ctx.args.value.accept(this.comparableValueTokenVisitor).asSerializableAndComparable()
+				ctx.args.value.accept(this.attributeValueTokenVisitor).asSerializable()
 			)
 		);
 	}
 
+	/**
+	 * Parses a filter that matches an attribute within the supplied bounds.
+	 *
+	 * @param ctx attribute name and inclusive bounds
+	 * @return the range filter, or null when both bounds are undefined
+	 */
+	@Nullable
 	@Override
-	public FilterConstraint visitAttributeBetweenConstraint(EvitaQLParser.AttributeBetweenConstraintContext ctx) {
+	public FilterConstraint visitAttributeBetweenConstraint(
+		@Nonnull EvitaQLParser.AttributeBetweenConstraintContext ctx
+	) {
 		return parse(
 			ctx,
-			() -> new AttributeBetween(
+			() -> QueryConstraints.attributeBetween(
 				ctx.args.classifier.accept(this.stringValueTokenVisitor).asString(),
-				ctx.args.valueFrom
-					.accept(this.comparableValueTokenVisitor)
-					.asSerializableAndComparable(),
-				ctx.args.valueTo
-					.accept(this.comparableValueTokenVisitor)
-					.asSerializableAndComparable()
+				ctx.args.valueFrom.accept(this.attributeValueTokenVisitor).asSerializable(),
+				ctx.args.valueTo.accept(this.attributeValueTokenVisitor).asSerializable()
 			)
 		);
 	}
 
+	/**
+	 * Parses an attribute filter, selecting the factory according to the shape of the value arguments.
+	 *
+	 * @param ctx attribute name and optional list of values
+	 * @return the attribute filter, or null for an undefined single value
+	 */
+	@Nullable
 	@Override
-	public FilterConstraint visitAttributeInSetConstraint(EvitaQLParser.AttributeInSetConstraintContext ctx) {
+	public FilterConstraint visitAttributeInSetConstraint(@Nonnull EvitaQLParser.AttributeInSetConstraintContext ctx) {
 		return parse(
 			ctx,
 			() -> {
 				final String classifier = ctx.args.classifier.accept(this.stringValueTokenVisitor).asString();
 				if (ctx.args.values == null) {
-					return new AttributeInSet(classifier);
+					return QueryConstraints.attributeInSet(classifier);
 				}
-				return new AttributeInSet(
-					classifier,
-					ctx.args.values
-						.accept(this.comparableValueTokenVisitor)
-						.asSerializableArray()
-				);
+				final Value values = ctx.args.values.accept(this.attributeValueTokenVisitor);
+				final Serializable[] arguments = values.asSerializableArray();
+				return values.isSingleVariadicArgument() ?
+					QueryConstraints.attributeInSet(classifier, arguments[0]) :
+					QueryConstraints.attributeInSet(classifier, arguments);
 			}
 		);
 	}
@@ -293,7 +373,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitAttributeContainsConstraint(EvitaQLParser.AttributeContainsConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new AttributeContains(
+			() -> QueryConstraints.attributeContains(
 				ctx.args.classifier.accept(this.stringValueTokenVisitor).asString(),
 				ctx.args.value.accept(this.stringValueTokenVisitor).asString()
 			)
@@ -304,7 +384,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitAttributeStartsWithConstraint(EvitaQLParser.AttributeStartsWithConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new AttributeStartsWith(
+			() -> QueryConstraints.attributeStartsWith(
 				ctx.args.classifier.accept(this.stringValueTokenVisitor).asString(),
 				ctx.args.value.accept(this.stringValueTokenVisitor).asString()
 			)
@@ -315,7 +395,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitAttributeEndsWithConstraint(EvitaQLParser.AttributeEndsWithConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new AttributeEndsWith(
+			() -> QueryConstraints.attributeEndsWith(
 				ctx.args.classifier.accept(this.stringValueTokenVisitor).asString(),
 				ctx.args.value.accept(this.stringValueTokenVisitor).asString()
 			)
@@ -326,7 +406,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitAttributeEqualsTrueConstraint(EvitaQLParser.AttributeEqualsTrueConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new AttributeEquals(
+			() -> QueryConstraints.attributeEquals(
 				ctx.args.classifier.accept(this.stringValueTokenVisitor).asString(),
 				Boolean.TRUE
 			)
@@ -337,7 +417,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitAttributeEqualsFalseConstraint(EvitaQLParser.AttributeEqualsFalseConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new AttributeEquals(
+			() -> QueryConstraints.attributeEquals(
 				ctx.args.classifier.accept(this.stringValueTokenVisitor).asString(),
 				Boolean.FALSE
 			)
@@ -348,7 +428,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitAttributeIsConstraint(EvitaQLParser.AttributeIsConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new AttributeIs(
+			() -> QueryConstraints.attributeIs(
 				ctx.args.classifier
 					.accept(this.stringValueTokenVisitor).asString(),
 				ctx.args.value
@@ -362,7 +442,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitAttributeIsNullConstraint(EvitaQLParser.AttributeIsNullConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new AttributeIs(
+			() -> QueryConstraints.attributeIs(
 				ctx.args.classifier.accept(this.stringValueTokenVisitor).asString(),
 				AttributeSpecialValue.NULL
 			)
@@ -373,7 +453,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitAttributeIsNotNullConstraint(EvitaQLParser.AttributeIsNotNullConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new AttributeIs(
+			() -> QueryConstraints.attributeIs(
 				ctx.args.classifier.accept(this.stringValueTokenVisitor).asString(),
 				AttributeSpecialValue.NOT_NULL
 			)
@@ -388,10 +468,11 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 				final String attributeName = ctx.args.classifier.accept(this.stringValueTokenVisitor).asString();
 				final Value attributeValue = ctx.args.value.accept(this.inRangeValueTokenVisitor);
 
-				if (Number.class.isAssignableFrom(attributeValue.getType())) {
-					return new AttributeInRange(attributeName, attributeValue.asNumber());
+				if (attributeValue.getActualValue() == null
+					|| Number.class.isAssignableFrom(attributeValue.getType())) {
+					return QueryConstraints.attributeInRange(attributeName, attributeValue.asNumber());
 				} else if (OffsetDateTime.class.isAssignableFrom(attributeValue.getType())) {
-					return new AttributeInRange(attributeName, attributeValue.asOffsetDateTime());
+					return QueryConstraints.attributeInRange(attributeName, attributeValue.asOffsetDateTime());
 				} else {
 					throw new EvitaSyntaxException(
 						ctx,
@@ -407,22 +488,33 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 			ctx,
 			() -> {
 				final String attributeName = ctx.args.classifier.accept(this.stringValueTokenVisitor).asString();
-				return new AttributeInRange(attributeName);
+				return QueryConstraints.attributeInRangeNow(attributeName);
 			}
 		);
 	}
 
+	/**
+	 * Parses a primary key filter, preserving the distinction between one key and a key list.
+	 *
+	 * @param ctx optional primary key arguments
+	 * @return the primary key filter, or null for an undefined single key
+	 */
+	@Nullable
 	@Override
-	public FilterConstraint visitEntityPrimaryKeyInSetConstraint(EvitaQLParser.EntityPrimaryKeyInSetConstraintContext ctx) {
+	public FilterConstraint visitEntityPrimaryKeyInSetConstraint(
+		@Nonnull EvitaQLParser.EntityPrimaryKeyInSetConstraintContext ctx
+	) {
 		return parse(
 			ctx,
 			() -> {
 				if (ctx.args == null) {
-					return new EntityPrimaryKeyInSet();
+					return QueryConstraints.entityPrimaryKeyInSet();
 				}
-				return new EntityPrimaryKeyInSet(
-					ctx.args.values.accept(this.intValueTokenVisitor).asIntegerArray()
-				);
+				final Value values = ctx.args.values.accept(this.intValueTokenVisitor);
+				final Integer[] arguments = values.asIntegerArray();
+				return values.isSingleVariadicArgument() ?
+					QueryConstraints.entityPrimaryKeyInSet(arguments[0]) :
+					QueryConstraints.entityPrimaryKeyInSet(arguments);
 			}
 		);
 	}
@@ -433,7 +525,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	) {
 		return parse(
 			ctx,
-			() -> new EntityPrimaryKeyGreaterThan(
+			() -> QueryConstraints.entityPrimaryKeyGreaterThan(
 				ctx.args.value.accept(this.intValueTokenVisitor).asInt()
 			)
 		);
@@ -445,7 +537,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	) {
 		return parse(
 			ctx,
-			() -> new EntityPrimaryKeyGreaterThanEquals(
+			() -> QueryConstraints.entityPrimaryKeyGreaterThanEquals(
 				ctx.args.value.accept(this.intValueTokenVisitor).asInt()
 			)
 		);
@@ -457,7 +549,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	) {
 		return parse(
 			ctx,
-			() -> new EntityPrimaryKeyLessThan(
+			() -> QueryConstraints.entityPrimaryKeyLessThan(
 				ctx.args.value.accept(this.intValueTokenVisitor).asInt()
 			)
 		);
@@ -469,7 +561,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	) {
 		return parse(
 			ctx,
-			() -> new EntityPrimaryKeyLessThanEquals(
+			() -> QueryConstraints.entityPrimaryKeyLessThanEquals(
 				ctx.args.value.accept(this.intValueTokenVisitor).asInt()
 			)
 		);
@@ -481,7 +573,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	) {
 		return parse(
 			ctx,
-			() -> new EntityPrimaryKeyBetween(
+			() -> QueryConstraints.entityPrimaryKeyBetween(
 				ctx.args.valueFrom.accept(this.intValueTokenVisitor).asInt(),
 				ctx.args.valueTo.accept(this.intValueTokenVisitor).asInt()
 			)
@@ -492,7 +584,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitEntityLocaleEqualsConstraint(EvitaQLParser.EntityLocaleEqualsConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new EntityLocaleEquals(
+			() -> QueryConstraints.entityLocaleEquals(
 				ctx.args.value
 					.accept(this.localeValueTokenVisitor)
 					.asLocale()
@@ -504,7 +596,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitPriceInCurrencyConstraint(EvitaQLParser.PriceInCurrencyConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new PriceInCurrency(
+			() -> QueryConstraints.priceInCurrency(
 				ctx.args.value
 					.accept(this.currencyValueTokenVisitor)
 					.asCurrency()
@@ -512,24 +604,35 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 		);
 	}
 
+	/**
+	 * Parses a price list filter, preserving the distinction between one price list name and a list of names.
+	 *
+	 * @param ctx optional price list arguments
+	 * @return the price list filter, or null for an undefined single price list
+	 */
+	@Nullable
 	@Override
-	public FilterConstraint visitPriceInPriceListsConstraints(EvitaQLParser.PriceInPriceListsConstraintsContext ctx) {
+	public FilterConstraint visitPriceInPriceListsConstraints(
+		@Nonnull EvitaQLParser.PriceInPriceListsConstraintsContext ctx
+	) {
 		return parse(
 			ctx,
 			() -> {
 				if (ctx.args == null) {
-					return new PriceInPriceLists();
+					return QueryConstraints.priceInPriceLists();
 				}
-				return new PriceInPriceLists(
-					ctx.args.classifiers.accept(this.stringValueListTokenVisitor).asStringArray()
-				);
+				final Value values = ctx.args.classifiers.accept(this.stringValueListTokenVisitor);
+				final String[] arguments = values.asStringArray();
+				return values.isSingleVariadicArgument() ?
+					QueryConstraints.priceInPriceLists(arguments[0]) :
+					QueryConstraints.priceInPriceLists(arguments);
 			}
 		);
 	}
 
 	@Override
 	public FilterConstraint visitPriceValidInNowConstraint(EvitaQLParser.PriceValidInNowConstraintContext ctx) {
-		return parse(ctx, PriceValidIn::new);
+		return parse(ctx, QueryConstraints::priceValidInNow);
 	}
 
 	@Override
@@ -537,7 +640,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 		return parse(
 			ctx,
 			() -> {
-				return new PriceValidIn(
+				return QueryConstraints.priceValidIn(
 					ctx.args.value
 						.accept(this.offsetDateTimeValueTokenVisitor)
 						.asOffsetDateTime()
@@ -550,7 +653,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitPriceBetweenConstraint(EvitaQLParser.PriceBetweenConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new PriceBetween(
+			() -> QueryConstraints.priceBetween(
 				ctx.args.valueFrom.accept(this.priceBetweenArgValueTokenVisitor).asNumber(BigDecimal.class),
 				ctx.args.valueTo.accept(this.priceBetweenArgValueTokenVisitor).asNumber(BigDecimal.class)
 			)
@@ -563,13 +666,13 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 			ctx,
 			() -> {
 				if (ctx.args.filter2 != null) {
-					return new FacetHaving(
+					return QueryConstraints.facetHaving(
 						ctx.args.classifier.accept(this.stringValueTokenVisitor).asString(),
 						ctx.args.filter1.accept(this),
 						ctx.args.filter2.accept(this)
 					);
 				} else {
-					return new FacetHaving(
+					return QueryConstraints.facetHaving(
 						ctx.args.classifier.accept(this.stringValueTokenVisitor).asString(),
 						ctx.args.filter1.accept(this)
 					);
@@ -599,13 +702,15 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 					from = ctx.args.valueFrom.accept(this.numericValueTokenVisitor).asNumber(BigDecimal.class);
 					to = ctx.args.valueTo.accept(this.numericValueTokenVisitor).asNumber(BigDecimal.class);
 				} else {
-					from = null;
-					to = null;
+					throw new EvitaSyntaxException(ctx,
+						"HistogramHaving requires at least one of from / to to be non-null!");
 				}
 				final GroupHaving groupSelector = ctx.args.groupSelector == null
 					? null
 					: visitChildConstraint(ctx.args.groupSelector, GroupHaving.class);
-				return new HistogramHaving(referenceName, histogramName, from, to, groupSelector);
+				return ctx.args.histogramName == null ?
+					QueryConstraints.histogramHaving(referenceName, from, to, groupSelector) :
+					QueryConstraints.histogramHaving(referenceName, histogramName, from, to, groupSelector);
 			}
 		);
 	}
@@ -637,12 +742,12 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 			ctx,
 			() -> {
 				if (ctx.classifierWithFilterConstraintArgs() != null) {
-					return new ReferenceHaving(
+					return QueryConstraints.referenceHaving(
 						ctx.classifierWithFilterConstraintArgs().classifier.accept(this.stringValueTokenVisitor).asString(),
 						visitChildConstraint(ctx.classifierWithFilterConstraintArgs().filter, FilterConstraint.class)
 					);
 				} else {
-					return new ReferenceHaving(
+					return QueryConstraints.referenceHaving(
 						ctx.classifierArgs().classifier.accept(this.stringValueTokenVisitor).asString()
 					);
 				}
@@ -656,7 +761,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitHierarchyWithinConstraint(EvitaQLParser.HierarchyWithinConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new HierarchyWithin(
+			() -> QueryConstraints.hierarchyWithin(
 				ctx.args.classifier
 					.accept(this.stringValueTokenVisitor)
 					.asString(),
@@ -673,7 +778,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitHierarchyWithinSelfConstraint(EvitaQLParser.HierarchyWithinSelfConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new HierarchyWithin(
+			() -> QueryConstraints.hierarchyWithinSelf(
 				visitChildConstraint(ctx.args.ofParent, FilterConstraint.class),
 				ctx.args.constrains
 					.stream()
@@ -687,7 +792,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitHierarchyWithinRootConstraint(EvitaQLParser.HierarchyWithinRootConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new HierarchyWithinRoot(
+			() -> QueryConstraints.hierarchyWithinRoot(
 				ctx.args.classifier
 					.accept(this.stringValueTokenVisitor)
 					.asString(),
@@ -705,9 +810,9 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 			ctx,
 			() -> {
 				if (ctx.args == null) {
-					return new HierarchyWithinRoot();
+					return QueryConstraints.hierarchyWithinRootSelf();
 				}
-				return new HierarchyWithinRoot(
+				return QueryConstraints.hierarchyWithinRootSelf(
 					ctx.args.constrains
 						.stream()
 						.map(c -> visitChildConstraint(c, HierarchySpecificationFilterConstraint.class))
@@ -726,7 +831,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitHierarchyHavingConstraint(EvitaQLParser.HierarchyHavingConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new HierarchyHaving(
+			() -> QueryConstraints.having(
 				ctx.args.constraints
 					.stream()
 					.map(fc -> visitChildConstraint(fc, FilterConstraint.class))
@@ -739,7 +844,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitHierarchyAnyHavingConstraint(HierarchyAnyHavingConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new HierarchyAnyHaving(
+			() -> QueryConstraints.anyHaving(
 				ctx.args.constraints
 					.stream()
 					.map(fc -> visitChildConstraint(fc, FilterConstraint.class))
@@ -757,7 +862,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitHierarchyExcludingConstraint(EvitaQLParser.HierarchyExcludingConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new HierarchyExcluding(
+			() -> QueryConstraints.excluding(
 				ctx.args.constraints
 					.stream()
 					.map(fc -> visitChildConstraint(fc, FilterConstraint.class))
@@ -770,7 +875,11 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitEntityHavingConstraint(EvitaQLParser.EntityHavingConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new EntityHaving(visitChildConstraint(ctx.args.filter, FilterConstraint.class))
+			() -> QueryConstraints.entityHaving(
+				ctx.args.constraints.stream()
+					.map(c -> visitChildConstraint(c, FilterConstraint.class))
+					.toArray(FilterConstraint[]::new)
+			)
 		);
 	}
 
@@ -778,7 +887,11 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitGroupHavingConstraint(GroupHavingConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new GroupHaving(visitChildConstraint(ctx.args.filter, FilterConstraint.class))
+			() -> QueryConstraints.groupHaving(
+				ctx.args.constraints.stream()
+					.map(c -> visitChildConstraint(c, FilterConstraint.class))
+					.toArray(FilterConstraint[]::new)
+			)
 		);
 	}
 
@@ -786,7 +899,9 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitEntityScopeConstraint(EntityScopeConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new EntityScope(ctx.args.variadicValueTokens().accept(this.scopeValueTokenVisitor).asEnumArray(Scope.class))
+			() -> QueryConstraints.scope(
+				ctx.args.variadicValueTokens().accept(this.scopeValueTokenVisitor).asEnumArray(Scope.class)
+			)
 		);
 	}
 
@@ -794,7 +909,7 @@ public class EvitaQLFilterConstraintVisitor extends EvitaQLBaseConstraintVisitor
 	public FilterConstraint visitFilterInScopeConstraint(FilterInScopeConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new FilterInScope(
+			() -> QueryConstraints.inScope(
 				ctx.args.scope.accept(this.scopeValueTokenVisitor).asEnum(Scope.class),
 				ctx.args.filterConstraints
 					.stream()

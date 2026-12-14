@@ -130,15 +130,20 @@ public class ModifyCatalogSchemaMutation implements TopLevelCatalogSchemaMutatio
 		return Operation.UPSERT;
 	}
 
+	/**
+	 * Captures the catalog batch and its children. The children get no enclosing collection, so only the collection
+	 * mutations among them (creation, modification, rename, removal) carry a collection.
+	 */
 	@Nonnull
 	@Override
 	public Stream<ChangeCatalogCapture> toChangeCatalogCapture(
 		@Nonnull MutationPredicate predicate,
-		@Nonnull ChangeCaptureContent content
+		@Nonnull ChangeCaptureContent content,
+		@Nullable String enclosingEntityType
 	) {
 		return CatalogSchemaMutation.concatWithChildMutations(
-			TopLevelCatalogSchemaMutation.super.toChangeCatalogCapture(predicate, content),
-			this.schemaMutations, predicate, content
+			TopLevelCatalogSchemaMutation.super.toChangeCatalogCapture(predicate, content, enclosingEntityType),
+			this.schemaMutations, null, predicate, content
 		);
 	}
 

@@ -29,18 +29,27 @@ import com.linecorp.armeria.client.WebClient;
 import com.linecorp.armeria.client.grpc.GrpcClients;
 import com.linecorp.armeria.common.AggregatedHttpResponse;
 import com.linecorp.armeria.common.TlsKeyPair;
+import com.linecorp.armeria.common.HttpMethod;
+import com.linecorp.armeria.common.HttpRequest;
+import com.linecorp.armeria.common.RequestHeaders;
+import com.linecorp.armeria.server.ServiceRequestContext;
+import com.linecorp.armeria.server.Route;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.ExportOptions;
 import io.evitadb.api.configuration.StorageOptions;
+import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
+import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
 import io.evitadb.core.Evita;
 import io.evitadb.driver.EvitaClient;
 import io.evitadb.driver.config.ClientTlsOptions;
 import io.evitadb.driver.config.EvitaClientConfiguration;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.export.file.configuration.FileSystemExportOptions;
 import io.evitadb.externalApi.certificate.LoadedCertificates;
 import io.evitadb.externalApi.certificate.ServerCertificateManager;
 import io.evitadb.externalApi.certificate.ServerCertificateManager.CertificateType;
 import io.evitadb.externalApi.configuration.AbstractApiOptions;
+import io.evitadb.externalApi.configuration.ApiOptions;
 import io.evitadb.externalApi.configuration.CertificateOptions;
 import io.evitadb.externalApi.configuration.CertificatePath;
 import io.evitadb.externalApi.configuration.TlsMode;
@@ -60,16 +69,22 @@ import io.evitadb.test.TestConstants;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.CertificateUtils;
 import io.evitadb.utils.CollectionUtils.Property;
+import io.evitadb.utils.ExceptionUtils;
 import io.evitadb.utils.NetworkUtils;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
@@ -78,6 +93,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -85,6 +101,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Tag;
 
 import static io.evitadb.utils.CollectionUtils.createHashMap;
+import static io.evitadb.utils.CollectionUtils.createLinkedHashMap;
 import static io.evitadb.utils.CollectionUtils.property;
 import static org.junit.jupiter.api.Assertions.*;
 import static io.evitadb.test.TestTags.SERVER;
@@ -108,6 +125,18 @@ class EvitaServerTest implements TestConstants, EvitaTestSupport {
 	 * single request is prone to spurious failures. Retrying within this window removes the flakiness.
 	 */
 	private static final long PROBE_POLL_BUDGET_MILLIS = 20_000L;
+	/**
+	 * Documented TLS default of every endpoint. The values are written out instead of being read from the options
+	 * classes, so a changed default fails the loader tests rather than moving the expectation.
+	 */
+	private static final Map<String, TlsMode> ENDPOINT_TLS_DEFAULTS = createLinkedHashMap(
+		property(GraphQLProvider.CODE, TlsMode.FORCE_TLS),
+		property(RestProvider.CODE, TlsMode.FORCE_TLS),
+		property(GrpcProvider.CODE, TlsMode.FORCE_TLS),
+		property(LabProvider.CODE, TlsMode.FORCE_TLS),
+		property(SystemProvider.CODE, TlsMode.FORCE_NO_TLS),
+		property(ObservabilityProvider.CODE, TlsMode.FORCE_NO_TLS)
+	);
 
 	@Nonnull
 	private static String replaceVariables(@Nonnull String status) {
@@ -296,18 +325,55 @@ class EvitaServerTest implements TestConstants, EvitaTestSupport {
 		}
 	}
 
+	/** Closes the server backed by the shared server-test port allocation. */
 	private void closeServerAndEvita(@Nonnull EvitaServer evitaServer) {
+		closeServerAndEvita(evitaServer, DIR_EVITA_SERVER_TEST);
+	}
+
+	/** Closes a server and returns the ports allocated for its fixture. */
+	private void closeServerAndEvita(@Nonnull EvitaServer evitaServer, @Nonnull String portDataSetName) {
 		try {
 			final Evita evita = evitaServer.getEvita();
 			if (evita != null) {
 				evita.deleteCatalogIfExists(TEST_CATALOG);
 			}
-			getPortManager().releasePortsOnCompletion(DIR_EVITA_SERVER_TEST, evitaServer.stop());
+			getPortManager().releasePortsOnCompletion(portDataSetName, evitaServer.stop());
 			if (evita != null) {
 				evita.close();
 			}
 		} catch (Exception ex) {
 			fail(ex.getMessage(), ex);
+		}
+	}
+
+	/** Verifies method negotiation through the real server's system and lab routers. */
+	@Test
+	@DisplayName("Should answer 405 with Allow for unsupported system and lab methods")
+	void shouldRejectUnsupportedSystemAndLabMethods() {
+		final Map<String, Integer> servicePorts = createHashMap(6);
+		final EvitaServer evitaServer = new EvitaServer(
+			getPathInTargetDirectory(DIR_EVITA_SERVER_TEST),
+			constructTestArguments(
+				servicePorts,
+				List.of(property("api.endpoints.lab.tlsMode", "FORCE_NO_TLS")),
+				SystemProvider.CODE, LabProvider.CODE
+			)
+		);
+		try {
+			evitaServer.run();
+			final AggregatedHttpResponse systemResponse = WebClient.of(
+				"http://localhost:" + servicePorts.get(SystemProvider.CODE)
+			).blocking().post("/system/server-name", "");
+			assertEquals(405, systemResponse.status().code());
+			assertEquals("GET", systemResponse.headers().get("Allow"));
+
+			final AggregatedHttpResponse labResponse = WebClient.of(
+				"http://localhost:" + servicePorts.get(LabProvider.CODE)
+			).blocking().post("/lab/", "");
+			assertEquals(405, labResponse.status().code());
+			assertEquals("OPTIONS, GET", labResponse.headers().get("Allow"));
+		} finally {
+			closeServerAndEvita(evitaServer);
 		}
 	}
 
@@ -920,6 +986,126 @@ class EvitaServerTest implements TestConstants, EvitaTestSupport {
 	}
 
 	@Test
+	void shouldResolveGraphQLDocumentCacheSizeFromConfiguration() {
+		// the size shorthand (`1KB`) passed as a property override must reach the GraphQL options as bytes
+		final EvitaServer evitaServer = new EvitaServer(
+			getPathInTargetDirectory(DIR_EVITA_SERVER_TEST),
+			constructTestArguments(
+				new HashMap<>(),
+				List.of(property("api.endpoints.graphQL.documentCacheSizeInBytes", "1KB")),
+				Set.of(GraphQLProvider.CODE)
+			)
+		);
+		try {
+			evitaServer.run();
+
+			final GraphQLProvider graphQLProvider = evitaServer.getExternalApiServer()
+				.getExternalApiProviderByCode(GraphQLProvider.CODE);
+			assertNotNull(graphQLProvider);
+			assertEquals(1024L, graphQLProvider.getConfiguration().getDocumentCacheSizeInBytes());
+		} catch (Exception ex) {
+			fail(ex);
+		} finally {
+			closeServerAndEvita(evitaServer);
+		}
+	}
+
+	@Test
+	void shouldResolveGraphQLQueryComplexityLimitsFromConfiguration() {
+		// the limits passed as property overrides must reach the GraphQL options
+		final EvitaServer evitaServer = new EvitaServer(
+			getPathInTargetDirectory(DIR_EVITA_SERVER_TEST),
+			constructTestArguments(
+				new HashMap<>(),
+				List.of(
+					property("api.endpoints.graphQL.maxQueryDepth", "15"),
+					property("api.endpoints.graphQL.maxQueryFieldsCount", "2000")
+				),
+				Set.of(GraphQLProvider.CODE)
+			)
+		);
+		try {
+			evitaServer.run();
+
+			final GraphQLProvider graphQLProvider = evitaServer.getExternalApiServer()
+				.getExternalApiProviderByCode(GraphQLProvider.CODE);
+			assertNotNull(graphQLProvider);
+			assertEquals(15, graphQLProvider.getConfiguration().getMaxQueryDepth());
+			assertEquals(2000, graphQLProvider.getConfiguration().getMaxQueryFieldsCount());
+		} catch (Exception ex) {
+			fail(ex);
+		} finally {
+			closeServerAndEvita(evitaServer);
+		}
+	}
+
+	/**
+	 * A user configuration that leaves `parallelize` absent, empty or `null` must keep the documented default of
+	 * parallel GraphQL fetching, while an explicit `false` still turns it off. The YAML merge lets an empty or
+	 * `null` value in a later file replace the bundled `true`, so the default must also hold in the options
+	 * constructor that receives the merged value.
+	 */
+	@ParameterizedTest
+	@DisplayName("should default GraphQL parallel fetching to true unless YAML sets it to false")
+	@CsvSource({"null, true", "empty, true", "absent, true", "false, false"})
+	void shouldDefaultGraphQLParallelizeToTrueFromYaml(String value, boolean expected) throws IOException {
+		final Path configDirectory = getPathInTargetDirectory(DIR_EVITA_SERVER_TEST);
+		Files.createDirectories(configDirectory);
+		final String graphQLSettings = switch (value) {
+			case "absent" -> "enabled: true";
+			case "empty" -> "parallelize:";
+			default -> "parallelize: " + value;
+		};
+		Files.writeString(
+			configDirectory.resolve("evita-configuration.yaml"),
+			"""
+			api:
+			  endpoints:
+			    graphQL:
+			      %s
+			""".formatted(graphQLSettings)
+		);
+		final EvitaServer evitaServer = new EvitaServer(
+			configDirectory, constructTestArguments(GraphQLProvider.CODE)
+		);
+		try {
+			evitaServer.run();
+			final GraphQLProvider graphQLProvider = evitaServer.getExternalApiServer()
+				.getExternalApiProviderByCode(GraphQLProvider.CODE);
+			assertNotNull(graphQLProvider);
+			assertEquals(expected, graphQLProvider.getConfiguration().isParallelize(), "YAML parallelize=" + value);
+		} finally {
+			closeServerAndEvita(evitaServer);
+		}
+	}
+
+	/**
+	 * Verifies the conflict policy resolved from the bundled YAML, and that a startup argument overrides it in the
+	 * scalar, the deprecated list and the object form.
+	 *
+	 * @param override the startup argument value, or null to use the bundled configuration
+	 * @param expected the expected conflict policy
+	 */
+	@ParameterizedTest
+	@DisplayName("Should resolve the bundled conflict policy and honor a startup override")
+	@CsvSource({", ENTITY", "NONE, NONE", "'[COLLECTION]', COLLECTION", "'{ policy: CATALOG }', CATALOG"})
+	void shouldResolveConflictPolicyFromBundledYaml(@Nullable String override, @Nonnull ConflictPolicy expected) {
+		final Map<String, String> arguments = constructTestArguments(SystemProvider.CODE);
+		if (override != null) {
+			arguments.put("transaction.conflictPolicy", override);
+		}
+
+		runServerAndAssert(
+			getPathInTargetDirectory(DIR_EVITA_SERVER_TEST),
+			arguments,
+			server -> assertEquals(
+				new ConflictResolution(expected),
+				server.getEvita().getConfiguration().transaction().conflictPolicy()
+			)
+		);
+	}
+
+	@Test
 	void shouldMergeMultipleYamlConfigurationTogether() {
 		EvitaTestSupport.bootstrapEvitaServerConfigurationFileFrom(
 			DIR_EVITA_SERVER_TEST,
@@ -1037,6 +1223,238 @@ class EvitaServerTest implements TestConstants, EvitaTestSupport {
 		}
 	}
 
+	/**
+	 * A `null` shared mode leaves the endpoints the user configuration does not mention on their bundled values:
+	 * `null` for GraphQL, REST, gRPC and lab, which therefore fall back to the default of their options, and the
+	 * explicit `FORCE_NO_TLS` of system and observability.
+	 */
+	@Test
+	@DisplayName("Should use endpoint TLS defaults when only the shared mode is null")
+	void shouldResolveEndpointTlsDefaultsWhenSharedModeIsNull() throws IOException {
+		runServerAndAssert(
+			writeUserConfiguration(
+				"""
+				api:
+				  endpointDefaults:
+				    tlsMode: null
+				"""
+			),
+			constructTestArguments(),
+			server -> assertTlsModes(server, ENDPOINT_TLS_DEFAULTS, "shared tlsMode null")
+		);
+	}
+
+	/**
+	 * When the shared mode and an endpoint's own mode are both `null`, the options are created without any mode, so
+	 * each endpoint must apply its own default instead of a single shared fallback.
+	 */
+	@Test
+	@DisplayName("Should use endpoint TLS defaults when the shared mode and every endpoint mode are null")
+	void shouldResolveEndpointTlsDefaultsWhenSharedAndEndpointModesAreNull() throws IOException {
+		runServerAndAssert(
+			writeUserConfiguration(
+				"""
+				api:
+				  endpointDefaults:
+				    tlsMode: null
+				  endpoints:
+				    graphQL:
+				      tlsMode: null
+				    rest:
+				      tlsMode: null
+				    gRPC:
+				      tlsMode: null
+				    lab:
+				      tlsMode: null
+				    system:
+				      tlsMode: null
+				    observability:
+				      tlsMode: null
+				"""
+			),
+			constructTestArguments(),
+			server -> assertTlsModes(server, ENDPOINT_TLS_DEFAULTS, "shared and endpoint tlsMode null")
+		);
+	}
+
+	/** Pins the loader's null inheritance rule for the endpoints whose own defaults allow plain HTTP. */
+	@Test
+	@DisplayName("Should inherit the shared TLS mode when only an endpoint mode is null")
+	void shouldInheritSharedTlsModeForNullEndpoint() throws IOException {
+		runServerAndAssert(
+			writeUserConfiguration(
+				"""
+				api:
+				  endpoints:
+				    system:
+				      tlsMode: null
+				    observability:
+				      tlsMode: null
+				"""
+			),
+			constructTestArguments(SystemProvider.CODE, ObservabilityProvider.CODE),
+			server -> assertTlsModes(
+				server,
+				Map.of(SystemProvider.CODE, TlsMode.FORCE_TLS, ObservabilityProvider.CODE, TlsMode.FORCE_TLS),
+				"endpoint tlsMode null inherits the shared FORCE_TLS"
+			)
+		);
+	}
+
+	/**
+	 * A quoted empty YAML scalar stays an empty string and a wrongly cased name matches no mode, so both must fail
+	 * options construction with a diagnostic naming the endpoint options, the rejected value and the accepted names.
+	 * The constructor fails before any port is reserved or bound.
+	 */
+	@ParameterizedTest(name = "tlsMode: {0}")
+	@DisplayName("Should reject a quoted empty or wrongly cased TLS mode from YAML")
+	@CsvSource({"'\"\"', ''", "force_tls, force_tls"})
+	void shouldRejectInvalidTlsNamesFromYaml(
+		@Nonnull String yamlValue, @Nonnull String rejectedValue
+	) throws IOException {
+		final Path configDirectory = writeUserConfiguration(
+			"""
+			api:
+			  endpoints:
+			    graphQL:
+			      tlsMode: %s
+			""".formatted(yamlValue)
+		);
+		final Map<String, String> arguments = createHashMap(0);
+
+		final IllegalArgumentException exception = assertThrows(
+			IllegalArgumentException.class, () -> new EvitaServer(configDirectory, arguments),
+			"YAML tlsMode " + yamlValue + " must fail options construction"
+		);
+
+		final String message = exception.getMessage();
+		assertTrue(message.contains("'" + rejectedValue + "' for GraphQLOptions"), message);
+		for (final TlsMode mode : TlsMode.values()) {
+			assertTrue(message.contains(mode.name()), message);
+		}
+	}
+
+	/**
+	 * Verifies that the server refuses a single-slot conflict ring buffer during configuration binding.
+	 *
+	 * @throws IOException if the user YAML cannot be written
+	 */
+	@Test
+	@DisplayName("Should reject a single-slot conflict ring buffer from YAML")
+	void shouldRejectSingleSlotConflictRingBufferFromYaml() throws IOException {
+		final Path configDirectory = writeUserConfiguration(
+			"""
+			name: ringBufferValidationTest
+			transaction:
+			  conflictRingBufferSize: 1
+			"""
+		);
+
+		final IllegalArgumentException exception = assertThrows(
+			IllegalArgumentException.class, () -> new EvitaServer(configDirectory, Map.of())
+		);
+		final EvitaInvalidUsageException cause = assertInstanceOf(
+			EvitaInvalidUsageException.class, ExceptionUtils.getRootCause(exception)
+		);
+		assertEquals("conflictRingBufferSize must be at least 2, got 1.", cause.getMessage());
+	}
+
+	/** An unquoted empty YAML scalar is `null`, so the endpoint inherits the shared mode instead of failing. */
+	@Test
+	@DisplayName("Should treat an unquoted empty YAML TLS mode as null")
+	void shouldTreatEmptyYamlTlsModeAsNull() throws IOException {
+		runServerAndAssert(
+			writeUserConfiguration(
+				"""
+				api:
+				  endpointDefaults:
+				    tlsMode: FORCE_NO_TLS
+				  endpoints:
+				    graphQL:
+				      tlsMode:
+				"""
+			),
+			constructTestArguments(GraphQLProvider.CODE),
+			server -> assertTlsModes(
+				server, Map.of(GraphQLProvider.CODE, TlsMode.FORCE_NO_TLS), "unquoted empty YAML tlsMode"
+			)
+		);
+	}
+
+	/**
+	 * An empty override argument is substituted into the bundled unquoted placeholder before the YAML is parsed, so it
+	 * becomes a `null` scalar and the endpoint inherits the shared mode instead of failing.
+	 */
+	@Test
+	@DisplayName("Should treat an empty TLS mode override argument as null")
+	void shouldTreatEmptyTlsModeArgumentAsNull() {
+		final Map<String, String> arguments = constructTestArguments(GraphQLProvider.CODE);
+		arguments.put("api.endpoints.graphQL.tlsMode", "");
+		arguments.put("api.endpointDefaults.tlsMode", "FORCE_NO_TLS");
+
+		runServerAndAssert(
+			getPathInTargetDirectory(DIR_EVITA_SERVER_TEST),
+			arguments,
+			server -> assertTlsModes(
+				server, Map.of(GraphQLProvider.CODE, TlsMode.FORCE_NO_TLS), "empty tlsMode override argument"
+			)
+		);
+	}
+
+	/**
+	 * The system endpoint serves the server certificate over plain HTTP, so a user configuration that does not set its
+	 * `tlsMode` keeps the bundled `FORCE_NO_TLS` although the shared default is `FORCE_TLS`.
+	 */
+	@Test
+	@DisplayName("should keep the system endpoint on FORCE_NO_TLS when YAML does not set its TLS mode")
+	void shouldDefaultSystemTlsModeToForceNoTlsFromYaml() throws IOException {
+		runServerAndAssert(
+			writeUserConfiguration(
+				"""
+				api:
+				  endpoints:
+				    system:
+				      enabled: true
+				"""
+			),
+			constructTestArguments(SystemProvider.CODE),
+			server -> assertTlsModes(
+				server, Map.of(SystemProvider.CODE, TlsMode.FORCE_NO_TLS), "system tlsMode absent from YAML"
+			)
+		);
+	}
+
+	/**
+	 * The documented default of `api.certificate.generateAndUseSelfSigned` is `true`. A user configuration that leaves
+	 * the value absent or `null` (an empty value is the same YAML `null`) must keep that default, while an explicit
+	 * `false` still turns it off. Only the plain-HTTP system endpoint runs, so the server starts without any
+	 * certificate either way.
+	 */
+	@ParameterizedTest(name = "generateAndUseSelfSigned {0} -> {1}")
+	@DisplayName("should default self-signed certificate generation to true unless YAML sets it to false")
+	@CsvSource({"absent, true", "null, true", "false, false"})
+	void shouldDefaultGenerateAndUseSelfSignedToTrueFromYaml(
+		@Nonnull String value, boolean expected
+	) throws IOException {
+		final String certificateSettings = "absent".equals(value) ?
+			"folderPath: './evita-server-certificates/'" : "generateAndUseSelfSigned: " + value;
+		runServerAndAssert(
+			writeUserConfiguration(
+				"""
+				api:
+				  certificate:
+				    %s
+				""".formatted(certificateSettings)
+			),
+			constructTestArguments(SystemProvider.CODE),
+			server -> assertEquals(
+				expected,
+				server.getExternalApiServer().getApiOptions().certificate().generateAndUseSelfSigned(),
+				"YAML generateAndUseSelfSigned=" + value
+			)
+		);
+	}
+
 	@Test
 	void shouldLoadConfigurationWithUnknownProperties() {
 		EvitaTestSupport.bootstrapEvitaServerConfigurationFileFrom(
@@ -1075,7 +1493,77 @@ class EvitaServerTest implements TestConstants, EvitaTestSupport {
 			fail("The server should have failed to start due to unknown properties in the configuration file.");
 		} catch (Exception ex) {
 			// this is okey
+		} finally {
+			// the constructor fails before anything is bound, so the reservation is returned at once - left behind, it
+			// would fail the next port allocation of this class
+			getPortManager().releasePorts(DIR_EVITA_SERVER_TEST);
 		}
+	}
+
+	/**
+	 * Writes the given YAML as the only user configuration file of the test configuration directory, which the server
+	 * merges over the bundled default configuration.
+	 *
+	 * @param content YAML content of the user configuration file
+	 * @return the configuration directory to start the server from
+	 */
+	@Nonnull
+	private Path writeUserConfiguration(@Nonnull String content) throws IOException {
+		final Path configDirectory = getPathInTargetDirectory(DIR_EVITA_SERVER_TEST);
+		Files.createDirectories(configDirectory);
+		Files.writeString(configDirectory.resolve("evita-configuration.yaml"), content);
+		return configDirectory;
+	}
+
+	/**
+	 * Starts a server from the given configuration, applies the assertions and always shuts the server down again.
+	 * A constructor failure happens before anything is bound, so the ports reserved for the arguments are released at
+	 * once; left reserved, they would make the next port allocation of this class fail.
+	 *
+	 * @param configDirectory configuration directory to start the server from
+	 * @param arguments       server arguments built from this class's shared port allocation
+	 * @param assertions      assertions run against the started server
+	 */
+	private void runServerAndAssert(
+		@Nonnull Path configDirectory,
+		@Nonnull Map<String, String> arguments,
+		@Nonnull Consumer<EvitaServer> assertions
+	) {
+		final EvitaServer server;
+		try {
+			server = new EvitaServer(configDirectory, arguments);
+		} catch (RuntimeException | Error ex) {
+			getPortManager().releasePorts(DIR_EVITA_SERVER_TEST);
+			throw ex;
+		}
+		try {
+			server.run();
+			assertions.accept(server);
+		} finally {
+			closeServerAndEvita(server);
+		}
+	}
+
+	/**
+	 * Asserts the TLS mode each listed endpoint of a running server resolved to, reporting every mismatch at once.
+	 *
+	 * @param server   the running server
+	 * @param expected expected TLS mode by endpoint code
+	 * @param scenario description of the configuration, added to each failure message
+	 */
+	private static void assertTlsModes(
+		@Nonnull EvitaServer server, @Nonnull Map<String, TlsMode> expected, @Nonnull String scenario
+	) {
+		final ApiOptions apiOptions = server.getExternalApiServer().getApiOptions();
+		assertAll(
+			expected.entrySet().stream().map(
+				endpoint -> (Executable) () -> assertEquals(
+					endpoint.getValue(),
+					apiOptions.getEndpointConfiguration(endpoint.getKey()).getTlsMode(),
+					endpoint.getKey() + ": " + scenario
+				)
+			)
+		);
 	}
 
 	@Nonnull
@@ -1102,8 +1590,21 @@ class EvitaServerTest implements TestConstants, EvitaTestSupport {
 		return constructTestArguments(servicePorts, properties, Set.of(), enabledApis);
 	}
 
+	/** Builds server arguments using the shared server-test port allocation. */
 	@Nonnull
 	private Map<String, String> constructTestArguments(
+		@Nullable Map<String, Integer> servicePorts,
+		@Nullable List<Property> properties,
+		@Nonnull Set<String> apisWithSharedPorts,
+		@Nonnull String... enabledApis
+	) {
+		return constructTestArguments(DIR_EVITA_SERVER_TEST, servicePorts, properties, apisWithSharedPorts, enabledApis);
+	}
+
+	/** Builds server arguments with an independent port allocation for a fixture. */
+	@Nonnull
+	private Map<String, String> constructTestArguments(
+		@Nonnull String portDataSetName,
 		@Nullable Map<String, Integer> servicePorts,
 		@Nullable List<Property> properties,
 		@Nonnull Set<String> apisWithSharedPorts,
@@ -1116,7 +1617,7 @@ class EvitaServerTest implements TestConstants, EvitaTestSupport {
 		final Set<String> apis = ArrayUtils.isEmpty(enabledApis) ?
 			allApis :
 			Set.of(enabledApis);
-		final int[] ports = getPortManager().allocatePorts(DIR_EVITA_SERVER_TEST, apis.size());
+		final int[] ports = getPortManager().allocatePorts(portDataSetName, apis.size());
 		final AtomicInteger index = new AtomicInteger();
 		//noinspection unchecked
 		return createHashMap(

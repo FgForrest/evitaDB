@@ -23,15 +23,18 @@
 
 package io.evitadb.index.bitmap;
 
+import io.evitadb.roaringbitmap.HeapLayout;
 import io.evitadb.roaringbitmap.ImmutableBitmapDataProvider;
 import io.evitadb.roaringbitmap.PeekableIntIterator;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.roaringbitmap.RoaringBitmapWriter;
 import io.evitadb.utils.ArrayUtils;
+import io.evitadb.utils.VMLayout;
 
 import javax.annotation.Nonnull;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.PrimitiveIterator;
 
 /**
@@ -56,6 +59,28 @@ public interface RoaringBitmapBackedBitmap extends Bitmap {
 	 * Distinct from every `int`, so a real {@link Integer#MIN_VALUE} record id remains representable.
 	 */
 	long NO_PREVIOUS_VALUE = Long.MIN_VALUE;
+	/**
+	 * The running VM's object layout, in the form {@link PersistentRoaringBitmap#getHeapSizeInBytes} accepts.
+	 *
+	 * The bitmap module deliberately depends on nothing but `jsr305`, so it cannot detect the layout for
+	 * itself — evitaDB detects it once, here, and hands it in. Detection therefore lives in exactly one
+	 * place ({@link VMLayout}) while the capacity arithmetic lives in the only place capacities are visible.
+	 */
+	HeapLayout ROARING_HEAP_LAYOUT = currentHeapLayout();
+
+	/**
+	 * Builds {@link #ROARING_HEAP_LAYOUT} from evitaDB's own layout detection. An interface cannot have a
+	 * static initializer block, so the constant is initialized from a method call instead.
+	 *
+	 * @return the running VM's layout in the bitmap module's own form
+	 */
+	@Nonnull
+	private static HeapLayout currentHeapLayout() {
+		final VMLayout layout = VMLayout.current();
+		return new HeapLayout(
+			layout.referenceSize(), layout.objectHeaderSize(), layout.arrayHeaderSize(), layout.objectAlignment()
+		);
+	}
 
 	/**
 	 * Creates {@link PersistentRoaringBitmap} from the array of integers, adaptively picking the
@@ -266,9 +291,9 @@ public interface RoaringBitmapBackedBitmap extends Bitmap {
 
 			PersistentRoaringBitmap intermediateResult;
 			if (roaringBitmaps.isEmpty()) {
-				intermediateResult = negativeRoaringBitmaps.get(0);
+				intermediateResult = negativeRoaringBitmaps.getFirst();
 			} else if (roaringBitmaps.size() == 1) {
-				intermediateResult = roaringBitmaps.get(0);
+				intermediateResult = roaringBitmaps.getFirst();
 			} else {
 				intermediateResult = PersistentRoaringBitmap.and(roaringBitmaps.iterator(), min, max + 1);
 			}
@@ -319,6 +344,10 @@ public interface RoaringBitmapBackedBitmap extends Bitmap {
 	/**
 	 * Thin adapter that wraps {@link PeekableIntIterator} as {@link PrimitiveIterator.OfInt}
 	 * without the allocation overhead of `PersistentRoaringBitmap.stream().iterator()`.
+	 *
+	 * The roaring `next()` does not check for exhaustion: past the last value it answers a stale value or fails with
+	 * an unrelated exception. `nextInt()` therefore checks `hasNext()` itself and throws `NoSuchElementException`, as
+	 * the `OfInt` contract requires - keep the check even though every reader that calls `hasNext()` first pays it.
 	 */
 	class RoaringIntIteratorAdapter implements PrimitiveIterator.OfInt {
 		private final PeekableIntIterator delegate;
@@ -334,6 +363,9 @@ public interface RoaringBitmapBackedBitmap extends Bitmap {
 
 		@Override
 		public int nextInt() {
+			if (!this.delegate.hasNext()) {
+				throw new NoSuchElementException("Bitmap iterator exhausted!");
+			}
 			return this.delegate.next();
 		}
 	}

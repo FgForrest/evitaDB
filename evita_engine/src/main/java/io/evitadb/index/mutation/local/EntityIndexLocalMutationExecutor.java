@@ -23,6 +23,10 @@
 
 package io.evitadb.index.mutation.local;
 
+import com.carrotsearch.hppc.IntHashSet;
+import com.carrotsearch.hppc.IntObjectHashMap;
+import io.evitadb.api.exception.ReferencePartitionReindexRequiredException;
+import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeKey;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeValue;
 import io.evitadb.api.requestResponse.data.Droppable;
@@ -55,17 +59,24 @@ import io.evitadb.api.requestResponse.data.mutation.scope.SetEntityScopeMutation
 import io.evitadb.api.requestResponse.data.structure.Entity;
 import io.evitadb.api.requestResponse.data.structure.Price.PriceKey;
 import io.evitadb.api.requestResponse.data.structure.RepresentativeReferenceKey;
+import io.evitadb.api.requestResponse.schema.AttributeFilterAccelerator;
+import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
+import io.evitadb.api.requestResponse.schema.GlobalAttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexType;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
+import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.schema.dto.ReferenceSchema;
 import io.evitadb.api.requestResponse.schema.dto.RepresentativeAttributeDefinition;
+import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics.Capability;
+import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics.ElementKind;
 import io.evitadb.core.catalog.CatalogExpressionTriggerRegistry;
 import io.evitadb.core.expression.trigger.DependencyType;
 import io.evitadb.core.expression.trigger.ExpressionIndexTrigger;
 import io.evitadb.core.expression.trigger.FacetExpressionTrigger;
 import io.evitadb.core.expression.trigger.HistogramExpressionTrigger;
+import io.evitadb.core.expression.trigger.HistogramValueSource;
 import io.evitadb.dataType.Scope;
 import io.evitadb.dataType.map.LazyHashMap;
 import io.evitadb.exception.GenericEvitaInternalError;
@@ -86,10 +97,14 @@ import io.evitadb.index.mutation.local.dataAccess.ExistingAttributeValueSupplier
 import io.evitadb.index.mutation.local.dataAccess.ExistingDataSupplierFactory;
 import io.evitadb.index.mutation.local.dataAccess.ReferenceSupplier;
 import io.evitadb.index.price.PriceSuperIndex;
+import io.evitadb.index.usage.SchemaCapabilityKey;
+import io.evitadb.index.usage.SchemaCapabilityUsage;
+import io.evitadb.index.usage.SchemaCapabilityUsageRegistry;
 import io.evitadb.index.mutation.storagePart.ContainerizedLocalMutationExecutor;
 import io.evitadb.spi.store.catalog.persistence.accessor.WritableEntityStorageContainerAccessor;
 import io.evitadb.spi.store.catalog.persistence.accessor.WritableEntityStorageContainerAccessor.LocaleScope;
 import io.evitadb.spi.store.catalog.persistence.accessor.WritableEntityStorageContainerAccessor.LocaleWithScope;
+import io.evitadb.spi.store.catalog.persistence.storageParts.entity.EntityBodyStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.entity.PricesStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart;
 import io.evitadb.spi.store.catalog.shared.model.PriceWithInternalIds;
@@ -103,17 +118,19 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.util.*;
-import java.util.Map.Entry;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.IntFunction;
 import java.util.function.IntSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.ToIntBiFunction;
 
 import static io.evitadb.index.mutation.local.HierarchyPlacementMutator.removeParent;
+import static io.evitadb.index.mutation.local.HierarchyPlacementMutator.removeParentIfPresent;
 import static io.evitadb.index.mutation.local.HierarchyPlacementMutator.setParent;
 import static io.evitadb.utils.Assert.isPremiseValid;
 import static java.util.Optional.of;
@@ -150,6 +167,11 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		DependencyType.PARENT_ENTITY_REFERENCE_ATTRIBUTE
 	};
 	/**
+	 * How many {@link Scope} constants there are, read once so {@link #accessedCatalogIndexes} can be slotted by
+	 * ordinal without asking the enum for its (defensively copied) value array on every entity mutation.
+	 */
+	private static final int SCOPE_COUNT = Scope.values().length;
+	/**
 	 * The {@link EntitySchemaContract#getName()} of the entity type.
 	 */
 	private final String entityType;
@@ -163,6 +185,12 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * different primary keys depending on the index type.
 	 */
 	private final LinkedList<ToIntBiFunction<IndexType, Target>> entityPrimaryKey = new LinkedList<>();
+	/**
+	 * The primary key of the entity this executor mutates - the owner of every reference it indexes. Unlike
+	 * {@link #getPrimaryKeyToIndex(IndexType, Target)}, it is never replaced by a primary key pushed for a nested
+	 * operation (see {@link #executeWithDifferentPrimaryKeyToIndex(ToIntBiFunction, Runnable)}).
+	 */
+	private final int ownerPrimaryKey;
 	/**
 	 * The accessor that allows to create or remove {@link CatalogIndex} instances.
 	 */
@@ -213,14 +241,82 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 */
 	@Nullable private final Function<String, EntitySchemaContract> crossEntitySchemaResolver;
 	/**
+	 * The usage counters of the collection this executor writes into — the place a *"nobody has filtered by this
+	 * attribute in a month, yet every upsert maintains its index"* reading is accumulated. Held by reference: the
+	 * registry outlives every catalog version, while this executor lives for exactly one entity mutation.
+	 */
+	@Nonnull private final SchemaCapabilityUsageRegistry usageRegistry;
+	/**
+	 * The usage counters of the **catalog** this executor writes into, which is where a globally-unique attribute's
+	 * numbers live: the index a write of one maintains is the catalog's {@link CatalogIndex}, and the query that reads
+	 * it may name no collection at all, so neither side of that attribute's reading belongs to any single collection.
+	 * Held by reference for the same reason the collection's registry is - it outlives every catalog version.
+	 */
+	@Nonnull private final SchemaCapabilityUsageRegistry catalogUsageRegistry;
+	/**
+	 * Whether this mutation counts the index-maintenance effort it costs - the server-wide
+	 * `server.usageStatisticsTracking` switch, resolved once when the executor is built.
+	 *
+	 * With it off nothing here resolves a capability holder and nothing stamps an index, which removes a map
+	 * lookup per touched element and a CAS per touched index from every entity mutation.
+	 */
+	private final boolean usageStatisticsTracking;
+	/**
+	 * The root mutation's policy for a missing reference-histogram value, supplied when the executor is created.
+	 */
+	@Nonnull private final MissingHistogramValueBehavior missingHistogramValueBehavior;
+	/**
+	 * Whether this executor writes the registry of single-owner partitions - records the sort values and chain
+	 * predecessors it writes into a partition in the partition's registry row (see
+	 * {@link VirtualReferencePartitionWriter}). TRUE for every executor but one writing as another owner of a partition
+	 * (see {@link #createExecutorOfOtherOwner(int)}): that executor populates the index object of a partition gaining
+	 * its second owner with what the partition holds of its first owner, and the first owner's row holds those values
+	 * already - recording them again would write them into the row a second time. The row is dropped once the
+	 * entering owner makes the partition a shared one.
+	 */
+	private final boolean partitionRegistryWritten;
+	/**
+	 * The primary keys of the partitions without an index object the root mutation has vacated, reserved for an owner
+	 * entering them again, and whether the root mutation is finishing - shared by every executor of the root mutation,
+	 * see {@link PartitionReservations}.
+	 */
+	@Nonnull private final PartitionReservations partitionReservations;
+	/**
 	 * Set contains keys of indexes that were accessed in this particular entity upsert / removal.
 	 */
 	private final Set<EntityIndexKey> accessedIndexes = CollectionUtils.createHashSet(32);
 	/**
+	 * Catalog indexes this entity mutation acquired for modification, slotted by {@link Scope#ordinal()} so the same
+	 * index acquired repeatedly (once per globally-unique attribute written) is counted **once** in
+	 * {@link #applyChanges()} — the same per-entity-mutation dedup discipline {@link #accessedIndexes} gives the
+	 * entity indexes.
+	 *
+	 * Allocated lazily, because most entity mutations touch no globally-unique attribute at all and would otherwise
+	 * pay for an array they never fill.
+	 */
+	@Nullable private CatalogIndex[] accessedCatalogIndexes;
+	/**
+	 * The schema elements this entity mutation has already reported as touched, which is what keeps one mutation from
+	 * counting an attribute once per index that maintains it. An entity attribute write reaches the global index and
+	 * every reduced index carrying the attribute; a reference attribute write reaches the referenced-type index and
+	 * the reduced index — all of them report, and only the first of each (element, scope) gets past this list.
+	 *
+	 * A linear scan rather than a hash set, deliberately: the list holds the elements **one entity mutation** writes,
+	 * so it is a handful of entries, and scanning it compares four fields where probing a set would first have to
+	 * allocate a key on every one of those fan-out events. Allocated lazily and only ever once per element.
+	 */
+	@Nullable private List<TouchedSchemaElement> touchedElements;
+	/**
+	 * The holders {@link #applyChanges()} will increment — resolved once, when their element is first reported, so the
+	 * flush is a walk with no lookups and the fan-out events after the first cost a list scan and nothing else.
+	 */
+	@Nullable private List<SchemaCapabilityUsage> touchedCapabilities;
+	/**
 	 * Contains index of calculated {@link RepresentativeReferenceKey} that include representative attribute values
 	 * for each reference that allows duplicates. This prevents from recalculating these values multiple times
 	 * during a single entity upsert (calculation is quite expensive). Map contains two key variants in case any
-	 * of the representative attributes changes during the upsert.
+	 * of the representative attributes changes during the upsert. An upsert that moves an existing entity to another
+	 * scope clears it when the scope is re-pointed - see {@link #setMemoizedScope(Scope)}.
 	 */
 	private final Map<ComparableReferenceKey, RepresentativeReferenceKeys>
 		memoizedRepresentativeAttributes = new LazyHashMap<>(8);
@@ -229,9 +325,45 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 */
 	private EntityStoragePartExistingDataFactory storagePartExistingDataFactory;
 	/**
-	 * Set of keys of indexes that were created in this particular entity upsert.
+	 * Whether the prepared upsert moves an existing entity to another scope. While it does, references enter the
+	 * destination indexes under partition keys taken from their rows as they are at the move, not from the lookahead
+	 * over the whole batch: the representative edits that follow the move apply in the destination afterwards. The
+	 * source side may reuse a partition an earlier write already selected - see
+	 * {@link #getSourceRepresentativeKey(ReferenceSchema, ReferenceContract)}.
+	 */
+	private boolean changingExistingEntityScope;
+
+	/**
+	 * Representative keys of the duplicate-allowing references the current batch inserts, as the lookahead finds them;
+	 * a reference whose current key is in this set is not migrated from its stored key. It is reset by
+	 * {@link #prepareFurtherBatch(List)}, so a further batch of this executor does not inherit the previous inserts.
 	 */
 	private Set<RepresentativeReferenceKey> createdReferences;
+	/**
+	 * The partitions of references whose partitions may be virtual that this mutation left with one owner of two
+	 * (2 -> 1), each listed once, in the order they were left. Whether such a partition is a single-owner one again is
+	 * known only once every mutation of the root mutation has been dispatched - another owner may join it meanwhile -
+	 * so {@link #applyChanges()} demotes them (see {@link VirtualReferencePartitionWriter#partitionLeftWithOneOwner}).
+	 * Only their keys and primary keys are relied upon: each is resolved anew by its key when it is demoted.
+	 * Allocated lazily, because most entity mutations leave no partition with one owner.
+	 */
+	@Nullable private List<ReferencePartition> partitionsLeftWithOneOwner;
+	/**
+	 * The executors writing as other owners of reference partitions that this one has created (see
+	 * {@link #createExecutorOfOtherOwner(int)}), by the primary key of the owner - only of owners the root mutation
+	 * does not mutate, whose data cannot change while it runs, so the executor and everything it derives from the
+	 * owner's data serve every population of a partition with that owner. Allocated lazily, because most entity
+	 * mutations populate no partition with another owner.
+	 */
+	@Nullable private IntObjectHashMap<EntityIndexLocalMutationExecutor> otherOwnerExecutors;
+	/**
+	 * The primary keys of the partitions the acquisition has handed to a write taking content out of them as the rows
+	 * a reference left in the registry while it was indexed for filtering only - see
+	 * {@link #releaseRowOfFormerIndexing}. The write paths those rows reach accept them by this set, while a virtual
+	 * partition of such a reference reaching them in any other way is a defect. Allocated lazily, because the rows
+	 * exist only after the reference's indexing changed.
+	 */
+	@Nullable private IntHashSet rowsOfFormerIndexingReleased;
 	/**
 	 * List of all mutations that are being processed right now.
 	 */
@@ -241,12 +373,12 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * are executed AFTER the corresponding storage write completes, ensuring that the expression evaluation
 	 * reads the updated attribute values from storage. Without deferral, the expression would read stale
 	 * (pre-mutation) values because the index updater runs before the storage writer for each mutation.
-	 * Contains both facet and histogram re-evaluation lambdas (flushed together).
+	 * Contains facet re-evaluation lambdas, all run by {@link #executeDeferredReEvaluations()}.
 	 */
 	@Nullable private List<Runnable> deferredExpressionReEvaluations;
 	/**
 	 * Memoized result of resolving the reduced indexes the entity being processed belongs to, valid for the
-	 * duration of one deferred re-evaluation phase. See {@link #getOrComputeOwnerReducedIndexes(Supplier)}.
+	 * duration of one run of the deferred re-evaluations. See {@link #getOrComputeOwnerReducedIndexes(Supplier)}.
 	 */
 	@Nullable private List<ReferenceIndexMutator.OwnerReducedIndex> deferredOwnerReducedIndexes;
 	/**
@@ -258,15 +390,46 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 */
 	@Nullable private Map<String, Map<Locale, Serializable>> capturedOldEntityAttributeValues;
 	/**
-	 * References whose histogram add was already deferred during reference insertion. When a reference
-	 * attribute mutation follows an insert in the same batch, the histogram re-evaluation must skip
-	 * its own `addHistogramToIndex` call to avoid double-inserting the value (corrupting cardinality).
+	 * References whose final histogram values will be added once at the end of the current deferred run. Each identity
+	 * includes the reference name, target primary key and internal primary key, distinguishing an inserted reference
+	 * from an older reference to the same target. Existing values are withdrawn before recording an existing reference.
+	 * Inserts are recorded without withdrawal. Scope re-indexing adds synchronously and records no references.
+	 * The set is allocated only for references with histogram triggers and cleared after every deferred run.
 	 */
-	@Nonnull private Set<ReferenceKey> referencesWithDeferredHistogramAdd = Collections.emptySet();
+	@Nullable private Set<HistogramReferenceIdentity> referencesAwaitingFinalHistogramAdd;
+
 	/**
 	 * Memoized scope of the current entity.
 	 */
 	private Scope memoizedScope;
+	/**
+	 * Set to TRUE once a {@link RemoveParentMutation} *belonging to this entity's own removal* has already torn its
+	 * hierarchy placement out of the global index, and back to FALSE when a {@link SetParentMutation} puts a
+	 * placement back. It exists solely so that {@link #removeEntity(int)} can un-index the placement of an entity
+	 * that is being removed entirely without un-indexing it twice.
+	 *
+	 * There are two writers and one reset, and only one of the writers is the removal path:
+	 * {@link #updateHierarchyPlacement(ParentMutation, EntityIndex)} sets it when a parent removal arrives while the
+	 * entity is already marked as removed entirely, {@link #removeEntity(int)} sets it when it does the tear-down
+	 * itself, and a {@link SetParentMutation} clears it again. A parent removal outside an entity removal is a
+	 * re-rooting rather than a tear-down and deliberately leaves the flag alone, so the placement it produced is
+	 * still torn down should a removal follow in the same batch.
+	 *
+	 * The asymmetry it compensates for: {@link #prepare(List)} places *every* hierarchical entity into the hierarchy
+	 * index — a root included, as a root node — while the decomposition of an entity removal into local mutations
+	 * (see
+	 * {@link io.evitadb.api.requestResponse.data.mutation.EntityRemoveMutation#computeLocalMutationsForEntityRemoval})
+	 * only emits a {@link RemoveParentMutation} for an entity that actually has a parent. Without the un-index in
+	 * {@link #removeEntity(int)}, a removed root would stay in the hierarchy index forever, keep matching
+	 * `hierarchyWithinRoot` while resolving to no entity, and keep its children attached instead of orphaning them
+	 * (see #1365). The tear-down itself tolerates an absent placement, so the flag is an economy rather than
+	 * a correctness guard on that side.
+	 *
+	 * The executor is constructed once per entity mutation in
+	 * {@link io.evitadb.core.collection.EntityCollection#applyMutations}, so this flag never carries over between
+	 * entities.
+	 */
+	private boolean hierarchyPlacementUnindexed;
 
 	/**
 	 * Converts a map of mutations-per-target-type into an {@link IndexImplicitMutations} result.
@@ -322,6 +485,28 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		return globalIndex.insertPrimaryKeyIfMissing(entityPrimaryKey);
 	}
 
+	/**
+	 * Creates the index executor of one entity's local mutations, which writes the registry of single-owner
+	 * partitions.
+	 *
+	 * @param containerAccessor             access to the entity's storage parts
+	 * @param entityPrimaryKey              the primary key of the entity being mutated
+	 * @param entityIndexCreatingAccessor   access to the entity collection's indexes
+	 * @param catalogIndexCreatingAccessor  access to the catalog indexes
+	 * @param schemaAccessor                the current schema of the mutated entity type
+	 * @param priceInternalIdSupplier       source of new internal price identifiers
+	 * @param fullEntitySupplier            the entity with all its content
+	 * @param triggerRegistrySupplier       source of the catalog expression triggers, when available
+	 * @param localFacetTriggerSupplier     lookup for local facet triggers by reference and scope, when available
+	 * @param crossEntitySchemaResolver     lookup for schemas of other entity types, when available
+	 * @param entityTypeClassifierResolver  mapping between entity type names and primary keys
+	 * @param usageRegistry                 the collection's capability usage counters
+	 * @param catalogUsageRegistry          the catalog's capability usage counters
+	 * @param usageStatisticsTracking       whether to record capability usage
+	 * @param missingHistogramValueBehavior the root mutation's policy for a missing reference-histogram value
+	 * @param partitionReservations         the reservations of the root mutation the executor belongs to, shared by
+	 *                                      all its executors - see {@link PartitionReservations}
+	 */
 	public EntityIndexLocalMutationExecutor(
 		@Nonnull WritableEntityStorageContainerAccessor containerAccessor,
 		int entityPrimaryKey,
@@ -333,10 +518,67 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		@Nullable Supplier<CatalogExpressionTriggerRegistry> triggerRegistrySupplier,
 		@Nullable BiFunction<String, Scope, FacetExpressionTrigger> localFacetTriggerSupplier,
 		@Nullable Function<String, EntitySchemaContract> crossEntitySchemaResolver,
-		@Nonnull EntityTypeClassifierResolver entityTypeClassifierResolver
+		@Nonnull EntityTypeClassifierResolver entityTypeClassifierResolver,
+		@Nonnull SchemaCapabilityUsageRegistry usageRegistry,
+		@Nonnull SchemaCapabilityUsageRegistry catalogUsageRegistry,
+		boolean usageStatisticsTracking,
+		@Nonnull MissingHistogramValueBehavior missingHistogramValueBehavior,
+		@Nonnull PartitionReservations partitionReservations
+	) {
+		this(
+			containerAccessor, entityPrimaryKey, entityIndexCreatingAccessor, catalogIndexCreatingAccessor,
+			schemaAccessor, priceInternalIdSupplier, fullEntitySupplier, triggerRegistrySupplier,
+			localFacetTriggerSupplier, crossEntitySchemaResolver, entityTypeClassifierResolver, usageRegistry,
+			catalogUsageRegistry, usageStatisticsTracking, missingHistogramValueBehavior, true, partitionReservations
+		);
+	}
+
+	/**
+	 * Creates the index executor of one entity's local mutations.
+	 *
+	 * @param containerAccessor             access to the entity's storage parts
+	 * @param entityPrimaryKey              the primary key of the entity being mutated
+	 * @param entityIndexCreatingAccessor   access to the entity collection's indexes
+	 * @param catalogIndexCreatingAccessor  access to the catalog indexes
+	 * @param schemaAccessor                the current schema of the mutated entity type
+	 * @param priceInternalIdSupplier       source of new internal price identifiers
+	 * @param fullEntitySupplier            the entity with all its content
+	 * @param triggerRegistrySupplier       source of the catalog expression triggers, when available
+	 * @param localFacetTriggerSupplier     lookup for local facet triggers by reference and scope, when available
+	 * @param crossEntitySchemaResolver     lookup for schemas of other entity types, when available
+	 * @param entityTypeClassifierResolver  mapping between entity type names and primary keys
+	 * @param usageRegistry                 the collection's capability usage counters
+	 * @param catalogUsageRegistry          the catalog's capability usage counters
+	 * @param usageStatisticsTracking       whether to record capability usage
+	 * @param missingHistogramValueBehavior the root mutation's policy for a missing reference-histogram value
+	 * @param partitionRegistryWritten      TRUE when the executor writes the registry of single-owner partitions,
+	 *                                      FALSE only for an executor writing as another owner of a partition - see
+	 *                                      {@link #partitionRegistryWritten}
+	 * @param partitionReservations         the reservations of the root mutation the executor belongs to, shared by
+	 *                                      all its executors - see {@link PartitionReservations}
+	 */
+	private EntityIndexLocalMutationExecutor(
+		@Nonnull WritableEntityStorageContainerAccessor containerAccessor,
+		int entityPrimaryKey,
+		@Nonnull IndexMaintainer<EntityIndexKey, EntityIndex> entityIndexCreatingAccessor,
+		@Nonnull IndexMaintainer<CatalogIndexKey, CatalogIndex> catalogIndexCreatingAccessor,
+		@Nonnull Supplier<EntitySchema> schemaAccessor,
+		@Nonnull IntSupplier priceInternalIdSupplier,
+		@Nonnull Supplier<Entity> fullEntitySupplier,
+		@Nullable Supplier<CatalogExpressionTriggerRegistry> triggerRegistrySupplier,
+		@Nullable BiFunction<String, Scope, FacetExpressionTrigger> localFacetTriggerSupplier,
+		@Nullable Function<String, EntitySchemaContract> crossEntitySchemaResolver,
+		@Nonnull EntityTypeClassifierResolver entityTypeClassifierResolver,
+		@Nonnull SchemaCapabilityUsageRegistry usageRegistry,
+		@Nonnull SchemaCapabilityUsageRegistry catalogUsageRegistry,
+		boolean usageStatisticsTracking,
+		@Nonnull MissingHistogramValueBehavior missingHistogramValueBehavior,
+		boolean partitionRegistryWritten,
+		@Nonnull PartitionReservations partitionReservations
 	) {
 		this.containerAccessor = containerAccessor;
 		this.entityPrimaryKey.add((anyType, anyPurpose) -> entityPrimaryKey);
+		this.ownerPrimaryKey = entityPrimaryKey;
 		this.entityIndexCreatingAccessor = entityIndexCreatingAccessor;
 		this.catalogIndexCreatingAccessor = catalogIndexCreatingAccessor;
 		this.schemaAccessor = schemaAccessor;
@@ -347,6 +589,147 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		this.localFacetTriggerSupplier = localFacetTriggerSupplier;
 		this.crossEntitySchemaResolver = crossEntitySchemaResolver;
 		this.entityTypeClassifierResolver = entityTypeClassifierResolver;
+		this.usageRegistry = usageRegistry;
+		this.catalogUsageRegistry = catalogUsageRegistry;
+		this.usageStatisticsTracking = usageStatisticsTracking;
+		this.missingHistogramValueBehavior = missingHistogramValueBehavior;
+		this.partitionRegistryWritten = partitionRegistryWritten;
+		this.partitionReservations = partitionReservations;
+	}
+
+	/**
+	 * Returns TRUE when this executor writes the registry of single-owner partitions - FALSE only for an executor
+	 * writing as another owner of a partition, see {@link #partitionRegistryWritten}.
+	 *
+	 * @return TRUE when the registry is written
+	 */
+	boolean isPartitionRegistryWritten() {
+		return this.partitionRegistryWritten;
+	}
+
+	/**
+	 * Returns what the withdrawal of a reference-histogram value does when the index does not hold the value for the
+	 * owner - see {@link #missingHistogramValueBehavior}.
+	 *
+	 * @return the behavior on a missing histogram value
+	 */
+	@Nonnull
+	MissingHistogramValueBehavior getMissingHistogramValueBehavior() {
+		return this.missingHistogramValueBehavior;
+	}
+
+	/**
+	 * Remembers a partition of a reference whose partitions may be virtual that this mutation has just left with one
+	 * owner of two (2 -> 1), so that {@link #applyChanges()} demotes it. A partition remembered already is not
+	 * remembered twice.
+	 *
+	 * @param partition the partition left with one owner
+	 */
+	void addPartitionLeftWithOneOwner(@Nonnull ReferencePartition partition) {
+		if (this.partitionsLeftWithOneOwner == null) {
+			this.partitionsLeftWithOneOwner = new ArrayList<>(2);
+		} else {
+			for (final ReferencePartition remembered : this.partitionsLeftWithOneOwner) {
+				if (remembered.getPrimaryKey() == partition.getPrimaryKey()) {
+					return;
+				}
+			}
+		}
+		this.partitionsLeftWithOneOwner.add(partition);
+	}
+
+	/**
+	 * Returns the primary key of the entity this executor mutates - the owner of every reference it indexes - whatever
+	 * primary key the indexes are currently written with (see {@link #getPrimaryKeyToIndex(IndexType, Target)}).
+	 *
+	 * @return the primary key of the mutated entity
+	 */
+	int getOwnerPrimaryKey() {
+		return this.ownerPrimaryKey;
+	}
+
+	/**
+	 * Creates an executor that writes as another entity of this collection - another owner of a reference partition -
+	 * into the indexes it is handed, and into nothing else. It reads the other entity's data as the root mutation sees
+	 * it (see {@link WritableEntityStorageContainerAccessor#getAccessorOfOtherEntity(int)}), so the indexes receive
+	 * that entity's state and never this one's, and it is isolated from everything the entity mutation running it
+	 * keeps:
+	 *
+	 * - it acquires no index - every entity or catalog index acquisition fails, so a write that would reach beyond the
+	 *   indexes handed to it surfaces instead of joining this mutation's indexes, their persistence or their sweep;
+	 * - it counts no usage, assigns no price identifier and resolves no full entity;
+	 * - it vacates no partition and brings no owner into one, so it refuses the reservations of the root mutation;
+	 * - it writes no registry of single-owner partitions (see {@link #isPartitionRegistryWritten()});
+	 * - it keeps its own bookkeeping, which nothing applies or commits.
+	 *
+	 * It is the executor that writes a partition's existing owner into the partition when the partition is built
+	 * anew (see {@link ReferenceIndexMutator#populatePartitionWithOwner}).
+	 *
+	 * The executor of an owner the root mutation does not mutate is created once and handed out again on every later
+	 * call: the owner cannot change while the root mutation runs, so neither can anything the executor derives from its
+	 * data, and the populations of many partitions with one owner share one executor. Whether the owner is mutated is
+	 * asked on every call, before the remembered executor is considered - an owner the root mutation has started
+	 * mutating since gets a new executor reading its staged state, never again the remembered one, which is forgotten.
+	 * The executor of an owner being mutated is never remembered: its state goes on changing.
+	 *
+	 * @param ownerPrimaryKey the primary key of the other entity
+	 * @return the executor writing as the other entity
+	 */
+	@Nonnull
+	EntityIndexLocalMutationExecutor createExecutorOfOtherOwner(int ownerPrimaryKey) {
+		if (this.containerAccessor.isOtherEntityInFlight(ownerPrimaryKey)) {
+			if (this.otherOwnerExecutors != null) {
+				this.otherOwnerExecutors.remove(ownerPrimaryKey);
+			}
+			return newExecutorOfOtherOwner(ownerPrimaryKey);
+		}
+		if (this.otherOwnerExecutors == null) {
+			this.otherOwnerExecutors = new IntObjectHashMap<>(4);
+		}
+		EntityIndexLocalMutationExecutor executor = this.otherOwnerExecutors.get(ownerPrimaryKey);
+		if (executor == null) {
+			executor = newExecutorOfOtherOwner(ownerPrimaryKey);
+			this.otherOwnerExecutors.put(ownerPrimaryKey, executor);
+		}
+		return executor;
+	}
+
+	/**
+	 * Creates a new executor writing as another entity of this collection - see
+	 * {@link #createExecutorOfOtherOwner(int)}, which decides whether a remembered one is handed out instead.
+	 *
+	 * @param ownerPrimaryKey the primary key of the other entity
+	 * @return the new executor writing as the other entity
+	 */
+	@Nonnull
+	private EntityIndexLocalMutationExecutor newExecutorOfOtherOwner(int ownerPrimaryKey) {
+		return new EntityIndexLocalMutationExecutor(
+			this.containerAccessor.getAccessorOfOtherEntity(ownerPrimaryKey),
+			ownerPrimaryKey,
+			new RefusingIndexMaintainer<>(ownerPrimaryKey),
+			new RefusingIndexMaintainer<>(ownerPrimaryKey),
+			this.schemaAccessor,
+			() -> {
+				throw new GenericEvitaInternalError(
+					"The executor writing as entity " + ownerPrimaryKey + " must not assign a price identifier!"
+				);
+			},
+			() -> {
+				throw new GenericEvitaInternalError(
+					"The executor writing as entity " + ownerPrimaryKey + " must not resolve the full entity!"
+				);
+			},
+			this.triggerRegistrySupplier,
+			this.localFacetTriggerSupplier,
+			this.crossEntitySchemaResolver,
+			this.entityTypeClassifierResolver,
+			this.usageRegistry,
+			this.catalogUsageRegistry,
+			false,
+			this.missingHistogramValueBehavior,
+			false,
+			PartitionReservations.REFUSING
+		);
 	}
 
 	/**
@@ -378,19 +761,38 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * scope-sensitive gates consulted while re-indexing into the target scope observe the target scope. Calling this at
 	 * the wrong moment leaves the executor pointing at the wrong indexes for the remainder of the batch.
 	 *
+	 * When the upsert moves an existing entity, this also drops the memoized representative keys and the existing-data
+	 * factory built from them: both were derived before the move, so indexing in the target scope derives them again.
+	 *
 	 * @param scope the new scope of the active entity
 	 */
 	public void setMemoizedScope(@Nonnull Scope scope) {
 		this.memoizedScope = scope;
+		if (this.changingExistingEntityScope && !this.memoizedRepresentativeAttributes.isEmpty()) {
+			this.memoizedRepresentativeAttributes.clear();
+			this.storagePartExistingDataFactory = null;
+		}
 	}
 
 	/**
-	 * Returns the full entity body for the active mutation batch, resolved via the supplier
-	 * installed at construction. Required by scope-change processing, which needs the full entity
+	 * Tells this executor that the upsert moves an existing entity to another scope, so its references enter the
+	 * destination under the partition keys of their rows as they are at the move. Must be called before the first local
+	 * mutation.
+	 */
+	public void prepareScopeChange() {
+		this.changingExistingEntityScope = true;
+	}
+
+	/**
+	 * Returns the full entity body as of now, resolved via the supplier installed at construction. This executor
+	 * receives each local mutation before the {@link ContainerizedLocalMutationExecutor} applies it to the storage
+	 * parts, so the body reflects every local mutation of the active batch that precedes the one being dispatched, and
+	 * not that one: a scope change finds the entity in the scope it is leaving, and a second scope change in one batch
+	 * finds the entity where the first one left it. Required by scope-change processing, which needs the full entity
 	 * state to capture pre-mutation attribute values and to drive the `removeEntityFromIndexes` /
 	 * `addEntityToIndexes` calls.
 	 *
-	 * @return the full entity body for the active mutation batch
+	 * @return the full entity body after the local mutations preceding the one being dispatched
 	 */
 	@Nonnull
 	public Entity getFullEntity() {
@@ -414,22 +816,27 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * `ReferenceIndexMutator.forEachReferenceIndex` so the handler call site spells out the
 	 * `IterationPath` exactly once and never reaches into the static method directly.
 	 *
-	 * @param indexType                 minimum reference-index level required for a reference to qualify
+	 * @param indexType                 minimum reference-index level required for a reference to qualify; must be
+	 *                                  {@link ReferenceIndexType#FOR_FILTERING_AND_PARTITIONING}
 	 * @param consumer                  callback invoked for each qualifying reference
 	 * @param referencePredicate        additional predicate applied after the schema-level filter
 	 * @param referencePresenceExpected whether the referenced/group primary key is expected to be
 	 *                                  present in the index when resolving the representative key
 	 * @param path                      which path(s) to traverse
+	 * @param writeKind                 whether the consumer may put content into the partitions or only takes content
+	 *                                  out of them - see {@link PartitionWriteKind}
 	 */
 	public void fanOutPerReference(
 		@Nonnull ReferenceIndexType indexType,
 		@Nonnull ReferenceIndexConsumer consumer,
 		@Nonnull Predicate<ReferenceContract> referencePredicate,
 		boolean referencePresenceExpected,
-		@Nonnull ReferenceIndexMutator.IterationPath path
+		@Nonnull ReferenceIndexMutator.IterationPath path,
+		@Nonnull PartitionWriteKind writeKind
 	) {
+		assertPartitioningFanOut(indexType);
 		ReferenceIndexMutator.forEachReferenceIndex(
-			indexType, this, consumer, referencePredicate, referencePresenceExpected, path
+			indexType, this, consumer, referencePredicate, referencePresenceExpected, path, writeKind
 		);
 	}
 
@@ -439,22 +846,43 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * locale tracking. Thin wrapper around `ReferenceIndexMutator.forEachUniqueReferenceIndex`
 	 * with explicit `IterationPath` at the call site.
 	 *
-	 * @param indexType                 minimum reference-index level required for a reference to qualify
+	 * @param indexType                 minimum reference-index level required for a reference to qualify; must be
+	 *                                  {@link ReferenceIndexType#FOR_FILTERING_AND_PARTITIONING}
 	 * @param consumer                  callback invoked at most once per unique target index
 	 * @param referencePredicate        additional predicate applied after the schema-level filter
 	 * @param referencePresenceExpected whether the referenced/group primary key is expected to be
 	 *                                  present in the index when resolving the representative key
 	 * @param path                      which path(s) to traverse
+	 * @param writeKind                 whether the consumer may put content into the partitions or only takes content
+	 *                                  out of them - see {@link PartitionWriteKind}
 	 */
 	public void fanOutUniquePerIndex(
 		@Nonnull ReferenceIndexType indexType,
 		@Nonnull ReferenceIndexConsumer consumer,
 		@Nonnull Predicate<ReferenceContract> referencePredicate,
 		boolean referencePresenceExpected,
-		@Nonnull ReferenceIndexMutator.IterationPath path
+		@Nonnull ReferenceIndexMutator.IterationPath path,
+		@Nonnull PartitionWriteKind writeKind
 	) {
+		assertPartitioningFanOut(indexType);
 		ReferenceIndexMutator.forEachUniqueReferenceIndex(
-			indexType, this, consumer, referencePredicate, referencePresenceExpected, path
+			indexType, this, consumer, referencePredicate, referencePresenceExpected, path, writeKind
+		);
+	}
+
+	/**
+	 * Verifies that a fan-out helper was called with the only index type its generic write consumers support.
+	 * Every handler fans out into the reduced indexes of references indexed for partitioning only - the partitions
+	 * of a reference indexed for filtering must never reach the generic write consumers.
+	 *
+	 * @param indexType the reference-index level requested by the caller
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when the level is not
+	 *                                                         {@link ReferenceIndexType#FOR_FILTERING_AND_PARTITIONING}
+	 */
+	private static void assertPartitioningFanOut(@Nonnull ReferenceIndexType indexType) {
+		Assert.isPremiseValid(
+			indexType == ReferenceIndexType.FOR_FILTERING_AND_PARTITIONING,
+			() -> "Fan-out below FOR_FILTERING_AND_PARTITIONING is not supported, got `" + indexType + "`!"
 		);
 	}
 
@@ -488,9 +916,9 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	/**
 	 * Defers an expression re-evaluation action to be executed after the corresponding storage write
 	 * completes. This ensures that expression evaluation reads updated attribute/associated data values
-	 * from storage, not stale pre-mutation values. Call {@link #finishLocalMutationExecutionPhase()} after
-	 * the storage writer has processed the mutation to execute all deferred actions. Used for both facet
-	 * and histogram expression re-evaluations.
+	 * from storage, not stale pre-mutation values. The action runs in {@link #executeDeferredReEvaluations()}, at
+	 * the end of the phase or before a scope change of the entity, whichever comes first - always in the scope
+	 * the entity was in when the action was queued. Used for facet expression re-evaluations.
 	 *
 	 * @param action the re-evaluation action to defer
 	 */
@@ -503,17 +931,16 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 
 	/**
 	 * Returns the reduced indexes the currently processed entity belongs to, computing them through
-	 * `factory` on first use and reusing that answer for the rest of the deferred phase.
+	 * `factory` on first use and reusing that answer for the rest of the run of the deferred re-evaluations.
 	 *
-	 * Every deferred re-evaluation queued for one entity runs inside a single
-	 * {@link #finishLocalMutationExecutionPhase()} call, after the storage write, so the entity's reference
-	 * set - and hence the set of reduced indexes holding it - is identical for all of them. Without this
-	 * memo each queued action re-walks every reference of the entity, which is quadratic in the number of
-	 * reference mutations: an entity carrying thirty conditionally faceted references walked its references
-	 * thirty times over.
+	 * The deferred re-evaluations queued between two {@link #executeDeferredReEvaluations()} calls run inside
+	 * the later one, after the storage write and in one scope, so the entity's reference set - and hence the set
+	 * of reduced indexes holding it - is identical for all of them. Without this memo each queued action re-walks
+	 * every reference of the entity, which is quadratic in the number of reference mutations: an entity carrying
+	 * thirty conditionally faceted references walked its references thirty times over.
 	 *
-	 * The memo is dropped at the end of each phase, so implicit mutations that add references in a later
-	 * phase get a freshly resolved list.
+	 * The memo is dropped at the end of each such call, so implicit mutations that add references in a later
+	 * phase get a freshly resolved list, and actions run after a scope change resolve the indexes of the new scope.
 	 *
 	 * @param factory computes the list when the memo is empty
 	 * @return the reduced indexes holding the entity being processed
@@ -605,12 +1032,20 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * attribute fires the trigger. This is safe over-firing: the target-side executor performs
 	 * idempotent operations, so unnecessary triggers result in a no-op rather than incorrect state.
 	 *
-	 * @param inputMutations list of local mutations that were applied
+	 * `implicitMutations` are the local mutations synthesised from `inputMutations` by
+	 * `ContainerizedLocalMutationExecutor#popImplicitMutations` — a defaulted attribute is as capable of
+	 * invalidating another collection's histogram as one the caller wrote. They are joined to the input list
+	 * only *after* the registry check, so a catalog that declares no expression trigger — the overwhelming
+	 * majority — pays no allocation for a feature it does not use.
+	 *
+	 * @param inputMutations    list of local mutations that were applied
+	 * @param implicitMutations local mutations derived from them, or `null` when none were generated
 	 * @return index mutations to dispatch to target collections
 	 */
 	@Nonnull
 	public IndexImplicitMutations popIndexImplicitMutations(
-		@Nonnull List<? extends LocalMutation<?, ?>> inputMutations
+		@Nonnull List<? extends LocalMutation<?, ?>> inputMutations,
+		@Nullable LocalMutation<?, ?>[] implicitMutations
 	) {
 		// early return if no registry
 		final CatalogExpressionTriggerRegistry registry = getCatalogExpressionTriggerRegistry();
@@ -625,7 +1060,31 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		}
 
 		// branch: attribute change path — iterate input mutations directly
-		return buildAttributeChangeMutations(registry, entityPK, inputMutations);
+		return buildAttributeChangeMutations(
+			registry, entityPK, concatLocalMutations(inputMutations, implicitMutations)
+		);
+	}
+
+	/**
+	 * Joins a batch's root local mutations with the implicit ones derived from it. Returns `first` itself
+	 * when there is nothing to append, so the common case allocates nothing.
+	 *
+	 * @param first  the root batch's local mutations
+	 * @param second the implicit local mutations derived from it, or `null` when none were generated
+	 * @return the mutations trigger discovery should run over
+	 */
+	@Nonnull
+	private static List<? extends LocalMutation<?, ?>> concatLocalMutations(
+		@Nonnull List<? extends LocalMutation<?, ?>> first,
+		@Nullable LocalMutation<?, ?>[] second
+	) {
+		if (second == null || second.length == 0) {
+			return first;
+		}
+		final List<LocalMutation<?, ?>> combined = new ArrayList<>(first.size() + second.length);
+		combined.addAll(first);
+		combined.addAll(Arrays.asList(second));
+		return combined;
 	}
 
 	/**
@@ -705,6 +1164,37 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		}
 	}
 
+	/**
+	 * Readies this executor for a further batch of the same entity: installs the batch as the lookahead the
+	 * representative-attribute calculation peeks into, forgets the references the previous batch created, and evicts
+	 * the memoized representative attributes of every reference target the batch touches - dropping the existing-data
+	 * factory built over them when anything was evicted. One executor serves every batch of its entity within a root
+	 * mutation, so values memoized for an earlier batch would otherwise describe a state the next batch changes.
+	 * A touched target may be cached under a generic, temporary or assigned internal key; the eviction compares the
+	 * reference name and target only, so it matches all three.
+	 *
+	 * @param localMutations the local mutations to apply in the next batch
+	 */
+	public void prepareFurtherBatch(@Nonnull List<? extends LocalMutation<?, ?>> localMutations) {
+		this.localMutations = localMutations;
+		this.createdReferences = null;
+		if (localMutations.isEmpty() || this.memoizedRepresentativeAttributes.isEmpty()) {
+			return;
+		}
+		final Set<ReferenceKey> affectedTargets = CollectionUtils.createHashSet(localMutations.size());
+		for (final LocalMutation<?, ?> mutation : localMutations) {
+			if (mutation instanceof ReferenceMutation<?> referenceMutation) {
+				final ReferenceKey referenceKey = referenceMutation.getReferenceKey();
+				affectedTargets.add(new ReferenceKey(referenceKey.referenceName(), referenceKey.primaryKey()));
+			}
+		}
+		if (this.memoizedRepresentativeAttributes.keySet().removeIf(
+			cached -> affectedTargets.contains(cached.referenceKey())
+		)) {
+			this.storagePartExistingDataFactory = null;
+		}
+	}
+
 	@Override
 	public void applyMutation(@Nonnull LocalMutation<?, ?> localMutation) {
 		final GlobalEntityIndex globalIndex = (GlobalEntityIndex) getOrCreateIndex(
@@ -728,7 +1218,8 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	/**
 	 * Finalizes this entity's index changes that can only be resolved once every local mutation for the entity
 	 * has been applied: per-locale language upsert / removal, the full removal of the entity from the indexes
-	 * (when it is removed entirely) and the sweep of indexes that became empty.
+	 * (when it is removed entirely), demoting the partitions this mutation left with one owner of two in the
+	 * registry of single-owner partitions, and the sweep of indexes that became empty.
 	 *
 	 * This work historically lived in {@code commit()}, but the collector invoked {@code commit()} from its
 	 * {@code finish()} step in a way that bypassed rollback on failure, so a throw here produced a
@@ -773,15 +1264,65 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 			removeEntity(primaryKeyToIndex);
 		}
 
-		// remove all empty indexes after this executor is committed
+		// the partitions this mutation left with one owner of two get their rows back in the registry of single-owner
+		// partitions, filled with what each holds for its remaining owner - by now every owner the root mutation adds
+		// to them or takes from them has been dispatched
+		if (this.partitionsLeftWithOneOwner != null) {
+			for (final ReferencePartition partition : this.partitionsLeftWithOneOwner) {
+				VirtualReferencePartitionWriter.partitionLeftWithOneOwner(this, partition);
+			}
+			this.partitionsLeftWithOneOwner = null;
+		}
+
+		// one instant for the whole entity mutation, so a single upsert cannot stamp the indexes it touched with two
+		// different moments
+		final long now = System.currentTimeMillis();
+
+		// count the index-maintenance effort this entity mutation cost, then remove all empty indexes after this
+		// executor is committed
 		for (EntityIndexKey accessedIndexKey : this.accessedIndexes) {
+			final EntityIndex entityIndex = this.entityIndexCreatingAccessor.getIndexIfExists(accessedIndexKey);
+			// an index acquired earlier in this mutation may already be gone - `removeEntity` above drops the indexes
+			// an entirely removed entity emptied out
+			if (entityIndex == null) {
+				continue;
+			}
+			// counted once per index per entity mutation, never per attribute write, and counted for work performed
+			// rather than work that survives - a rolled-back transaction still paid this maintenance
+			final IndexActivity entityIndexActivity = entityIndex.getActivity();
+			if (entityIndexActivity != null) {
+				entityIndexActivity.recordUpdate(now);
+			}
 			// global live index is never removed and is always present (even if empty)
-			if (!(accessedIndexKey.type() == EntityIndexType.GLOBAL && accessedIndexKey.scope() == Scope.LIVE)) {
-				final EntityIndex entityIndex = this.entityIndexCreatingAccessor.getIndexIfExists(accessedIndexKey);
-				if (entityIndex != null && entityIndex.isEmpty()) {
-					this.entityIndexCreatingAccessor.removeIndex(accessedIndexKey);
+			if (!(accessedIndexKey.type() == EntityIndexType.GLOBAL && accessedIndexKey.scope() == Scope.LIVE)
+				&& entityIndex.isEmpty()) {
+				this.entityIndexCreatingAccessor.removeIndex(accessedIndexKey);
+			}
+		}
+
+		// the catalog indexes this mutation maintained, if it maintained any globally-unique attribute at all
+		if (this.accessedCatalogIndexes != null) {
+			for (final CatalogIndex catalogIndex : this.accessedCatalogIndexes) {
+				if (catalogIndex != null) {
+					final IndexActivity catalogIndexActivity = catalogIndex.getActivity();
+					if (catalogIndexActivity != null) {
+						catalogIndexActivity.recordUpdate(now);
+					}
 				}
 			}
+		}
+
+		// the schema capabilities this mutation maintained the indexes of - one increment each however many indexes
+		// that took, and the same instant the indexes above were stamped with. Emptied on the way out so that a second
+		// call could not count the same work twice
+		if (this.touchedCapabilities != null) {
+			for (SchemaCapabilityUsage touchedCapability : this.touchedCapabilities) {
+				touchedCapability.recordUpdated(now);
+			}
+			this.touchedCapabilities.clear();
+		}
+		if (this.touchedElements != null) {
+			this.touchedElements.clear();
 		}
 	}
 
@@ -793,18 +1334,36 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		// transactional diff layer is published when the surrounding transaction commits.
 		//
 		// Note there is no per-executor rollback() counterpart: a failed entity mutation is reverted structurally
-		// by the diff-layer savepoint opened in LocalMutationExecutorCollector; the legacy
-		// hand-written undo actions have been removed. In the non-transactional warm-up path there is no savepoint
-		// and partial changes are intentionally not reverted — a failed warm-up entity must be retried by rebuilding.
+		// by the savepoint opened in LocalMutationExecutorCollector — the transactional diff-layer savepoint while
+		// a transaction is active, the WarmUpSavepoint journal on the non-transactional warm-up path; the legacy
+		// hand-written undo actions have been removed.
 	}
 
 	/**
-	 * Executes and clears all deferred expression re-evaluation actions (both facet and histogram).
-	 * Must be called after the storage writer has processed the current mutation so that expression
-	 * evaluation reads the updated values.
+	 * Runs the re-evaluations still queued at the end of the phase through {@link #executeDeferredReEvaluations()}.
+	 * The storage writer must have processed every local mutation of the phase first, so that the expressions read
+	 * the updated values.
 	 */
 	@Override
 	public void finishLocalMutationExecutionPhase() {
+		executeDeferredReEvaluations();
+	}
+
+	/**
+	 * Executes deferred facet actions and adds each awaiting reference's final histogram values from current storage.
+	 * Clears the recorded identities and drops the reduced indexes memoized for the run.
+	 *
+	 * Runs at the end of every local-mutation phase ({@link #finishLocalMutationExecutionPhase()}), and also before
+	 * the entity changes its scope. Each action writes into the scope that was current when it was queued, while the
+	 * scope change re-indexes the entity into the new scope from its stored body - so an action left queued past the
+	 * scope change would write into the scope the entity has just left. Running the actions while the entity is still
+	 * in that scope is equivalent to running them at the end of a phase that ended right before the scope change,
+	 * because every local mutation preceding the scope change has already been written to the storage parts the
+	 * actions read - the very parts the scope change re-indexes the entity from. The scope change then moves the state
+	 * they produced, and the actions queued after it run in the new scope - before the next scope change, or at the
+	 * end of the phase when there is none.
+	 */
+	public void executeDeferredReEvaluations() {
 		try {
 			if (this.deferredExpressionReEvaluations != null && !this.deferredExpressionReEvaluations.isEmpty()) {
 				for (final Runnable action : this.deferredExpressionReEvaluations) {
@@ -812,16 +1371,56 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 				}
 				this.deferredExpressionReEvaluations.clear();
 			}
+			addFinalHistogramValuesOfAwaitingReferences();
 		} finally {
-			// dropped unconditionally: the next phase may see a different reference set, and a memo that
+			if (this.referencesAwaitingFinalHistogramAdd != null) {
+				this.referencesAwaitingFinalHistogramAdd.clear();
+			}
+			// dropped unconditionally: the next run may see a different reference set or scope, and a memo that
 			// outlived its entity would silently write facets into another entity's partitions
 			this.deferredOwnerReducedIndexes = null;
 		}
 	}
 
+	/**
+	 * Adds the final histogram values of every recorded reference once, using current storage and the current scope.
+	 * Every recorded identity must resolve to an existing reference; removals cancel their recorded add beforehand.
+	 */
+	private void addFinalHistogramValuesOfAwaitingReferences() {
+		if (this.referencesAwaitingFinalHistogramAdd == null || this.referencesAwaitingFinalHistogramAdd.isEmpty()) {
+			return;
+		}
+		final Scope scope = getScope();
+		final int ownerPK = getPrimaryKeyToIndex(IndexType.ENTITY_INDEX, Target.EXISTING);
+		for (final HistogramReferenceIdentity identity : this.referencesAwaitingFinalHistogramAdd) {
+			final ReferenceContract reference = identity.findReference(getReferencesStoragePart());
+			if (reference == null || !reference.exists()) {
+				throw new GenericEvitaInternalError(
+					"Cannot perform final histogram add: " +
+						describeReferenceForDiagnostics(identity, identity.internalPrimaryKey(), scope) +
+						". The awaiting reference must exist in storage."
+				);
+			}
+			final ReferenceKey referenceKey = reference.getReferenceKey();
+			ReferenceIndexMutator.addHistogramToIndex(
+				this, referenceKey, extractActiveGroupPrimaryKey(reference), ownerPK,
+				getStoragePartExistingDataFactory().getNormalizedReferenceAttributeValueSupplier(referenceKey),
+				scope
+			);
+		}
+	}
+
 	@Nonnull
 	public CatalogIndex getCatalogIndex(@Nonnull Scope scope) {
-		return this.catalogIndexCreatingAccessor.getOrCreateIndex(new CatalogIndexKey(scope));
+		final CatalogIndex catalogIndex = this.catalogIndexCreatingAccessor.getOrCreateIndex(
+			new CatalogIndexKey(scope)
+		);
+		if (this.accessedCatalogIndexes == null) {
+			this.accessedCatalogIndexes = new CatalogIndex[SCOPE_COUNT];
+		}
+		// remember the acquisition rather than counting it here — see the field's javadoc for why it is deduplicated
+		this.accessedCatalogIndexes[scope.ordinal()] = catalogIndex;
+		return catalogIndex;
 	}
 
 	/**
@@ -834,6 +1433,268 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	@Nonnull
 	public EntityTypeClassifierResolver getEntityTypeClassifierResolver() {
 		return this.entityTypeClassifierResolver;
+	}
+
+	/**
+	 * Reports that this entity mutation maintained the indexes an attribute's capabilities cost, in the given scope.
+	 *
+	 * Callers report **every** time they touch the attribute — once per index the write fans out over — and this
+	 * method throws away all but the first, because the number being accumulated is *"entity mutations that touched
+	 * the element"* and not *"physical index operations performed"*. The fan-out width is a legitimately different
+	 * metric and the per-index counters are where it is visible; see {@link SchemaCapabilityUsage} for why the two
+	 * must not be conflated.
+	 *
+	 * Which capabilities are counted follows the attribute's flags in **that** scope, and matches
+	 * {@link SchemaCapabilityUsageRegistry#alignWith(EntitySchemaContract)} exactly - notably `unique()` counts as
+	 * `FILTERABLE` too, because a unique attribute is filterable by that fact alone. That agreement is what makes the
+	 * registry's eager seeding honest: every row alignment mints for this collection is one this method can raise.
+	 *
+	 * Nothing is incremented here: the holders are only collected, and {@link #applyChanges()} increments them once,
+	 * with the instant it stamps the touched indexes with.
+	 *
+	 * # The globally-unique attribute is counted twice, on purpose
+	 *
+	 * A globally-unique attribute is maintained in the collection's own indexes **and** in the catalog's
+	 * {@link CatalogIndex}, and it is declared by the catalog schema rather than by this collection's. It therefore
+	 * lands in both registries: the collection's, because writing this entity did maintain that collection's indexes,
+	 * and the catalog's, because that is where a reader asking *"is this global attribute worth its uniqueness
+	 * index?"* looks - and where the request of a query that named no collection at all was counted.
+	 *
+	 * @param containerName   name of the reference declaring the attribute, or null when the entity declares it - take
+	 *                        this from {@link AttributeAndCompoundSchemaProvider#getContainerName()} and never from
+	 *                        the reference schema of the index being written, which for an entity attribute is
+	 *                        whichever reference owns the reduced index
+	 * @param attributeSchema the attribute whose indexes were maintained
+	 * @param scope           the scope of the index that was maintained
+	 */
+	public void reportAttributeTouched(
+		@Nullable String containerName,
+		@Nonnull AttributeSchemaContract attributeSchema,
+		@Nonnull Scope scope
+	) {
+		final String attributeName = attributeSchema.getName();
+		if (!markTouched(ElementKind.ATTRIBUTE, containerName, attributeName, null, scope)) {
+			return;
+		}
+		final boolean unique = attributeSchema.isUniqueInScope(scope);
+		if (unique || attributeSchema.isFilterableInScope(scope)) {
+			rememberCapability(
+				new SchemaCapabilityKey(
+					ElementKind.ATTRIBUTE, containerName, attributeName, Capability.FILTERABLE, scope
+				)
+			);
+		}
+		if (attributeSchema.getAcceleratorsInScope(scope).contains(AttributeFilterAccelerator.SUBSTRING_SEARCH)) {
+			// filed as its own row rather than folded into FILTERABLE, and unconditionally on the filterable flag
+			// beside it, because `SchemaCapabilityUsageRegistry#declaresCapability` mints the row on exactly this
+			// test - the two must agree, or the seeded row would report an update count of zero by construction and
+			// read as "nothing maintains this accelerator, drop it"
+			rememberCapability(
+				new SchemaCapabilityKey(
+					ElementKind.ATTRIBUTE, containerName, attributeName, Capability.SUBSTRING_ACCELERATED, scope
+				)
+			);
+		}
+		if (attributeSchema.isSortableInScope(scope)) {
+			rememberCapability(
+				new SchemaCapabilityKey(ElementKind.ATTRIBUTE, containerName, attributeName, Capability.SORTABLE, scope)
+			);
+		}
+		if (unique) {
+			rememberCapability(
+				new SchemaCapabilityKey(ElementKind.ATTRIBUTE, containerName, attributeName, Capability.UNIQUE, scope)
+			);
+		}
+		if (containerName == null && attributeSchema instanceof GlobalAttributeSchemaContract globalAttributeSchema
+			&& globalAttributeSchema.isUniqueGloballyInScope(scope)
+		) {
+			// the catalog's copy of the same event - resolved from the catalog registry and deduplicated by the very
+			// same `markTouched` call above, since a global attribute is one element however many indexes carry it
+			rememberCatalogCapability(
+				new SchemaCapabilityKey(ElementKind.ATTRIBUTE, null, attributeName, Capability.FILTERABLE, scope)
+			);
+			rememberCatalogCapability(
+				new SchemaCapabilityKey(ElementKind.ATTRIBUTE, null, attributeName, Capability.UNIQUE, scope)
+			);
+		}
+	}
+
+	/**
+	 * Reports that this entity mutation maintained a sortable attribute compound's sort index, in the given scope.
+	 * Deduplicated per entity mutation exactly like {@link #reportAttributeTouched}, which matters more here than
+	 * there: a compound is rebuilt once per constituent attribute written and once per index it lives in.
+	 *
+	 * @param containerName name of the reference declaring the compound, or null when the entity declares it - see
+	 *                      {@link #reportAttributeTouched} for where to take it from
+	 * @param compoundName  name of the compound whose sort index was maintained
+	 * @param scope         the scope of the index that was maintained
+	 */
+	public void reportSortableCompoundTouched(
+		@Nullable String containerName,
+		@Nonnull String compoundName,
+		@Nonnull Scope scope
+	) {
+		if (markTouched(ElementKind.SORTABLE_COMPOUND, containerName, compoundName, null, scope)) {
+			rememberCapability(SchemaCapabilityKey.sortableCompound(containerName, compoundName, scope));
+		}
+	}
+
+	/**
+	 * Reports that this entity mutation maintained the indexes a **reference's own** flags cost, in the given scope -
+	 * the reduced entity indexes `indexed()` creates, the facet index `faceted()` adds to them, and the bucketed
+	 * histogram `bucketed()` adds on top.
+	 *
+	 * Deduplicated per entity mutation exactly like {@link #reportAttributeTouched}, which matters here for the same
+	 * reason it matters for a compound: a single upsert may write several references of the same name - one per
+	 * referenced entity - and each of them maintains the same schema flags.
+	 *
+	 * Nothing is reported for a reference that is not indexed in this scope, because then none of the three indexes
+	 * exists to be maintained. That is also why `INDEXED` needs no flag test of its own once past the guard.
+	 *
+	 * `BUCKETED` is tested through {@link SchemaCapabilityUsageRegistry#maintainsHistogramIn} rather than through the
+	 * bare `bucketed()` flag, so that this site agrees with the two that seed and prune the same row.
+	 *
+	 * @param referenceSchema the reference whose indexes were maintained
+	 * @param scope           the scope of the index that was maintained
+	 */
+	public void reportReferenceTouched(
+		@Nonnull ReferenceSchemaContract referenceSchema,
+		@Nonnull Scope scope
+	) {
+		// `isIndexedReferenceForFiltering` rather than `isIndexedInScope`: the two decide the same fact, but the
+		// former reads `getReferenceIndexType`, which `ReflectedReferenceSchema` does not override and so cannot
+		// throw for a reflected reference whose target is not attached yet. The bulk indexing paths guard with the
+		// same accessor, so this site cannot fail on a reference they were willing to hand it
+		if (!ReferenceIndexMutator.isIndexedReferenceForFiltering(referenceSchema, scope)) {
+			return;
+		}
+		final String referenceName = referenceSchema.getName();
+		if (!markTouched(ElementKind.REFERENCE, null, referenceName, null, scope)) {
+			return;
+		}
+		rememberCapability(SchemaCapabilityKey.reference(referenceName, Capability.INDEXED, scope));
+		// readability checked rather than assumed: `isFacetedInScope` throws for a reflected reference that inherits
+		// the flag from a target not attached yet, and the bulk unindex path reaches here guarded only by an
+		// index-type test that tolerates exactly that state. Reporting nothing is the right answer for a reference
+		// whose faceting cannot even be determined
+		if (SchemaCapabilityUsageRegistry.isReadable(
+				referenceSchema, ReflectedReferenceSchemaContract::isFacetedInherited
+			) && referenceSchema.isFacetedInScope(scope)
+		) {
+			rememberCapability(SchemaCapabilityKey.reference(referenceName, Capability.FACETED, scope));
+		}
+		// the same predicate the registry seeds and prunes by, deliberately shared rather than restated: a histogram
+		// declared without a value expression is never maintained, so filing it here would mint a row claiming
+		// maintenance that never happened - and one the next alignment would then drop again
+		if (SchemaCapabilityUsageRegistry.maintainsHistogramIn(referenceSchema, scope)) {
+			rememberCapability(SchemaCapabilityKey.reference(referenceName, Capability.BUCKETED, scope));
+		}
+	}
+
+	/**
+	 * Reports that this entity mutation maintained one of the two indexes the **entity itself** declares - its
+	 * hierarchy placement or its prices.
+	 *
+	 * Unlike every other reporting method here this deduplicates **per capability**, not per element: both flags
+	 * belong to the same element - the entity - but are maintained by different mutators reacting to different
+	 * mutations, so an element-level entry would let whichever ran first swallow the other. See
+	 * {@link TouchedSchemaElement}.
+	 *
+	 * @param capability which of the entity's own flags was maintained - `HIERARCHY_INDEXED` or `PRICE_INDEXED`
+	 * @param scope      the scope of the index that was maintained
+	 */
+	public void reportEntityCapabilityTouched(
+		@Nonnull Capability capability,
+		@Nonnull Scope scope
+	) {
+		final EntitySchema entitySchema = getEntitySchema();
+		// no `default` branch on purpose: a future entity-level flag must fail to compile here rather than go
+		// uncounted, and a flag that belongs to some other element must not be silently accepted
+		final boolean maintained = switch (capability) {
+			case HIERARCHICAL -> entitySchema.isHierarchyIndexedInScope(scope);
+			case PRICED -> entitySchema.isPriceIndexedInScope(scope);
+			case FILTERABLE, SUBSTRING_ACCELERATED, SORTABLE, UNIQUE, FACETED, INDEXED, BUCKETED ->
+				throw new GenericEvitaInternalError(
+					"Entity `" + entitySchema.getName() + "` cannot carry capability " + capability + " directly."
+				);
+		};
+		if (!maintained) {
+			return;
+		}
+		final String entityType = entitySchema.getName();
+		if (markTouched(ElementKind.ENTITY, null, entityType, capability, scope)) {
+			rememberCapability(SchemaCapabilityKey.entity(entityType, capability, scope));
+		}
+	}
+
+	/**
+	 * Records that the named element has been reported in this entity mutation, and says whether that was the first
+	 * time - which is the whole of the per-entity-mutation deduplication.
+	 *
+	 * @param kind          what kind of element it is - an attribute and a compound may share a name
+	 * @param containerName name of the declaring reference, or null when the entity declares the element
+	 * @param elementName   name of the element
+	 * @param capability    the single flag to deduplicate, or null to deduplicate the element as a whole - see
+	 *                      {@link TouchedSchemaElement} for which kinds need which
+	 * @param scope         the scope the element was maintained in
+	 * @return true when this is the first report of that element in this entity mutation
+	 */
+	private boolean markTouched(
+		@Nonnull ElementKind kind,
+		@Nullable String containerName,
+		@Nonnull String elementName,
+		@Nullable Capability capability,
+		@Nonnull Scope scope
+	) {
+		if (this.touchedElements == null) {
+			this.touchedElements = new ArrayList<>(16);
+		} else {
+			for (final TouchedSchemaElement touched : this.touchedElements) {
+				if (touched.kind() == kind && touched.scope() == scope &&
+					touched.elementName().equals(elementName) &&
+					Objects.equals(touched.containerName(), containerName) &&
+					touched.capability() == capability
+				) {
+					return false;
+				}
+			}
+		}
+		this.touchedElements.add(new TouchedSchemaElement(kind, containerName, elementName, capability, scope));
+		return true;
+	}
+
+	/**
+	 * Resolves the holder counting the given capability and queues it for the flush in {@link #applyChanges()}.
+	 * Called at most once per capability per entity mutation, which is what makes the registry's map lookup
+	 * affordable here.
+	 *
+	 * @param key the capability that was maintained
+	 */
+	private void rememberCapability(@Nonnull SchemaCapabilityKey key) {
+		if (!this.usageStatisticsTracking) {
+			return;
+		}
+		if (this.touchedCapabilities == null) {
+			this.touchedCapabilities = new ArrayList<>(16);
+		}
+		this.touchedCapabilities.add(this.usageRegistry.resolve(key));
+	}
+
+	/**
+	 * The catalog-registry counterpart of {@link #rememberCapability}, for the capabilities of a globally-unique
+	 * attribute. The queue and the flush are shared - a holder is a holder, and which registry handed it over stops
+	 * mattering the moment it has been resolved.
+	 *
+	 * @param key the capability that was maintained, always an attribute the catalog schema declares itself
+	 */
+	private void rememberCatalogCapability(@Nonnull SchemaCapabilityKey key) {
+		if (!this.usageStatisticsTracking) {
+			return;
+		}
+		if (this.touchedCapabilities == null) {
+			this.touchedCapabilities = new ArrayList<>(16);
+		}
+		this.touchedCapabilities.add(this.catalogUsageRegistry.resolve(key));
 	}
 
 	/**
@@ -873,86 +1734,90 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
-	 * Updates or inserts (upserts) the specified entity attribute locale into the target index.
+	 * Updates or inserts (upserts) the specified entity attribute locale into the target - an index object, or a
+	 * virtual partition the registry of single-owner partitions alone receives the locale's compounds for.
 	 *
 	 * @param locale                      the locale information that needs to be updated or inserted
 	 * @param entitySchema                the schema of the entity the locale information belongs to
-	 * @param targetIndex                 the target index where the locale data should be upserted
+	 * @param target                      the target where the locale data should be upserted
 	 * @param existingDataSupplierFactory the factory supplying existing data supplier methods for lookups
 	 */
 	public void upsertEntityAttributeLocaleInTargetIndex(
 		@Nonnull Locale locale,
 		@Nonnull EntitySchema entitySchema,
-		@Nonnull EntityIndex targetIndex,
+		@Nonnull IndexWriteTarget target,
 		@Nonnull ExistingDataSupplierFactory existingDataSupplierFactory
 	) {
 		insertInitialSuiteOfSortableAttributeCompounds(
-			locale, entitySchema, targetIndex, existingDataSupplierFactory
+			locale, entitySchema, target, existingDataSupplierFactory
 		);
 	}
 
 	/**
-	 * Updates or inserts (upserts) the specified entity attribute locale into the target index,
+	 * Updates or inserts (upserts) the specified entity attribute locale into the target,
 	 * using an explicit reference key. This overload is used when the index discriminator may not
 	 * contain the correct reference key (e.g. for group-level reduced indexes).
 	 *
 	 * @param locale                      the locale information that needs to be updated or inserted
 	 * @param entitySchema                the schema of the entity the locale information belongs to
-	 * @param targetIndex                 the target index where the locale data should be upserted
+	 * @param target                      the target where the locale data should be upserted - an index object, or
+	 *                                    a virtual partition
 	 * @param referenceKey                the explicit reference key to use instead of extracting from the index discriminator
 	 * @param existingDataSupplierFactory the factory supplying existing data supplier methods for lookups
 	 */
 	public void upsertEntityAttributeLocaleInTargetIndex(
 		@Nonnull Locale locale,
 		@Nonnull EntitySchema entitySchema,
-		@Nonnull EntityIndex targetIndex,
+		@Nonnull IndexWriteTarget target,
 		@Nonnull ReferenceKey referenceKey,
 		@Nonnull ExistingDataSupplierFactory existingDataSupplierFactory
 	) {
 		insertInitialSuiteOfSortableAttributeCompounds(
-			locale, entitySchema, targetIndex, referenceKey, existingDataSupplierFactory
+			locale, entitySchema, target, referenceKey, existingDataSupplierFactory
 		);
 	}
 
 	/**
-	 * Removes a specific locale's data from the target entity index.
+	 * Removes a specific locale's data from the target - an index object, or a virtual partition the registry of
+	 * single-owner partitions alone holds the locale's compounds for.
 	 *
-	 * @param locale                      the locale that should be removed from the target index
+	 * @param locale                      the locale that should be removed from the target
 	 * @param entitySchema                the schema of the entity defining its structure and constraints
-	 * @param targetIndex                 the target index from which the locale data should be removed
+	 * @param target                      the target from which the locale data should be removed
 	 * @param existingDataSupplierFactory a factory for supplying existing data related to the entity
 	 */
 	public void removeEntityAttributeLocaleInTargetIndex(
 		@Nonnull Locale locale,
 		@Nonnull EntitySchema entitySchema,
-		@Nonnull EntityIndex targetIndex,
+		@Nonnull IndexWriteTarget target,
 		@Nonnull ExistingDataSupplierFactory existingDataSupplierFactory
 	) {
 		removeEntireSuiteOfSortableAttributeCompounds(
-			locale, entitySchema, targetIndex, existingDataSupplierFactory
+			locale, entitySchema, target, existingDataSupplierFactory
 		);
 	}
 
 	/**
-	 * Removes a specific locale's data from the target entity index, using an explicit reference key.
+	 * Removes a specific locale's data from the target, using an explicit reference key.
 	 * This overload is used when the index discriminator may not contain the correct reference key
 	 * (e.g. for group-level reduced indexes).
 	 *
-	 * @param locale                      the locale that should be removed from the target index
+	 * @param locale                      the locale that should be removed from the target
 	 * @param entitySchema                the schema of the entity defining its structure and constraints
-	 * @param targetIndex                 the target index from which the locale data should be removed
+	 * @param target                      the target from which the locale data should be removed - an index object,
+	 *                                    or a virtual partition
 	 * @param referenceKey                the explicit reference key to use instead of extracting from the index discriminator
 	 * @param existingDataSupplierFactory a factory for supplying existing data related to the entity
 	 */
 	public void removeEntityAttributeLocaleInTargetIndex(
 		@Nonnull Locale locale,
 		@Nonnull EntitySchema entitySchema,
-		@Nonnull EntityIndex targetIndex,
+		@Nonnull IndexWriteTarget target,
 		@Nonnull ReferenceKey referenceKey,
 		@Nonnull ExistingDataSupplierFactory existingDataSupplierFactory
 	) {
 		removeEntireSuiteOfSortableAttributeCompounds(
-			locale, entitySchema, targetIndex, referenceKey, existingDataSupplierFactory
+			locale, entitySchema, target, referenceKey, existingDataSupplierFactory
 		);
 	}
 
@@ -1005,14 +1870,21 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
-	 * Retrieves the representative reference key for the given reference key. Depending on the cardinality
-	 * of the reference schema, the method calculates representative attributes for all existing references
-	 * of the specified type if duplicates are allowed. If no duplicates are allowed, a representative key
-	 * is created directly based on the specified reference key.
+	 * Computes the two representative keys of a reference: the stored one, which the index holds the reference under
+	 * now, and the current one, which it will hold once the local mutations of this run apply. Without duplicates both
+	 * are the plain reference key. With duplicates the stored key carries the stored row's representative attribute
+	 * values (defaults when there is no row yet) and the current key applies the run's representative attribute edits
+	 * to them; a reference the run inserts is also recorded as created.
 	 *
-	 * @param referenceKey the key of the reference for which the representative key is to be retrieved
-	 * @return the representative reference key, which may carry additional representative attributes
-	 * if the reference supports duplicates
+	 * An existing reference the run edits and then removes keeps the stored key as its current key, so the edit and
+	 * the removal address the same partition. That does not hold when another mutation, other than a removal of
+	 * another row with the same name and target, runs between the edit and the removal, because it may read the
+	 * edited key.
+	 *
+	 * @param referenceKey the key of the reference whose representative keys are computed
+	 * @param referencePresenceExpected whether the reference must already be present in storage; an absent reference
+	 *                                  then throws
+	 * @return the stored and current representative keys for indexing this reference
 	 */
 	@Nonnull
 	public RepresentativeReferenceKeys getRepresentativeReferenceKeys(
@@ -1022,7 +1894,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		final EntitySchema entitySchema = getEntitySchema();
 		final ReferenceSchema referenceSchema = entitySchema.getReferenceOrThrowException(referenceKey.referenceName());
 		if (referenceSchema.getCardinality().allowsDuplicates()) {
-			// we need to calculate representative attributes for all existing references of this type
+			// representative values of this one reference: its stored row (if any), then this run's edits to it
 			final RepresentativeAttributeDefinition rad = referenceSchema.getRepresentativeAttributeDefinition();
 			final ReferencesStoragePart referencesStoragePart = getReferencesStoragePart();
 			final Optional<ReferenceContract> reference = referencePresenceExpected ?
@@ -1037,11 +1909,17 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 			// this prevents from reindexing data when local mutations are gradually applied one by one
 			if (this.localMutations != null) {
 				boolean created = false;
+				// the reference is removed and no mutation that may read its edited key ran before the removal
+				boolean removedInSameRun = false;
+				// a mutation that may read the edited key ran after the edit changed it
+				boolean referenceRunInterrupted = false;
 				for (LocalMutation<?, ?> localMutation : this.localMutations) {
 					if (localMutation instanceof ReferenceMutation<?> rm) {
 						if (ReferenceKey.FULL_COMPARATOR.compare(rm.getReferenceKey(), referenceKey) == 0) {
 							if (localMutation instanceof InsertReferenceMutation) {
 								created = true;
+							} else if (localMutation instanceof RemoveReferenceMutation) {
+								removedInSameRun = !referenceRunInterrupted;
 							} else if (localMutation instanceof ReferenceAttributeMutation ram) {
 								final String attributeName = ram.getAttributeKey().attributeName();
 								final OptionalInt attributeNameIndex = rad.getAttributeNameIndex(attributeName);
@@ -1064,14 +1942,32 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 									}
 								}
 							}
+							continue;
+						}
+						if (localMutation instanceof RemoveReferenceMutation &&
+							rm.getReferenceKey().equalsInGeneral(referenceKey)) {
+							// a removal of another row with this name and target never reads this row's key: it
+							// addresses its own memoized key and its fan-out skips rows to the same target
+							continue;
 						}
 					}
+					// Once the edit changed the key, any other mutation may read the edited key: a scope move
+					// re-indexes the owner's references, and the fan-out of a reference or entity mutation re-reads
+					// every row through this non-memoized method (ReferenceIndexMutator). A later removal must not
+					// rewind the key then, or the row would stay in a partition other than the one they look for.
+					// currentRAV takes a copy of storedRAV on the first value change and keeps it through the loop.
+					//noinspection ArrayEquality
+					referenceRunInterrupted |= currentRAV != storedRAV;
 				}
 				if (created) {
 					if (this.createdReferences == null) {
 						this.createdReferences = CollectionUtils.createHashSet(16);
 					}
 					this.createdReferences.add(new RepresentativeReferenceKey(referenceKey, currentRAV));
+				} else if (removedInSameRun) {
+					// The edit and the removal must address the same partition. Moving the row first could move it
+					// into a surviving sibling's partition, and the removal would then delete the sibling's entry.
+					currentRAV = storedRAV;
 				}
 			}
 
@@ -1152,7 +2048,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 */
 	@Nonnull
 	public PriceSuperIndex getGlobalPriceIndex(@Nonnull Scope scope) {
-		return ((GlobalEntityIndex) getOrCreateIndex(new EntityIndexKey(EntityIndexType.GLOBAL, scope))).getPriceIndex();
+		return getOrCreateIndex(new EntityIndexKey(EntityIndexType.GLOBAL, scope)).getPriceIndex();
 	}
 
 	/**
@@ -1172,42 +2068,35 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
-	 * Returns the existing entity index by its storage primary key, or `null` if not found.
-	 * Used for resolving reduced indexes from their internal primary key without creating new indexes.
+	 * Returns the existing index for the given key registered for modification tracking, so that its changed storage
+	 * parts are persisted on flush, but - unlike {@link #getOrCreateIndex(EntityIndexKey)} - without adding it to the
+	 * indexes the end of the mutation inspects for emptiness. Meant for an index the mutation writes into on the side,
+	 * whose existence the mutation must not decide.
 	 *
-	 * @param indexPrimaryKey the storage primary key of the index
-	 * @return the existing index, or `null` if no index with the given PK exists
+	 * @param entityIndexKey the key of an index known to exist
+	 * @return the existing index registered for modification
 	 */
-	@Nullable
-	EntityIndex getEntityIndexByPrimaryKeyIfExists(int indexPrimaryKey) {
-		return this.entityIndexCreatingAccessor.getIndexByPrimaryKeyIfExists(indexPrimaryKey);
-	}
-
-	/**
-	 * Returns the existing entity index by its storage primary key and registers it for modification tracking
-	 * so that its changed storage parts are persisted on flush. Returns `null` if no index with the given PK exists.
-	 * Use this method instead of {@link #getEntityIndexByPrimaryKeyIfExists(int)} when the caller intends to
-	 * mutate the returned index (e.g. inserting/removing histogram values).
-	 *
-	 * @param indexPrimaryKey the storage primary key of the index
-	 * @return the existing index registered for modification, or `null` if no index with the given PK exists
-	 */
-	@Nullable
-	EntityIndex getEntityIndexByPrimaryKeyForModification(int indexPrimaryKey) {
-		return this.entityIndexCreatingAccessor.getOrCreateIndexByPrimaryKey(indexPrimaryKey);
+	@Nonnull
+	EntityIndex getIndexForSideWrite(@Nonnull EntityIndexKey entityIndexKey) {
+		return this.entityIndexCreatingAccessor.getOrCreateIndex(entityIndexKey);
 	}
 
 	/**
 	 * Method returns existing index by primary key and adds it to the changed set of indexes that needs persisting.
 	 *
 	 * The resolution MUST go through the registering accessor, not the plain read: every caller of this method mutates
-	 * the index it gets back (it is the by-primary-key half of {@code getAllReducedIndexes}, which feeds the reduced
-	 * indexes an entity upsert then writes into). An index that is mutated without being registered is invisible to the
+	 * the index it gets back - it is the by-primary-key half of
+	 * {@link #forEachPartitionOfTargetForWrite(Scope, ReferenceSchemaContract, int, PartitionWriteKind, Consumer)} and
+	 * of the group-index walk in {@link #applyOnExistingReducedIndexes}, and both feed the reduced indexes an entity
+	 * upsert then writes into. An index that is mutated without being registered is invisible to the
 	 * flush, so its changed storage parts are never persisted — and it is invisible to the dirty-key snapshot the
 	 * commit-time merge prunes on, so the merge carries it across the catalog version by reference and orphans the
 	 * transactional layers its mutation created, which surfaces as a `StaleTransactionMemoryException` that suspends
 	 * the catalog. {@link #accessedIndexes} does not cover this: that set drives the empty-index cleanup, not
 	 * persistence.
+	 *
+	 * @param indexPrimaryKey the storage primary key of the index
+	 * @return the existing index registered for modification, or empty when no index with the given PK exists
 	 */
 	@Nonnull
 	Optional<EntityIndex> getIndexByPrimaryKey(int indexPrimaryKey) {
@@ -1217,40 +2106,674 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
-	 * Method processes all mutations that targets entity attributes - e.g. {@link AttributeMutation}.
+	 * Returns the reference partition of the representative reference key in the scope, acquired for writing a
+	 * partition the reference already holds - see {@link #getOrCreatePartitionForInsert}, which may also bring one into
+	 * existence.
+	 *
+	 * Unless the mutation writes the single-owner partitions of the reference in the scope virtually, the acquisition
+	 * is that of {@link #getOrCreateIndex(EntityIndexKey)}: the partition is created when the collection holds none yet,
+	 * registered for modification tracking so that its changed storage parts are persisted on flush, and added to the
+	 * set of indexes the end-of-mutation sweep inspects. When it does, the partition is looked up and never created:
+	 * its index object, registered the same way, when there is one, its virtual handle built from the registry row of
+	 * the key otherwise.
+	 *
+	 * The one exception is a partition the reference left as a registry row while it was indexed for filtering only,
+	 * before its indexing changed - see {@link #releaseRowOfFormerIndexing}.
+	 *
+	 * @param scope                      the scope of the partition
+	 * @param representativeReferenceKey the representative reference key of the partition
+	 * @param writeSite                  names the write path acquiring the partition, for the error message
+	 * @param writeKind                  whether the write may put content into the partition or only takes content
+	 *                                   out of it
+	 * @return the existing (or, off the virtual writing, newly created) partition
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when the key holds an index that is not a reference
+	 *                                                         partition, or the mutation writes the partition
+	 *                                                         virtually and neither its index object nor its
+	 *                                                         registry row exists
+	 * @throws ReferencePartitionReindexRequiredException     when the partition is a row of the former indexing of the
+	 *                                                         reference and the write may put content into it
+	 */
+	@Nonnull
+	ReferencePartition getPartitionForWrite(
+		@Nonnull Scope scope,
+		@Nonnull RepresentativeReferenceKey representativeReferenceKey,
+		@Nonnull String writeSite,
+		@Nonnull PartitionWriteKind writeKind
+	) {
+		if (isReferenceWrittenVirtually(scope, representativeReferenceKey)) {
+			final ReferencePartition partition = findPartitionWrittenVirtually(scope, representativeReferenceKey);
+			if (partition == null) {
+				final int reserved = this.partitionReservations.peek(
+					this.entityType, scope, representativeReferenceKey
+				);
+				throw new GenericEvitaInternalError(
+					"The write path `" + writeSite + "` found no partition of `" + representativeReferenceKey +
+						"` in scope `" + scope + "` of entity type `" + getEntitySchema().getName() + "` - neither " +
+						"its index object nor its registry row exists" +
+						(reserved == PartitionReservations.NO_RESERVATION ?
+							"!" :
+							", its last owner left it as partition " + reserved + " within this root mutation and " +
+								"no owner entered it again!")
+				);
+			}
+			return partition;
+		}
+		return getPartitionNotWrittenVirtually(scope, representativeReferenceKey, writeKind);
+	}
+
+	/**
+	 * Returns the reference partition of the representative reference key in the scope, acquired for writing an owner
+	 * into it: the partition the reference already holds, as {@link #getPartitionForWrite} finds it, or a new one when
+	 * there is none.
+	 *
+	 * Unless the mutation writes the single-owner partitions of the reference in the scope virtually, the acquisition
+	 * is that of {@link #getOrCreateIndex(EntityIndexKey)} - see {@link #getPartitionForWrite}. When it does, a
+	 * partition the reference holds neither as an index object nor as a registry row is brought into existence as a
+	 * virtual handle without a row: under the primary key the root mutation reserved for the key when the partition's
+	 * last owner left it, or under a primary key newly allocated from the index sequence - the one an index object
+	 * created here would have taken. The handle names this executor's entity as the owner; the owner's entering the
+	 * partition registers its row (see {@link ReferenceIndexMutator}). No owner may enter a partition while the root
+	 * mutation is finishing.
+	 *
+	 * The one exception is a partition the reference left as a registry row while it was indexed for filtering only,
+	 * before its indexing changed - see {@link #releaseRowOfFormerIndexing}. No index object is created next to such a
+	 * row: an owner entering the partition, which puts content into it, is refused.
+	 *
+	 * @param scope                      the scope of the partition
+	 * @param representativeReferenceKey the representative reference key of the partition
+	 * @param writeSite                  names the write path acquiring the partition, for the error message
+	 * @param writeKind                  whether the write may put content into the partition or only takes content
+	 *                                   out of it
+	 * @return the existing or newly created partition
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when the key holds an index that is not a reference
+	 *                                                         partition, or the mutation writes the partition
+	 *                                                         virtually and the root mutation is finishing or the
+	 *                                                         reference has no referenced-type index in the scope
+	 * @throws ReferencePartitionReindexRequiredException     when the partition is a row of the former indexing of the
+	 *                                                         reference and the write may put content into it
+	 */
+	@Nonnull
+	ReferencePartition getOrCreatePartitionForInsert(
+		@Nonnull Scope scope,
+		@Nonnull RepresentativeReferenceKey representativeReferenceKey,
+		@Nonnull String writeSite,
+		@Nonnull PartitionWriteKind writeKind
+	) {
+		if (isReferenceWrittenVirtually(scope, representativeReferenceKey)) {
+			isPremiseValid(
+				!this.partitionReservations.isFinishing(),
+				() -> "The write path `" + writeSite + "` brings an owner into the partition of `" +
+					representativeReferenceKey + "` in scope `" + scope + "` of entity type `" +
+					getEntitySchema().getName() + "` while the root mutation is finishing - no owner may enter a " +
+					"partition once the executors apply their changes!"
+			);
+			final ReferencePartition partition = findPartitionWrittenVirtually(scope, representativeReferenceKey);
+			if (partition != null) {
+				return partition;
+			}
+			return mintPartitionWrittenVirtually(scope, representativeReferenceKey, writeSite);
+		}
+		return getPartitionNotWrittenVirtually(scope, representativeReferenceKey, writeKind);
+	}
+
+	/**
+	 * Returns TRUE when the mutation writes the single-owner partitions of the key's reference in the scope virtually -
+	 * see {@link VirtualReferencePartitionWriter#isWrittenVirtually}.
+	 *
+	 * @param scope                      the scope of the partition
+	 * @param representativeReferenceKey the representative reference key of the partition
+	 * @return TRUE when the partitions of the key's reference are written virtually in the scope
+	 */
+	private boolean isReferenceWrittenVirtually(
+		@Nonnull Scope scope,
+		@Nonnull RepresentativeReferenceKey representativeReferenceKey
+	) {
+		return VirtualReferencePartitionWriter.isWrittenVirtually(
+			getEntitySchema().getReferenceOrThrowException(representativeReferenceKey.referenceName()), scope
+		);
+	}
+
+	/**
+	 * Returns the partition of the representative reference key in the scope for a mutation that does not write the
+	 * single-owner partitions of the reference virtually: the row the reference left for it while it was indexed for
+	 * filtering only, decided as {@link #releaseRowOfFormerIndexing} decides it, when there is one, and the index
+	 * object of the partition, created when the collection holds none yet, otherwise.
+	 *
+	 * @param scope                      the scope of the partition
+	 * @param representativeReferenceKey the representative reference key of the partition
+	 * @param writeKind                  whether the write may put content into the partition or only takes content
+	 *                                   out of it
+	 * @return the row of the former indexing, or the existing or newly created index object
+	 * @throws ReferencePartitionReindexRequiredException when the partition is a row of the former indexing of the
+	 *                                                    reference and the write may put content into it
+	 */
+	@Nonnull
+	private ReferencePartition getPartitionNotWrittenVirtually(
+		@Nonnull Scope scope,
+		@Nonnull RepresentativeReferenceKey representativeReferenceKey,
+		@Nonnull PartitionWriteKind writeKind
+	) {
+		final VirtualReferencePartition rowOfFormerIndexing = findRowOfFormerIndexing(
+			scope, representativeReferenceKey
+		);
+		if (rowOfFormerIndexing != null) {
+			return releaseRowOfFormerIndexing(rowOfFormerIndexing, writeKind);
+		}
+		return createPartitionObjectIfMissing(scope, representativeReferenceKey);
+	}
+
+	/**
+	 * Finds the registry row the reference left for the partition of the key while it was indexed for filtering only
+	 * - a row of a reference whose partitions may no longer be virtual in the scope, because its index type or its
+	 * indexed components changed since (see {@link VirtualReferencePartitionWriter#isWrittenVirtually}). The registry
+	 * keeps rows of a reference only while its partitions may be virtual, and nothing converts them when that ends, so
+	 * every row of such a reference is one of its former indexing. A partition with an index object is never such a
+	 * row: the object wins - one the reference created since its indexing changed, or one with several owners from
+	 * before.
+	 *
+	 * Unless the registry of the reference holds a row, the lookup costs a lookup of the referenced-type index; the
+	 * scan of the target's family runs only when it does. When stored array tuples have equal contents, the row of this
+	 * executor's owner takes precedence.
+	 *
+	 * @param scope                      the scope of the partition
+	 * @param representativeReferenceKey the representative reference key of the partition, of a reference whose
+	 *                                   partitions may not be virtual in the scope
+	 * @return the row of the partition, or `null` when the partition has an index object or no row
+	 */
+	@Nullable
+	private VirtualReferencePartition findRowOfFormerIndexing(
+		@Nonnull Scope scope,
+		@Nonnull RepresentativeReferenceKey representativeReferenceKey
+	) {
+		final ReferencedTypeEntityIndex typeIndex = findTypeIndexWithRowsOfFormerIndexing(
+			scope, representativeReferenceKey.referenceName()
+		);
+		if (
+			typeIndex == null ||
+				ReferencePartitions.resolveIfExists(this::getIndexIfExists, scope, representativeReferenceKey) != null
+		) {
+			return null;
+		}
+		return ReferencePartitions.findRegisteredForWrite(typeIndex, representativeReferenceKey, this.ownerPrimaryKey);
+	}
+
+	/**
+	 * Returns the referenced-type index of the reference in the scope when its registry holds a row while the
+	 * reference's partitions may not be virtual there - a row of the reference's former indexing, see
+	 * {@link #findRowOfFormerIndexing}. Constant time: the type index is looked up and only its registry's emptiness is
+	 * read.
+	 *
+	 * @param scope         the scope
+	 * @param referenceName the reference of this collection's entity type, whose partitions may not be virtual in the
+	 *                      scope
+	 * @return the type index, or `null` when the reference has no type index in the scope or its registry holds no row
+	 */
+	@Nullable
+	private ReferencedTypeEntityIndex findTypeIndexWithRowsOfFormerIndexing(
+		@Nonnull Scope scope,
+		@Nonnull String referenceName
+	) {
+		final ReferencedTypeEntityIndex typeIndex = getReferencedTypeIndexIfExists(scope, referenceName);
+		return typeIndex == null || typeIndex.getVirtualReferencePartitionIndex().isEmpty() ? null : typeIndex;
+	}
+
+	/**
+	 * Decides a write that reaches a partition the reference left as a registry row while it was indexed for filtering
+	 * only (see {@link #findRowOfFormerIndexing}). The row holds only what that indexing kept of the partition, and its
+	 * reference is indexed for partitioning now, so:
+	 *
+	 * - a write that may put content into the partition is refused - the content the reference's indexing requires
+	 *   has no place in a row, and the row is never converted into an index object;
+	 * - a write that only takes content out of the partition proceeds on the row alone: it takes out what the row
+	 *   holds and passes over everything else, which the row never held. Its write paths accept the row by
+	 *   {@link #isReleasedRowOfFormerIndexing}.
+	 *
+	 * @param row       the row of the partition
+	 * @param writeKind whether the write may put content into the partition or only takes content out of it
+	 * @return the row, released to a write taking content out of it
+	 * @throws ReferencePartitionReindexRequiredException when the write may put content into the partition
+	 */
+	@Nonnull
+	private VirtualReferencePartition releaseRowOfFormerIndexing(
+		@Nonnull VirtualReferencePartition row,
+		@Nonnull PartitionWriteKind writeKind
+	) {
+		switch (writeKind) {
+			case ADDING -> throw new ReferencePartitionReindexRequiredException(
+				this.entityType, row.getRepresentativeReferenceKey().referenceName(), row.getIndexKey().scope()
+			);
+			case REMOVING -> {
+				if (this.rowsOfFormerIndexingReleased == null) {
+					this.rowsOfFormerIndexingReleased = new IntHashSet(4);
+				}
+				this.rowsOfFormerIndexingReleased.add(row.getPrimaryKey());
+			}
+		}
+		return row;
+	}
+
+	/**
+	 * Returns TRUE when the target is a partition the acquisition of this executor released to a write taking content
+	 * out of it as a row the reference left in the registry while it was indexed for filtering only - see
+	 * {@link #releaseRowOfFormerIndexing}.
+	 *
+	 * @param target the target a write path met
+	 * @return TRUE when the target is such a released row
+	 */
+	boolean isReleasedRowOfFormerIndexing(@Nonnull IndexWriteTarget target) {
+		return this.rowsOfFormerIndexingReleased != null &&
+			target instanceof VirtualReferencePartition partition &&
+			this.rowsOfFormerIndexingReleased.contains(partition.getPrimaryKey());
+	}
+
+	/**
+	 * Brings a partition the reference holds neither as an index object nor as a registry row into existence as a
+	 * virtual handle without a row, named after this executor's entity as its owner - see
+	 * {@link #getOrCreatePartitionForInsert}. The primary key reserved for the key within the root mutation is taken
+	 * first, a new one is allocated from the index sequence only when there is none.
+	 *
+	 * @param scope                      the scope of the partition
+	 * @param representativeReferenceKey the representative reference key of the partition
+	 * @param writeSite                  names the write path acquiring the partition, for the error message
+	 * @return the virtual handle of the partition
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when the reference has no referenced-type index in the
+	 *                                                         scope to carry the partition's row
+	 */
+	@Nonnull
+	private VirtualReferencePartition mintPartitionWrittenVirtually(
+		@Nonnull Scope scope,
+		@Nonnull RepresentativeReferenceKey representativeReferenceKey,
+		@Nonnull String writeSite
+	) {
+		final ReferencedTypeEntityIndex typeIndex = getReferencedTypeIndexIfExists(
+			scope, representativeReferenceKey.referenceName()
+		);
+		if (typeIndex == null) {
+			throw new GenericEvitaInternalError(
+				"The write path `" + writeSite + "` brings an owner into a new partition of `" +
+					representativeReferenceKey + "` in scope `" + scope + "` of entity type `" +
+					getEntitySchema().getName() + "` before the referenced-type index carrying its row exists!"
+			);
+		}
+		final int reserved = this.partitionReservations.take(this.entityType, scope, representativeReferenceKey);
+		final int partitionPrimaryKey = reserved == PartitionReservations.NO_RESERVATION ?
+			this.entityIndexCreatingAccessor.allocatePartitionPrimaryKey() : reserved;
+		return ReferencePartitions.toWriteHandle(
+			typeIndex, partitionPrimaryKey, this.ownerPrimaryKey, representativeReferenceKey
+		);
+	}
+
+	/**
+	 * Reserves the primary key of a partition whose last owner - this executor's entity - has just left it and that
+	 * has no index object any more - its row was dropped, or its index object retired - so that an owner entering a
+	 * partition of the same key within the root mutation keeps it (see {@link PartitionReservations}).
+	 *
+	 * @param partition the partition its last owner has just left
+	 */
+	void reserveVacatedPartition(@Nonnull ReferencePartition partition) {
+		this.partitionReservations.reserve(
+			this.entityType, partition.getIndexKey().scope(), partition.getRepresentativeReferenceKey(),
+			partition.getPrimaryKey()
+		);
+	}
+
+	/**
+	 * Gives a partition represented by its registry row alone an index object, because the partition is about to gain
+	 * its second owner (1 -> 2). The object is installed under the partition's primary key - the one its row carries
+	 * and the one the partition keeps - registered for modification tracking so that its storage parts are persisted on
+	 * flush, and added to the indexes the end-of-mutation sweep inspects, as the acquisition of
+	 * {@link #getOrCreateIndex(EntityIndexKey)} registers an index it creates. The object is empty: the caller writes
+	 * the partition's first owner into it.
+	 *
+	 * No owner may enter a partition while the root mutation is finishing, so no partition is promoted then.
+	 *
+	 * @param partition the partition gaining its second owner
+	 * @param writeSite names the write path promoting the partition, for the error message
+	 * @return the empty index object of the partition
+	 * @throws GenericEvitaInternalError when the root mutation is finishing, or the index object cannot be installed
+	 *                                   under the partition's key and primary key (see
+	 *                                   {@link IndexMaintainer#installIndex(IndexKey, int, IntFunction)})
+	 */
+	@Nonnull
+	ReducedEntityIndex installPartitionObject(
+		@Nonnull VirtualReferencePartition partition,
+		@Nonnull String writeSite
+	) {
+		final EntityIndexKey indexKey = partition.getIndexKey();
+		isPremiseValid(
+			!this.partitionReservations.isFinishing(),
+			() -> "The write path `" + writeSite + "` promotes partition " + partition.getPrimaryKey() + " `" +
+				indexKey + "` of entity type `" + this.entityType + "` while the root mutation is finishing - no " +
+				"owner may enter a partition once the executors apply their changes!"
+		);
+		final EntityIndex installed = this.entityIndexCreatingAccessor.installIndex(
+			indexKey,
+			partition.getPrimaryKey(),
+			primaryKey -> new ReducedEntityIndex(primaryKey, this.entityType, indexKey, this.usageStatisticsTracking)
+		);
+		this.accessedIndexes.add(indexKey);
+		return (ReducedEntityIndex) installed;
+	}
+
+	/**
+	 * Retires the index object of a partition that has become a single-owner one again (2 -> 1) and whose registry
+	 * row holds everything the object holds of its only owner, or of a partition its last owner has just left (1 -> 0)
+	 * - the object is removed by its key, together with its registration by primary key and its persisted footprint
+	 * (see {@link IndexMaintainer#removeIndex(IndexKey)}). The partition keeps its primary key in the row, or in the
+	 * reservation of the root mutation. The end-of-mutation sweep of every executor finds the object gone and
+	 * passes it over.
+	 *
+	 * @param partition the partition whose index object is retired
+	 */
+	void retirePartitionObject(@Nonnull ReferencePartition partition) {
+		this.entityIndexCreatingAccessor.removeIndex(partition.getIndexKey());
+	}
+
+	/**
+	 * Returns the index object of the partition of the representative reference key in the scope, creating it when
+	 * the collection holds none yet - the acquisition of {@link #getOrCreateIndex(EntityIndexKey)}.
+	 *
+	 * @param scope                      the scope of the partition
+	 * @param representativeReferenceKey the representative reference key of the partition
+	 * @return the existing or newly created partition
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when the key holds an index that is not a reference
+	 *                                                         partition
+	 */
+	@Nonnull
+	private ReferencePartition createPartitionObjectIfMissing(
+		@Nonnull Scope scope,
+		@Nonnull RepresentativeReferenceKey representativeReferenceKey
+	) {
+		return Objects.requireNonNull(
+			ReferencePartitions.requireMaterialized(
+				ReferencePartitions.resolveIfExists(this::getOrCreateIndex, scope, representativeReferenceKey),
+				"createPartitionObjectIfMissing"
+			)
+		);
+	}
+
+	/**
+	 * Looks up the partition of the representative reference key in the scope for a mutation that writes it virtually,
+	 * creating nothing: the index object when there is one - registered for modification tracking and for the
+	 * end-of-mutation sweep as {@link #getOrCreateIndex(EntityIndexKey)} registers it - and the virtual handle built
+	 * from the registry row of the key otherwise. When stored array tuples have equal contents, the row of this
+	 * executor's owner takes precedence.
+	 *
+	 * @param scope                      the scope of the partition
+	 * @param representativeReferenceKey the representative reference key of the partition
+	 * @return the partition, or `null` when neither its index object nor its registry row exists
+	 */
+	@Nullable
+	private ReferencePartition findPartitionWrittenVirtually(
+		@Nonnull Scope scope,
+		@Nonnull RepresentativeReferenceKey representativeReferenceKey
+	) {
+		if (ReferencePartitions.resolveIfExists(this::getIndexIfExists, scope, representativeReferenceKey) != null) {
+			// the key holds an index - the enrolling accessor registers it and creates nothing
+			return ReferencePartitions.resolveIfExists(this::getOrCreateIndex, scope, representativeReferenceKey);
+		}
+		final ReferencedTypeEntityIndex typeIndex = getReferencedTypeIndexIfExists(
+			scope, representativeReferenceKey.referenceName()
+		);
+		return typeIndex == null ?
+			null : ReferencePartitions.findRegisteredForWrite(
+				typeIndex, representativeReferenceKey, this.ownerPrimaryKey
+			);
+	}
+
+	/**
+	 * Looks up the partition of a primary key the type index lists for a mutation that writes it virtually, creating
+	 * nothing: the index object when there is one - registered as {@link #getIndexByPrimaryKey(int)} registers it -
+	 * and the virtual handle built from the registry row of the primary key otherwise.
+	 *
+	 * @param typeIndex           the referenced-type entity index listing the primary key
+	 * @param partitionPrimaryKey the primary key of the partition
+	 * @param writeSite           names the write path acquiring the partition, for the error message
+	 * @return the partition
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when neither the index object nor the registry row of the
+	 *                                                         primary key exists, or the index object is not a
+	 *                                                         partition of the type index's reference and scope
+	 */
+	@Nonnull
+	private ReferencePartition getPartitionByPrimaryKeyWrittenVirtually(
+		@Nonnull ReferencedTypeEntityIndex typeIndex,
+		int partitionPrimaryKey,
+		@Nonnull String writeSite
+	) {
+		final EntityIndexKey typeIndexKey = typeIndex.getIndexKey();
+		final String referenceName = typeIndex.getReferenceName();
+		if (this.entityIndexCreatingAccessor.getIndexByPrimaryKeyIfExists(partitionPrimaryKey) != null) {
+			final EntityIndex index = getIndexByPrimaryKey(partitionPrimaryKey).orElseThrow();
+			final ReferencePartition partition = ReferencePartitions.requirePartition(
+				index, getEntitySchema().getName(), partitionPrimaryKey
+			);
+			isPremiseValid(
+				ReferencePartitions.belongsTo(partition, typeIndexKey.scope(), referenceName),
+				() -> "Type index `" + typeIndexKey + "` lists primary key " + partitionPrimaryKey + ", which names " +
+					index + " rather than a partition of reference `" + referenceName + "` in scope `" +
+					typeIndexKey.scope() + "`!"
+			);
+			return partition;
+		}
+		final ReferencePartition registered = ReferencePartitions.resolveRegisteredForWrite(
+			typeIndex, partitionPrimaryKey
+		);
+		if (registered == null) {
+			throw new GenericEvitaInternalError(
+				"The write path `" + writeSite + "` found no partition of primary key " + partitionPrimaryKey +
+					" listed by `" + typeIndexKey + "` of entity type `" + getEntitySchema().getName() + "` - " +
+					"neither its index object nor its registry row exists!"
+			);
+		}
+		return registered;
+	}
+
+	/**
+	 * Returns the referenced-type entity index of the reference in the scope without creating it and without
+	 * registering it for modification tracking.
+	 *
+	 * @param scope         the scope
+	 * @param referenceName the reference of this collection's entity type
+	 * @return the type index, or `null` when the collection holds none
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when the key holds an index that is not a
+	 *                                                         referenced-type entity index
+	 */
+	@Nullable
+	private ReferencedTypeEntityIndex getReferencedTypeIndexIfExists(
+		@Nonnull Scope scope,
+		@Nonnull String referenceName
+	) {
+		final EntityIndexKey typeIndexKey = new EntityIndexKey(
+			EntityIndexType.REFERENCED_ENTITY_TYPE, scope, referenceName
+		);
+		final EntityIndex typeIndex = getIndexIfExists(typeIndexKey);
+		if (typeIndex == null) {
+			return null;
+		}
+		isPremiseValid(
+			typeIndex instanceof ReferencedTypeEntityIndex,
+			() -> "Expected " + ReferencedTypeEntityIndex.class.getSimpleName() + " under `" + typeIndexKey +
+				"` but got " + typeIndex.getClass() + "!"
+		);
+		return (ReferencedTypeEntityIndex) typeIndex;
+	}
+
+	/**
+	 * Passes every reference partition holding rows of the reference that point to the target entity in the scope to
+	 * the consumer, each acquired for writing.
+	 *
+	 * Unless the mutation writes the single-owner partitions of the reference in the scope virtually, the acquisition
+	 * creates what it does not find - the type index of a reference allowing duplicates, the single partition of one
+	 * that does not; a primary key the type index lists must resolve. When it does, nothing is created: each partition
+	 * is its index object when there is one, its virtual handle built from the registry row otherwise, a target
+	 * without a partition yields none, and a primary key the type index lists must still resolve to one or the other.
+	 *
+	 * A partition the reference left as a registry row while it was indexed for filtering only, before its indexing
+	 * changed, is decided as {@link #releaseRowOfFormerIndexing} decides it.
+	 *
+	 * @param scope            the scope of the partitions
+	 * @param referenceSchema  the reference of this collection's entity type
+	 * @param targetPrimaryKey the primary key of the referenced entity
+	 * @param writeKind        whether the write may put content into the partitions or only takes content out of
+	 *                         them
+	 * @param consumer         receives each partition of the target, registered for modification
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when a primary key the type index lists names no
+	 *                                                         partition of the reference in the scope
+	 * @throws ReferencePartitionReindexRequiredException     when a partition is a row of the former indexing of the
+	 *                                                         reference and the write may put content into it
+	 */
+	void forEachPartitionOfTargetForWrite(
+		@Nonnull Scope scope,
+		@Nonnull ReferenceSchemaContract referenceSchema,
+		int targetPrimaryKey,
+		@Nonnull PartitionWriteKind writeKind,
+		@Nonnull Consumer<ReferencePartition> consumer
+	) {
+		final ReferencePartition[] partitions;
+		if (VirtualReferencePartitionWriter.isWrittenVirtually(referenceSchema, scope)) {
+			partitions = findPartitionsOfTargetWrittenVirtually(scope, referenceSchema, targetPrimaryKey);
+		} else if (findTypeIndexWithRowsOfFormerIndexing(scope, referenceSchema.getName()) != null) {
+			partitions = findPartitionsOfTargetWithRowsOfFormerIndexing(
+				scope, referenceSchema, targetPrimaryKey, writeKind
+			);
+		} else {
+			partitions = ReferencePartitions.requireMaterialized(
+				ReferencePartitions.resolveOfTargetOrThrow(
+					this::getOrCreateIndex,
+					partitionPrimaryKey -> getIndexByPrimaryKey(partitionPrimaryKey).orElse(null),
+					scope, referenceSchema.getName(), referenceSchema.getCardinality().allowsDuplicates(),
+					targetPrimaryKey, getEntitySchema().getName()
+				),
+				"forEachPartitionOfTargetForWrite"
+			);
+		}
+		for (final ReferencePartition partition : partitions) {
+			consumer.accept(partition);
+		}
+	}
+
+	/**
+	 * Finds every partition of the target of a reference whose registry holds rows of its former indexing - see
+	 * {@link #forEachPartitionOfTargetForWrite}. Each partition is its index object when there is one and its row of
+	 * the former indexing otherwise, decided as {@link #releaseRowOfFormerIndexing} decides it; the single partition of
+	 * a reference without duplicates that is neither is created, as the acquisition without rows creates it.
+	 *
+	 * @param scope            the scope of the partitions
+	 * @param referenceSchema  the reference of this collection's entity type, whose partitions may not be virtual in
+	 *                         the scope
+	 * @param targetPrimaryKey the primary key of the referenced entity
+	 * @param writeKind        whether the write may put content into the partitions or only takes content out of
+	 *                         them
+	 * @return the partitions of the target, possibly empty
+	 * @throws ReferencePartitionReindexRequiredException when a partition is a row of the former indexing and the
+	 *                                                    write may put content into it
+	 */
+	@Nonnull
+	private ReferencePartition[] findPartitionsOfTargetWithRowsOfFormerIndexing(
+		@Nonnull Scope scope,
+		@Nonnull ReferenceSchemaContract referenceSchema,
+		int targetPrimaryKey,
+		@Nonnull PartitionWriteKind writeKind
+	) {
+		final ReferencePartition[] partitions = findPartitionsOfTargetWrittenVirtually(
+			scope, referenceSchema, targetPrimaryKey
+		);
+		if (partitions.length == 0 && !referenceSchema.getCardinality().allowsDuplicates()) {
+			return new ReferencePartition[]{
+				createPartitionObjectIfMissing(
+					scope,
+					new RepresentativeReferenceKey(new ReferenceKey(referenceSchema.getName(), targetPrimaryKey))
+				)
+			};
+		}
+		for (int i = 0; i < partitions.length; i++) {
+			if (partitions[i] instanceof final VirtualReferencePartition row) {
+				partitions[i] = releaseRowOfFormerIndexing(row, writeKind);
+			}
+		}
+		return partitions;
+	}
+
+	/**
+	 * Finds every partition of the target for a mutation that writes the single-owner partitions of the reference in
+	 * the scope virtually - see {@link #forEachPartitionOfTargetForWrite}. The lookup follows the cardinality of the
+	 * reference as the object-only resolution does: the single partition of a reference without duplicates by its key,
+	 * the partitions of one with duplicates through the type index.
+	 *
+	 * @param scope            the scope of the partitions
+	 * @param referenceSchema  the reference of this collection's entity type
+	 * @param targetPrimaryKey the primary key of the referenced entity
+	 * @return the partitions of the target, possibly empty
+	 */
+	@Nonnull
+	private ReferencePartition[] findPartitionsOfTargetWrittenVirtually(
+		@Nonnull Scope scope,
+		@Nonnull ReferenceSchemaContract referenceSchema,
+		int targetPrimaryKey
+	) {
+		final String referenceName = referenceSchema.getName();
+		if (!referenceSchema.getCardinality().allowsDuplicates()) {
+			final ReferencePartition partition = findPartitionWrittenVirtually(
+				scope,
+				new RepresentativeReferenceKey(new ReferenceKey(referenceName, targetPrimaryKey))
+			);
+			return partition == null ?
+				ReferencePartitions.EMPTY_PARTITIONS : new ReferencePartition[]{partition};
+		}
+		final ReferencedTypeEntityIndex typeIndex = getReferencedTypeIndexIfExists(scope, referenceName);
+		if (typeIndex == null) {
+			return ReferencePartitions.EMPTY_PARTITIONS;
+		}
+		final int[] partitionPrimaryKeys = typeIndex.getAllReferenceIndexes(targetPrimaryKey);
+		final ReferencePartition[] result = new ReferencePartition[partitionPrimaryKeys.length];
+		for (int i = 0; i < partitionPrimaryKeys.length; i++) {
+			result[i] = getPartitionByPrimaryKeyWrittenVirtually(
+				typeIndex, partitionPrimaryKeys[i], "forEachPartitionOfTargetForWrite"
+			);
+		}
+		return result;
+	}
+
+	/**
+	 * Method processes all mutations that targets entity attributes - e.g. {@link AttributeMutation}. The targets are
+	 * index objects, or virtual partitions the registry of single-owner partitions alone receives the values for -
+	 * see {@link AttributeIndexMutator}.
 	 */
 	public void updateAttribute(
 		@Nullable ReferenceSchemaContract referenceSchema,
 		@Nonnull AttributeMutation attributeMutation,
 		@Nonnull AttributeAndCompoundSchemaProvider attributeSchemaProvider,
 		@Nonnull ExistingAttributeValueSupplier existingValueSupplier,
-		@Nonnull EntityIndex indexForRemoval,
-		@Nonnull EntityIndex indexForUpsert,
+		@Nonnull IndexWriteTarget targetForRemoval,
+		@Nonnull IndexWriteTarget targetForUpsert,
 		boolean updateGlobalIndex,
 		boolean updateCompounds
 	) {
 		final AttributeKey affectedAttribute = attributeMutation.getAttributeKey();
 
-		if (attributeMutation instanceof UpsertAttributeMutation) {
-			final Serializable attributeValue = ((UpsertAttributeMutation) attributeMutation).getAttributeValue();
-			AttributeIndexMutator.executeAttributeUpsert(
+		switch (attributeMutation) {
+			case UpsertAttributeMutation upsertAttributeMutation -> {
+				final Serializable attributeValue = upsertAttributeMutation.getAttributeValue();
+				AttributeIndexMutator.executeAttributeUpsert(
+					this, referenceSchema, attributeSchemaProvider, existingValueSupplier,
+					targetForRemoval, targetForUpsert, affectedAttribute, attributeValue, updateGlobalIndex,
+					updateCompounds
+				);
+			}
+			case RemoveAttributeMutation __ -> AttributeIndexMutator.executeAttributeRemoval(
 				this, referenceSchema, attributeSchemaProvider, existingValueSupplier,
-				indexForRemoval, indexForUpsert, affectedAttribute, attributeValue, updateGlobalIndex, updateCompounds
+				targetForRemoval, targetForUpsert, affectedAttribute, updateGlobalIndex, updateCompounds
 			);
-		} else if (attributeMutation instanceof RemoveAttributeMutation) {
-			AttributeIndexMutator.executeAttributeRemoval(
-				this, referenceSchema, attributeSchemaProvider, existingValueSupplier,
-				indexForRemoval, indexForUpsert, affectedAttribute, updateGlobalIndex, updateCompounds
-			);
-		} else if (attributeMutation instanceof ApplyDeltaAttributeMutation<?> applyDeltaAttributeMutation) {
-			final Number attributeValue = applyDeltaAttributeMutation.getAttributeValue();
-			AttributeIndexMutator.executeAttributeDelta(
-				this, referenceSchema, attributeSchemaProvider, existingValueSupplier,
-				indexForRemoval, indexForUpsert, affectedAttribute, attributeValue
-			);
-		} else {
-			// SHOULD NOT EVER HAPPEN
-			throw new GenericEvitaInternalError("Unknown mutation: " + attributeMutation.getClass());
+			case ApplyDeltaAttributeMutation<?> applyDeltaAttributeMutation -> {
+				final Number attributeValue = applyDeltaAttributeMutation.getAttributeValue();
+				AttributeIndexMutator.executeAttributeDelta(
+					this, referenceSchema, attributeSchemaProvider, existingValueSupplier,
+					targetForRemoval, targetForUpsert, affectedAttribute, attributeValue, updateGlobalIndex
+				);
+			}
+			default ->
+				// SHOULD NOT EVER HAPPEN
+				throw new GenericEvitaInternalError("Unknown mutation: " + attributeMutation.getClass());
 		}
 	}
 
@@ -1501,78 +3024,251 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
-	 * Defers histogram re-evaluation when a reference attribute changes. For each histogram trigger that
-	 * references the changed attribute — either as the value source or in its condition expression — the
-	 * histogram bucket is removed and re-added with the updated attribute value.
+	 * Removes the reference's current histogram values before storage changes and schedules one final add for this run.
+	 * Later mutations of the same reference do nothing for its histograms. Each trigger removes its values only when
+	 * its condition holds against current storage. The executor's policy handles missing values. A reference missing
+	 * from storage is a protocol error.
 	 *
-	 * When the changed attribute is the histogram value source, the old attribute value is captured
-	 * BEFORE deferral (while the storage still has pre-mutation data) and passed to the deferred lambda
-	 * for precise surgical removal. This avoids the O(references x buckets) full-reindex fallback.
+	 * @param referenceKey the reference, resolving an unknown internal key against current storage
+	 * @param scope the scope of this run
 	 */
-	public void deferHistogramReEvaluationForReferenceAttribute(
+	public void withdrawHistogramValuesAndScheduleFinalAdd(@Nonnull ReferenceKey referenceKey, @Nonnull Scope scope) {
+		final Collection<HistogramExpressionTrigger> triggers =
+			getLocalHistogramTriggers(referenceKey.referenceName(), scope);
+		if (!triggers.isEmpty()) {
+			withdrawHistogramValuesAndScheduleFinalAdd(referenceKey, scope, triggers);
+		}
+	}
+
+	/**
+	 * Removes current histogram values and schedules the final add using triggers already looked up by the caller.
+	 * See {@link #withdrawHistogramValuesAndScheduleFinalAdd(ReferenceKey, Scope)} for the per-run protocol.
+	 *
+	 * @param referenceKey the reference, resolving an unknown internal key against current storage
+	 * @param scope        the scope of this run
+	 * @param triggers     the local histogram triggers of the reference in the scope, never empty
+	 * @return the recorded identity, used to cancel the final add when the reference is removed
+	 */
+	@Nonnull
+	private HistogramReferenceIdentity withdrawHistogramValuesAndScheduleFinalAdd(
 		@Nonnull ReferenceKey referenceKey,
-		@Nonnull String changedAttribute,
+		@Nonnull Scope scope,
+		@Nonnull Collection<HistogramExpressionTrigger> triggers
+	) {
+		// An internal primary key identifies the reference instance. Once its values have been withdrawn,
+		// later mutations must leave the histogram unchanged until the final add.
+		final HistogramReferenceIdentity requestedIdentity = referenceKey.internalPrimaryKey() == 0 ?
+			null : HistogramReferenceIdentity.of(referenceKey);
+		if (requestedIdentity != null && isAwaitingFinalHistogramAdd(requestedIdentity)) {
+			return requestedIdentity;
+		}
+		final ReferenceContract reference = getReferencesStoragePart().findReference(referenceKey).orElse(null);
+		if (reference == null) {
+			throw new GenericEvitaInternalError(
+				"Cannot withdraw histogram values: " +
+					describeReferenceForDiagnostics(referenceKey, referenceKey.internalPrimaryKey(), scope) +
+					". The reference must exist in storage."
+			);
+		}
+		final ReferenceKey storedKey = reference.getReferenceKey();
+		final HistogramReferenceIdentity identity = HistogramReferenceIdentity.of(storedKey);
+		if (isAwaitingFinalHistogramAdd(identity)) {
+			return identity;
+		}
+		final int ownerPK = getPrimaryKeyToIndex(IndexType.ENTITY_INDEX, Target.EXISTING);
+		final Integer groupId = extractActiveGroupPrimaryKey(reference);
+		final ContainerizedLocalMutationExecutor storageAccessor =
+			(ContainerizedLocalMutationExecutor) getContainerAccessor();
+		final ExistingAttributeValueSupplier supplier = getStoragePartExistingDataFactory()
+			.getNormalizedReferenceAttributeValueSupplier(storedKey);
+		for (final HistogramExpressionTrigger trigger : triggers) {
+			if (trigger.evaluate(ownerPK, storedKey, storageAccessor, getSchemaResolver(), scope)) {
+				ReferenceIndexMutator.removeHistogramForTrigger(
+					this, storedKey, groupId, ownerPK, trigger, supplier, scope
+				);
+			}
+		}
+		recordAwaitingFinalHistogramAdd(identity);
+		return identity;
+	}
+
+	/**
+	 * Removes the histogram values the owner holds through a reference of an entity that is being removed entirely,
+	 * without evaluating any condition. Entity removal drops the parent before the references, so a condition read
+	 * here would see a state the values were never added under; and since every reference of the owner leaves,
+	 * whatever the owner holds is removed as it is.
+	 *
+	 * Entity removal schedules no final add: the parent removal before the references withdraws nothing, the
+	 * attribute removals after them find no existing reference, and this removal schedules nothing either. A
+	 * reference awaiting a final add here is therefore a protocol error.
+	 *
+	 * @param referenceKey the removed reference, carrying its stored internal primary key
+	 * @param scope        the scope of this run
+	 */
+	private void removeHistogramValuesPresentForOwnerOfRemovedEntity(
+		@Nonnull ReferenceKey referenceKey,
 		@Nonnull Scope scope
 	) {
-		// if the reference was just inserted in this batch, the insert path already deferred a
-		// histogram add — skip re-evaluation to avoid double-inserting the value (corrupting cardinality)
-		if (this.referencesWithDeferredHistogramAdd.contains(referenceKey)) {
-			return;
-		}
-		final Collection<HistogramExpressionTrigger> histTriggers =
-			getLocalHistogramTriggers(referenceKey.referenceName(), scope);
-		if (!histTriggers.isEmpty()) {
-			final int entityPK = getPrimaryKeyToIndex(IndexType.ENTITY_INDEX, Target.EXISTING);
-			// capture old values and condition results BEFORE deferral — storage still has
-			// pre-mutation data at this point (entityIndexUpdater runs before changeCollector)
-			final ExistingAttributeValueSupplier oldSupplier =
-				getStoragePartExistingDataFactory().getNormalizedReferenceAttributeValueSupplier(referenceKey);
-			final ContainerizedLocalMutationExecutor storageAccessor =
-				(ContainerizedLocalMutationExecutor) getContainerAccessor();
-			final PreMutationHistogramSnapshot snapshot = new PreMutationHistogramSnapshot(
-				histTriggers, changedAttribute, oldSupplier,
-				entityPK, referenceKey, storageAccessor, getSchemaResolver(), scope
+		assertNoReferencesAwaitingFinalHistogramAdd(scope, "entity removal");
+		// entity removal names every stored existing reference by its stored key, so the lookup resolves exactly
+		final ReferenceContract reference = getReferencesStoragePart().findReference(referenceKey).orElse(null);
+		if (reference == null) {
+			throw new GenericEvitaInternalError(
+				"Cannot remove histogram values of a removed entity: " +
+					describeReferenceForDiagnostics(referenceKey, referenceKey.internalPrimaryKey(), scope) +
+					". The reference must exist in storage."
 			);
-			deferExpressionReEvaluation(() -> {
-				final ReferenceContract ref = getReferencesStoragePart()
-					.findReference(referenceKey).orElse(null);
-				final Integer groupPK = ref != null ? extractActiveGroupPrimaryKey(ref) : null;
-				for (final HistogramExpressionTrigger trigger : histTriggers) {
-					final boolean conditionExpressionAffected =
-						trigger.getLocalReferenceAttributes().contains(changedAttribute);
-					if (snapshot.isValueSourceChanged(trigger)) {
-						// value source changed: use pre-captured old values for surgical removal
-						if (snapshot.isOldConditionMet(trigger)) {
-							for (final Entry<Locale, Serializable[]> entry : snapshot.getOldValuesByLocale(trigger).entrySet()) {
-								ReferenceIndexMutator.removeHistogramWithKnownOldValues(
-									this, referenceKey, groupPK, entityPK,
-									entry.getValue(), trigger, entry.getKey(), scope
-								);
-							}
-						}
-						ReferenceIndexMutator.addHistogramToIndex(
-							this, referenceKey, groupPK, entityPK,
-							getStoragePartExistingDataFactory()
-								.getNormalizedReferenceAttributeValueSupplier(referenceKey),
-							scope
-						);
-					} else if (conditionExpressionAffected) {
-						// condition changed but value source did not: current value = old value
-						if (snapshot.isOldConditionMet(trigger)) {
-							ReferenceIndexMutator.removeHistogramIfPresent(
-								this, referenceKey, groupPK, entityPK, scope
-							);
-						}
-						ReferenceIndexMutator.addHistogramToIndex(
-							this, referenceKey, groupPK, entityPK,
-							getStoragePartExistingDataFactory()
-								.getNormalizedReferenceAttributeValueSupplier(referenceKey),
-							scope
-						);
-					}
-				}
-			});
 		}
+		ReferenceIndexMutator.removeHistogramFromIndex(
+			this, reference.getReferenceKey(), extractActiveGroupPrimaryKey(reference),
+			getPrimaryKeyToIndex(IndexType.ENTITY_INDEX, Target.EXISTING), scope
+		);
+	}
+
+	/**
+	 * Schedules the inserted reference's final histogram values to be added once at the end of this run.
+	 * No values are removed because the reference has contributed nothing yet. Recording the same identity twice
+	 * is a protocol error.
+	 *
+	 * @param referenceKey the key of the inserted reference, possibly with a temporary internal primary key
+	 * @param scope the scope of the current run
+	 */
+	private void scheduleFinalHistogramAddOfInsertedReference(
+		@Nonnull ReferenceKey referenceKey,
+		@Nonnull Scope scope
+	) {
+		if (!getLocalHistogramTriggers(referenceKey.referenceName(), scope).isEmpty()) {
+			recordAwaitingFinalHistogramAdd(HistogramReferenceIdentity.of(referenceKey));
+		}
+	}
+
+	/**
+	 * Decides whether a reference mutation can change what the reference contributes to its histograms. Every
+	 * mutation other than an attribute change can: a group change or the removal of the reference. An attribute
+	 * change can when the attribute is a value source or a condition input of one of the triggers - and always on a
+	 * reference that allows duplicates and is indexed by its group component, because there the attribute may be a
+	 * representative one that moves the reference to another reduced index.
+	 *
+	 * @param referenceMutation the mutation being applied
+	 * @param referenceSchema   the schema of the mutated reference
+	 * @param triggers          the local histogram triggers of the reference in the scope, never empty
+	 * @param scope             the scope of the current run
+	 * @return `true` when the mutation can change the reference's histogram values
+	 */
+	private static boolean canMutationChangeHistogramValues(
+		@Nonnull ReferenceMutation<?> referenceMutation,
+		@Nonnull ReferenceSchemaContract referenceSchema,
+		@Nonnull Collection<HistogramExpressionTrigger> triggers,
+		@Nonnull Scope scope
+	) {
+		if (!(referenceMutation instanceof ReferenceAttributeMutation attributeMutation)) {
+			return true;
+		}
+		if (referenceSchema.getCardinality().allowsDuplicates() &&
+			ReferenceIndexMutator.isIndexedForGroupComponent(referenceSchema, scope)) {
+			return true;
+		}
+		final String attributeName = attributeMutation.getAttributeKey().attributeName();
+		for (final HistogramExpressionTrigger trigger : triggers) {
+			if (trigger.getLocalReferenceAttributes().contains(attributeName) ||
+				(trigger.getValueDescriptor().source() == HistogramValueSource.REFERENCE_ATTRIBUTE &&
+					trigger.getValueDescriptor().sourceAttributeName().equals(attributeName))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Returns whether the reference's final histogram values are already scheduled to be added in this run.
+	 *
+	 * @param identity the reference name, target primary key and internal primary key
+	 * @return `true` when the final add is already scheduled
+	 */
+	private boolean isAwaitingFinalHistogramAdd(@Nonnull HistogramReferenceIdentity identity) {
+		return this.referencesAwaitingFinalHistogramAdd != null &&
+			this.referencesAwaitingFinalHistogramAdd.contains(identity);
+	}
+
+	/**
+	 * Records that the reference's final histogram values must be added in this run, allocating the set on first use.
+	 * Fails when the identity has already been recorded.
+	 *
+	 * @param identity the reference name, target primary key and internal primary key
+	 */
+	private void recordAwaitingFinalHistogramAdd(@Nonnull HistogramReferenceIdentity identity) {
+		if (this.referencesAwaitingFinalHistogramAdd == null) {
+			this.referencesAwaitingFinalHistogramAdd = CollectionUtils.createHashSet(4);
+		}
+		if (!this.referencesAwaitingFinalHistogramAdd.add(identity)) {
+			throw new GenericEvitaInternalError(
+				"Reference is already awaiting a final histogram add: " +
+					describeReferenceForDiagnostics(identity, identity.internalPrimaryKey(), getScope()) +
+					". Each insertion must schedule a new reference identity."
+			);
+		}
+	}
+
+	/**
+	 * Cancels the final histogram add of a reference that is being removed: its values were withdrawn by
+	 * {@link #withdrawHistogramValuesAndScheduleFinalAdd(ReferenceKey, Scope, Collection)} - now, or by an earlier
+	 * mutation of this run - and a removed reference contributes nothing. Fails when the identity was not scheduled,
+	 * because the caller passes the identity the withdrawal has just recorded or found scheduled.
+	 *
+	 * @param identity the scheduled identity: a stored, a temporary or an unknown internal primary key
+	 * @param scope    the scope of the current run
+	 */
+	private void cancelFinalHistogramAddOfRemovedReference(
+		@Nonnull HistogramReferenceIdentity identity,
+		@Nonnull Scope scope
+	) {
+		if (this.referencesAwaitingFinalHistogramAdd == null ||
+			!this.referencesAwaitingFinalHistogramAdd.remove(identity)) {
+			throw new GenericEvitaInternalError(
+				"Cannot cancel the final histogram add of a removed reference: " +
+					describeReferenceForDiagnostics(identity, identity.internalPrimaryKey(), scope) +
+					". The withdrawal must have scheduled it."
+			);
+		}
+	}
+
+	/**
+	 * Asserts that no reference awaits a final histogram add when the whole entity is synchronously re-indexed or
+	 * unindexed, or when a reference of an entity removed entirely is removed.
+	 *
+	 * @param scope the scope of the operation
+	 * @param operation the operation requiring an empty set
+	 */
+	private void assertNoReferencesAwaitingFinalHistogramAdd(@Nonnull Scope scope, @Nonnull String operation) {
+		if (this.referencesAwaitingFinalHistogramAdd != null && !this.referencesAwaitingFinalHistogramAdd.isEmpty()) {
+			final HistogramReferenceIdentity identity = this.referencesAwaitingFinalHistogramAdd.iterator().next();
+			throw new GenericEvitaInternalError(
+				"Cannot execute " + operation + ": " +
+					describeReferenceForDiagnostics(identity, identity.internalPrimaryKey(), scope) +
+					". No reference may await a final histogram add."
+			);
+		}
+	}
+
+	/**
+	 * Describes the reference a histogram protocol failure is about, together with its owner and scope, so every
+	 * protocol message locates the broken data the same way. Called only on failing branches, so the success path
+	 * builds no string.
+	 *
+	 * @param reference          the reference key or recorded identity, rendered by its `toString`
+	 * @param internalPrimaryKey the internal primary key of the reference
+	 * @param scope              the scope of the run
+	 * @return the description, starting with the entity type and ending with the scope
+	 */
+	@Nonnull
+	private String describeReferenceForDiagnostics(
+		@Nonnull Object reference,
+		int internalPrimaryKey,
+		@Nonnull Scope scope
+	) {
+		return "entity type `" + this.entityType + "`, owner primary key " +
+			getPrimaryKeyToIndex(IndexType.ENTITY_INDEX, Target.EXISTING) + ", reference " + reference +
+			" (internal primary key " + internalPrimaryKey + "), scope " + scope;
 	}
 
 	/*
@@ -1726,7 +3422,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 				ReferenceIndexMutator.getOrCreateReferencedGroupTypeEntityIndex(
 					this, rrk.referenceName(), scope
 				);
-			final AbstractReducedEntityIndex groupIndex = ReferenceIndexMutator.getOrCreateReferencedGroupEntityIndex(
+			final ReducedGroupEntityIndex groupIndex = ReferenceIndexMutator.getOrCreateReferencedGroupEntityIndex(
 				this, rrk, groupPK, scope
 			);
 			ReferenceIndexMutator.referenceRemovalPerComponent(
@@ -1765,7 +3461,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 			ReferenceIndexMutator.getOrCreateReferencedGroupTypeEntityIndex(
 				this, rrk.referenceName(), scope
 			);
-		final AbstractReducedEntityIndex groupIndex =
+		final ReducedGroupEntityIndex groupIndex =
 			ReferenceIndexMutator.getOrCreateReferencedGroupEntityIndex(
 				this, rrk, groupPK, scope
 			);
@@ -1832,23 +3528,25 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 							ReferenceIndexMutator.getOrCreateReferencedTypeEntityIndex(
 								this, referenceKey.referenceName(), scope
 							);
-						final ReducedEntityIndex formerReferenceIndex =
-							ReferenceIndexMutator.getOrCreateReferencedEntityIndex(
-								this, bothKeys.stored(), scope
+						final ReferencePartition formerPartition =
+							getPartitionForWrite(
+								scope, bothKeys.stored(), "getRepresentativeReferenceKeysAndUpdateIndexesIfNecessary",
+								PartitionWriteKind.REMOVING
 							);
-						final ReducedEntityIndex newReferenceIndex =
-							ReferenceIndexMutator.getOrCreateReferencedEntityIndex(
-								this, bothKeys.current(), scope
+						final ReferencePartition newPartition =
+							getOrCreatePartitionForInsert(
+								scope, bothKeys.current(), "getRepresentativeReferenceKeysAndUpdateIndexesIfNecessary",
+								PartitionWriteKind.ADDING
 							);
 						ReferenceIndexMutator.referenceRemovalPerComponent(
 							entityPrimaryKey, entitySchema, referenceSchema, this,
-							referenceTypeIndex, formerReferenceIndex, referenceKey,
+							referenceTypeIndex, formerPartition, referenceKey,
 							referenceKey.primaryKey(),
 							existingStoragePartFactory
 						);
 						ReferenceIndexMutator.referenceInsertPerComponent(
 							entityPrimaryKey, entitySchema, referenceSchema, this,
-							referenceTypeIndex, newReferenceIndex, referenceKey,
+							referenceTypeIndex, newPartition, referenceKey,
 							referenceKey.primaryKey(), groupId,
 							existingStoragePartFactory
 						);
@@ -1898,19 +3596,19 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 *
 	 * @param locale                      the locale context for the operation, which may be null;
 	 *                                    if null, the operation is performed without locale-specific considerations
-	 * @param targetIndex                 the target entity index where the sortable attribute compounds will be inserted;
-	 *                                    it must not be null
+	 * @param target                      the target where the sortable attribute compounds will be inserted; it
+	 *                                    must not be null
 	 * @param existingDataSupplierFactory the factory to create suppliers that provide existing
 	 *                                    data used during the insert; it must not be null
 	 */
 	private void insertInitialSuiteOfSortableAttributeCompounds(
 		@Nullable Locale locale,
 		@Nonnull EntitySchema entitySchema,
-		@Nonnull EntityIndex targetIndex,
+		@Nonnull IndexWriteTarget target,
 		@Nonnull ExistingDataSupplierFactory existingDataSupplierFactory
 	) {
 		insertInitialSuiteOfSortableAttributeCompounds(
-			locale, entitySchema, targetIndex, null, existingDataSupplierFactory
+			locale, entitySchema, target, null, existingDataSupplierFactory
 		);
 	}
 
@@ -1922,8 +3620,12 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 *
 	 * @param locale                      the locale context for the operation, which may be null;
 	 *                                    if null, the operation is performed without locale-specific considerations
-	 * @param targetIndex                 the target entity index where the sortable attribute compounds will be inserted;
-	 *                                    it must not be null
+	 * A virtual partition receives the compounds of its own reference only, see
+	 * {@link ReferenceIndexMutator#applyVirtualPartitionCompoundSuite}.
+	 *
+	 * @param entitySchema                the entity schema the target belongs to
+	 * @param target                      the target where the sortable attribute compounds will be inserted; it
+	 *                                    must not be null
 	 * @param referenceKey                the explicit reference key to use for the reduced entity index lookup;
 	 *                                    when non-null it overrides the key extracted from the index discriminator
 	 * @param existingDataSupplierFactory the factory to create suppliers that provide existing
@@ -1932,31 +3634,43 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	private void insertInitialSuiteOfSortableAttributeCompounds(
 		@Nullable Locale locale,
 		@Nonnull EntitySchema entitySchema,
-		@Nonnull EntityIndex targetIndex,
+		@Nonnull IndexWriteTarget target,
 		@Nullable ReferenceKey referenceKey,
 		@Nonnull ExistingDataSupplierFactory existingDataSupplierFactory
 	) {
-		if (targetIndex instanceof AbstractReducedEntityIndex reducedEntityIndex &&
-			targetIndex.getIndexKey().discriminator() instanceof RepresentativeReferenceKey representativeKey) {
+		if (target instanceof VirtualReferencePartition partition) {
+			final ReferenceKey effectiveReferenceKey =
+				referenceKey != null ? referenceKey : partition.getReferenceKey();
+			ReferenceIndexMutator.applyVirtualPartitionCompoundSuite(
+				this,
+				entitySchema.getReferenceOrThrowException(effectiveReferenceKey.referenceName()),
+				partition,
+				effectiveReferenceKey,
+				locale,
+				existingDataSupplierFactory,
+				AttributeIndexMutator::insertInitialSuiteOfSortableAttributeCompounds
+			);
+		} else if (target instanceof AbstractReducedEntityIndex reducedEntityIndex &&
+			target.getIndexKey().discriminator() instanceof RepresentativeReferenceKey representativeKey) {
 			final ReferenceKey effectiveReferenceKey = referenceKey != null
 				? referenceKey : representativeKey.referenceKey();
 			final ReferenceSchemaContract referenceSchema = entitySchema
 				.getReferenceOrThrowException(effectiveReferenceKey.referenceName());
-			if (ReferenceIndexMutator.isIndexedReferenceForFilteringAndPartitioning(referenceSchema, getScope())) {
-				ReferenceIndexMutator.insertInitialSuiteOfSortableAttributeCompounds(
-					this,
-					referenceSchema,
-					reducedEntityIndex,
-					effectiveReferenceKey,
-					locale,
-					existingDataSupplierFactory
-				);
-			}
+			// every reduced index holds the reference-level compounds, whatever the indexing level - the mutator itself
+			// restricts the entity-level half to references indexed for partitioning
+			ReferenceIndexMutator.insertInitialSuiteOfSortableAttributeCompounds(
+				this,
+				referenceSchema,
+				reducedEntityIndex,
+				effectiveReferenceKey,
+				locale,
+				existingDataSupplierFactory
+			);
 		} else {
 			AttributeIndexMutator.insertInitialSuiteOfSortableAttributeCompounds(
 				this,
 				null,
-				targetIndex,
+				target,
 				locale,
 				new EntitySchemaAttributeAndCompoundSchemaProvider(entitySchema),
 				entitySchema,
@@ -1970,8 +3684,8 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 *
 	 * @param locale                      The locale for which the attribute compounds should be removed.
 	 *                                    This may be null if locale-specific processing is not required.
-	 * @param targetIndex                 The target entity index from which the sortable attribute
-	 *                                    compounds will be removed. Must not be null.
+	 * @param target                      The target from which the sortable attribute compounds will be removed.
+	 *                                    Must not be null.
 	 * @param existingDataSupplierFactory A factory for creating suppliers of existing data
 	 *                                    that may be used to assist in the removal process.
 	 *                                    Must not be null.
@@ -1979,11 +3693,11 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	private void removeEntireSuiteOfSortableAttributeCompounds(
 		@Nullable Locale locale,
 		@Nonnull EntitySchema entitySchema,
-		@Nonnull EntityIndex targetIndex,
+		@Nonnull IndexWriteTarget target,
 		@Nonnull ExistingDataSupplierFactory existingDataSupplierFactory
 	) {
 		removeEntireSuiteOfSortableAttributeCompounds(
-			locale, entitySchema, targetIndex, null, existingDataSupplierFactory
+			locale, entitySchema, target, null, existingDataSupplierFactory
 		);
 	}
 
@@ -1995,8 +3709,12 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 *
 	 * @param locale                      the locale for which the attribute compounds should be removed;
 	 *                                    this may be null if locale-specific processing is not required
-	 * @param targetIndex                 the target entity index from which the sortable attribute
-	 *                                    compounds will be removed; must not be null
+	 * A virtual partition holds the compounds of its own reference only, see
+	 * {@link ReferenceIndexMutator#applyVirtualPartitionCompoundSuite}.
+	 *
+	 * @param entitySchema                the entity schema the target belongs to
+	 * @param target                      the target from which the sortable attribute compounds will be removed;
+	 *                                    must not be null
 	 * @param referenceKey                the explicit reference key to use for the reduced entity index lookup;
 	 *                                    when non-null it overrides the key extracted from the index discriminator
 	 * @param existingDataSupplierFactory a factory for creating suppliers of existing data
@@ -2006,32 +3724,43 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	private void removeEntireSuiteOfSortableAttributeCompounds(
 		@Nullable Locale locale,
 		@Nonnull EntitySchema entitySchema,
-		@Nonnull EntityIndex targetIndex,
+		@Nonnull IndexWriteTarget target,
 		@Nullable ReferenceKey referenceKey,
 		@Nonnull ExistingDataSupplierFactory existingDataSupplierFactory
 	) {
 		ReferenceSchemaContract referenceSchema = null;
-		if (targetIndex instanceof AbstractReducedEntityIndex reducedEntityIndex &&
-			targetIndex.getIndexKey().discriminator() instanceof RepresentativeReferenceKey representativeKey) {
+		if (target instanceof VirtualReferencePartition partition) {
+			final ReferenceKey effectiveReferenceKey =
+				referenceKey != null ? referenceKey : partition.getReferenceKey();
+			ReferenceIndexMutator.applyVirtualPartitionCompoundSuite(
+				this,
+				entitySchema.getReferenceOrThrowException(effectiveReferenceKey.referenceName()),
+				partition,
+				effectiveReferenceKey,
+				locale,
+				existingDataSupplierFactory,
+				AttributeIndexMutator::removeEntireSuiteOfSortableAttributeCompounds
+			);
+		} else if (target instanceof AbstractReducedEntityIndex reducedEntityIndex &&
+			target.getIndexKey().discriminator() instanceof RepresentativeReferenceKey representativeKey) {
 			final ReferenceKey effectiveReferenceKey = referenceKey != null
 				? referenceKey : representativeKey.referenceKey();
 			final String referenceName = effectiveReferenceKey.referenceName();
 			// same contract as the previous getReference(..).orElseThrow(..) chain, without the Optional and the lambda
 			referenceSchema = entitySchema.getReferenceOrThrowException(referenceName);
-			if (ReferenceIndexMutator.isIndexedReferenceForFilteringAndPartitioning(referenceSchema, getScope())) {
-				ReferenceIndexMutator.removeEntireSuiteOfSortableAttributeCompounds(
-					this,
-					referenceSchema, reducedEntityIndex,
-					effectiveReferenceKey,
-					locale,
-					existingDataSupplierFactory
-				);
-			}
+			// the exact inverse of the insertion - ungated, the mutator restricts the entity-level half itself
+			ReferenceIndexMutator.removeEntireSuiteOfSortableAttributeCompounds(
+				this,
+				referenceSchema, reducedEntityIndex,
+				effectiveReferenceKey,
+				locale,
+				existingDataSupplierFactory
+			);
 		} else {
 			AttributeIndexMutator.removeEntireSuiteOfSortableAttributeCompounds(
 				this,
 				referenceSchema,
-				targetIndex,
+				target,
 				locale,
 				new EntitySchemaAttributeAndCompoundSchemaProvider(entitySchema),
 				entitySchema,
@@ -2041,7 +3770,15 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
-	 * Removes entity itself from indexes.
+	 * Removes entity itself from indexes. Mirror image of {@link #prepare(List)}: whatever that method sets up for
+	 * an entity newly inserted into the global index, this method tears down when the entity leaves it — the suite of
+	 * sortable attribute compounds, and the entity's placement in the hierarchy index.
+	 *
+	 * The hierarchy placement is only torn down here when this entity's own removal has not already done it through
+	 * a {@link RemoveParentMutation}; see {@link #hierarchyPlacementUnindexed}. The tear-down tolerates an entity
+	 * that never had a placement at all, which is a state schema evolution can leave behind.
+	 *
+	 * @param primaryKey primary key of the entity that is being removed from the indexes
 	 */
 	private void removeEntity(int primaryKey) {
 		final EntityIndex globalIndex = getOrCreateIndex(new EntityIndexKey(EntityIndexType.GLOBAL, getScope()));
@@ -2058,6 +3795,11 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 				entitySchema,
 				getStoragePartExistingDataFactory().getNormalizedEntityAttributeValueSupplier()
 			);
+			// un-index the hierarchy placement `prepare` created - a root has no RemoveParentMutation to do it
+			if (entitySchema.isWithHierarchy() && !this.hierarchyPlacementUnindexed) {
+				removeParentIfPresent(this, globalIndex, primaryKey);
+				this.hierarchyPlacementUnindexed = true;
+			}
 		}
 	}
 
@@ -2113,9 +3855,14 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
-	 * Unindexes the locales associated with the provided entity.
-	 * This method iterates through each locale in the entity and ensures that
-	 * the locale is removed from the global index.
+	 * Unindexes the locales associated with the provided entity from the global index - the sortable attribute
+	 * compounds of every attribute locale and the language of every entity locale the global index holds for it.
+	 *
+	 * Those are the locales the entity had before its running mutation (see
+	 * {@link ReferenceIndexMutator#getLocalesBeforeMutation}), not the locales its body has now: the body gains or loses
+	 * a locale the moment the first or the last localized value lands, while the global index learns about it only in
+	 * {@link #applyChanges()}. A locale the mutation removed earlier is therefore still in the source scope and must be
+	 * removed from it here, and a locale it added has never reached the source scope.
 	 *
 	 * @param entity                      The entity whose locales are to be unindexed.
 	 * @param entitySchema                The schema of the entity for which locales are being unindexed.
@@ -2129,10 +3876,17 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		@Nonnull EntityExistingDataFactory existingDataSupplierFactory
 	) {
 		final int epk = entity.getPrimaryKeyOrThrowException();
-		for (Locale locale : entity.getAttributeLocales()) {
+		final EntityBodyStoragePart entityCnt = this.containerAccessor.getEntityStoragePart(
+			this.entityType, epk, EntityExistence.MUST_EXIST
+		);
+		for (Locale locale : ReferenceIndexMutator.getLocalesBeforeMutation(
+			this.containerAccessor, entityCnt.getAttributeLocales(), LocaleScope.ATTRIBUTE
+		)) {
 			removeEntityAttributeLocaleInTargetIndex(locale, entitySchema, globalIndex, existingDataSupplierFactory);
 		}
-		for (Locale locale : entity.getLocales()) {
+		for (Locale locale : ReferenceIndexMutator.getLocalesBeforeMutation(
+			this.containerAccessor, entityCnt.getLocales(), LocaleScope.ENTITY
+		)) {
 			removeEntityLocaleInTargetIndex(locale, entitySchema, globalIndex, epk);
 		}
 	}
@@ -2140,6 +3894,10 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	/**
 	 * This method is responsible for removing the hierarchy placement of an entity from a global index.
 	 * The operation is only performed if the entity schema has a hierarchical structure.
+	 *
+	 * An entity leaving a scope may never have been placed in that scope's hierarchy index in the first place, so
+	 * the tear-down is the tolerant one - see
+	 * {@link HierarchyPlacementMutator#removeParentIfPresent(EntityIndexLocalMutationExecutor, EntityIndex, int)}.
 	 *
 	 * @param entityPrimaryKey the primary key of the entity whose hierarchy placement is to be removed
 	 * @param entitySchema     the schema of the entity which dictates whether the entity supports a hierarchy
@@ -2151,7 +3909,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		@Nonnull GlobalEntityIndex globalIndex
 	) {
 		if (entitySchema.isWithHierarchy()) {
-			removeParent(
+			removeParentIfPresent(
 				this,
 				globalIndex,
 				entityPrimaryKey
@@ -2225,13 +3983,14 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		@Nonnull GlobalEntityIndex globalIndex,
 		@Nonnull EntityExistingDataFactory existingDataSupplierFactory
 	) {
+		assertNoReferencesAwaitingFinalHistogramAdd(scope, "unindexReferences");
 		final int epk = entity.getPrimaryKeyOrThrowException();
 		// references come in name-sorted runs, so the schema resolved for the previous reference is almost always
 		// the one needed again - resolve it, and the facts derived from it, once per run instead of once per
 		// reference. The scope is fixed for the whole loop and the schema is immutable, so all three facts can
 		// only change where the run boundary moves. The `indexedForFiltering` guards below keep the evaluation
 		// order identical to the per-reference form they replace
-		ReferenceSchemaContract lastResolvedReferenceSchema = null;
+		ReferenceSchema lastResolvedReferenceSchema = null;
 		boolean indexedForFiltering = false;
 		boolean indexedForEntityComponent = false;
 		boolean indexedForGroupComponent = false;
@@ -2250,10 +4009,15 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 					indexedForGroupComponent = indexedForFiltering &&
 						ReferenceIndexMutator.isIndexedForGroupComponent(lastResolvedReferenceSchema, scope);
 				}
-				final ReferenceSchemaContract referenceSchema = lastResolvedReferenceSchema;
-				final RepresentativeReferenceKey rrk = getRepresentativeReferenceKey(
-					epk, globalIndex, referenceKey, referenceSchema, true
-				);
+				final ReferenceSchema referenceSchema = lastResolvedReferenceSchema;
+				final RepresentativeReferenceKey rrk;
+				if (!this.changingExistingEntityScope) {
+					rrk = getRepresentativeReferenceKey(epk, globalIndex, referenceKey, referenceSchema, true);
+				} else if (indexedForFiltering) {
+					rrk = getSourceRepresentativeKey(referenceSchema, reference);
+				} else {
+					rrk = null;
+				}
 				if (indexedForFiltering) {
 					final Integer groupId = extractActiveGroupPrimaryKey(reference);
 					// histogram: remove histogram entries before facet/component cleanup
@@ -2271,11 +4035,12 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 							ReferenceIndexMutator.getOrCreateReferencedTypeEntityIndex(
 								this, referenceKey.referenceName(), scope
 							);
-						final ReducedEntityIndex mainReferenceIndex =
-							ReferenceIndexMutator.getOrCreateReferencedEntityIndex(this, rrk, scope);
+						final ReferencePartition partition = getPartitionForWrite(
+							scope, rrk, "unindexReferences", PartitionWriteKind.REMOVING
+						);
 						ReferenceIndexMutator.referenceRemovalPerComponent(
 							epk, entitySchema, referenceSchema, this,
-							referenceTypeIndex, mainReferenceIndex, referenceKey,
+							referenceTypeIndex, partition, referenceKey,
 							referenceKey.primaryKey(),
 							existingDataSupplierFactory
 						);
@@ -2327,12 +4092,22 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 					applyOnExistingReducedIndexes(
 						scope,
 						referenceSupplier,
-						(referenceSchema, index) -> {
-							if (ReferenceIndexMutator.isIndexedReferenceFor(
-								referenceSchema, scope,
-								ReferenceIndexType.FOR_FILTERING_AND_PARTITIONING
-							)) {
-								priceRemovalOperation.accept(referenceSchema, index, price);
+						PartitionWriteKind.REMOVING,
+						(referenceSchema, target) -> {
+							// a row the reference left while it was indexed for filtering only holds no price
+							if (
+								ReferenceIndexMutator.isIndexedReferenceFor(
+									referenceSchema, scope,
+									ReferenceIndexType.FOR_FILTERING_AND_PARTITIONING
+								) && !isReleasedRowOfFormerIndexing(target)
+							) {
+								priceRemovalOperation.accept(
+									referenceSchema,
+									ReferenceIndexMutator.requireIndexObject(
+										target, referenceSchema, "unindexAllPrices"
+									),
+									price
+								);
 							}
 						}
 					);
@@ -2373,8 +4148,14 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
-	 * Indexes all locales for the given entity by invoking the method to upsert language-specific entities
-	 * into the target index.
+	 * Indexes all locales for the given entity into the global index - the sortable attribute compounds of every
+	 * attribute locale and the language of every entity locale.
+	 *
+	 * Those are the locales the entity had before its running mutation (see
+	 * {@link ReferenceIndexMutator#getLocalesBeforeMutation}), exactly as the reduced indexes the entity enters in the
+	 * target scope receive them: {@link #applyChanges()} then moves the global index and every reduced index of the
+	 * entity in the target scope to the locales the mutation added or removed. Indexing the locales the body has now
+	 * would make it add a locale the target scope holds already and remove one it never received.
 	 *
 	 * @param entity                      The entity containing locales to be indexed.
 	 * @param entitySchema                The schema of the entity providing structure and constraints.
@@ -2388,10 +4169,17 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		@Nonnull EntityExistingDataFactory existingDataSupplierFactory
 	) {
 		final int epk = entity.getPrimaryKeyOrThrowException();
-		for (Locale locale : entity.getAttributeLocales()) {
+		final EntityBodyStoragePart entityCnt = this.containerAccessor.getEntityStoragePart(
+			this.entityType, epk, EntityExistence.MUST_EXIST
+		);
+		for (Locale locale : ReferenceIndexMutator.getLocalesBeforeMutation(
+			this.containerAccessor, entityCnt.getAttributeLocales(), LocaleScope.ATTRIBUTE
+		)) {
 			upsertEntityAttributeLocaleInTargetIndex(locale, entitySchema, globalIndex, existingDataSupplierFactory);
 		}
-		for (Locale locale : entity.getLocales()) {
+		for (Locale locale : ReferenceIndexMutator.getLocalesBeforeMutation(
+			this.containerAccessor, entityCnt.getLocales(), LocaleScope.ENTITY
+		)) {
 			upsertEntityLocaleInTargetIndex(locale, entitySchema, globalIndex, epk);
 		}
 	}
@@ -2442,6 +4230,11 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	/**
 	 * Indexes the hierarchy placement of an entity within a global entity index.
 	 *
+	 * A root entity is placed as well, with a `null` parent - exactly as {@link #prepare(List)} places a newly
+	 * created hierarchical entity. Placing only entities that declare a parent would leave the target scope's
+	 * hierarchy index without the root, so the opposite scope transition would find nothing to un-index and the
+	 * root would silently stop being queryable in the scope it moved to.
+	 *
 	 * @param entity       the entity whose hierarchy placement needs to be indexed
 	 * @param entitySchema the schema contract of the entity
 	 * @param globalIndex  the global entity index where the hierarchy placement will be indexed
@@ -2451,12 +4244,13 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		@Nonnull EntitySchemaContract entitySchema,
 		@Nonnull GlobalEntityIndex globalIndex
 	) {
-		if (entitySchema.isWithHierarchy() && entity.getParent().isPresent()) {
+		if (entitySchema.isWithHierarchy()) {
+			final OptionalInt parent = entity.getParent();
 			setParent(
 				this,
 				globalIndex,
 				entity.getPrimaryKeyOrThrowException(),
-				entity.getParent().getAsInt()
+				parent.isPresent() ? parent.getAsInt() : null
 			);
 		}
 	}
@@ -2503,17 +4297,71 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 					applyOnExistingReducedIndexes(
 						scope,
 						referenceSupplier,
-						(referenceSchema, index) -> {
+						PartitionWriteKind.ADDING,
+						(referenceSchema, target) -> {
 							if (ReferenceIndexMutator.isIndexedReferenceFor(
 								referenceSchema, scope,
 								ReferenceIndexType.FOR_FILTERING_AND_PARTITIONING
 							)) {
-								priceUpsertOperation.accept(referenceSchema, index, price);
+								priceUpsertOperation.accept(
+									referenceSchema,
+									ReferenceIndexMutator.requireIndexObject(
+										target, referenceSchema, "indexAllPrices"
+									),
+									price
+								);
 							}
 						}
 					);
 				}
 			);
+	}
+
+	/**
+	 * Uses the partition already selected by an earlier write when the move leaves the sole indexed scope.
+	 * That write may have looked ahead to a representative edit scheduled after the move.
+	 *
+	 * @param referenceSchema schema defining the representative attributes and their indexed scopes
+	 * @param reference reference row as the move unindexes it from the source scope
+	 * @return the partition that currently holds the owner in the source scope
+	 */
+	@Nonnull
+	private RepresentativeReferenceKey getSourceRepresentativeKey(
+		@Nonnull ReferenceSchema referenceSchema,
+		@Nonnull ReferenceContract reference
+	) {
+		if (referenceSchema.getCardinality().allowsDuplicates() && referenceSchema.getIndexedInScopes().size() == 1 &&
+			!this.memoizedRepresentativeAttributes.isEmpty()) {
+			final RepresentativeReferenceKeys selected = this.memoizedRepresentativeAttributes.get(
+				new ComparableReferenceKey(reference.getReferenceKey())
+			);
+			if (selected != null) {
+				return selected.current();
+			}
+		}
+		return getScopeMoveRepresentativeKey(referenceSchema, reference);
+	}
+
+	/**
+	 * Takes the partition key from the reference row the scope move migrates - the same row whose attributes it
+	 * migrates. The local mutations that follow the move apply their representative edits once the row is in the
+	 * destination indexes.
+	 *
+	 * @param referenceSchema schema defining the representative attributes
+	 * @param reference reference row the scope move migrates
+	 * @return the partition key of that row
+	 */
+	@Nonnull
+	private static RepresentativeReferenceKey getScopeMoveRepresentativeKey(
+		@Nonnull ReferenceSchema referenceSchema,
+		@Nonnull ReferenceContract reference
+	) {
+		final ReferenceKey key = reference.getReferenceKey();
+		return referenceSchema.getCardinality().allowsDuplicates() ?
+			new RepresentativeReferenceKey(
+				key, referenceSchema.getRepresentativeAttributeDefinition().getRepresentativeValues(reference)
+			) :
+			new RepresentativeReferenceKey(key);
 	}
 
 	/**
@@ -2536,6 +4384,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		@Nonnull GlobalEntityIndex globalIndex,
 		@Nonnull EntityExistingDataFactory existingDataSupplierFactory
 	) {
+		assertNoReferencesAwaitingFinalHistogramAdd(scope, "indexAllReferences");
 		final int epk = entity.getPrimaryKeyOrThrowException();
 		// references come in name-sorted runs, so the schema resolved for the previous reference is almost always
 		// the one needed again - resolve it, and the facts derived from it, once per run instead of once per
@@ -2543,7 +4392,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		// only change where the run boundary moves. The guards below keep the evaluation order identical to the
 		// per-reference form they replace - `faceted` in particular is only ever evaluated under the same
 		// condition that guarded it before
-		ReferenceSchemaContract lastResolvedReferenceSchema = null;
+		ReferenceSchema lastResolvedReferenceSchema = null;
 		boolean indexedForFiltering = false;
 		boolean indexedForEntityComponent = false;
 		boolean indexedForGroupComponent = false;
@@ -2565,18 +4414,17 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 					faceted = indexedForEntityComponent &&
 						lastResolvedReferenceSchema.isFacetedInScope(scope);
 				}
-				final ReferenceSchemaContract referenceSchema = lastResolvedReferenceSchema;
-				final RepresentativeReferenceKey rrk = getRepresentativeReferenceKey(
-					epk, globalIndex, referenceKey, referenceSchema, true
-				);
+				final ReferenceSchema referenceSchema = lastResolvedReferenceSchema;
+				final RepresentativeReferenceKey rrk;
+				if (!this.changingExistingEntityScope) {
+					rrk = getRepresentativeReferenceKey(epk, globalIndex, referenceKey, referenceSchema, true);
+				} else if (indexedForFiltering) {
+					rrk = getScopeMoveRepresentativeKey(referenceSchema, reference);
+				} else {
+					rrk = null;
+				}
 				if (indexedForFiltering) {
 					final Integer groupId = extractActiveGroupPrimaryKey(reference);
-					// prevent referenceInsertGlobal from deferring a histogram add —
-					// indexAllReferences handles histogram directly with the correct groupId
-					if (this.referencesWithDeferredHistogramAdd.isEmpty()) {
-						this.referencesWithDeferredHistogramAdd = CollectionUtils.createHashSet(4);
-					}
-					this.referencesWithDeferredHistogramAdd.add(referenceKey);
 					// global: always — add facet to global index
 					ReferenceIndexMutator.referenceInsertGlobal(
 						epk, referenceSchema, globalIndex, referenceKey, groupId,
@@ -2588,13 +4436,12 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 							ReferenceIndexMutator.getOrCreateReferencedTypeEntityIndex(
 								this, rrk.referenceName(), scope
 							);
-						final ReducedEntityIndex mainReferenceIndex =
-							ReferenceIndexMutator.getOrCreateReferencedEntityIndex(
-								this, rrk, scope
-							);
+						final ReferencePartition partition = getOrCreatePartitionForInsert(
+							scope, rrk, "indexAllReferences", PartitionWriteKind.ADDING
+						);
 						ReferenceIndexMutator.referenceInsertPerComponent(
 							epk, entitySchema, referenceSchema, this,
-							referenceTypeIndex, mainReferenceIndex, referenceKey,
+							referenceTypeIndex, partition, referenceKey,
 							referenceKey.primaryKey(), groupId,
 							existingDataSupplierFactory
 						);
@@ -2604,8 +4451,8 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 								if (ReferenceKey.FULL_COMPARATOR.compare(
 									rrk.referenceKey(), otherRef.getReferenceKey()
 								) != 0) {
-									ReferenceIndexMutator.addFacetToIndex(
-										mainReferenceIndex,
+									ReferenceIndexMutator.addFacetToPartition(
+										partition,
 										referenceSchema,
 										referenceKey,
 										groupId,
@@ -2623,7 +4470,11 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 							groupId, scope, existingDataSupplierFactory
 						);
 					}
-					// histogram: add histogram entries after facet/component setup
+					// histogram: added at once, over the locales of the reference's own values in the full entity body
+					// and - for a value with a default - every locale the entity has now, read from its in-flight body,
+					// by the rule the deferred final add follows (`ReferenceIndexMutator#resolveHistogramLocales`).
+					// The empty awaiting set is asserted at the start of this method. No final add is scheduled here;
+					// a later mutation withdraws these values and schedules its own final add in the new scope.
 					ReferenceIndexMutator.addHistogramToIndex(
 						this, referenceKey, groupId, epk,
 						existingDataSupplierFactory.getNormalizedReferenceAttributeValueSupplier(referenceKey),
@@ -2636,15 +4487,39 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 
 	/**
 	 * Applies passed consumer function on all {@link AbstractReducedEntityIndex} related to currently existing
-	 * {@link ReferenceContract} of the entity.
+	 * {@link ReferenceContract} of the entity, each of them exactly once.
+	 *
+	 * One index can be reached from several references of the entity - every partition of a target from each
+	 * duplicate reference to it, every group index from each reference in the group - while the consumers insert and
+	 * remove entries the index holds once per entity, so a second visit would insert an entry again or remove it from
+	 * a structure the first visit already emptied. The primary keys of the visited indexes are therefore tracked, in a
+	 * set created only for the references that can reach an index twice.
+	 *
+	 * Entity-family partitions are acquired for writing through {@link #forEachPartitionOfTargetForWrite}, and group
+	 * indexes through the group type index; both are acquired before any consumer runs. An entity-family partition is
+	 * handed over in the form the acquisition found it in - an index object, or the virtual partition of a mutation
+	 * writing the single-owner partitions of its reference virtually, which only its registry row represents - or a
+	 * row the reference left while it was indexed for filtering only, released to a write taking content out of it
+	 * (see {@link #releaseRowOfFormerIndexing}).
+	 *
+	 * @param scope                the scope the existing references are indexed in
+	 * @param referenceSupplier    supplies the entity's currently existing reference keys
+	 * @param writeKind            whether the consumer may put content into the partitions or only takes content out
+	 *                             of them
+	 * @param entityIndexConsumer  receives each distinct reduced index or partition with the reference schema it was
+	 *                             reached through
+	 * @throws ReferencePartitionReindexRequiredException when a partition is a row of the former indexing of its
+	 *                                                    reference and the consumer may put content into it
 	 */
 	private void applyOnExistingReducedIndexes(
 		@Nonnull Scope scope,
 		@Nonnull ReferenceSupplier referenceSupplier,
-		@Nonnull BiConsumer<ReferenceSchemaContract, EntityIndex> entityIndexConsumer
+		@Nonnull PartitionWriteKind writeKind,
+		@Nonnull BiConsumer<ReferenceSchemaContract, IndexWriteTarget> entityIndexConsumer
 	) {
 		final EntitySchema entitySchema = getEntitySchema();
 		final AtomicReference<ReferenceSchemaContract> referenceSchema = new AtomicReference<>();
+		final AtomicReference<IntHashSet> visitedIndexes = new AtomicReference<>();
 		referenceSupplier
 			.getReferenceKeys()
 			.forEach(refKey -> {
@@ -2656,21 +4531,30 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 				}
 				// entity reduced indexes (only when entity component is configured)
 				if (ReferenceIndexMutator.isIndexedForEntityComponent(theReferenceSchema, scope)) {
-					final List<ReducedEntityIndex> allReducedIndexes =
-						ContainerizedLocalMutationExecutor.getAllReducedIndexes(
-							eik -> ReferenceIndexMutator.getOrCreateReferencedTypeEntityIndex(this, eik),
-							eik -> (ReducedEntityIndex) getOrCreateIndex(eik),
-							epk -> getIndexByPrimaryKey(epk).map(ReducedEntityIndex.class::cast).orElse(null),
-							scope,
-							theReferenceSchema.getName(),
-							refKey.primaryKey(),
-							theReferenceSchema.getCardinality().allowsDuplicates(),
-							EntityIndexType.REFERENCED_ENTITY_TYPE,
-							EntityIndexType.REFERENCED_ENTITY
-						);
-					for (ReducedEntityIndex reducedIndex : allReducedIndexes) {
-						entityIndexConsumer.accept(theReferenceSchema, reducedIndex);
-					}
+					final ReferenceSchemaContract partitionSchema = theReferenceSchema;
+					// only duplicates of one reference share partitions - the partitions of a target are all
+					// resolved for each of them
+					final IntHashSet visitedPartitions = partitionSchema.getCardinality().allowsDuplicates() ?
+						visitedIndexes.updateAndGet(it -> it == null ? new IntHashSet() : it) : null;
+					forEachPartitionOfTargetForWrite(
+						scope, partitionSchema, refKey.primaryKey(), writeKind,
+						// a virtual partition reaches the consumers only from a mutation writing it virtually, and
+						// each consumer decides what of its write the partition's registry row takes
+						partition -> {
+							if (visitedPartitions == null || visitedPartitions.add(partition.getPrimaryKey())) {
+								switch (partition) {
+									case ReducedEntityIndex reducedIndex ->
+										entityIndexConsumer.accept(partitionSchema, reducedIndex);
+									case VirtualReferencePartition virtual -> entityIndexConsumer.accept(
+										partitionSchema,
+										ReferenceIndexMutator.requireWrittenVirtually(
+											this, partitionSchema, virtual, "applyOnExistingReducedIndexes"
+										)
+									);
+								}
+							}
+						}
+					);
 				}
 				// group reduced indexes
 				if (ReferenceIndexMutator.isIndexedForGroupComponent(theReferenceSchema, scope)) {
@@ -2680,21 +4564,27 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 					if (reference != null) {
 						final Integer groupPK = extractActiveGroupPrimaryKey(reference);
 						if (groupPK != null) {
-							final List<ReducedGroupEntityIndex> groupReducedIndexes =
-								ContainerizedLocalMutationExecutor.getAllReducedIndexes(
-									eik -> ReferenceIndexMutator.getOrCreateReferencedTypeEntityIndex(this, eik),
-									eik -> (ReducedGroupEntityIndex) getOrCreateIndex(eik),
-									epk -> getIndexByPrimaryKey(epk).map(ReducedGroupEntityIndex.class::cast)
-										.orElse(null),
-									scope,
-									theReferenceSchema.getName(),
-									groupPK,
-									// always use type index path to locate all reduced group indexes for a given group PK
-									true,
-									EntityIndexType.REFERENCED_GROUP_ENTITY_TYPE,
-									EntityIndexType.REFERENCED_GROUP_ENTITY
+							// always use type index path to locate all reduced group indexes for a given group PK -
+							// one group is shared by many references, so the group key alone would find only one
+							final ReferencedTypeEntityIndex groupTypeIndex =
+								ReferenceIndexMutator.getOrCreateReferencedGroupTypeEntityIndex(
+									this, theReferenceSchema.getName(), scope
 								);
-							for (AbstractReducedEntityIndex groupIndex : groupReducedIndexes) {
+							final int[] groupIndexPrimaryKeys = groupTypeIndex.getAllReferenceIndexes(groupPK);
+							// every reference in the group resolves the same group indexes
+							final IntHashSet visitedGroupIndexes =
+								visitedIndexes.updateAndGet(it -> it == null ? new IntHashSet() : it);
+							// every group index is acquired for writing before the first consumer runs
+							final List<ReducedGroupEntityIndex> groupReducedIndexes =
+								new ArrayList<>(groupIndexPrimaryKeys.length);
+							for (final int groupIndexPrimaryKey : groupIndexPrimaryKeys) {
+								if (visitedGroupIndexes.add(groupIndexPrimaryKey)) {
+									getIndexByPrimaryKey(groupIndexPrimaryKey)
+										.map(ReducedGroupEntityIndex.class::cast)
+										.ifPresent(groupReducedIndexes::add);
+								}
+							}
+							for (ReducedGroupEntityIndex groupIndex : groupReducedIndexes) {
 								entityIndexConsumer.accept(theReferenceSchema, groupIndex);
 							}
 						}
@@ -2725,44 +4615,58 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		final ReferenceKey referenceKey = referenceMutation.getReferenceKey();
 		final ReferenceSchema referenceSchema = getEntitySchema().getReferenceOrThrowException(
 			referenceKey.referenceName());
+		// withdraw before any handler can migrate the representative key or clean up group indexes
+		if (!(referenceMutation instanceof InsertReferenceMutation)) {
+			final Collection<HistogramExpressionTrigger> triggers =
+				getLocalHistogramTriggers(referenceKey.referenceName(), scope);
+			if (!triggers.isEmpty() &&
+				canMutationChangeHistogramValues(referenceMutation, referenceSchema, triggers, scope)) {
+				if (referenceMutation instanceof RemoveReferenceMutation &&
+					this.containerAccessor.isEntityRemovedEntirely()) {
+					removeHistogramValuesPresentForOwnerOfRemovedEntity(referenceKey, scope);
+				} else {
+					final HistogramReferenceIdentity identity =
+						withdrawHistogramValuesAndScheduleFinalAdd(referenceKey, scope, triggers);
+					if (referenceMutation instanceof RemoveReferenceMutation) {
+						cancelFinalHistogramAddOfRemovedReference(identity, scope);
+					}
+				}
+			}
+		}
+
 		final boolean entityComponentEnabled = ReferenceIndexMutator.isIndexedForEntityComponent(
 			referenceSchema, scope);
 		final boolean groupIndexingEnabled = ReferenceIndexMutator.isIndexedForGroupComponent(referenceSchema, scope);
 
-		if (referenceMutation instanceof SetReferenceGroupMutation m) {
-			updateReferenceOnSetGroup(
+		switch (referenceMutation) {
+			case SetReferenceGroupMutation m -> updateReferenceOnSetGroup(
 				m, entityIndex, epk, referenceKey, referenceSchema,
 				entityComponentEnabled, groupIndexingEnabled, scope
 			);
-		} else if (referenceMutation instanceof RemoveReferenceGroupMutation m) {
-			updateReferenceOnRemoveGroup(
+			case RemoveReferenceGroupMutation m -> updateReferenceOnRemoveGroup(
 				m, entityIndex, epk, referenceKey, referenceSchema,
 				entityComponentEnabled, groupIndexingEnabled, scope
 			);
-		} else if (referenceMutation instanceof ReferenceAttributeMutation m) {
-			updateReferenceOnAttributeChange(
+			case ReferenceAttributeMutation m -> updateReferenceOnAttributeChange(
 				m, entityIndex, epk, referenceKey, referenceSchema,
 				entityComponentEnabled, groupIndexingEnabled, scope
 			);
-		} else if (referenceMutation instanceof InsertReferenceMutation) {
-			updateReferenceOnInsert(
+			case InsertReferenceMutation __ -> updateReferenceOnInsert(
 				entityIndex, epk, referenceKey, referenceSchema,
 				entityComponentEnabled, scope
 			);
-		} else if (referenceMutation instanceof RemoveReferenceMutation) {
-			updateReferenceOnRemoval(
+			case RemoveReferenceMutation __ -> updateReferenceOnRemoval(
 				entityIndex, epk, referenceKey, referenceSchema,
 				entityComponentEnabled, groupIndexingEnabled, scope
 			);
-		} else {
-			throw new GenericEvitaInternalError("Unknown mutation: " + referenceMutation.getClass());
+			default -> throw new GenericEvitaInternalError("Unknown mutation: " + referenceMutation.getClass());
 		}
 	}
 
 	/**
 	 * Handles {@link SetReferenceGroupMutation}: updates the facet group assignment in global
 	 * and entity-component indexes, transfers group indexes, and defers facet expression
-	 * re-evaluation and histogram group transfer.
+	 * re-evaluation. Histogram values were withdrawn and their final add scheduled before dispatch.
 	 */
 	private void updateReferenceOnSetGroup(
 		@Nonnull SetReferenceGroupMutation mutation,
@@ -2786,17 +4690,24 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		);
 		// entity component: update facet group in entity reduced index
 		if (entityComponentEnabled) {
-			final ReducedEntityIndex referenceIndex =
-				ReferenceIndexMutator.getOrCreateReferencedEntityIndex(this, rrk, scope);
-			ReferenceIndexMutator.setFacetGroupInIndex(
-				epk, referenceIndex, referenceSchema,
-				mutation.getReferenceKey(),
-				mutation.getGroupPrimaryKey(),
-				this
+			// the acquisition enrols the partition even when the reference holds no facets there
+			final ReferencePartition partition = getPartitionForWrite(
+				scope, rrk, "updateReferenceOnSetGroup", PartitionWriteKind.ADDING
 			);
+			switch (partition) {
+				case ReducedEntityIndex referenceIndex -> ReferenceIndexMutator.setFacetGroupInIndex(
+					epk, referenceIndex, referenceSchema,
+					mutation.getReferenceKey(),
+					mutation.getGroupPrimaryKey(),
+					this
+				);
+				// a partition of a reference not indexed for partitioning holds no facets, the global index alone
+				// moved this one to its new group
+				case VirtualReferencePartition virtual -> ReferenceIndexMutator.requireWrittenVirtually(
+					this, referenceSchema, virtual, "setFacetGroupInIndex"
+				);
+			}
 		}
-		// defer histogram group transfer while cardinality data is still present
-		deferHistogramGroupTransfer(referenceKey, mutation.getGroupPrimaryKey(), epk, scope);
 		// group component: remove old group index, create new group index
 		if (groupIndexingEnabled) {
 			final EntitySchema entitySchema = getEntitySchema();
@@ -2820,7 +4731,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	/**
 	 * Handles {@link RemoveReferenceGroupMutation}: removes the facet group assignment from
 	 * global and entity-component indexes, cleans up group indexes, and defers facet expression
-	 * re-evaluation and histogram transfer to ungrouped state.
+	 * re-evaluation. Histogram values were withdrawn and their final add scheduled before dispatch.
 	 */
 	private void updateReferenceOnRemoveGroup(
 		@Nonnull RemoveReferenceGroupMutation mutation,
@@ -2843,16 +4754,22 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		);
 		// entity component: update facet group in entity reduced index
 		if (entityComponentEnabled) {
-			final ReducedEntityIndex referenceIndex =
-				ReferenceIndexMutator.getOrCreateReferencedEntityIndex(this, rrk, scope);
-			ReferenceIndexMutator.removeFacetGroupInIndex(
-				epk, referenceIndex, referenceSchema,
-				mutation.getReferenceKey(),
-				this
+			// the acquisition enrols the partition even when the reference holds no facets there
+			final ReferencePartition partition = getPartitionForWrite(
+				scope, rrk, "updateReferenceOnRemoveGroup", PartitionWriteKind.REMOVING
 			);
+			switch (partition) {
+				case ReducedEntityIndex referenceIndex -> ReferenceIndexMutator.removeFacetGroupInIndex(
+					epk, referenceIndex, referenceSchema,
+					mutation.getReferenceKey(),
+					this
+				);
+				// a partition of a reference not indexed for partitioning holds no facets, see the set counterpart
+				case VirtualReferencePartition virtual -> ReferenceIndexMutator.requireWrittenVirtually(
+					this, referenceSchema, virtual, "removeFacetGroupInIndex"
+				);
+			}
 		}
-		// defer histogram group transfer while cardinality data is still present
-		deferHistogramGroupTransfer(referenceKey, null, epk, scope);
 		// group component: remove from group indexes
 		if (groupIndexingEnabled) {
 			removeFromGroupIndexes(
@@ -2889,14 +4806,17 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 				ReferenceIndexMutator.getOrCreateReferencedTypeEntityIndex(
 					this, referenceKey.referenceName(), scope
 				);
-			final ReducedEntityIndex referenceIndex =
-				ReferenceIndexMutator.getOrCreateReferencedEntityIndex(this, rrk, scope);
+			final ReferencePartition partition = getPartitionForWrite(
+				scope, rrk, "updateReferenceOnAttributeChange",
+				attributeMutation instanceof RemoveAttributeMutation ?
+					PartitionWriteKind.REMOVING : PartitionWriteKind.ADDING
+			);
 			ReferenceIndexMutator.attributeUpdate(
 				this, existingStoragePartFactory,
 				referenceTypeIndex,
 				// we may pass the same index for both removal and upsert, because in
 				// method `getRepresentativeReferenceKey` all data are migrated already
-				referenceIndex, referenceIndex,
+				partition, partition,
 				referenceSchema, referenceKey, attributeMutation
 			);
 		}
@@ -2928,8 +4848,8 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
-	 * Handles {@link InsertReferenceMutation}: adds the facet to global and entity-component
-	 * indexes, and defers facet expression re-evaluation and histogram addition.
+	 * Handles {@link InsertReferenceMutation}: adds the facet to global and entity-component indexes, defers facet
+	 * expression re-evaluation, and schedules the final histogram values to be added at the end of the run.
 	 *
 	 * Group component is not handled here — group is always assigned later via
 	 * {@link SetReferenceGroupMutation}.
@@ -2958,11 +4878,12 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 				ReferenceIndexMutator.getOrCreateReferencedTypeEntityIndex(
 					this, referenceKey.referenceName(), scope
 				);
-			final ReducedEntityIndex referenceIndex =
-				ReferenceIndexMutator.getOrCreateReferencedEntityIndex(this, rrk, scope);
+			final ReferencePartition partition = getOrCreatePartitionForInsert(
+				scope, rrk, "updateReferenceOnInsert", PartitionWriteKind.ADDING
+			);
 			ReferenceIndexMutator.referenceInsertPerComponent(
 				epk, entitySchema, referenceSchema, this,
-				referenceTypeIndex, referenceIndex, referenceKey,
+				referenceTypeIndex, partition, referenceKey,
 				referenceKey.primaryKey(), null,
 				getStoragePartExistingDataFactory()
 			);
@@ -2973,30 +4894,12 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		// trigger, so cross-entity expressions ($reference.referencedEntity.*,
 		// $reference.groupEntity?.*) always return false at initial evaluation
 		deferFacetExpressionReEvaluation(entityIndex, epk, referenceKey.referenceName());
-		// defer histogram evaluation for same reason as facets — reference data
-		// not yet persisted at this point; groupId is null at insert time
-		// skipped when indexAllReferences already registered this key (handles histogram directly)
-		if (!this.referencesWithDeferredHistogramAdd.contains(referenceKey)
-			&& !getLocalHistogramTriggers(referenceKey.referenceName(), scope).isEmpty()) {
-			deferExpressionReEvaluation(
-				() -> ReferenceIndexMutator.addHistogramToIndex(
-					this, referenceKey, null, epk,
-					getStoragePartExistingDataFactory().getNormalizedReferenceAttributeValueSupplier(referenceKey),
-					scope
-				)
-			);
-			// track this reference so deferHistogramReEvaluationForReferenceAttribute skips its own add
-			if (this.referencesWithDeferredHistogramAdd.isEmpty()) {
-				this.referencesWithDeferredHistogramAdd = CollectionUtils.createHashSet(4);
-			}
-			this.referencesWithDeferredHistogramAdd.add(referenceKey);
-		}
+		scheduleFinalHistogramAddOfInsertedReference(referenceKey, scope);
 	}
 
 	/**
-	 * Handles {@link RemoveReferenceMutation}: removes histogram data synchronously (before
-	 * reference data removal), then removes the facet from global and entity-component indexes,
-	 * and cleans up group indexes.
+	 * Handles {@link RemoveReferenceMutation} after the reference's histogram values were taken out: removes the facet
+	 * from global and entity-component indexes and cleans up group indexes.
 	 *
 	 * Unlike other mutation handlers, this method does not defer facet expression re-evaluation.
 	 * The facet index entry is removed synchronously by
@@ -3016,9 +4919,6 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		final RepresentativeReferenceKey rrk = getRepresentativeReferenceKey(
 			epk, entityIndex, referenceKey, referenceSchema, true
 		);
-		// histogram removal: surgical removal of values contributed by the removed reference
-		// (storage still has pre-mutation data at this synchronous point)
-		removeHistogramWithConditionGuard(referenceKey, epk, scope);
 		// global: always — remove facet from global index
 		ReferenceIndexMutator.referenceRemovalGlobal(
 			epk, referenceSchema, entityIndex, referenceKey,
@@ -3030,11 +4930,12 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 				ReferenceIndexMutator.getOrCreateReferencedTypeEntityIndex(
 					this, rrk.referenceName(), scope
 				);
-			final ReducedEntityIndex referenceIndex =
-				ReferenceIndexMutator.getOrCreateReferencedEntityIndex(this, rrk, scope);
+			final ReferencePartition partition = getPartitionForWrite(
+				scope, rrk, "updateReferenceOnRemoval", PartitionWriteKind.REMOVING
+			);
 			ReferenceIndexMutator.referenceRemovalPerComponent(
 				epk, entitySchema, referenceSchema, this,
-				referenceTypeIndex, referenceIndex, referenceKey,
+				referenceTypeIndex, partition, referenceKey,
 				referenceKey.primaryKey(),
 				getStoragePartExistingDataFactory()
 			);
@@ -3045,46 +4946,6 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 				epk, entitySchema, referenceSchema, rrk, referenceKey,
 				scope, getStoragePartExistingDataFactory()
 			);
-		}
-	}
-
-	/**
-	 * Removes histogram entries for a reference being removed, evaluating each trigger's condition
-	 * against the current (pre-mutation) storage state. Triggers whose condition evaluates to `false`
-	 * are skipped — the reference never contributed to the histogram, so removing values would
-	 * incorrectly decrement another reference's cardinality for the same `(value, ownerPK)` pair.
-	 *
-	 * Must only be called synchronously when storage still contains pre-mutation data.
-	 *
-	 * @param referenceKey the reference being removed
-	 * @param ownerPK      the primary key of the owner entity
-	 * @param scope        the current scope
-	 */
-	private void removeHistogramWithConditionGuard(
-		@Nonnull ReferenceKey referenceKey,
-		int ownerPK,
-		@Nonnull Scope scope
-	) {
-		final Collection<HistogramExpressionTrigger> histogramTriggers =
-			getLocalHistogramTriggers(referenceKey.referenceName(), scope);
-		if (!histogramTriggers.isEmpty()) {
-			final ReferenceContract removedRef = getReferencesStoragePart()
-				.findReference(referenceKey).orElse(null);
-			final Integer groupId = removedRef != null ? extractActiveGroupPrimaryKey(removedRef) : null;
-			final ContainerizedLocalMutationExecutor storageAccessor =
-				(ContainerizedLocalMutationExecutor) getContainerAccessor();
-			final ExistingAttributeValueSupplier refAttrSupplier = getStoragePartExistingDataFactory()
-				.getNormalizedReferenceAttributeValueSupplier(referenceKey);
-			for (final HistogramExpressionTrigger trigger : histogramTriggers) {
-				final boolean conditionMet = trigger.evaluate(
-					ownerPK, referenceKey, storageAccessor, getSchemaResolver(), scope
-				);
-				if (conditionMet) {
-					ReferenceIndexMutator.removeHistogramForTrigger(
-						this, referenceKey, groupId, ownerPK, trigger, refAttrSupplier, scope
-					);
-				}
-			}
 		}
 	}
 
@@ -3115,95 +4976,6 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		}
 	}
 
-	/**
-	 * Defers histogram bucket transfer when a reference's group assignment changes.
-	 * Resolves the old group PK from the current storage state, removes the entity
-	 * from the old group's histogram bucket, and adds it to the new group's bucket.
-	 *
-	 * Only used by SetGroup and RemoveGroup mutations — Insert has a simpler add-only
-	 * path (no old group exists), and Remove does synchronous cleanup.
-	 *
-	 * @param referenceKey key identifying the specific reference instance
-	 * @param newGroupPK   primary key of the new group (null if removing group)
-	 * @param epk          entity primary key
-	 * @param scope        current indexing scope
-	 */
-	private void deferHistogramGroupTransfer(
-		@Nonnull ReferenceKey referenceKey,
-		@Nullable Integer newGroupPK,
-		int epk,
-		@Nonnull Scope scope
-	) {
-		if (!getLocalHistogramTriggers(referenceKey.referenceName(), scope).isEmpty()) {
-			final ReferenceContract existingRef = getReferencesStoragePart()
-				.findReference(referenceKey).orElse(null);
-			final Integer oldGroupPK = existingRef != null
-				? extractActiveGroupPrimaryKey(existingRef) : null;
-			// eagerly resolve the storage PKs of the old group's reduced indexes while
-			// the cardinality data in REFERENCED_GROUP_ENTITY_TYPE is still present —
-			// removeFromGroupIndexes removes this data before the deferred lambda runs
-			final int[] oldGroupStoragePKs = resolveGroupStoragePKs(
-				referenceKey.referenceName(), oldGroupPK, scope
-			);
-			deferExpressionReEvaluation(() -> {
-				if (oldGroupStoragePKs.length > 0) {
-					ReferenceIndexMutator.removeHistogramFromPreResolvedGroupIndexes(
-						this, referenceKey.referenceName(), referenceKey, epk, oldGroupStoragePKs, scope
-					);
-				} else if (oldGroupPK == null) {
-					// ungrouped: value hasn't changed, only group assignment is being set
-					ReferenceIndexMutator.removeHistogramIfPresent(
-						this, referenceKey, null, epk, scope
-					);
-				}
-				ReferenceIndexMutator.addHistogramToIndex(
-					this, referenceKey, newGroupPK, epk,
-					getStoragePartExistingDataFactory().getNormalizedReferenceAttributeValueSupplier(referenceKey),
-					scope
-				);
-			});
-		}
-	}
-
-	/**
-	 * Resolves the storage primary keys of reduced group entity indexes for the given group.
-	 * Must be called while the cardinality data in {@link EntityIndexType#REFERENCED_GROUP_ENTITY_TYPE}
-	 * is still present (i.e., before {@code removeFromGroupIndexes} is called).
-	 *
-	 * @param referenceName the reference name
-	 * @param groupPK       the group primary key, or null if ungrouped
-	 * @param scope         the current scope
-	 * @return the storage PKs of the group's reduced indexes, or empty array if none
-	 */
-	@Nonnull
-	private int[] resolveGroupStoragePKs(
-		@Nonnull String referenceName,
-		@Nullable Integer groupPK,
-		@Nonnull Scope scope
-	) {
-		if (groupPK == null) {
-			return new int[0];
-		}
-		final EntityIndexKey groupTypeKey = new EntityIndexKey(
-			EntityIndexType.REFERENCED_GROUP_ENTITY_TYPE, scope, referenceName
-		);
-		final EntityIndex groupTypeIndex = getIndexIfExists(groupTypeKey);
-		// absence is legitimate - no owner has assigned a group to this reference yet
-		if (groupTypeIndex == null) {
-			return new int[0];
-		}
-		// REFERENCED_GROUP_ENTITY_TYPE always resolves to a ReferencedTypeEntityIndex by
-		// construction - any other type is a programming error, and silently returning no
-		// partitions here would strand the group's reduced indexes with no diagnostic
-		if (!(groupTypeIndex instanceof ReferencedTypeEntityIndex rtei)) {
-			throw new GenericEvitaInternalError(
-				"Expected ReferencedTypeEntityIndex for REFERENCED_GROUP_ENTITY_TYPE key on " +
-					"reference `" + referenceName + "`, scope `" + scope + "`, got " +
-					groupTypeIndex.getClass().getName() + "."
-			);
-		}
-		return rtei.getAllReferenceIndexes(groupPK);
-	}
 
 	/**
 	 * Method inserts language for entity if entity lacks information about used language.
@@ -3219,7 +4991,17 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		applyOnExistingReducedIndexes(
 			getScope(),
 			existingDataSupplierFactory.getReferenceSupplier(),
-			(referenceSchema, index) -> upsertEntityLocaleInTargetIndex(locale, entitySchema, index, epk)
+			PartitionWriteKind.ADDING,
+			(referenceSchema, target) -> {
+				// a virtual partition keeps no language records - the locales of its only owner are those of the
+				// owner in the global index. Every partition of the target is visited, including the siblings other
+				// owners hold under another representative key, and only a partition holding the entity may take
+				// its language: a sibling would keep it after the entity left and answer `entityLocaleEquals` with
+				// an entity it does not hold
+				if (target instanceof EntityIndex index && index.contains(epk)) {
+					upsertEntityLocaleInTargetIndex(locale, entitySchema, index, epk);
+				}
+			}
 		);
 	}
 
@@ -3234,16 +5016,16 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		final int epk = getPrimaryKeyToIndex(IndexType.ENTITY_INDEX, Target.EXISTING);
 		final EntityIndex globalIndex = getOrCreateIndex(new EntityIndexKey(EntityIndexType.GLOBAL, getScope()));
 		removeEntityLocaleInTargetIndex(locale, entitySchema, globalIndex, epk);
+		// a reduced index created in this mutation holds the locales before it as well (see
+		// `ReferenceIndexMutator#getLocalesBeforeMutation`), so it loses the language like any other
 		applyOnExistingReducedIndexes(
 			getScope(),
 			existingDataSupplierFactory.getReferenceSupplier(),
-			(referenceSchema, index) -> {
-				// removal mutations happen before indexes are created and thus the created indexes will not have
-				// the language set (entity already lacks the language) - so we cannot remove it for those indexes
-				final RepresentativeReferenceKey referenceKey = Objects.requireNonNull(
-					(RepresentativeReferenceKey) index.getIndexKey().discriminator()
-				);
-				if (this.createdReferences == null || !this.createdReferences.contains(referenceKey)) {
+			PartitionWriteKind.REMOVING,
+			(referenceSchema, target) -> {
+				// a virtual partition keeps no language records, and a sibling the entity does not own never received
+				// it, see `upsertEntityLocale`
+				if (target instanceof EntityIndex index && index.contains(epk)) {
 					removeEntityLocaleInTargetIndex(locale, entitySchema, index, epk);
 				}
 			}
@@ -3263,8 +5045,9 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		applyOnExistingReducedIndexes(
 			getScope(),
 			existingDataSupplierFactory.getReferenceSupplier(),
-			(referenceSchema, index) ->
-				upsertEntityAttributeLocaleInTargetIndex(locale, entitySchema, index, existingDataSupplierFactory)
+			PartitionWriteKind.ADDING,
+			(referenceSchema, target) ->
+				upsertEntityAttributeLocaleInTargetIndex(locale, entitySchema, target, existingDataSupplierFactory)
 		);
 	}
 
@@ -3278,19 +5061,14 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	) {
 		final EntityIndex globalIndex = getOrCreateIndex(new EntityIndexKey(EntityIndexType.GLOBAL, getScope()));
 		removeEntityAttributeLocaleInTargetIndex(locale, entitySchema, globalIndex, existingDataSupplierFactory);
+		// a reduced index created in this mutation holds the locales before it as well (see
+		// `ReferenceIndexMutator#getLocalesBeforeMutation`), so it loses the locale like any other
 		applyOnExistingReducedIndexes(
 			getScope(),
 			existingDataSupplierFactory.getReferenceSupplier(),
-			(referenceSchema, index) -> {
-				// removal mutations happen before indexes are created and thus the created indexes will not have
-				// the language set (entity already lacks the language) - so we cannot remove it for those indexes
-				final RepresentativeReferenceKey referenceKey = Objects.requireNonNull(
-					(RepresentativeReferenceKey) index.getIndexKey().discriminator()
-				);
-				if (this.createdReferences == null || !this.createdReferences.contains(referenceKey)) {
-					removeEntityAttributeLocaleInTargetIndex(locale, entitySchema, index, existingDataSupplierFactory);
-				}
-			}
+			PartitionWriteKind.REMOVING,
+			(referenceSchema, target) ->
+				removeEntityAttributeLocaleInTargetIndex(locale, entitySchema, target, existingDataSupplierFactory)
 		);
 	}
 
@@ -3306,8 +5084,8 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		@Nonnull AbstractReducedEntityIndex indexForRemoval,
 		@Nonnull AbstractReducedEntityIndex indexForUpsert
 	) {
-		if (referenceMutation instanceof SetReferenceGroupMutation upsertReferenceGroupMutation) {
-			ReferenceIndexMutator.setFacetGroupInIndex(
+		switch (referenceMutation) {
+			case SetReferenceGroupMutation upsertReferenceGroupMutation -> ReferenceIndexMutator.setFacetGroupInIndex(
 				getPrimaryKeyToIndex(IndexType.FACET_INDEX, Target.NEW),
 				indexForUpsert,
 				referenceSchema,
@@ -3315,18 +5093,18 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 				upsertReferenceGroupMutation.getGroupPrimaryKey(),
 				this
 			);
-		} else if (referenceMutation instanceof RemoveReferenceGroupMutation removeReferenceGroupMutation) {
-			ReferenceIndexMutator.removeFacetGroupInIndex(
-				getPrimaryKeyToIndex(IndexType.FACET_INDEX, Target.EXISTING),
-				indexForRemoval,
-				referenceSchema,
-				removeReferenceGroupMutation.getReferenceKey(),
-				this
-			);
-		} else if (referenceMutation instanceof ReferenceAttributeMutation) {
-			// do nothing - attributes are not indexed in reduced entity index
-		} else if (referenceMutation instanceof InsertReferenceMutation) {
-			ReferenceIndexMutator.addFacetToIndex(
+			case RemoveReferenceGroupMutation removeReferenceGroupMutation ->
+				ReferenceIndexMutator.removeFacetGroupInIndex(
+					getPrimaryKeyToIndex(IndexType.FACET_INDEX, Target.EXISTING),
+					indexForRemoval,
+					referenceSchema,
+					removeReferenceGroupMutation.getReferenceKey(),
+					this
+				);
+			case ReferenceAttributeMutation __ -> {
+				// do nothing - attributes are not indexed in reduced entity index
+			}
+			case InsertReferenceMutation __ -> ReferenceIndexMutator.addFacetToIndex(
 				indexForUpsert,
 				referenceSchema,
 				referenceMutation.getReferenceKey(),
@@ -3334,17 +5112,16 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 				getPrimaryKeyToIndex(IndexType.FACET_INDEX, Target.NEW),
 				this
 			);
-		} else if (referenceMutation instanceof RemoveReferenceMutation) {
-			ReferenceIndexMutator.removeFacetInIndex(
+			case RemoveReferenceMutation __ -> ReferenceIndexMutator.removeFacetInIndex(
 				indexForRemoval,
 				referenceSchema,
 				referenceMutation.getReferenceKey(),
 				getPrimaryKeyToIndex(IndexType.FACET_INDEX, Target.EXISTING),
 				this
 			);
-		} else {
-			// SHOULD NOT EVER HAPPEN
-			throw new GenericEvitaInternalError("Unknown mutation: " + referenceMutation.getClass());
+			default ->
+				// SHOULD NOT EVER HAPPEN
+				throw new GenericEvitaInternalError("Unknown mutation: " + referenceMutation.getClass());
 		}
 	}
 
@@ -3398,7 +5175,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 			ReferenceIndexMutator.forEachUniqueReferenceIndex(
 				ReferenceIndexType.FOR_FILTERING_AND_PARTITIONING, this,
 				pricesRemoval::accept, Functions.alwaysTrue(), true,
-				ReferenceIndexMutator.IterationPath.BOTH
+				ReferenceIndexMutator.IterationPath.BOTH, PartitionWriteKind.REMOVING
 			);
 
 			// now we can safely remove the data from a super index
@@ -3415,7 +5192,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 			ReferenceIndexMutator.forEachUniqueReferenceIndex(
 				ReferenceIndexType.FOR_FILTERING_AND_PARTITIONING, this,
 				pricesInsertion::accept, Functions.alwaysTrue(), true,
-				ReferenceIndexMutator.IterationPath.BOTH
+				ReferenceIndexMutator.IterationPath.BOTH, PartitionWriteKind.ADDING
 			);
 		}
 	}
@@ -3473,6 +5250,24 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	/**
 	 * Method processes all mutations that targets hierarchy placement - e.g. {@link SetParentMutation}
 	 * and {@link RemoveParentMutation}.
+	 *
+	 * A {@link RemoveParentMutation} means two different things depending on why it arrived, and the two
+	 * are told apart by whether the entity is being removed entirely:
+	 *
+	 * - **outside a removal** it is a user clearing an entity's parent, which promotes that entity to a
+	 *   root. The entity stays, reports no parent afterwards, and keeps its own subtree - so the index has
+	 *   to say the same thing and the node is re-placed as a root rather than un-indexed. Un-indexing it
+	 *   would make a live entity stop matching `hierarchyWithinRoot` and would orphan everything below it,
+	 *   which is the mirror image of the phantom root this path exists to prevent (see #1365).
+	 * - **inside a removal** it is one step of the entity's own tear-down, and the placement really does go
+	 *   away.
+	 *
+	 * Only the second case records the tear-down in {@link #hierarchyPlacementUnindexed}, so a re-rooted
+	 * entity removed later in the same batch is still un-indexed exactly once by {@link #removeEntity(int)}.
+	 *
+	 * @param parentMutation the {@link SetParentMutation} or {@link RemoveParentMutation} to apply
+	 * @param index          the entity index whose hierarchy placement is updated
+	 * @throws GenericEvitaInternalError when the passed mutation is neither of the two known parent mutations
 	 */
 	public void updateHierarchyPlacement(@Nonnull ParentMutation parentMutation, @Nonnull EntityIndex index) {
 		if (parentMutation instanceof final SetParentMutation setMutation) {
@@ -3481,11 +5276,23 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 				getPrimaryKeyToIndex(IndexType.HIERARCHY_INDEX, Target.NEW),
 				setMutation.getParentPrimaryKey()
 			);
+			this.hierarchyPlacementUnindexed = false;
 		} else if (parentMutation instanceof RemoveParentMutation) {
-			removeParent(
-				this, index,
-				getPrimaryKeyToIndex(IndexType.HIERARCHY_INDEX, Target.EXISTING)
-			);
+			if (this.containerAccessor.isEntityRemovedEntirely()) {
+				removeParent(
+					this, index,
+					getPrimaryKeyToIndex(IndexType.HIERARCHY_INDEX, Target.EXISTING)
+				);
+				this.hierarchyPlacementUnindexed = true;
+			} else {
+				// re-root: addNode drops the previous placement first and re-adopts the orphans below it,
+				// so the subtree that hung under the cleared parent follows the node to its new position
+				setParent(
+					this, index,
+					getPrimaryKeyToIndex(IndexType.HIERARCHY_INDEX, Target.NEW),
+					null
+				);
+			}
 		} else {
 			// SHOULD NOT EVER HAPPEN
 			throw new GenericEvitaInternalError("Unknown mutation: " + parentMutation.getClass());
@@ -3531,6 +5338,114 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		 */
 		public boolean differ() {
 			return !this.stored.equals(this.current);
+		}
+	}
+
+	/**
+	 * One schema element this entity mutation has already reported as touched, in one scope - the deduplication key
+	 * of {@link #markTouched}.
+	 *
+	 * It is not a {@link SchemaCapabilityKey}: an element is reported once and yields up to three capabilities, so
+	 * deduplicating at the element level performs one scan where a capability-level one would perform three.
+	 *
+	 * `capability` is the exception that keeps that true. An attribute, a compound and a reference each have **one**
+	 * reporting site that files all of their capabilities together, so they deduplicate at the element level and leave
+	 * it null. The entity does not: its `withHierarchy()` and `withPrice()` flags are maintained by different mutators
+	 * reacting to different mutations, so a shared element-level entry would let whichever ran first swallow the
+	 * other. Those rows therefore carry the capability and deduplicate per flag.
+	 *
+	 * @param kind          what kind of element it is - an attribute and a sortable compound may carry the same name
+	 * @param containerName name of the reference declaring the element, or null when the entity declares it
+	 * @param elementName   name of the element
+	 * @param capability    the single flag being deduplicated, or null to deduplicate the element as a whole
+	 * @param scope         the scope whose indexes were maintained
+	 */
+	private record TouchedSchemaElement(
+		@Nonnull ElementKind kind,
+		@Nullable String containerName,
+		@Nonnull String elementName,
+		@Nullable Capability capability,
+		@Nonnull Scope scope
+	) {
+	}
+
+	/**
+	 * The index accessor of an executor writing as another owner of a partition (see
+	 * {@link #createExecutorOfOtherOwner(int)}): it refuses every acquisition and every lookup, so an index write that
+	 * reaches beyond the indexes the executor was handed fails loudly instead of touching the indexes of the running
+	 * mutation.
+	 *
+	 * @param <K> the type of the index key
+	 * @param <T> the type of the index
+	 */
+	private static final class RefusingIndexMaintainer<K extends IndexKey, T extends Index<K>>
+		implements IndexMaintainer<K, T> {
+		/**
+		 * The primary key of the entity the executor writes as, for the failure message.
+		 */
+		private final int ownerPrimaryKey;
+
+		/**
+		 * Creates the accessor.
+		 *
+		 * @param ownerPrimaryKey the primary key of the entity the executor writes as
+		 */
+		RefusingIndexMaintainer(int ownerPrimaryKey) {
+			this.ownerPrimaryKey = ownerPrimaryKey;
+		}
+
+		@Nonnull
+		@Override
+		public T getOrCreateIndex(@Nonnull K entityIndexKey) {
+			throw refusal(entityIndexKey);
+		}
+
+		@Nonnull
+		@Override
+		public T getOrCreateIndexByPrimaryKey(int indexPrimaryKey) {
+			throw refusal("primary key " + indexPrimaryKey);
+		}
+
+		@Nullable
+		@Override
+		public T getIndexIfExists(@Nonnull K entityIndexKey) {
+			throw refusal(entityIndexKey);
+		}
+
+		@Nullable
+		@Override
+		public T getIndexByPrimaryKeyIfExists(int indexPrimaryKey) {
+			throw refusal("primary key " + indexPrimaryKey);
+		}
+
+		@Override
+		public void removeIndex(@Nonnull K entityIndexKey) {
+			throw refusal(entityIndexKey);
+		}
+
+		@Nonnull
+		@Override
+		public T installIndex(@Nonnull K indexKey, int primaryKey, @Nonnull IntFunction<T> factory) {
+			throw refusal(indexKey);
+		}
+
+		@Override
+		public int allocatePartitionPrimaryKey() {
+			throw refusal("a newly allocated primary key");
+		}
+
+		/**
+		 * Creates the failure of a refused access.
+		 *
+		 * @param index the index asked for
+		 * @return the failure
+		 */
+		@Nonnull
+		private GenericEvitaInternalError refusal(@Nonnull Object index) {
+			return new GenericEvitaInternalError(
+				"The executor writing as entity " + this.ownerPrimaryKey + " into the indexes it was handed must " +
+					"not reach the index `" + index + "`!"
+			);
 		}
 	}
 

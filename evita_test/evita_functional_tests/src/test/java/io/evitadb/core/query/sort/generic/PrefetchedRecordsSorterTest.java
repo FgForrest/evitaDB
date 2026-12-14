@@ -43,10 +43,12 @@ import io.evitadb.core.query.sort.attribute.comparator.AttributeComparator;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -59,6 +61,8 @@ import org.junit.jupiter.api.Tag;
 
 import static io.evitadb.core.query.sort.utils.SortUtilsTest.asResult;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.Mockito.*;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.ORDER;
@@ -75,10 +79,10 @@ class PrefetchedRecordsSorterTest {
 	private static final String ATTRIBUTE_NAME_SECOND = "second";
 
 	private final EntityComparator TEST_COMPARATOR_FIRST = new AttributeComparator(
-		ATTRIBUTE_NAME_FIRST, String.class, null, OrderDirection.ASC
+		ATTRIBUTE_NAME_FIRST, String.class, 0, null, OrderDirection.ASC
 	);
 	private final EntityComparator TEST_COMPARATOR_SECOND = new AttributeComparator(
-		ATTRIBUTE_NAME_SECOND, String.class, null, OrderDirection.ASC
+		ATTRIBUTE_NAME_SECOND, String.class, 0, null, OrderDirection.ASC
 	);
 	private PrefetchedRecordsSorterWithContext entitySorter;
 
@@ -111,6 +115,9 @@ class PrefetchedRecordsSorterTest {
 		return new BaseBitmap(recordIds);
 	}
 
+	/**
+	 * Builds a mock execution that supplies every candidate body to the comparator.
+	 */
 	@BeforeEach
 	void setUp() {
 		final List<ServerEntityDecorator> mockEntities = createMockEntities(7, 2, 4, 1, 3, 8, 5, 9, 6);
@@ -118,7 +125,7 @@ class PrefetchedRecordsSorterTest {
 		final QueryPlanningContext planningContext = mock(QueryPlanningContext.class);
 		final QueryExecutionContext executionContext = mock(QueryExecutionContext.class);
 		when(planningContext.createExecutionContext()).thenReturn(executionContext);
-		when(executionContext.getPrefetchedEntities()).thenReturn(mockEntities);
+		when(executionContext.hasPrefetchedEntitiesForSorting()).thenReturn(true);
 		when(executionContext.translateEntity(any()))
 			.thenAnswer(invocation -> ((EntityContract) invocation.getArgument(0)).getPrimaryKey());
 		when(executionContext.translateToEntity(anyInt()))
@@ -271,6 +278,75 @@ class PrefetchedRecordsSorterTest {
 			new int[]{2, 4, 1, 3, 13, 0, 12},
 			actual
 		);
+	}
+
+	@Test
+	void shouldPrepareComparatorForUnsortedSelectionBeforeComparing() {
+		final List<String> calls = new ArrayList<>();
+		final EntityComparator delegate = this.TEST_COMPARATOR_FIRST;
+		final EntityComparator recordingComparator = new EntityComparator() {
+			@Override
+			public void prepareFor(int entityCount) {
+				calls.add("prepareFor");
+				delegate.prepareFor(entityCount);
+			}
+
+			@Override
+			public void prepareForSelection(
+				@Nonnull Bitmap entityPrimaryKeys, @Nonnull QueryExecutionContext context
+			) {
+				calls.add("prepareForSelection " + Arrays.toString(entityPrimaryKeys.getArray()));
+				delegate.prepareForSelection(entityPrimaryKeys, context);
+			}
+
+			@Nonnull
+			@Override
+			public Iterable<EntityContract> getNonSortedEntities() {
+				return delegate.getNonSortedEntities();
+			}
+
+			@Override
+			public int compare(EntityContract o1, EntityContract o2) {
+				calls.add("compare");
+				return delegate.compare(o1, o2);
+			}
+		};
+		final QueryExecutionContext executionContext = this.entitySorter.context().createExecutionContext();
+
+		final int[] sorted = asResult(
+			theArray -> new PrefetchedRecordsSorter(recordingComparator).sortAndSlice(
+				new SortingContext(executionContext, makeBitmap(1, 2, 3, 4), 0, 100, 0, 0),
+				theArray,
+				null
+			)
+		);
+
+		assertArrayEquals(new int[]{2, 4, 1, 3}, sorted);
+		// the comparator learns the whole selection once, after it is sized and before its first comparison
+		assertEquals(
+			List.of("prepareFor", "prepareForSelection [1, 2, 3, 4]", "compare"),
+			calls.subList(0, 3)
+		);
+		assertEquals(1, calls.stream().filter(it -> it.startsWith("prepareForSelection")).count());
+	}
+
+	/**
+	 * A prefetch that does not cover the whole selection leaves every candidate to the index stage.
+	 */
+	@Test
+	@DisplayName("Passes all candidates on when the prefetch does not cover the selection")
+	void shouldReturnIncomingContextUnchangedWhenPrefetchDoesNotCoverSelection() {
+		final QueryExecutionContext executionContext = mock(QueryExecutionContext.class);
+		when(executionContext.hasPrefetchedEntitiesForSorting()).thenReturn(false);
+		final SortingContext sortingContext = new SortingContext(
+			executionContext, makeBitmap(1, 2, 3, 4), 0, 100, 0, 0
+		);
+		final int[] result = {-1, -1, -1, -1};
+
+		final SortingContext nextContext = this.entitySorter.sorter().sortAndSlice(sortingContext, result, null);
+
+		assertSame(sortingContext, nextContext);
+		assertArrayEquals(new int[]{-1, -1, -1, -1}, result);
 	}
 
 	private record PrefetchedRecordsSorterWithContext(

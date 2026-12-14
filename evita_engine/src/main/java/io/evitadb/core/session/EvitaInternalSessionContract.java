@@ -24,6 +24,7 @@
 package io.evitadb.core.session;
 
 import io.evitadb.api.CatalogContract;
+import io.evitadb.api.CommitProgress;
 import io.evitadb.api.CommitProgressRecord;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.traffic.TrafficRecordingReader;
@@ -57,6 +58,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
 
 /**
  * This interface extends the public interface and adds a few methods that are targeted for internal use of EvitaDB
@@ -206,6 +208,28 @@ public interface EvitaInternalSessionContract extends EvitaSessionContract, Traf
 	CommitProgressRecord getCommitProgress();
 
 	/**
+	 * Closes this session after the logic it ran for `Evita#updateCatalogAsync` has thrown `failure`, and ends the
+	 * session's commit progress with that failure.
+	 *
+	 * In transactional mode the progress fails at once and the close rolls the transaction back. In warm-up mode the
+	 * close still validates and flushes what the logic wrote before it failed, and the progress fails with `failure`
+	 * only once that flush has completed - unless a close already under way, such as the one a session drain deferred
+	 * until the failed call unwound, completed it first. Failing the progress runs the session's termination, which
+	 * frees the catalog for its next session, so no next session can write while this session's flush may still
+	 * publish. When the warm-up close itself fails, the progress still fails with `failure`, and the close's own
+	 * failure is logged rather than attached to it, because `failure` belongs to the caller.
+	 *
+	 * @param commitBehavior the commit stage at which the session counts as closed
+	 * @param failure        what the logic threw; never `null`
+	 * @return the commit progress of this session, which fails with `failure` unless a close that started earlier
+	 * completed it first
+	 * @throws RuntimeException carrying the refusal to dispatch the warm-up close's flush - realistically an executor
+	 *                          that is shutting down - by which time the progress has already failed
+	 */
+	@Nonnull
+	CommitProgress closeNowAfterFailure(@Nonnull CommitBehavior commitBehavior, @Nonnull Throwable failure);
+
+	/**
 	 * Returns a list of {@link WriteAheadLogVersionDescriptor} instances for the given catalog versions. A version
 	 * not known in history - because it was purged or never committed - is omitted from the result rather than
 	 * represented by a placeholder, so the result can be shorter than `catalogVersion` and does not align with it
@@ -219,6 +243,18 @@ public interface EvitaInternalSessionContract extends EvitaSessionContract, Traf
 	 */
 	@Nonnull
 	List<WriteAheadLogVersionDescriptor> getCatalogVersionDescriptors(long... catalogVersion);
+
+	/**
+	 * Creates a supplier of the newest version the catalog incarnation this session is bound to has reached in
+	 * the live view - see {@link io.evitadb.core.catalog.Catalog#createLiveVersionSupplier()}. Unlike
+	 * {@link #getCatalogVersion()}, which stays at the version the session started with, the supplier follows
+	 * the incarnation as it moves on, and it keeps doing so after this session is closed - which is what a
+	 * long-lived change capture stream registered through the session needs for its heartbeats.
+	 *
+	 * @return the supplier, which never throws
+	 */
+	@Nonnull
+	LongSupplier createLiveCatalogVersionSupplier();
 
 	/**
 	 * Method registers RAW input query and assigns a unique identifier to it. All queries in this session that are
@@ -263,6 +299,11 @@ public interface EvitaInternalSessionContract extends EvitaSessionContract, Traf
 
 	/**
 	 * Initiates a recording session for traffic data with the specified parameters.
+	 *
+	 * With `exportFile` set, the returned task or its future fails with
+	 * {@link io.evitadb.api.exception.ExportFileTooLargeException} when the archive would not fit in export storage,
+	 * and nothing is published. Raise the export storage size limit and restart the server to retry. That limit is not
+	 * `recordingSizeLimitInBytes`: reaching that one ends the recording cleanly and keeps the file.
 	 *
 	 * @param samplingRate              Defines the rate at which traffic samples are recorded. The value
 	 *                                  is provided as a percentage (e.g., 1 to 100), where 100 represents
@@ -310,6 +351,10 @@ public interface EvitaInternalSessionContract extends EvitaSessionContract, Traf
 	 * any singleton-task guard - multiple exports (and an ongoing {@link #startRecording} task) may run
 	 * concurrently, mirroring the always-available access {@link #getRecordings}/{@link #getRecordingsReversed}
 	 * already provide.
+	 *
+	 * The returned task or its future fails with {@link io.evitadb.api.exception.ExportFileTooLargeException} when the
+	 * archive would not fit in export storage, and nothing is published. Raise the export storage size limit and
+	 * restart the server to retry.
 	 *
 	 * @param chunkFileSizeInBytes size of each chunk file used to store the exported data within the resulting
 	 *                             zip archive

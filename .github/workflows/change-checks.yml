@@ -1,0 +1,30 @@
+name: Repository change checks
+
+on:
+  pull_request:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+jobs:
+  editorconfig:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check changed lines
+        run: python tools/check_editorconfig.py --base HEAD^1
+      - name: Test harness checks
+        run: python -m unittest discover -s tools/tests -p test_agent_checks.py
+      - name: Lint changed protobuf definitions
+        if: runner.os == 'Linux'
+        run: |
+          if ! git diff --quiet HEAD^1 HEAD -- '*.proto' '*/buf.yaml' '*/buf.lock' tools/lint-proto.sh; then
+            bash tools/lint-proto.sh
+          fi

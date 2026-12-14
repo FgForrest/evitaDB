@@ -39,8 +39,8 @@ import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
-import java.util.LinkedList;
-import java.util.List;
+import java.io.Serializable;
+import java.util.Arrays;
 import java.util.Optional;
 
 /**
@@ -54,74 +54,83 @@ import java.util.Optional;
 public class AssociatedDataContentTranslator implements RequireConstraintTranslator<AssociatedDataContent> {
 
 	/**
-	 * Verifies the associated data for a given AssociatedDataContent, EntitySchemaContract, and ExtraResultPlanningVisitor.
+	 * Validates named associated data in the request of their body level, whose locale
+	 * {@link ExtraResultPlanningVisitor#isBodyLocaleAvailable()} checks. Localized names require that level to resolve
+	 * a locale, provide an implicit locale, or request localized data explicitly.
 	 *
 	 * @param associatedDataContent      The AssociatedDataContent containing the associated data names.
 	 * @param entitySchema               The EntitySchemaContract object representing the entity schema.
 	 * @param extraResultPlanningVisitor The ExtraResultPlanningVisitor object for additional result planning.
+	 * @throws AssociatedDataNotFoundException when named associated data is not in the schema
+	 * @throws EntityLocaleMissingException    when named associated data is localized and the body level has no locale
 	 */
 	public static void verifyAssociatedData(
 		@Nonnull AssociatedDataContent associatedDataContent,
 		@Nonnull EntitySchemaContract entitySchema,
 		@Nonnull ExtraResultPlanningVisitor extraResultPlanningVisitor
 	) {
-		final String[] associatedDataNames = associatedDataContent.getAssociatedDataNames();
-		if (!ArrayUtils.isEmpty(associatedDataNames)) {
-			final EvitaRequest evitaRequest = extraResultPlanningVisitor.getEvitaRequest();
-			if (evitaRequest.getRequiredLocales() == null && evitaRequest.getImplicitLocale() == null) {
-				verifyAssociatedDataKnownAndNotLocalized(associatedDataNames, entitySchema);
-			} else {
-				verifyAssociatedDataKnown(associatedDataNames, entitySchema);
-			}
-		}
+		verifyAssociatedData(
+			associatedDataContent, entitySchema, extraResultPlanningVisitor.isBodyLocaleAvailable()
+		);
 	}
 
 	/**
-	 * Verifies that the given associated data names are known and not localized in the provided entity schema.
+	 * Validates named associated data against the given request - used by callers that derive the request of the body
+	 * themselves, such as the summary translators, whose bodies take their locale from the summary filter.
 	 *
-	 * @param associatedDataNames an array of associated data names
-	 * @param entitySchema        the entity schema contract to check against
+	 * @param associatedDataContent the requirement naming the associated data
+	 * @param entitySchema          the schema of the entity whose associated data is named
+	 * @param evitaRequest          the request fetching the body, whose required or implicit locales decide whether
+	 *                              localized names are accepted
+	 * @throws AssociatedDataNotFoundException when named associated data is not in the schema
+	 * @throws EntityLocaleMissingException    when named associated data is localized and the request has no locale
 	 */
-	private static void verifyAssociatedDataKnownAndNotLocalized(
-		@Nonnull String[] associatedDataNames,
-		@Nonnull EntitySchemaContract entitySchema
+	public static void verifyAssociatedData(
+		@Nonnull AssociatedDataContent associatedDataContent,
+		@Nonnull EntitySchemaContract entitySchema,
+		@Nonnull EvitaRequest evitaRequest
 	) {
-		final List<String> missingLocalizedAssociatedData = new LinkedList<>();
-		for (String associatedDataName : associatedDataNames) {
-			final Optional<AssociatedDataSchemaContract> associatedDataSchema = entitySchema.getAssociatedData(associatedDataName);
-			Assert.isTrue(
-				associatedDataSchema.isPresent(),
-				() -> new AssociatedDataNotFoundException(associatedDataName, entitySchema)
-			);
-			// unique attributes could provide implicit locale
-			if (associatedDataSchema.get().isLocalized()) {
-				missingLocalizedAssociatedData.add(associatedDataName);
-			}
-		}
-
-		if (!missingLocalizedAssociatedData.isEmpty()) {
-			throw new EntityLocaleMissingException(
-				new String[0], missingLocalizedAssociatedData.toArray(new String[0])
-			);
-		}
+		verifyAssociatedData(
+			associatedDataContent, entitySchema,
+			evitaRequest.getRequiredLocales() != null || evitaRequest.getImplicitLocale() != null
+		);
 	}
 
 	/**
-	 * Verifies that all the given associated data names are present in the entity schema.
+	 * Checks named associated data without deriving a request or allocating on a successful lookup.
 	 *
-	 * @param associatedDataNames an array of associated data names to be verified
-	 * @param entitySchema        the entity schema to check for the associated data
-	 * @throws AssociatedDataNotFoundException if any of the associated data names is not found in the entity schema
+	 * @param associatedDataContent the client content requirement as written
+	 * @param entitySchema the schema of the body being checked
+	 * @param localeAvailable whether a locale is available at this level - the body's own, one inherited from an
+	 *                        enclosing fetch, or one resolved from the reference filter
+	 * @throws AssociatedDataNotFoundException when a named value is unknown
+	 * @throws EntityLocaleMissingException when named localized values require a locale
 	 */
-	private static void verifyAssociatedDataKnown(
-		@Nonnull String[] associatedDataNames,
-		@Nonnull EntitySchemaContract entitySchema
+	public static void verifyAssociatedData(
+		@Nonnull AssociatedDataContent associatedDataContent,
+		@Nonnull EntitySchemaContract entitySchema,
+		boolean localeAvailable
 	) {
-		for (String associatedDataName : associatedDataNames) {
-			Assert.isTrue(
-				entitySchema.getAssociatedData(associatedDataName).isPresent(),
-				() -> new AssociatedDataNotFoundException(associatedDataName, entitySchema)
-			);
+		final Serializable[] names = associatedDataContent.getArguments();
+		String[] missing = null;
+		int missingCount = 0;
+		for (int i = 0; i < names.length; i++) {
+			final String name = (String) names[i];
+			final AssociatedDataSchemaContract data = entitySchema.getAssociatedData().get(name);
+			if (data == null) {
+				throw new AssociatedDataNotFoundException(name, entitySchema);
+			}
+			if (!localeAvailable && data.isLocalized()) {
+				if (missing == null) {
+					missing = new String[names.length];
+				}
+				if (!ArrayUtils.contains(missing, name)) {
+					missing[missingCount++] = name;
+				}
+			}
+		}
+		if (missing != null) {
+			throw new EntityLocaleMissingException(new String[0], Arrays.copyOf(missing, missingCount));
 		}
 	}
 

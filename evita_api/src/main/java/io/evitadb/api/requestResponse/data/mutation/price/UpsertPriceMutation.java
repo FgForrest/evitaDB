@@ -36,6 +36,7 @@ import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaEditor.EntitySchemaBuilder;
 import io.evitadb.api.requestResponse.schema.EvolutionMode;
 import io.evitadb.dataType.DateTimeRange;
+import io.evitadb.dataType.EvitaDataTypes;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 
@@ -53,7 +54,7 @@ import java.util.Objects;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
 @EqualsAndHashCode(callSuper = true)
-public class UpsertPriceMutation extends PriceMutation implements SchemaEvolvingLocalMutation<PriceContract, PriceKey> {
+public final class UpsertPriceMutation extends PriceMutation implements SchemaEvolvingLocalMutation<PriceContract, PriceKey> {
 	public static final long PRICE_UPSERT_PRIORITY = PRIORITY_UPSERT;
 	@Serial private static final long serialVersionUID = 6899193328262302023L;
 	/**
@@ -238,7 +239,7 @@ public class UpsertPriceMutation extends PriceMutation implements SchemaEvolving
 			!Objects.equals(existingValue.priceWithoutTax(), this.priceWithoutTax) ||
 			!Objects.equals(existingValue.taxRate(), this.taxRate) ||
 			!Objects.equals(existingValue.priceWithTax(), this.priceWithTax) ||
-			!Objects.equals(existingValue.validity(), this.validity) ||
+			EvitaDataTypes.storedValueDiffers(existingValue.validity(), this.validity) ||
 				existingValue.indexed() != this.indexed ||
 				existingValue.dropped()
 		) {

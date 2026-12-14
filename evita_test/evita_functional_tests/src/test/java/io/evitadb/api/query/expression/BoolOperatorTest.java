@@ -35,18 +35,28 @@ import io.evitadb.api.query.expression.bool.NotEqualsOperator;
 import io.evitadb.api.query.expression.bool.XorOperator;
 import io.evitadb.api.query.expression.evaluate.MultiVariableEvaluationContext;
 import io.evitadb.api.query.expression.exception.ParserException;
-import io.evitadb.exception.ExpressionEvaluationException;
 import io.evitadb.api.query.expression.operand.ConstantOperand;
 import io.evitadb.api.query.expression.operand.VariableOperand;
 import io.evitadb.dataType.BigDecimalNumberRange;
+import io.evitadb.dataType.DateTimeRange;
+import io.evitadb.dataType.IntegerNumberRange;
+import io.evitadb.dataType.LongNumberRange;
+import io.evitadb.dataType.data.DataItem;
+import io.evitadb.dataType.data.DataItemArray;
+import io.evitadb.dataType.data.DataItemValue;
 import io.evitadb.dataType.expression.ExpressionEvaluationContext;
 import io.evitadb.dataType.expression.ExpressionNode;
+import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.exception.ExpressionEvaluationException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
 
@@ -69,6 +79,14 @@ class BoolOperatorTest {
 
 	private static final ExpressionEvaluationContext CONTEXT =
 		new MultiVariableEvaluationContext(42, Map.of());
+	private static final ExpressionEvaluationContext ARRAY_CONTEXT =
+		new MultiVariableEvaluationContext(
+			Map.of(
+				"value", Map.of(
+					"parts", new DataItemArray(new DataItem[]{new DataItemValue("amber")})
+				)
+			)
+		);
 
 	/**
 	 * Creates a {@link ConstantOperand} wrapping the given boolean value.
@@ -105,7 +123,7 @@ class BoolOperatorTest {
 			final ConjunctionOperator op =
 				new ConjunctionOperator(bool(true), bool(true));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(true, result);
 		}
@@ -116,7 +134,7 @@ class BoolOperatorTest {
 			final ConjunctionOperator op =
 				new ConjunctionOperator(bool(true), bool(false));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(false, result);
 		}
@@ -127,7 +145,7 @@ class BoolOperatorTest {
 			final ConjunctionOperator op =
 				new ConjunctionOperator(bool(false), bool(false));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(false, result);
 		}
@@ -175,7 +193,7 @@ class BoolOperatorTest {
 			final DisjunctionOperator op =
 				new DisjunctionOperator(bool(true), bool(false));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(true, result);
 		}
@@ -186,7 +204,7 @@ class BoolOperatorTest {
 			final DisjunctionOperator op =
 				new DisjunctionOperator(bool(false), bool(false));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(false, result);
 		}
@@ -197,7 +215,7 @@ class BoolOperatorTest {
 			final DisjunctionOperator op =
 				new DisjunctionOperator(bool(true), bool(true));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(true, result);
 		}
@@ -222,7 +240,7 @@ class BoolOperatorTest {
 			final XorOperator op =
 				new XorOperator(bool(true), bool(false));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(true, result);
 		}
@@ -233,7 +251,7 @@ class BoolOperatorTest {
 			final XorOperator op =
 				new XorOperator(bool(true), bool(true));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(false, result);
 		}
@@ -244,7 +262,7 @@ class BoolOperatorTest {
 			final XorOperator op =
 				new XorOperator(bool(false), bool(false));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(false, result);
 		}
@@ -268,7 +286,7 @@ class BoolOperatorTest {
 		void shouldReturnFalseWhenTrue() {
 			final InverseOperator op = new InverseOperator(bool(true));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(false, result);
 		}
@@ -278,7 +296,7 @@ class BoolOperatorTest {
 		void shouldReturnTrueWhenFalse() {
 			final InverseOperator op = new InverseOperator(bool(false));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(true, result);
 		}
@@ -307,13 +325,39 @@ class BoolOperatorTest {
 	@DisplayName("Equals")
 	class EqualsOperatorTests {
 
+		/**
+		 * An array node is not comparable, so the equality comparison rejects it during evaluation.
+		 */
+		@Test
+		@DisplayName("should report a non-comparable operand during equality evaluation")
+		void shouldThrowWhenEqualityOperandIsAnArrayNode() {
+			final ExpressionNode expression = ExpressionFactory.parse("$value['parts'] == 1");
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class, () -> expression.compute(ARRAY_CONTEXT)
+			);
+			assertEquals("Equals function left operand must be comparable!", exception.getPrivateMessage());
+			assertEquals("Equals function left operand must be comparable!", exception.getPublicMessage());
+		}
+
+		/**
+		 * Numeric ranges with the same bounds compare equally across concrete range types.
+		 */
+		@Test
+		@DisplayName("should compare equal numeric ranges with different bound types")
+		void shouldCompareEqualNumericRangesWithDifferentBoundTypes() {
+			final ExpressionEvaluationContext context = new MultiVariableEvaluationContext(
+				Map.of("a", LongNumberRange.between(1L, 3L), "b", IntegerNumberRange.between(1, 3))
+			);
+			assertEquals(true, ExpressionFactory.parse("$a == $b").compute(context));
+		}
+
 		@Test
 		@DisplayName("should return true for equal integers")
 		void shouldReturnTrueForEqualIntegers() {
 			final EqualsOperator op =
 				new EqualsOperator(num(5), num(5));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(true, result);
 		}
@@ -324,7 +368,7 @@ class BoolOperatorTest {
 			final EqualsOperator op =
 				new EqualsOperator(str("a"), str("a"));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(true, result);
 		}
@@ -335,7 +379,7 @@ class BoolOperatorTest {
 			final EqualsOperator op =
 				new EqualsOperator(bool(true), bool(true));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(true, result);
 		}
@@ -346,7 +390,7 @@ class BoolOperatorTest {
 			final EqualsOperator op =
 				new EqualsOperator(num(5), num(6));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(false, result);
 		}
@@ -398,13 +442,27 @@ class BoolOperatorTest {
 	@DisplayName("Not equals")
 	class NotEqualsOperatorTests {
 
+		/**
+		 * An array node is not comparable, so the inequality comparison rejects it during evaluation.
+		 */
+		@Test
+		@DisplayName("should report a non-comparable operand during inequality evaluation")
+		void shouldThrowWhenInequalityOperandIsAnArrayNode() {
+			final ExpressionNode expression = ExpressionFactory.parse("$value['parts'] != 1");
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class, () -> expression.compute(ARRAY_CONTEXT)
+			);
+			assertEquals("Not equals function left operand must be comparable!", exception.getPrivateMessage());
+			assertEquals("Not equals function operand must be comparable!", exception.getPublicMessage());
+		}
+
 		@Test
 		@DisplayName("should return true for different integers")
 		void shouldReturnTrueForDifferentIntegers() {
 			final NotEqualsOperator op =
 				new NotEqualsOperator(num(5), num(4));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(true, result);
 		}
@@ -415,7 +473,7 @@ class BoolOperatorTest {
 			final NotEqualsOperator op =
 				new NotEqualsOperator(num(5), num(5));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(false, result);
 		}
@@ -446,13 +504,30 @@ class BoolOperatorTest {
 	@DisplayName("Greater than")
 	class GreaterThanOperatorTests {
 
+		/**
+		 * Evaluating a reversed range retains the exact range validation exception.
+		 */
+		@Test
+		@DisplayName("should retain the cause when a converted date-time range is reversed")
+		void shouldThrowWhenConvertedDateTimeRangeIsReversed() {
+			final DateTimeRange range = DateTimeRange.since(OffsetDateTime.parse("2026-01-01T00:00:00Z"));
+			final ExpressionEvaluationContext context = new MultiVariableEvaluationContext(Map.of("range", range));
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class,
+				() -> ExpressionFactory.parse("$range > '[2026-01-03T00:00:00Z,2026-01-02T00:00:00Z]'")
+					.compute(context)
+			);
+			assertEquals(EvitaInvalidUsageException.class, exception.getCause().getClass());
+			assertEquals("From must be before or equals to to!", exception.getPublicMessage());
+		}
+
 		@Test
 		@DisplayName("should return true when left is greater")
 		void shouldReturnTrueWhenLeftGreater() {
 			final GreaterThanOperator op =
 				new GreaterThanOperator(num(10), num(5));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(true, result);
 		}
@@ -463,7 +538,7 @@ class BoolOperatorTest {
 			final GreaterThanOperator op =
 				new GreaterThanOperator(num(5), num(10));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(false, result);
 		}
@@ -474,7 +549,7 @@ class BoolOperatorTest {
 			final GreaterThanOperator op =
 				new GreaterThanOperator(num(5), num(5));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(false, result);
 		}
@@ -541,7 +616,7 @@ class BoolOperatorTest {
 			final GreaterThanEqualsOperator op =
 				new GreaterThanEqualsOperator(num(10), num(5));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(true, result);
 		}
@@ -552,7 +627,7 @@ class BoolOperatorTest {
 			final GreaterThanEqualsOperator op =
 				new GreaterThanEqualsOperator(num(5), num(5));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(true, result);
 		}
@@ -563,7 +638,7 @@ class BoolOperatorTest {
 			final GreaterThanEqualsOperator op =
 				new GreaterThanEqualsOperator(num(4), num(5));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(false, result);
 		}
@@ -603,7 +678,7 @@ class BoolOperatorTest {
 			final LesserThanOperator op =
 				new LesserThanOperator(num(5), num(10));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(true, result);
 		}
@@ -614,7 +689,7 @@ class BoolOperatorTest {
 			final LesserThanOperator op =
 				new LesserThanOperator(num(10), num(5));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(false, result);
 		}
@@ -625,7 +700,7 @@ class BoolOperatorTest {
 			final LesserThanOperator op =
 				new LesserThanOperator(num(5), num(5));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(false, result);
 		}
@@ -667,7 +742,7 @@ class BoolOperatorTest {
 			final LesserThanEqualsOperator op =
 				new LesserThanEqualsOperator(num(5), num(10));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(true, result);
 		}
@@ -678,7 +753,7 @@ class BoolOperatorTest {
 			final LesserThanEqualsOperator op =
 				new LesserThanEqualsOperator(num(5), num(5));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(true, result);
 		}
@@ -689,7 +764,7 @@ class BoolOperatorTest {
 			final LesserThanEqualsOperator op =
 				new LesserThanEqualsOperator(num(6), num(5));
 
-			final Boolean result = (Boolean) op.compute(CONTEXT);
+			final Boolean result = op.compute(CONTEXT);
 
 			assertEquals(false, result);
 		}
@@ -716,6 +791,32 @@ class BoolOperatorTest {
 				new LesserThanEqualsOperator(num(5), num(10));
 
 			assertEquals("5 <= 10", op.toString());
+		}
+	}
+
+	@Nested
+	@DisplayName("Ordering comparison operand conversion")
+	class OrderingComparisonConversionTests {
+
+		/**
+		 * The remaining ordering operators convert their right operand the same way as `>` and keep the cause of
+		 * a range validation failure.
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = {">=", "<", "<="})
+		@DisplayName("should retain the cause when a converted date-time range is reversed")
+		void shouldThrowWhenConvertedDateTimeRangeIsReversed(@Nonnull String operator) {
+			final DateTimeRange range = DateTimeRange.since(OffsetDateTime.parse("2026-01-01T00:00:00Z"));
+			final ExpressionEvaluationContext context = new MultiVariableEvaluationContext(Map.of("range", range));
+			final ExpressionNode expression =
+				ExpressionFactory.parse("$range " + operator + " '[2026-01-03T00:00:00Z,2026-01-02T00:00:00Z]'");
+
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class, () -> expression.compute(context)
+			);
+
+			assertEquals(EvitaInvalidUsageException.class, exception.getCause().getClass());
+			assertEquals("From must be before or equals to to!", exception.getPublicMessage());
 		}
 	}
 }

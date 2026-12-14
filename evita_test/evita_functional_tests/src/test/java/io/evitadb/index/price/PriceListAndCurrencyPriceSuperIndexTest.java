@@ -26,6 +26,9 @@ package io.evitadb.index.price;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.structure.Price.PriceKey;
 import io.evitadb.core.exception.PriceAlreadyAssignedToEntityException;
+import io.evitadb.core.transaction.Transaction;
+import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
+import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer.Savepoint;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
@@ -43,6 +46,7 @@ import io.evitadb.index.price.model.entityPrices.EntityPrices;
 import io.evitadb.index.price.model.priceRecord.PriceRecord;
 import io.evitadb.dataType.array.CompositeObjectArray;
 import io.evitadb.index.price.model.priceRecord.PriceRecordContract;
+import io.evitadb.index.price.model.priceRecord.PriceRecordInnerRecordSpecific;
 import io.evitadb.index.range.RangeIndex;
 import io.evitadb.spi.store.catalog.persistence.storageParts.StoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.PriceListAndCurrencySuperIndexStoragePart;
@@ -59,15 +63,22 @@ import io.evitadb.roaringbitmap.RoaringBitmapWriter;
 import javax.annotation.Nonnull;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Currency;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Random;
 import java.util.function.IntConsumer;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static io.evitadb.utils.AssertionUtils.assertStateAfterCommit;
 import static io.evitadb.utils.AssertionUtils.assertStateAfterRollback;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -79,6 +90,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.PRICE;
 
@@ -92,8 +104,177 @@ import static io.evitadb.test.TestTags.PRICE;
 @Tag(PRICE)
 class PriceListAndCurrencyPriceSuperIndexTest {
 	private static final PriceIndexKey PRICE_INDEX_KEY = new PriceIndexKey("basic", Currency.getInstance("CZK"), PriceInnerRecordHandling.NONE);
+	/**
+	 * Index of entities with variants: only such an index keeps one lowest price per inner record - an index of
+	 * entities without inner record handling keeps a single lowest price of the entity whatever inner records its
+	 * prices carry.
+	 */
+	private static final PriceIndexKey VARIANT_PRICE_INDEX_KEY =
+		new PriceIndexKey("basic", Currency.getInstance("CZK"), PriceInnerRecordHandling.LOWEST_PRICE);
 	private static final IntConsumer NOOP_NOT_FOUND_CALLBACK = notFound -> {};
 	private static PriceRecordContract[] PRICE_RECORDS;
+
+	/**
+	 * Exercises real price add/remove paths when a prior entity split a leaf before the failing entity's savepoint.
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = {false, true})
+	@DisplayName("savepoint rollback restores prices in leaves split earlier in the transaction, including after commit")
+	void shouldRestoreSplitLeavesCreatedBeforeSavepoint(boolean bulk) {
+		final PriceRecordContract[] records = new PriceRecordContract[127];
+		for (int i = 0; i < records.length; i++) {
+			final int key = (i + 1) * 3;
+			records[i] = new PriceRecord(key, key, key, 121, 100);
+		}
+		final PriceListAndCurrencyPriceSuperIndex index;
+		if (bulk) {
+			final RangeIndex validityIndex = new RangeIndex();
+			for (final PriceRecordContract record : records) {
+				validityIndex.addRecord(Long.MIN_VALUE, Long.MAX_VALUE, record.internalPriceId());
+			}
+			index = new PriceListAndCurrencyPriceSuperIndex(PRICE_INDEX_KEY, validityIndex, records);
+		} else {
+			index = new PriceListAndCurrencyPriceSuperIndex(PRICE_INDEX_KEY);
+			for (final PriceRecordContract record : records) {
+				index.addPrice(record, null);
+			}
+		}
+		final int splitKey = bulk ? 4 : 384;
+		final int deletedKey = bulk ? 6 : 381;
+		final int insertedKey = bulk ? 5 : 383;
+		final PriceRecordContract splitRecord = new PriceRecord(splitKey, splitKey, splitKey, 121, 100);
+		final PriceRecordContract[] expected = Arrays.copyOf(records, records.length + 1);
+		expected[records.length] = splitRecord;
+		Arrays.sort(expected, Comparator.comparingInt(PriceRecordContract::internalPriceId));
+		assertStateAfterCommit(
+			index,
+			tested -> {
+				assertEquals(3, tested.priceRecords.leafPageHandles().size(), "Both fixtures must start at 3 leaves.");
+				tested.addPrice(splitRecord, null);
+				assertEquals(4, tested.priceRecords.leafPageHandles().size(), "The earlier entity must split a leaf.");
+				final TransactionalLayerMaintainer maintainer = Transaction.getTransactionalLayerMaintainer();
+				final Savepoint savepoint = maintainer.openSavepoint();
+				tested.removePrice(deletedKey, deletedKey, null);
+				tested.addPrice(new PriceRecord(insertedKey, insertedKey, insertedKey, 121, 100), null);
+				assertNull(tested.getPriceRecordIfPresent(deletedKey));
+				assertNotNull(tested.getPriceRecordIfPresent(insertedKey));
+				maintainer.rollbackSavepoint(savepoint);
+				assertAll(
+					() -> assertNotNull(tested.getPriceRecordIfPresent(deletedKey), "Deleted price must return"),
+					() -> assertNull(tested.getPriceRecordIfPresent(insertedKey), "Savepoint price must disappear"),
+					() -> assertRestoredPriceState(tested, expected)
+				);
+			},
+			(original, committed) -> {
+				assertRestoredPriceState(original, records);
+				assertRestoredPriceState(committed, expected);
+			}
+		);
+	}
+
+	/**
+	 * Compares all price records and both presence bitmaps so rollback cannot leave the tree and index disagreeing.
+	 */
+	private static void assertRestoredPriceState(
+		@Nonnull PriceListAndCurrencyPriceSuperIndex index, @Nonnull PriceRecordContract[] expected
+	) {
+		final int[] keys = Arrays.stream(expected).mapToInt(PriceRecordContract::internalPriceId).toArray();
+		assertArrayEquals(expected, index.getPriceRecords());
+		assertArrayEquals(keys, index.getIndexedPriceIds().getArray());
+		assertArrayEquals(keys, index.getIndexedPriceEntityIds().getArray());
+		assertArrayEquals(keys, index.getIndexedRecordIdsValidNowFormula(OffsetDateTime.now()).compute().getArray());
+		for (final PriceRecordContract record : expected) {
+			assertEquals(record, index.getPriceRecord(record.internalPriceId()));
+			assertEquals(1, index.getEntityPrices(record.entityPrimaryKey()).getSize());
+		}
+	}
+
+	/**
+	 * Only an index of entities with inner record handling keeps one lowest price per inner record; an index of
+	 * entities without it keeps a single lowest price of the entity whatever inner records its prices carry. Each path
+	 * that builds the index decides the grouping on its own - price by price, in bulk, and from the persisted pages a
+	 * catalog reload reads - so each path is verified.
+	 */
+	@Nested
+	@DisplayName("Lowest prices of an entity on every path that builds the index")
+	class LowestPricesOnEveryConstructionPathTest {
+
+		/**
+		 * Builds the index of the passed key from the records along the passed path.
+		 *
+		 * @param path    the way the index is built
+		 * @param key     price list, currency and inner record handling of the index
+		 * @param records the price records sorted by their internal price id
+		 * @return the index
+		 */
+		@Nonnull
+		private static PriceListAndCurrencyPriceSuperIndex buildIndex(
+			@Nonnull ConstructionPath path,
+			@Nonnull PriceIndexKey key,
+			@Nonnull PriceRecordContract[] records
+		) {
+			final RangeIndex validityIndex = new RangeIndex();
+			for (final PriceRecordContract record : records) {
+				validityIndex.addRecord(Long.MIN_VALUE, Long.MAX_VALUE, record.internalPriceId());
+			}
+			return switch (path) {
+				case PRICE_BY_PRICE -> {
+					final PriceListAndCurrencyPriceSuperIndex index = new PriceListAndCurrencyPriceSuperIndex(key);
+					for (final PriceRecordContract record : records) {
+						index.addPrice(record, null);
+					}
+					yield index;
+				}
+				case BULK -> new PriceListAndCurrencyPriceSuperIndex(key, validityIndex, records);
+				case PERSISTED_PAGES -> PriceListAndCurrencyPriceSuperIndex.fromPersistedPages(
+					key, validityIndex, new int[]{0}, new PriceRecordContract[][]{records}, 0
+				);
+			};
+		}
+
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(ConstructionPath.class)
+		@DisplayName("keeps a single lowest price without inner record handling and one per inner record with it")
+		void shouldGroupLowestPricesByInnerRecordOnlyWithInnerRecordHandling(@Nonnull ConstructionPath path) {
+			// all records sell for the same amount, so the lowest price id wins the tie
+			final PriceRecordContract[] records = {
+				createInnerRecordSpecificPriceRecord(1, 30, 42, 1),
+				createInnerRecordSpecificPriceRecord(2, 20, 42, 2),
+				createInnerRecordSpecificPriceRecord(3, 10, 42, 3)
+			};
+
+			final PriceRecordContract[] withoutHandling =
+				buildIndex(path, PRICE_INDEX_KEY, records).getLowestPriceRecordsForEntity(42);
+			final PriceRecordContract[] withHandling =
+				buildIndex(path, VARIANT_PRICE_INDEX_KEY, records).getLowestPriceRecordsForEntity(42);
+
+			assertNotNull(withoutHandling);
+			assertNotNull(withHandling);
+			assertAll(
+				() -> assertEquals(1, withoutHandling.length),
+				() -> assertEquals(10, withoutHandling[0].priceId()),
+				() -> assertEquals(3, withHandling.length)
+			);
+		}
+	}
+
+	/**
+	 * The ways a price index is built.
+	 */
+	enum ConstructionPath {
+		/**
+		 * Price by price, as mutations of entities build it.
+		 */
+		PRICE_BY_PRICE,
+		/**
+		 * From all records at once.
+		 */
+		BULK,
+		/**
+		 * From the leaf pages the index was persisted in, as a catalog reload builds it.
+		 */
+		PERSISTED_PAGES
+	}
 
 	@BeforeAll
 	static void beforeAll() {
@@ -278,7 +459,7 @@ class PriceListAndCurrencyPriceSuperIndexTest {
 					);
 					assertArrayEquals(
 						new int[]{1, 2},
-						committed.getIndexedPriceIds()
+						committed.getIndexedPriceIds().getArray()
 					);
 				}
 			);
@@ -379,6 +560,41 @@ class PriceListAndCurrencyPriceSuperIndexTest {
 		}
 
 		@Test
+		@DisplayName("the writer reads its own uncommitted price ids inside the transaction")
+		void shouldReadTheWritersOwnUncommittedPriceIdsInsideATransaction() {
+			final PriceListAndCurrencyPriceSuperIndex tested =
+				new PriceListAndCurrencyPriceSuperIndex(
+					PRICE_INDEX_KEY, new RangeIndex(),
+					new PriceRecordContract[]{createPriceRecord(10, 10, 1)}
+				);
+
+			assertStateAfterCommit(
+				tested,
+				index -> {
+					index.addPrice(createPriceRecord(20, 20, 2), null);
+
+					// the bitmap handed out resolves the calling transaction's own overlay, so the id just written is
+					// already visible through it - an implementation answering from a committed-only snapshot would
+					// still report {10} here
+					assertArrayEquals(
+						new int[]{10, 20}, index.getIndexedPriceIds().getArray(),
+						"the writer must observe its own uncommitted price id"
+					);
+				},
+				(original, committed) -> {
+					assertArrayEquals(
+						new int[]{10}, original.getIndexedPriceIds().getArray(),
+						"the pre-commit instance keeps the ids it was loaded with"
+					);
+					assertArrayEquals(
+						new int[]{10, 20}, committed.getIndexedPriceIds().getArray(),
+						"and the committed copy agrees with what the writer saw"
+					);
+				}
+			);
+		}
+
+		@Test
 		@DisplayName(
 			"all nested fields are reflected in committed copy"
 		)
@@ -422,7 +638,7 @@ class PriceListAndCurrencyPriceSuperIndexTest {
 					);
 
 					// indexedPriceIds
-					assertArrayEquals(new int[]{5}, committed.getIndexedPriceIds());
+					assertArrayEquals(new int[]{5}, committed.getIndexedPriceIds().getArray());
 				}
 			);
 		}
@@ -516,47 +732,45 @@ class PriceListAndCurrencyPriceSuperIndexTest {
 		}
 
 		@Test
-		@DisplayName("addPrice invalidates memoizedIndexedPriceIds cache")
-		void shouldInvalidateMemoizedCacheOnAdd() {
+		@DisplayName("addPrice shows up in the live indexed price id bitmap")
+		void shouldReflectAnAddedPriceInTheIndexedPriceIds() {
 			final PriceListAndCurrencyPriceSuperIndex tested =
 				new PriceListAndCurrencyPriceSuperIndex(PRICE_INDEX_KEY);
 			tested.addPrice(createPriceRecord(1, 1, 100), null);
 
-			// read to populate cache
-			final int[] firstRead = tested.getIndexedPriceIds();
-			assertArrayEquals(new int[]{1}, firstRead);
+			// the bitmap handed out is the index's own, so a reference taken before the mutation sees it afterwards -
+			// which is exactly what the deleted int[] memo could not do without being invalidated on every write
+			final Bitmap heldAcrossTheMutation = tested.getIndexedPriceIds();
+			assertArrayEquals(new int[]{1}, heldAcrossTheMutation.getArray());
 
-			// add another price -- cache should be invalidated
 			tested.addPrice(createPriceRecord(2, 2, 200), null);
 
-			final int[] secondRead = tested.getIndexedPriceIds();
-			assertArrayEquals(new int[]{1, 2}, secondRead);
+			assertArrayEquals(new int[]{1, 2}, heldAcrossTheMutation.getArray());
+			assertArrayEquals(new int[]{1, 2}, tested.getIndexedPriceIds().getArray());
 		}
 
 		@Test
-		@DisplayName("removePrice invalidates memoizedIndexedPriceIds cache")
-		void shouldInvalidateMemoizedCacheOnRemove() {
+		@DisplayName("removePrice shows up in the live indexed price id bitmap")
+		void shouldReflectARemovedPriceInTheIndexedPriceIds() {
 			final PriceListAndCurrencyPriceSuperIndex tested =
 				new PriceListAndCurrencyPriceSuperIndex(PRICE_INDEX_KEY);
 			tested.addPrice(createPriceRecord(1, 1, 100), null);
 			tested.addPrice(createPriceRecord(2, 2, 200), null);
 
-			// read to populate cache
-			final int[] firstRead = tested.getIndexedPriceIds();
-			assertArrayEquals(new int[]{1, 2}, firstRead);
+			final Bitmap heldAcrossTheMutation = tested.getIndexedPriceIds();
+			assertArrayEquals(new int[]{1, 2}, heldAcrossTheMutation.getArray());
 
-			// remove a price -- cache should be invalidated
 			tested.removePrice(100, 1, null);
 
-			final int[] secondRead = tested.getIndexedPriceIds();
-			assertArrayEquals(new int[]{2}, secondRead);
+			assertArrayEquals(new int[]{2}, heldAcrossTheMutation.getArray());
+			assertArrayEquals(new int[]{2}, tested.getIndexedPriceIds().getArray());
 		}
 
 		@Test
 		@DisplayName(
-			"memoizedIndexedPriceIds re-populates from indexedPriceIds"
+			"a cold-loaded index hands out its own bitmap and keeps no second copy of the ids"
 		)
-		void shouldRepopulateMemoizedIndexedPriceIds() {
+		void shouldHandOutTheLiveBitmapAfterAColdLoad() {
 			final PriceRecordContract price = createPriceRecord(5, 5, 42);
 			final PriceListAndCurrencyPriceSuperIndex tested =
 				new PriceListAndCurrencyPriceSuperIndex(
@@ -564,13 +778,13 @@ class PriceListAndCurrencyPriceSuperIndexTest {
 					new PriceRecordContract[]{price}
 				);
 
-			// constructor pre-populates memoizedIndexedPriceIds
-			final int[] firstRead = tested.getIndexedPriceIds();
-			assertArrayEquals(new int[]{5}, firstRead);
+			assertArrayEquals(new int[]{5}, tested.getIndexedPriceIds().getArray());
 
-			// second read should return the same cached array
-			final int[] secondRead = tested.getIndexedPriceIds();
-			assertSame(firstRead, secondRead);
+			// every read returns the very same live structure - there is no per-call materialization, and no eagerly
+			// built int[] duplicate of the ids the bitmap already holds
+			assertSame(tested.getIndexedPriceIds(), tested.getIndexedPriceIds());
+			// an array taken off it is freshly built each time, which is what proves nothing is cached behind it
+			assertNotSame(tested.getIndexedPriceIds().getArray(), tested.getIndexedPriceIds().getArray());
 		}
 	}
 
@@ -658,6 +872,37 @@ class PriceListAndCurrencyPriceSuperIndexTest {
 			assertThrows(
 				PriceListAndCurrencyPriceIndexTerminated.class,
 				tested::getPriceRecords
+			);
+		}
+
+		/**
+		 * A terminated index must reject every entity-keyed lookup rather than answer it. The streaming form is the
+		 * one that matters most: it reports absence as `false`, so a guard that moved below the map lookup would turn
+		 * "this index is gone" into the indistinguishable "this entity has no prices".
+		 */
+		@Test
+		@DisplayName(
+			"terminate() followed by any entity-keyed lookup throws terminated exception"
+		)
+		void shouldThrowOnEntityLookupsAfterTermination() {
+			final PriceListAndCurrencyPriceSuperIndex tested =
+				new PriceListAndCurrencyPriceSuperIndex(PRICE_INDEX_KEY);
+			tested.addPrice(createPriceRecord(10, 10, 42), null);
+			tested.terminate();
+
+			assertThrows(
+				PriceListAndCurrencyPriceIndexTerminated.class,
+				() -> tested.forEachLowestPriceRecordOfEntity(
+					42, priceRecord -> fail("a terminated index must hand out no price record!")
+				)
+			);
+			assertThrows(
+				PriceListAndCurrencyPriceIndexTerminated.class,
+				() -> tested.getLowestPriceRecordsForEntity(42)
+			);
+			assertThrows(
+				PriceListAndCurrencyPriceIndexTerminated.class,
+				() -> tested.getInternalPriceIdsForEntity(42)
 			);
 		}
 
@@ -905,6 +1150,86 @@ class PriceListAndCurrencyPriceSuperIndexTest {
 	}
 
 	/**
+	 * Tests pinning that the allocation-free lowest-price lookup reports exactly what the array-returning one does.
+	 */
+	@Nested
+	@DisplayName("Streaming lowest-price lookup")
+	class StreamingLowestPriceLookupTest {
+
+		/**
+		 * The entity's two prices sit in different inner-record groups, so its holder reports one lowest price per
+		 * group and the streaming loop is walked more than once. Two prices of a single group would collapse to one
+		 * lowest price and leave the loop body indistinguishable from a straight-line read.
+		 */
+		@Test
+		@DisplayName("forEachLowestPriceRecordOfEntity() streams what the array form returns")
+		void shouldStreamWhatTheArrayFormReturns() {
+			final PriceListAndCurrencyPriceSuperIndex tested =
+				new PriceListAndCurrencyPriceSuperIndex(VARIANT_PRICE_INDEX_KEY);
+			tested.addPrice(createInnerRecordSpecificPriceRecord(10, 10, 42, 1), null);
+			tested.addPrice(createInnerRecordSpecificPriceRecord(20, 20, 42, 2), null);
+
+			final List<PriceRecordContract> streamed = new ArrayList<>();
+			final boolean found = tested.forEachLowestPriceRecordOfEntity(42, streamed::add);
+
+			assertTrue(found);
+			assertEquals(2, streamed.size());
+			assertArrayEquals(
+				tested.getLowestPriceRecordsForEntity(42),
+				streamed.toArray(PriceRecordContract[]::new)
+			);
+		}
+
+		@Test
+		@DisplayName("forEachLowestPriceRecordOfEntity() streams the single price of a one-price entity")
+		void shouldStreamTheSinglePriceOfAOnePriceEntity() {
+			final PriceListAndCurrencyPriceSuperIndex tested =
+				new PriceListAndCurrencyPriceSuperIndex(PRICE_INDEX_KEY);
+			tested.addPrice(createPriceRecord(10, 10, 42), null);
+
+			final List<PriceRecordContract> streamed = new ArrayList<>();
+			final boolean found = tested.forEachLowestPriceRecordOfEntity(42, streamed::add);
+
+			assertTrue(found);
+			assertEquals(1, streamed.size());
+			assertEquals(10, streamed.getFirst().internalPriceId());
+		}
+
+		@Test
+		@DisplayName("forEachLowestPriceRecordOfEntity() reports false and streams nothing for an unknown entity")
+		void shouldReportNothingForUnknownEntity() {
+			final PriceListAndCurrencyPriceSuperIndex tested =
+				new PriceListAndCurrencyPriceSuperIndex(PRICE_INDEX_KEY);
+			tested.addPrice(createPriceRecord(10, 10, 42), null);
+
+			final boolean found = tested.forEachLowestPriceRecordOfEntity(
+				999, priceRecord -> fail("entity 999 has no price in this index!")
+			);
+
+			assertFalse(found);
+		}
+
+		/**
+		 * An entity that was indexed and then lost its last price must be as silent as one that was never indexed -
+		 * a holder left behind empty, or a consumer fed from one, would report prices the index no longer has.
+		 */
+		@Test
+		@DisplayName("forEachLowestPriceRecordOfEntity() reports false once the entity's last price is removed")
+		void shouldReportNothingForAnEntityWhoseLastPriceWasRemoved() {
+			final PriceListAndCurrencyPriceSuperIndex tested =
+				new PriceListAndCurrencyPriceSuperIndex(PRICE_INDEX_KEY);
+			tested.addPrice(createPriceRecord(10, 10, 42), null);
+			tested.removePrice(42, 10, null);
+
+			final boolean found = tested.forEachLowestPriceRecordOfEntity(
+				42, priceRecord -> fail("entity 42 lost its last price in this index!")
+			);
+
+			assertFalse(found);
+		}
+	}
+
+	/**
 	 * Tests verifying storage part creation and dirty flag management.
 	 */
 	@Nested
@@ -1037,7 +1362,7 @@ class PriceListAndCurrencyPriceSuperIndexTest {
 			);
 			assertArrayEquals(
 				new int[]{10, 20},
-				tested.getIndexedPriceIds()
+				tested.getIndexedPriceIds().getArray()
 			);
 
 			// remove one price
@@ -1100,6 +1425,27 @@ class PriceListAndCurrencyPriceSuperIndexTest {
 			internalPriceId,
 			priceId,
 			entityPrimaryKey,
+			12100,
+			10000
+		);
+	}
+
+	/**
+	 * Creates a `PriceRecordInnerRecordSpecific` belonging to the given inner record group, with the
+	 * given entityPrimaryKey and the same tax values as {@link #createPriceRecord(int, int, int)}.
+	 */
+	@Nonnull
+	private static PriceRecordContract createInnerRecordSpecificPriceRecord(
+		int internalPriceId,
+		int priceId,
+		int entityPrimaryKey,
+		int innerRecordId
+	) {
+		return new PriceRecordInnerRecordSpecific(
+			internalPriceId,
+			priceId,
+			entityPrimaryKey,
+			innerRecordId,
 			12100,
 			10000
 		);

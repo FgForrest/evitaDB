@@ -24,15 +24,21 @@
 package io.evitadb.core.query.extraResult.translator.reference.producer;
 
 import com.carrotsearch.hppc.IntHashSet;
+import com.carrotsearch.hppc.IntObjectHashMap;
+import com.carrotsearch.hppc.IntObjectMap;
+import io.evitadb.api.query.QueryUtils;
 import io.evitadb.api.query.filter.FacetHaving;
-import io.evitadb.dataType.EvitaDataTypes;
-import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.api.query.filter.FilterBy;
+import io.evitadb.api.query.filter.FilterGroupBy;
+import io.evitadb.api.query.order.OrderBy;
+import io.evitadb.api.query.order.OrderGroupBy;
 import io.evitadb.api.query.require.EntityFetch;
 import io.evitadb.api.query.require.EntityFetchRequire;
 import io.evitadb.api.query.require.EntityGroupFetch;
 import io.evitadb.api.query.require.FacetStatisticsDepth;
 import io.evitadb.api.query.require.HistogramBehavior;
 import io.evitadb.api.query.require.ReferenceSummary;
+import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.EvitaResponseExtraResult;
 import io.evitadb.api.requestResponse.data.EntityClassifier;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
@@ -44,26 +50,32 @@ import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.schema.dto.ReferenceSchema;
 import io.evitadb.core.expression.trigger.HistogramValueDescriptor;
 import io.evitadb.core.query.QueryExecutionContext;
+import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.OrFormula;
 import io.evitadb.core.query.extraResult.ExtraResultProducer;
 import io.evitadb.core.query.extraResult.translator.common.RangeCarrierGroup;
 import io.evitadb.core.query.extraResult.translator.common.UserFilterRelaxer;
 import io.evitadb.core.query.sort.NestedContextSorter;
+import io.evitadb.dataType.EvitaDataTypes;
+import io.evitadb.dataType.Scope;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.function.TriFunction;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
+import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
+import io.evitadb.index.facet.FacetGroupIndex;
 import io.evitadb.index.facet.FacetIdIndex;
 import io.evitadb.index.facet.FacetIndex;
 import io.evitadb.index.facet.FacetReferenceIndex;
+import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
+import io.evitadb.roaringbitmap.RoaringBitmapWriter;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
 import lombok.Data;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
-import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
-import io.evitadb.roaringbitmap.RoaringBitmapWriter;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -73,6 +85,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -83,6 +96,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.BinaryOperator;
 import java.util.function.Function;
 import java.util.function.IntPredicate;
@@ -90,6 +104,8 @@ import java.util.function.Supplier;
 import java.util.stream.Collector;
 import java.util.stream.Collectors;
 
+import static io.evitadb.api.query.QueryConstraints.entityLocaleEquals;
+import static io.evitadb.api.query.QueryConstraints.filterBy;
 import static io.evitadb.utils.CollectionUtils.createHashMap;
 import static io.evitadb.utils.CollectionUtils.createLinkedHashMap;
 import static java.util.Optional.ofNullable;
@@ -111,8 +127,8 @@ import static java.util.Optional.ofNullable;
  *
  * - After the facet statistics map is assembled, {@link ReferenceHistogramAccumulator#injectHistograms} rebuilds
  *   each reference's group-statistics collection to attach computed histogram DTOs.
- * - For grouped references, one histogram is computed per {@link io.evitadb.index.ReducedGroupEntityIndex};
- *   for non-grouped references, one histogram is computed from the
+ * - For grouped references, one histogram is computed per group, read from the group's
+ *   {@link io.evitadb.index.GroupHistogramEntityIndex}; for non-grouped references, one histogram is computed from the
  *   {@link io.evitadb.index.ReferencedTypeEntityIndex}.
  * - Groups that have histogram data but no facets receive a synthetic {@link io.evitadb.api.requestResponse.extraResult.ReferenceSummary.ReferenceGroupStatistics}
  *   entry so they appear in the response.
@@ -175,12 +191,26 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 	 * same histogram name on the same reference are rejected at translator time.
 	 */
 	@Nonnull
-	private final Map<String, List<HistogramRequest>> histogramRequests = createLinkedHashMap(8);
+	private final Map<String, List<RegisteredHistogram>> histogramRequests = createLinkedHashMap(8);
 	/**
 	 * Contains default settings for reference summary construction and entity fetching.
 	 */
 	@Nullable
 	private DefaultReferenceSummaryRequest defaultRequest;
+	/**
+	 * The raw settings the all-references summary constraint declared, kept so that a second constraint of the
+	 * same kind can be compared against it rather than silently replacing it. See
+	 * {@link #assertDefaultSummaryNotRedeclared(SummaryDeclaration)}.
+	 */
+	@Nullable
+	private SummaryDeclaration defaultDeclaration;
+	/**
+	 * The raw settings each reference-specific summary constraint declared, keyed by reference name, for the same
+	 * reason as {@link #defaultDeclaration}. See
+	 * {@link #assertReferenceSummaryNotRedeclared(String, SummaryDeclaration)}.
+	 */
+	@Nonnull
+	private final Map<String, SummaryDeclaration> referenceDeclarations = createHashMap(8);
 	/**
 	 * Adapter that wraps the intermediate statistics map into the concrete extra-result DTO.
 	 * Picked by the translator — {@link FacetSummaryAdapter} for the deprecated
@@ -199,20 +229,35 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 	/**
 	 * Returns a function that allows to fetch {@link EntityClassifier} for passed `entityType` and multiple `facetIds`
 	 * that represents primary keys of the group entity. The form and richness of the returned {@link EntityClassifier}
-	 * is controlled by the passed `entityFetch` argument.
+	 * is controlled by the passed `entityFetch` argument. The filter predicate supplies this target level's own
+	 * locale; without an own opinion the bodies inherit the enclosing execution context's locale.
 	 */
 	@Nonnull
 	private static <T extends EntityFetchRequire>
 		TriFunction<QueryExecutionContext, String, int[], EntityClassifier[]> createFetcherFunction(
 		@Nonnull QueryExecutionContext executionContext,
-		@Nullable T entityFetch
+		@Nullable T entityFetch,
+		@Nullable IntPredicate predicate
 	) {
 		if (entityFetch == null) {
 			return ENTITY_REFERENCE_CONVERTER;
 		} else {
 			final T enrichedEntityFetch = executionContext.enrichEntityFetch(entityFetch);
-			return (context, entityType, facetIds) ->
-				context.fetchEntities(entityType, facetIds, enrichedEntityFetch).toArray(EntityClassifier[]::new);
+			final Locale ownLocale = predicate instanceof FilteringFormulaPredicate filter ?
+				QueryUtils.resolveLocale(filter.getFilterBy()) : null;
+			return (context, entityType, facetIds) -> {
+				if (ownLocale == null) {
+					return context.fetchEntities(entityType, facetIds, enrichedEntityFetch)
+						.toArray(EntityClassifier[]::new);
+				}
+				final QueryPlanningContext parentContext = context.getQueryContext();
+				final EvitaRequest bodyRequest = parentContext.getEvitaRequest().deriveCopyWith(
+					entityType, filterBy(entityLocaleEquals(ownLocale)), null, enrichedEntityFetch
+				);
+				return parentContext.getEntityCollectionOrThrowException(entityType, "fetch summary bodies")
+					.fetchEntities(facetIds, bodyRequest, parentContext.getEvitaSession())
+					.toArray(EntityClassifier[]::new);
+			};
 		}
 	}
 
@@ -241,10 +286,65 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 	}
 
 	/**
-	 * Registers default settings for facet summary in terms of entity richness (both group and facet) and also
-	 * a default type of statistics depth. These settings will be used for all facet references that are not explicitly
-	 * configured by {@link #requireReferenceReferenceSummary(ReferenceSchemaContract, FacetStatisticsDepth,
-	 * IntPredicate, IntPredicate, NestedContextSorter, NestedContextSorter, EntityFetch, EntityGroupFetch)}.
+	 * Refuses a second, disagreeing declaration of the all-references summary. Both spellings of the constraint -
+	 * `referenceSummary` and the deprecated `facetSummary` - route here, but each spelling owns its own producer
+	 * instance, so a disagreement can only come from two constraints of the very same kind. An identical repeat is
+	 * folded away; anything else would decide the answer by the order the constraints happen to be written in.
+	 *
+	 * @param declaration the settings the constraint being translated declares
+	 * @throws EvitaInvalidUsageException when a different set of settings was already declared
+	 */
+	public void assertDefaultSummaryNotRedeclared(@Nonnull SummaryDeclaration declaration) {
+		if (this.defaultDeclaration != null && !this.defaultDeclaration.equals(declaration)) {
+			final String reason = "Summary of all references is requested twice with different settings - " +
+				"the two constraints disagree on " + this.defaultDeclaration.describeDifference(declaration) +
+				", and a single result can carry only one of them";
+			throw new EvitaInvalidUsageException(reason + ".", reason + ".");
+		}
+		this.defaultDeclaration = declaration;
+	}
+
+	/**
+	 * Refuses a second, disagreeing declaration of the summary of one named reference. See
+	 * {@link #assertDefaultSummaryNotRedeclared(SummaryDeclaration)} - the rule and the reasoning are the same,
+	 * applied per reference name.
+	 *
+	 * @param referenceName the reference the summary is declared for
+	 * @param declaration   the settings the constraint being translated declares
+	 * @throws EvitaInvalidUsageException when a different set of settings was already declared for that reference
+	 */
+	public void assertReferenceSummaryNotRedeclared(
+		@Nonnull String referenceName,
+		@Nonnull SummaryDeclaration declaration
+	) {
+		final SummaryDeclaration alreadyDeclared = this.referenceDeclarations.get(referenceName);
+		if (alreadyDeclared != null && !alreadyDeclared.equals(declaration)) {
+			final String reason = "Summary of reference `" + referenceName + "` is requested twice with different " +
+				"settings - the two constraints disagree on " + alreadyDeclared.describeDifference(declaration) +
+				", and a single result can carry only one of them";
+			throw new EvitaInvalidUsageException(reason + ".", reason + ".");
+		}
+		this.referenceDeclarations.put(referenceName, declaration);
+	}
+
+	/**
+	 * Registers the settings of the all-references summary constraint - the entity richness of both the facets and
+	 * their groups, the predicates and sorters that shape them, and the statistics depth. They apply to every
+	 * reference that no reference-specific constraint claimed through
+	 * {@link #requireReferenceReferenceSummary(ReferenceSchemaContract, FacetStatisticsDepth, IntPredicate,
+	 * IntPredicate, NestedContextSorter, NestedContextSorter, EntityFetch, EntityGroupFetch)}; a reference that did
+	 * get its own constraint takes **all** of its settings from that one and inherits nothing from here.
+	 *
+	 * The predicates and sorters arrive as functions of the reference schema, because one declaration has to serve
+	 * every reference the summary ends up covering, and each of them resolves its own instance.
+	 *
+	 * @param facetStatisticsDepth      depth of the statistics computed for each facet
+	 * @param facetPredicate            resolves the predicate narrowing the facets of a reference, null when none
+	 * @param groupPredicate            resolves the predicate narrowing the facet groups of a reference, null when none
+	 * @param facetSorter               resolves the sorter ordering the facets of a reference, null when none
+	 * @param groupSorter               resolves the sorter ordering the facet groups of a reference, null when none
+	 * @param facetEntityRequirement    body to fetch for each facet entity, null when only the primary key is wanted
+	 * @param groupEntityRequirement    body to fetch for each group entity, null when only the primary key is wanted
 	 */
 	public void requireDefaultReferenceSummary(
 		@Nonnull FacetStatisticsDepth facetStatisticsDepth,
@@ -265,10 +365,11 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 	}
 
 	/**
-	 * Registers specific settings for facets of certain reference with passed `referenceName` that will
-	 * extend / override the default settings set in
+	 * Registers the settings of a reference-specific summary constraint for the passed `referenceSchema`. They
+	 * **completely replace** the default settings registered by
 	 * {@link #requireDefaultReferenceSummary(FacetStatisticsDepth, Function, Function, Function, Function,
-	 * EntityFetch, EntityGroupFetch)}, should there be any.
+	 * EntityFetch, EntityGroupFetch)} for that one reference - nothing is inherited from them, so the constraint
+	 * has to define all of its own requirements. See {@link #resolveReferenceRequest} for the rule.
 	 */
 	public void requireReferenceReferenceSummary(
 		@Nonnull ReferenceSchemaContract referenceSchema,
@@ -297,19 +398,34 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 	/**
 	 * Registers a histogram request for the given reference. Multiple requests for the same reference are
 	 * allowed (one per histogram index name); a second registration for the *same* `(referenceName, histogramName)`
-	 * pair whose configuration diverges from the existing one throws. Triggered by
+	 * pair whose scope set or configuration diverges from the existing one throws, an identical one is ignored.
+	 * Triggered by
 	 * {@link io.evitadb.core.query.extraResult.translator.reference.ReferenceHistogramStatisticsTranslator}.
 	 *
+	 * The declaring summary supplies scoped controls during registration. A reference-specific registration governs
+	 * the histogram when both forms request it. A generic registration takes any specific override at fabrication.
+	 *
 	 * @param request the fully-resolved histogram request to register
-	 * @throws EvitaInvalidUsageException when a conflicting registration already exists
+	 * @param referenceSpecific whether this request comes from a reference-specific summary
+	 * @throws EvitaInvalidUsageException when the histogram is already registered with a different scope set, bucket
+	 *                                    count, behavior or entity fetch
 	 */
-	public void addHistogramRequest(@Nonnull HistogramRequest request) {
+	public void addHistogramRequest(@Nonnull HistogramRequest request, boolean referenceSpecific) {
 		final String referenceName = request.referenceSchema().getName();
-		final List<HistogramRequest> existing = this.histogramRequests.computeIfAbsent(
+		final List<RegisteredHistogram> existing = this.histogramRequests.computeIfAbsent(
 			referenceName, k -> new ArrayList<>(4)
 		);
-		for (final HistogramRequest already : existing) {
+		for (int i = 0; i < existing.size(); i++) {
+			final RegisteredHistogram registration = existing.get(i);
+			final HistogramRequest already = registration.request();
 			if (already.histogramName().equals(request.histogramName())) {
+				if (!already.scopes().equals(request.scopes())) {
+					throw new EvitaInvalidUsageException(
+						"Histogram `" + request.histogramName() + "` on reference `" + referenceName +
+							"` was requested for different scope sets " + already.scopes() +
+							" and " + request.scopes() + "."
+					);
+				}
 				if (already.bucketCount() != request.bucketCount()
 					|| already.behavior() != request.behavior()
 					|| !Objects.equals(already.entityFetch(), request.entityFetch())) {
@@ -318,10 +434,57 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 							"` is requested with conflicting parameters (bucket count, behavior or entity fetch)."
 					);
 				}
+				if (referenceSpecific && !registration.referenceSpecific()) {
+					existing.set(i, registerHistogramControls(request, true));
+				}
 				return;
 			}
 		}
-		existing.add(request);
+		existing.add(registerHistogramControls(request, referenceSpecific));
+	}
+
+	/**
+	 * Captures the specific controls or the declaring generic summary for fabrication.
+	 *
+	 * @param request the histogram to associate with its summary
+	 * @param referenceSpecific whether the declaring summary names one reference
+	 * @return the histogram and its resolved controls
+	 */
+	@Nonnull
+	private RegisteredHistogram registerHistogramControls(
+		@Nonnull HistogramRequest request, boolean referenceSpecific
+	) {
+		if (!referenceSpecific) {
+			return new RegisteredHistogram(request, null, null, null, Objects.requireNonNull(this.defaultRequest));
+		}
+		final ReferenceSummaryRequest summary = Objects.requireNonNull(
+			this.referenceSummaryRequests.get(request.referenceSchema().getName())
+		);
+		return createHistogramRegistration(
+			request, summary.facetSorter(), summary.groupPredicate(), summary.groupEntityRequirement()
+		);
+	}
+
+	/**
+	 * Builds a histogram registration with the controls of one summary.
+	 *
+	 * @param request the histogram parameters and processing scopes
+	 * @param facetSorter the summary's ordering of tied boundary candidates
+	 * @param groupPredicate the summary's predicate for groups
+	 * @param groupFetch the summary's group content requirements
+	 * @return the histogram with its governing controls
+	 */
+	@Nonnull
+	private static RegisteredHistogram createHistogramRegistration(
+		@Nonnull HistogramRequest request,
+		@Nullable NestedContextSorter facetSorter,
+		@Nullable IntPredicate groupPredicate,
+		@Nullable EntityGroupFetch groupFetch
+	) {
+		return new RegisteredHistogram(
+			request, facetSorter, groupPredicate,
+			groupFetch == null ? null : new HistogramGroupFetcher(groupFetch, groupPredicate), null
+		);
 	}
 
 	/**
@@ -339,6 +502,171 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 	}
 
 	/**
+	 * Creates the resolver of the groups each facet of the reference summary is referenced under. The groups in each
+	 * scope come from the global index of the scope - the plan over the global indexes takes them from there, and the
+	 * plan over reduced indexes completes the groups the reduced indexes do not know from there too - and a scope
+	 * without any reference to the facet makes it a facet without a group there. The entities referencing the facet
+	 * under each group come from the indexes the reference summary is computed from, the same indexes the query
+	 * searches.
+	 *
+	 * @param context the query execution context
+	 * @return the resolver
+	 */
+	@Nonnull
+	private FacetGroupOccurrences.Resolver createFacetGroupOccurrencesResolver(@Nonnull QueryExecutionContext context) {
+		final Set<Scope> scopes = context.getQueryContext().getScopes();
+		final Map<Scope, Map<String, FacetReferenceIndex>> globalFacetIndexes = new EnumMap<>(Scope.class);
+		for (final Scope scope : scopes) {
+			context.getQueryContext().getGlobalEntityIndexIfExists(scope)
+				.ifPresent(it -> globalFacetIndexes.put(scope, it.getFacetingEntities()));
+		}
+		return createFacetGroupOccurrencesResolver(scopes, globalFacetIndexes, this.facetIndexes);
+	}
+
+	/**
+	 * Creates the resolver of the groups each facet of the reference summary is referenced under - see
+	 * {@link #createFacetGroupOccurrencesResolver(QueryExecutionContext)}. A facet referenced under several groups is
+	 * listed in each of them, and all of its entries predict the same selection, so the occurrences are resolved once
+	 * for the facet and shared by all of its entries - the entities under the group of the entry resolving them come
+	 * from the same searched indexes as those of the other groups.
+	 *
+	 * @param scopes             the scopes of the query
+	 * @param globalFacetIndexes the facet indexes of the global index of each scope, indexed by the reference name; a
+	 *                           scope without a global index is missing
+	 * @param facetIndexes       the facet indexes the reference summary is computed from, the same indexes the query
+	 *                           searches
+	 * @return the resolver
+	 */
+	@Nonnull
+	static FacetGroupOccurrences.Resolver createFacetGroupOccurrencesResolver(
+		@Nonnull Set<Scope> scopes,
+		@Nonnull Map<Scope, Map<String, FacetReferenceIndex>> globalFacetIndexes,
+		@Nonnull List<Map<String, FacetReferenceIndex>> facetIndexes
+	) {
+		final Map<String, IntObjectMap<FacetGroupOccurrences>> resolvedOccurrences = createHashMap(8);
+		return (referenceSchema, facetId, facetGroupId, facetEntityIds) -> {
+			final IntObjectMap<FacetGroupOccurrences> resolvedOccurrencesOfReference =
+				resolvedOccurrences.computeIfAbsent(referenceSchema.getName(), it -> new IntObjectHashMap<>(64));
+			FacetGroupOccurrences occurrences = resolvedOccurrencesOfReference.get(facetId);
+			if (occurrences == null) {
+				occurrences = resolveFacetGroupOccurrences(
+					scopes, globalFacetIndexes, facetIndexes, referenceSchema.getName(), facetId, facetGroupId,
+					facetEntityIds
+				);
+				resolvedOccurrencesOfReference.put(facetId, occurrences);
+			}
+			return occurrences;
+		};
+	}
+
+	/**
+	 * Resolves the groups the facet is referenced under in each scope of the query and the entities referencing it
+	 * under each of them - see {@link #createFacetGroupOccurrencesResolver(QueryExecutionContext)}.
+	 *
+	 * @param scopes             the scopes of the query
+	 * @param globalFacetIndexes the facet indexes of the global index of each scope, indexed by the reference name
+	 * @param facetIndexes       the facet indexes the reference summary is computed from
+	 * @param referenceName      the name of the faceted reference
+	 * @param facetId            the facet
+	 * @param facetGroupId       the group of the entry resolving the occurrences, NULL for the facets without a group
+	 * @param facetEntityIds     the entities referencing the facet under that group
+	 * @return the occurrences of the facet
+	 */
+	@Nonnull
+	private static FacetGroupOccurrences resolveFacetGroupOccurrences(
+		@Nonnull Set<Scope> scopes,
+		@Nonnull Map<Scope, Map<String, FacetReferenceIndex>> globalFacetIndexes,
+		@Nonnull List<Map<String, FacetReferenceIndex>> facetIndexes,
+		@Nonnull String referenceName,
+		int facetId,
+		@Nullable Integer facetGroupId,
+		@Nonnull Bitmap facetEntityIds
+	) {
+		Map<Scope, List<Integer>> groupsByScope = null;
+		for (final Scope scope : scopes) {
+			final Map<String, FacetReferenceIndex> globalFacetIndex = globalFacetIndexes.get(scope);
+			final FacetReferenceIndex facetReferenceIndex = globalFacetIndex == null ?
+				null : globalFacetIndex.get(referenceName);
+			if (groupsByScope == null && facetReferenceIndex != null &&
+				facetReferenceIndex.isReferencedOnlyUnder(facetId, facetGroupId)) {
+				// the scope gives the facet the group of the entry, the same as all the scopes before it
+				continue;
+			}
+			final List<Integer> groups = facetReferenceIndex == null ?
+				List.of() : facetReferenceIndex.getGroupsOfFacet(facetId);
+			if (groupsByScope == null) {
+				groupsByScope = new EnumMap<>(Scope.class);
+				for (final Scope previousScope : scopes) {
+					if (previousScope == scope) {
+						break;
+					}
+					groupsByScope.put(previousScope, Collections.singletonList(facetGroupId));
+				}
+			}
+			groupsByScope.put(scope, groups);
+		}
+		if (groupsByScope == null) {
+			return FacetGroupOccurrences.singleGroup(facetGroupId, facetEntityIds);
+		}
+		final List<Integer> groupsInQuery = new ArrayList<>(4);
+		final Map<Integer, Bitmap> entityIdsByGroup = createHashMap(8);
+		entityIdsByGroup.put(facetGroupId, facetEntityIds);
+		for (final List<Integer> groups : groupsByScope.values()) {
+			for (final Integer groupId : groups) {
+				if (!groupsInQuery.contains(groupId)) {
+					groupsInQuery.add(groupId);
+					if (!entityIdsByGroup.containsKey(groupId)) {
+						entityIdsByGroup.put(groupId, getFacetEntityIds(facetIndexes, referenceName, groupId, facetId));
+					}
+				}
+			}
+		}
+		return new FacetGroupOccurrences(groupsByScope, groupsInQuery, entityIdsByGroup);
+	}
+
+	/**
+	 * Returns the entities referencing the facet under the group in the indexes the reference summary is computed
+	 * from.
+	 *
+	 * @param facetIndexes  the facet indexes the reference summary is computed from
+	 * @param referenceName the name of the faceted reference
+	 * @param groupId       the group, NULL for the references without a group
+	 * @param facetId       the facet
+	 * @return the entities referencing the facet under the group, empty when no searched index holds such a reference
+	 */
+	@Nonnull
+	private static Bitmap getFacetEntityIds(
+		@Nonnull List<Map<String, FacetReferenceIndex>> facetIndexes,
+		@Nonnull String referenceName,
+		@Nullable Integer groupId,
+		int facetId
+	) {
+		final List<Bitmap> entityIds = new ArrayList<>(4);
+		for (final Map<String, FacetReferenceIndex> facetIndex : facetIndexes) {
+			final FacetReferenceIndex facetReferenceIndex = facetIndex.get(referenceName);
+			final FacetGroupIndex groupIndex = facetReferenceIndex == null ?
+				null : facetReferenceIndex.getFacetsInGroup(groupId);
+			final FacetIdIndex facetIdIndex = groupIndex == null ? null : groupIndex.getFacetIdIndex(facetId);
+			if (facetIdIndex != null) {
+				entityIds.add(facetIdIndex.getRecords());
+			}
+		}
+		if (entityIds.isEmpty()) {
+			return EmptyBitmap.INSTANCE;
+		} else if (entityIds.size() == 1) {
+			return entityIds.getFirst();
+		} else {
+			return new BaseBitmap(
+				PersistentRoaringBitmap.or(
+					entityIds.stream()
+						.map(RoaringBitmapBackedBitmap::getRoaringBitmap)
+						.toArray(PersistentRoaringBitmap[]::new)
+				)
+			);
+		}
+	}
+
+	/**
 	 * Type-capture helper for {@link #fabricate}. Executes the two-phase fabrication:
 	 *
 	 * **Phase 1 — facet statistics**: streams all {@link FacetReferenceIndex} entries through
@@ -346,13 +674,19 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 	 * and assembles the `Map<String, Collection<T>>` keyed by reference name.
 	 *
 	 * **Phase 2 — histogram injection**: when {@link #histogramRequests} is non-empty, delegates to
-	 * {@link ReferenceHistogramAccumulator#injectHistograms} to attach computed {@link io.evitadb.api.requestResponse.extraResult.HistogramContract}
+	 * {@link ReferenceHistogramAccumulator#injectHistograms} to attach computed
+	 * {@link io.evitadb.api.requestResponse.extraResult.HistogramContract}
 	 * DTOs to each matching group-statistics entry. Groups that have histogram data but no facets receive a
 	 * synthetic entry.
 	 *
 	 * The type variable {@code T} binds the wildcard captured from the {@link #resultAdapter} field so that the
 	 * intermediate map and the adapter's {@link ReferenceSummaryResultAdapter#createResult} signature align
 	 * without an unchecked cast.
+	 *
+	 * @param context the executing query
+	 * @param resultAdapter the adapter that builds the extra result
+	 * @param <T> concrete group statistics returned by the adapter
+	 * @return the reference summary with facets and histograms
 	 */
 	@Nonnull
 	private <T extends ReferenceGroupStatistics> EvitaResponseExtraResult doFabricate(
@@ -363,6 +697,8 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 		final MemoizingFacetCalculator universalCalculator = new MemoizingFacetCalculator(
 			context, this.filterFormula, this.filterFormulaWithoutUserFilter
 		);
+		final FacetGroupOccurrences.Resolver facetGroupOccurrencesResolver =
+			createFacetGroupOccurrencesResolver(context);
 		final AtomicInteger counter = new AtomicInteger();
 		final FacetGroupStatisticsCollector<T> collector = new FacetGroupStatisticsCollector<>(
 			resultAdapter,
@@ -372,7 +708,8 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 			referenceSchema -> resolveReferenceRequest(referenceSchema, counter),
 			this.requestedFacets,
 			universalCalculator,
-			universalCalculator
+			universalCalculator,
+			facetGroupOccurrencesResolver
 		);
 		// drive the collector imperatively: partition FacetReferenceIndex entries by reference name
 		// into per-reference GroupAccumulator maps (matches Collectors.groupingBy semantics — each bucket
@@ -428,95 +765,78 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 				this.filterFormula, RangeCarrierGroup.ATTRIBUTE_HISTOGRAM
 			).orElse(null);
 			statisticsByReferenceName = ReferenceHistogramAccumulator.injectHistograms(
-				statisticsByReferenceName,
-				this.histogramRequests,
-				histogramBaseline,
-				context,
-				resultAdapter,
-				referenceName -> ofNullable(this.referenceSummaryRequests.get(referenceName))
-					.map(ReferenceSummaryRequest::facetSorter)
-					.orElse(null),
-				referenceName -> resolveGroupEntityFetcher(referenceName, context),
-				this::resolveGroupPredicate
+				statisticsByReferenceName, resolveHistogramControls(), histogramBaseline, context, resultAdapter
 			);
 		}
 		return resultAdapter.createResult(statisticsByReferenceName);
 	}
 
 	/**
-	 * Resolves the batched group-entity fetcher for the histogram accumulator. Reuses the
-	 * fetcher cached on the explicit {@link ReferenceSummaryRequest} when one was registered
-	 * for the reference; otherwise falls back to {@link #defaultRequest}, mirroring the
-	 * specific-or-default merge {@link #resolveReferenceRequest} performs in phase 1. The
-	 * fallback is what keeps the all-references {@code referenceSummary(...)} form aligned
-	 * with the per-reference form — without it, histogram-only synthetic groups would be
-	 * emitted as bare {@link EntityReference}s and downstream consumers (notably the GraphQL
-	 * `groupEntity { attributes { ... } }` path) would ClassCast on `AttributesContract`.
-	 * Returns {@code null} only when neither request is available or the reference schema
-	 * cannot be located (e.g. deprecated FacetSummary adapter path).
+	 * Resolves the facet sorter, group predicate and group fetch of every histogram registered by the generic
+	 * summary, applying the very rule {@link #resolveReferenceRequest} applies on the facet path: a
+	 * reference-specific summary constraint governs the reference it names **entirely**, and the generic constraint
+	 * governs every reference that has no specific one. Nothing is inherited across that boundary, so the
+	 * histogram-only groups synthesized at {@link FacetStatisticsDepth#NONE} and the facet-emitted groups of the same
+	 * reference at {@link FacetStatisticsDepth#COUNTS} always describe the same entities.
+	 *
+	 * A histogram declared by a reference-specific summary keeps the controls captured at its registration, built in
+	 * the processing scopes of its declaring summary, so a sibling summary of the same reference in another
+	 * require-level `inScope` cannot replace them.
+	 *
+	 * @return the histogram registrations of every reference, each with the controls that govern it
 	 */
-	@Nullable
-	private Function<int[], EntityClassifier[]> resolveGroupEntityFetcher(
-		@Nonnull String referenceName,
-		@Nonnull QueryExecutionContext context
-	) {
-		final ReferenceSummaryRequest specific = this.referenceSummaryRequests.get(referenceName);
-		if (specific != null) {
-			return specific.getGroupEntityFetcher(context, specific.referenceSchema());
-		}
-		if (this.defaultRequest == null) {
-			return null;
-		}
-		// histogramRequests is the only place this producer keeps the reference schema for
-		// references not registered in referenceSummaryRequests — and it is guaranteed to
-		// carry an entry for `referenceName` because the accumulator only reaches this
-		// resolver while iterating its own keys.
-		final List<HistogramRequest> requests = this.histogramRequests.get(referenceName);
-		if (requests == null || requests.isEmpty()) {
-			return null;
-		}
-		final ReferenceSchemaContract referenceSchema = requests.get(0).referenceSchema();
-		return buildFromDefault(referenceSchema, new AtomicInteger())
-			.getGroupEntityFetcher(context, referenceSchema);
-	}
-
-	/**
-	 * Resolves the `filterGroupBy` predicate for the histogram accumulator, mirroring the
-	 * specific-or-default merge {@link #resolveGroupEntityFetcher} performs. Returns the predicate
-	 * cached on the explicit {@link ReferenceSummaryRequest} when one was registered for the
-	 * reference; otherwise derives it per-schema from {@link #defaultRequest}, the same fallback
-	 * {@link #mergeSpecificWithDefault} and {@link #buildFromDefault} apply during phase 1. This is
-	 * what lets the histogram path drop groups the caller did not select — the facet path already
-	 * applies this predicate in {@code accumulator()}. Returns {@code null} when no `filterGroupBy`
-	 * is in effect for the reference (no group filtering — every group passes).
-	 */
-	@Nullable
-	private IntPredicate resolveGroupPredicate(@Nonnull String referenceName) {
-		final ReferenceSummaryRequest specific = this.referenceSummaryRequests.get(referenceName);
-		if (specific != null) {
-			if (specific.groupPredicate() != null) {
-				return specific.groupPredicate();
+	@Nonnull
+	private Map<String, List<RegisteredHistogram>> resolveHistogramControls() {
+		Map<String, List<RegisteredHistogram>> resolved = null;
+		for (final Entry<String, List<RegisteredHistogram>> entry : this.histogramRequests.entrySet()) {
+			final ReferenceSummaryRequest specific = this.referenceSummaryRequests.get(entry.getKey());
+			final List<RegisteredHistogram> registrations = entry.getValue();
+			List<RegisteredHistogram> overrides = null;
+			for (int i = 0; i < registrations.size(); i++) {
+				final RegisteredHistogram registration = registrations.get(i);
+				final DefaultReferenceSummaryRequest generic = registration.genericSummary();
+				if (generic == null) {
+					continue;
+				}
+				if (overrides == null) {
+					overrides = new ArrayList<>(registrations);
+				}
+				final HistogramRequest request = registration.request();
+				final ReferenceSchemaContract referenceSchema = request.referenceSchema();
+				overrides.set(i, specific == null ?
+					createHistogramRegistration(
+						request, applyToSchema(generic.facetSorter(), referenceSchema),
+						applyToSchema(generic.groupPredicate(), referenceSchema), generic.groupEntityRequirement()
+					) :
+					createHistogramRegistration(
+						request, specific.facetSorter(), specific.groupPredicate(), specific.groupEntityRequirement()
+					)
+				);
 			}
-			return this.defaultRequest == null
-				? null
-				: applyToSchema(this.defaultRequest.groupPredicate(), specific.referenceSchema());
+			if (overrides != null) {
+				if (resolved == null) {
+					resolved = new LinkedHashMap<>(this.histogramRequests);
+				}
+				resolved.put(entry.getKey(), overrides);
+			}
 		}
-		if (this.defaultRequest == null) {
-			return null;
-		}
-		// histogramRequests is the only place this producer keeps the reference schema for
-		// references not registered in referenceSummaryRequests — guaranteed to carry an entry
-		// because the accumulator only reaches this resolver while iterating its own keys.
-		final List<HistogramRequest> requests = this.histogramRequests.get(referenceName);
-		if (requests == null || requests.isEmpty()) {
-			return null;
-		}
-		return applyToSchema(this.defaultRequest.groupPredicate(), requests.get(0).referenceSchema());
+		return resolved == null ? this.histogramRequests : resolved;
 	}
 
 	/**
-	 * Resolves the effective {@link ReferenceSummaryRequest} for a given reference schema by merging the
-	 * explicit per-reference request (if registered) with the {@link #defaultRequest} fallback.
+	 * Resolves the {@link ReferenceSummaryRequest} governing the passed reference schema.
+	 *
+	 * A reference-specific summary constraint - `referenceSummaryOfReference` / `facetSummaryOfReference` - governs
+	 * the reference it names **entirely**: it must define all of its own requirements and inherits nothing from
+	 * a generic `referenceSummary` / `facetSummary` written beside it, which is what the class javadoc of
+	 * {@link ReferenceSummary} and {@link io.evitadb.api.query.require.FacetSummary} has always promised. The generic
+	 * constraint keeps governing every reference that has no specific constraint of its own, and
+	 * {@link #buildFromDefault(ReferenceSchemaContract, AtomicInteger)} derives its per-schema request for them.
+	 *
+	 * @param referenceSchema schema of the reference the summary is being computed for
+	 * @param counter         running order counter for the requests derived from the generic constraint
+	 * @return the governing request; never NULL, because the caller only reaches this method for references either
+	 *         constraint covers
 	 */
 	@Nonnull
 	private ReferenceSummaryRequest resolveReferenceRequest(
@@ -526,57 +846,7 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 		final ReferenceSummaryRequest specific = this.referenceSummaryRequests.get(
 			referenceSchema.getName()
 		);
-		if (specific != null) {
-			return this.defaultRequest == null ? specific : mergeSpecificWithDefault(specific);
-		}
-		return buildFromDefault(referenceSchema, counter);
-	}
-
-	/**
-	 * Overlays the reference-specific request onto {@link #defaultRequest}, combining entity fetches and
-	 * falling back to per-schema predicates/sorters derived from the default whenever the specific request
-	 * does not supply its own.
-	 */
-	@Nonnull
-	private ReferenceSummaryRequest mergeSpecificWithDefault(
-		@Nonnull ReferenceSummaryRequest specific
-	) {
-		// caller in resolveReferenceRequest guards against null defaultRequest; pin the invariant here
-		final DefaultReferenceSummaryRequest fallback = Objects.requireNonNull(this.defaultRequest);
-		final ReferenceSchemaContract schema = specific.referenceSchema();
-
-		// combine entity-fetch requirements: specific extends default when both exist, else use default's
-		final EntityFetch combinedFacetEntityRequirement = specific.facetEntityRequirement() == null
-			? fallback.facetEntityRequirement()
-			: specific.facetEntityRequirement().combineWith(fallback.facetEntityRequirement());
-		final EntityGroupFetch combinedGroupEntityRequirement = specific.groupEntityRequirement() == null
-			? fallback.groupEntityRequirement()
-			: specific.groupEntityRequirement().combineWith(fallback.groupEntityRequirement());
-
-		final IntPredicate facetPredicate = specific.facetPredicate() != null
-			? specific.facetPredicate()
-			: applyToSchema(fallback.facetPredicate(), schema);
-		final IntPredicate groupPredicate = specific.groupPredicate() != null
-			? specific.groupPredicate()
-			: applyToSchema(fallback.groupPredicate(), schema);
-		final NestedContextSorter facetSorter = specific.facetSorter() != null
-			? specific.facetSorter()
-			: applyToSchema(fallback.facetSorter(), schema);
-		final NestedContextSorter groupSorter = specific.groupSorter() != null
-			? specific.groupSorter()
-			: applyToSchema(fallback.groupSorter(), schema);
-
-		return new ReferenceSummaryRequest(
-			specific.order(),
-			schema,
-			facetPredicate,
-			groupPredicate,
-			facetSorter,
-			groupSorter,
-			combinedFacetEntityRequirement,
-			combinedGroupEntityRequirement,
-			specific.facetStatisticsDepth()
-		);
+		return specific == null ? buildFromDefault(referenceSchema, counter) : specific;
 	}
 
 	/**
@@ -605,7 +875,8 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 
 	/**
 	 * Applies a nullable per-schema resolver to the given schema, returning `null` when the resolver is
-	 * absent. Lets the merge/build helpers express predicate and sorter fallbacks uniformly.
+	 * absent. Lets {@link #buildFromDefault(ReferenceSchemaContract, AtomicInteger)} express the predicate and
+	 * sorter derivation from the generic constraint uniformly.
 	 */
 	@Nullable
 	private static <R> R applyToSchema(
@@ -667,6 +938,10 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 		 * Impact calculator computes the potential entity count returned should the facet be selected as well.
 		 */
 		private final ImpactCalculator impactCalculator;
+		/**
+		 * Resolves the groups each facet is referenced under.
+		 */
+		private final FacetGroupOccurrences.Resolver facetGroupOccurrencesResolver;
 
 		/**
 		 * Method returns an index of fetched {@link EntityClassifier facet groups} indexed by their primary key
@@ -679,7 +954,7 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 		) {
 			final List<GroupAccumulator> accs = entry.getValue();
 			// Collectors.groupingBy never emits an empty bucket, so accs.get(0) matches the original findFirst() semantics
-			final GroupAccumulator groupAcc = accs.get(0);
+			final GroupAccumulator groupAcc = accs.getFirst();
 			// single pass: size the buffer optimistically and trim only if nulls were skipped
 			final int[] buffer = new int[accs.size()];
 			int count = 0;
@@ -714,7 +989,7 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 		) {
 			final List<GroupAccumulator> accs = entry.getValue();
 			// Collectors.groupingBy never emits an empty bucket, so accs.get(0) matches the original findFirst() semantics
-			final GroupAccumulator groupAcc = accs.get(0);
+			final GroupAccumulator groupAcc = accs.getFirst();
 			// collect distinct facet ids as primitives to avoid the Stream#distinct auto-boxing pipeline
 			final IntHashSet distinctFacetIds = new IntHashSet(32);
 			for (GroupAccumulator acc : accs) {
@@ -850,19 +1125,21 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 		 * @param theFacetStatistics map of facet statistics, where the key is the facet primary key and the value
 		 *                           is the facet accumulator
 		 * @param sorter             nested context sorter used for sorting the facets
+		 * @param context            the execution fabricating the summary
 		 * @return array of sorted facet primary keys
 		 */
 		@Nonnull
 		private static int[] getSortedFacets(
 			@Nonnull Map<Integer, FacetAccumulator> theFacetStatistics,
-			@Nonnull NestedContextSorter sorter
+			@Nonnull NestedContextSorter sorter,
+			@Nonnull QueryExecutionContext context
 		) {
 			final RoaringBitmapWriter<PersistentRoaringBitmap> writer = RoaringBitmapBackedBitmap.buildWriter();
 			// iterate the accumulators directly to read the facet id as primitive int — avoids boxing each Integer key
 			for (final FacetAccumulator facetAcc : theFacetStatistics.values()) {
 				writer.add(facetAcc.getFacetId());
 			}
-			return sorter.sortAndSlice(new BaseBitmap(writer.get()));
+			return sorter.sortAndSlice(new BaseBitmap(writer.get()), context);
 		}
 
 		/**
@@ -885,24 +1162,26 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 		 * @param sortedGroupIds the sorted group ids by reference name
 		 * @param o1             the first GroupAccumulator object to compare
 		 * @param o2             the second GroupAccumulator object to compare
+		 * @param groupOrder     nested ordering bound to the execution fabricating the summary
 		 * @return a negative integer, zero, or a positive integer as o1 is less than, equal to, or greater than o2
 		 */
 		private static int compareFacetGroupSummaries(
 			@Nonnull Map<String, Bitmap> groupIdIndex,
 			@Nonnull Map<String, int[]> sortedGroupIds,
 			@Nonnull GroupAccumulator o1,
-			@Nonnull GroupAccumulator o2
+			@Nonnull GroupAccumulator o2,
+			@Nonnull BiFunction<NestedContextSorter, Bitmap, int[]> groupOrder
 		) {
 			if (o1.getReferenceSchema() != o2.getReferenceSchema()) {
 				return Integer.compare(o1.getReferenceSummaryRequest().order(), o2.getReferenceSummaryRequest().order());
 			} else if (o1.getReferenceSummaryRequest().groupSorter() != null) {
 				final NestedContextSorter sorter = o1.getReferenceSummaryRequest().groupSorter();
-				// create sorted array using the sorter
 				final String referenceName = o1.getReferenceSummaryRequest().referenceSchema().getName();
-				final int[] sortedEntities = sortedGroupIds.computeIfAbsent(
-					referenceName,
-					theReferenceName -> sorter.sortAndSlice(groupIdIndex.get(theReferenceName))
-				);
+				int[] sortedEntities = sortedGroupIds.get(referenceName);
+				if (sortedEntities == null) {
+					sortedEntities = groupOrder.apply(sorter, groupIdIndex.get(referenceName));
+					sortedGroupIds.put(referenceName, sortedEntities);
+				}
 				return Integer.compare(
 					ArrayUtils.indexOf(Objects.requireNonNull(o1.getGroupId()), sortedEntities),
 					ArrayUtils.indexOf(Objects.requireNonNull(o2.getGroupId()), sortedEntities)
@@ -959,7 +1238,8 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 							referenceSummaryRequest,
 							gId,
 							this.countCalculator,
-							this.impactCalculator
+							this.impactCalculator,
+							this.facetGroupOccurrencesResolver
 						)
 					);
 					for (final FacetIdIndex facetIx : groupIx.getFacetIdIndexes().values()) {
@@ -990,9 +1270,15 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 					getFacetEntitiesIndexedByReferenceName(this.context, entityAcc.values());
 				final Map<String, Bitmap> groupIdIndex = getGroupIdsByReferenceName(entityAcc);
 				final Map<String, int[]> sortedGroupIds = createHashMap(groupIdIndex.size());
+				final QueryExecutionContext execution = this.context;
+				final BiFunction<NestedContextSorter, Bitmap, int[]> groupOrder = execution.isDryRun() ?
+					(sorter, groups) -> sorter.sortAndSlice(groups, execution) : NestedContextSorter::sortAndSlice;
 
 				final GroupAccumulator[] sortedGroups = entityAcc.values().toArray(new GroupAccumulator[0]);
-				Arrays.sort(sortedGroups, (o1, o2) -> compareFacetGroupSummaries(groupIdIndex, sortedGroupIds, o1, o2));
+				Arrays.sort(
+					sortedGroups,
+					(o1, o2) -> compareFacetGroupSummaries(groupIdIndex, sortedGroupIds, o1, o2, groupOrder)
+				);
 
 				final List<T> result = new ArrayList<>(sortedGroups.length);
 				for (final GroupAccumulator groupAcc : sortedGroups) {
@@ -1033,7 +1319,7 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 					// by leaving a null slot in the array and skipping it below
 					final FacetAccumulator[] orderedFacets;
 					if (facetSorter != null) {
-						final int[] sortedIds = getSortedFacets(theFacetStatistics, facetSorter);
+						final int[] sortedIds = getSortedFacets(theFacetStatistics, facetSorter, this.context);
 						orderedFacets = new FacetAccumulator[sortedIds.length];
 						for (int i = 0; i < sortedIds.length; i++) {
 							orderedFacets[i] = theFacetStatistics.get(sortedIds[i]);
@@ -1110,6 +1396,10 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 		 */
 		private final ImpactCalculator impactCalculator;
 		/**
+		 * Resolves the groups each facet is referenced under.
+		 */
+		private final FacetGroupOccurrences.Resolver facetGroupOccurrencesResolver;
+		/**
 		 * Contains statistic accumulator for each of the facet.
 		 */
 		private final Map<Integer, FacetAccumulator> facetStatistics = createLinkedHashMap(32);
@@ -1119,14 +1409,18 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 			@Nonnull ReferenceSummaryRequest referenceSummaryRequest,
 			@Nullable Integer groupId,
 			@Nonnull FacetCalculator countCalculator,
-			@Nonnull ImpactCalculator impactCalculator
+			@Nonnull ImpactCalculator impactCalculator,
+			@Nonnull FacetGroupOccurrences.Resolver facetGroupOccurrencesResolver
 		) {
 			this.referenceSchema = referenceSchema;
 			this.referenceSummaryRequest = referenceSummaryRequest;
 			this.groupId = groupId;
 			this.countCalculator = countCalculator;
-			this.impactCalculator = referenceSummaryRequest.facetStatisticsDepth() == FacetStatisticsDepth.COUNTS ?
-				ImpactCalculator.NO_IMPACT : impactCalculator;
+			this.facetGroupOccurrencesResolver = facetGroupOccurrencesResolver;
+			// gate on the depth that WANTS the impact, not on the one that does not: testing for COUNTS sent
+			// NONE - documented as the cheapest depth - down the same branch as IMPACT, the most expensive one
+			this.impactCalculator = referenceSummaryRequest.facetStatisticsDepth() == FacetStatisticsDepth.IMPACT ?
+				impactCalculator : ImpactCalculator.NO_IMPACT;
 		}
 
 		/**
@@ -1146,7 +1440,8 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 						requestedResolver.test(fId),
 						facetIx.getRecords(),
 						this.countCalculator,
-						this.impactCalculator
+						this.impactCalculator,
+						this.facetGroupOccurrencesResolver
 					);
 					if (facetAccumulator == null) {
 						return newAccumulator;
@@ -1203,10 +1498,24 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 		 */
 		private final ImpactCalculator impactCalculator;
 		/**
+		 * Resolves the groups the facet is referenced under.
+		 */
+		private final FacetGroupOccurrences.Resolver facetGroupOccurrencesResolver;
+		/**
+		 * The groups the facet is referenced under, resolved once all the indexes have been accumulated.
+		 */
+		@Nullable private FacetGroupOccurrences facetGroupOccurrences;
+		/**
 		 * Contains finished result formula so that {@link #getCount()} can be called multiple times without performance
 		 * penalty.
 		 */
 		private Formula resultFormula;
+		/**
+		 * The count of the entry, -1 until computed - the count formula is shared by the facets of the same relations
+		 * and its facet is replaced by every facet computed after this one, so the count is kept rather than
+		 * recomputed.
+		 */
+		private int count = -1;
 		/**
 		 * Contains bitmaps of all entity primary keys that posses this facet. All bitmaps need to be combined with OR
 		 * relation in order to get full entity primary key list.
@@ -1225,7 +1534,8 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 			boolean requested,
 			@Nonnull Bitmap facetEntityIds,
 			@Nonnull FacetCalculator countCalculator,
-			@Nonnull ImpactCalculator impactCalculator
+			@Nonnull ImpactCalculator impactCalculator,
+			@Nonnull FacetGroupOccurrences.Resolver facetGroupOccurrencesResolver
 		) {
 			this.referenceSchema = referenceSchema;
 			this.facetId = facetId;
@@ -1233,6 +1543,7 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 			this.requested = requested;
 			this.countCalculator = countCalculator;
 			this.impactCalculator = impactCalculator;
+			this.facetGroupOccurrencesResolver = facetGroupOccurrencesResolver;
 			this.facetEntityIds.add(facetEntityIds);
 		}
 
@@ -1240,13 +1551,26 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 		 * Produces final result of this accumulator.
 		 */
 		public FacetStatistics toFacetStatistics(@Nonnull EntityClassifier facetEntity) {
-			return new FacetStatistics(
-				facetEntity,
-				this.requested,
-				getCount(),
-				this.impactCalculator.calculateImpact(
+			return new FacetStatistics(facetEntity, this.requested, getCount(), getImpact());
+		}
+
+		/**
+		 * Returns the impact of adding the facet to the selection, which selects it in every group it is referenced
+		 * under - every entry of the facet predicts the same selection, so the first one computes the impact for all.
+		 *
+		 * @return the impact, NULL when it is not requested
+		 */
+		@Nullable
+		private RequestImpact getImpact() {
+			if (this.impactCalculator == ImpactCalculator.NO_IMPACT) {
+				// only the impact needs the groups the facet is referenced under, so they are not resolved at all
+				return null;
+			}
+			final FacetGroupOccurrences occurrences = getFacetGroupOccurrences();
+			return occurrences.computeImpactIfAbsent(
+				() -> this.impactCalculator.calculateImpact(
 					this.referenceSchema, this.facetId, this.facetGroupId, this.requested,
-					getEntityIdsArray()
+					getEntityIdsArray(), occurrences
 				)
 			);
 		}
@@ -1267,6 +1591,32 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 		}
 
 		/**
+		 * Returns the groups the facet is referenced under, resolved lazily - only after all the indexes have been
+		 * accumulated, because the entities referencing the facet under its own group come from all of them.
+		 */
+		@Nonnull
+		private FacetGroupOccurrences getFacetGroupOccurrences() {
+			FacetGroupOccurrences occurrences = this.facetGroupOccurrences;
+			if (occurrences == null) {
+				final Bitmap[] entityIds = getEntityIdsArray();
+				occurrences = this.facetGroupOccurrencesResolver.resolve(
+					this.referenceSchema, this.facetId, this.facetGroupId,
+					entityIds.length == 1 ?
+						entityIds[0] :
+						new BaseBitmap(
+							PersistentRoaringBitmap.or(
+								Arrays.stream(entityIds)
+									.map(RoaringBitmapBackedBitmap::getRoaringBitmap)
+									.toArray(PersistentRoaringBitmap[]::new)
+							)
+						)
+				);
+				this.facetGroupOccurrences = occurrences;
+			}
+			return occurrences;
+		}
+
+		/**
 		 * Combines two FacetAccumulator together. It adds everything from the `otherAccumulator` to self
 		 * instance and returns self.
 		 */
@@ -1275,26 +1625,40 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 			Assert.isPremiseValid(this.requested == otherAccumulator.requested, ERROR_SANITY_CHECK);
 			this.facetEntityIds.addAll(otherAccumulator.getFacetEntityIds());
 			this.facetEntityIdsArray = null;
+			this.facetGroupOccurrences = null;
+			this.count = -1;
 			return this;
 		}
 
 		/**
-		 * Returns true if there is at least one entity in the query result that has this facet.
+		 * Returns true if there is at least one entity in the query result that has this facet under the group of this
+		 * entry.
 		 */
 		public boolean hasAnyResults() {
 			return getCount() > 0;
 		}
 
 		/**
-		 * Returns count of all entities in the query response that has this facet.
+		 * Returns count of all entities in the query response that has this facet under the group of this entry - the
+		 * entries of a facet referenced under several groups each count the entities referencing it under their own
+		 * group.
 		 */
 		public int getCount() {
+			if (this.count < 0) {
+				this.count = computeCount();
+			}
+			return this.count;
+		}
+
+		/**
+		 * Computes count of all entities in the query response that has this facet under the group of this entry.
+		 */
+		private int computeCount() {
 			if (this.resultFormula == null) {
 				// we need to combine all collected facet formulas and then AND them with base formula to get rid
 				// of entity primary keys that haven't passed the filter logic
 				this.resultFormula = this.countCalculator.createCountFormula(
-					this.referenceSchema, this.facetId, this.facetGroupId,
-					getEntityIdsArray()
+					this.referenceSchema, this.facetId, this.facetGroupId, getEntityIdsArray()
 				);
 			}
 			// this is the most expensive call in this very class
@@ -1378,7 +1742,7 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 		) {
 			if (this.entityFetcherFunction == null) {
 				this.entityFetcherFunction = referenceSchema.isReferencedEntityTypeManaged() ?
-					facetIds -> createFetcherFunction(context, this.facetEntityRequirement)
+					facetIds -> createFetcherFunction(context, this.facetEntityRequirement, this.facetPredicate)
 						.apply(context, referenceSchema.getReferencedEntityType(), facetIds) :
 					facetIds -> ENTITY_REFERENCE_CONVERTER
 						.apply(context, referenceSchema.getReferencedEntityType(), facetIds);
@@ -1401,7 +1765,7 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 		) {
 			if (this.entityGroupFetcherFunction == null) {
 				this.entityGroupFetcherFunction = referenceSchema.isReferencedGroupTypeManaged() ?
-					groupIds -> createFetcherFunction(context, this.groupEntityRequirement)
+					groupIds -> createFetcherFunction(context, this.groupEntityRequirement, this.groupPredicate)
 						.apply(context, Objects.requireNonNull(referenceSchema.getReferencedGroupType()), groupIds) :
 					groupIds -> ENTITY_REFERENCE_CONVERTER
 						.apply(context, Objects.requireNonNull(referenceSchema.getReferencedGroupType()), groupIds);
@@ -1430,6 +1794,58 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 	}
 
 	/**
+	 * Histogram with specific controls or a generic summary whose controls resolve at fabrication.
+	 *
+	 * @param request the histogram parameters and processing scopes
+	 * @param facetSorter the sort order for tied boundary candidates, or null for PK order
+	 * @param groupPredicate limits the groups considered by this histogram, or null for all groups
+	 * @param groupFetcher fetches groups created by this histogram, or null for bare group references
+	 * @param genericSummary the declaring generic summary, or null when controls are resolved
+	 */
+	record RegisteredHistogram(
+		@Nonnull HistogramRequest request,
+		@Nullable NestedContextSorter facetSorter,
+		@Nullable IntPredicate groupPredicate,
+		@Nullable HistogramGroupFetcher groupFetcher,
+		@Nullable DefaultReferenceSummaryRequest genericSummary
+	) {
+		/**
+		 * Identifies registrations with the controls captured from a specific summary.
+		 *
+		 * @return whether this registration has no generic summary to resolve
+		 */
+		boolean referenceSpecific() {
+			return this.genericSummary == null;
+		}
+	}
+
+	/**
+	 * Group content and locale information captured from a summary that requests histogram group entities.
+	 *
+	 * @param requirement the group entity requirements
+	 * @param predicate the summary's group predicate, which can specify the group's locale
+	 */
+	record HistogramGroupFetcher(@Nonnull EntityGroupFetch requirement, @Nullable IntPredicate predicate) {
+		/**
+		 * Fetches the requested group bodies using the same enrichment as facet group content.
+		 *
+		 * @param context the executing query
+		 * @param referenceSchema the reference whose group entities to load
+		 * @param groupIds the groups that need bodies
+		 * @return the loaded group entities
+		 */
+		@Nonnull
+		EntityClassifier[] fetch(
+			@Nonnull QueryExecutionContext context,
+			@Nonnull ReferenceSchemaContract referenceSchema,
+			@Nonnull int[] groupIds
+		) {
+			return createFetcherFunction(context, this.requirement, this.predicate)
+				.apply(context, Objects.requireNonNull(referenceSchema.getReferencedGroupType()), groupIds);
+		}
+	}
+
+	/**
 	 * Immutable descriptor of a single `histogramStatistics` request registered against a reference by the
 	 * translator. Holds everything the computer needs to derive bucket data at fabrication time without
 	 * having to re-inspect the request tree.
@@ -1440,6 +1856,9 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 	 * @param behavior         histogram-behavior flag controlling bucket layout and empty-bucket suppression
 	 * @param locale           locale used to pick the correct {@code FilterIndex} when the source attribute is
 	 *                         localized; `null` otherwise
+	 * @param scopes           processing scopes in which to compute the histogram - every searched scope, or the
+	 *                         scope of an enclosing require-level `inScope`; two requests for one histogram must
+	 *                         carry equal sets
 	 * @param valueDescriptor  resolved metadata about the source attribute (entity vs reference, type, default)
 	 * @param entityFetch              optional `EntityFetch` controlling boundary entity richness; `null` → plain
 	 *                                 {@code EntityReference} classifier
@@ -1454,6 +1873,7 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 		int bucketCount,
 		@Nonnull HistogramBehavior behavior,
 		@Nullable Locale locale,
+		@Nonnull Set<Scope> scopes,
 		@Nonnull HistogramValueDescriptor valueDescriptor,
 		@Nullable EntityFetch entityFetch,
 		@Nonnull Map<Integer, RequestedBucketRange> requestedRangesByGroupPk
@@ -1479,6 +1899,68 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 		@Nullable BigDecimal from,
 		@Nullable BigDecimal to
 	) {
+	}
+
+	/**
+	 * The settings a single summary constraint declares, in the shape they were written in. It exists purely so
+	 * that two constraints aimed at one target can be compared: the built request carries predicates and sorters,
+	 * which are lambdas and never equal even when two constraints are identical.
+	 *
+	 * @param statisticsDepth            requested depth of the computed statistics
+	 * @param referenceEntityRequirement body of the referenced entity, `null` when only references are returned
+	 * @param groupEntityRequirement     body of the group entity, `null` when only group references are returned
+	 * @param filterBy                   filter narrowing the individual references, `null` when none was declared
+	 * @param filterGroupBy              filter narrowing the reference groups, `null` when none was declared
+	 * @param orderBy                    order of the individual references, `null` when none was declared
+	 * @param orderGroupBy               order of the reference groups, `null` when none was declared
+	 */
+	public record SummaryDeclaration(
+		@Nonnull FacetStatisticsDepth statisticsDepth,
+		@Nullable EntityFetch referenceEntityRequirement,
+		@Nullable EntityGroupFetch groupEntityRequirement,
+		@Nullable FilterBy filterBy,
+		@Nullable FilterGroupBy filterGroupBy,
+		@Nullable OrderBy orderBy,
+		@Nullable OrderGroupBy orderGroupBy
+	) {
+
+		/**
+		 * Names the parts on which this declaration and the passed one disagree, so that the refusal can say what
+		 * the client has to reconcile instead of merely that something differs.
+		 *
+		 * @param another the competing declaration
+		 * @return a human readable enumeration of the differing parts
+		 */
+		@Nonnull
+		public String describeDifference(@Nonnull SummaryDeclaration another) {
+			final StringBuilder result = new StringBuilder(128);
+			appendDifference(result, "statistics depth", this.statisticsDepth, another.statisticsDepth);
+			appendDifference(result, "entity body", this.referenceEntityRequirement, another.referenceEntityRequirement);
+			appendDifference(result, "group entity body", this.groupEntityRequirement, another.groupEntityRequirement);
+			appendDifference(result, "filterBy", this.filterBy, another.filterBy);
+			appendDifference(result, "filterGroupBy", this.filterGroupBy, another.filterGroupBy);
+			appendDifference(result, "orderBy", this.orderBy, another.orderBy);
+			appendDifference(result, "orderGroupBy", this.orderGroupBy, another.orderGroupBy);
+			return result.toString();
+		}
+
+		/**
+		 * Appends `<name> (<first> and <second>)` to the builder when the two values differ.
+		 */
+		private static void appendDifference(
+			@Nonnull StringBuilder result,
+			@Nonnull String name,
+			@Nullable Object first,
+			@Nullable Object second
+		) {
+			if (!Objects.equals(first, second)) {
+				if (!result.isEmpty()) {
+					result.append(", ");
+				}
+				result.append(name).append(" (").append(first).append(" and ").append(second).append(')');
+			}
+		}
+
 	}
 
 }

@@ -1,15 +1,9 @@
 package io.evitadb.roaringbitmap;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.roaringbitmap.ArrayContainer.DEFAULT_MAX_SIZE;
 import static io.evitadb.roaringbitmap.ValidationRangeConsumer.Value.ABSENT;
 import static io.evitadb.roaringbitmap.ValidationRangeConsumer.Value.PRESENT;
+import static org.junit.jupiter.api.Assertions.*;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.DisplayName;
@@ -180,7 +174,7 @@ public class TestRunContainer {
 
 		// this test is not checking runcontainer flip if "add" has converted
 		// a runcontainer to an array or bitmap container. Flag this as requiring thought, if it happens
-		assertTrue(container instanceof RunContainer);
+		assertInstanceOf(RunContainer.class, container);
 
 		Container result = container.inot(rangeStart, rangeEnd);
 		checker.flip(rangeStart, rangeEnd);
@@ -204,7 +198,7 @@ public class TestRunContainer {
 		int rangeStart = (int) generator.nextDouble() * (65536 - rangeSize);
 		int rangeEnd = rangeStart + rangeSize;
 
-		assertTrue(container instanceof RunContainer);
+		assertInstanceOf(RunContainer.class, container);
 
 		Container result = container.not(rangeStart, rangeEnd);
 		checker.flip(rangeStart, rangeEnd);
@@ -1860,7 +1854,7 @@ public class TestRunContainer {
 			Container result = container.not(15000, 25000);
 
 			// this result should stay as a run container.
-			assertTrue(result instanceof RunContainer);
+			assertInstanceOf(RunContainer.class, result);
 		}
 
 		@Test
@@ -2546,10 +2540,10 @@ public class TestRunContainer {
 		public void orFullToRunContainer() {
 			Container rc = Container.rangeOfOnes(0, 1 << 15);
 			Container half = new BitmapContainer(1 << 15, 1 << 16);
-			assertTrue(rc instanceof RunContainer);
+			assertInstanceOf(RunContainer.class, rc);
 			Container result = rc.or(half);
 			assertEquals(1 << 16, result.getCardinality());
-			assertTrue(result instanceof RunContainer);
+			assertInstanceOf(RunContainer.class, result);
 		}
 
 		@Test
@@ -2557,10 +2551,10 @@ public class TestRunContainer {
 		public void orFullToRunContainer2() {
 			Container rc = Container.rangeOfOnes((1 << 10) - 200, 1 << 16);
 			Container half = new ArrayContainer(0, 1 << 10);
-			assertTrue(rc instanceof RunContainer);
+			assertInstanceOf(RunContainer.class, rc);
 			Container result = rc.or(half);
 			assertEquals(1 << 16, result.getCardinality());
-			assertTrue(result instanceof RunContainer);
+			assertInstanceOf(RunContainer.class, result);
 		}
 
 		@Test
@@ -2568,10 +2562,10 @@ public class TestRunContainer {
 		public void orFullToRunContainer3() {
 			Container rc = Container.rangeOfOnes(0, 1 << 15);
 			Container half = Container.rangeOfOnes((1 << 15) - 200, 1 << 16);
-			assertTrue(rc instanceof RunContainer);
+			assertInstanceOf(RunContainer.class, rc);
 			Container result = rc.or(half);
 			assertEquals(1 << 16, result.getCardinality());
-			assertTrue(result instanceof RunContainer);
+			assertInstanceOf(RunContainer.class, result);
 		}
 
 		@Test
@@ -2664,7 +2658,7 @@ public class TestRunContainer {
 			assertEquals(-1, rbc.getCardinality());
 			Container repaired = rbc.repairAfterLazy();
 			assertEquals(1 << 16, repaired.getCardinality());
-			assertTrue(repaired instanceof RunContainer);
+			assertInstanceOf(RunContainer.class, repaired);
 		}
 
 		@Test
@@ -2674,7 +2668,7 @@ public class TestRunContainer {
 			ArrayContainer ac = new ArrayContainer(0, 1 << 10);
 			Container rbc = rc.lazyOR(ac);
 			assertEquals(1 << 16, rbc.getCardinality());
-			assertTrue(rbc instanceof RunContainer);
+			assertInstanceOf(RunContainer.class, rbc);
 		}
 
 		@Test
@@ -2686,8 +2680,8 @@ public class TestRunContainer {
 			Container iresult = rc.lazyIOR(rc2);
 			assertEquals(1 << 16, result.getCardinality());
 			assertEquals(1 << 16, iresult.getCardinality());
-			assertTrue(result instanceof RunContainer);
-			assertTrue(iresult instanceof RunContainer);
+			assertInstanceOf(RunContainer.class, result);
+			assertInstanceOf(RunContainer.class, iresult);
 		}
 
 		@Test
@@ -2802,8 +2796,8 @@ public class TestRunContainer {
 
 			// size ordering preference for rc: run, bitmap, array
 
-			assertTrue(bc instanceof ArrayContainer);
-			assertTrue(rc instanceof RunContainer);
+			assertInstanceOf(ArrayContainer.class, bc);
+			assertInstanceOf(RunContainer.class, rc);
 			int rcSize = rc.getCardinality();
 			int bcSize = bc.getCardinality();
 
@@ -2846,8 +2840,8 @@ public class TestRunContainer {
 
 			// size ordering preference for rc: run, array, bitmap
 
-			assertTrue(bc instanceof ArrayContainer);
-			assertTrue(rc instanceof RunContainer);
+			assertInstanceOf(ArrayContainer.class, bc);
+			assertInstanceOf(RunContainer.class, rc);
 			int rcSize = rc.getCardinality();
 			int bcSize = bc.getCardinality();
 
@@ -2893,8 +2887,8 @@ public class TestRunContainer {
 			// very small array.
 			bc = bc.add((char) 1).add((char) 2).add((char) 3).add((char) 4).add((char) 5);
 
-			assertTrue(bc instanceof ArrayContainer);
-			assertTrue(rc instanceof RunContainer);
+			assertInstanceOf(ArrayContainer.class, bc);
+			assertInstanceOf(RunContainer.class, rc);
 			int rcSize = rc.getCardinality();
 			int bcSize = bc.getCardinality();
 
@@ -3500,6 +3494,45 @@ public class TestRunContainer {
 		}
 
 		@Test
+		@DisplayName("limit(0) empties the container, whichever value the first run starts at")
+		public void limitToZero() {
+			// the truncation arithmetic subtracts the whole first run plus one, so at a limit of zero the
+			// stored length underflows to `(char) -1` and the container comes back holding one run of 65,536
+			// values. Where the first run starts at 0 that silently reports the *full* chunk; where it starts
+			// higher the run overruns the chunk entirely - `last()` answers above 65,535 and anything that
+			// indexes a 1,024-word form by it, `toBitmapContainer()` and `hashCode()` among them, walks off the
+			// end. Both shapes are checked because only the second one announces itself.
+			for (final int firstValue : new int[]{0, 100}) {
+				final RunContainer container = new RunContainer();
+				container.add((char) firstValue);
+				container.add((char) (firstValue + 1));
+				container.add((char) (firstValue + 400));
+
+				final Container limited = container.limit(0);
+				assertEquals(0, limited.getCardinality(), "limit(0) kept values, first run at " + firstValue);
+				assertTrue(limited.isEmpty(), "limit(0) is not empty, first run at " + firstValue);
+				assertEquals(0, limited.toBitmapContainer().getCardinality());
+				assertEquals(new RunContainer().hashCode(), limited.hashCode());
+			}
+		}
+
+		@Test
+		@DisplayName("limit(0) agrees with the other two encodings")
+		public void limitToZeroAgreesAcrossEncodings() {
+			Container array = new ArrayContainer();
+			Container run = new RunContainer();
+			Container bitmap = new BitmapContainer();
+			for (int value = 0; value < 5000; value++) {
+				array = array.add((char) (100 + value));
+				run = run.add((char) (100 + value));
+				bitmap = bitmap.add((char) (100 + value));
+			}
+			assertEquals(0, array.limit(0).getCardinality());
+			assertEquals(0, bitmap.limit(0).getCardinality());
+			assertEquals(0, run.limit(0).getCardinality());
+		}
+
+		@Test
 		@DisplayName("rank counts values up to the given key")
 		public void rank() {
 			RunContainer container = new RunContainer();
@@ -3519,7 +3552,7 @@ public class TestRunContainer {
 		public void charRangeRank() {
 			Container container = new RunContainer();
 			container = container.add(16, 32);
-			assertTrue(container instanceof RunContainer);
+			assertInstanceOf(RunContainer.class, container);
 			// results in correct value: 16
 			// assertEquals(16, container.toBitmapContainer().rank((char) 32));
 			assertEquals(16, container.rank((char) 32));
@@ -4268,14 +4301,14 @@ public class TestRunContainer {
 			RunContainer rc = new RunContainer();
 			rc.iadd(0, DEFAULT_MAX_SIZE / 2);
 			Container ac = rc.toBitmapOrArrayContainer(rc.getCardinality());
-			assertTrue(ac instanceof ArrayContainer);
+			assertInstanceOf(ArrayContainer.class, ac);
 			assertEquals(DEFAULT_MAX_SIZE / 2, ac.getCardinality());
 			for (char k = 0; k < DEFAULT_MAX_SIZE / 2; ++k) {
 				assertTrue(ac.contains(k));
 			}
 			rc.iadd(DEFAULT_MAX_SIZE / 2, 2 * DEFAULT_MAX_SIZE);
 			Container bc = rc.toBitmapOrArrayContainer(rc.getCardinality());
-			assertTrue(bc instanceof BitmapContainer);
+			assertInstanceOf(BitmapContainer.class, bc);
 			assertEquals(2 * DEFAULT_MAX_SIZE, bc.getCardinality());
 			for (char k = 0; k < 2 * DEFAULT_MAX_SIZE; ++k) {
 				assertTrue(bc.contains(k));
@@ -4320,5 +4353,44 @@ public class TestRunContainer {
 			assertEquals(container, newContainer);
 			assertEquals(container.serializedSizeInBytes(), newContainer.serializedSizeInBytes());
 		}
+	}
+
+	/**
+	 * Ports upstream #895's `runAndNotArrayRemovesAValueInsideARun` scenario.
+	 */
+	@Test
+	public void runAndNotArrayRemovesAValueInsideARun() {
+		// from CRoaring's mixed_container_unit.c (run_array_andnot_bug_test)
+		int[] runContents = {
+			196608, 196611, 196612, 196613, 196616, 196619, 196621, 196623, 196628,
+			196629, 196630, 196631, 196632, 196633, 196634, 196635, 196636, 196638,
+			196639, 196640, 196641, 196642, 196644, 196645, 196646, 196647, 196648,
+			196649, 196650, 196652, 196653, 196654, 196656, 196658, 196659, 196660,
+			196662, 196663, 196664, 196665, 196666, 196667, 196669, 196670, 196671,
+			196672, 196673, 196674, 196675, 196677, 196678, 196679, 196680, 196682,
+			196684, 196685, 196686, 196688, 196689, 196690, 196691, 196692, 196693,
+			196694, 196695, 196697, 196698, 196699, 196700, 196701, 196702, 196703,
+			196704, 196705, 196706, 196707, 196708, 196709, 196710, 196711, 196712,
+			196713, 196714, 196715, 196717, 196719, 196720, 196722, 196723, 196725,
+			196726, 196727, 196728, 196729
+		};
+		int[] arrayContents = {196722, 196824, 196989};
+		Container run = new RunContainer();
+		for (int v : runContents) {
+			run = run.add((char) (v % 65536));
+		}
+		assertTrue(run instanceof RunContainer);
+		Container array = new ArrayContainer();
+		for (int v : arrayContents) {
+			array = array.add((char) (v % 65536));
+		}
+		Container result = run.andNot((ArrayContainer) array);
+		assertFalse(result.contains((char) (196722 % 65536)));
+		assertEquals(runContents.length - 1, result.getCardinality());
+		for (int v : runContents) {
+			assertEquals(v != 196722, result.contains((char) (v % 65536)));
+		}
+		Container inPlace = run.clone().iandNot((ArrayContainer) array);
+		assertEquals(result, inPlace);
 	}
 }

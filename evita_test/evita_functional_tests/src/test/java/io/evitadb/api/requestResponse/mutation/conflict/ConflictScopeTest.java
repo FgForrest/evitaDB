@@ -57,6 +57,7 @@ class ConflictScopeTest {
 	void shouldMapEveryConflictKeyToItsScope() {
 		assertEquals(ConflictScope.CATALOG, new CatalogConflictKey("catalog").conflictScope());
 		assertEquals(ConflictScope.COLLECTION, new CollectionConflictKey("Product").conflictScope());
+		assertEquals(ConflictScope.COLLECTION_SCHEMA, new EntitySchemaConflictKey("Product").conflictScope());
 		assertEquals(ConflictScope.ENTITY, new EntityConflictKey("Product", 1).conflictScope());
 		assertEquals(ConflictScope.ATTRIBUTE, new AttributeConflictKey("Product", 1, "code").conflictScope());
 		assertEquals(
@@ -102,6 +103,7 @@ class ConflictScopeTest {
 		final EnumSet<ConflictScope> produced = EnumSet.of(
 			new CatalogConflictKey("catalog").conflictScope(),
 			new CollectionConflictKey("Product").conflictScope(),
+			new EntitySchemaConflictKey("Product").conflictScope(),
 			new EntityConflictKey("Product", 1).conflictScope(),
 			new AttributeConflictKey("Product", 1, "code").conflictScope(),
 			new AssociatedDataConflictKey("Product", 1, "gallery").conflictScope(),

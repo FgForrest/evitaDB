@@ -41,10 +41,20 @@ import java.io.Serializable;
 
 /**
  * The `facetHaving` constraint filters entities based on faceted references, enabling drill-down navigation with statistical impact
- * calculations. It works similarly to {@link ReferenceHaving}, but is specifically designed for faceted filtering scenarios and integrates
- * with the {@code facetSummary} requirement to compute facet statistics and selection impact predictions. When placed inside a
- * {@link UserFilter} container, `facetHaving` participates in facet statistics calculations; when used outside {@code userFilter}, it
- * behaves identically to {@code referenceHaving}.
+ * calculations. It selects facets - the referenced entities - and returns the entities referencing them, combined by the facet group
+ * relations the query requests: by default, the selected facets of one group are combined by logical OR and the groups by logical AND
+ * (see {@link io.evitadb.api.query.require.FacetGroupsConjunction}, {@link io.evitadb.api.query.require.FacetGroupsDisjunction} and
+ * {@link io.evitadb.api.query.require.FacetGroupsNegation} - the last one excludes the entities referencing the selected facets of its
+ * groups). It integrates with the {@code facetSummary} requirement to compute facet statistics and selection impact predictions. When
+ * placed inside a {@link UserFilter} container, `facetHaving` participates in facet statistics calculations.
+ *
+ * The nested constraints select facets rather than references, which is where `facetHaving` differs from {@link ReferenceHaving}:
+ * a constraint on a reference attribute is evaluated over all references pointing to the facet together, pooled across the entities
+ * that hold them (for a reference that allows duplicates, the references sharing the same representative attribute values are pooled
+ * instead). `attributeEquals` selects a facet when at least one reference to it carries the value, `attributeIsNull` when none of them
+ * carries the attribute, and an entity is matched through a selected facet whether or not its own reference satisfies the constraint.
+ * Reading the constraints per facet keeps the result consistent with the facet statistics, which are counted per facet;
+ * {@link ReferenceHaving} evaluates its constraints against each single reference instead.
  *
  * This constraint is a {@link FacetConstraint}, marking it as part of evitaDB's faceted filtering subsystem. Facets are a specialized type
  * of reference used for drill-down navigation in e-commerce applications (e.g., filtering products by brand, color, or category).
@@ -102,8 +112,9 @@ import java.io.Serializable;
  *
  * ## Behavior Outside UserFilter
  *
- * When `facetHaving` is used outside {@link UserFilter}, it behaves identically to {@link ReferenceHaving}. It filters entities based on the
- * specified reference constraints, but does **not** participate in facet statistics calculations:
+ * When `facetHaving` is used outside {@link UserFilter}, it filters entities the same way - its nested constraints select facets, and the
+ * entities referencing them are combined by the facet group relations - but it does **not** participate in facet statistics
+ * calculations:
  *
  * ```
  * filterBy(
@@ -114,7 +125,32 @@ import java.io.Serializable;
  * )
  * ```
  *
- * This is functionally equivalent to `referenceHaving("brand", entityPrimaryKeyInSet(1, 5))`.
+ * It matches the same entities as `referenceHaving("brand", entityPrimaryKeyInSet(1, 5))` only when both brands belong to the same facet
+ * group (or to none) and no facet group relation is changed by the query: brands of two different groups are combined by logical AND.
+ *
+ * ## Facet Groups Belong to References
+ *
+ * The group of a facet is a property of the reference, not of the facet: each reference names its own group, so one
+ * facet may be referenced under several groups - one entity referencing it in group A, another one in group B or
+ * without a group. A selected facet takes part in every group it is referenced under in the searched scopes, each time
+ * with the entities referencing it under that group, and these groups are combined by their relations like the groups
+ * of any other selected facets: by default the facet referenced in groups A and B alone matches only the entities
+ * referencing it in both groups. The facet summary lists such a facet in each of its groups: each entry counts the
+ * entities referencing the facet under its own group, and the impact of every entry predicts the same selection. A
+ * catalog that wants a facet to act as a single option references it under a single group.
+ *
+ * A selected facet no entity of the searched scope references has no reference to take a group from, so it is a facet
+ * without a group there: its term matches no entity and follows the relations of the facets without a group - under the
+ * default conjunction it empties the result, under a disjunction it changes nothing, and under a negation it excludes
+ * nothing. The relations of the group the facet has in another scope do not apply. A query over several scopes that
+ * selects the facet once, for all of them, gives it the groups of every scope that references it, while the same
+ * selection placed in `inScope` containers composes the facet in each scope by the groups of that scope alone, so the
+ * two selections may return different entities.
+ *
+ * Only a filter consisting of exactly one {@link EntityPrimaryKeyInSet} - the way a client selects options by their
+ * primary keys - selects a facet the searched scope does not reference. Any other filter (reference attributes,
+ * {@link EntityHaving}, logical containers, a primary key set next to another constraint, or a filter including the
+ * children of hierarchical facets) selects among the facets the searched scope references only.
  *
  * ## Faceted Reference Filtering
  *
@@ -131,6 +167,10 @@ import java.io.Serializable;
  * - {@link EntityHaving} to filter on properties of the referenced entity.
  * - Attribute constraints to filter on reference attributes.
  * - {@code entityPrimaryKeyInSet} to filter by referenced entity primary keys.
+ *
+ * Facet keys, reference attributes and scopes are isolated from owner lookups by
+ * {@link SeparateEntityScopeContainer}, just as in {@link ReferenceHaving}. Its direct children retain the owner
+ * locale; only a nested {@link DifferentEntityFilterContainer} starts another locale level.
  *
  * ## Design Rationale
  *
@@ -161,7 +201,8 @@ import java.io.Serializable;
 	userDocsLink = "/documentation/query/filtering/references#facet-having",
 	supportedIn = ConstraintDomain.ENTITY
 )
-public class FacetHaving extends AbstractFilterConstraintContainer implements FacetConstraint<FilterConstraint> {
+public class FacetHaving extends AbstractFilterConstraintContainer
+	implements FacetConstraint<FilterConstraint>, SeparateEntityScopeContainer {
 	@Serial private static final long serialVersionUID = -4135466525683422992L;
 
 	private FacetHaving(@Nonnull Serializable[] arguments, @Nonnull FilterConstraint... children) {

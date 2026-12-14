@@ -39,6 +39,9 @@ import io.evitadb.api.requestResponse.data.mutation.price.UpsertPriceMutation;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
+import io.evitadb.api.requestResponse.schema.mutation.attribute.CreateAttributeSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.attribute.SetAttributeSchemaNullableMutation;
+import io.evitadb.api.requestResponse.schema.mutation.catalog.CreateEntitySchemaMutation;
 import io.evitadb.core.Evita;
 import io.evitadb.dataType.ContainerType;
 import io.evitadb.test.Entities;
@@ -221,7 +224,7 @@ class EvitaChangeCaptureTest implements EvitaTestSupport {
 			assertEquals(7, reverseCaptures.size());
 
 			// first mutation is transaction boundary mutation
-			assertInstanceOf(TransactionMutation.class, reverseCaptures.get(0).body());
+			assertInstanceOf(TransactionMutation.class, reverseCaptures.getFirst().body());
 
 			int index = Integer.MAX_VALUE;
 			for (ChangeCatalogCapture reverseCapture : reverseCaptures) {
@@ -248,7 +251,7 @@ class EvitaChangeCaptureTest implements EvitaTestSupport {
 			assertEquals(17, reverseCaptures.size());
 
 			// first mutation is transaction boundary mutation
-			assertInstanceOf(TransactionMutation.class, reverseCaptures.get(0).body());
+			assertInstanceOf(TransactionMutation.class, reverseCaptures.getFirst().body());
 
 			int index = Integer.MAX_VALUE;
 			for (ChangeCatalogCapture reverseCapture : reverseCaptures) {
@@ -295,7 +298,7 @@ class EvitaChangeCaptureTest implements EvitaTestSupport {
 			assertEquals(7, reverseCaptures.size());
 
 			// first mutation is transaction boundary mutation
-			assertInstanceOf(TransactionMutation.class, reverseCaptures.get(0).body());
+			assertInstanceOf(TransactionMutation.class, reverseCaptures.getFirst().body());
 
 			int index = Integer.MAX_VALUE;
 			for (ChangeCatalogCapture reverseCapture : reverseCaptures) {
@@ -484,7 +487,8 @@ class EvitaChangeCaptureTest implements EvitaTestSupport {
 					.build()
 			).toList();
 
-			assertEquals(4, brandSchemaReverseCaptures.size());
+			assertEquals(5, brandSchemaReverseCaptures.size());
+			assertInstanceOf(CreateEntitySchemaMutation.class, brandSchemaReverseCaptures.getLast().body());
 
 			for (ChangeCatalogCapture reverseCapture : brandSchemaReverseCaptures) {
 				assertEquals(Entities.BRAND, reverseCapture.entityType());
@@ -528,7 +532,11 @@ class EvitaChangeCaptureTest implements EvitaTestSupport {
 					.build()
 			).toList();
 
-			assertEquals(1, reverseSchemaCapturesAfterRename.size());
+			assertEquals(3, reverseSchemaCapturesAfterRename.size());
+			assertInstanceOf(
+				SetAttributeSchemaNullableMutation.class, reverseSchemaCapturesAfterRename.getFirst().body()
+			);
+			assertInstanceOf(CreateAttributeSchemaMutation.class, reverseSchemaCapturesAfterRename.get(1).body());
 
 			for (ChangeCatalogCapture reverseCapture : reverseSchemaCapturesAfterRename) {
 				assertEquals("brand_renamed", reverseCapture.entityType());
@@ -641,7 +649,7 @@ class EvitaChangeCaptureTest implements EvitaTestSupport {
 			).toList();
 
 			// the floor is inclusive: the anchor version's own header capture is the first one returned
-			assertEquals(priceTransactionHeader.version(), anchoredCaptures.get(0).version());
+			assertEquals(priceTransactionHeader.version(), anchoredCaptures.getFirst().version());
 			assertTrue(anchoredCaptures.stream().allMatch(capture -> capture.version() >= priceTransactionHeader.version()));
 			// and it is exactly the tail of the unanchored stream - nothing gained or lost by anchoring
 			assertEquals(

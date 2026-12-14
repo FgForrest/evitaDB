@@ -30,6 +30,7 @@ import io.evitadb.api.requestResponse.mutation.MutationPredicate;
 import io.evitadb.api.requestResponse.mutation.conflict.CollectionConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContext;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
+import io.evitadb.api.requestResponse.mutation.conflict.EntitySchemaConflictKey;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.builder.InternalSchemaBuilderHelper;
@@ -40,6 +41,7 @@ import io.evitadb.api.requestResponse.schema.mutation.EntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.LocalEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.NamedSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReflectedReferenceSchemaMutation;
 import io.evitadb.exception.GenericEvitaInternalError;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -87,13 +89,17 @@ public class ModifyEntitySchemaMutation
 		if (existingMutation instanceof ModifyEntitySchemaMutation modifyEntitySchemaMutation &&
 			this.name.equals(modifyEntitySchemaMutation.getName())
 		) {
-			final List<LocalEntitySchemaMutation> mutations = new ArrayList<>(this.schemaMutations.length);
-			mutations.addAll(Arrays.asList(this.schemaMutations));
+			// the existing mutation was collected first - its changes are the base the newer changes combine with
+			final LocalEntitySchemaMutation[] existingSchemaMutations = modifyEntitySchemaMutation.getSchemaMutations();
+			final List<LocalEntitySchemaMutation> mutations = new ArrayList<>(
+				existingSchemaMutations.length + this.schemaMutations.length
+			);
+			mutations.addAll(Arrays.asList(existingSchemaMutations));
 			final MutationImpact updated = addMutations(
 				currentCatalogSchema,
 				currentCatalogSchema.getEntitySchemaOrThrowException(this.name),
 				mutations,
-				modifyEntitySchemaMutation.getSchemaMutations()
+				this.schemaMutations
 			);
 			if (updated != MutationImpact.NO_IMPACT) {
 				final ModifyEntitySchemaMutation combinedMutation = new ModifyEntitySchemaMutation(
@@ -153,16 +159,17 @@ public class ModifyEntitySchemaMutation
 		return this.name;
 	}
 
+	/** Captures the collection edit and traverses its children under the same collection name. */
 	@Nonnull
 	@Override
 	public Stream<ChangeCatalogCapture> toChangeCatalogCapture(
 		@Nonnull MutationPredicate predicate,
-		@Nonnull ChangeCaptureContent content
+		@Nonnull ChangeCaptureContent content,
+		@Nullable String enclosingEntityType
 	) {
-		predicate.getContext().setEntityType(this.name);
 		return CatalogSchemaMutation.concatWithChildMutations(
-			CombinableCatalogSchemaMutation.super.toChangeCatalogCapture(predicate, content),
-			this.schemaMutations, predicate, content
+			CombinableCatalogSchemaMutation.super.toChangeCatalogCapture(predicate, content, enclosingEntityType),
+			this.schemaMutations, this.name, predicate, content
 		);
 	}
 
@@ -171,7 +178,18 @@ public class ModifyEntitySchemaMutation
 	public Stream<ConflictKey> collectConflictKeys(
 		@Nonnull ConflictGenerationContext context
 	) {
-		return Stream.of(new CollectionConflictKey(this.name));
+		// Introducing a reflection reads the source schema. A concurrent change of that source must conflict
+		// before WAL admission, even when each transaction's own snapshot independently has no new chain.
+		return Stream.concat(
+			Stream.of(new CollectionConflictKey(this.name)),
+			Arrays.stream(this.schemaMutations)
+				.filter(CreateReflectedReferenceSchemaMutation.class::isInstance)
+				.map(CreateReflectedReferenceSchemaMutation.class::cast)
+				.map(CreateReflectedReferenceSchemaMutation::getReferencedEntityType)
+				.filter(source -> !this.name.equals(source))
+				.distinct()
+				.map(EntitySchemaConflictKey::new)
+		);
 	}
 
 	@Nonnull

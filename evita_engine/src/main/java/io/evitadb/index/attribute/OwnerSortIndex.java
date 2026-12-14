@@ -43,6 +43,7 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeKeyW
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.SortIndexLeafPagePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.SortIndexLeafPageRemoval;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.SortIndexStoragePart;
+import io.evitadb.utils.VMLayout;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -110,7 +111,7 @@ public final class OwnerSortIndex extends SortIndex {
 	 */
 	@Nonnull
 	@SuppressWarnings({"rawtypes"})
-	private static InvertedIndex createOwnedTree(
+	static InvertedIndex createOwnedTree(
 		@Nonnull ComparatorSource[] comparatorBase,
 		@Nonnull Comparator comparator,
 		int indexedDecimalPlaces
@@ -174,7 +175,11 @@ public final class OwnerSortIndex extends SortIndex {
 	 * (`comparatorBase.length == 1 ? comparatorBase[0].type() : Comparable.class`) and combined comparator (direction +
 	 * NULL handling) {@link #createOwnedTree} uses, so the reloaded tree is indistinguishable from a freshly built one: the
 	 * persisted leaf values are ALREADY normalized (the base normalizes before the value-side hooks), so the identity
-	 * normalizer stores them verbatim, and the comparator orders those normalized keys.
+	 * normalizer stores them verbatim, and the comparator orders those normalized keys. Nothing here normalizes a raw
+	 * temporal value the pages of 2026.2 or an older release hold, nor re-sorts the localized texts or locales such a
+	 * release ordered by the bare collator or the language tag: the storage migration to protocol 9 rewrites every such
+	 * page before a catalog of that release loads. A catalog that reaches the load path with such pages otherwise -
+	 * only a development build of 2026.3 writes one - is not supported, and its values are read as they are stored.
 	 *
 	 * @param comparatorBase        one descriptor per element (a single entry for plain attributes)
 	 * @param referenceKey          owning reference discriminator, or `null` for the global index
@@ -203,7 +208,9 @@ public final class OwnerSortIndex extends SortIndex {
 			: createCombinedComparatorFor(attributeIndexKey.locale(), comparatorBase);
 		final Class<?> plainType = comparatorBase.length == 1 ? comparatorBase[0].type() : Comparable.class;
 		final InvertedIndex ownedTree = InvertedIndex.fromPersistedPages(
-			plainType, orderedPageSequences, perPageBuckets, highWaterPageSequence,
+			// a sort-only owner tree is private to this index and no subsystem can register as a consumer of its
+			// ids, so it never carries a value id column
+			plainType, orderedPageSequences, perPageBuckets, null, highWaterPageSequence,
 			Serializable.class::cast, comparator, indexedDecimalPlaces
 		);
 		// the positional sortedRecords façade is not persisted for a PAGED owner; reconstruct it from the reloaded tree
@@ -372,9 +379,10 @@ public final class OwnerSortIndex extends SortIndex {
 	/**
 	 * Internal constructor used by {@link #copyWithMergedValueSide} to wrap the already-merged (committed) sorted-records
 	 * façade and owned tree directly, instead of rebuilding them from arrays (preserves the structural sharing of the
-	 * underlying two-tree backing and the owned {@link InvertedIndex} across commits).
+	 * underlying two-tree backing and the owned {@link InvertedIndex} across commits), and by the load paths that build
+	 * the owned tree themselves.
 	 */
-	private OwnerSortIndex(
+	OwnerSortIndex(
 		@Nonnull ComparatorSource[] comparatorBase,
 		@Nullable RepresentativeReferenceKey referenceKey,
 		@Nonnull AttributeIndexKey attributeIndexKey,
@@ -390,6 +398,20 @@ public final class OwnerSortIndex extends SortIndex {
 	@Override
 	protected InvertedIndex valueTreeOrNull() {
 		return this.ownedTree;
+	}
+
+	/**
+	 * {@inheritDoc}
+	 *
+	 * The owned value tree is charged **in full**, values and record bitmaps included: this index built it and is the
+	 * only structure that reaches it. That is the whole difference from {@link SortIndexView}, which points at a tree
+	 * the enclosing {@code AttributeIndex} owns and charges nothing for it.
+	 */
+	@Override
+	public long getHeapSizeInBytes() {
+		// the ownedTree slot, on top of the base's own fields
+		return getSharedHeapSizeInBytes(VMLayout.current().referenceSize())
+			+ this.ownedTree.getHeapSizeInBytes();
 	}
 
 	@Nonnull

@@ -23,10 +23,11 @@
 
 package io.evitadb.api.query.parser.visitor;
 
+import io.evitadb.api.query.ConstraintArguments;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.OrderConstraint;
+import io.evitadb.api.query.QueryConstraints;
 import io.evitadb.api.query.RequireConstraint;
-import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.filter.FilterGroupBy;
 import io.evitadb.api.query.order.OrderBy;
@@ -37,7 +38,7 @@ import io.evitadb.api.query.parser.grammar.EvitaQLParser.*;
 import io.evitadb.api.query.parser.grammar.EvitaQLVisitor;
 import io.evitadb.api.query.require.*;
 import io.evitadb.dataType.Scope;
-import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
 
@@ -47,11 +48,11 @@ import java.io.Serializable;
 import java.util.Arrays;
 import java.util.Deque;
 import java.util.LinkedList;
+import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.stream.Collectors;
-import java.util.stream.StreamSupport;
 
-import static java.util.Optional.of;
 import static java.util.Optional.ofNullable;
 
 /**
@@ -81,6 +82,8 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	protected final EvitaQLValueTokenVisitor emptyHierarchicalEntityBehaviourValueTokenVisitor = EvitaQLValueTokenVisitor.withAllowedTypes(EmptyHierarchicalEntityBehaviour.class);
 	protected final EvitaQLValueTokenVisitor facetStatisticsDepthValueTokenVisitor = EvitaQLValueTokenVisitor.withAllowedTypes(FacetStatisticsDepth.class);
 	protected final EvitaQLFilterConstraintVisitor filterConstraintVisitor = new EvitaQLFilterConstraintVisitor();
+	protected final EvitaQLValueTokenVisitor hierarchyParentsBehaviourValueTokenVisitor =
+		EvitaQLValueTokenVisitor.withAllowedTypes(HierarchyParentsBehaviour.class);
 	protected final EvitaQLValueTokenVisitor histogramBehaviorValueTokenVisitor = EvitaQLValueTokenVisitor.withAllowedTypes(HistogramBehavior.class);
 	protected final EvitaQLValueTokenVisitor intValueTokenVisitor = EvitaQLValueTokenVisitor.withAllowedTypes(
 		byte.class,
@@ -93,37 +96,40 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 		Long.class
 	);
 	protected final EvitaQLValueTokenVisitor localeValueTokenVisitor = EvitaQLValueTokenVisitor.withAllowedTypes(String.class, Locale.class);
-	protected final EvitaQLValueTokenVisitor managedReferenceBehaviourValueTokenVisitor = EvitaQLValueTokenVisitor.withAllowedTypes(
-		ManagedReferencesBehaviour.class,
-		String.class,
-		String[].class,
-		Iterable.class
-	);
+	/**
+	 * Parses a leading value that may be a reference name or a managed-references behaviour.
+	 */
+	@Nonnull
+	protected final EvitaQLValueTokenVisitor managedReferenceBehaviourValueTokenVisitor =
+		EvitaQLValueTokenVisitor.withAllowedTypes(
+			ManagedReferencesBehaviour.class, String.class, String[].class, Iterable.class
+		);
+
+	/**
+	 * Parses a lone attribute-name argument, which can supply the entire list.
+	 */
+	@Nonnull
+	private final EvitaQLValueTokenVisitor attributeNamesValueTokenVisitor =
+		EvitaQLValueTokenVisitor.withAllowedTypes(String.class, Object[].class, Iterable.class);
 	protected final EvitaQLOrderConstraintVisitor orderConstraintVisitor = new EvitaQLOrderConstraintVisitor();
 	protected final EvitaQLValueTokenVisitor priceContentModeValueTokenVisitor = EvitaQLValueTokenVisitor.withAllowedTypes(PriceContentMode.class);
 	protected final EvitaQLValueTokenVisitor facetGroupRelationLevelValueTokenVisitor = EvitaQLValueTokenVisitor.withAllowedTypes(FacetGroupRelationLevel.class);
 	protected final EvitaQLValueTokenVisitor facetRelationTypeValueTokenVisitor = EvitaQLValueTokenVisitor.withAllowedTypes(FacetRelationType.class);
 	protected final EvitaQLValueTokenVisitor queryPriceModeValueTokenVisitor = EvitaQLValueTokenVisitor.withAllowedTypes(QueryPriceMode.class);
-	protected final EvitaQLValueTokenVisitor statisticsArgValueTokenVisitor = EvitaQLValueTokenVisitor.withAllowedTypes(StatisticsBase.class, StatisticsType.class);
+	protected final EvitaQLValueTokenVisitor statisticsArgValueTokenVisitor =
+		EvitaQLValueTokenVisitor.withAllowedTypes(
+			StatisticsBase.class, StatisticsType.class, StatisticsType[].class, Iterable.class
+		);
 	protected final EvitaQLValueTokenVisitor stringValueTokenVisitor = EvitaQLValueTokenVisitor.withAllowedTypes(String.class);
+	/**
+	 * Parses a list of strings. A bound array or collection is the whole list only when it is bound to a lone
+	 * parameter, so it is not an allowed item of a longer sequence.
+	 */
+	@Nonnull
 	protected final EvitaQLValueTokenVisitor stringValueListTokenVisitor = EvitaQLValueTokenVisitor.withAllowedTypes(
-		String.class,
-		String[].class,
-		Iterable.class
+		String.class
 	);
 	protected final EvitaQLValueTokenVisitor scopeValueTokenVisitor = EvitaQLValueTokenVisitor.withAllowedTypes(Scope.class);
-
-	@Nonnull
-	private static ManagedReferencesBehaviour toManagedReferencesBehaviour(@Nonnull Serializable arg) {
-		if (arg instanceof ManagedReferencesBehaviour theEnum) {
-			return theEnum;
-		} else if (arg instanceof EnumWrapper theEnumWrapper && theEnumWrapper.canBeMappedTo(ManagedReferencesBehaviour.class)) {
-			return theEnumWrapper.toEnum(ManagedReferencesBehaviour.class);
-		} else {
-			// return default
-			return ManagedReferencesBehaviour.ANY;
-		}
-	}
 
 	@Override
 	public RequireConstraint visitRequireContainerConstraint(RequireContainerConstraintContext ctx) {
@@ -131,9 +137,9 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 			ctx,
 			() -> {
 				if (ctx.args == null) {
-					return new Require();
+					return QueryConstraints.require();
 				}
-				return new Require(
+				return QueryConstraints.require(
 					ctx.args.requirements
 						.stream()
 						.map(hc -> visitChildConstraint(hc, RequireConstraint.class))
@@ -145,22 +151,14 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 
 	@Override
 	public RequireConstraint visitPageConstraint(PageConstraintContext ctx) {
-		final int pageNumber = ctx.args.pageNumber.accept(this.intValueTokenVisitor).asInt();
-		final int pageSize = ctx.args.pageSize.accept(this.intValueTokenVisitor).asInt();
+		final Integer pageNumber = ctx.args.pageNumber.accept(this.intValueTokenVisitor).asInt();
+		final Integer pageSize = ctx.args.pageSize.accept(this.intValueTokenVisitor).asInt();
 		final Spacing spacing = ctx.args.requireConstraint() == null ?
 			null :
-			of(ctx.args.requireConstraint().accept(this))
-				.map(it -> {
-					if (it instanceof final Spacing theSpacing) {
-						return theSpacing;
-					} else {
-						throw new EvitaSyntaxException(ctx, "Only `spacing` is accepted as third parameter of `page` require constraint!");
-					}
-				})
-				.orElseThrow(() -> new EvitaSyntaxException(ctx, "Only `spacing` is accepted as third parameter of `page` require constraint!"));
+			parseSpacing(ctx);
 		return parse(
 			ctx,
-			() -> new Page(
+			() -> QueryConstraints.page(
 				pageNumber,
 				pageSize,
 				spacing
@@ -172,16 +170,9 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitSpacingConstraint(SpacingConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new Spacing(
+			() -> QueryConstraints.spacing(
 				ctx.args.constraints.stream()
-					.map(it -> it.accept(this))
-					.map(it -> {
-						if (it instanceof SpacingGap theGap) {
-							return theGap;
-						} else {
-							throw new EvitaSyntaxException(ctx, "Only `gap` is accepted as parameter of `spacing` require constraint!");
-						}
-					})
+					.map(it -> visitChildConstraint(it, SpacingGap.class))
 					.toArray(SpacingGap[]::new)
 			)
 		);
@@ -191,9 +182,9 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitGapConstraint(GapConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new SpacingGap(
-				ctx.args.size.accept(this.intValueTokenVisitor).asInt(),
-				ExpressionFactory.parse(ctx.args.expression.accept(this.stringValueTokenVisitor).asString())
+			() -> QueryConstraints.gap(
+				ctx.args.size.accept(this.intValueTokenVisitor).asRequiredInt(),
+				ctx.args.expression.accept(this.stringValueTokenVisitor).asString()
 			)
 		);
 	}
@@ -202,7 +193,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitStripConstraint(StripConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new Strip(
+			() -> QueryConstraints.strip(
 				ctx.args.offset.accept(this.intValueTokenVisitor).asInt(),
 				ctx.args.limit.accept(this.intValueTokenVisitor).asInt()
 			)
@@ -215,9 +206,9 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 			ctx,
 			() -> {
 				if (ctx.args == null) {
-					return new EntityFetch();
+					return QueryConstraints.entityFetch();
 				}
-				return new EntityFetch(
+				return QueryConstraints.entityFetch(
 					ctx.args.requirements
 						.stream()
 						.map(c -> visitChildConstraint(c, EntityContentRequire.class))
@@ -233,9 +224,9 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 			ctx,
 			() -> {
 				if (ctx.args == null) {
-					return new EntityGroupFetch();
+					return QueryConstraints.entityGroupFetch();
 				}
-				return new EntityGroupFetch(
+				return QueryConstraints.entityGroupFetch(
 					ctx.args.requirements
 						.stream()
 						.map(c -> visitChildConstraint(c, EntityContentRequire.class))
@@ -251,9 +242,9 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 			ctx,
 			() -> {
 				if (ctx.args == null) {
-					return new AttributeContent();
+					return QueryConstraints.attributeContent();
 				}
-				return new AttributeContent(
+				return QueryConstraints.attributeContent(
 					ctx.args.classifiers.accept(this.stringValueListTokenVisitor).asStringArray()
 				);
 			}
@@ -264,7 +255,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitPriceContentConstraint(PriceContentConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new PriceContent(
+			() -> QueryConstraints.priceContent(
 				ctx.args.contentMode.accept(this.priceContentModeValueTokenVisitor).asEnum(PriceContentMode.class),
 				ctx.args.priceLists != null
 					? ctx.args.priceLists.accept(this.stringValueListTokenVisitor).asStringArray()
@@ -276,7 +267,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	@Nullable
 	@Override
 	public RequireConstraint visitPriceContentAllConstraint(PriceContentAllConstraintContext ctx) {
-		return parse(ctx, () -> new PriceContent(PriceContentMode.ALL));
+		return parse(ctx, () -> QueryConstraints.priceContent(PriceContentMode.ALL));
 	}
 
 	@Override
@@ -285,9 +276,9 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 			ctx,
 			() -> {
 				if (ctx.args == null) {
-					return new PriceContent(PriceContentMode.RESPECTING_FILTER);
+					return QueryConstraints.priceContent(PriceContentMode.RESPECTING_FILTER);
 				}
-				return new PriceContent(
+				return QueryConstraints.priceContent(
 					PriceContentMode.RESPECTING_FILTER,
 					ctx.args.values != null
 						? ctx.args.values.accept(this.stringValueListTokenVisitor).asStringArray()
@@ -303,1201 +294,729 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 			ctx,
 			() -> {
 				if (ctx.args == null) {
-					return new AssociatedDataContent();
+					return QueryConstraints.associatedDataContent();
 				}
-				return new AssociatedDataContent(
+				return QueryConstraints.associatedDataContent(
 					ctx.args.classifiers.accept(this.stringValueListTokenVisitor).asStringArray()
 				);
 			}
 		);
 	}
 
+	/**
+	 * Parses reference content for all reference names.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
 	@Override
-	public RequireConstraint visitAllRefsReferenceContentConstraint(AllRefsReferenceContentConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				if (ctx.args == null) {
-					return new ReferenceContent();
-				}
-				final ManagedReferencesBehaviour managedReferencesBehaviour = getManagedReferencesBehaviourAsEnum(
-					ctx.args.managedReferencesBehaviour
-				);
-				if (ctx.args.requirement != null) {
-					final RequireConstraint require = visitChildConstraint(ctx.args.requirement, EntityFetchRequire.class, EntityGroupFetch.class, ChunkingRequireConstraint.class);
-					if (require instanceof final EntityFetch entityFetch) {
-						return new ReferenceContent(
-							managedReferencesBehaviour, entityFetch, null
-						);
-					} else if (require instanceof final EntityGroupFetch entityGroupFetch) {
-						return new ReferenceContent(
-							managedReferencesBehaviour, null, entityGroupFetch
-						);
-					} else if (require instanceof final ChunkingRequireConstraint chunk) {
-						return new ReferenceContent(
-							managedReferencesBehaviour, (EntityFetch) null, null, chunk
-						);
-					} else {
-						throw new GenericEvitaInternalError("Should never happen!");
-					}
-				} else {
-					final RequireConstraint requirement1 = ctx.args.entityRequirement == null ? null : visitChildConstraint(ctx.args.entityRequirement, EntityFetch.class, EntityGroupFetch.class, ChunkingRequireConstraint.class);
-					final RequireConstraint requirement2 = ctx.args.groupEntityRequirement == null ? null : visitChildConstraint(ctx.args.groupEntityRequirement, EntityFetch.class, EntityGroupFetch.class, ChunkingRequireConstraint.class);
-					if (requirement1 instanceof EntityFetch entityFetch && requirement2 instanceof EntityGroupFetch entityGroupFetch) {
-						return new ReferenceContent(
-							managedReferencesBehaviour, entityFetch, entityGroupFetch
-						);
-					} else if (requirement1 instanceof EntityFetch entityFetch && requirement2 instanceof ChunkingRequireConstraint chunk) {
-						return new ReferenceContent(
-							managedReferencesBehaviour, entityFetch, null, chunk
-						);
-					} else if (requirement1 instanceof EntityGroupFetch entityGroupFetch && requirement2 instanceof ChunkingRequireConstraint chunk) {
-						return new ReferenceContent(
-							managedReferencesBehaviour, null, entityGroupFetch, chunk
-						);
-					} else {
-						return new ReferenceContent(managedReferencesBehaviour);
-					}
-				}
+	public RequireConstraint visitAllRefsReferenceContentConstraint(
+		@Nonnull AllRefsReferenceContentConstraintContext ctx
+	) {
+		return parse(ctx, () -> {
+			if (ctx.args == null) {
+				return new ReferenceContent();
 			}
+			return parseAllRefsReferenceContent(
+				ctx.args.managedReferencesBehaviour, false,
+				ctx.args.requirement, ctx.args.entityRequirement, ctx.args.groupEntityRequirement
+			);
+		});
+	}
+
+	/**
+	 * Parses variadic reference names and their fetch requirements.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitMultipleRefsReferenceContentConstraint(
+		@Nonnull MultipleRefsReferenceContentConstraintContext ctx
+	) {
+		return parse(ctx, () -> {
+			final ValueTokenContext leading = ctx.args.managedReferencesBehaviour;
+			final Object firstArg = leading == null ? null :
+				leading.accept(this.managedReferenceBehaviourValueTokenVisitor).getActualValue();
+			final ManagedReferencesBehaviour behaviour = leading == null || firstArg instanceof String
+				? ManagedReferencesBehaviour.ANY
+				: toManagedReferencesBehaviour(leading, firstArg);
+			final String[] classifiers = ctx.args.classifiers.accept(this.stringValueListTokenVisitor).asStringArray();
+			final String[] referenceNames = firstArg instanceof String name
+				? ArrayUtils.mergeArrays(new String[]{name}, classifiers)
+				: classifiers;
+			ConstraintArguments.requireNonNullItems(referenceNames, "referenceNames");
+
+			final ReferenceContentRequirements requirements = parseReferenceContentRequirements(
+				false, ctx.args.requirement, ctx.args.entityRequirement, ctx.args.groupEntityRequirement
+			);
+			return new ReferenceContent(
+				behaviour, referenceNames, requirements.entityFetch(), requirements.entityGroupFetch(),
+				requirements.chunk()
+			);
+		});
+	}
+
+	/**
+	 * Parses a single reference name with an optional managed-references behaviour.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitSingleRefReferenceContent1Constraint(
+		@Nonnull SingleRefReferenceContent1ConstraintContext ctx
+	) {
+		return parse(ctx, () -> parseSingleReferenceContent(
+			ctx.args.managedReferencesBehaviour, ctx.args.classifier,
+			null, null, false
+		));
+	}
+
+	/**
+	 * Parses a single reference name and multiple fetch or chunking requirements.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitSingleRefReferenceContent2Constraint(
+		@Nonnull SingleRefReferenceContent2ConstraintContext ctx
+	) {
+		return parse(ctx, () -> parseSingleReferenceContent(
+			ctx.args.managedReferencesBehaviour, ctx.args.classifier,
+			null, null, false, ctx.args.entityRequirement, ctx.args.groupEntityRequirement, ctx.args.requirement
+		));
+	}
+
+	/**
+	 * Parses filtered reference content with an optional fetch or chunking requirement.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitSingleRefReferenceContent3Constraint(
+		@Nonnull SingleRefReferenceContent3ConstraintContext ctx
+	) {
+		return parse(ctx, () -> parseSingleReferenceContent(
+			ctx.args.managedReferencesBehaviour, ctx.args.classifier,
+			ctx.args.filterBy, null, false, ctx.args.requirement
+		));
+	}
+
+	/**
+	 * Parses filtered reference content with multiple fetch or chunking requirements.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitSingleRefReferenceContent4Constraint(
+		@Nonnull SingleRefReferenceContent4ConstraintContext ctx
+	) {
+		return parse(ctx, () -> parseSingleReferenceContent(
+			ctx.args.managedReferencesBehaviour, ctx.args.classifier,
+			ctx.args.filterBy, null, false,
+			ctx.args.entityRequirement, ctx.args.groupEntityRequirement, ctx.args.requirement
+		));
+	}
+
+	/**
+	 * Parses ordered reference content with an optional fetch or chunking requirement.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitSingleRefReferenceContent5Constraint(
+		@Nonnull SingleRefReferenceContent5ConstraintContext ctx
+	) {
+		return parse(ctx, () -> parseSingleReferenceContent(
+			ctx.args.managedReferencesBehaviour, ctx.args.classifier,
+			null, ctx.args.orderBy, false, ctx.args.requirement
+		));
+	}
+
+	/**
+	 * Parses ordered reference content with multiple fetch or chunking requirements.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitSingleRefReferenceContent6Constraint(
+		@Nonnull SingleRefReferenceContent6ConstraintContext ctx
+	) {
+		return parse(ctx, () -> parseSingleReferenceContent(
+			ctx.args.managedReferencesBehaviour, ctx.args.classifier,
+			null, ctx.args.orderBy, false,
+			ctx.args.entityRequirement, ctx.args.groupEntityRequirement, ctx.args.requirement
+		));
+	}
+
+	/**
+	 * Parses filtered and ordered reference content with an optional fetch or chunking requirement.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitSingleRefReferenceContent7Constraint(
+		@Nonnull SingleRefReferenceContent7ConstraintContext ctx
+	) {
+		return parse(ctx, () -> parseSingleReferenceContent(
+			ctx.args.managedReferencesBehaviour, ctx.args.classifier,
+			ctx.args.filterBy, ctx.args.orderBy, false, ctx.args.requirement
+		));
+	}
+
+	/**
+	 * Parses filtered and ordered reference content with multiple fetch or chunking requirements.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitSingleRefReferenceContent8Constraint(
+		@Nonnull SingleRefReferenceContent8ConstraintContext ctx
+	) {
+		return parse(ctx, () -> parseSingleReferenceContent(
+			ctx.args.managedReferencesBehaviour, ctx.args.classifier,
+			ctx.args.filterBy, ctx.args.orderBy, false,
+			ctx.args.entityRequirement, ctx.args.groupEntityRequirement, ctx.args.requirement
+		));
+	}
+
+	/**
+	 * Parses all reference names with attributes and at most one child requirement.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitAllRefsWithAttributesReferenceContent1Constraint(
+		@Nonnull AllRefsWithAttributesReferenceContent1ConstraintContext ctx
+	) {
+		return parse(ctx, () -> {
+			if (ctx.args == null) {
+				return new ReferenceContent(AttributeContent.ALL_ATTRIBUTES);
+			}
+			return parseAllRefsReferenceContent(ctx.args.managedReferencesBehaviour, true, ctx.args.requirement);
+		});
+	}
+
+	/**
+	 * Parses all reference names with attributes and two child requirements.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitAllRefsWithAttributesReferenceContent2Constraint(
+		@Nonnull AllRefsWithAttributesReferenceContent2ConstraintContext ctx
+	) {
+		return parse(ctx, () -> parseAllRefsReferenceContent(
+			ctx.args.managedReferencesBehaviour, true, ctx.args.requirement1, ctx.args.requirement2
+		));
+	}
+
+	/**
+	 * Parses all reference names with attributes and three or four child requirements.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitAllRefsWithAttributesReferenceContent3Constraint(
+		@Nonnull AllRefsWithAttributesReferenceContent3ConstraintContext ctx
+	) {
+		return parse(ctx, () -> parseAllRefsReferenceContent(
+			ctx.args.managedReferencesBehaviour, true,
+			ctx.args.attributeContent, ctx.args.entityRequirement, ctx.args.groupEntityRequirement, ctx.args.requirement
+		));
+	}
+
+	/**
+	 * Parses reference content with attributes and a single child requirement.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitSingleRefReferenceContentWithAttributes0Constraint(
+		@Nonnull SingleRefReferenceContentWithAttributes0ConstraintContext ctx
+	) {
+		return parse(ctx, () -> parseSingleReferenceContent(
+			ctx.args.managedReferencesBehaviour, ctx.args.classifier,
+			null, null, true, ctx.args.requirement
+		));
+	}
+
+	/**
+	 * Parses the scalar overloads for a reference name and optional attribute names.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitSingleRefReferenceContentWithAttributes1Constraint(
+		@Nonnull SingleRefReferenceContentWithAttributes1ConstraintContext ctx
+	) {
+		return parse(ctx, () -> {
+			final ValueTokenContext first = ctx.args.first;
+			final List<ValueTokenContext> values = ctx.args.values;
+			if (values.isEmpty()) {
+				return QueryConstraints.referenceContentWithAttributes(parseReferenceName(first));
+			}
+
+			final Object firstArg = first.accept(this.managedReferenceBehaviourValueTokenVisitor).getActualValue();
+			if (firstArg instanceof String name) {
+				final String referenceName = validateName(first, name, "referenceName");
+				return QueryConstraints.referenceContentWithAttributes(
+					referenceName, parseReferenceAttributeNames(values)
+				);
+			}
+
+			final ManagedReferencesBehaviour behaviour = toManagedReferencesBehaviour(first, firstArg);
+			final String referenceName = parseReferenceName(values.get(0));
+			return values.size() == 1
+				? QueryConstraints.referenceContentWithAttributes(behaviour, referenceName)
+				: QueryConstraints.referenceContentWithAttributes(
+					behaviour, referenceName, parseReferenceAttributeNames(values.subList(1, values.size()))
+				);
+		});
+	}
+
+	/**
+	 * Parses reference content with attributes and two child requirements.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitSingleRefReferenceContentWithAttributes2Constraint(
+		@Nonnull SingleRefReferenceContentWithAttributes2ConstraintContext ctx
+	) {
+		return parse(ctx, () -> parseSingleReferenceContent(
+			ctx.args.managedReferencesBehaviour, ctx.args.classifier,
+			null, null, true, ctx.args.requirement1, ctx.args.requirement2
+		));
+	}
+
+	/**
+	 * Parses reference content with attributes and three or four child requirements.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitSingleRefReferenceContentWithAttributes3Constraint(
+		@Nonnull SingleRefReferenceContentWithAttributes3ConstraintContext ctx
+	) {
+		return parse(ctx, () -> parseSingleReferenceContent(
+			ctx.args.managedReferencesBehaviour, ctx.args.classifier,
+			null, null, true,
+			ctx.args.attributeContent, ctx.args.entityRequirement, ctx.args.groupEntityRequirement, ctx.args.requirement
+		));
+	}
+
+	/**
+	 * Parses filtered reference content with attributes and an optional child requirement.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitSingleRefReferenceContentWithAttributes4Constraint(
+		@Nonnull SingleRefReferenceContentWithAttributes4ConstraintContext ctx
+	) {
+		return parse(ctx, () -> parseSingleReferenceContent(
+			ctx.args.managedReferencesBehaviour, ctx.args.classifier,
+			ctx.args.filterBy, null, true, ctx.args.requirement
+		));
+	}
+
+	/**
+	 * Parses filtered reference content with attributes and two child requirements.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitSingleRefReferenceContentWithAttributes5Constraint(
+		@Nonnull SingleRefReferenceContentWithAttributes5ConstraintContext ctx
+	) {
+		return parse(ctx, () -> parseSingleReferenceContent(
+			ctx.args.managedReferencesBehaviour, ctx.args.classifier,
+			ctx.args.filterBy, null, true, ctx.args.requirement1, ctx.args.requirement2
+		));
+	}
+
+	/**
+	 * Parses filtered reference content with attributes and three or four child requirements.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitSingleRefReferenceContentWithAttributes6Constraint(
+		@Nonnull SingleRefReferenceContentWithAttributes6ConstraintContext ctx
+	) {
+		return parse(ctx, () -> parseSingleReferenceContent(
+			ctx.args.managedReferencesBehaviour, ctx.args.classifier,
+			ctx.args.filterBy, null, true,
+			ctx.args.attributeContent, ctx.args.entityRequirement, ctx.args.groupEntityRequirement, ctx.args.requirement
+		));
+	}
+
+	/**
+	 * Parses ordered reference content with attributes and an optional child requirement.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitSingleRefReferenceContentWithAttributes7Constraint(
+		@Nonnull SingleRefReferenceContentWithAttributes7ConstraintContext ctx
+	) {
+		return parse(ctx, () -> parseSingleReferenceContent(
+			ctx.args.managedReferencesBehaviour, ctx.args.classifier,
+			null, ctx.args.orderBy, true, ctx.args.requirement
+		));
+	}
+
+	/**
+	 * Parses ordered reference content with attributes and two child requirements.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitSingleRefReferenceContentWithAttributes8Constraint(
+		@Nonnull SingleRefReferenceContentWithAttributes8ConstraintContext ctx
+	) {
+		return parse(ctx, () -> parseSingleReferenceContent(
+			ctx.args.managedReferencesBehaviour, ctx.args.classifier,
+			null, ctx.args.orderBy, true, ctx.args.requirement1, ctx.args.requirement2
+		));
+	}
+
+	/**
+	 * Parses ordered reference content with attributes and three or four child requirements.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitSingleRefReferenceContentWithAttributes9Constraint(
+		@Nonnull SingleRefReferenceContentWithAttributes9ConstraintContext ctx
+	) {
+		return parse(ctx, () -> parseSingleReferenceContent(
+			ctx.args.managedReferencesBehaviour, ctx.args.classifier,
+			null, ctx.args.orderBy, true,
+			ctx.args.attributeContent, ctx.args.entityRequirement, ctx.args.groupEntityRequirement, ctx.args.requirement
+		));
+	}
+
+	/**
+	 * Parses filtered and ordered reference content with attributes and an optional child requirement.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitSingleRefReferenceContentWithAttributes10Constraint(
+		@Nonnull SingleRefReferenceContentWithAttributes10ConstraintContext ctx
+	) {
+		return parse(ctx, () -> parseSingleReferenceContent(
+			ctx.args.managedReferencesBehaviour, ctx.args.classifier,
+			ctx.args.filterBy, ctx.args.orderBy, true, ctx.args.requirement
+		));
+	}
+
+	/**
+	 * Parses filtered and ordered reference content with attributes and two child requirements.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitSingleRefReferenceContentWithAttributes11Constraint(
+		@Nonnull SingleRefReferenceContentWithAttributes11ConstraintContext ctx
+	) {
+		return parse(ctx, () -> parseSingleReferenceContent(
+			ctx.args.managedReferencesBehaviour, ctx.args.classifier,
+			ctx.args.filterBy, ctx.args.orderBy, true, ctx.args.requirement1, ctx.args.requirement2
+		));
+	}
+
+	/**
+	 * Parses filtered and ordered reference content with attributes and three or four child requirements.
+	 *
+	 * @param ctx reference requirement syntax
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitSingleRefReferenceContentWithAttributes12Constraint(
+		@Nonnull SingleRefReferenceContentWithAttributes12ConstraintContext ctx
+	) {
+		return parse(ctx, () -> parseSingleReferenceContent(
+			ctx.args.managedReferencesBehaviour, ctx.args.classifier,
+			ctx.args.filterBy, ctx.args.orderBy, true,
+			ctx.args.attributeContent, ctx.args.entityRequirement, ctx.args.groupEntityRequirement, ctx.args.requirement
+		));
+	}
+
+	/**
+	 * Parses the leading values followed by the filter, order, and children of a single-reference requirement.
+	 *
+	 * @param behaviourArg optional managed-references behaviour
+	 * @param classifier reference name token
+	 * @param filterArg optional reference filter
+	 * @param orderArg optional reference order
+	 * @param withAttributes whether to fetch reference attributes
+	 * @param children the child requirement contexts in query order
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	private ReferenceContent parseSingleReferenceContent(
+		@Nullable ValueTokenContext behaviourArg,
+		@Nonnull ValueTokenContext classifier,
+		@Nullable FilterConstraintContext filterArg,
+		@Nullable OrderConstraintContext orderArg,
+		boolean withAttributes,
+		@Nonnull RequireConstraintContext... children
+	) {
+		final ManagedReferencesBehaviour behaviour;
+		if (behaviourArg == null) {
+			behaviour = ManagedReferencesBehaviour.ANY;
+		} else {
+			final Object firstArg = behaviourArg.accept(this.managedReferenceBehaviourValueTokenVisitor)
+				.getActualValue();
+			if (firstArg instanceof String) {
+				throw new EvitaSyntaxException(
+					classifier, "Unexpected second value `" + classifier.getText()
+						+ "`: a single reference name is required before these constraints."
+				);
+			}
+			behaviour = toManagedReferencesBehaviour(behaviourArg, firstArg);
+		}
+		final String referenceName = parseReferenceName(classifier);
+		final FilterBy filterBy = filterArg == null ? null :
+			visitChildConstraint(this.filterConstraintVisitor, filterArg, FilterBy.class);
+		final OrderBy orderBy = orderArg == null ? null :
+			visitChildConstraint(this.orderConstraintVisitor, orderArg, OrderBy.class);
+		final ReferenceContentRequirements requirements = parseReferenceContentRequirements(withAttributes, children);
+		return new ReferenceContent(
+			behaviour, referenceName, filterBy, orderBy, requirements.attributes(),
+			requirements.entityFetch(), requirements.entityGroupFetch(), requirements.chunk()
 		);
 	}
 
-	@Override
-	public RequireConstraint visitMultipleRefsReferenceContentConstraint(MultipleRefsReferenceContentConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final Serializable firstArg = getManagedReferencesBehaviour(
-					ctx.args.managedReferencesBehaviour
-				);
-				final ManagedReferencesBehaviour managedReferencesBehaviour = toManagedReferencesBehaviour(firstArg);
-
-				final String[] referenceNames = firstArg instanceof String firstArgAsString ?
-					ArrayUtils.mergeArrays(
-						new String[]{firstArgAsString},
-						ctx.args.classifiers
-							.accept(this.stringValueListTokenVisitor)
-							.asStringArray()
-					) :
-					ctx.args.classifiers
-						.accept(this.stringValueListTokenVisitor)
-						.asStringArray();
-
-				if (ctx.args.requirement == null && ctx.args.entityRequirement == null && ctx.args.groupEntityRequirement == null) {
-					return new ReferenceContent(managedReferencesBehaviour, referenceNames);
-				} else if (ctx.args.requirement != null) {
-					final RequireConstraint require = visitChildConstraint(ctx.args.requirement, EntityFetchRequire.class, ChunkingRequireConstraint.class, ChunkingRequireConstraint.class);
-					if (require instanceof final EntityFetch entityFetch) {
-						return new ReferenceContent(
-							managedReferencesBehaviour, referenceNames, entityFetch, null
-						);
-					} else if (require instanceof final EntityGroupFetch entityGroupFetch) {
-						return new ReferenceContent(
-							managedReferencesBehaviour, referenceNames, null, entityGroupFetch
-						);
-					} else if (require instanceof final ChunkingRequireConstraint chunk) {
-						return new ReferenceContent(
-							managedReferencesBehaviour, referenceNames, null, null, chunk
-						);
-					} else {
-						throw new GenericEvitaInternalError("Should never happen!");
-					}
-				} else {
-					final RequireConstraint requirement1 = ofNullable(ctx.args.entityRequirement).map(c -> (RequireConstraint) visitChildConstraint(c, EntityFetch.class, EntityGroupFetch.class, ChunkingRequireConstraint.class)).orElse(null);
-					final RequireConstraint requirement2 = ofNullable(ctx.args.groupEntityRequirement).map(c -> (RequireConstraint) visitChildConstraint(c, EntityFetch.class, EntityGroupFetch.class, ChunkingRequireConstraint.class)).orElse(null);
-					if (requirement1 instanceof EntityFetch entityFetch && requirement2 instanceof EntityGroupFetch entityGroupFetch) {
-						return new ReferenceContent(
-							managedReferencesBehaviour,
-							referenceNames,
-							entityFetch,
-							entityGroupFetch
-						);
-					} else if (requirement1 instanceof EntityFetch entityFetch && requirement2 instanceof ChunkingRequireConstraint chunk) {
-						return new ReferenceContent(
-							managedReferencesBehaviour,
-							referenceNames,
-							entityFetch,
-							null,
-							chunk
-						);
-					} else if (requirement1 instanceof EntityGroupFetch entityGroupFetch && requirement2 instanceof ChunkingRequireConstraint chunk) {
-						return new ReferenceContent(
-							managedReferencesBehaviour,
-							referenceNames,
-							null,
-							entityGroupFetch,
-							chunk
-						);
-					} else {
-						return new ReferenceContent(managedReferencesBehaviour, referenceNames);
-					}
-				}
-			}
+	/**
+	 * Parses the behaviour and child requirements of an all-references requirement.
+	 *
+	 * @param behaviourArg optional managed-references behaviour
+	 * @param withAttributes whether to fetch reference attributes
+	 * @param children the child requirement contexts in query order
+	 * @return parsed reference content requirement
+	 */
+	@Nonnull
+	private ReferenceContent parseAllRefsReferenceContent(
+		@Nullable ValueTokenContext behaviourArg,
+		boolean withAttributes,
+		@Nonnull RequireConstraintContext... children
+	) {
+		final ManagedReferencesBehaviour behaviour = behaviourArg == null ? ManagedReferencesBehaviour.ANY :
+			toManagedReferencesBehaviour(
+				behaviourArg, behaviourArg.accept(this.managedReferenceBehaviourValueTokenVisitor).getActualValue()
+			);
+		final ReferenceContentRequirements requirements = parseReferenceContentRequirements(withAttributes, children);
+		return new ReferenceContent(
+			behaviour, requirements.attributes(), requirements.entityFetch(), requirements.entityGroupFetch(),
+			requirements.chunk()
 		);
 	}
 
-	@Override
-	public RequireConstraint visitSingleRefReferenceContent1Constraint(SingleRefReferenceContent1ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final Serializable firstArg = getManagedReferencesBehaviour(
-					ctx.args.managedReferencesBehaviour
-				);
-
-				final ManagedReferencesBehaviour managedReferencesBehaviour = toManagedReferencesBehaviour(firstArg);
-
-				final String referenceName = firstArg instanceof String firstArgAsString ?
-					firstArgAsString :
-					ctx.args.classifier
-						.accept(this.stringValueTokenVisitor)
-						.asString();
-
-				return new ReferenceContent(
-					managedReferencesBehaviour,
-					referenceName, null, null, (EntityFetch) null, null, null
+	/**
+	 * Visits each present child in query order. Factory overloads place attribute content, entity fetch,
+	 * group fetch and chunking in that order, with at most one of each kind.
+	 *
+	 * @param withAttributes whether attribute content is supported and defaults to all attributes
+	 * @param children child contexts in query order, including nulls for absent grammar arguments
+	 * @return the visited child requirements
+	 */
+	@Nonnull
+	private ReferenceContentRequirements parseReferenceContentRequirements(
+		boolean withAttributes,
+		@Nonnull RequireConstraintContext... children
+	) {
+		AttributeContent attributes = null;
+		EntityFetch entityFetch = null;
+		EntityGroupFetch entityGroupFetch = null;
+		ChunkingRequireConstraint chunk = null;
+		for (final RequireConstraintContext child : children) {
+			if (child == null) {
+				continue;
+			}
+			final String childName = child.getStart().getText();
+			if (chunk != null) {
+				throw new EvitaSyntaxException(
+					child, "Unexpected requirement `" + childName + "` after paging constraint `"
+						+ chunk.getName() + "`."
 				);
 			}
+			if (child instanceof AttributeContentConstraintContext && withAttributes
+				&& attributes == null && entityFetch == null && entityGroupFetch == null) {
+				attributes = visitChildConstraint(child, AttributeContent.class);
+			} else if (child instanceof EntityFetchConstraintContext
+				&& entityFetch == null && entityGroupFetch == null) {
+				entityFetch = visitChildConstraint(child, EntityFetch.class);
+			} else if (child instanceof EntityGroupFetchConstraintContext && entityGroupFetch == null) {
+				entityGroupFetch = visitChildConstraint(child, EntityGroupFetch.class);
+			} else if (child instanceof PageConstraintContext || child instanceof StripConstraintContext) {
+				chunk = visitChildConstraint(child, ChunkingRequireConstraint.class);
+			} else {
+				throw new EvitaSyntaxException(
+					child, "Unexpected requirement `" + childName + "` in reference content."
+				);
+			}
+		}
+		return new ReferenceContentRequirements(
+			withAttributes && attributes == null ? AttributeContent.ALL_ATTRIBUTES : attributes,
+			entityFetch, entityGroupFetch, chunk
 		);
 	}
 
-	@Override
-	public RequireConstraint visitSingleRefReferenceContent2Constraint(SingleRefReferenceContent2ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final Serializable firstArg = getManagedReferencesBehaviour(
-					ctx.args.managedReferencesBehaviour
-				);
-				final ManagedReferencesBehaviour managedReferencesBehaviour = toManagedReferencesBehaviour(firstArg);
-
-				final String referenceName = firstArg instanceof String firstArgAsString ?
-					firstArgAsString :
-					ctx.args.classifier
-						.accept(this.stringValueTokenVisitor)
-						.asString();
-
-				final RequireConstraint requirement1 = visitChildConstraint(ctx.args.entityRequirement, EntityFetch.class, ChunkingRequireConstraint.class);
-				final RequireConstraint requirement2 = visitChildConstraint(ctx.args.groupEntityRequirement, EntityGroupFetch.class, ChunkingRequireConstraint.class);
-
-				if (requirement1 instanceof EntityFetch entityFetch && requirement2 instanceof EntityGroupFetch entityGroupFetch) {
-					final ChunkingRequireConstraint chunk = ctx.args.requirement == null ?
-						null : visitChildConstraint(ctx.args.requirement, ChunkingRequireConstraint.class);
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, null,
-						entityFetch, entityGroupFetch, chunk
-					);
-				} else if (requirement1 instanceof EntityFetch entityFetch && requirement2 instanceof ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, null,
-						entityFetch, null, chunk
-					);
-				} else if (requirement1 instanceof EntityGroupFetch entityGroupFetch && requirement2 instanceof ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, null,
-						null, entityGroupFetch, chunk
-					);
-				} else {
-					throw new GenericEvitaInternalError("Should never happen!");
-				}
-			}
+	/**
+	 * Resolves the leading value as a managed-references behaviour.
+	 *
+	 * @param arg syntax of the behaviour value
+	 * @param value visited argument, including null for the default
+	 * @return behaviour selected by the argument
+	 */
+	@Nonnull
+	private static ManagedReferencesBehaviour toManagedReferencesBehaviour(
+		@Nonnull ValueTokenContext arg,
+		@Nullable Object value
+	) {
+		if (value == null) {
+			return ManagedReferencesBehaviour.ANY;
+		} else if (value instanceof ManagedReferencesBehaviour behaviour) {
+			return behaviour;
+		} else if (value instanceof EnumWrapper wrapper && wrapper.canBeMappedTo(ManagedReferencesBehaviour.class)) {
+			return wrapper.toEnum(ManagedReferencesBehaviour.class);
+		}
+		throw new EvitaSyntaxException(
+			arg, "Unexpected argument `" + arg.getText() + "`: expected a managed-references behaviour."
 		);
 	}
 
-	@Override
-	public RequireConstraint visitSingleRefReferenceContent3Constraint(SingleRefReferenceContent3ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final Serializable firstArg = getManagedReferencesBehaviour(
-					ctx.args.managedReferencesBehaviour
-				);
-				final ManagedReferencesBehaviour managedReferencesBehaviour = toManagedReferencesBehaviour(firstArg);
-
-				final String referenceName = firstArg instanceof String firstArgAsString ?
-					firstArgAsString :
-					ctx.args.classifier
-						.accept(this.stringValueTokenVisitor)
-						.asString();
-
-				final FilterBy filterBy = visitChildConstraint(this.filterConstraintVisitor, ctx.args.filterBy, FilterBy.class);
-
-				final RequireConstraint requirement = ofNullable(ctx.args.requirement)
-					.map(c -> (RequireConstraint) visitChildConstraint(c, EntityFetchRequire.class, ChunkingRequireConstraint.class))
-					.orElse(null);
-
-				if (requirement == null) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, null, (EntityFetch) null, null, null
-					);
-				} else if (requirement instanceof final EntityFetch entityFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, null, entityFetch, null, null
-					);
-				} else if (requirement instanceof final EntityGroupFetch entityGroupFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, null, null, entityGroupFetch, null
-					);
-				} else if (requirement instanceof final ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, null, null, null, chunk
-					);
-				} else {
-					throw new GenericEvitaInternalError("Should never happen!");
-				}
-			}
-		);
+	/**
+	 * Visits a value token and validates it as a required reference name.
+	 *
+	 * @param classifier reference name token
+	 * @return parsed reference name
+	 */
+	@Nonnull
+	private String parseReferenceName(@Nonnull ValueTokenContext classifier) {
+		return validateName(classifier, classifier.accept(this.stringValueTokenVisitor).asString(), "referenceName");
 	}
 
-	@Override
-	public RequireConstraint visitSingleRefReferenceContent4Constraint(SingleRefReferenceContent4ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final Serializable firstArg = getManagedReferencesBehaviour(
-					ctx.args.managedReferencesBehaviour
-				);
-				final ManagedReferencesBehaviour managedReferencesBehaviour = toManagedReferencesBehaviour(firstArg);
-
-				final String referenceName = firstArg instanceof String firstArgAsString ?
-					firstArgAsString :
-					ctx.args.classifier
-						.accept(this.stringValueTokenVisitor)
-						.asString();
-
-				final FilterBy filterBy = visitChildConstraint(this.filterConstraintVisitor, ctx.args.filterBy, FilterBy.class);
-
-				final RequireConstraint requirement1 = visitChildConstraint(ctx.args.entityRequirement, EntityFetch.class, ChunkingRequireConstraint.class);
-				final RequireConstraint requirement2 = visitChildConstraint(ctx.args.groupEntityRequirement, EntityGroupFetch.class, ChunkingRequireConstraint.class);
-
-				if (requirement1 instanceof EntityFetch entityFetch && requirement2 instanceof EntityGroupFetch entityGroupFetch) {
-					final ChunkingRequireConstraint chunk = ctx.args.requirement == null ?
-						null : visitChildConstraint(ctx.args.requirement, ChunkingRequireConstraint.class);
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, null, entityFetch, entityGroupFetch, chunk
-					);
-				} else if (requirement1 instanceof EntityFetch entityFetch && requirement2 instanceof ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, null, entityFetch, null, chunk
-					);
-				} else if (requirement1 instanceof EntityGroupFetch entityGroupFetch && requirement2 instanceof ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, null, null, entityGroupFetch, chunk
-					);
-				} else {
-					throw new GenericEvitaInternalError("Should never happen!");
-				}
-			}
-		);
+	/**
+	 * Applies the Java factory's name validation and reports an invalid name at the value token.
+	 *
+	 * @param arg syntax of the name
+	 * @param name parsed name
+	 * @param argumentName name of the Java factory parameter
+	 * @return validated name
+	 */
+	@Nonnull
+	private static String validateName(
+		@Nonnull ValueTokenContext arg,
+		@Nullable String name,
+		@Nonnull String argumentName
+	) {
+		try {
+			return ConstraintArguments.requireName(name, argumentName);
+		} catch (EvitaInvalidUsageException ex) {
+			throw new EvitaSyntaxException(arg, ex.getPublicMessage());
+		}
 	}
 
-	@Override
-	public RequireConstraint visitSingleRefReferenceContent5Constraint(SingleRefReferenceContent5ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final Serializable firstArg = getManagedReferencesBehaviour(
-					ctx.args.managedReferencesBehaviour
-				);
-				final ManagedReferencesBehaviour managedReferencesBehaviour = toManagedReferencesBehaviour(firstArg);
-
-				final String referenceName = firstArg instanceof String firstArgAsString ?
-					firstArgAsString :
-					ctx.args.classifier
-						.accept(this.stringValueTokenVisitor)
-						.asString();
-
-				final OrderBy orderBy = visitChildConstraint(this.orderConstraintVisitor, ctx.args.orderBy, OrderBy.class);
-
-				final RequireConstraint requirement = (RequireConstraint) ofNullable(ctx.args.requirement)
-					.map(c -> visitChildConstraint(c, EntityFetchRequire.class, ChunkingRequireConstraint.class))
-					.orElse(null);
-
-				if (requirement == null) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, orderBy, (EntityFetch) null, null, null
-					);
-				} else if (requirement instanceof final EntityFetch entityFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, orderBy, entityFetch, null, null
-					);
-				} else if (requirement instanceof final EntityGroupFetch entityGroupFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, orderBy, null, entityGroupFetch, null
-					);
-				} else if (requirement instanceof final ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, orderBy, null, null, chunk
-					);
-				} else {
-					throw new GenericEvitaInternalError("Should never happen!");
-				}
+	/**
+	 * Parses the attribute names after the reference name. A lone parameter can bind the entire list.
+	 *
+	 * @param values attribute name tokens in query order
+	 * @return selected attribute names
+	 */
+	@Nonnull
+	private String[] parseReferenceAttributeNames(@Nonnull List<ValueTokenContext> values) {
+		if (values.size() == 1) {
+			final ValueTokenContext arg = values.get(0);
+			final Object value = arg.accept(this.attributeNamesValueTokenVisitor).getActualValue();
+			final String[] names = this.stringValueListTokenVisitor
+				.parseVariadicArguments(arg, value).asStringArray();
+			try {
+				ConstraintArguments.requireNonNullItems(names, "attributeNames");
+			} catch (EvitaInvalidUsageException ex) {
+				throw new EvitaSyntaxException(arg, ex.getPublicMessage());
 			}
-		);
+			return names;
+		}
+		final String[] names = new String[values.size()];
+		for (int i = 0; i < names.length; i++) {
+			final ValueTokenContext arg = values.get(i);
+			names[i] = validateName(arg, arg.accept(this.stringValueTokenVisitor).asString(), "attributeName");
+		}
+		return names;
 	}
 
-	@Override
-	public RequireConstraint visitSingleRefReferenceContent6Constraint(SingleRefReferenceContent6ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final Serializable firstArg = getManagedReferencesBehaviour(
-					ctx.args.managedReferencesBehaviour
-				);
-				final ManagedReferencesBehaviour managedReferencesBehaviour = toManagedReferencesBehaviour(firstArg);
-
-				final String referenceName = firstArg instanceof String firstArgAsString ?
-					firstArgAsString :
-					ctx.args.classifier
-						.accept(this.stringValueTokenVisitor)
-						.asString();
-
-				final OrderBy orderBy = visitChildConstraint(this.orderConstraintVisitor, ctx.args.orderBy, OrderBy.class);
-
-				final RequireConstraint requirement1 = visitChildConstraint(ctx.args.entityRequirement, EntityFetch.class, ChunkingRequireConstraint.class);
-				final RequireConstraint requirement2 = visitChildConstraint(ctx.args.groupEntityRequirement, EntityGroupFetch.class, ChunkingRequireConstraint.class);
-
-				if (requirement1 instanceof EntityFetch entityFetch && requirement2 instanceof EntityGroupFetch entityGroupFetch) {
-					final ChunkingRequireConstraint chunk = ctx.args.requirement == null ?
-						null : visitChildConstraint(ctx.args.requirement, ChunkingRequireConstraint.class);
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, orderBy, entityFetch, entityGroupFetch, chunk
-					);
-				} else if (requirement1 instanceof EntityFetch entityFetch && requirement2 instanceof ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, orderBy, entityFetch, null, chunk
-					);
-				} else if (requirement1 instanceof EntityGroupFetch entityGroupFetch && requirement2 instanceof ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, orderBy, null, entityGroupFetch, chunk
-					);
-				} else {
-					throw new GenericEvitaInternalError("Should never happen!");
-				}
-			}
-		);
-	}
-
-	@Override
-	public RequireConstraint visitSingleRefReferenceContent7Constraint(SingleRefReferenceContent7ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final Serializable firstArg = getManagedReferencesBehaviour(
-					ctx.args.managedReferencesBehaviour
-				);
-				final ManagedReferencesBehaviour managedReferencesBehaviour = toManagedReferencesBehaviour(firstArg);
-
-				final String referenceName = firstArg instanceof String firstArgAsString ?
-					firstArgAsString :
-					ctx.args.classifier
-						.accept(this.stringValueTokenVisitor)
-						.asString();
-
-				final FilterBy filterBy = visitChildConstraint(this.filterConstraintVisitor, ctx.args.filterBy, FilterBy.class);
-				final OrderBy orderBy = visitChildConstraint(this.orderConstraintVisitor, ctx.args.orderBy, OrderBy.class);
-
-				final RequireConstraint requirement = ofNullable(ctx.args.requirement)
-					.map(c -> (RequireConstraint) visitChildConstraint(c, EntityFetchRequire.class, ChunkingRequireConstraint.class))
-					.orElse(null);
-
-				if (requirement == null) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, orderBy, (EntityFetch) null, null, null
-					);
-				} else if (requirement instanceof final EntityFetch entityFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, orderBy, entityFetch, null, null
-					);
-				} else if (requirement instanceof final EntityGroupFetch entityGroupFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, orderBy, null, entityGroupFetch, null
-					);
-				} else if (requirement instanceof final ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, orderBy, null, null, chunk
-					);
-				} else {
-					throw new GenericEvitaInternalError("Should never happen!");
-				}
-			}
-		);
-	}
-
-	@Override
-	public RequireConstraint visitSingleRefReferenceContent8Constraint(SingleRefReferenceContent8ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final Serializable firstArg = getManagedReferencesBehaviour(
-					ctx.args.managedReferencesBehaviour
-				);
-				final ManagedReferencesBehaviour managedReferencesBehaviour = toManagedReferencesBehaviour(firstArg);
-
-				final String referenceName = firstArg instanceof String firstArgAsString ?
-					firstArgAsString :
-					ctx.args.classifier
-						.accept(this.stringValueTokenVisitor)
-						.asString();
-
-				final FilterBy filterBy = visitChildConstraint(this.filterConstraintVisitor, ctx.args.filterBy, FilterBy.class);
-				final OrderBy orderBy = visitChildConstraint(this.orderConstraintVisitor, ctx.args.orderBy, OrderBy.class);
-
-				final RequireConstraint requirement1 = visitChildConstraint(ctx.args.entityRequirement, EntityFetch.class, ChunkingRequireConstraint.class);
-				final RequireConstraint requirement2 = visitChildConstraint(ctx.args.groupEntityRequirement, EntityGroupFetch.class, ChunkingRequireConstraint.class);
-
-				if (requirement1 instanceof EntityFetch entityFetch && requirement2 instanceof EntityGroupFetch entityGroupFetch) {
-					final ChunkingRequireConstraint chunk = ctx.args.requirement == null ?
-						null : visitChildConstraint(ctx.args.requirement, ChunkingRequireConstraint.class);
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, orderBy,
-						entityFetch, entityGroupFetch, chunk
-					);
-				} else if (requirement1 instanceof EntityFetch entityFetch && requirement2 instanceof ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, orderBy,
-						entityFetch, null, chunk
-					);
-				} else if (requirement1 instanceof EntityGroupFetch entityGroupFetch && requirement2 instanceof ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, orderBy,
-						null, entityGroupFetch, chunk
-					);
-				} else {
-					throw new GenericEvitaInternalError("Should never happen!");
-				}
-			}
-		);
-	}
-
-	@Override
-	public RequireConstraint visitAllRefsWithAttributesReferenceContent1Constraint(AllRefsWithAttributesReferenceContent1ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				if (ctx.args == null) {
-					return new ReferenceContent(AttributeContent.ALL_ATTRIBUTES);
-				}
-
-				final ManagedReferencesBehaviour managedReferencesBehaviour = getManagedReferencesBehaviourAsEnum(
-					ctx.args.managedReferencesBehaviour
-				);
-
-				final RequireConstraint requirement = ofNullable(ctx.args.requirement)
-					.map(c -> visitChildConstraint(c, RequireConstraint.class))
-					.orElse(null);
-
-				if (requirement == null) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, AttributeContent.ALL_ATTRIBUTES, null, null
-					);
-				} else if (requirement instanceof final AttributeContent attributeContent) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, attributeContent, null, null
-					);
-				} else if (requirement instanceof final EntityFetch entityFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, AttributeContent.ALL_ATTRIBUTES, entityFetch, null
-					);
-				} else if (requirement instanceof final EntityGroupFetch entityGroupFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, AttributeContent.ALL_ATTRIBUTES, null, entityGroupFetch
-					);
-				} else if (requirement instanceof final ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, AttributeContent.ALL_ATTRIBUTES, null, null, chunk
-					);
-				} else {
-					throw new GenericEvitaInternalError("Should never happen!");
-				}
-			}
-		);
-	}
-
-	@Override
-	public RequireConstraint visitAllRefsWithAttributesReferenceContent2Constraint(AllRefsWithAttributesReferenceContent2ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final ManagedReferencesBehaviour managedReferencesBehaviour = getManagedReferencesBehaviourAsEnum(
-					ctx.args.managedReferencesBehaviour
-				);
-
-				final RequireConstraint requirement1 = visitChildConstraint(ctx.args.requirement1, AttributeContent.class, EntityFetch.class, EntityGroupFetch.class, ChunkingRequireConstraint.class);
-				final RequireConstraint requirement2 = visitChildConstraint(ctx.args.requirement2, AttributeContent.class, EntityFetch.class, EntityGroupFetch.class, ChunkingRequireConstraint.class);
-				Assert.isTrue(
-					!requirement1.getClass().equals(requirement2.getClass()),
-					() -> new EvitaSyntaxException(ctx, "Each requirement must be of a different type.")
-				);
-
-				if (requirement1 instanceof final EntityFetch entityFetch && requirement2 instanceof final EntityGroupFetch entityGroupFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, AttributeContent.ALL_ATTRIBUTES, entityFetch, entityGroupFetch, null
-					);
-				} else if (requirement1 instanceof final AttributeContent attributeContent && requirement2 instanceof final EntityFetch entityFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, attributeContent, entityFetch, null
-					);
-				} else if (requirement1 instanceof final AttributeContent attributeContent && requirement2 instanceof final EntityGroupFetch entityGroupFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, attributeContent, null, entityGroupFetch
-					);
-				} else if (requirement1 instanceof final EntityFetch entityFetch && requirement2 instanceof final ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, AttributeContent.ALL_ATTRIBUTES, entityFetch, null, chunk
-					);
-				} else if (requirement1 instanceof final EntityGroupFetch entityGroupFetch && requirement2 instanceof final ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, AttributeContent.ALL_ATTRIBUTES, null, entityGroupFetch, chunk
-					);
-				} else if (requirement1 instanceof final AttributeContent attributeContent && requirement2 instanceof final ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, attributeContent, null, null, chunk
-					);
-				} else {
-					throw new EvitaSyntaxException(ctx, "Invalid combination of requirements.");
-				}
-			}
-		);
-	}
-
-	@Override
-	public RequireConstraint visitAllRefsWithAttributesReferenceContent3Constraint(AllRefsWithAttributesReferenceContent3ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final ManagedReferencesBehaviour managedReferencesBehaviour = getManagedReferencesBehaviourAsEnum(
-					ctx.args.managedReferencesBehaviour
-				);
-				final AttributeContent attributeContent = visitChildConstraint(ctx.args.attributeContent, AttributeContent.class);
-				final RequireConstraint requirement1 = visitChildConstraint(ctx.args.entityRequirement, EntityFetch.class, ChunkingRequireConstraint.class);
-				final RequireConstraint requirement2 = visitChildConstraint(ctx.args.groupEntityRequirement, EntityGroupFetch.class, ChunkingRequireConstraint.class);
-
-				if (requirement1 instanceof EntityFetch entityFetch && requirement2 instanceof EntityGroupFetch entityGroupFetch) {
-					final ChunkingRequireConstraint chunk = ctx.args.requirement == null ?
-						null : visitChildConstraint(ctx.args.requirement, ChunkingRequireConstraint.class);
-					return new ReferenceContent(managedReferencesBehaviour, attributeContent, entityFetch, entityGroupFetch, chunk);
-				} else if (requirement1 instanceof EntityFetch entityFetch && requirement2 instanceof ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(managedReferencesBehaviour, attributeContent, entityFetch, null, chunk);
-				} else if (requirement1 instanceof EntityGroupFetch entityGroupFetch && requirement2 instanceof ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(managedReferencesBehaviour, attributeContent, null, entityGroupFetch, chunk);
-				} else {
-					throw new EvitaSyntaxException(ctx, "Invalid combination of requirements.");
-				}
-			}
-		);
-	}
-
-	@Override
-	public RequireConstraint visitSingleRefReferenceContentWithAttributes0Constraint(SingleRefReferenceContentWithAttributes0ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final Serializable firstArg = getManagedReferencesBehaviour(
-					ctx.args.managedReferencesBehaviour
-				);
-				final ManagedReferencesBehaviour managedReferencesBehaviour = toManagedReferencesBehaviour(firstArg);
-
-				final String referenceName = firstArg instanceof String firstArgAsString ?
-					firstArgAsString :
-					ctx.args.classifier
-						.accept(this.stringValueTokenVisitor)
-						.asString();
-
-				final RequireConstraint requirement = visitChildConstraint(ctx.args.requirement, AttributeContent.class, EntityFetch.class, EntityGroupFetch.class, ChunkingRequireConstraint.class);
-
-				if (requirement instanceof  AttributeContent attributeContent) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, null, attributeContent, null, null, null
-					);
-				} else if (requirement instanceof EntityFetch entityFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, null, AttributeContent.ALL_ATTRIBUTES, entityFetch, null, null
-					);
-				} else if (requirement instanceof EntityGroupFetch entityGroupFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, null, AttributeContent.ALL_ATTRIBUTES, null, entityGroupFetch, null
-					);
-				} else if (requirement instanceof ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, null, AttributeContent.ALL_ATTRIBUTES, null, null, chunk
-					);
-				} else {
-					throw new GenericEvitaInternalError("Should never happen!");
-				}
-			}
-		);
-	}
-
-	@Override
-	public RequireConstraint visitSingleRefReferenceContentWithAttributes1Constraint(SingleRefReferenceContentWithAttributes1ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final Serializable firstArg = getManagedReferencesBehaviour(
-					ctx.args.managedReferencesBehaviour
-				);
-				final ManagedReferencesBehaviour managedReferencesBehaviour = toManagedReferencesBehaviour(firstArg);
-
-				final String referenceName = firstArg instanceof String firstArgAsString ?
-					firstArgAsString :
-					ctx.args.classifier
-						.accept(this.stringValueTokenVisitor)
-						.asString();
-
-				return new ReferenceContent(
-					managedReferencesBehaviour, referenceName, null, null, AttributeContent.ALL_ATTRIBUTES, null, null, null
-				);
-			}
-		);
-	}
-
-	@Override
-	public RequireConstraint visitSingleRefReferenceContentWithAttributes2Constraint(SingleRefReferenceContentWithAttributes2ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final Serializable firstArg = getManagedReferencesBehaviour(
-					ctx.args.managedReferencesBehaviour
-				);
-				final ManagedReferencesBehaviour managedReferencesBehaviour = toManagedReferencesBehaviour(firstArg);
-
-				final String referenceName = firstArg instanceof String firstArgAsString ?
-					firstArgAsString :
-					ctx.args.classifier
-						.accept(this.stringValueTokenVisitor)
-						.asString();
-
-				final RequireConstraint requirement1 = visitChildConstraint(ctx.args.requirement1, AttributeContent.class, EntityFetch.class, EntityGroupFetch.class, ChunkingRequireConstraint.class);
-				final RequireConstraint requirement2 = visitChildConstraint(ctx.args.requirement2, AttributeContent.class, EntityFetch.class, EntityGroupFetch.class, ChunkingRequireConstraint.class);
-				Assert.isTrue(
-					!requirement1.getClass().equals(requirement2.getClass()),
-					() -> new EvitaSyntaxException(ctx, "Each requirement must be of a different type.")
-				);
-
-				if (requirement1 instanceof final EntityFetch entityFetch && requirement2 instanceof final EntityGroupFetch entityGroupFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, null, AttributeContent.ALL_ATTRIBUTES, entityFetch, entityGroupFetch, null
-					);
-				} else if (requirement1 instanceof final AttributeContent attributeContent && requirement2 instanceof final EntityFetch entityFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, null, attributeContent, entityFetch, null, null
-					);
-				} else if (requirement1 instanceof final AttributeContent attributeContent && requirement2 instanceof final EntityGroupFetch entityGroupFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, null, attributeContent, null, entityGroupFetch, null
-					);
-				} else if (requirement1 instanceof final EntityFetch entityFetch && requirement2 instanceof final ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, null, AttributeContent.ALL_ATTRIBUTES, entityFetch, null, chunk
-					);
-				} else if (requirement1 instanceof final EntityGroupFetch entityGroupFetch && requirement2 instanceof final ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, null, AttributeContent.ALL_ATTRIBUTES, null, entityGroupFetch, chunk
-					);
-				} else if (requirement1 instanceof final AttributeContent attributeContent && requirement2 instanceof final ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, null, attributeContent, null, null, chunk
-					);
-				} else {
-					throw new EvitaSyntaxException(ctx, "Invalid combination of requirements.");
-				}
-			}
-		);
-	}
-
-	@Override
-	public RequireConstraint visitSingleRefReferenceContentWithAttributes3Constraint(SingleRefReferenceContentWithAttributes3ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final Serializable firstArg = getManagedReferencesBehaviour(
-					ctx.args.managedReferencesBehaviour
-				);
-				final ManagedReferencesBehaviour managedReferencesBehaviour = toManagedReferencesBehaviour(firstArg);
-
-				final String referenceName = firstArg instanceof String firstArgAsString ?
-					firstArgAsString :
-					ctx.args.classifier
-						.accept(this.stringValueTokenVisitor)
-						.asString();
-
-				final AttributeContent attributeContent = visitChildConstraint(ctx.args.attributeContent, AttributeContent.class);
-				final RequireConstraint requirement1 = visitChildConstraint(ctx.args.entityRequirement, EntityFetch.class, EntityGroupFetch.class, ChunkingRequireConstraint.class);
-				final RequireConstraint requirement2 = visitChildConstraint(ctx.args.groupEntityRequirement, EntityFetch.class, EntityGroupFetch.class, ChunkingRequireConstraint.class);
-
-				if (requirement1 instanceof EntityFetch entityFetch && requirement2 instanceof EntityGroupFetch entityGroupFetch) {
-					final ChunkingRequireConstraint chunk = ctx.args.requirement == null ?
-						null : visitChildConstraint(ctx.args.requirement, ChunkingRequireConstraint.class);
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, null, attributeContent, entityFetch, entityGroupFetch, chunk
-					);
-				} else if (requirement1 instanceof EntityFetch entityFetch && requirement2 instanceof ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, null, attributeContent, entityFetch, null, chunk
-					);
-				} else if (requirement1 instanceof EntityGroupFetch entityGroupFetch && requirement2 instanceof ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, null, attributeContent, null, entityGroupFetch, chunk
-					);
-				} else {
-					throw new EvitaSyntaxException(ctx, "Invalid combination of requirements.");
-				}
-			}
-		);
-	}
-
-	@Override
-	public RequireConstraint visitSingleRefReferenceContentWithAttributes4Constraint(SingleRefReferenceContentWithAttributes4ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final Serializable firstArg = getManagedReferencesBehaviour(
-					ctx.args.managedReferencesBehaviour
-				);
-				final ManagedReferencesBehaviour managedReferencesBehaviour = toManagedReferencesBehaviour(firstArg);
-
-				final String referenceName = firstArg instanceof String firstArgAsString ?
-					firstArgAsString :
-					ctx.args.classifier
-						.accept(this.stringValueTokenVisitor)
-						.asString();
-
-				final FilterBy filterBy = visitChildConstraint(this.filterConstraintVisitor, ctx.args.filterBy, FilterBy.class);
-
-				final RequireConstraint requirement = ofNullable(ctx.args.requirement)
-					.map(c -> (RequireConstraint) visitChildConstraint(c, AttributeContent.class, EntityFetch.class, EntityGroupFetch.class, ChunkingRequireConstraint.class))
-					.orElse(null);
-
-				if (requirement == null) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, null, AttributeContent.ALL_ATTRIBUTES, null, null, null
-					);
-				} else if (requirement instanceof final AttributeContent attributeContent) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, null, attributeContent, null, null, null
-					);
-				} else if (requirement instanceof final EntityFetch entityFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, null, AttributeContent.ALL_ATTRIBUTES, entityFetch, null, null
-					);
-				} else if (requirement instanceof final EntityGroupFetch entityGroupFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, null, AttributeContent.ALL_ATTRIBUTES, null, entityGroupFetch, null
-					);
-				} else if (requirement instanceof final ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, null, AttributeContent.ALL_ATTRIBUTES, null, null, chunk
-					);
-				} else {
-					throw new GenericEvitaInternalError("Should never happen!");
-				}
-			}
-		);
-	}
-
-	@Override
-	public RequireConstraint visitSingleRefReferenceContentWithAttributes5Constraint(SingleRefReferenceContentWithAttributes5ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final Serializable firstArg = getManagedReferencesBehaviour(
-					ctx.args.managedReferencesBehaviour
-				);
-				final ManagedReferencesBehaviour managedReferencesBehaviour = toManagedReferencesBehaviour(firstArg);
-
-				final String referenceName = firstArg instanceof String firstArgAsString ?
-					firstArgAsString :
-					ctx.args.classifier
-						.accept(this.stringValueTokenVisitor)
-						.asString();
-
-				final FilterBy filterBy = visitChildConstraint(this.filterConstraintVisitor, ctx.args.filterBy, FilterBy.class);
-
-				final RequireConstraint requirement1 = visitChildConstraint(ctx.args.requirement1, AttributeContent.class, EntityFetch.class, EntityGroupFetch.class, ChunkingRequireConstraint.class);
-				final RequireConstraint requirement2 = visitChildConstraint(ctx.args.requirement2, AttributeContent.class, EntityFetch.class, EntityGroupFetch.class, ChunkingRequireConstraint.class);
-				Assert.isTrue(
-					!requirement1.getClass().equals(requirement2.getClass()),
-					() -> new EvitaSyntaxException(ctx, "Each requirement must be of a different type.")
-				);
-
-				if (requirement1 instanceof final EntityFetch entityFetch && requirement2 instanceof final EntityGroupFetch entityGroupFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, null, AttributeContent.ALL_ATTRIBUTES, entityFetch, entityGroupFetch, null
-					);
-				} else if (requirement1 instanceof final AttributeContent attributeContent && requirement2 instanceof final EntityFetch entityFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, null, attributeContent, entityFetch, null, null
-					);
-				} else if (requirement1 instanceof final AttributeContent attributeContent && requirement2 instanceof final EntityGroupFetch entityGroupFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, null, attributeContent, null, entityGroupFetch, null
-					);
-				} else if (requirement1 instanceof final EntityFetch entityFetch && requirement2 instanceof final ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, null, AttributeContent.ALL_ATTRIBUTES, entityFetch, null, chunk
-					);
-				} else if (requirement1 instanceof final EntityGroupFetch entityGroupFetch && requirement2 instanceof final ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, null, AttributeContent.ALL_ATTRIBUTES, null, entityGroupFetch, chunk
-					);
-				} else if (requirement1 instanceof final AttributeContent attributeContent && requirement2 instanceof final ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, null, attributeContent, null, null, chunk
-					);
-				} else {
-					throw new EvitaSyntaxException(ctx, "Invalid combination of requirements.");
-				}
-			}
-		);
-	}
-
-	@Override
-	public RequireConstraint visitSingleRefReferenceContentWithAttributes6Constraint(SingleRefReferenceContentWithAttributes6ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final Serializable firstArg = getManagedReferencesBehaviour(
-					ctx.args.managedReferencesBehaviour
-				);
-				final ManagedReferencesBehaviour managedReferencesBehaviour = toManagedReferencesBehaviour(firstArg);
-
-				final String referenceName = firstArg instanceof String firstArgAsString ?
-					firstArgAsString :
-					ctx.args.classifier
-						.accept(this.stringValueTokenVisitor)
-						.asString();
-
-				final FilterBy filterBy = visitChildConstraint(this.filterConstraintVisitor, ctx.args.filterBy, FilterBy.class);
-
-				final AttributeContent attributeContent = visitChildConstraint(ctx.args.attributeContent, AttributeContent.class);
-				final RequireConstraint requirement1 = visitChildConstraint(ctx.args.entityRequirement, EntityFetch.class, ChunkingRequireConstraint.class);
-				final RequireConstraint requirement2 = visitChildConstraint(ctx.args.groupEntityRequirement, EntityGroupFetch.class, ChunkingRequireConstraint.class);
-
-				if (requirement1 instanceof EntityFetch entityFetch && requirement2 instanceof EntityGroupFetch entityGroupFetch) {
-					final ChunkingRequireConstraint chunk = ctx.args.requirement == null ?
-						null : visitChildConstraint(ctx.args.requirement, ChunkingRequireConstraint.class);
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, null, attributeContent, entityFetch, entityGroupFetch, chunk
-					);
-				} else if (requirement1 instanceof EntityFetch entityFetch && requirement2 instanceof ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, null, attributeContent, entityFetch, null, chunk
-					);
-				} else if (requirement1 instanceof EntityGroupFetch entityGroupFetch && requirement2 instanceof ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, null, attributeContent, null, entityGroupFetch, chunk
-					);
-				} else {
-					throw new EvitaSyntaxException(ctx, "Invalid combination of requirements.");
-				}
-			}
-		);
-	}
-
-	@Override
-	public RequireConstraint visitSingleRefReferenceContentWithAttributes7Constraint(SingleRefReferenceContentWithAttributes7ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final Serializable firstArg = getManagedReferencesBehaviour(
-					ctx.args.managedReferencesBehaviour
-				);
-				final ManagedReferencesBehaviour managedReferencesBehaviour = toManagedReferencesBehaviour(firstArg);
-
-				final String referenceName = firstArg instanceof String firstArgAsString ?
-					firstArgAsString :
-					ctx.args.classifier
-						.accept(this.stringValueTokenVisitor)
-						.asString();
-
-				final OrderBy orderBy = visitChildConstraint(this.orderConstraintVisitor, ctx.args.orderBy, OrderBy.class);
-
-				final RequireConstraint requirement = ofNullable(ctx.args.requirement)
-					.map(c -> (RequireConstraint) visitChildConstraint(c, AttributeContent.class, EntityFetch.class, EntityGroupFetch.class, ChunkingRequireConstraint.class))
-					.orElse(null);
-
-				if (requirement == null) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, orderBy, AttributeContent.ALL_ATTRIBUTES, null, null, null
-					);
-				} else if (requirement instanceof final AttributeContent attributeContent) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, orderBy, attributeContent, null, null, null
-					);
-				} else if (requirement instanceof final EntityFetch entityFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, orderBy, AttributeContent.ALL_ATTRIBUTES, entityFetch, null, null
-					);
-				} else if (requirement instanceof final EntityGroupFetch entityGroupFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, orderBy, AttributeContent.ALL_ATTRIBUTES, null, entityGroupFetch, null
-					);
-				} else if (requirement instanceof final ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, orderBy, AttributeContent.ALL_ATTRIBUTES, null, null, chunk
-					);
-				} else {
-					throw new GenericEvitaInternalError("Should never happen!");
-				}
-			}
-		);
-	}
-
-	@Override
-	public RequireConstraint visitSingleRefReferenceContentWithAttributes8Constraint(SingleRefReferenceContentWithAttributes8ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final Serializable firstArg = getManagedReferencesBehaviour(
-					ctx.args.managedReferencesBehaviour
-				);
-				final ManagedReferencesBehaviour managedReferencesBehaviour = toManagedReferencesBehaviour(firstArg);
-
-				final String referenceName = firstArg instanceof String firstArgAsString ?
-					firstArgAsString :
-					ctx.args.classifier
-						.accept(this.stringValueTokenVisitor)
-						.asString();
-
-				final OrderBy orderBy = visitChildConstraint(this.orderConstraintVisitor, ctx.args.orderBy, OrderBy.class);
-
-				final RequireConstraint requirement1 = visitChildConstraint(ctx.args.requirement1, AttributeContent.class, EntityFetch.class, EntityGroupFetch.class, ChunkingRequireConstraint.class, ChunkingRequireConstraint.class);
-				final RequireConstraint requirement2 = visitChildConstraint(ctx.args.requirement2, AttributeContent.class, EntityFetch.class, EntityGroupFetch.class, ChunkingRequireConstraint.class, ChunkingRequireConstraint.class);
-				Assert.isTrue(
-					!requirement1.getClass().equals(requirement2.getClass()),
-					() -> new EvitaSyntaxException(ctx, "Each requirement must be of a different type.")
-				);
-
-				if (requirement1 instanceof final EntityFetch entityFetch && requirement2 instanceof final EntityGroupFetch entityGroupFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, orderBy, AttributeContent.ALL_ATTRIBUTES, entityFetch, entityGroupFetch, null
-					);
-				} else if (requirement1 instanceof final AttributeContent attributeContent && requirement2 instanceof final EntityFetch entityFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, orderBy, attributeContent, entityFetch, null, null
-					);
-				} else if (requirement1 instanceof final AttributeContent attributeContent && requirement2 instanceof final EntityGroupFetch entityGroupFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, orderBy, attributeContent, null, entityGroupFetch, null
-					);
-				} else if (requirement1 instanceof final EntityFetch entityFetch && requirement2 instanceof final ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, orderBy, AttributeContent.ALL_ATTRIBUTES, entityFetch, null, chunk
-					);
-				} else if (requirement1 instanceof final EntityGroupFetch entityGroupFetch && requirement2 instanceof final ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, orderBy, AttributeContent.ALL_ATTRIBUTES, null, entityGroupFetch, chunk
-					);
-				} else if (requirement1 instanceof final AttributeContent attributeContent && requirement2 instanceof final ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, orderBy, attributeContent, null, null, chunk
-					);
-				} else {
-					throw new EvitaSyntaxException(ctx, "Invalid combination of requirements.");
-				}
-			}
-		);
-	}
-
-	@Override
-	public RequireConstraint visitSingleRefReferenceContentWithAttributes9Constraint(SingleRefReferenceContentWithAttributes9ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final Serializable firstArg = getManagedReferencesBehaviour(
-					ctx.args.managedReferencesBehaviour
-				);
-				final ManagedReferencesBehaviour managedReferencesBehaviour = toManagedReferencesBehaviour(firstArg);
-
-				final String referenceName = firstArg instanceof String firstArgAsString ?
-					firstArgAsString :
-					ctx.args.classifier
-						.accept(this.stringValueTokenVisitor)
-						.asString();
-
-				final OrderBy orderBy = visitChildConstraint(this.orderConstraintVisitor, ctx.args.orderBy, OrderBy.class);
-
-				final AttributeContent attributeContent = visitChildConstraint(ctx.args.attributeContent, AttributeContent.class);
-				final RequireConstraint requirement1 = visitChildConstraint(ctx.args.entityRequirement, EntityFetch.class, ChunkingRequireConstraint.class);
-				final RequireConstraint requirement2 = visitChildConstraint(ctx.args.groupEntityRequirement, EntityGroupFetch.class, ChunkingRequireConstraint.class);
-
-				if (requirement1 instanceof EntityFetch entityFetch && requirement2 instanceof EntityGroupFetch entityGroupFetch) {
-					final ChunkingRequireConstraint chunk = ctx.args.requirement == null ?
-						null : visitChildConstraint(ctx.args.requirement, ChunkingRequireConstraint.class);
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, orderBy, attributeContent, entityFetch, entityGroupFetch, chunk
-					);
-				} else if (requirement1 instanceof EntityFetch entityFetch && requirement2 instanceof ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, orderBy, attributeContent, entityFetch, null, chunk
-					);
-				} else if (requirement1 instanceof EntityGroupFetch entityGroupFetch && requirement2 instanceof ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, null, orderBy, attributeContent, null, entityGroupFetch, chunk
-					);
-				} else {
-					throw new EvitaSyntaxException(ctx, "Invalid combination of requirements.");
-				}
-			}
-		);
-	}
-
-	@Override
-	public RequireConstraint visitSingleRefReferenceContentWithAttributes10Constraint(SingleRefReferenceContentWithAttributes10ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final Serializable firstArg = getManagedReferencesBehaviour(
-					ctx.args.managedReferencesBehaviour
-				);
-				final ManagedReferencesBehaviour managedReferencesBehaviour = toManagedReferencesBehaviour(firstArg);
-
-				final String referenceName = firstArg instanceof String firstArgAsString ?
-					firstArgAsString :
-					ctx.args.classifier
-						.accept(this.stringValueTokenVisitor)
-						.asString();
-
-				final FilterBy filterBy = visitChildConstraint(this.filterConstraintVisitor, ctx.args.filterBy, FilterBy.class);
-				final OrderBy orderBy = visitChildConstraint(this.orderConstraintVisitor, ctx.args.orderBy, OrderBy.class);
-
-				final RequireConstraint requirement = ofNullable(ctx.args.requirement)
-					.map(c -> (RequireConstraint) visitChildConstraint(c, AttributeContent.class, EntityFetch.class, EntityGroupFetch.class, ChunkingRequireConstraint.class))
-					.orElse(null);
-
-				if (requirement == null) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, orderBy, AttributeContent.ALL_ATTRIBUTES,null, null, null
-					);
-				} else if (requirement instanceof final AttributeContent attributeContent) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, orderBy, attributeContent, null, null, null
-					);
-				} else if (requirement instanceof final EntityFetch entityFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, orderBy, AttributeContent.ALL_ATTRIBUTES, entityFetch, null, null
-					);
-				} else if (requirement instanceof final EntityGroupFetch entityGroupFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, orderBy, AttributeContent.ALL_ATTRIBUTES, null, entityGroupFetch, null
-					);
-				} else if (requirement instanceof final ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, orderBy, AttributeContent.ALL_ATTRIBUTES, null, null, chunk
-					);
-				} else {
-					throw new GenericEvitaInternalError("Should never happen!");
-				}
-			}
-		);
-	}
-
-	@Override
-	public RequireConstraint visitSingleRefReferenceContentWithAttributes11Constraint(SingleRefReferenceContentWithAttributes11ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final Serializable firstArg = getManagedReferencesBehaviour(
-					ctx.args.managedReferencesBehaviour
-				);
-				final ManagedReferencesBehaviour managedReferencesBehaviour = toManagedReferencesBehaviour(firstArg);
-
-				final String referenceName = firstArg instanceof String firstArgAsString ?
-					firstArgAsString :
-					ctx.args.classifier
-						.accept(this.stringValueTokenVisitor)
-						.asString();
-
-				final FilterBy filterBy = visitChildConstraint(this.filterConstraintVisitor, ctx.args.filterBy, FilterBy.class);
-				final OrderBy orderBy = visitChildConstraint(this.orderConstraintVisitor, ctx.args.orderBy, OrderBy.class);
-
-				final RequireConstraint requirement1 = visitChildConstraint(ctx.args.requirement1, AttributeContent.class, EntityFetch.class, EntityGroupFetch.class, ChunkingRequireConstraint.class);
-				final RequireConstraint requirement2 = visitChildConstraint(ctx.args.requirement2, AttributeContent.class, EntityFetch.class, EntityGroupFetch.class, ChunkingRequireConstraint.class);
-				Assert.isTrue(
-					!requirement1.getClass().equals(requirement2.getClass()),
-					() -> new EvitaSyntaxException(ctx, "Each requirement must be of a different type.")
-				);
-
-				if (requirement1 instanceof final EntityFetch entityFetch && requirement2 instanceof final EntityGroupFetch entityGroupFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, orderBy, AttributeContent.ALL_ATTRIBUTES, entityFetch, entityGroupFetch, null
-					);
-				} else if (requirement1 instanceof final AttributeContent attributeContent && requirement2 instanceof final EntityFetch entityFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, orderBy, attributeContent, entityFetch, null, null
-					);
-				} else if (requirement1 instanceof final AttributeContent attributeContent && requirement2 instanceof final EntityGroupFetch entityGroupFetch) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, orderBy, attributeContent, null, entityGroupFetch, null
-					);
-				} else if (requirement1 instanceof final EntityFetch entityFetch && requirement2 instanceof final ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, orderBy, AttributeContent.ALL_ATTRIBUTES, entityFetch, null, chunk
-					);
-				} else if (requirement1 instanceof final EntityGroupFetch entityGroupFetch && requirement2 instanceof final ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, orderBy, AttributeContent.ALL_ATTRIBUTES, null, entityGroupFetch, chunk
-					);
-				} else if (requirement1 instanceof final AttributeContent attributeContent && requirement2 instanceof final ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, orderBy, attributeContent, null, null, chunk
-					);
-				} else {
-					throw new EvitaSyntaxException(ctx, "Invalid combination of requirements.");
-				}
-			}
-		);
-	}
-
-	@Override
-	public RequireConstraint visitSingleRefReferenceContentWithAttributes12Constraint(SingleRefReferenceContentWithAttributes12ConstraintContext ctx) {
-		return parse(
-			ctx,
-			() -> {
-				final Serializable firstArg = getManagedReferencesBehaviour(
-					ctx.args.managedReferencesBehaviour
-				);
-				final ManagedReferencesBehaviour managedReferencesBehaviour = toManagedReferencesBehaviour(firstArg);
-
-				final String referenceName = firstArg instanceof String firstArgAsString ?
-					firstArgAsString :
-					ctx.args.classifier
-						.accept(this.stringValueTokenVisitor)
-						.asString();
-
-				final FilterBy filterBy = visitChildConstraint(this.filterConstraintVisitor, ctx.args.filterBy, FilterBy.class);
-				final OrderBy orderBy = visitChildConstraint(this.orderConstraintVisitor, ctx.args.orderBy, OrderBy.class);
-
-				final AttributeContent attributeContent = visitChildConstraint(ctx.args.attributeContent, AttributeContent.class);
-				final RequireConstraint requirement1 = visitChildConstraint(ctx.args.entityRequirement, EntityFetch.class, ChunkingRequireConstraint.class);
-				final RequireConstraint requirement2 = visitChildConstraint(ctx.args.groupEntityRequirement, EntityGroupFetch.class, ChunkingRequireConstraint.class);
-
-				if (requirement1 instanceof EntityFetch entityFetch && requirement2 instanceof EntityGroupFetch entityGroupFetch) {
-					final ChunkingRequireConstraint chunk = ctx.args.requirement == null ?
-						null : visitChildConstraint(ctx.args.requirement, ChunkingRequireConstraint.class);
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, orderBy, attributeContent, entityFetch, entityGroupFetch, chunk
-					);
-				} else if (requirement1 instanceof EntityFetch entityFetch && requirement2 instanceof ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, orderBy, attributeContent, entityFetch, null, chunk
-					);
-				} else if (requirement1 instanceof EntityGroupFetch entityGroupFetch && requirement2 instanceof ChunkingRequireConstraint chunk) {
-					return new ReferenceContent(
-						managedReferencesBehaviour, referenceName, filterBy, orderBy, attributeContent, null, entityGroupFetch, chunk
-					);
-				} else {
-					throw new EvitaSyntaxException(ctx, "Invalid combination of requirements.");
-				}
-			}
-		);
-	}
+	/**
+	 * The parsed children of a reference content requirement.
+	 *
+	 * @param attributes reference attribute selection, or null for plain reference content
+	 * @param entityFetch referenced entity fetch, when requested
+	 * @param entityGroupFetch referenced group entity fetch, when requested
+	 * @param chunk paging constraint, when requested
+	 */
+	private record ReferenceContentRequirements(
+		@Nullable AttributeContent attributes,
+		@Nullable EntityFetch entityFetch,
+		@Nullable EntityGroupFetch entityGroupFetch,
+		@Nullable ChunkingRequireConstraint chunk
+	) {}
 
 	@Override
 	public RequireConstraint visitEmptyHierarchyContentConstraint(EmptyHierarchyContentConstraintContext ctx) {
-		return parse(ctx, HierarchyContent::new);
+		return parse(ctx, QueryConstraints::hierarchyContent);
 	}
 
 	@Override
@@ -1505,11 +1024,19 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 		return parse(
 			ctx,
 			() -> {
-				final RequireConstraint requirement = visitChildConstraint(ctx.args.requirement, RequireConstraint.class);
-				if (requirement instanceof final HierarchyStopAt stopAt) {
-					return new HierarchyContent(stopAt);
+				final HierarchyParentsBehaviour parentsBehaviour = getParentsBehaviour(ctx.args.parentsBehaviour);
+				// the behaviour may stand on its own - `hierarchyContent(COMPLETE)` carries no child constraint
+				if (ctx.args.requirement == null) {
+					return QueryConstraints.hierarchyContent(parentsBehaviour);
+				}
+				final RequireConstraint requirement = visitChildConstraint(ctx.args.requirement,
+					HierarchyStopAt.class, EntityFetch.class);
+				if (requirement == null) {
+					return QueryConstraints.hierarchyContent(parentsBehaviour);
+				} else if (requirement instanceof final HierarchyStopAt stopAt) {
+					return QueryConstraints.hierarchyContent(parentsBehaviour, stopAt);
 				} else if (requirement instanceof final EntityFetch entityFetch) {
-					return new HierarchyContent(entityFetch);
+					return QueryConstraints.hierarchyContent(parentsBehaviour, entityFetch);
 				} else {
 					throw new EvitaSyntaxException(ctx, "Unsupported requirement constraint. Only `stopAt` and `entityFetch` are supported.");
 				}
@@ -1522,9 +1049,10 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 		return parse(
 			ctx,
 			() -> {
+				final HierarchyParentsBehaviour parentsBehaviour = getParentsBehaviour(ctx.args.parentsBehaviour);
 				final HierarchyStopAt stopAt = visitChildConstraint(ctx.args.stopAt, HierarchyStopAt.class);
 				final EntityFetch entityFetch = visitChildConstraint(ctx.args.entityRequirement, EntityFetch.class);
-				return new HierarchyContent(stopAt, entityFetch);
+				return QueryConstraints.hierarchyContent(parentsBehaviour, stopAt, entityFetch);
 			}
 		);
 	}
@@ -1533,7 +1061,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitPriceTypeConstraint(PriceTypeConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new PriceType(
+			() -> QueryConstraints.priceType(
 				ctx.args.value
 					.accept(this.queryPriceModeValueTokenVisitor)
 					.asEnum(QueryPriceMode.class)
@@ -1545,7 +1073,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitDefaultAccompanyingPriceListsConstraint(DefaultAccompanyingPriceListsConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new DefaultAccompanyingPriceLists(
+			() -> QueryConstraints.defaultAccompanyingPriceLists(
 				ctx.args.classifiers.accept(this.stringValueListTokenVisitor).asStringArray()
 			)
 		);
@@ -1555,7 +1083,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitAccompanyingPriceContentDefaultConstraint(AccompanyingPriceContentDefaultConstraintContext ctx) {
 		return parse(
 			ctx,
-			AccompanyingPriceContent::new
+			QueryConstraints::accompanyingPriceContentDefault
 		);
 	}
 
@@ -1565,12 +1093,12 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 			ctx,
 			() -> {
 				if (ctx.args.values == null) {
-					return new AccompanyingPriceContent(
-						ctx.args.classifier.accept(this.stringValueListTokenVisitor).asString()
+					return QueryConstraints.accompanyingPriceContent(
+						ctx.args.classifier.accept(this.stringValueTokenVisitor).asString()
 					);
 				} else {
-					return new AccompanyingPriceContent(
-						ctx.args.classifier.accept(this.stringValueListTokenVisitor).asString(),
+					return QueryConstraints.accompanyingPriceContent(
+						ctx.args.classifier.accept(this.stringValueTokenVisitor).asString(),
 						ctx.args.values.accept(this.stringValueListTokenVisitor).asStringArray()
 					);
 				}
@@ -1580,14 +1108,14 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 
 	@Override
 	public RequireConstraint visitDataInLocalesAllConstraint(DataInLocalesAllConstraintContext ctx) {
-		return parse(ctx, DataInLocales::new);
+		return parse(ctx, QueryConstraints::dataInLocales);
 	}
 
 	@Override
 	public RequireConstraint visitDataInLocalesConstraint(DataInLocalesConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new DataInLocales(
+			() -> QueryConstraints.dataInLocales(
 				ctx.args.values.accept(this.localeValueTokenVisitor).asLocaleArray()
 			)
 		);
@@ -1599,9 +1127,9 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 			ctx,
 			() -> {
 				if (ctx.args == null) {
-					return new FacetSummary();
+					return QueryConstraints.facetSummary();
 				}
-				return new FacetSummary(
+				return QueryConstraints.facetSummary(
 					ctx.args.depth.accept(this.facetStatisticsDepthValueTokenVisitor).asEnum(FacetStatisticsDepth.class)
 				);
 			}
@@ -1673,9 +1201,9 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 			.flatMap(filter -> ofNullable(filter.filterGroupBy))
 			.map(c -> visitChildConstraint(this.filterConstraintVisitor, c, FilterGroupBy.class))
 			.orElse(null);
-		if (filterBy2 != null) {
+		if (filterArg != null && filterArg.filterGroupBy != null) {
 			Assert.isTrue(
-				filterBy1 instanceof FilterBy,
+				filterArg.filterBy.getStart().getText().equals("filterBy"),
 				() -> new EvitaSyntaxException(ctx, "Cannot pass 2 `filterGroupBy` constraints.")
 			);
 		}
@@ -1688,14 +1216,14 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 			.flatMap(order -> ofNullable(order.orderGroupBy))
 			.map(c -> visitChildConstraint(this.orderConstraintVisitor, c, OrderGroupBy.class))
 			.orElse(null);
-		if (orderBy2 != null) {
+		if (orderArg != null && orderArg.orderGroupBy != null) {
 			Assert.isTrue(
-				orderBy1 instanceof OrderBy,
+				orderArg.orderBy.getStart().getText().equals("orderBy"),
 				() -> new EvitaSyntaxException(ctx, "Cannot pass 2 `orderGroupBy` constraints.")
 			);
 		}
 
-		return new FacetSummary(
+		return QueryConstraints.facetSummary(
 			depth,
 			filterBy1 instanceof FilterBy f ? f : null,
 			filterBy1 instanceof FilterGroupBy f ? f : filterBy2,
@@ -1709,7 +1237,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitFacetSummaryOfReference1Constraint(FacetSummaryOfReference1ConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new FacetSummaryOfReference(
+			() -> QueryConstraints.facetSummaryOfReference(
 				ctx.args.classifier.accept(this.stringValueTokenVisitor).asString()
 			)
 		);
@@ -1721,6 +1249,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 			ctx,
 			() -> {
 				final String referenceName = ctx.args.referenceName.accept(this.stringValueTokenVisitor).asString();
+				ConstraintArguments.requireName(referenceName, "referenceName");
 				final FacetStatisticsDepth depth = ofNullable(ctx.args.depth)
 					.map(it -> it.accept(this.facetStatisticsDepthValueTokenVisitor).asEnum(FacetStatisticsDepth.class))
 					.orElse(FacetStatisticsDepth.COUNTS);
@@ -1733,9 +1262,9 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 					.flatMap(filter -> ofNullable(filter.filterGroupBy))
 					.map(c -> visitChildConstraint(this.filterConstraintVisitor, c, FilterGroupBy.class))
 					.orElse(null);
-				if (filterBy2 != null) {
+				if (ctx.args.filter != null && ctx.args.filter.filterGroupBy != null) {
 					Assert.isTrue(
-						filterBy1 instanceof FilterBy,
+						ctx.args.filter.filterBy.getStart().getText().equals("filterBy"),
 						() -> new EvitaSyntaxException(ctx, "Cannot pass 2 `filterGroupBy` constraints.")
 					);
 				}
@@ -1748,14 +1277,14 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 					.flatMap(order -> ofNullable(order.orderGroupBy))
 					.map(c -> visitChildConstraint(this.orderConstraintVisitor, c, OrderGroupBy.class))
 					.orElse(null);
-				if (orderBy2 != null) {
+				if (ctx.args.order != null && ctx.args.order.orderGroupBy != null) {
 					Assert.isTrue(
-						orderBy1 instanceof OrderBy,
+						ctx.args.order.orderBy.getStart().getText().equals("orderBy"),
 						() -> new EvitaSyntaxException(ctx, "Cannot pass 2 `orderGroupBy` constraints.")
 					);
 				}
 
-				return new FacetSummaryOfReference(
+				return QueryConstraints.facetSummaryOfReference(
 					referenceName,
 					depth,
 					filterBy1 instanceof FilterBy f ? f : null,
@@ -1774,9 +1303,9 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 			ctx,
 			() -> {
 				if (ctx.args == null) {
-					return new ReferenceSummary();
+					return QueryConstraints.referenceSummary();
 				}
-				return new ReferenceSummary(
+				return QueryConstraints.referenceSummary(
 					ctx.args.depth.accept(this.facetStatisticsDepthValueTokenVisitor).asEnum(FacetStatisticsDepth.class)
 				);
 			}
@@ -1848,9 +1377,9 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 			.flatMap(filter -> ofNullable(filter.filterGroupBy))
 			.map(c -> visitChildConstraint(this.filterConstraintVisitor, c, FilterGroupBy.class))
 			.orElse(null);
-		if (filterBy2 != null) {
+		if (filterArg != null && filterArg.filterGroupBy != null) {
 			Assert.isTrue(
-				filterBy1 instanceof FilterBy,
+				filterArg.filterBy.getStart().getText().equals("filterBy"),
 				() -> new EvitaSyntaxException(ctx, "Cannot pass 2 `filterGroupBy` constraints.")
 			);
 		}
@@ -1863,15 +1392,15 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 			.flatMap(order -> ofNullable(order.orderGroupBy))
 			.map(c -> visitChildConstraint(this.orderConstraintVisitor, c, OrderGroupBy.class))
 			.orElse(null);
-		if (orderBy2 != null) {
+		if (orderArg != null && orderArg.orderGroupBy != null) {
 			Assert.isTrue(
-				orderBy1 instanceof OrderBy,
+				orderArg.orderBy.getStart().getText().equals("orderBy"),
 				() -> new EvitaSyntaxException(ctx, "Cannot pass 2 `orderGroupBy` constraints.")
 			);
 		}
 
 		return new ReferenceSummary(
-			depth,
+			depth == null ? FacetStatisticsDepth.COUNTS : depth,
 			filterBy1 instanceof FilterBy f ? f : null,
 			filterBy1 instanceof FilterGroupBy f ? f : filterBy2,
 			orderBy1 instanceof OrderBy o ? o : null,
@@ -1886,9 +1415,9 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 			ctx,
 			() -> {
 				if (ctx.args == null) {
-					return new ReferenceSummary();
+					return QueryConstraints.referenceSummary();
 				}
-				return new ReferenceSummary(
+				return QueryConstraints.referenceSummary(
 					ctx.args.depth.accept(this.facetStatisticsDepthValueTokenVisitor).asEnum(FacetStatisticsDepth.class)
 				);
 			}
@@ -1947,7 +1476,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitReferenceSummaryOfReference1Constraint(ReferenceSummaryOfReference1ConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new ReferenceSummaryOfReference(
+			() -> QueryConstraints.referenceSummaryOfReference(
 				ctx.args.classifier.accept(this.stringValueTokenVisitor).asString()
 			)
 		);
@@ -1965,7 +1494,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitReferenceSummaryOfReferenceWithHistograms1Constraint(ReferenceSummaryOfReferenceWithHistograms1ConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new ReferenceSummaryOfReference(
+			() -> QueryConstraints.referenceSummaryOfReference(
 				ctx.args.classifier.accept(this.stringValueTokenVisitor).asString()
 			)
 		);
@@ -1991,6 +1520,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 		@Nonnull ReferenceSummaryOfReference2ArgsContext args
 	) {
 		final String referenceName = args.referenceName.accept(this.stringValueTokenVisitor).asString();
+		ConstraintArguments.requireName(referenceName, "referenceName");
 		final FacetStatisticsDepth depth = ofNullable(args.depth)
 			.map(it -> it.accept(this.facetStatisticsDepthValueTokenVisitor).asEnum(FacetStatisticsDepth.class))
 			.orElse(FacetStatisticsDepth.COUNTS);
@@ -2003,9 +1533,9 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 			.flatMap(filter -> ofNullable(filter.filterGroupBy))
 			.map(c -> visitChildConstraint(this.filterConstraintVisitor, c, FilterGroupBy.class))
 			.orElse(null);
-		if (filterBy2 != null) {
+		if (args.filter != null && args.filter.filterGroupBy != null) {
 			Assert.isTrue(
-				filterBy1 instanceof FilterBy,
+				args.filter.filterBy.getStart().getText().equals("filterBy"),
 				() -> new EvitaSyntaxException(ctx, "Cannot pass 2 `filterGroupBy` constraints.")
 			);
 		}
@@ -2018,16 +1548,16 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 			.flatMap(order -> ofNullable(order.orderGroupBy))
 			.map(c -> visitChildConstraint(this.orderConstraintVisitor, c, OrderGroupBy.class))
 			.orElse(null);
-		if (orderBy2 != null) {
+		if (args.order != null && args.order.orderGroupBy != null) {
 			Assert.isTrue(
-				orderBy1 instanceof OrderBy,
+				args.order.orderBy.getStart().getText().equals("orderBy"),
 				() -> new EvitaSyntaxException(ctx, "Cannot pass 2 `orderGroupBy` constraints.")
 			);
 		}
 
 		return new ReferenceSummaryOfReference(
 			referenceName,
-			depth,
+			depth == null ? FacetStatisticsDepth.COUNTS : depth,
 			filterBy1 instanceof FilterBy f ? f : null,
 			filterBy1 instanceof FilterGroupBy f ? f : filterBy2,
 			orderBy1 instanceof OrderBy o ? o : null,
@@ -2036,23 +1566,35 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 		);
 	}
 
+	/**
+	 * Parses histogram statistics without an entity fetch.
+	 *
+	 * @param ctx histogram statistics constraint
+	 * @return parsed histogram statistics, or null when no index names are provided
+	 */
+	@Nullable
 	@Override
-	public RequireConstraint visitHistogramStatistics1Constraint(HistogramStatistics1ConstraintContext ctx) {
+	public RequireConstraint visitHistogramStatistics1Constraint(@Nonnull HistogramStatistics1ConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> buildHistogramStatistics(ctx, ctx.args.requestedBucketCount, null, ctx.args.values)
+			() -> buildHistogramStatistics(ctx, ctx.args.requestedBucketCount, null, null, ctx.args.values, null)
 		);
 	}
 
+	/**
+	 * Parses histogram statistics with an entity fetch on either side of the index names.
+	 *
+	 * @param ctx histogram statistics constraint
+	 * @return parsed histogram statistics, or null when no index names are provided
+	 */
+	@Nullable
 	@Override
-	public RequireConstraint visitHistogramStatistics2Constraint(HistogramStatistics2ConstraintContext ctx) {
+	public RequireConstraint visitHistogramStatistics2Constraint(@Nonnull HistogramStatistics2ConstraintContext ctx) {
 		return parse(
 			ctx,
 			() -> buildHistogramStatistics(
-				ctx,
-				ctx.args.requestedBucketCount,
-				visitChildConstraint(ctx.args.entityFetch, EntityFetch.class),
-				ctx.args.values
+				ctx, ctx.args.requestedBucketCount, ctx.args.behavior, ctx.args.fetchBeforeValues,
+				ctx.args.values, ctx.args.fetchAfterValues
 			)
 		);
 	}
@@ -2060,16 +1602,34 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	/**
 	 * Common builder for {@link ReferenceHistogramStatistics}. The variadic value list may carry an
 	 * optional {@link HistogramBehavior} enum as its first element (matching the in-memory constructor
-	 * shape shared with {@link AttributeHistogram}), followed by one or more histogram index names.
+	 * shape shared with {@link AttributeHistogram}), followed by histogram index names. The behavior can also
+	 * precede a fetch that comes before the index names. An empty bound list omits the requirement. A leading null
+	 * in an explicit argument sequence stands for the default behavior.
+	 * The arguments are visited in the order they appear in the query, because each positional parameter takes the
+	 * next bound value when it is visited.
+	 *
+	 * @param ctx histogram statistics constraint
+	 * @param requestedBucketCountArg requested bucket count token
+	 * @param behaviorArg optional behavior token preceding the fetch
+	 * @param fetchBeforeValuesArg optional fetch preceding the value list
+	 * @param valuesArg optional behavior followed by histogram index names
+	 * @param fetchAfterValuesArg optional fetch following the value list
+	 * @return the histogram statistics requirement, or null when no index names are provided
 	 */
-	@Nonnull
+	@Nullable
 	private ReferenceHistogramStatistics buildHistogramStatistics(
 		@Nonnull RequireConstraintContext ctx,
 		@Nonnull ValueTokenContext requestedBucketCountArg,
-		@Nullable EntityFetch entityFetch,
-		@Nonnull VariadicValueTokensContext valuesArg
+		@Nullable ValueTokenContext behaviorArg,
+		@Nullable RequireConstraintContext fetchBeforeValuesArg,
+		@Nonnull VariadicValueTokensContext valuesArg,
+		@Nullable RequireConstraintContext fetchAfterValuesArg
 	) {
-		final int requestedBucketCount = requestedBucketCountArg.accept(this.intValueTokenVisitor).asInt();
+		final int requestedBucketCount = requestedBucketCountArg.accept(this.intValueTokenVisitor).asRequiredInt();
+		final HistogramBehavior explicitBehavior = behaviorArg == null ? null :
+			behaviorArg.accept(this.histogramBehaviorValueTokenVisitor).asEnum(HistogramBehavior.class);
+		final EntityFetch fetchBeforeValues = fetchBeforeValuesArg == null ?
+			null : visitChildConstraint(fetchBeforeValuesArg, EntityFetch.class);
 
 		final LinkedList<Serializable> args = Arrays.stream(valuesArg
 				.accept(this.attributeHistogramArgValueTokenVisitor)
@@ -2077,41 +1637,35 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 			.collect(Collectors.toCollection(LinkedList::new));
 
 		final HistogramBehavior behavior;
-		final Serializable firstArgument = args.peekFirst();
-		if (firstArgument instanceof HistogramBehavior) {
-			behavior = castArgument(ctx, args.pop(), HistogramBehavior.class);
-		} else if (firstArgument instanceof EnumWrapper enumWrapper && enumWrapper.canBeMappedTo(HistogramBehavior.class)) {
-			behavior = castArgument(ctx, args.pop(), EnumWrapper.class).toEnum(HistogramBehavior.class);
+		if (behaviorArg != null) {
+			behavior = explicitBehavior;
 		} else {
-			behavior = null;
+			consumeLeadingNullEnumDefault(valuesArg, args);
+			final Serializable firstArgument = args.peekFirst();
+			if (firstArgument instanceof HistogramBehavior histogramBehavior) {
+				behavior = histogramBehavior;
+				args.pop();
+			} else if (firstArgument instanceof EnumWrapper enumWrapper &&
+				enumWrapper.canBeMappedTo(HistogramBehavior.class)) {
+				behavior = enumWrapper.toEnum(HistogramBehavior.class);
+				args.pop();
+			} else {
+				behavior = null;
+			}
 		}
 
-		final Serializable indexNamesArgument = args.peekFirst();
-		final String[] indexNames;
-		if (indexNamesArgument == null) {
-			indexNames = new String[0];
-		} else if (indexNamesArgument instanceof Iterable<?>) {
-			indexNames = StreamSupport.stream(((Iterable<?>) args.pop()).spliterator(), false)
-				.map(it -> castArgument(ctx, it, String.class))
-				.toArray(String[]::new);
-		} else if (indexNamesArgument.getClass().isArray()) {
-			indexNames = Arrays.stream((Object[]) args.pop())
-				.map(it -> castArgument(ctx, it, String.class))
-				.toArray(String[]::new);
-		} else {
-			indexNames = args.stream()
-				.map(it -> castArgument(ctx, it, String.class))
-				.toArray(String[]::new);
-		}
+		final String[] indexNames = parseVariadicTail(ctx, args, this.stringValueTokenVisitor).asStringArray();
+		final EntityFetch entityFetch = fetchAfterValuesArg == null ?
+			fetchBeforeValues : visitChildConstraint(fetchAfterValuesArg, EntityFetch.class);
 
-		return new ReferenceHistogramStatistics(requestedBucketCount, behavior, entityFetch, indexNames);
+		return QueryConstraints.histogramStatistics(requestedBucketCount, behavior, entityFetch, indexNames);
 	}
 
 	@Override
 	public RequireConstraint visitFacetGroupsConjunctionConstraint(FacetGroupsConjunctionConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new FacetGroupsConjunction(
+			() -> QueryConstraints.facetGroupsConjunction(
 				ctx.args.classifier.accept(this.stringValueTokenVisitor).asString(),
 				ctx.args.facetGroupRelationLevel == null ?
 					null : ctx.args.facetGroupRelationLevel.accept(this.facetGroupRelationLevelValueTokenVisitor).asEnum(FacetGroupRelationLevel.class),
@@ -2125,7 +1679,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitFacetGroupsDisjunctionConstraint(FacetGroupsDisjunctionConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new FacetGroupsDisjunction(
+			() -> QueryConstraints.facetGroupsDisjunction(
 				ctx.args.classifier.accept(this.stringValueTokenVisitor).asString(),
 				ctx.args.facetGroupRelationLevel == null ?
 					null : ctx.args.facetGroupRelationLevel.accept(this.facetGroupRelationLevelValueTokenVisitor).asEnum(FacetGroupRelationLevel.class),
@@ -2139,7 +1693,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitFacetGroupsNegationConstraint(FacetGroupsNegationConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new FacetGroupsNegation(
+			() -> QueryConstraints.facetGroupsNegation(
 				ctx.args.classifier.accept(this.stringValueTokenVisitor).asString(),
 				ctx.args.facetGroupRelationLevel == null ?
 					null : ctx.args.facetGroupRelationLevel.accept(this.facetGroupRelationLevelValueTokenVisitor).asEnum(FacetGroupRelationLevel.class),
@@ -2153,7 +1707,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitFacetGroupsExclusivityConstraint(FacetGroupsExclusivityConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new FacetGroupsExclusivity(
+			() -> QueryConstraints.facetGroupsExclusivity(
 				ctx.args.classifier.accept(this.stringValueTokenVisitor).asString(),
 				ctx.args.facetGroupRelationLevel == null ?
 					null : ctx.args.facetGroupRelationLevel.accept(this.facetGroupRelationLevelValueTokenVisitor).asEnum(FacetGroupRelationLevel.class),
@@ -2167,19 +1721,27 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitFacetCalculationRulesConstraint(FacetCalculationRulesConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new FacetCalculationRules(
+			() -> QueryConstraints.facetCalculationRules(
 				ctx.args.facetsWithSameGroup.accept(this.facetRelationTypeValueTokenVisitor).asEnum(FacetRelationType.class),
 				ctx.args.facetsWithDifferentGroups.accept(this.facetRelationTypeValueTokenVisitor).asEnum(FacetRelationType.class)
 			)
 		);
 	}
 
+	/**
+	 * Parses the histogram bucket count, optional behavior and attribute names.
+	 *
+	 * @param ctx attribute histogram constraint
+	 * @return the histogram requirement, or null when no attribute names are provided
+	 */
+	@Nullable
 	@Override
-	public RequireConstraint visitAttributeHistogramConstraint(AttributeHistogramConstraintContext ctx) {
+	public RequireConstraint visitAttributeHistogramConstraint(@Nonnull AttributeHistogramConstraintContext ctx) {
 		return parse(
 			ctx,
 			() -> {
-				final int requestedBucketCount = ctx.args.requestedBucketCount.accept(this.intValueTokenVisitor).asInt();
+				final int requestedBucketCount =
+					ctx.args.requestedBucketCount.accept(this.intValueTokenVisitor).asRequiredInt();
 
 				final LinkedList<Serializable> args = Arrays.stream(ctx.args.values
 						.accept(this.attributeHistogramArgValueTokenVisitor)
@@ -2187,34 +1749,23 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 					.collect(Collectors.toCollection(LinkedList::new));
 
 				final HistogramBehavior behavior;
+				consumeLeadingNullEnumDefault(ctx.args.values, args);
 				final Serializable secondArgument = args.peekFirst();
-				if (secondArgument instanceof HistogramBehavior) {
-					behavior = castArgument(ctx, args.pop(), HistogramBehavior.class);
-				} else if (secondArgument instanceof EnumWrapper enumWrapper && enumWrapper.canBeMappedTo(HistogramBehavior.class)) {
-					behavior = castArgument(ctx, args.pop(), EnumWrapper.class).toEnum(HistogramBehavior.class);
+				if (secondArgument instanceof HistogramBehavior histogramBehavior) {
+					behavior = histogramBehavior;
+					args.pop();
+				} else if (secondArgument instanceof EnumWrapper enumWrapper &&
+					enumWrapper.canBeMappedTo(HistogramBehavior.class)) {
+					behavior = enumWrapper.toEnum(HistogramBehavior.class);
+					args.pop();
 				} else {
 					behavior = null;
 				}
 
-				final Serializable attributeNamesArgument = args.peekFirst();
-				final String[] attributesNames;
-				if (attributeNamesArgument == null) {
-					attributesNames = new String[0];
-				} else if (attributeNamesArgument instanceof Iterable<?>) {
-					attributesNames = StreamSupport.stream(((Iterable<?>) args.pop()).spliterator(), false)
-						.map(it -> castArgument(ctx, it, String.class))
-						.toArray(String[]::new);
-				} else if (attributeNamesArgument.getClass().isArray()) {
-					attributesNames = Arrays.stream((Object[]) args.pop())
-						.map(it -> castArgument(ctx, it, String.class))
-						.toArray(String[]::new);
-				} else {
-					attributesNames = args.stream()
-						.map(it -> castArgument(ctx, it, String.class))
-						.toArray(String[]::new);
-				}
+				final String[] attributesNames = parseVariadicTail(ctx, args, this.stringValueTokenVisitor)
+					.asStringArray();
 
-				return new AttributeHistogram(
+				return QueryConstraints.attributeHistogram(
 					requestedBucketCount,
 					behavior,
 					attributesNames
@@ -2227,8 +1778,8 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitPriceHistogramConstraint(PriceHistogramConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new PriceHistogram(
-				ctx.args.requestedBucketCount.accept(this.intValueTokenVisitor).asInt(),
+			() -> QueryConstraints.priceHistogram(
+				ctx.args.requestedBucketCount.accept(this.intValueTokenVisitor).asRequiredInt(),
 				ctx.args.behaviour != null ? ctx.args.behaviour.accept(this.histogramBehaviorValueTokenVisitor).asEnum(HistogramBehavior.class) : null
 			)
 		);
@@ -2238,7 +1789,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitHierarchyDistanceConstraint(HierarchyDistanceConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new HierarchyDistance(ctx.args.value.accept(this.intValueTokenVisitor).asInt())
+			() -> QueryConstraints.distance(ctx.args.value.accept(this.intValueTokenVisitor).asInt())
 		);
 	}
 
@@ -2246,7 +1797,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitHierarchyLevelConstraint(HierarchyLevelConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new HierarchyLevel(ctx.args.value.accept(this.intValueTokenVisitor).asInt())
+			() -> QueryConstraints.level(ctx.args.value.accept(this.intValueTokenVisitor).asInt())
 		);
 	}
 
@@ -2254,7 +1805,8 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitHierarchyNodeConstraint(HierarchyNodeConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new HierarchyNode(visitChildConstraint(this.filterConstraintVisitor, ctx.args.filter, FilterBy.class))
+			() -> QueryConstraints.node(visitChildConstraint(this.filterConstraintVisitor, ctx.args.filter,
+				FilterBy.class))
 		);
 	}
 
@@ -2262,66 +1814,68 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitHierarchyStopAtConstraint(HierarchyStopAtConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new HierarchyStopAt(visitChildConstraint(ctx.args.requirement, HierarchyStopAtRequireConstraint.class))
+			() -> QueryConstraints.stopAt(visitChildConstraint(ctx.args.requirement,
+				HierarchyStopAtRequireConstraint.class))
 		);
 	}
 
+	/**
+	 * Parses the optional statistics base and the remaining statistics types.
+	 *
+	 * @param ctx hierarchy statistics constraint
+	 * @return the statistics requirement
+	 */
+	@Nonnull
 	@Override
-	public RequireConstraint visitHierarchyStatisticsConstraint(HierarchyStatisticsConstraintContext ctx) {
+	public RequireConstraint visitHierarchyStatisticsConstraint(@Nonnull HierarchyStatisticsConstraintContext ctx) {
 		return parse(
 			ctx,
 			() -> {
 				if (ctx.args == null) {
-					return new HierarchyStatistics();
+					return QueryConstraints.statistics();
 				}
 				final LinkedList<Serializable> settings = Arrays.stream(ctx.args.settings
 						.accept(this.statisticsArgValueTokenVisitor)
 						.asSerializableArray())
 					.collect(Collectors.toCollection(LinkedList::new));
-
-				// due to the varargs of any value in QL, we don't know which enum is where, on top of that it can be
-				// enum directly or just wrapper
-				final Serializable firstSettings = settings.peekFirst();
-				if (firstSettings instanceof StatisticsBase) {
-					return new HierarchyStatistics(
-						castArgument(ctx, settings.pop(), StatisticsBase.class),
-						settings.stream()
-							.map(it -> {
-								if (it instanceof EnumWrapper enumWrapper) {
-									return enumWrapper.toEnum(StatisticsType.class);
-								}
-								return castArgument(ctx, it, StatisticsType.class);
-							})
-							.toArray(StatisticsType[]::new)
-					);
+				final boolean hasNullBase = consumeLeadingNullEnumDefault(ctx.args.settings, settings);
+				final Serializable first = hasNullBase ? null : settings.peekFirst();
+				final StatisticsBase base;
+				if (first instanceof StatisticsBase statisticsBase) {
+					settings.removeFirst();
+					base = statisticsBase;
+				} else if (first instanceof EnumWrapper wrapper && wrapper.canBeMappedTo(StatisticsBase.class)) {
+					settings.removeFirst();
+					base = wrapper.toEnum(StatisticsBase.class);
+				} else {
+					base = StatisticsBase.WITHOUT_USER_FILTER;
 				}
-				if (firstSettings instanceof EnumWrapper enumWrapper && enumWrapper.canBeMappedTo(StatisticsBase.class)) {
-					return new HierarchyStatistics(
-						castArgument(ctx, settings.pop(), EnumWrapper.class)
-							.toEnum(StatisticsBase.class),
-						settings.stream()
-							.map(it -> {
-								if (it instanceof EnumWrapper statisticsType) {
-									return statisticsType.toEnum(StatisticsType.class);
-								}
-								return castArgument(ctx, it, StatisticsType.class);
-							})
-							.toArray(StatisticsType[]::new)
-					);
-				}
-				return new HierarchyStatistics(
-					StatisticsBase.WITHOUT_USER_FILTER,
-					settings.stream()
-						.map(it -> {
-							if (it instanceof EnumWrapper enumWrapper) {
-								return enumWrapper.toEnum(StatisticsType.class);
-							}
-							return castArgument(ctx, it, StatisticsType.class);
-						})
-						.toArray(StatisticsType[]::new)
-				);
+				return QueryConstraints.statistics(base, parseVariadicTail(ctx, settings,
+					EvitaQLValueTokenVisitor.withAllowedTypes(StatisticsType.class, EnumWrapper.class))
+					.asEnumArray(StatisticsType.class));
 			}
 		);
+	}
+
+	/**
+	 * Interprets a leading scalar null as the optional enum's default, the meaning a null enum has in the Java
+	 * factories. This applies only to explicit argument sequences; null items inside a bound list keep their list
+	 * meaning.
+	 *
+	 * @param ctx argument syntax; only an explicit sequence of arguments can carry a leading null enum
+	 * @param arguments remaining arguments, from which the default enum placeholder is consumed
+	 * @return true when a leading null selected the optional enum's default
+	 */
+	private boolean consumeLeadingNullEnumDefault(
+		@Nonnull VariadicValueTokensContext ctx,
+		@Nonnull Deque<?> arguments
+	) {
+		if (ctx instanceof ExplicitVariadicValueTokensContext && !arguments.isEmpty()
+			&& arguments.peekFirst() == null) {
+			arguments.removeFirst();
+			return true;
+		}
+		return false;
 	}
 
 	@Override
@@ -2332,14 +1886,16 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 				final String outputName = ctx.args.outputName.accept(this.stringValueTokenVisitor).asString();
 				final Deque<RequireConstraint> requirements = ctx.args.requirements
 					.stream()
-					.map(c -> visitChildConstraint(c, RequireConstraint.class))
+					.map(c -> (RequireConstraint) visitChildConstraint(c,
+						EntityFetch.class, HierarchyOutputRequireConstraint.class))
+					.filter(Objects::nonNull)
 					.collect(Collectors.toCollection(LinkedList::new));
 
 				if (requirements.isEmpty()) {
-					return new HierarchyFromRoot(outputName);
+					return QueryConstraints.fromRoot(outputName);
 				}
 				if (requirements.peekFirst() instanceof EntityFetch) {
-					return new HierarchyFromRoot(
+					return QueryConstraints.fromRoot(
 						outputName,
 						(EntityFetch) requirements.pop(),
 						requirements.stream()
@@ -2347,7 +1903,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 							.toArray(HierarchyOutputRequireConstraint[]::new)
 					);
 				}
-				return new HierarchyFromRoot(
+				return QueryConstraints.fromRoot(
 					outputName,
 					requirements.stream()
 						.map(it -> visitChildConstraint(ctx, it, HierarchyOutputRequireConstraint.class))
@@ -2366,17 +1922,19 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 				final HierarchyNode node = visitChildConstraint(ctx.args.node, HierarchyNode.class);
 				final Deque<RequireConstraint> requirements = ctx.args.requirements
 					.stream()
-					.map(c -> visitChildConstraint(c, RequireConstraint.class))
+					.map(c -> (RequireConstraint) visitChildConstraint(c,
+						EntityFetch.class, HierarchyOutputRequireConstraint.class))
+					.filter(Objects::nonNull)
 					.collect(Collectors.toCollection(LinkedList::new));
 
 				if (requirements.isEmpty()) {
-					return new HierarchyFromNode(
+					return QueryConstraints.fromNode(
 						outputName,
 						node
 					);
 				}
 				if (requirements.peekFirst() instanceof EntityFetch) {
-					return new HierarchyFromNode(
+					return QueryConstraints.fromNode(
 						outputName,
 						node,
 						(EntityFetch) requirements.pop(),
@@ -2385,7 +1943,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 							.toArray(HierarchyOutputRequireConstraint[]::new)
 					);
 				}
-				return new HierarchyFromNode(
+				return QueryConstraints.fromNode(
 					outputName,
 					node,
 					requirements.stream()
@@ -2404,14 +1962,16 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 				final String outputName = ctx.args.outputName.accept(this.stringValueTokenVisitor).asString();
 				final Deque<RequireConstraint> requirements = ctx.args.requirements
 					.stream()
-					.map(c -> visitChildConstraint(c, RequireConstraint.class))
+					.map(c -> (RequireConstraint) visitChildConstraint(c,
+						EntityFetch.class, HierarchyOutputRequireConstraint.class))
+					.filter(Objects::nonNull)
 					.collect(Collectors.toCollection(LinkedList::new));
 
 				if (requirements.isEmpty()) {
-					return new HierarchyChildren(outputName);
+					return QueryConstraints.children(outputName);
 				}
 				if (requirements.peekFirst() instanceof EntityFetch) {
-					return new HierarchyChildren(
+					return QueryConstraints.children(
 						outputName,
 						(EntityFetch) requirements.pop(),
 						requirements.stream()
@@ -2419,7 +1979,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 							.toArray(HierarchyOutputRequireConstraint[]::new)
 					);
 				}
-				return new HierarchyChildren(
+				return QueryConstraints.children(
 					outputName,
 					requirements.stream()
 						.map(it -> visitChildConstraint(ctx, it, HierarchyOutputRequireConstraint.class))
@@ -2431,7 +1991,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 
 	@Override
 	public RequireConstraint visitEmptyHierarchySiblingsConstraint(EmptyHierarchySiblingsConstraintContext ctx) {
-		return parse(ctx, () -> new HierarchySiblings(null));
+		return parse(ctx, () -> QueryConstraints.siblings());
 	}
 
 	@Override
@@ -2441,23 +2001,23 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 			() -> {
 				final Deque<RequireConstraint> requirements = ctx.args.requirements
 					.stream()
-					.map(c -> visitChildConstraint(c, RequireConstraint.class))
+					.map(c -> (RequireConstraint) visitChildConstraint(c,
+						EntityFetch.class, HierarchyOutputRequireConstraint.class))
+					.filter(Objects::nonNull)
 					.collect(Collectors.toCollection(LinkedList::new));
 
 				if (requirements.isEmpty()) {
-					return new HierarchySiblings(null);
+					return QueryConstraints.siblings();
 				}
 				if (requirements.peekFirst() instanceof EntityFetch) {
-					return new HierarchySiblings(
-						null,
+					return QueryConstraints.siblings(
 						(EntityFetch) requirements.pop(),
 						requirements.stream()
 							.map(it -> visitChildConstraint(ctx, it, HierarchyOutputRequireConstraint.class))
 							.toArray(HierarchyOutputRequireConstraint[]::new)
 					);
 				}
-				return new HierarchySiblings(
-					null,
+				return QueryConstraints.siblings(
 					requirements.stream()
 						.map(it -> visitChildConstraint(ctx, it, HierarchyOutputRequireConstraint.class))
 						.toArray(HierarchyOutputRequireConstraint[]::new)
@@ -2474,14 +2034,16 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 				final String outputName = ctx.args.outputName.accept(this.stringValueTokenVisitor).asString();
 				final Deque<RequireConstraint> requirements = ctx.args.requirements
 					.stream()
-					.map(c -> visitChildConstraint(c, RequireConstraint.class))
+					.map(c -> (RequireConstraint) visitChildConstraint(c,
+						EntityFetch.class, HierarchyOutputRequireConstraint.class))
+					.filter(Objects::nonNull)
 					.collect(Collectors.toCollection(LinkedList::new));
 
 				if (requirements.isEmpty()) {
-					return new HierarchySiblings(outputName);
+					return QueryConstraints.siblings(outputName);
 				}
 				if (requirements.peekFirst() instanceof EntityFetch) {
-					return new HierarchySiblings(
+					return QueryConstraints.siblings(
 						outputName,
 						(EntityFetch) requirements.pop(),
 						requirements.stream()
@@ -2489,7 +2051,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 							.toArray(HierarchyOutputRequireConstraint[]::new)
 					);
 				}
-				return new HierarchySiblings(
+				return QueryConstraints.siblings(
 					outputName,
 					requirements.stream()
 						.map(it -> visitChildConstraint(ctx, it, HierarchyOutputRequireConstraint.class))
@@ -2507,11 +2069,13 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 				final String outputName = ctx.args.outputName.accept(this.stringValueTokenVisitor).asString();
 				final Deque<RequireConstraint> requirements = ctx.args.requirements
 					.stream()
-					.map(c -> visitChildConstraint(c, RequireConstraint.class))
+					.map(c -> (RequireConstraint) visitChildConstraint(c,
+						EntityFetch.class, HierarchySiblings.class, HierarchyOutputRequireConstraint.class))
+					.filter(Objects::nonNull)
 					.collect(Collectors.toCollection(LinkedList::new));
 
 				if (requirements.isEmpty()) {
-					return new HierarchyParents(outputName);
+					return QueryConstraints.parents(outputName);
 				}
 
 				if (requirements.peekFirst() instanceof EntityFetch) {
@@ -2520,7 +2084,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 					if (requirements.peekFirst() instanceof HierarchySiblings) {
 						final HierarchySiblings siblings = (HierarchySiblings) requirements.pop();
 
-						return new HierarchyParents(
+						return QueryConstraints.parents(
 							outputName,
 							entityFetch,
 							siblings,
@@ -2530,7 +2094,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 						);
 					}
 
-					return new HierarchyParents(
+					return QueryConstraints.parents(
 						outputName,
 						entityFetch,
 						requirements.stream()
@@ -2540,7 +2104,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 				}
 
 				if (requirements.peekFirst() instanceof HierarchySiblings) {
-					return new HierarchyParents(
+					return QueryConstraints.parents(
 						outputName,
 						(HierarchySiblings) requirements.pop(),
 						requirements.stream()
@@ -2549,7 +2113,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 					);
 				}
 
-				return new HierarchyParents(
+				return QueryConstraints.parents(
 					outputName,
 					requirements.stream()
 						.map(it -> visitChildConstraint(ctx, it, HierarchyOutputRequireConstraint.class))
@@ -2563,7 +2127,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitBasicHierarchyOfSelfConstraint(BasicHierarchyOfSelfConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new HierarchyOfSelf(
+			() -> QueryConstraints.hierarchyOfSelf(
 				ctx.args.requirements
 					.stream()
 					.map(c -> visitChildConstraint(c, HierarchyRequireConstraint.class))
@@ -2576,7 +2140,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitFullHierarchyOfSelfConstraint(FullHierarchyOfSelfConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new HierarchyOfSelf(
+			() -> QueryConstraints.hierarchyOfSelf(
 				visitChildConstraint(this.orderConstraintVisitor, ctx.args.orderBy, OrderBy.class),
 				ctx.args.requirements
 					.stream()
@@ -2590,7 +2154,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitBasicHierarchyOfReferenceConstraint(BasicHierarchyOfReferenceConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new HierarchyOfReference(
+			() -> QueryConstraints.hierarchyOfReference(
 				// TOBEDONE LHO https://github.com/FgForrest/evitaDB/issues/155 support for multiple reference names
 				ctx.args.referenceName.accept(this.stringValueTokenVisitor).asString(),
 				EmptyHierarchicalEntityBehaviour.REMOVE_EMPTY,
@@ -2606,7 +2170,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitBasicHierarchyOfReferenceWithBehaviourConstraint(BasicHierarchyOfReferenceWithBehaviourConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new HierarchyOfReference(
+			() -> QueryConstraints.hierarchyOfReference(
 				// TOBEDONE LHO https://github.com/FgForrest/evitaDB/issues/155 support for multiple reference names
 				ctx.args.referenceName.accept(this.stringValueTokenVisitor).asString(),
 				ctx.args.emptyHierarchicalEntityBehaviour
@@ -2624,7 +2188,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitFullHierarchyOfReferenceConstraint(FullHierarchyOfReferenceConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new HierarchyOfReference(
+			() -> QueryConstraints.hierarchyOfReference(
 				// TOBEDONE LHO https://github.com/FgForrest/evitaDB/issues/155 support for multiple reference names
 				ctx.args.referenceName.accept(this.stringValueTokenVisitor).asString(),
 				EmptyHierarchicalEntityBehaviour.REMOVE_EMPTY,
@@ -2641,7 +2205,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitFullHierarchyOfReferenceWithBehaviourConstraint(FullHierarchyOfReferenceWithBehaviourConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new HierarchyOfReference(
+			() -> QueryConstraints.hierarchyOfReference(
 				// TOBEDONE LHO https://github.com/FgForrest/evitaDB/issues/155 support for multiple reference names
 				ctx.args.referenceName.accept(this.stringValueTokenVisitor).asString(),
 				ctx.args.emptyHierarchicalEntityBehaviour
@@ -2658,33 +2222,50 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 
 	@Override
 	public RequireConstraint visitQueryTelemetryConstraint(QueryTelemetryConstraintContext ctx) {
-		return parse(ctx, QueryTelemetry::new);
+		return parse(
+			ctx,
+			() -> ctx.args == null ?
+				// `queryTelemetry()` - timings only, and the overwhelmingly common form
+				QueryConstraints.queryTelemetry() :
+				QueryConstraints.queryTelemetry(
+					ctx.args.requirements
+						.stream()
+						.map(c -> visitChildConstraint(c, QueryTelemetryRequireConstraint.class))
+						.toArray(QueryTelemetryRequireConstraint[]::new)
+				)
+		);
 	}
 
-	@Nonnull
-	private Serializable getManagedReferencesBehaviour(@Nullable ValueTokenContext managedReferencesBehaviour) {
-		return managedReferencesBehaviour == null || managedReferencesBehaviour.isEmpty() ?
-			ManagedReferencesBehaviour.ANY :
-			managedReferencesBehaviour
-				.accept(this.managedReferenceBehaviourValueTokenVisitor)
-				.asSerializable();
+	@Override
+	public RequireConstraint visitQueryTelemetryPlanConstraint(QueryTelemetryPlanConstraintContext ctx) {
+		return parse(ctx, QueryConstraints::plan);
 	}
 
-	@Nonnull
-	private ManagedReferencesBehaviour getManagedReferencesBehaviourAsEnum(@Nullable ValueTokenContext managedReferencesBehaviour) {
-		return managedReferencesBehaviour == null || managedReferencesBehaviour.isEmpty() ?
-			ManagedReferencesBehaviour.ANY :
-			managedReferencesBehaviour
-				.accept(this.managedReferenceBehaviourValueTokenVisitor)
-				.asEnum(ManagedReferencesBehaviour.class);
+	/**
+	 * Resolves the optional leading {@link HierarchyParentsBehaviour} argument of `hierarchyContent`, falling back to
+	 * {@link HierarchyContent#DEFAULT_PARENTS_BEHAVIOUR} when the caller omitted it.
+	 *
+	 * Unlike the managed-references behaviour of `referenceContent`, this position is unambiguous - no classifier can
+	 * stand in it - so a single accessor suffices and no `Serializable`-typed sibling is needed to tell the two apart.
+	 * The {@link EnumWrapper} an unqualified literal parses into is unwrapped by
+	 * {@link io.evitadb.api.query.parser.Value#asEnum(Class)}.
+	 *
+	 * @param parentsBehaviour the value token holding the behaviour, may be null when the argument was omitted
+	 * @return the parsed behaviour, or null when a bound null selects the factory's default
+	 */
+	@Nullable
+	private HierarchyParentsBehaviour getParentsBehaviour(@Nullable ValueTokenContext parentsBehaviour) {
+		return parentsBehaviour == null || parentsBehaviour.isEmpty() ?
+			HierarchyContent.DEFAULT_PARENTS_BEHAVIOUR :
+			parentsBehaviour
+				.accept(this.hierarchyParentsBehaviourValueTokenVisitor)
+				.asEnum(HierarchyParentsBehaviour.class);
 	}
 
 	/**
 	 * Parses the variadic requirements list of {@link ReferenceSummary} /
 	 * {@link ReferenceSummaryOfReference}. Each element must resolve to an {@link EntityFetch},
-	 * {@link EntityGroupFetch}, or {@link ReferenceHistogramStatistics} — the constraint constructors
-	 * enforce the same shape at runtime, so we let any {@link RequireConstraint} through here and
-	 * let the constructor validate.
+	 * {@link EntityGroupFetch}, or {@link ReferenceHistogramStatistics}, including when a child is omitted.
 	 */
 	@Nonnull
 	private RequireConstraint[] parseReferenceSummaryRequirementsArgs(@Nullable ReferenceSummaryRequirementsArgsContext ctx) {
@@ -2692,7 +2273,9 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 			return new RequireConstraint[0];
 		}
 		return ctx.requirements.stream()
-			.map(rc -> visitChildConstraint(rc, RequireConstraint.class))
+			.map(rc -> (RequireConstraint) visitChildConstraint(rc,
+				EntityFetch.class, EntityGroupFetch.class, ReferenceHistogramStatistics.class))
+			.filter(Objects::nonNull)
 			.toArray(RequireConstraint[]::new);
 	}
 
@@ -2721,7 +2304,7 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	public RequireConstraint visitRequireInScopeConstraint(RequireInScopeConstraintContext ctx) {
 		return parse(
 			ctx,
-			() -> new RequireInScope(
+			() -> QueryConstraints.inScope(
 				ctx.args.scope.accept(this.scopeValueTokenVisitor).asEnum(Scope.class),
 				ctx.args.requireConstraints
 					.stream()
@@ -2729,6 +2312,22 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 					.toArray(RequireConstraint[]::new)
 			)
 		);
+	}
+
+	/**
+	 * Parses optional page spacing while preserving type validation for omitted children.
+	 *
+	 * @param ctx page syntax with a third child
+	 * @return parsed spacing, or null when all gaps were omitted
+	 */
+	@Nullable
+	private Spacing parseSpacing(@Nonnull PageConstraintContext ctx) {
+		Assert.isTrue(
+			ctx.args.requireConstraint().getStart().getText().equals("spacing"),
+			() -> new EvitaSyntaxException(ctx, "Only `spacing` is accepted as third parameter of `page` "
+				+ "require constraint!")
+		);
+		return visitChildConstraint(ctx.args.requireConstraint(), Spacing.class);
 	}
 
 }

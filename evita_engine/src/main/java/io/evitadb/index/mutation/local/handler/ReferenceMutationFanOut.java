@@ -27,6 +27,7 @@ import io.evitadb.api.requestResponse.data.mutation.reference.InsertReferenceMut
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceAttributeMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceMutation;
+import io.evitadb.api.requestResponse.data.mutation.reference.SetReferenceGroupMutation;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexType;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.index.AbstractReducedEntityIndex;
@@ -34,6 +35,7 @@ import io.evitadb.index.GlobalEntityIndex;
 import io.evitadb.index.IndexType;
 import io.evitadb.index.mutation.local.EntityIndexLocalMutationExecutor;
 import io.evitadb.index.mutation.local.EntityIndexLocalMutationExecutor.Target;
+import io.evitadb.index.mutation.local.PartitionWriteKind;
 import io.evitadb.index.mutation.local.ReferenceIndexConsumer;
 import io.evitadb.index.mutation.local.ReferenceIndexMutator;
 
@@ -53,10 +55,18 @@ import java.util.function.Predicate;
  */
 final class ReferenceMutationFanOut {
 
+	/**
+	 * Prevents instantiation of the shared reference orchestration.
+	 */
 	private ReferenceMutationFanOut() {
 		// no instances
 	}
 
+	/**
+	 * Applies the reference's own index changes, including the withdrawal - or, for an entity removed entirely, the
+	 * removal - of its histogram values before handler cleanup, then fans out facet updates to other reference
+	 * indexes and defers relevant facet expression re-evaluations.
+	 */
 	static void apply(
 		@Nonnull ReferenceMutation<?> mutation,
 		@Nonnull EntityIndexLocalMutationExecutor executor,
@@ -72,8 +82,8 @@ final class ReferenceMutationFanOut {
 		final ReferenceIndexConsumer crossRefConsumer =
 			(theReferenceSchema, indexForRemoval, indexForUpsert) -> executor.updateReferencesInReferenceIndex(
 				mutation, theReferenceSchema,
-				(AbstractReducedEntityIndex) indexForRemoval,
-				(AbstractReducedEntityIndex) indexForUpsert
+				indexForRemoval,
+				indexForUpsert
 			);
 		// avoid indexing the referenced index that got updated by updateReferences method
 		final Predicate<io.evitadb.api.requestResponse.data.ReferenceContract> crossRefPredicate =
@@ -86,7 +96,10 @@ final class ReferenceMutationFanOut {
 		executor.fanOutPerReference(
 			ReferenceIndexType.FOR_FILTERING_AND_PARTITIONING,
 			crossRefConsumer, crossRefPredicate, presenceExpected,
-			ReferenceIndexMutator.IterationPath.BOTH
+			ReferenceIndexMutator.IterationPath.BOTH,
+			// a facet or a facet group enters the other partitions; the attribute change writes nothing into them
+			mutation instanceof InsertReferenceMutation || mutation instanceof SetReferenceGroupMutation ?
+				PartitionWriteKind.ADDING : PartitionWriteKind.REMOVING
 		);
 		// defer re-evaluation to after storage write so expression reads updated reference attributes
 		if (executor.hasFacetExpressionTriggers() && mutation instanceof ReferenceAttributeMutation ram) {
@@ -99,12 +112,6 @@ final class ReferenceMutationFanOut {
 					trigger -> mutatedRefName.equals(trigger.getReferenceName())
 						&& trigger.getLocalReferenceAttributes().contains(mutatedAttrName)
 				)
-			);
-		}
-		// defer histogram re-evaluation for reference attribute changes
-		if (mutation instanceof ReferenceAttributeMutation ram2) {
-			executor.deferHistogramReEvaluationForReferenceAttribute(
-				referenceKey, ram2.getAttributeKey().attributeName(), executor.getScope()
 			);
 		}
 	}

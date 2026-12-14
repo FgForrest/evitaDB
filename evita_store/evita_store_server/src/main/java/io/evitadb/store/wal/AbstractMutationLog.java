@@ -28,6 +28,7 @@ import com.carrotsearch.hppc.LongSet;
 import com.esotericsoftware.kryo.Kryo;
 import com.esotericsoftware.kryo.io.Input;
 import com.esotericsoftware.kryo.util.Pool;
+import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.exception.TransactionException;
 import io.evitadb.api.exception.TransactionTooBigException;
 import io.evitadb.api.requestResponse.mutation.Mutation;
@@ -43,6 +44,7 @@ import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.exception.UnexpectedIOException;
 import io.evitadb.store.checksum.Checksum;
 import io.evitadb.store.checksum.ChecksumFactory;
+import io.evitadb.spi.store.catalog.wal.VersionSource;
 import io.evitadb.spi.store.engine.exception.WriteAheadLogCorruptedException;
 import io.evitadb.spi.store.engine.exception.WriteAheadLogCorruptedException.WalKind;
 import io.evitadb.store.kryo.ObservableInput;
@@ -77,15 +79,18 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -94,6 +99,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.IntFunction;
+import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
 import java.util.stream.Stream;
 
@@ -296,6 +302,14 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 * records in them were not yet processed.
 	 */
 	private final Queue<PendingRemoval> pendingRemovals = new ConcurrentLinkedDeque<>();
+	/**
+	 * Serializes passes that drain {@link #pendingRemovals} and guards {@link #closed}.
+	 */
+	private final ReentrantLock walRemovalLock = new ReentrantLock();
+	/**
+	 * Set after the final removal pass in {@link #close()}, under {@link #walRemovalLock}.
+	 */
+	private boolean closed;
 
 	/**
 	 * Returns the index extracted from the given Write-Ahead-Log file name.
@@ -387,8 +401,135 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 					"Missing WAL file with index `" + (indexes.get(i - 1) + 1) + "`!"
 				);
 			}
-			return new int[]{indexes.get(0), indexes.get(indexes.size() - 1)};
+			return new int[]{indexes.getFirst(), indexes.getLast()};
 		}
+	}
+
+	/**
+	 * Returns the first catalog version this log can still replay - the first version of its **oldest surviving
+	 * file**.
+	 *
+	 * This is the same quantity {@link #removeWalFiles()} reports through {@link #updateFirstVersionKept(long)}, only
+	 * derived from the files that are actually on disk rather than from the ones just deleted: rotation records each
+	 * pending removal at `lastVersion + 1` of the file it is about to delete, and WAL files are contiguous, so the
+	 * highest such value among the deleted files is exactly the first version of the oldest one left. Computing it
+	 * here therefore cannot advance a horizon further than the running system already would - it recovers the report,
+	 * it does not invent a new policy.
+	 *
+	 * That recovery is needed because the live report is **one-shot**: `removeWalFiles` deletes its files *before*
+	 * announcing the floor they imply and then forgets them, so a request that is refused - by a backup's pin - and
+	 * then lost - to a shutdown or a crash - is never made again by anyone. Everything below it stays retained for the
+	 * life of the catalog although nothing can ever replay it.
+	 *
+	 * The version is read from the **head** of the oldest file and emphatically not from its
+	 * {@link #WAL_TAIL_LENGTH} trailer. That trailer is written when a file is rotated away, so the file this method
+	 * is interested in is precisely the one that may not have one: with everything below it purged, the oldest
+	 * surviving file is the active file, whose trailing bytes are the tail of its last transaction record and read
+	 * back as an arbitrary version.
+	 *
+	 * **A log that still has file `0` answers -1**, and that gate is what makes the equivalence above true rather
+	 * than merely plausible. Nothing was deleted from such a log, so no floor was ever reported for it, and the
+	 * version its first file happens to start at is not one: with a deferred checkpoint the newest *published*
+	 * bootstrap record can sit below it, and giving that version up would take the persistence service that record
+	 * needs down with it. Indices survive a catalog rename, so file `0` being present means what it says; a restore
+	 * that ever renumbered from a non-zero base would only make this keep more history than it has to.
+	 *
+	 * The lookup runs concurrently with the retention, which removes files on the scheduler, oldest first. The oldest
+	 * file listed may therefore be gone by the time it is read - see
+	 * {@link #resolveFirstReplayableVersion(IntSupplier, IntFunction, WalKind)} for how that is told apart from a
+	 * failure to read it.
+	 *
+	 * @return the first replayable catalog version, or -1 when the log has nothing to derive one from - no file at
+	 *         all, nothing ever purged, or a stub left behind by a crash between rotation and the first append
+	 */
+	public long getFirstReplayableVersion() {
+		return resolveFirstReplayableVersion(
+			// `0` when the folder holds no WAL file at all, which the gate rejects along with an unpurged log
+			() -> getOldestWalFileIndex(this.storageFolder),
+			this::readFirstVersionOf,
+			this.walKind
+		);
+	}
+
+	/**
+	 * Returns the index of the oldest WAL file in the folder.
+	 *
+	 * Unlike {@link #getFirstAndLastWalFileIndex(Path)} it does not require the listed files to be contiguous. A
+	 * listing taken while the retention removes several files in one sweep may still report a file deleted after the
+	 * listing passed it and miss one deleted before - a gap that says nothing about how far back the log reaches.
+	 * Only the oldest file listed matters here, and its vanishing in turn is handled by
+	 * {@link #resolveFirstReplayableVersion(IntSupplier, IntFunction, WalKind)}.
+	 *
+	 * @param storageFolder the folder holding the WAL files
+	 * @return the index of the oldest WAL file, `0` when the folder holds none
+	 */
+	private static int getOldestWalFileIndex(@Nonnull Path storageFolder) {
+		final File[] walFiles = storageFolder.toFile().listFiles((dir, name) -> name.endsWith(WAL_FILE_SUFFIX));
+		if (walFiles == null || walFiles.length == 0) {
+			return 0;
+		}
+		int oldestWalFileIndex = Integer.MAX_VALUE;
+		for (final File walFile : walFiles) {
+			oldestWalFileIndex = Math.min(oldestWalFileIndex, getIndexFromWalFileName(walFile.getName()));
+		}
+		return oldestWalFileIndex;
+	}
+
+	/**
+	 * Resolves the first version of the oldest WAL file, following the retention when it removes that file while the
+	 * lookup is in progress.
+	 *
+	 * Listing the oldest file and reading its head are two separate steps, and the retention may remove the file in
+	 * between. Neither of the two outcomes that used to follow is acceptable: the vanished file read as a stub, and
+	 * the lookup answered `-1` - "nothing was ever purged" - for a log that had just been purged; or opening it
+	 * failed, and a caller merely asking how far back the log reaches was told the log cannot be read. Its readers
+	 * then report a position the log still holds as an error.
+	 *
+	 * So a vanished file sends the lookup back to the listing, which now starts one file later. The retention removes
+	 * files oldest first and only ever the ones it rotated away, never the active one, so every retry has to see a
+	 * strictly newer oldest file - the loop ends after at most as many steps as there are files. A retry that does
+	 * not move forward means the file disappeared for some other reason, which is reported rather than retried.
+	 *
+	 * Package-private so the race can be reproduced deterministically: a reader that reports a file as vanished stands
+	 * in for a removal landing between the two steps.
+	 *
+	 * @param oldestWalFileIndexSupplier lists the folder and returns the index of its oldest WAL file, `0` when the
+	 *                                   log still has its first file or no file at all
+	 * @param firstVersionReader         reads the first version of the file with the given index; empty when the
+	 *                                   file no longer exists, `-1` when it holds no transaction, and throws when it
+	 *                                   exists and cannot be read
+	 * @param walKind                    flavor of the log, stamped on the exception reporting a file that vanished
+	 *                                   outside the retention
+	 * @return the first version of the oldest WAL file, or `-1` when the log has nothing to derive it from
+	 * @throws WriteAheadLogCorruptedException when the oldest file vanished and no newer one took its place
+	 */
+	static long resolveFirstReplayableVersion(
+		@Nonnull IntSupplier oldestWalFileIndexSupplier,
+		@Nonnull IntFunction<OptionalLong> firstVersionReader,
+		@Nonnull WalKind walKind
+	) {
+		int oldestWalFileIndex = oldestWalFileIndexSupplier.getAsInt();
+		while (oldestWalFileIndex > 0) {
+			final OptionalLong firstVersion = firstVersionReader.apply(oldestWalFileIndex);
+			if (firstVersion.isPresent()) {
+				return firstVersion.getAsLong();
+			}
+			final int vanishedWalFileIndex = oldestWalFileIndex;
+			oldestWalFileIndex = oldestWalFileIndexSupplier.getAsInt();
+			final int nextOldestWalFileIndex = oldestWalFileIndex;
+			Assert.isPremiseValid(
+				nextOldestWalFileIndex > vanishedWalFileIndex,
+				() -> new WriteAheadLogCorruptedException(
+					walKind,
+					"The oldest WAL file (index " + vanishedWalFileIndex + ") disappeared while its first version " +
+						"was being read, and the oldest file listed afterwards (index " + nextOldestWalFileIndex +
+						") is not newer - the retention removes files oldest first and never the active one, so " +
+						"something else removed it!",
+					"The oldest WAL file disappeared outside the retention!"
+				)
+			);
+		}
+		return -1L;
 	}
 
 	/**
@@ -402,24 +543,25 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 * cumulative-checksum header) and the previous run crashed before a transaction was
 	 * appended, leaving the file as a stub.
 	 *
+	 * The seek uses the length of the open file because the path can disappear after the file is opened.
+	 *
 	 * @param walFile the WAL file to read from
 	 * @param walKind which WAL flavor the file belongs to — used when constructing the
 	 *                corruption exception so log/diagnostic labels stay flavor-correct
 	 * @return the first and last catalog versions found in the WAL file
+	 * @throws FileNotFoundException when the file cannot be opened, for example because it was removed after its
+	 *                               length was checked
+	 * @throws WriteAheadLogCorruptedException when the path or the open file is shorter than the tail; a path that
+	 *                                         no longer exists measures zero bytes
 	 */
 	@Nonnull
 	static FirstAndLastVersionsInWalFile getFirstAndLastVersionsFromWalFile(
 		@Nonnull File walFile,
 		@Nonnull WalKind walKind
 	) throws FileNotFoundException {
-		if (walFile.length() < AbstractMutationLog.WAL_TAIL_LENGTH) {
-			throw new WriteAheadLogCorruptedException(
-				walKind,
-				"WAL file `" + walFile.getAbsolutePath() + "` is " + walFile.length()
-					+ " bytes — shorter than the " + AbstractMutationLog.WAL_TAIL_LENGTH
-					+ "-byte tail; cannot contain valid version markers!",
-				"WAL file is shorter than its tail!"
-			);
+		final long pathLength = walFile.length();
+		if (pathLength < AbstractMutationLog.WAL_TAIL_LENGTH) {
+			throw AbstractMutationLog.tailTooShort(walFile, pathLength, walKind);
 		}
 		try (
 			final RandomAccessFile randomAccessOldWalFile = new RandomAccessFile(walFile, "r");
@@ -427,7 +569,11 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 				randomAccessOldWalFile, true);
 			final Input input = new Input(inputStream)
 		) {
-			inputStream.seek(walFile.length() - AbstractMutationLog.WAL_TAIL_LENGTH);
+			final long walFileLength = randomAccessOldWalFile.length();
+			if (walFileLength < AbstractMutationLog.WAL_TAIL_LENGTH) {
+				throw AbstractMutationLog.tailTooShort(walFile, walFileLength, walKind);
+			}
+			inputStream.seek(walFileLength - AbstractMutationLog.WAL_TAIL_LENGTH);
 			final long firstCatalogVersion = input.readLong();
 			final long lastCatalogVersion = input.readLong();
 			return new FirstAndLastVersionsInWalFile(firstCatalogVersion, lastCatalogVersion, null);
@@ -439,6 +585,30 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 				"Failed to read WAL file!", e
 			);
 		}
+	}
+
+	/**
+	 * Builds the verdict for a WAL file too short to hold its tail, so the check on the path and the check on the
+	 * open file report it the same way.
+	 *
+	 * @param walFile the WAL file that failed the check
+	 * @param length  the length the check compared, in bytes
+	 * @param walKind which WAL flavor the file belongs to
+	 * @return the exception to throw
+	 */
+	@Nonnull
+	private static WriteAheadLogCorruptedException tailTooShort(
+		@Nonnull File walFile,
+		long length,
+		@Nonnull WalKind walKind
+	) {
+		return new WriteAheadLogCorruptedException(
+			walKind,
+			"WAL file `" + walFile.getAbsolutePath() + "` is " + length
+				+ " bytes — shorter than the " + AbstractMutationLog.WAL_TAIL_LENGTH
+				+ "-byte tail; cannot contain valid version markers!",
+			"WAL file is shorter than its tail!"
+		);
 	}
 
 	/**
@@ -931,7 +1101,6 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 				this.transactionMutationOutputStream,
 				TRANSACTION_MUTATION_SIZE_WITH_RESERVE,
 				TRANSACTION_MUTATION_SIZE_WITH_RESERVE,
-				TRANSACTION_MUTATION_SIZE_WITH_RESERVE,
 				storageSettings.createChecksum(),
 				this.storageSettings.createCompressor().orElse(null)
 			);
@@ -970,6 +1139,9 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 					activeWalFileIndex,
 					versions.firstVersion(),
 					versions.lastVersion(),
+					// the active file may hold no transaction yet (see above), and the log's last written version
+					// is then the last version of the finalized run before it
+					lastVersion.map(FirstAndLastVersionsInWalFile::lastVersion).orElse(-1L),
 					walFilePath,
 					walFileChannel,
 					theOutput,
@@ -1133,13 +1305,42 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 * and is valid, it extracts and returns the version of the first record stored within.
 	 *
 	 * @param walFileIndex the index of the WAL file to read from
-	 * @return the version of the first record found in the specified WAL file, or -1 if the file does not exist,
-	 * is invalid, or cannot be processed
+	 * @return the version of the first record found in the specified WAL file, or -1 if the file does not exist or
+	 * holds no transaction (a stub carrying only its cumulative checksum header)
+	 * @throws UnexpectedIOException when the file exists and cannot be read
 	 */
 	public long getFirstVersionOf(int walFileIndex) {
+		return readFirstVersionOf(walFileIndex).orElse(-1L);
+	}
+
+	/**
+	 * Reads the version of the first record of the WAL file with the given index, telling a file that no longer
+	 * exists apart from one that holds no transaction.
+	 *
+	 * The two must not be merged for {@link #getFirstReplayableVersion()}: a stub is a legitimate answer about the
+	 * log, whereas a file that vanished - the retention removed it after it was listed - says nothing about the log
+	 * and has to be looked up again. A file that exists and cannot be read is neither, and fails.
+	 *
+	 * @param walFileIndex the index of the WAL file to read from
+	 * @return the version of the first record, `-1` when the file holds no transaction, or empty when the file does
+	 *         not exist (any more)
+	 * @throws UnexpectedIOException when the file exists and cannot be read
+	 */
+	@Nonnull
+	private OptionalLong readFirstVersionOf(int walFileIndex) {
 		final File walFile = this.storageFolder.resolve(this.walFileNameProvider.apply(walFileIndex)).toFile();
-		if (!walFile.exists() || walFile.length() < TRANSACTION_PREFIX_SIZE) {
-			return -1L;
+		// `length()` answers zero for a file that does not exist, so the existence check has to come after it - a
+		// file removed between the two calls would otherwise read as an empty stub
+		final long walFileLength = walFile.length();
+		if (walFileLength == 0L && !walFile.exists()) {
+			return OptionalLong.empty();
+		}
+		// the read below skips the cumulative checksum *and* the transaction prefix before it reaches a record, so
+		// anything not longer than the two of them together is a stub - rotation writes the checksum when it creates
+		// the file and a crash before the first append leaves it at exactly that. Demanding only the prefix let those
+		// stubs through to a read that seeks past their end
+		if (walFileLength <= CUMULATIVE_CRC32_SIZE + TRANSACTION_PREFIX_SIZE) {
+			return OptionalLong.of(-1L);
 		} else {
 			final Kryo kryo = this.kryoPool.obtain();
 			try (
@@ -1153,11 +1354,23 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 				// next 4 bytes are the length of the entire transaction block
 				observableInput.skip(TRANSACTION_PREFIX_SIZE);
 				// first record is the TransactionMutation
-				return Objects.requireNonNull(
-					StorageRecord.read(
-						observableInput, (stream, length) -> (TransactionMutation) kryo.readClassAndObject(stream)
-					).payload()
-				).getVersion();
+				return OptionalLong.of(
+					Objects.requireNonNull(
+						StorageRecord.read(
+							observableInput, (stream, length) -> (TransactionMutation) kryo.readClassAndObject(stream)
+						).payload()
+					).getVersion()
+				);
+			} catch (FileNotFoundException e) {
+				// removed between the length check above and the open - nothing about the file can be read any more
+				if (!walFile.exists()) {
+					return OptionalLong.empty();
+				}
+				throw new UnexpectedIOException(
+					"Failed to open WAL file `" + walFile.getName() + "`!",
+					"Failed to open WAL file!",
+					e
+				);
 			} catch (IOException e) {
 				throw new UnexpectedIOException(
 					"Failed to read WAL file `" + walFile.getName() + "`!",
@@ -1180,11 +1393,31 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	}
 
 	/**
-	 * Retrieves the last written catalog version.
+	 * Retrieves the version of the last transaction written to the log - to any of its files, not just the active one.
 	 *
-	 * @return the last written catalog version
+	 * This is what "the last version in the mutation stream" means to everyone outside the log: the upper bound of
+	 * what a reader can be served, the version a restarted transaction manager must continue after, and the version
+	 * the persisted state is checked against at startup. The active file alone cannot answer it while it holds no
+	 * transaction yet - briefly after every rotation, and indefinitely after a crash between rotation creating the
+	 * next file (with only its cumulative checksum header) and the first append landing in it, a state the
+	 * constructor accepts as it is. Answering `-1` for that stretch would have every one of those callers act on a
+	 * log that looks empty while all its transactions are intact one file over.
+	 *
+	 * Use {@link #getLastWrittenVersionOfCurrentWalFile()} where the active file itself is meant.
+	 *
+	 * @return the last written version of the log, or `-1` when the log holds no transaction at all
 	 */
 	public long getLastWrittenVersion() {
+		return this.currentWalFile.get().getLastWrittenVersionInLog();
+	}
+
+	/**
+	 * Retrieves the version of the last transaction written to the active WAL file - the counterpart of
+	 * {@link #getFirstVersionOfCurrentWalFile()}, describing the same file.
+	 *
+	 * @return the last written version of the active file, or `-1` while it holds no transaction yet
+	 */
+	public long getLastWrittenVersionOfCurrentWalFile() {
 		return this.currentWalFile.get().getLastWrittenVersion();
 	}
 
@@ -1295,7 +1528,13 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 
 		final long currentWalFileSize = this.currentWalFile.get().getCurrentWalFileSize();
 		final long newWalFileSize = currentWalFileSize + transactionMutation.getWalSizeInBytes() + TRANSACTION_PREFIX_SIZE;
-		if (newWalFileSize > this.maxWalFileSizeBytes) {
+		// Only a file that holds a transaction can be rotated away - rotation finalizes it with the version range of
+		// its transactions, and an empty one has none (see the premises in `rotateWalFileInternal`). The last written
+		// version is set last in an append, so it vouches for the first version too. An empty file is a fresh log or
+		// one rotation left behind, and rotating it would only produce another empty file the same transaction does
+		// not fit either. A transaction cannot be split across files, so one sized up to `maxWalFileSizeBytes` is
+		// appended to the empty file and overruns the limit by its prefix, its leading record and its checksum.
+		if (newWalFileSize > this.maxWalFileSizeBytes && getLastWrittenVersionOfCurrentWalFile() >= 1) {
 			// rotate the WAL file
 			rotateWalFile();
 		}
@@ -1416,10 +1655,17 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 				cumulativeChecksum
 			);
 
-			// clean up the folder if empty
+			// The record is already counted and durable when sync was requested.
+			// A leftover empty work folder is harmless.
 			walReference.getFilePath()
 				.map(Path::getParent)
-				.ifPresent(FileUtils::deleteFolderIfEmpty);
+				.ifPresent(workFolder -> {
+					try {
+						FileUtils.deleteFolderIfEmpty(workFolder);
+					} catch (RuntimeException e) {
+						AbstractMutationLog.log.warn("Failed to clean up WAL work folder `{}`!", workFolder, e);
+					}
+				});
 
 			return new LogFileRecordReference(
 				this.walFileNameProvider,
@@ -1466,31 +1712,41 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 *
 	 * @param startCatalogVersion the catalog version to start reading from
 	 * @return a stream of committed mutations
+	 * @throws InstanceTerminatedException if the log is found closed when the stream is opened
 	 */
 	@Nonnull
 	public Stream<T> getCommittedMutationStream(long startCatalogVersion) {
-		return getCommittedMutationStream(startCatalogVersion, null);
+		// a greedy read names no version, so it can never report one as missing - the source it passes only
+		// selects the flavor of an exception this path has no way to reach
+		return getCommittedMutationStream(startCatalogVersion, null, VersionSource.INTERNAL);
 	}
 
 	/**
-	 * Retrieves a stream of committed mutations starting from the given catalog version.
-	 * The stream is generated by reading mutations from the Write-Ahead Log (WAL) file.
+	 * Retrieves a stream of committed mutations starting from the given catalog version, for a log that is being
+	 * appended to while it is read.
 	 *
-	 * This method should be used for safe-reading of the WAL that is being appended with new records and is also
-	 * read simultaneously. There is probably some bug in our observable input implementation that is revealed by
-	 * filling the buffer incompletely with the data from the stream - example: the buffer is 16k long, but the next
-	 * transaction takes only 2k and then file ends the observable input reads the transaction mutation, but in the
-	 * meantime another transaction with 4k size has been written the 4k transaction is then failed to be read from the
-	 * observable input, because the internal pointers are probably somehow misaligned.
+	 * `requestedCatalogVersion` is an assertion rather than a filter: the caller states that the transaction
+	 * carrying that version is already written, and an inability to reach it surfaces as an exception instead of
+	 * an exhausted stream, so the caller cannot mistake "not there" for "nothing left to process". It is
+	 * additionally an upper bound - transactions beyond it are not delivered. It does **not** relax how much of a
+	 * record must be on disk: every read requires the whole record, trailing cumulative checksum included.
+	 *
+	 * `versionSource` decides what a version that cannot be found *means*. Pass
+	 * {@link VersionSource#INTERNAL} only for a version this log has actually made durable - `TransactionManager`
+	 * uses the last durable catalog version for exactly this reason - because its absence is then reported as
+	 * corruption and counted as an internal error. Anything a client supplied must pass
+	 * {@link VersionSource#CLIENT}.
 	 *
 	 * @param startCatalogVersion     the catalog version to start reading from
 	 * @param requestedCatalogVersion the minimal catalog version to finish reading
+	 * @param versionSource           who chose those versions
 	 * @return a stream of committed mutations
+	 * @throws InstanceTerminatedException if the log is found closed when the stream is opened
 	 */
 	@Nonnull
-	public Stream<T> getCommittedMutationStreamAvoidingPartiallyWrittenBuffer(
-		long startCatalogVersion, long requestedCatalogVersion) {
-		return getCommittedMutationStream(startCatalogVersion, requestedCatalogVersion);
+	public Stream<T> getCommittedLiveMutationStream(
+		long startCatalogVersion, long requestedCatalogVersion, @Nonnull VersionSource versionSource) {
+		return getCommittedMutationStream(startCatalogVersion, requestedCatalogVersion, versionSource);
 	}
 
 	/**
@@ -1501,9 +1757,12 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 *
 	 * @param version the catalog version from which to start retrieving mutations
 	 * @return a stream of committed mutations
+	 * @throws InstanceTerminatedException if the log is found closed when the stream is opened
 	 */
 	@Nonnull
 	public Stream<T> getCommittedReversedMutationStream(long version) {
+		// first: a closed log has closed its current file, whose path the next statement reads
+		scheduleCacheCutOrRefuseRead();
 		final CurrentMutationLogFile theCurrentWalFile = this.currentWalFile.get();
 		final File walFile = theCurrentWalFile.getWalFilePath().toFile();
 		if (!walFile.exists() || walFile.length() < TRANSACTION_PREFIX_SIZE) {
@@ -1517,7 +1776,6 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 				() -> emitCacheSizeEvent(this.transactionLocationsCache.size()),
 				this.walKind
 			);
-			this.cutWalCacheTask.schedule();
 			return Stream.generate(supplier)
 				.takeWhile(Objects::nonNull)
 				.onClose(supplier::close);
@@ -1531,7 +1789,14 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 * transaction of a file rotation has since finalized, in which case the transactions still to be replayed
 	 * begin in a later file; the search walks forward until it finds one or runs out of files.
 	 *
-	 * @param walReference the position already processed, or `null` to start from the beginning of the newest file
+	 * A `null` reference means the published state has processed no transaction of this log at all - a catalog that
+	 * has gone live and never published a checkpoint since - so every transaction in it is still to be replayed and
+	 * the search starts at the beginning of the **oldest** file. Nothing can have been removed from such a log, since
+	 * the retention removes only files whose versions were processed. Starting at the newest file instead skipped
+	 * every file before it, and found nothing at all when the newest file held no transaction yet - a crash between
+	 * rotation and the first append leaves exactly that - so the whole log went unreplayed.
+	 *
+	 * @param walReference the position already processed, or `null` when no transaction has been processed yet
 	 * @return the first transaction after `walReference`, or empty when nothing remains to be replayed
 	 */
 	@Nonnull
@@ -1542,7 +1807,7 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 		int walFileIndex;
 		long startPosition;
 		if (walReference == null) {
-			walFileIndex = newestWalFileIndex;
+			walFileIndex = getFirstAndLastWalFileIndex(this.storageFolder)[0];
 			startPosition = CUMULATIVE_CRC32_SIZE;
 		} else {
 			walFileIndex = walReference.fileIndex();
@@ -1627,15 +1892,42 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 * Notify method that allows to track which versions of the catalog have been already processed and safe to be
 	 * removed in the future.
 	 *
+	 * A report never fails because the log is closing or closed: a catalog publication still running while the
+	 * catalog closes reports its version late, and that report must not fail a publication that is already durable.
+	 * Once {@link #close()} has closed the remover task, the call only records the version. A report that arrives
+	 * while `close()` still runs, after the remover task closed but before the final removal pass, can make queued
+	 * files due, and that pass attempts to delete them - which is correct, because the reported version is already
+	 * published.
+	 * Survival is guaranteed only for files made due by a report after `close()` has returned: those stay on disk for
+	 * the rest of this log instance's life.
+	 *
+	 * The tolerance covers the log's own closed state only: while the remover task is still open, a scheduler that
+	 * has been shut down rejects the removal request, and the rejection reaches the caller with the version already
+	 * recorded.
+	 *
 	 * @param version the catalog version that has been processed
+	 * @throws java.util.concurrent.RejectedExecutionException when the removal request reaches a scheduler that has
+	 *                                                        been shut down while the remover task is still open
 	 */
 	public void walProcessedUntil(long version) {
 		this.processedVersion.set(version);
 		if (!this.pendingRemovals.isEmpty()) {
-			this.removeWalFileTask.schedule();
+			// a closed remover refuses the request, which is fine: a removal run on a closed log deletes nothing
+			this.removeWalFileTask.trySchedule();
 		}
 	}
 
+	/**
+	 * Closes the WAL resources and tasks, then runs the final removal pass and marks the remover closed
+	 * under the same lock. Once that pass has completed, a repeated call runs no further pass.
+	 *
+	 * After close, {@link #walProcessedUntil(long)} only records the version, and opening a committed-mutation
+	 * stream throws {@link InstanceTerminatedException}.
+	 *
+	 * Exceptions from closing the current WAL file, output stream, or scheduled tasks are logged at debug
+	 * level and swallowed so the remaining teardown can proceed. A due WAL file the final pass cannot delete
+	 * is logged at error level instead and stays queued.
+	 */
 	@Override
 	public void close() throws IOException {
 		IOUtils.closeQuietly(
@@ -1652,7 +1944,15 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 			this.cutWalCacheTask::close,
 			this.removeWalFileTask::close
 		);
-		removeWalFiles();
+		this.walRemovalLock.lock();
+		try {
+			if (!this.closed) {
+				drainPendingWalRemovals();
+				this.closed = true;
+			}
+		} finally {
+			this.walRemovalLock.unlock();
+		}
 	}
 
 	/**
@@ -1982,58 +2282,102 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 *
 	 * @param startVersion     the catalog version to start reading from
 	 * @param requestedVersion the minimal catalog version to finish reading
+	 * @param versionSource    who chose those versions - decides whether a version that is not in the log is
+	 *                         reported as damage or as a bad argument
 	 * @return a new MutationSupplier object
 	 */
 	@Nonnull
-	MutationSupplier<T> createSupplier(long startVersion, @Nullable Long requestedVersion) {
-		// when requested catalog version is provided it means we may be reading the WAL file that is being appended
-		// but we may rely on that the transaction with requested catalog version is already written and readable
-		final boolean avoidPartiallyFilledBuffer = requestedVersion != null;
-		final long theRequestedCatalogVersion = requestedVersion != null ? requestedVersion : Long.MAX_VALUE;
+	MutationSupplier<T> createSupplier(
+		long startVersion, @Nullable Long requestedVersion, @Nonnull VersionSource versionSource
+	) {
+		// a requested version means we may be reading a log that is being appended to, but may rely on the
+		// transaction carrying that version already being written and readable
 		final int walFileIndex = resolveWalFileIndex(startVersion);
 
 		return new MutationSupplier<>(
-			startVersion, theRequestedCatalogVersion,
+			startVersion, requestedVersion,
 			this.walFileNameProvider, this.storageFolder, this.storageSettings,
 			walFileIndex, this.kryoPool, this.transactionLocationsCache,
-			avoidPartiallyFilledBuffer,
+			versionSource,
 			() -> emitCacheSizeEvent(this.transactionLocationsCache.size()),
 			this.walKind
 		);
 	}
 
 	/**
-	 * Removes the obsolete WAL files from the catalog storage path.
+	 * Checks the pending removals for the WAL file index. Rotation holds {@link #walSyncLock} while checking,
+	 * so the scan can overlap only with a removal pass under {@link #walRemovalLock}.
+	 *
+	 * @param walFileIndex index of the WAL file to look for
+	 * @return whether removal of this file is still pending
+	 */
+	private boolean isWalFileRemovalPending(int walFileIndex) {
+		for (final PendingRemoval pendingRemoval : this.pendingRemovals) {
+			if (pendingRemoval.walFileIndex() == walFileIndex) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Runs a removal pass while the log is open. Closing the task via {@link DelayedAsyncTask#close()} uses
+	 * `cancel(false)`, so an already-started run can reach this method after close. Checking the closed flag
+	 * under the same lock as the final pass in {@link #close()} makes such a run delete no file and report
+	 * nothing through {@link #updateFirstVersionKept(long)}. This mirrors the size guard in
+	 * `DefaultCatalogPersistenceService#enforceTimeTravelSizeLimit`.
+	 *
+	 * @return always `-1` because the remover does not reschedule itself
 	 */
 	long removeWalFiles() {
-		synchronized (this.pendingRemovals) {
-			final long catalogVersion = this.processedVersion.get();
-			final Set<PendingRemoval> toRemove = new HashSet<>(64);
+		this.walRemovalLock.lock();
+		try {
+			if (!this.closed) {
+				drainPendingWalRemovals();
+			}
+			return -1;
+		} finally {
+			this.walRemovalLock.unlock();
+		}
+	}
 
-			long firstVersionToBeKept = -1;
-			for (PendingRemoval pendingRemoval : this.pendingRemovals) {
-				if (pendingRemoval.version() <= catalogVersion) {
-					try {
-						pendingRemoval.removeLambda().run();
-						if (pendingRemoval.version() > firstVersionToBeKept) {
-							firstVersionToBeKept = pendingRemoval.version();
-						}
-						toRemove.add(pendingRemoval);
-					} catch (Exception ex) {
-						// failed to remove the file, we will try again later and continue with the next one
-						AbstractMutationLog.log.error(ex.getMessage(), ex);
+	/**
+	 * Deletes the queued WAL files the processed version has made due, and reports the first version after the newest
+	 * deleted file through {@link #updateFirstVersionKept(long)}, which is not called when nothing was deleted. A due
+	 * file whose deletion fails is logged at error level and stays queued. If the file is already gone, the pass
+	 * continues. Any other deletion failure ends the pass to preserve the oldest-first removal order and keep the
+	 * remaining WAL files contiguous. Callers must hold {@link #walRemovalLock}.
+	 */
+	private void drainPendingWalRemovals() {
+		final long catalogVersion = this.processedVersion.get();
+		final Set<PendingRemoval> toRemove = CollectionUtils.createHashSet(64);
+
+		long firstVersionToBeKept = -1;
+		for (final PendingRemoval pendingRemoval : this.pendingRemovals) {
+			if (pendingRemoval.version() <= catalogVersion) {
+				try {
+					pendingRemoval.removeLambda().run();
+					if (pendingRemoval.version() > firstVersionToBeKept) {
+						firstVersionToBeKept = pendingRemoval.version();
 					}
-				} else {
+					toRemove.add(pendingRemoval);
+				} catch (NoSuchFileException ex) {
+					AbstractMutationLog.log.error(
+						"WAL file queued for removal is already gone: {}", ex.getMessage(), ex
+					);
+				} catch (Exception ex) {
+					AbstractMutationLog.log.error("Failed to delete WAL file: {}", ex.getMessage(), ex);
+					// Stop at the first blocked file to preserve oldest-first removal and keep the files contiguous.
 					break;
 				}
+			} else {
+				break;
 			}
+		}
 
-			if (!toRemove.isEmpty()) {
-				this.pendingRemovals.removeAll(toRemove);
-				updateFirstVersionKept(firstVersionToBeKept);
-			}
-
-			return -1;
+		if (!toRemove.isEmpty()) {
+			this.pendingRemovals.removeAll(toRemove);
+			updateFirstVersionKept(firstVersionToBeKept);
 		}
 	}
 
@@ -2199,7 +2543,7 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 		try {
 			// write information about last and first catalog version in this WAL file
 			final long firstCvInFile = this.getFirstVersionOfCurrentWalFile();
-			final long lastCvInFile = this.getLastWrittenVersion();
+			final long lastCvInFile = this.getLastWrittenVersionOfCurrentWalFile();
 			Assert.isPremiseValid(
 				firstCvInFile >= 1,
 				() -> new WriteAheadLogCorruptedException(this.walKind,
@@ -2230,6 +2574,8 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 		}
 
 		final int newWalFileIndex = theCurrentWalFile.getWalFileIndex() + 1;
+		// the file just finalized holds the newest transactions of the log until the first append lands in the next one
+		final long lastVersionOfFinalizedFile = theCurrentWalFile.getLastWrittenVersion();
 		final OffsetDateTime firstCommitTimestamp = null;
 		try {
 			final Path walFilePath = this.storageFolder.resolve(this.walFileNameProvider.apply(newWalFileIndex));
@@ -2240,7 +2586,6 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 
 			final ObservableOutput<ByteArrayOutputStream> theOutput = new ObservableOutput<>(
 				this.transactionMutationOutputStream,
-				AbstractMutationLog.TRANSACTION_MUTATION_SIZE_WITH_RESERVE,
 				AbstractMutationLog.TRANSACTION_MUTATION_SIZE_WITH_RESERVE,
 				AbstractMutationLog.TRANSACTION_MUTATION_SIZE_WITH_RESERVE,
 				this.storageSettings.createChecksum(),
@@ -2265,6 +2610,7 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 				new CurrentMutationLogFile(
 					newWalFileIndex,
 					-1L, -1L,
+					lastVersionOfFinalizedFile,
 					walFilePath,
 					walFileChannel,
 					theOutput,
@@ -2293,23 +2639,28 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 				// then delete all files except the last `walFileCountKept` files
 				for (int i = 0; i < walFiles.length - this.walFileCountKept; i++) {
 					final File walFile = walFiles[i];
+					final int walFileIndex = AbstractMutationLog.getIndexFromWalFileName(walFile.getName());
+					// For removals by this log instance, the remover deletes the file before dequeuing it.
+					// Check the queue before opening the file. A queued file belongs to the remover, and an
+					// unqueued file was either never queued or already deleted. A listed file that is already
+					// gone is skipped before its length is read; a failed open is caught as FileNotFoundException.
+					if (isWalFileRemovalPending(walFileIndex)) {
+						// Keep the removal retry without reading the tail again.
+						this.removeWalFileTask.schedule();
+						continue;
+					}
+					if (Files.notExists(walFile.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+						continue;
+					}
 					try {
-						final FirstAndLastVersionsInWalFile versionsFromWalFile = AbstractMutationLog.getFirstAndLastVersionsFromWalFile(
-							walFile, this.walKind);
+						final FirstAndLastVersionsInWalFile versionsFromWalFile =
+							AbstractMutationLog.getFirstAndLastVersionsFromWalFile(walFile, this.walKind);
 						final PendingRemoval pendingRemoval = new PendingRemoval(
 							versionsFromWalFile.lastVersion() + 1,
+							walFileIndex,
 							() -> {
-								try {
-									if (walFile.delete()) {
-										AbstractMutationLog.log.debug("Deleted WAL file `{}`!", walFile);
-									} else {
-										throw new IOException(
-											"Failed to delete WAL file `" + walFile.getAbsolutePath() + "`!");
-									}
-								} catch (Exception ex) {
-									throw new IOException(
-										"Failed to delete WAL file `" + walFile.getAbsolutePath() + "`!", ex);
-								}
+								Files.delete(walFile.toPath());
+								AbstractMutationLog.log.debug("Deleted WAL file `{}`!", walFile);
 							}
 						);
 						if (!this.pendingRemovals.contains(pendingRemoval)) {
@@ -2414,10 +2765,12 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 		);
 		try (
 			final MutationSupplier<T> mutationSupplier = new MutationSupplier<>(
-				0L, 0L, this.walFileNameProvider,
+				0L, null, this.walFileNameProvider,
 				this.storageFolder, this.storageSettings,
 				AbstractMutationLog.getIndexFromWalFileName(walFile.getName()),
-				this.kryoPool, this.transactionLocationsCache, false,
+				this.kryoPool, this.transactionLocationsCache,
+				// a housekeeping read of a file this class picked itself - no client is involved
+				VersionSource.INTERNAL,
 				() -> emitCacheSizeEvent(this.transactionLocationsCache.size()),
 				this.walKind
 			)
@@ -2440,23 +2793,49 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 *
 	 * @param startVersion     the version to start reading from
 	 * @param requestedVersion the minimal version to finish reading
+	 * @param versionSource    who chose those versions
 	 * @return a stream of committed mutations
+	 * @throws InstanceTerminatedException if the log is found closed when the stream is opened
 	 */
 	@Nonnull
 	private Stream<T> getCommittedMutationStream(
 		long startVersion,
-		@Nullable Long requestedVersion
+		@Nullable Long requestedVersion,
+		@Nonnull VersionSource versionSource
 	) {
-		final MutationSupplier<T> supplier = createSupplier(startVersion, requestedVersion);
-		this.cutWalCacheTask.schedule();
+		// before the supplier is built: it takes a Kryo instance and opens a file, which a refused read would leak
+		scheduleCacheCutOrRefuseRead();
+		final MutationSupplier<T> supplier = createSupplier(startVersion, requestedVersion, versionSource);
 		return Stream.generate(supplier)
 			.takeWhile(Objects::nonNull)
 			.onClose(supplier::close);
 	}
 
 	/**
+	 * Plans the WAL cache cutter for a stream that is about to be opened, or refuses the read when this log is closed.
+	 *
+	 * {@link DelayedAsyncTask#trySchedule()} reads the task's closed flag, which {@link #close()} sets when it closes
+	 * the task, so no separate flag of this log needs to be read. Both stream paths call this before they acquire
+	 * anything, so a refused read leaks nothing. A read admitted just before the log closes is not protected from
+	 * the close that follows. The message names the logical resource only, because it is the public message of the
+	 * exception.
+	 *
+	 * @throws InstanceTerminatedException when the log has been closed
+	 */
+	private void scheduleCacheCutOrRefuseRead() {
+		if (!this.cutWalCacheTask.trySchedule()) {
+			throw new InstanceTerminatedException(this.walKind.name().toLowerCase(Locale.ROOT) + " write-ahead log");
+		}
+	}
+
+	/**
 	 * Interface that allows to look up for the active files for the given catalog version and to remove the files up to
 	 * the given active files.
+	 *
+	 * The version reaching {@link #purgeFilesUpTo(long)} has **already** been clamped to the retention floor by the
+	 * caller. Do not re-introduce a clamp here: this callback is `NO_OP` whenever time travel is off, so a guard living
+	 * on it is silently absent in the default configuration - which is precisely how a persistence service came to be
+	 * closed under a live reader.
 	 */
 	@SuppressWarnings("InterfaceWithOnlyOneDirectInheritor")
 	public interface WalPurgeCallback {
@@ -2464,18 +2843,6 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 		WalPurgeCallback NO_OP = __ -> {
 			// do nothing
 		};
-
-		/**
-		 * Clamps the requested first-version-to-be-kept so that neither the bootstrap-record trimming nor the catalog
-		 * data file purge ever removes data still needed by an active reader. The default implementation performs no
-		 * clamping; implementations that track active readers narrow the version down to the active-reader floor.
-		 *
-		 * @param requestedFirstVersionToBeKept the first catalog version that WAL retention would keep
-		 * @return the first catalog version that may actually be kept once active readers are taken into account
-		 */
-		default long effectivePurgeVersion(long requestedFirstVersionToBeKept) {
-			return requestedFirstVersionToBeKept;
-		}
 
 		/**
 		 * Purges the files up to the given active files.
@@ -2535,14 +2902,16 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	}
 
 	/**
-	 * Record that holds information about pending removal of the WAL file.
+	 * Record that holds information about pending removal of the WAL file. Equality and hash code use `version`
+	 * alone, so rotation does not queue a second removal for a version that is already queued.
 	 *
 	 * @param version      the version that needs to be processed before the removal
-	 * @param removeLambda the removeLambda that performs the file removal
-	 *                     and returns first transaction mutation in the removed file
+	 * @param walFileIndex the index of the WAL file to remove
+	 * @param removeLambda the action that removes the file
 	 */
 	protected record PendingRemoval(
 		long version,
+		int walFileIndex,
 		@Nonnull ExceptionThrowingRunnable removeLambda
 	) {
 
@@ -2563,7 +2932,7 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 		@Nonnull
 		@Override
 		public String toString() {
-			return "PendingRemoval: version=" + this.version;
+			return "PendingRemoval: version=" + this.version + ", walFileIndex=" + this.walFileIndex;
 		}
 	}
 }

@@ -69,6 +69,38 @@ class FileForFetchTest implements EvitaTestSupport {
 		);
 	}
 
+	/** All descriptor strings must occupy one physical line in positional sidecar metadata. */
+	@Test
+	@DisplayName("Should normalize line breaks in every descriptor string")
+	void shouldNormalizeLineBreaksInEveryDescriptorString() {
+		final FileForFetch file = new FileForFetch(
+			FILE_ID, "first\nsecond\r\nthird\rfourth.zip", "first\nsecond\r\nthird\rfourth",
+			"application/\n\r\n\rzip", SIZE, CREATED, new String[]{"first\n\r\n\rsecond", "third\nfourth"}
+		);
+		assertEquals("first second third fourth", file.description());
+		assertEquals("first_second_third_fourth.zip", file.name());
+		assertEquals("application/ zip", file.contentType());
+		assertArrayEquals(new String[]{"first second", "third fourth"}, file.origin());
+		final FileForFetch restored = FileForFetch.fromLines(file.toLines().stream().flatMap(String::lines).toList());
+		assertEquals(file.toLines(), restored.toLines());
+	}
+
+	/**
+	 * Covers what `Files#readAllLines` splits on. Other Unicode separators stay: they split nothing, and rewriting them
+	 * in a name would disconnect the descriptor from an archive named by the original extension.
+	 */
+	@Test
+	@DisplayName("Should collapse runs of carriage returns and line feeds to a single space")
+	void shouldCollapseRunsOfLineBreaksToSingleSpace() {
+		for (final String lineBreak : List.of("\n", "\r\n", "\r")) {
+			assertEquals("first second", FileForFetch.singleLine("first" + lineBreak + lineBreak + "second"));
+		}
+		assertEquals("first\u2028second", FileForFetch.singleLine("first\u2028second"));
+		assertEquals("unchanged", FileForFetch.singleLine("unchanged"));
+		assertEquals("", FileForFetch.singleLine(""));
+		assertEquals(" first ", FileForFetch.singleLine("\nfirst\r\n"));
+	}
+
 	@Nested
 	@DisplayName("Construction")
 	class ConstructionTest {
@@ -307,18 +339,24 @@ class FileForFetchTest implements EvitaTestSupport {
 
 		@Test
 		@DisplayName("should not be equal to null")
+		@SuppressWarnings({"SimplifiableAssertion", "ObjectEqualsNull"})
 		void shouldNotBeEqualToNull() {
 			final FileForFetch file = createFullInstance();
 
-			assertNotEquals(null, file);
+			// deliberately not `assertNotEquals`: with `null` as its first argument it calls no `equals` at all, so
+			// the null check of the class under test would never run
+			assertFalse(file.equals(null));
 		}
 
 		@Test
 		@DisplayName("should not be equal to different type")
+		@SuppressWarnings({"SimplifiableAssertion", "EqualsBetweenInconvertibleTypes"})
 		void shouldNotBeEqualToDifferentType() {
 			final FileForFetch file = createFullInstance();
 
-			assertNotEquals("not a file", file);
+			// deliberately not `assertNotEquals`: it calls `equals` on its first argument, and the IDE's argument-order
+			// fix moves the literal there, so `String.equals` would be tested instead of the class under test
+			assertFalse(file.equals("not a file"));
 		}
 
 		@Test

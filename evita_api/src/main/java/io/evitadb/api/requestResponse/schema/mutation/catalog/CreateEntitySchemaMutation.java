@@ -25,11 +25,7 @@ package io.evitadb.api.requestResponse.schema.mutation.catalog;
 
 import io.evitadb.api.EntityCollectionContract;
 import io.evitadb.api.EvitaSessionContract;
-import io.evitadb.api.requestResponse.cdc.ChangeCaptureContent;
-import io.evitadb.api.requestResponse.cdc.ChangeCatalogCapture;
 import io.evitadb.api.requestResponse.cdc.Operation;
-import io.evitadb.api.requestResponse.mutation.MutationPredicate;
-import io.evitadb.api.requestResponse.mutation.MutationPredicateContext;
 import io.evitadb.api.requestResponse.mutation.conflict.CollectionConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContext;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
@@ -118,21 +114,6 @@ public class CreateEntitySchemaMutation
 		@Nonnull ConflictGenerationContext context
 	) {
 		return Stream.of(new CollectionConflictKey(this.name));
-	}
-
-	@Nonnull
-	@Override
-	public Stream<ChangeCatalogCapture> toChangeCatalogCapture(
-		@Nonnull MutationPredicate predicate,
-		@Nonnull ChangeCaptureContent content
-	) {
-		final MutationPredicateContext context = predicate.getContext();
-		context.setEntityType(this.name);
-
-		return LocalCatalogSchemaMutation.super.toChangeCatalogCapture(
-			predicate,
-			content
-		);
 	}
 
 	@Nonnull

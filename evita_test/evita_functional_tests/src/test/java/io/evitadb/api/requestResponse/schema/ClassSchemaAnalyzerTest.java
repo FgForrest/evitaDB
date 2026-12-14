@@ -45,6 +45,7 @@ import io.evitadb.api.requestResponse.schema.mutation.associatedData.CreateAssoc
 import io.evitadb.api.requestResponse.schema.mutation.associatedData.SetAssociatedDataSchemaLocalizedMutation;
 import io.evitadb.api.requestResponse.schema.mutation.associatedData.SetAssociatedDataSchemaNullableMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.CreateAttributeSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.attribute.ModifyAttributeSchemaDefaultValueMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.RemoveAttributeSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.SetAttributeSchemaFilterableMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.SetAttributeSchemaLocalizedMutation;
@@ -83,10 +84,12 @@ import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.Currency;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.stream.Stream;
@@ -2164,7 +2167,7 @@ class ClassSchemaAnalyzerTest implements EvitaTestSupport {
 				final SealedEntitySchema entitySchema = session.getEntitySchema(
 					"GetterBasedEntityWithIndexedComponents").orElseThrow();
 				final Map<String, ReferenceSchemaContract> references = entitySchema.getReferences();
-				assertEquals(5, references.size());
+				assertEquals(4, references.size());
 
 				// default annotation value `{REFERENCED_ENTITY}` resolves to the schema default
 				final ReferenceSchemaContract defaultComponents = references.get("defaultComponents");
@@ -2173,14 +2176,7 @@ class ClassSchemaAnalyzerTest implements EvitaTestSupport {
 					defaultComponents.getIndexedComponents(Scope.LIVE)
 				);
 
-				// explicit override to `{REFERENCED_GROUP_ENTITY}`
-				final ReferenceSchemaContract groupOnly = references.get("groupOnlyComponents");
-				assertEquals(
-					Set.of(ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY),
-					groupOnly.getIndexedComponents(Scope.LIVE)
-				);
-
-				// both components selected
+				// both components selected - a non-default override wired through
 				final ReferenceSchemaContract bothComponents = references.get("bothComponents");
 				assertEquals(
 					Set.of(
@@ -2190,7 +2186,7 @@ class ClassSchemaAnalyzerTest implements EvitaTestSupport {
 					bothComponents.getIndexedComponents(Scope.LIVE)
 				);
 
-				// per-scope components: LIVE has both, ARCHIVED has only the group entity
+				// per-scope components: LIVE has both, ARCHIVED has only the referenced entity
 				final ReferenceSchemaContract perScope = references.get("perScopeComponents");
 				assertEquals(
 					Set.of(
@@ -2200,7 +2196,7 @@ class ClassSchemaAnalyzerTest implements EvitaTestSupport {
 					perScope.getIndexedComponents(Scope.LIVE)
 				);
 				assertEquals(
-					Set.of(ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY),
+					Set.of(ReferenceIndexedComponents.REFERENCED_ENTITY),
 					perScope.getIndexedComponents(Scope.ARCHIVED)
 				);
 
@@ -2231,15 +2227,20 @@ class ClassSchemaAnalyzerTest implements EvitaTestSupport {
 				final Map<String, ReferenceSchemaContract> references = entitySchema.getReferences();
 				assertEquals(2, references.size());
 
-				// general `indexedComponents = {REFERENCED_GROUP_ENTITY}` on a reflected reference
+				// general `indexedComponents = {REFERENCED_ENTITY, REFERENCED_GROUP_ENTITY}` on a reflected
+				// reference - the source indexes `{REFERENCED_ENTITY}` only, so the group component proves the
+				// override was wired through rather than inherited
 				final ReferenceSchemaContract marketingBrand = references.get("marketingBrand");
 				assertInstanceOf(ReflectedReferenceSchemaContract.class, marketingBrand);
 				assertEquals(
-					Set.of(ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY),
+					Set.of(
+						ReferenceIndexedComponents.REFERENCED_ENTITY,
+						ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY
+					),
 					marketingBrand.getIndexedComponents(Scope.LIVE)
 				);
 
-				// per-scope reflected: LIVE indexes both sides; ARCHIVED indexes only the group
+				// per-scope reflected: LIVE indexes both sides; ARCHIVED indexes only the referenced entity
 				final ReferenceSchemaContract secondaryBrand = references.get("secondaryBrand");
 				assertInstanceOf(ReflectedReferenceSchemaContract.class, secondaryBrand);
 				assertEquals(
@@ -2250,7 +2251,7 @@ class ClassSchemaAnalyzerTest implements EvitaTestSupport {
 					secondaryBrand.getIndexedComponents(Scope.LIVE)
 				);
 				assertEquals(
-					Set.of(ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY),
+					Set.of(ReferenceIndexedComponents.REFERENCED_ENTITY),
 					secondaryBrand.getIndexedComponents(Scope.ARCHIVED)
 				);
 			}
@@ -2273,10 +2274,6 @@ class ClassSchemaAnalyzerTest implements EvitaTestSupport {
 				final Map<String, ReferenceSchemaContract> references = entitySchema.getReferences();
 
 				assertEquals(
-					Set.of(ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY),
-					references.get("groupOnlyComponents").getIndexedComponents(Scope.LIVE)
-				);
-				assertEquals(
 					Set.of(
 						ReferenceIndexedComponents.REFERENCED_ENTITY,
 						ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY
@@ -2284,11 +2281,68 @@ class ClassSchemaAnalyzerTest implements EvitaTestSupport {
 					references.get("bothComponents").getIndexedComponents(Scope.LIVE)
 				);
 				assertEquals(
-					Set.of(ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY),
+					Set.of(
+						ReferenceIndexedComponents.REFERENCED_ENTITY,
+						ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY
+					),
+					references.get("perScopeComponents").getIndexedComponents(Scope.LIVE)
+				);
+				assertEquals(
+					Set.of(ReferenceIndexedComponents.REFERENCED_ENTITY),
 					references.get("perScopeComponents").getIndexedComponents(Scope.ARCHIVED)
 				);
 			}
 		);
+	}
+
+	/**
+	 * The analyzer wires `indexedComponents` through verbatim, including a declaration that leaves an indexed scope
+	 * without `REFERENCED_ENTITY` - once through the general attribute and once per scope. Such a scope builds no
+	 * reduced entity index, so the session that defines it must be refused when it closes. The wiring is
+	 * asserted inside the session and the refusal after it, so the test also proves the refusal comes from the close
+	 * and not from the analyzer.
+	 */
+	@DisplayName("Verify that indexedComponents without REFERENCED_ENTITY are wired through and refused at close")
+	@Test
+	void shouldWireGroupOnlyIndexedComponentsThroughAndRefuseThemAtClose() {
+		final AtomicBoolean wiringAsserted = new AtomicBoolean(false);
+		final InvalidSchemaMutationException exception = assertThrows(
+			InvalidSchemaMutationException.class,
+			() -> this.evita.updateCatalog(
+				TEST_CATALOG,
+				session -> {
+					session.defineEntitySchemaFromModelClass(GetterBasedEntityWithGroupOnlyIndexedComponents.class);
+
+					final Map<String, ReferenceSchemaContract> references = session
+						.getEntitySchema("GetterBasedEntityWithGroupOnlyIndexedComponents")
+						.orElseThrow()
+						.getReferences();
+					assertEquals(
+						Set.of(ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY),
+						references.get("groupOnlyComponents").getIndexedComponents(Scope.LIVE),
+						"The general `indexedComponents` must be wired through verbatim"
+					);
+					assertEquals(
+						Set.of(ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY),
+						references.get("groupOnlyInArchiveComponents").getIndexedComponents(Scope.ARCHIVED),
+						"The per-scope `indexedComponents` must be wired through verbatim"
+					);
+					wiringAsserted.set(true);
+				}
+			),
+			"An indexed scope without REFERENCED_ENTITY must be refused when the session closes"
+		);
+		assertTrue(
+			wiringAsserted.get(),
+			"The refusal must come from the session close, not from the analyzer - was: " + exception.getMessage()
+		);
+		for (String expected : List.of("`groupOnlyComponents`", "`groupOnlyInArchiveComponents`", "ARCHIVED")) {
+			assertTrue(
+				exception.getMessage().contains(expected),
+				"The refusal must name `" + expected + "` - both references and the scope the second one lacks " +
+					"the component in - was: " + exception.getMessage()
+			);
+		}
 	}
 
 	@DisplayName("Debug simple ScopeAttributeSettings")
@@ -2793,6 +2847,68 @@ class ClassSchemaAnalyzerTest implements EvitaTestSupport {
 		);
 	}
 
+	@DisplayName("Verify a range default value is replaced by a range whose bounds merely encode to the same numbers")
+	@Test
+	void shouldReplaceRangeDefaultValueWhenNewRangeDiffersOnlyInScale() {
+		this.evita.updateCatalog(
+			TEST_CATALOG,
+			session -> {
+				session.defineEntitySchemaFromModelClass(GetterBasedEntityDefaultValueEvolutionV1.class);
+				final SealedEntitySchema initialSchema = session.getEntitySchema(
+						GetterBasedEntityDefaultValueEvolutionV1.ENTITY_NAME)
+					.orElseThrow();
+				assertEquals(
+					"[10,20]", String.valueOf(initialSchema.getAttribute("range").orElseThrow().getDefaultValue())
+				);
+
+				// the new range is `equals` to the stored one, because the equality of a range is that of its
+				// encoded bounds
+				final LocalCatalogSchemaMutation[] mutations = analyzeAndCaptureMutations(
+					session, GetterBasedEntityDefaultValueEvolutionV2RescaledRange.class
+				);
+
+				final Optional<ModifyAttributeSchemaDefaultValueMutation> defaultValueMutation =
+					findEntitySchemaMutation(mutations, ModifyAttributeSchemaDefaultValueMutation.class);
+				assertTrue(
+					defaultValueMutation.isPresent(),
+					"Expected ModifyAttributeSchemaDefaultValueMutation but got: " + Arrays.toString(mutations)
+				);
+				assertEquals("range", defaultValueMutation.get().getName());
+				assertEquals("[1.0,2.0]", String.valueOf(defaultValueMutation.get().getDefaultValue()));
+
+				final SealedEntitySchema updatedSchema = session.getEntitySchema(
+						GetterBasedEntityDefaultValueEvolutionV1.ENTITY_NAME)
+					.orElseThrow();
+				assertEquals(
+					"[1.0,2.0]", String.valueOf(updatedSchema.getAttribute("range").orElseThrow().getDefaultValue())
+				);
+			}
+		);
+	}
+
+	@DisplayName("Verify that analyzing a model with an unchanged range default value again produces no mutations")
+	@Test
+	void shouldProduceNoMutationsWhenRangeDefaultValueIsUnchanged() {
+		this.evita.updateCatalog(
+			TEST_CATALOG,
+			session -> {
+				session.defineEntitySchemaFromModelClass(GetterBasedEntityDefaultValueEvolutionV1.class);
+
+				// the getter builds a new instance of the range on every call, so the second analysis compares two
+				// distinct instances of the same range - a mutation follows only when both the analysis and the
+				// `equals` of the rebuilt attribute schema tell them apart
+				final LocalCatalogSchemaMutation[] mutations = analyzeAndCaptureMutations(
+					session, GetterBasedEntityDefaultValueEvolutionV1.class
+				);
+
+				assertEquals(
+					0, mutations.length,
+					"Expected no mutations but got: " + Arrays.toString(mutations)
+				);
+			}
+		);
+	}
+
 	@DisplayName("Verify Attribute.localized=true is narrowed when annotation uses default settings")
 	@Test
 	void shouldNarrowAttributeLocalizedWhenAnnotationUsesDefaultSettings() {
@@ -2832,8 +2948,8 @@ class ClassSchemaAnalyzerTest implements EvitaTestSupport {
 				session.defineEntitySchemaFromModelClass(GetterBasedEntityNarrowingEvolutionV1.class);
 				final SealedEntitySchema initial = session.getEntitySchema(
 					GetterBasedEntityNarrowingEvolutionV1.ENTITY_NAME).orElseThrow();
-				assertTrue(((EntityAttributeSchema) initial.getAttribute("representativeCode")
-					.orElseThrow()).isRepresentative());
+				assertTrue(initial.getAttribute("representativeCode")
+					.orElseThrow().isRepresentative());
 
 				final LocalCatalogSchemaMutation[] mutations = analyzeAndCaptureMutations(
 					session, GetterBasedEntityNarrowingEvolutionV2NarrowAll.class
@@ -2849,8 +2965,8 @@ class ClassSchemaAnalyzerTest implements EvitaTestSupport {
 
 				final SealedEntitySchema updated = session.getEntitySchema(
 					GetterBasedEntityNarrowingEvolutionV1.ENTITY_NAME).orElseThrow();
-				assertFalse(((EntityAttributeSchema) updated.getAttribute("representativeCode")
-					.orElseThrow()).isRepresentative());
+				assertFalse(updated.getAttribute("representativeCode")
+					.orElseThrow().isRepresentative());
 			}
 		);
 	}

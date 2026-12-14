@@ -44,6 +44,7 @@ import io.evitadb.api.query.filter.Or;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.ConstraintKeyBuilder;
+import io.evitadb.externalApi.api.catalog.dataApi.constraint.ConstraintProcessingUtils;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.DataLocator;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.DataLocatorResolver;
 import io.evitadb.test.client.query.ConstraintDescriptorResolver.ParsedConstraintDescriptor;
@@ -202,16 +203,18 @@ public abstract class ConstraintToJsonConverter {
 		final ConstraintValueStructure valueStructure = creator.valueStructure();
 		final JsonNode constraintValue = switch (valueStructure) {
 			case NONE -> convertNoneStructure();
-			case PRIMITIVE -> convertValueParameter(constraint, 0, creator.valueParameters().get(0)).orElse(null);
+			case PRIMITIVE -> convertValueParameter(constraint, 0, creator.valueParameters().getFirst()).orElse(null);
 			case RANGE -> convertWrapperRangeStructure(constraint, creator.valueParameters());
 			case CONTAINER -> convertChildParameter(
 					convertContext,
 					constraint,
 					parsedConstraintDescriptor,
-					creator.childParameters().get(0)
+					creator.childParameters().getFirst()
 				)
 				.map(JsonConstraint::value)
-				.orElse(this.jsonNodeFactory.objectNode());
+				// a container that is complete without children takes the boolean form the REST API accepts for it
+				.orElseGet(() -> ConstraintProcessingUtils.isContainerWithOptionalChildren(creator) ?
+					this.jsonNodeFactory.booleanNode(true) : this.jsonNodeFactory.objectNode());
 			case COMPLEX -> convertWrapperObjectStructure(
 				convertContext,
 				constraint,

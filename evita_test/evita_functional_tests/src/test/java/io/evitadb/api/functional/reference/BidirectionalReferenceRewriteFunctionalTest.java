@@ -24,7 +24,6 @@
 package io.evitadb.api.functional.reference;
 
 import io.evitadb.api.query.order.OrderDirection;
-import io.evitadb.api.query.require.DebugMode;
 import io.evitadb.api.query.require.Require;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
@@ -34,13 +33,14 @@ import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.core.Evita;
 import io.evitadb.core.exception.ReferenceNotIndexedException;
+import io.evitadb.core.query.QueryPlanner;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.test.Entities;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.EvitaParameterResolver;
 import io.evitadb.utils.AssertionUtils;
-import org.junit.jupiter.api.Disabled;
+import io.evitadb.utils.PlanPreference;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -57,35 +57,12 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 import static io.evitadb.api.query.Query.query;
-import static io.evitadb.api.query.QueryConstraints.and;
-import static io.evitadb.api.query.QueryConstraints.attributeEquals;
-import static io.evitadb.api.query.QueryConstraints.attributeInSet;
-import static io.evitadb.api.query.QueryConstraints.attributeNatural;
-import static io.evitadb.api.query.QueryConstraints.collection;
-import static io.evitadb.api.query.QueryConstraints.debug;
-import static io.evitadb.api.query.QueryConstraints.entityHaving;
-import static io.evitadb.api.query.QueryConstraints.entityLocaleEquals;
-import static io.evitadb.api.query.QueryConstraints.entityPrimaryKeyInSet;
-import static io.evitadb.api.query.QueryConstraints.filterBy;
-import static io.evitadb.api.query.QueryConstraints.not;
-import static io.evitadb.api.query.QueryConstraints.or;
-import static io.evitadb.api.query.QueryConstraints.orderBy;
-import static io.evitadb.api.query.QueryConstraints.page;
-import static io.evitadb.api.query.QueryConstraints.queryTelemetry;
-import static io.evitadb.api.query.QueryConstraints.referenceHaving;
-import static io.evitadb.api.query.QueryConstraints.referenceProperty;
-import static io.evitadb.api.query.QueryConstraints.require;
-import static io.evitadb.api.query.QueryConstraints.scope;
+import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.FILTER;
 import static io.evitadb.test.TestTags.REFERENCE;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Pins **which constraint shapes the bidirectional-reference rewrite takes over, and which it must leave alone**.
@@ -131,25 +108,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * ## Why the expectations are derived from entity bodies, and never from the other path
  *
- * A measured census of the built catalog established a pre-existing evitaDB behaviour that neither optimisation
- * touches: **a reflected reference on an *archived* entity gets no `REFERENCED_ENTITY_TYPE` index at all**, although
- * its schema declares it indexed in that scope and the entity body still carries the rows. Original references on the
- * very same archived entity do get one. A reflected row on a *live* entity pointing at an *archived* target is
- * indexed normally - `CATEGORY.products [LIVE]` is keyed by all 240 products, the archived ten included.
+ * The two evaluation paths read different index families - the owner's own reduced indexes, or the counterpart's -
+ * and a defect in either family makes them disagree on exactly the rows it hides. This fixture used to demonstrate
+ * that in both directions: reflected references declared indexed in `ARCHIVED` were handed explicit components naming
+ * `LIVE` alone, so their archived half was never built, and under `scope(LIVE)` the rewrite dropped category 11 while
+ * under `scope(LIVE, ARCHIVED)` the owner-side path dropped category 12. Schema changes now complete such a scope with
+ * the default component and both halves exist, but the lesson stands: a paired comparison between the paths can only
+ * ever tell that they disagree, never which one is right.
  *
- * That asymmetry makes the two evaluation paths disagree on archived data, in **both** directions:
- *
- * - under `scope(LIVE)`, the rewrite collects candidates from the counterpart's live type index, which never
- *   announces an owner whose only rows come from archived counterparts - so it silently drops category 11, while the
- *   ordinary path returns it correctly from the buckets keyed by the archived products;
- * - under `scope(LIVE, ARCHIVED)`, the ordinary path reads the owner's own reflected family, whose archived half does
- *   not exist - so it misses category 12, while the rewrite returns it correctly.
- *
- * So neither path may be used as the oracle for the other, and a paired comparison between them would fail for
- * reasons that have nothing to do with the rewrite. Every expectation here is therefore computed from the **entity
- * bodies** through {@link #ownerWithRow} - the one description of the relation both paths are supposed to answer
- * about. Rows whose answer straddles the first divergence are marked EXPECTED-FAIL in their own JavaDoc and assert
- * the correct set rather than the one today's rewrite produces; do not "fix" them by relaxing the expectation.
+ * Every expectation here is therefore computed from the **entity bodies** through {@link #ownerWithRow} - the one
+ * description of the relation both paths are supposed to answer about. Do not "simplify" a row into comparing the
+ * rewritten answer with the declined one.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
@@ -258,10 +227,10 @@ public class BidirectionalReferenceRewriteFunctionalTest
 	}
 
 	/**
-	 * The same question as {@link #shouldRewriteWhenOwnerReferenceIsTheReflectedEnd}, minus
-	 * `DebugMode#PREFER_INDEX_SCAN`. On a 258-entity fixture the planner answers from prefetched entity bodies, so
-	 * this is the only variant in which the prefetch path runs **with a rewritten formula present**. The channel
-	 * assertion still holds: index selection - and therefore the rewrite's early return - happens either way.
+	 * The same question as {@link #shouldRewriteWhenOwnerReferenceIsTheReflectedEnd}, asked on the prefetch plan of
+	 * {@link PlanPreference}, so the owner bodies are prefetched **with a rewritten formula present** - the row
+	 * asserts from the telemetry that they were. The channel assertion still holds: index selection - and therefore
+	 * the rewrite's early return - happens on either plan.
 	 *
 	 * **Declines today, and by design rather than by defect.** `FilterByVisitor#getEntityIndexStream` narrows the
 	 * indexes a nested constraint may see to the processing scope's own scopes. A per-owner reduced index living in
@@ -276,10 +245,10 @@ public class BidirectionalReferenceRewriteFunctionalTest
 	 * both scopes. Do not read this row as "the rewrite stopped working on attribute filters" and do not delete the
 	 * guard that produces it.
 	 */
-	@DisplayName("Should rewrite the reflected end and agree with itself when the prefetch is allowed")
+	@DisplayName("Should rewrite the reflected end and agree with itself on the prefetch plan")
 	@UseDataSet(BIDI_REWRITE)
 	@Test
-	void shouldRewriteWhenOwnerReferenceIsTheReflectedEndWithoutIndexScanPreference(
+	void shouldRewriteWhenOwnerReferenceIsTheReflectedEndOnThePrefetchPlan(
 		Evita evita,
 		List<SealedEntity> originalCategories
 	) {
@@ -290,15 +259,19 @@ public class BidirectionalReferenceRewriteFunctionalTest
 					query(
 						collection(Entities.CATEGORY),
 						filterBy(
-							referenceHaving(
-								REF_CATEGORY_PRODUCTS,
-								attributeEquals(REF_ATTR_RELEVANCE, MATCHED_RELEVANCE)
+							PlanPreference.PREFETCH.filter(
+								primaryKeysOf(originalCategories),
+								referenceHaving(
+									REF_CATEGORY_PRODUCTS,
+									attributeEquals(REF_ATTR_RELEVANCE, MATCHED_RELEVANCE)
+								)
 							)
 						),
-						observingRequirements(DebugMode.VERIFY_POSSIBLE_CACHING_TREES)
+						prefetchRequirements()
 					),
 					EntityReference.class
 				);
+				PlanPreference.PREFETCH.assertTaken(response);
 
 				AssertionUtils.assertResultIs(
 					originalCategories,
@@ -312,6 +285,19 @@ public class BidirectionalReferenceRewriteFunctionalTest
 		);
 	}
 
+	/**
+	 * The original end of the pair, which `findCounterpart` resolves by scanning the other side for a reflection
+	 * pointing back - `PRODUCT.curatedBy`.
+	 *
+	 * **Both scopes are queried on purpose.** `PRODUCT.curatedBy` is indexed in `ARCHIVED` as well, and the archived
+	 * products 231-240 hold `curatedBy` rows there, so a query asking for `LIVE` alone widens the counterpart scan into
+	 * `ARCHIVED`, finds owners announced there and - carrying a reference-attribute constraint - declines by the
+	 * cross-scope narrowing described on
+	 * {@link #shouldRewriteWhenOwnerReferenceIsTheReflectedEndWithoutIndexScanPreference}. Asking for both scopes
+	 * leaves nothing to widen into, which is the shape this row needs in order to exercise the rewrite at all. (This
+	 * row used to rewrite a `LIVE`-only query only because the archived half of the reflected `curatedBy` family was
+	 * never built, so the widened scan found nothing.)
+	 */
 	@DisplayName("Should rewrite when the queried reference is the original end of the pair")
 	@UseDataSet(BIDI_REWRITE)
 	@Test
@@ -326,6 +312,7 @@ public class BidirectionalReferenceRewriteFunctionalTest
 					query(
 						collection(Entities.CATEGORY),
 						filterBy(
+							scope(Scope.LIVE, Scope.ARCHIVED),
 							referenceHaving(REF_CATEGORY_CURATED, attributeEquals(REF_ATTR_RANK, MATCHED_RANK))
 						),
 						indexScanRequirements()
@@ -334,11 +321,12 @@ public class BidirectionalReferenceRewriteFunctionalTest
 				);
 
 				// `CATEGORY.curated` is the original end, so `findCounterpart` has to scan `PRODUCT`'s references for
-				// a reflection pointing back at it - `PRODUCT.curatedBy`. Every curated product of a live category is
-				// itself live, so the owner's own rows are a faithful oracle here.
+				// a reflection pointing back at it - `PRODUCT.curatedBy`.
 				AssertionUtils.assertResultIs(
 					originalCategories,
-					liveOwnerWithRow(REF_CATEGORY_CURATED, row -> longAttributeIs(row, REF_ATTR_RANK, MATCHED_RANK)),
+					ownerWithRow(
+						BOTH_SCOPES, REF_CATEGORY_CURATED, row -> longAttributeIs(row, REF_ATTR_RANK, MATCHED_RANK)
+					),
 					response.getRecordData()
 				);
 				assertReferenceIndexOptionRegistered(response, false);
@@ -347,13 +335,13 @@ public class BidirectionalReferenceRewriteFunctionalTest
 	}
 
 	/**
-	 * The prefetch-allowed twin of {@link #shouldRewriteWhenOwnerReferenceIsTheOriginalEnd} - see that method's twin
-	 * for why the pair exists.
+	 * The prefetch-plan twin of {@link #shouldRewriteWhenOwnerReferenceIsTheOriginalEnd} - see that method's twin
+	 * for why the pair exists, and that method for why both scopes are queried.
 	 */
-	@DisplayName("Should rewrite the original end and agree with itself when the prefetch is allowed")
+	@DisplayName("Should rewrite the original end and agree with itself on the prefetch plan")
 	@UseDataSet(BIDI_REWRITE)
 	@Test
-	void shouldRewriteWhenOwnerReferenceIsTheOriginalEndWithoutIndexScanPreference(
+	void shouldRewriteWhenOwnerReferenceIsTheOriginalEndOnThePrefetchPlan(
 		Evita evita,
 		List<SealedEntity> originalCategories
 	) {
@@ -364,16 +352,23 @@ public class BidirectionalReferenceRewriteFunctionalTest
 					query(
 						collection(Entities.CATEGORY),
 						filterBy(
-							referenceHaving(REF_CATEGORY_CURATED, attributeEquals(REF_ATTR_RANK, MATCHED_RANK))
+							PlanPreference.PREFETCH.filter(
+								primaryKeysOf(originalCategories),
+								scope(Scope.LIVE, Scope.ARCHIVED),
+								referenceHaving(REF_CATEGORY_CURATED, attributeEquals(REF_ATTR_RANK, MATCHED_RANK))
+							)
 						),
-						observingRequirements(DebugMode.VERIFY_POSSIBLE_CACHING_TREES)
+						prefetchRequirements()
 					),
 					EntityReference.class
 				);
+				PlanPreference.PREFETCH.assertTaken(response);
 
 				AssertionUtils.assertResultIs(
 					originalCategories,
-					liveOwnerWithRow(REF_CATEGORY_CURATED, row -> longAttributeIs(row, REF_ATTR_RANK, MATCHED_RANK)),
+					ownerWithRow(
+						BOTH_SCOPES, REF_CATEGORY_CURATED, row -> longAttributeIs(row, REF_ATTR_RANK, MATCHED_RANK)
+					),
 					response.getRecordData()
 				);
 				assertReferenceIndexOptionRegistered(response, false);
@@ -518,7 +513,7 @@ public class BidirectionalReferenceRewriteFunctionalTest
 	}
 
 	/**
-	 * The one row that runs the **owner prefetch** with a rewritten formula present.
+	 * The row that runs the **owner prefetch** with a rewritten formula present and a nested query in the body.
 	 *
 	 * `PrefetchFormulaVisitor` harvests `RequirementsDefiner#getEntityRequire` from every visited node regardless of
 	 * scope, so the nested `AttributeFormula` built for the *reference* attribute `relevance` - which lives on the
@@ -541,10 +536,10 @@ public class BidirectionalReferenceRewriteFunctionalTest
 	 * both scopes. Do not read this row as "the rewrite stopped working on attribute filters" and do not delete the
 	 * guard that produces it.
 	 */
-	@DisplayName("Should rewrite and still answer correctly when the prefetch is forced")
+	@DisplayName("Should rewrite and still answer correctly on the prefetch plan")
 	@UseDataSet(BIDI_REWRITE)
 	@Test
-	void shouldRewriteEntityHavingCombinedWithReferenceAttributeWhenPrefetchIsPreferred(
+	void shouldRewriteEntityHavingCombinedWithReferenceAttributeOnThePrefetchPlan(
 		Evita evita,
 		List<SealedEntity> originalCategories,
 		List<SealedEntity> originalProducts
@@ -556,18 +551,20 @@ public class BidirectionalReferenceRewriteFunctionalTest
 					query(
 						collection(Entities.CATEGORY),
 						filterBy(
-							referenceHaving(
-								REF_CATEGORY_PRODUCTS,
-								entityHaving(attributeEquals(ATTR_PRODUCT_ACTIVE, true)),
-								attributeEquals(REF_ATTR_RELEVANCE, MATCHED_RELEVANCE)
+							PlanPreference.PREFETCH.filter(
+								primaryKeysOf(originalCategories),
+								referenceHaving(
+									REF_CATEGORY_PRODUCTS,
+									entityHaving(attributeEquals(ATTR_PRODUCT_ACTIVE, true)),
+									attributeEquals(REF_ATTR_RELEVANCE, MATCHED_RELEVANCE)
+								)
 							)
 						),
-						observingRequirements(
-							DebugMode.VERIFY_POSSIBLE_CACHING_TREES, DebugMode.PREFER_PREFETCHING
-						)
+						prefetchRequirements()
 					),
 					EntityReference.class
 				);
+				PlanPreference.PREFETCH.assertTaken(response);
 
 				AssertionUtils.assertResultIs(
 					originalCategories,
@@ -850,38 +847,23 @@ public class BidirectionalReferenceRewriteFunctionalTest
 	 * rows come only from archived products and category 12 is archived itself, so both appear in the answer only
 	 * when both scopes are genuinely unioned on both sides of the pair.
 	 *
-	 * **This is the row where the rewrite is right and the ordinary path is wrong**, and it is the clearest evidence
-	 * we have that the two are not interchangeable on archived data. The gate fires: the counterpart
-	 * `PRODUCT.categories` exists in both scopes, candidates union to `{1..12}`, owner buckets are 240, and
-	 * `12 * 4 <= 240`. The rewrite then answers `{1, 6, 11, 12}` - the set the entity bodies describe. The ordinary
-	 * path would answer `{1, 6, 11}`, because it reads the owner's own `CATEGORY.products` family and the archived
-	 * half of that family does not exist, so category 12's rows are invisible to it.
+	 * The gate fires: both ends are indexed with `REFERENCED_ENTITY` in both requested scopes, so
+	 * `referenceUsableInScopes` accepts them; the requested scopes already cover every scope the pair is indexed in,
+	 * so nothing is widened and the cross-scope narrowing has nothing to decline on; the counterpart
+	 * `PRODUCT.categories` announces candidates in both scopes, and the cost gate holds. The rewrite answers
+	 * `{1, 6, 11, 12}` - the set the entity bodies describe.
 	 *
-	 * The consequence for anyone maintaining this row: **never pair it against the declined variant.** A paired
-	 * oracle is the natural instinct here and it would fail - not because the rewrite is wrong, but because the path
-	 * it would be compared against is. The expectation is derived from `originalCategories` and `originalProducts`
-	 * and must stay that way. (Read the other way round, this also means the rewrite *hides* the pre-existing
-	 * indexing defect on this query by removing the alternative plan that `VERIFY_ALTERNATIVE_INDEX_RESULTS` would
-	 * have compared against - while on the live-scope query it *exposes* one. Same defect, opposite sign.)
+	 * **Why this row declined before, and why it red-failed.** The reflected `CATEGORY.products` was declared indexed
+	 * in both scopes, but the schema builder handed it explicit components naming `LIVE` alone, which left `ARCHIVED`
+	 * indexed with no component at all. That scope built no index, so `referenceUsableInScopes` rejected the owner
+	 * reference, the rewrite declined, and the owner-side path answered `{1, 6, 11}` - category 12's rows were
+	 * indexed nowhere. (The earlier explanation blamed the cross-scope narrowing; it cannot fire here, because a
+	 * query asking for both scopes widens into none.) Schema changes now complete such a scope with the default
+	 * component, the archived half of the family exists, and both paths agree - the owner side included.
 	 *
-	 * **EXPECTED-FAIL, and now attributable.** The answer is `{1, 6, 11}` - category 12 absent, which is the
-	 * *ordinary* answer rather than the rewrite's. The two mechanisms that could produce it are no longer
-	 * indistinguishable: this row carries a reference-attribute constraint and spans both scopes, which is exactly
-	 * the shape the cross-scope narrowing declines, so the rewrite does not fire and the owner-side path answers.
-	 * That path reads the owner's own `CATEGORY.products` family, whose archived half does not exist, so category
-	 * 12's rows are invisible to it and it under-reports by precisely that one category.
-	 *
-	 * So the red belongs to the **pre-existing missing archived reflected index**, not to the rewrite - the same
-	 * defect the class JavaDoc describes, reached from the other side. It is also the sharpest statement of why the
-	 * two paths are not interchangeable: on this query the rewrite would have been right and the path that replaced
-	 * it is wrong. Assert the derived expectation and never a paired comparison; pairing would compare a correct
-	 * answer against an incorrect one and call the correct one broken.
+	 * The expectation stays derived from the entity bodies rather than from the other path, as everywhere in this
+	 * class.
 	 */
-	@Disabled(
-		"Pins the correct behaviour of a pre-existing engine defect: a reflected reference on an archived owner gets no " +
-		"ARCHIVED type index at all, so the cross-scope half of this rewrite has nothing to read. Re-enable when issue " +
-		"#1583 is fixed."
-	)
 	@DisplayName("Should rewrite across both scopes when both ends are indexed there")
 	@UseDataSet(BIDI_REWRITE)
 	@Test
@@ -914,7 +896,7 @@ public class BidirectionalReferenceRewriteFunctionalTest
 					),
 					response.getRecordData()
 				);
-				assertReferenceIndexOptionRegistered(response, true);
+				assertReferenceIndexOptionRegistered(response, false);
 			}
 		);
 	}
@@ -1242,7 +1224,14 @@ public class BidirectionalReferenceRewriteFunctionalTest
 	}
 
 	/**
-	 * Precondition 4c - `collectAttributeNames` refuses a `not`, so the rewrite declines.
+	 * Declines - but no longer because the shape is unsupported. `splitChildren` accepts a single top-level `not`
+	 * over a reference attribute, so what stops this pair is the *cross-scope* guard: `CATEGORY.products` and its
+	 * counterpart are indexed in both scopes, an archived index announces owners, and `preparePlanInternal`
+	 * declines every body carrying an attribute constraint in that situation - exactly as it does for the positive
+	 * form in {@link #shouldRewriteWhenOwnerReferenceIsTheReflectedEnd}. The rewritten path for a negated body is
+	 * pinned by {@link #shouldRewriteANegatedReferenceAttribute} instead, on the one reference whose owner end is
+	 * LIVE-only.
+	 *
 	 *
 	 * The pair also pins the **row-scoped** reading of a negated body, which is what issue #1585 turned out to be
 	 * about. `referenceHaving` is documented as the SQL `EXISTS` operator - its constraints must be "satisfied by
@@ -1330,6 +1319,120 @@ public class BidirectionalReferenceRewriteFunctionalTest
 	}
 
 	/**
+	 * The rewrite answers a **negated** reference attribute from the counterpart end, and returns the same owners the
+	 * owner-side path does.
+	 *
+	 * `CATEGORY.scopedProducts` is the only reference in the fixture this can be asked on: every other one is indexed
+	 * in both scopes, and `preparePlanInternal` declines any body carrying an attribute constraint when an index
+	 * outside the requested scopes announced an owner. Here the owner end is LIVE-only, so `counterpartScopes`
+	 * collapses to the requested scope and the guard cannot fire - see {@code REF_ATTR_SCOPED_GRADE}.
+	 *
+	 * Why the rewrite may do this at all: the counterpart's reduced indexes for one owner hold **only** that owner's
+	 * rows, and a referenced entity appears in exactly one of them. So subtracting the matching set from the owner's
+	 * own rows yields precisely the referenced entities reached through a row that *fails* the constraint - the
+	 * row-scoped reading, computed without leaving the owner and without any structure the engine does not already
+	 * maintain.
+	 *
+	 * Three queries, and it takes all three:
+	 *
+	 * 1. `scopedGrade == 0` - the positive control. Without it a decline would leave the two negated rows asserting
+	 *    against a path that was never exercised, and the registration assertion is the only thing that would notice.
+	 * 2. `not(scopedGrade == 0)`. `scopedGrade` is `categoryPk % 3` on **every** row of a category, so categories 3,
+	 *    6 and 9 hold no row failing the constraint at all and must be the only ones absent. An owner all of whose
+	 *    rows satisfy the negated constraint cannot appear under any reading of `not`, so its presence would prove
+	 *    the constraint was dropped rather than misread.
+	 * 3. `not(scopedGrade == 9)`. Exactly one row in the whole fixture carries that value, and its owner holds
+	 *    twenty-two others that fail it - so a per-owner reading would drop that owner and the row-scoped one keeps
+	 *    it. This is the query that separates `∃r ¬A(r)` from `¬∃r A(r)`.
+	 */
+	@DisplayName("Should rewrite a negated reference attribute against the owner's own rows")
+	@UseDataSet(BIDI_REWRITE)
+	@Test
+	void shouldRewriteANegatedReferenceAttribute(
+		Evita evita,
+		List<SealedEntity> originalCategories
+	) {
+		final long absentFromThreeCategories = 0L;
+		evita.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				// 1 - the positive control: the rewrite has to fire on this reference at all
+				final EvitaResponse<EntityReference> positive = session.query(
+					query(
+						collection(Entities.CATEGORY),
+						filterBy(
+							referenceHaving(
+								REF_CATEGORY_SCOPED_PRODUCTS,
+								attributeEquals(REF_ATTR_SCOPED_GRADE, absentFromThreeCategories)
+							)
+						),
+						indexScanRequirements()
+					),
+					EntityReference.class
+				);
+				AssertionUtils.assertResultIs(
+					originalCategories,
+					liveOwnerWithRow(
+						REF_CATEGORY_SCOPED_PRODUCTS, row -> scopedGradeIs(row, absentFromThreeCategories)
+					),
+					positive.getRecordData()
+				);
+				assertReferenceIndexOptionRegistered(positive, false);
+
+				// 2 - the decisive one: categories whose EVERY row matches must be absent under any reading
+				final EvitaResponse<EntityReference> byPerCategoryValue = session.query(
+					query(
+						collection(Entities.CATEGORY),
+						filterBy(
+							referenceHaving(
+								REF_CATEGORY_SCOPED_PRODUCTS,
+								not(attributeEquals(REF_ATTR_SCOPED_GRADE, absentFromThreeCategories))
+							)
+						),
+						indexScanRequirements()
+					),
+					EntityReference.class
+				);
+				AssertionUtils.assertResultIs(
+					"Every row of these categories satisfies the negated constraint, so no reading of `not` can admit " +
+						"them - their presence would prove the constraint was dropped rather than complemented!",
+					originalCategories,
+					liveOwnerWithRow(
+						REF_CATEGORY_SCOPED_PRODUCTS, row -> !scopedGradeIs(row, absentFromThreeCategories)
+					),
+					byPerCategoryValue.getRecordData()
+				);
+				assertReferenceIndexOptionRegistered(byPerCategoryValue, false);
+
+				// 3 - one matching row in the whole fixture, and its owner holds plenty of rows that fail it
+				final EvitaResponse<EntityReference> byUniqueValue = session.query(
+					query(
+						collection(Entities.CATEGORY),
+						filterBy(
+							referenceHaving(
+								REF_CATEGORY_SCOPED_PRODUCTS,
+								not(attributeEquals(REF_ATTR_SCOPED_GRADE, UNIQUE_SCOPED_GRADE))
+							)
+						),
+						indexScanRequirements()
+					),
+					EntityReference.class
+				);
+				AssertionUtils.assertResultIs(
+					"`not` inside a referenceHaving selects owners holding a row that FAILS the constraint - the " +
+						"owner of the single matching row holds twenty-two others and must therefore be present!",
+					originalCategories,
+					liveOwnerWithRow(
+						REF_CATEGORY_SCOPED_PRODUCTS, row -> !scopedGradeIs(row, UNIQUE_SCOPED_GRADE)
+					),
+					byUniqueValue.getRecordData()
+				);
+				assertReferenceIndexOptionRegistered(byUniqueValue, false);
+			}
+		);
+	}
+
+	/**
 	 * Precondition 5 - `orderBy(referenceProperty(R, ...))` sorts owners by the position of their reference row
 	 * among the reduced indexes index selection picked for `R`. Taking the rewrite removes that entry and the sorter
 	 * silently falls back to *every* reduced index of `R`, ordering owners by their first reference row rather than
@@ -1396,8 +1499,10 @@ public class BidirectionalReferenceRewriteFunctionalTest
 	 * The filter names `curated` and the order names `products`, rather than the other way round, for two reasons
 	 * the baseline run established. `rank` is declared filterable but **not** sortable, so ordering by it raises
 	 * `AttributeNotSortableException` before any of this is reached; `relevance` is the fixture's only sortable
-	 * reference attribute. And filtering on `curated` keeps the row clear of the archived-scope divergence the
-	 * class JavaDoc describes, so it pins the name check and nothing else.
+	 * reference attribute. Both scopes are queried for the reason given on
+	 * {@link #shouldRewriteWhenOwnerReferenceIsTheOriginalEnd}: with `LIVE` alone the counterpart scan would widen into
+	 * `ARCHIVED` and the rewrite would decline for a reason that has nothing to do with the order, so the row would no
+	 * longer pin the name check at all.
 	 *
 	 * **No ordering assertion, deliberately.** Category 11's `products` rows point at the archived products
 	 * 231-240, whose `relevance` values run 0..4, so "category 11's relevance" is not a single number and any
@@ -1420,6 +1525,7 @@ public class BidirectionalReferenceRewriteFunctionalTest
 					query(
 						collection(Entities.CATEGORY),
 						filterBy(
+							scope(Scope.LIVE, Scope.ARCHIVED),
 							referenceHaving(REF_CATEGORY_CURATED, attributeEquals(REF_ATTR_RANK, MATCHED_RANK))
 						),
 						orderBy(
@@ -1435,7 +1541,9 @@ public class BidirectionalReferenceRewriteFunctionalTest
 
 				AssertionUtils.assertResultIs(
 					originalCategories,
-					liveOwnerWithRow(REF_CATEGORY_CURATED, row -> longAttributeIs(row, REF_ATTR_RANK, MATCHED_RANK)),
+					ownerWithRow(
+						BOTH_SCOPES, REF_CATEGORY_CURATED, row -> longAttributeIs(row, REF_ATTR_RANK, MATCHED_RANK)
+					),
 					response.getRecordData()
 				);
 				assertReferenceIndexOptionRegistered(response, false);
@@ -1446,9 +1554,9 @@ public class BidirectionalReferenceRewriteFunctionalTest
 	/**
 	 * A reference allowing duplicate rows per `(owner, referenced)` pair used to be a hard decline, on the grounds
 	 * that its reduced-index family is addressed by index primary key rather than by a fully qualified key. That was
-	 * an *addressing* problem, not a semantic one, and it has been fixed in
-	 * {@link io.evitadb.core.query.QueryPlanningContext#getEntityIndexByPrimaryKey(String, int, Class)} by naming the
-	 * collection the keys came from. The rewrite is now taken here.
+	 * an *addressing* problem, not a semantic one, and it is resolved by
+	 * {@link io.evitadb.core.query.QueryPlanningContext#resolvePartitionsOfTarget}, which resolves the listed
+	 * primary keys in the collection that handed them out. The rewrite is taken here.
 	 *
 	 * The fixture writes three `PRODUCT.variants` rows per product 1..{@link #LAST_VARIANT_PRODUCT_PK}: two pointing
 	 * at category 1 (tags `a` and `b`) and one at category 2 (tag `a`). Tag `b` therefore reaches exactly one
@@ -2098,8 +2206,8 @@ public class BidirectionalReferenceRewriteFunctionalTest
 	 * The channel is read through {@link #assertPlanningShortCircuited} rather than
 	 * {@link #assertReferenceIndexOptionRegistered}, for the same reason as the absent-counterpart row: with no
 	 * referenced entity satisfying both leaves, index selection registers an **empty** reference option,
-	 * `IndexSelectionResult#isEmpty` becomes true and the planner returns before pushing a single
-	 * `PLANNING_FILTER_ALTERNATIVE` step. That short circuit is the per-row answer showing up one layer earlier
+	 * `IndexSelectionResult#isEmpty` becomes true and the planner returns before planning the filter over any
+	 * selected index. That short circuit is the per-row answer showing up one layer earlier
 	 * than the result does - the type-level pass already found no row carrying both values.
 	 */
 	@DisplayName("Should match two attribute siblings within one reference row rather than across rows")
@@ -2227,24 +2335,6 @@ public class BidirectionalReferenceRewriteFunctionalTest
 	}
 
 	/**
-	 * Asserts the planner never reached filter planning at all, because index selection had already proved the answer
-	 * empty.
-	 *
-	 * This is the observation that replaces the usual channel on a query whose owner-side discovery finds nothing.
-	 * `IndexSelectionResult#isEmpty` is true when **any** registered `TargetIndexes` is empty, and `QueryPlanner`
-	 * returns an empty plan on that condition *before* `createFilterFormula` runs - so no `PLANNING_FILTER` step and
-	 * no `PLANNING_FILTER_ALTERNATIVE` steps are ever pushed, and
-	 * {@link #assertReferenceIndexOptionRegistered} has nothing to read. Its own guard fires instead, which is what
-	 * it is for.
-	 *
-	 * Asserting the short circuit is strictly stronger than asserting the option was registered and empty: it can
-	 * only happen when `addReferenceIndexOption` registered a zero-index reference option, which in turn can only
-	 * happen when the rewrite declined **and** the owner-side discovery came back empty - exactly the pair of facts
-	 * this row exists to pin.
-	 *
-	 * @param response the response whose `queryTelemetry()` extra result is read
-	 */
-	/**
 	 * Asserts the planner really did plan a filter, i.e. that index selection handed it a non-empty plan.
 	 *
 	 * This is the positive counterpart of {@link #assertPlanningShortCircuited} and it exists for one shape only:
@@ -2257,13 +2347,34 @@ public class BidirectionalReferenceRewriteFunctionalTest
 	private static void assertPlanningReachedTheFilter(@Nonnull EvitaResponse<EntityReference> response) {
 		final QueryTelemetry telemetry = response.getExtraResult(QueryTelemetry.class);
 		assertNotNull(telemetry, "Query telemetry must be present - it is the only channel this class can read!");
-		assertNotNull(
-			findPhase(telemetry, QueryPhase.PLANNING_FILTER),
-			"The planner must have reached filter planning - without a `PLANNING_FILTER` step the empty answer " +
-				"came out of index selection, and the rewrite never ran at all!"
+		final List<String> alternatives = new ArrayList<>();
+		collectFilterAlternativeArguments(telemetry, alternatives);
+		assertTrue(
+			alternatives.stream().anyMatch(it -> !it.contains(QueryPlanner.CONSTRAINT_CHECK_INDEX_DESCRIPTION)),
+			"The planner must have reached filter planning over a real index - without such a " +
+				"`PLANNING_FILTER_ALTERNATIVE` step the empty answer came out of index selection, and the rewrite never " +
+				"ran at all!\nPlanned alternatives:\n - " + String.join("\n - ", alternatives)
 		);
 	}
 
+	/**
+	 * Asserts the planner never reached filter planning at all, because index selection had already proved the answer
+	 * empty.
+	 *
+	 * This is the observation that replaces the usual channel on a query whose owner-side discovery finds nothing.
+	 * `IndexSelectionResult#isEmpty` is true when **any** registered `TargetIndexes` is empty, and `QueryPlanner`
+	 * returns an empty plan on that condition without planning the filter over any selected index - the only
+	 * `PLANNING_FILTER_ALTERNATIVE` step pushed is the check of the constraints over empty indexes, named
+	 * {@link QueryPlanner#CONSTRAINT_CHECK_INDEX_DESCRIPTION} - and {@link #assertReferenceIndexOptionRegistered} has
+	 * nothing to read. Its own guard fires instead, which is what it is for.
+	 *
+	 * Asserting the short circuit is strictly stronger than asserting the option was registered and empty: it can
+	 * only happen when `addReferenceIndexOption` registered a zero-index reference option, which in turn can only
+	 * happen when the rewrite declined **and** the owner-side discovery came back empty - exactly the pair of facts
+	 * this row exists to pin.
+	 *
+	 * @param response the response whose `queryTelemetry()` extra result is read
+	 */
 	private static void assertPlanningShortCircuited(@Nonnull EvitaResponse<EntityReference> response) {
 		final QueryTelemetry telemetry = response.getExtraResult(QueryTelemetry.class);
 		assertNotNull(telemetry, "Query telemetry must be present - it is the only channel this class can read!");
@@ -2271,11 +2382,14 @@ public class BidirectionalReferenceRewriteFunctionalTest
 			findPhase(telemetry, QueryPhase.PLANNING_INDEX_USAGE),
 			"Index selection must still have run - without it there is no short circuit to observe!"
 		);
-		assertNull(
-			findPhase(telemetry, QueryPhase.PLANNING_FILTER),
-			"The planner must have returned an empty plan straight from index selection, so no `PLANNING_FILTER` step " +
-				"may exist - its presence means a non-empty reference option was registered and the row no longer " +
-				"exercises a missing counterpart type index!"
+		final List<String> alternatives = new ArrayList<>();
+		collectFilterAlternativeArguments(telemetry, alternatives);
+		assertTrue(
+			alternatives.stream().allMatch(it -> it.contains(QueryPlanner.CONSTRAINT_CHECK_INDEX_DESCRIPTION)),
+			"The planner must have returned an empty plan straight from index selection, so the filter may be planned " +
+				"only to check its constraints over empty indexes - any other alternative means a non-empty reference " +
+				"option was registered and the row no longer exercises a missing counterpart type index!" +
+				"\nPlanned alternatives:\n - " + String.join("\n - ", alternatives)
 		);
 	}
 
@@ -2326,31 +2440,26 @@ public class BidirectionalReferenceRewriteFunctionalTest
 
 	/**
 	 * The requirement block of every row that claims to exercise an index path: telemetry so the channel can be
-	 * read, `VERIFY_POSSIBLE_CACHING_TREES` so the cacheable variants of the rewritten tree are executed and
-	 * compared, `PREFER_INDEX_SCAN` because a 258-entity fixture is otherwise answered from prefetched entity bodies
-	 * and neither the rewrite nor the owner-side translator runs, and an unbounded page so the result is the whole
-	 * answer rather than its first page.
+	 * read, the debug modes of {@link PlanPreference#INDEX_SCAN} - `VERIFY_POSSIBLE_CACHING_TREES` so the cacheable
+	 * variants of the rewritten tree are executed and compared, `PREFER_INDEX_SCAN` so the prefetch is denied and the
+	 * query resolves the indexes - and an unbounded page so the result is the whole answer rather than its first page.
 	 *
 	 * @return the shared requirement block
 	 */
 	@Nonnull
 	private static Require indexScanRequirements() {
-		return observingRequirements(DebugMode.VERIFY_POSSIBLE_CACHING_TREES, DebugMode.PREFER_INDEX_SCAN);
+		return require(queryTelemetry(), PlanPreference.INDEX_SCAN.debug(), page(1, Integer.MAX_VALUE));
 	}
 
 	/**
-	 * Variant of {@link #indexScanRequirements()} for the rows that deliberately choose their own debug modes.
+	 * Variant of {@link #indexScanRequirements()} for the rows on {@link PlanPreference#PREFETCH}, whose filter is
+	 * narrowed by {@link PlanPreference#filter}.
 	 *
-	 * @param debugModes debug modes to enable for the query
 	 * @return the requirement block
 	 */
 	@Nonnull
-	private static Require observingRequirements(@Nonnull DebugMode... debugModes) {
-		return require(
-			queryTelemetry(),
-			debug(debugModes),
-			page(1, Integer.MAX_VALUE)
-		);
+	private static Require prefetchRequirements() {
+		return require(queryTelemetry(), PlanPreference.PREFETCH.debug(), page(1, Integer.MAX_VALUE));
 	}
 
 	/* --------------------------------------------------------------------------------------------------------- */
@@ -2460,6 +2569,17 @@ public class BidirectionalReferenceRewriteFunctionalTest
 	 */
 	private static boolean relevanceIs(@Nonnull ReferenceContract row, long expected) {
 		return longAttributeIs(row, REF_ATTR_RELEVANCE, expected);
+	}
+
+	/**
+	 * Tells whether the reference row carries the expected `scopedGrade` value.
+	 *
+	 * @param row      reference row to inspect
+	 * @param expected expected value
+	 * @return true when the row's `scopedGrade` equals `expected`
+	 */
+	private static boolean scopedGradeIs(@Nonnull ReferenceContract row, long expected) {
+		return longAttributeIs(row, REF_ATTR_SCOPED_GRADE, expected);
 	}
 
 	/**

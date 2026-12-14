@@ -23,6 +23,8 @@
 
 package io.evitadb.index;
 
+import io.evitadb.api.configuration.ServerOptions;
+import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
@@ -44,10 +46,8 @@ import io.evitadb.index.bool.TransactionalBoolean;
 import io.evitadb.index.cardinality.AttributeCardinalityIndex;
 import io.evitadb.index.component.AttributeCardinalityIndexMapComponent;
 import io.evitadb.index.component.GroupCardinalityComponent;
-import io.evitadb.index.component.HistogramIndexMapComponent;
 import io.evitadb.index.component.loader.AttributeCardinalityIndexMapLoader;
 import io.evitadb.index.component.loader.GroupCardinalityLoader;
-import io.evitadb.index.component.loader.HistogramIndexMapLoader;
 import io.evitadb.index.component.loader.IndexReloadPlan;
 import io.evitadb.index.component.loader.LoadedComponentBundle;
 import io.evitadb.index.facet.FacetIndex;
@@ -62,6 +62,7 @@ import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.StringUtils;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.roaringbitmap.RoaringBitmapWriter;
+import io.evitadb.utils.VMLayout;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -93,7 +94,7 @@ import static java.util.Optional.ofNullable;
  *
  * @author Jan Novotny (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
-public class ReducedGroupEntityIndex extends AbstractReducedEntityIndex implements HistogramCapableEntityIndex {
+public class ReducedGroupEntityIndex extends AbstractReducedEntityIndex {
 
 	/**
 	 * Transactional flag that tracks whether the PK cardinality data has changed and needs to be persisted.
@@ -117,11 +118,6 @@ public class ReducedGroupEntityIndex extends AbstractReducedEntityIndex implemen
 	 * the cardinality so that we only add/remove from the actual filter index on transitions to/from zero.
 	 */
 	@Nonnull private final TransactionalMap<AttributeIndexKey, AttributeCardinalityIndex> cardinalityIndexes;
-	/**
-	 * Per-histogram-name index storing bucketed histogram data (filter indexes + cardinality tracking)
-	 * for all locale variants of each histogram definition.
-	 */
-	@Nonnull private final TransactionalMap<String, HistogramIndex> histogramIndexes;
 
 	/**
 	 * Creates a new empty reduced group entity index.
@@ -135,7 +131,24 @@ public class ReducedGroupEntityIndex extends AbstractReducedEntityIndex implemen
 		@Nonnull String entityType,
 		@Nonnull EntityIndexKey entityIndexKey
 	) {
-		super(primaryKey, entityType, entityIndexKey);
+		this(primaryKey, entityType, entityIndexKey, ServerOptions.DEFAULT_USAGE_STATISTICS_TRACKING);
+	}
+
+	/**
+	 * Creates a fresh index, stating whether it counts its own usage.
+	 *
+	 * @param primaryKey              the primary key of this index
+	 * @param entityType              the type of entity being indexed
+	 * @param entityIndexKey          the key identifying this index
+	 * @param usageStatisticsTracking whether to allocate an {@link io.evitadb.index.IndexActivity} holder for it
+	 */
+	public ReducedGroupEntityIndex(
+		int primaryKey,
+		@Nonnull String entityType,
+		@Nonnull EntityIndexKey entityIndexKey,
+		boolean usageStatisticsTracking
+	) {
+		super(primaryKey, entityType, entityIndexKey, usageStatisticsTracking);
 		Assert.isPremiseValid(
 			entityIndexKey.type() == EntityIndexType.REFERENCED_GROUP_ENTITY,
 			() -> "ReducedGroupEntityIndex only supports REFERENCED_GROUP_ENTITY type, got: " +
@@ -148,9 +161,6 @@ public class ReducedGroupEntityIndex extends AbstractReducedEntityIndex implemen
 		);
 		this.cardinalityIndexes = new TransactionalMap<>(
 			CollectionUtils.createHashMap(16), AttributeCardinalityIndex.class, Function.identity()
-		);
-		this.histogramIndexes = new TransactionalMap<>(
-			CollectionUtils.createHashMap(4), HistogramIndex.class, Function.identity()
 		);
 		registerSubclassComponents();
 		// fresh empty index — every component contributes an empty manifest, so the baseline
@@ -173,7 +183,9 @@ public class ReducedGroupEntityIndex extends AbstractReducedEntityIndex implemen
 	 * @param pkCardinalities            cardinality tracking for entity primary keys
 	 * @param referencedPrimaryKeysIndex maps referenced entity PKs to bitmaps of entity PKs
 	 * @param cardinalityIndexes         cardinality tracking for filter attributes
-	 * @param histogramIndexes           histogram indexes by histogram name
+	 * @param activity                   the activity holder to keep counting into — the copied index's own instance on
+	 *                                   the commit-time merge copy, a fresh one when loading from disk; see
+	 *                                   {@link IndexActivity}
 	 */
 	public ReducedGroupEntityIndex(
 		int primaryKey,
@@ -188,12 +200,12 @@ public class ReducedGroupEntityIndex extends AbstractReducedEntityIndex implemen
 		@Nonnull Map<Integer, Integer> pkCardinalities,
 		@Nonnull Map<Integer, TransactionalBitmap> referencedPrimaryKeysIndex,
 		@Nonnull Map<AttributeIndexKey, AttributeCardinalityIndex> cardinalityIndexes,
-		@Nonnull Map<String, HistogramIndex> histogramIndexes
+		@Nullable IndexActivity activity
 	) {
 		super(
 			primaryKey, entityIndexKey, version,
 			entityIds, entityIdsByLanguage,
-			attributeIndex, priceIndex, hierarchyIndex, facetIndex
+			attributeIndex, priceIndex, hierarchyIndex, facetIndex, activity
 		);
 		this.cardinalityDirty = new TransactionalBoolean();
 		this.pkCardinalities = new PersistentTransactionalMap<>(pkCardinalities);
@@ -203,20 +215,19 @@ public class ReducedGroupEntityIndex extends AbstractReducedEntityIndex implemen
 		this.cardinalityIndexes = new TransactionalMap<>(
 			cardinalityIndexes, AttributeCardinalityIndex.class, Function.identity()
 		);
-		this.histogramIndexes = new TransactionalMap<>(
-			histogramIndexes, HistogramIndex.class, Function.identity()
-		);
 		registerSubclassComponents();
 		// re-capture the change-detection baseline from the components now that every subclass
-		// sub-index map is populated, so the baseline includes CARDINALITY and histogram keys
+		// sub-index map is populated, so the baseline includes CARDINALITY keys
 		captureOriginalsFromComponents();
 	}
 
 	/**
 	 * Returns the read-side reload plan for `ReducedGroupEntityIndex`. Extends the shared
-	 * reduced-index plan (attribute / price-ref / hierarchy / facet) with three subclass-owned
-	 * loaders: per-attribute cardinality, histogram map, and group-cardinality bookkeeping. The
-	 * plan is cached per JVM.
+	 * reduced-index plan (attribute / price-ref / hierarchy / facet) with two subclass-owned
+	 * loaders: per-attribute cardinality and group-cardinality bookkeeping. The plan is cached per JVM.
+	 *
+	 * A reduced group index holds no histogram - the histograms of a group live in its
+	 * {@link GroupHistogramEntityIndex} - so the plan has no histogram loader.
 	 *
 	 * @return the immutable reload plan for this subclass
 	 */
@@ -227,7 +238,6 @@ public class ReducedGroupEntityIndex extends AbstractReducedEntityIndex implemen
 
 	private static final IndexReloadPlan REDUCED_GROUP_RELOAD_PLAN = appendCommon(IndexReloadPlan.builder())
 		.add(new AttributeCardinalityIndexMapLoader())
-		.add(new HistogramIndexMapLoader())
 		.add(new GroupCardinalityLoader())
 		.build((bundles, context) -> {
 			final LoadedComponentBundle.AttributeIndexes attributes =
@@ -241,12 +251,17 @@ public class ReducedGroupEntityIndex extends AbstractReducedEntityIndex implemen
 			final LoadedComponentBundle.AttributeCardinalityIndexes cardinalities =
 				(LoadedComponentBundle.AttributeCardinalityIndexes)
 					bundles.get(LoadedComponentBundle.AttributeCardinalityIndexes.class);
-			final LoadedComponentBundle.Histograms histograms =
-				(LoadedComponentBundle.Histograms) bundles.get(LoadedComponentBundle.Histograms.class);
 			final LoadedComponentBundle.GroupCardinality groupCardinality =
 				(LoadedComponentBundle.GroupCardinality) bundles.get(LoadedComponentBundle.GroupCardinality.class);
 			final io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexStoragePart manifest =
 				context.entityIndexStoragePart();
+			// no current writer lists histogram keys here and the storage migration removes the legacy ones, so keys in
+			// this manifest mean an image that bypassed that migration - this plan has no loader for them
+			Assert.isPremiseValid(
+				manifest.getHistogramIndexes().isEmpty(),
+				() -> "Index " + manifest.getPrimaryKey() + " (`" + manifest.getEntityIndexKey() +
+					"`) contains legacy histogram keys " + manifest.getHistogramIndexes() + " - refusing to load it."
+			);
 			final Scope scope = manifest.getEntityIndexKey().scope();
 			return new ReducedGroupEntityIndex(
 				manifest.getPrimaryKey(),
@@ -271,14 +286,15 @@ public class ReducedGroupEntityIndex extends AbstractReducedEntityIndex implemen
 				groupCardinality.pkCardinalities(),
 				groupCardinality.referencedPrimaryKeysIndex(),
 				cardinalities.cardinalityIndexes(),
-				histograms.histogramIndexes()
+				// loaded from disk — the counters start over, which is what "since catalog load" means, and are
+				// not opened at all when the server does not track usage statistics
+				context.createActivity()
 			);
 		});
 
 	@Override
 	public boolean isEmpty() {
-		// null check required: parent constructor calls isEmpty() before subclass fields are initialized
-		return super.isEmpty() && this.pkCardinalities.isEmpty() && this.histogramIndexes.isEmpty();
+		return super.isEmpty() && this.pkCardinalities.isEmpty();
 	}
 
 	/**
@@ -365,18 +381,17 @@ public class ReducedGroupEntityIndex extends AbstractReducedEntityIndex implemen
 	}
 
 	/**
-	 * Registers the three subclass-owned {@link io.evitadb.index.component.IndexComponent}
-	 * adapters into the parent {@link EntityIndex#addComponent} loop so cardinality / histogram /
+	 * Registers the two subclass-owned {@link io.evitadb.index.component.IndexComponent}
+	 * adapters into the parent {@link EntityIndex#addComponent} loop so cardinality and
 	 * group-cardinality flush, reset and remove-layer all flow through the uniform component path.
 	 *
 	 * Called from every constructor right after the subclass fields are populated and before
 	 * {@link #captureOriginalsFromComponents()} (when applicable). Registration order matters for
-	 * deterministic flush sequencing: attribute-cardinality first, then histograms, then the
-	 * group-cardinality dirty-flag-driven block.
+	 * deterministic flush sequencing: attribute-cardinality first, then the group-cardinality
+	 * dirty-flag-driven block.
 	 */
 	private void registerSubclassComponents() {
 		addComponent(new AttributeCardinalityIndexMapComponent(this.cardinalityIndexes, this.indexKey));
-		addComponent(new HistogramIndexMapComponent(this.histogramIndexes, this.indexKey));
 		addComponent(
 			new GroupCardinalityComponent(
 				this.cardinalityDirty,
@@ -514,6 +529,7 @@ public class ReducedGroupEntityIndex extends AbstractReducedEntityIndex implemen
 				attributeSchema.getPlainType()
 			)
 		);
+		final int indexedDecimalPlaces = attributeSchema.getIndexedDecimalPlaces();
 		if (value instanceof Serializable[] valueArray) {
 			// for array values we need to add only new items to the index (their former cardinality was zero)
 			final Serializable[] onlyNewItemsValueArray = (Serializable[]) Array.newInstance(
@@ -521,7 +537,7 @@ public class ReducedGroupEntityIndex extends AbstractReducedEntityIndex implemen
 			);
 			int onlyNewItemsValueArrayIndex = 0;
 			for (Serializable valueItem : valueArray) {
-				if (theCardinalityIndex.addRecord(valueItem, recordId) == CardinalityChange.BOUNDARY_CROSSED) {
+				if (theCardinalityIndex.addRecord(theCardinalityIndex.normalizeKey(valueItem, indexedDecimalPlaces), recordId) == CardinalityChange.BOUNDARY_CROSSED) {
 					onlyNewItemsValueArray[onlyNewItemsValueArrayIndex++] = valueItem;
 				}
 			}
@@ -535,7 +551,7 @@ public class ReducedGroupEntityIndex extends AbstractReducedEntityIndex implemen
 			}
 		} else {
 			// for non-array values we need to call super method only if cardinality was zero
-			if (theCardinalityIndex.addRecord(value, recordId) == CardinalityChange.BOUNDARY_CROSSED) {
+			if (theCardinalityIndex.addRecord(theCardinalityIndex.normalizeKey(value, indexedDecimalPlaces), recordId) == CardinalityChange.BOUNDARY_CROSSED) {
 				delegateInsertFilterAttribute(
 					referenceSchema, attributeSchema, allowedLocales, locale, value, recordId, foldedUnique
 				);
@@ -563,6 +579,7 @@ public class ReducedGroupEntityIndex extends AbstractReducedEntityIndex implemen
 			theCardinalityIndex != null,
 			() -> "Cardinality index for attribute " + attributeSchema.getName() + " not found."
 		);
+		final int indexedDecimalPlaces = attributeSchema.getIndexedDecimalPlaces();
 		if (value instanceof Serializable[] valueArray) {
 			// for array values we need to remove only items which cardinality reaches zero
 			final Serializable[] onlyRemovedItemsValueArray = (Serializable[]) Array.newInstance(
@@ -570,7 +587,7 @@ public class ReducedGroupEntityIndex extends AbstractReducedEntityIndex implemen
 			);
 			int onlyRemovedItemsValueArrayIndex = 0;
 			for (Serializable valueItem : valueArray) {
-				if (theCardinalityIndex.removeRecord(valueItem, recordId) == CardinalityChange.BOUNDARY_CROSSED) {
+				if (theCardinalityIndex.removeRecord(theCardinalityIndex.normalizeKey(valueItem, indexedDecimalPlaces), recordId) == CardinalityChange.BOUNDARY_CROSSED) {
 					onlyRemovedItemsValueArray[onlyRemovedItemsValueArrayIndex++] = valueItem;
 				}
 			}
@@ -584,7 +601,7 @@ public class ReducedGroupEntityIndex extends AbstractReducedEntityIndex implemen
 			}
 		} else {
 			// for non-array values we need to call super method only if cardinality reaches zero
-			if (theCardinalityIndex.removeRecord(value, recordId) == CardinalityChange.BOUNDARY_CROSSED) {
+			if (theCardinalityIndex.removeRecord(theCardinalityIndex.normalizeKey(value, indexedDecimalPlaces), recordId) == CardinalityChange.BOUNDARY_CROSSED) {
 				delegateRemoveFilterAttribute(
 					referenceSchema, attributeSchema, allowedLocales, locale, value, recordId
 				);
@@ -713,49 +730,6 @@ public class ReducedGroupEntityIndex extends AbstractReducedEntityIndex implemen
 		// no-op: unique attributes are not maintained in group entity index
 	}
 
-	@Nullable
-	@Override
-	public HistogramIndex getHistogramIndex(@Nonnull String histogramName) {
-		return this.histogramIndexes.get(histogramName);
-	}
-
-	@Nullable
-	@Override
-	public FilterIndex getHistogramFilterIndex(@Nonnull String histogramName, @Nullable Locale locale) {
-		final HistogramIndex histogramIndex = this.histogramIndexes.get(histogramName);
-		return histogramIndex == null ? null : histogramIndex.getFilterIndex(locale);
-	}
-
-	@Override
-	public void insertHistogramValue(
-		@Nonnull String histogramName,
-		@Nullable Locale locale,
-		@Nonnull Serializable value,
-		int ownerPK,
-		@Nonnull Class<? extends Serializable> valueType,
-		int indexedDecimalPlaces
-	) {
-		HistogramIndexOperations.insertHistogramValue(
-			this.histogramIndexes, this.dirty,
-			getRepresentativeReferenceKey().referenceName(),
-			histogramName, locale, value, ownerPK, valueType, indexedDecimalPlaces
-		);
-	}
-
-	@Override
-	public void removeHistogramValue(
-		@Nonnull String histogramName,
-		@Nullable Locale locale,
-		@Nonnull Serializable value,
-		int ownerPK,
-		int indexedDecimalPlaces
-	) {
-		HistogramIndexOperations.removeHistogramValue(
-			this.histogramIndexes, this.dirty, getTransactionalLayerMaintainer(),
-			histogramName, locale, value, ownerPK, indexedDecimalPlaces
-		);
-	}
-
 	@Nonnull
 	@Override
 	public ReducedGroupEntityIndex createCopyWithMergedTransactionalMemory(
@@ -778,14 +752,44 @@ public class ReducedGroupEntityIndex extends AbstractReducedEntityIndex implemen
 			transactionalLayer.getStateCopyWithCommittedChanges(this.pkCardinalities),
 			transactionalLayer.getStateCopyWithCommittedChanges(this.referencedPrimaryKeysIndex),
 			transactionalLayer.getStateCopyWithCommittedChanges(this.cardinalityIndexes),
-			transactionalLayer.getStateCopyWithCommittedChanges(this.histogramIndexes)
+			// the very same holder, not a copy: this is one logical index carried into the next catalog version
+			getActivity()
 		);
+	}
+
+	/**
+	 * {@inheritDoc}
+	 *
+	 * The cardinality maps are keyed by {@link AttributeIndexKey} instances this index mints itself — a separate
+	 * `computeIfAbsent` from the one the attribute index performs, so the two maps hold distinct objects and each
+	 * charges its own.
+	 */
+	@Override
+	public long getHeapSizeInBytes() {
+		final VMLayout layout = VMLayout.current();
+		final long boxedInteger = layout.sizeOfObject(Integer.BYTES);
+		// the reference name, attribute name and locale of an attribute key all belong to the schema
+		final long attributeIndexKey = layout.sizeOfObject(3L * layout.referenceSize());
+		// the cardinalityDirty / pkCardinalities / referencedPrimaryKeysIndex / cardinalityIndexes slots
+		return getReducedBaseHeapSizeInBytes(4L * layout.referenceSize())
+			+ this.cardinalityDirty.getHeapSizeInBytes()
+			+ this.pkCardinalities.getHeapSizeInBytes(key -> boxedInteger, cardinality -> boxedInteger)
+			+ this.referencedPrimaryKeysIndex.getHeapSizeInBytes(
+				key -> boxedInteger, TransactionalBitmap::getHeapSizeInBytes
+			)
+			+ this.cardinalityIndexes.getHeapSizeInBytes(
+				key -> attributeIndexKey, AttributeCardinalityIndex::getHeapSizeInBytes
+			)
+			// both components this class registers are pure adapters over fields charged above, so their shells are
+			// all they cost: a cardinality map component holding its map plus the index key, and a group cardinality
+			// one holding the dirty flag, both cardinality maps and the reference name
+			+ layout.sizeOfObject(2L * layout.referenceSize())
+			+ layout.sizeOfObject(4L * layout.referenceSize());
 	}
 
 	@Override
 	public String toString() {
-		return "ReducedGroupEntityIndex (" + StringUtils.uncapitalize(getIndexKey().toString()) +
-			", histograms=" + this.histogramIndexes.size() + ")";
+		return "ReducedGroupEntityIndex (" + StringUtils.uncapitalize(getIndexKey().toString()) + ")";
 	}
 
 }

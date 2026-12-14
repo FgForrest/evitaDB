@@ -23,26 +23,26 @@
 
 package io.evitadb.core.query.extraResult.translator.reference;
 
+import io.evitadb.api.exception.EntityNotManagedException;
 import io.evitadb.api.exception.ReferenceNotFoundException;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.GenericConstraint;
-import io.evitadb.api.query.filter.EntityLocaleEquals;
+import io.evitadb.api.query.QueryUtils;
+import io.evitadb.api.query.RequireConstraint;
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.filter.FilterGroupBy;
-import io.evitadb.api.query.filter.SeparateEntityScopeContainer;
 import io.evitadb.api.query.order.OrderBy;
 import io.evitadb.api.query.order.OrderGroupBy;
-import io.evitadb.api.query.RequireConstraint;
 import io.evitadb.api.query.require.EntityFetch;
 import io.evitadb.api.query.require.EntityFetchRequire;
 import io.evitadb.api.query.require.EntityGroupFetch;
 import io.evitadb.api.query.require.FacetStatisticsDepth;
 import io.evitadb.api.query.require.ReferenceHistogramStatistics;
 import io.evitadb.api.query.require.ReferenceSummaryOfReference;
-import io.evitadb.api.query.visitor.FinderVisitor;
 import io.evitadb.api.requestResponse.extraResult.ReferenceSummary.ReferenceGroupStatistics;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
+import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics.Capability;
 import io.evitadb.core.exception.ReferenceNotFacetedException;
 import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.algebra.Formula;
@@ -57,6 +57,7 @@ import io.evitadb.core.query.extraResult.translator.RequireConstraintTranslator;
 import io.evitadb.core.query.extraResult.translator.reference.producer.FilteringFormulaPredicate;
 import io.evitadb.core.query.extraResult.translator.reference.producer.ReferenceSummaryAdapter;
 import io.evitadb.core.query.extraResult.translator.reference.producer.ReferenceSummaryProducer;
+import io.evitadb.core.query.extraResult.translator.reference.producer.ReferenceSummaryProducer.SummaryDeclaration;
 import io.evitadb.core.query.extraResult.translator.reference.producer.ReferenceSummaryResultAdapter;
 import io.evitadb.core.query.indexSelection.TargetIndexes;
 import io.evitadb.core.query.sort.NestedContextSorter;
@@ -79,7 +80,6 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import static io.evitadb.utils.Assert.isTrue;
-import static java.util.Optional.ofNullable;
 
 /**
  * Translates the per-reference form of the reference-summary require constraint
@@ -105,7 +105,6 @@ import static java.util.Optional.ofNullable;
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
-@SuppressWarnings("deprecation")
 public class ReferenceSummaryOfReferenceTranslator
 	implements RequireConstraintTranslator<ReferenceSummaryOfReference>, SelfTraversingTranslator {
 
@@ -272,17 +271,19 @@ public class ReferenceSummaryOfReferenceTranslator
 	 */
 	@Nullable
 	static Locale findLocale(@Nullable GenericConstraint<FilterConstraint> filterBy) {
-		return filterBy == null ?
-			null :
-			ofNullable(
-				FinderVisitor.findConstraint(
-					filterBy,
-					EntityLocaleEquals.class::isInstance,
-					SeparateEntityScopeContainer.class::isInstance
-				)
-			)
-				.map(it -> ((EntityLocaleEquals) it).getLocale())
-				.orElse(null);
+		return QueryUtils.resolveLocale(filterBy);
+	}
+
+	/**
+	 * Converts the group filter of a summary into the filter of the request that fetches the group bodies, which
+	 * resolves the locale of the group level from it.
+	 *
+	 * @param filterGroupBy the group filter of the summary, NULL when there is none
+	 * @return the same constraints as a filter, NULL when there is no group filter
+	 */
+	@Nullable
+	static FilterBy groupFilterAsFilterBy(@Nullable FilterGroupBy filterGroupBy) {
+		return filterGroupBy == null ? null : new FilterBy(filterGroupBy.getChildren());
 	}
 
 	/**
@@ -361,7 +362,8 @@ public class ReferenceSummaryOfReferenceTranslator
 	 *                               so that a mixed request (both deprecated and new constraints) results in two
 	 *                               independent producer instances, one per adapter.
 	 * @param extraResultPlanner     the extra result planning visitor
-	 * @return the created producer, or null
+	 * @return the existing or newly created producer
+	 * @throws EntityNotManagedException when a reference summary fetch targets an external type with no collection
 	 */
 	@Nonnull
 	public static ExtraResultProducer createProducerInternal(
@@ -387,6 +389,12 @@ public class ReferenceSummaryOfReferenceTranslator
 			scopes.stream().allMatch(referenceSchema::isFacetedInScope),
 			() -> new ReferenceNotFacetedException(referenceName, entitySchema)
 		);
+		// the *OfReference forms route through here rather than through the sibling translator's own
+		// `createProducerInternal`, so the dependency has to be recorded in both. Past the assertion, which has just
+		// established the flag is on in every requested scope
+		extraResultPlanner.getQueryContext().recordRequestedReferenceCapability(
+			entitySchema, referenceName, Capability.FACETED, scopes
+		);
 
 		// collect all facet statistics — filter by scope so that only live/archived indexes
 		// requested by the enclosing `require(inScope(...))` participate, matching the behaviour of
@@ -402,13 +410,22 @@ public class ReferenceSummaryOfReferenceTranslator
 		);
 
 		final EntityFetch facetEntityRequirement = referenceEntityRequirement != null ?
-			verifyFetch(referenceSchema.getReferencedEntityType(), referenceEntityRequirement, extraResultPlanner) :
+			verifyFetch(
+				referenceSchema.getReferencedEntityType(),
+				!referenceSchema.isReferencedEntityTypeManaged(),
+				referenceEntityRequirement, filterBy, extraResultPlanner
+			) :
 			null;
 		final EntityGroupFetch groupEntityReq;
 		if (groupEntityRequirement != null) {
 			final String referencedGroupType = referenceSchema.getReferencedGroupType();
 			groupEntityReq = referencedGroupType != null ?
-				verifyFetch(referencedGroupType, groupEntityRequirement, extraResultPlanner) :
+				verifyFetch(
+					referencedGroupType,
+					!referenceSchema.isReferencedGroupTypeManaged(),
+					groupEntityRequirement,
+					groupFilterAsFilterBy(filterGroupBy),
+					extraResultPlanner) :
 				groupEntityRequirement;
 		} else {
 			groupEntityReq = null;
@@ -429,6 +446,15 @@ public class ReferenceSummaryOfReferenceTranslator
 				extraResultPlanner, orderGroupBy, findLocale(filterGroupBy), extraResultPlanner, referenceSchema, true
 			)
 			: null;
+		// a second summary constraint of the same kind for this reference must not silently replace the first one
+		referenceSummaryProducer.assertReferenceSummaryNotRedeclared(
+			referenceName,
+			new SummaryDeclaration(
+				statisticsDepth, referenceEntityRequirement, groupEntityRequirement,
+				filterBy, filterGroupBy, orderBy, orderGroupBy
+			)
+		);
+
 		referenceSummaryProducer.requireReferenceReferenceSummary(
 			referenceSchema,
 			statisticsDepth,
@@ -450,7 +476,12 @@ public class ReferenceSummaryOfReferenceTranslator
 	 * The pre-registration dance is necessary because this class is a {@link SelfTraversingTranslator}: the
 	 * visitor does not automatically walk children. Pre-registering before child dispatch ensures that
 	 * {@link ReferenceHistogramStatisticsTranslator} can locate the producer via `findExistingProducer` even
-	 * though the planner has not yet received the producer back from this method's return.
+	 * though the planner has not yet received the producer back from this method's return. Each child records the
+	 * enclosing summary when it registers its histogram.
+	 *
+	 * @param referenceSummaryOfReference the reference-specific summary and its histogram children
+	 * @param extraResultPlanner the active planning visitor
+	 * @return the producer registered for the reference summary
 	 */
 	@Nullable
 	@Override
@@ -484,7 +515,7 @@ public class ReferenceSummaryOfReferenceTranslator
 		for (final RequireConstraint child : referenceSummaryOfReference.getChildren()) {
 			if (child instanceof ReferenceHistogramStatistics) {
 				extraResultPlanner.executeInContext(
-					child,
+					referenceSummaryOfReference,
 					() -> referenceSchema,
 					() -> null,
 					() -> {
@@ -501,19 +532,34 @@ public class ReferenceSummaryOfReferenceTranslator
 	 * Verify the fetch requirement for a given referenced type.
 	 *
 	 * @param referencedType     the type to be referenced
+	 * @param reportUnmanagedType whether a missing collection should be reported as an unmanaged type
 	 * @param requirement        the fetch requirement to be verified
+	 * @param filter             the summary filter of the body's level, which supplies its locale; NULL when there
+	 *                           is none
 	 * @param extraResultPlanner the visitor used for extra result planning
 	 * @param <T>                the type of the fetch requirement
 	 * @return the verified fetch requirement
+	 * @throws EntityNotManagedException when the fetch requires an external collection that is absent
 	 */
 	@Nonnull
 	private static <T extends EntityFetchRequire> T verifyFetch(
 		@Nonnull String referencedType,
+		boolean reportUnmanagedType,
 		@Nonnull T requirement,
+		@Nullable FilterBy filter,
 		@Nonnull ExtraResultPlanningVisitor extraResultPlanner
 	) {
-		final EntitySchemaContract referencedSchema = extraResultPlanner.getSchema(referencedType);
-		EntityFetchTranslator.verifyEntityFetchLocalizedAttributes(referencedSchema, requirement, extraResultPlanner);
+		final EntitySchemaContract referencedSchema = reportUnmanagedType ?
+			extraResultPlanner.getEntityCollection(referencedType)
+				.orElseThrow(() -> new EntityNotManagedException(referencedType))
+				.getSchema() :
+			extraResultPlanner.getSchema(referencedType);
+		EntityFetchTranslator.verifyEntityFetchLocalizedAttributes(
+			referencedSchema, requirement, extraResultPlanner,
+			ExtraResultPlanningVisitor.deriveBodyRequest(
+				extraResultPlanner.getEvitaRequest(), referencedType, filter, requirement
+			)
+		);
 		return requirement;
 	}
 

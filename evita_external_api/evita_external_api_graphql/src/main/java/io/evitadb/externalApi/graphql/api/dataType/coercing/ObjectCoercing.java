@@ -24,6 +24,8 @@
 package io.evitadb.externalApi.graphql.api.dataType.coercing;
 
 import graphql.Assert;
+import graphql.GraphQLContext;
+import graphql.execution.CoercedVariables;
 import graphql.language.*;
 import graphql.schema.Coercing;
 import graphql.schema.CoercingParseLiteralException;
@@ -35,9 +37,9 @@ import javax.annotation.Nonnull;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -54,61 +56,63 @@ import static graphql.language.ObjectField.newObjectField;
 public class ObjectCoercing implements Coercing<Object, Object> {
 
 	@Override
-	public Object serialize(@Nonnull Object input) throws CoercingSerializeException {
+	public Object serialize(
+		@Nonnull Object dataFetcherResult,
+		@Nonnull GraphQLContext graphQLContext,
+		@Nonnull Locale locale
+	) throws CoercingSerializeException {
+		return dataFetcherResult;
+	}
+
+	@Nonnull
+	@Override
+	public Object parseValue(
+		@Nonnull Object input,
+		@Nonnull GraphQLContext graphQLContext,
+		@Nonnull Locale locale
+	) throws CoercingParseValueException {
 		return input;
 	}
 
 	@Nonnull
 	@Override
-	public Object parseValue(@Nonnull Object input) throws CoercingParseValueException {
-		return input;
-	}
-
-	@Nonnull
-	@Override
-	public Object parseLiteral(@Nonnull Object input) throws CoercingParseLiteralException {
-		return parseLiteral(input, Collections.emptyMap());
-	}
-
-	@Nonnull
-	@Override
-	public Object parseLiteral(Object input, Map<String, Object> variables) throws CoercingParseLiteralException {
-		if (!(input instanceof Value)) {
-			throw new CoercingParseLiteralException(
-				"Expected AST type `Value` but was '" + input + "'."
-			);
+	public Object parseLiteral(
+		@Nonnull Value<?> input,
+		@Nonnull CoercedVariables variables,
+		@Nonnull GraphQLContext graphQLContext,
+		@Nonnull Locale locale
+	) throws CoercingParseLiteralException {
+		if (input instanceof FloatValue floatValue) {
+			return floatValue.getValue();
 		}
-		if (input instanceof FloatValue) {
-			return ((FloatValue) input).getValue();
+		if (input instanceof StringValue stringValue) {
+			return stringValue.getValue();
 		}
-		if (input instanceof StringValue) {
-			return ((StringValue) input).getValue();
+		if (input instanceof IntValue intValue) {
+			return intValue.getValue().longValueExact();
 		}
-		if (input instanceof IntValue) {
-			return ((IntValue) input).getValue().longValueExact();
+		if (input instanceof BooleanValue booleanValue) {
+			return booleanValue.isValue();
 		}
-		if (input instanceof BooleanValue) {
-			return ((BooleanValue) input).isValue();
+		if (input instanceof EnumValue enumValue) {
+			return enumValue.getName();
 		}
-		if (input instanceof EnumValue) {
-			return ((EnumValue) input).getName();
-		}
-		if (input instanceof VariableReference) {
-			String varName = ((VariableReference) input).getName();
+		if (input instanceof VariableReference variableReference) {
+			String varName = variableReference.getName();
 			return variables.get(varName);
 		}
-		if (input instanceof ArrayValue) {
+		if (input instanceof ArrayValue arrayValue) {
 			//noinspection rawtypes
-			List<Value> values = ((ArrayValue) input).getValues();
+			List<Value> values = arrayValue.getValues();
 			return values.stream()
-				.map(v -> parseLiteral(v, variables))
+				.map(v -> parseLiteral(v, variables, graphQLContext, locale))
 				.collect(Collectors.toList());
 		}
-		if (input instanceof ObjectValue) {
-			List<ObjectField> values = ((ObjectValue) input).getObjectFields();
+		if (input instanceof ObjectValue objectValue) {
+			List<ObjectField> values = objectValue.getObjectFields();
 			Map<String, Object> parsedValues = new LinkedHashMap<>();
 			values.forEach(fld -> {
-				Object parsedValue = parseLiteral(fld.getValue(), variables);
+				Object parsedValue = parseLiteral(fld.getValue(), variables, graphQLContext, locale);
 				parsedValues.put(fld.getName(), parsedValue);
 			});
 			return parsedValues;
@@ -118,43 +122,51 @@ public class ObjectCoercing implements Coercing<Object, Object> {
 
 	@Nonnull
 	@Override
-	public Value<?> valueToLiteral(@Nonnull Object input) {
-		if (input instanceof String) {
-			return new StringValue((String) input);
+	public Value<?> valueToLiteral(
+		@Nonnull Object input,
+		@Nonnull GraphQLContext graphQLContext,
+		@Nonnull Locale locale
+	) {
+		if (input instanceof String stringInput) {
+			return new StringValue(stringInput);
 		}
-		if (input instanceof Float) {
-			return new FloatValue(BigDecimal.valueOf((Float) input));
+		if (input instanceof Float floatInput) {
+			return new FloatValue(BigDecimal.valueOf(floatInput));
 		}
-		if (input instanceof Double) {
-			return new FloatValue(BigDecimal.valueOf((Double) input));
+		if (input instanceof Double doubleInput) {
+			return new FloatValue(BigDecimal.valueOf(doubleInput));
 		}
-		if (input instanceof BigDecimal) {
-			return new FloatValue((BigDecimal) input);
+		if (input instanceof BigDecimal bigDecimal) {
+			return new FloatValue(bigDecimal);
 		}
-		if (input instanceof BigInteger) {
-			return new IntValue((BigInteger) input);
+		if (input instanceof BigInteger bigInteger) {
+			return new IntValue(bigInteger);
 		}
-		if (input instanceof Number) {
-			long l = ((Number) input).longValue();
+		if (input instanceof Number number) {
+			long l = number.longValue();
 			return new IntValue(BigInteger.valueOf(l));
 		}
-		if (input instanceof Boolean) {
-			return new BooleanValue((Boolean) input);
+		if (input instanceof Boolean booleanInput) {
+			return new BooleanValue(booleanInput);
 		}
 		if (FpKit.isIterable(input)) {
-			return handleIterable(FpKit.toIterable(input));
+			return handleIterable(FpKit.toIterable(input), graphQLContext, locale);
 		}
-		if (input instanceof Map) {
-			return handleMap((Map<?, ?>) input);
+		if (input instanceof Map<?, ?> map) {
+			return handleMap(map, graphQLContext, locale);
 		}
 		throw new UnsupportedOperationException("The ObjectScalar cant handle values of type `" + input.getClass() + "`.");
 	}
 
-	private Value<?> handleMap(Map<?, ?> map) {
+	private Value<?> handleMap(
+		Map<?, ?> map,
+		@Nonnull GraphQLContext graphQLContext,
+		@Nonnull Locale locale
+	) {
 		ObjectValue.Builder builder = ObjectValue.newObjectValue();
 		for (Map.Entry<?, ?> entry : map.entrySet()) {
 			String name = String.valueOf(entry.getKey());
-			Value<?> value = valueToLiteral(entry.getValue());
+			Value<?> value = valueToLiteral(entry.getValue(), graphQLContext, locale);
 
 			builder.objectField(
 				newObjectField().name(name).value(value).build()
@@ -164,10 +176,14 @@ public class ObjectCoercing implements Coercing<Object, Object> {
 	}
 
 	@SuppressWarnings("rawtypes")
-	private Value<?> handleIterable(Iterable<?> input) {
+	private Value<?> handleIterable(
+		Iterable<?> input,
+		@Nonnull GraphQLContext graphQLContext,
+		@Nonnull Locale locale
+	) {
 		List<Value> values = new ArrayList<>();
 		for (Object val : input) {
-			values.add(valueToLiteral(val));
+			values.add(valueToLiteral(val, graphQLContext, locale));
 		}
 		return ArrayValue.newArrayValue().values(values).build();
 	}

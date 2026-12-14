@@ -63,6 +63,7 @@ import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.FILTER;
 import static io.evitadb.test.TestTags.REFERENCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -97,13 +98,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   are what the archived-owner rows pin. Every reference is declared `indexedInScope(LIVE, ARCHIVED)` because a
  *   cross-scope relation survives only when both schemas are indexed in every scope it spans.
  *
- *   **Measured, and load-bearing for anyone writing an archived-scope row:** that declaration is honoured for
- *   *original* references but not for *reflected* ones. Archived category 12 still carries its ten reflected
- *   `products` rows in its body, and the schema reports `indexedInScopes=[LIVE, ARCHIVED]`, yet no ARCHIVED
- *   `CATEGORY.products` type index exists at all — while `CATEGORY.curated` and `CATEGORY.plainProducts`, original
- *   references on that same archived category, do get one. Each half of a cross-scope relation is filed under the
- *   scope of the entity whose rows it holds, so the counterpart half `PRODUCT.(categories, 12)` sits in the LIVE
- *   family with all ten owning products, and the owner half is filed nowhere.
+ *   Each half of a cross-scope relation is filed under the scope of the entity whose rows it holds: the counterpart
+ *   half `PRODUCT.(categories, 12)` sits in the LIVE family with all ten owning products, and the owner half in the
+ *   ARCHIVED `CATEGORY.products` family. That archived half used to be missing for every reflected reference - the
+ *   builder handed them explicit components naming `LIVE` alone, leaving `ARCHIVED` indexed with no component - and
+ *   several rows here were written against that gap. Schema changes now complete such a scope with the default
+ *   component, which `ReflectedReferenceDefaultComponentsFunctionalTest` pins.
  * - **`taxonomy`.** The category-to-taxonomy assignment is load-bearing and must not be "simplified": exactly four
  *   live categories sit under taxonomy node 1, which keeps the hierarchy index option under its
  *   `mainIndexCardinality / 2` eligibility threshold (11 live categories, threshold 5, `4 <= 5`) so the hierarchy
@@ -238,6 +238,12 @@ public abstract class AbstractBidirectionalReferenceRewriteFunctionalTest {
 	public static final String REF_ATTR_MARK = "mark";
 	// Long filterable, on PRODUCT.groupedCategories - NOT representative, for the same reason
 	public static final String REF_ATTR_GRADE = "grade";
+	// Long filterable, on PRODUCT.scopedCategories, inherited by the LIVE-only CATEGORY.scopedProducts.
+	// It is the fixture's ONLY reference attribute the counterpart rewrite can actually reach: every other
+	// reference is indexed in both scopes, which makes `preparePlanInternal`'s cross-scope guard decline any
+	// body carrying an attribute constraint. Here the owner end is LIVE-only, so `counterpartScopes` collapses
+	// to the requested scope and the guard cannot fire. NOT representative, so it stays out of the index key.
+	public static final String REF_ATTR_SCOPED_GRADE = "scopedGrade";
 
 	// entity attributes on CATEGORY
 	public static final String ATTR_CODE = "code";                          // String, unique + filterable
@@ -270,6 +276,11 @@ public abstract class AbstractBidirectionalReferenceRewriteFunctionalTest {
 	 * 11 and 12 are deliberately excluded from it - they carry the cross-scope rows instead.
 	 */
 	public static final int ROUND_ROBIN_CATEGORY_COUNT = 10;
+	/**
+	 * The `scopedGrade` value only product 1 carries. Every other row carries `categoryPk % 3`, which is in 0..2,
+	 * so this value selects exactly one row in the whole fixture.
+	 */
+	public static final long UNIQUE_SCOPED_GRADE = 9L;
 
 	/**
 	 * Number of products each category curates through `CATEGORY.curated`. The twelve blocks are disjoint and cover
@@ -536,6 +547,20 @@ public abstract class AbstractBidirectionalReferenceRewriteFunctionalTest {
 	}
 
 	/**
+	 * Returns the primary keys of the passed entities - the candidates a query on
+	 * {@link io.evitadb.utils.PlanPreference#PREFETCH} is narrowed to.
+	 *
+	 * @param entities entities whose primary keys to return
+	 * @return the primary keys, in the order of the entities
+	 */
+	@Nonnull
+	protected static int[] primaryKeysOf(@Nonnull List<SealedEntity> entities) {
+		return entities.stream()
+			.mapToInt(SealedEntity::getPrimaryKeyOrThrowException)
+			.toArray();
+	}
+
+	/**
 	 * Declares every collection, attribute and reference of the fixture.
 	 *
 	 * `CATEGORY` and `PRODUCT` are created empty first so that both collections exist before any managed reference
@@ -636,7 +661,12 @@ public abstract class AbstractBidirectionalReferenceRewriteFunctionalTest {
 			)
 			.withReferenceToEntity(
 				REF_PRODUCT_SCOPED_CATEGORIES, Entities.CATEGORY, Cardinality.ZERO_OR_MORE,
-				whichIs -> whichIs.indexedForFilteringAndPartitioningInScope(Scope.values())
+				whichIs -> whichIs
+					.indexedForFilteringAndPartitioningInScope(Scope.values())
+					.withAttribute(
+						REF_ATTR_SCOPED_GRADE, Long.class,
+						thatIs -> thatIs.filterableInScope(Scope.values())
+					)
 			)
 			.withReferenceToEntity(
 				REF_PRODUCT_CROSS_ROW_CATEGORIES, Entities.CATEGORY, Cardinality.ZERO_OR_MORE,
@@ -921,8 +951,18 @@ public abstract class AbstractBidirectionalReferenceRewriteFunctionalTest {
 		builder.setReference(REF_TAXONOMY_STATS, roundRobinCategoryPk <= 5 ? 2 : 5);
 
 		// written for EVERY product, the archived ten included - that archived counterpart type index is the
-		// only thing that keeps the LIVE-only `scopedProducts` row non-vacuous
-		builder.setReference(REF_PRODUCT_SCOPED_CATEGORIES, roundRobinCategoryPk);
+		// only thing that keeps the LIVE-only `scopedProducts` row non-vacuous.
+		//
+		// `scopedGrade` is constant across a category's WHOLE product block, which is what makes a negated body
+		// decisive: a category whose every row carries the negated value must be absent under any reading of
+		// `not`, so its presence would prove the constraint was dropped rather than misread. Product 1 is the one
+		// exception, carrying a value no other row in the fixture carries - so the owner of the single matching
+		// row still holds twenty-two rows that fail it and must stay present.
+		final long scopedGrade = productPk == 1 ? UNIQUE_SCOPED_GRADE : roundRobinCategoryPk % 3;
+		builder.setReference(
+			REF_PRODUCT_SCOPED_CATEGORIES, roundRobinCategoryPk,
+			whichIs -> whichIs.setAttribute(REF_ATTR_SCOPED_GRADE, scopedGrade)
+		);
 
 		session.upsertEntity(builder);
 	}
@@ -1058,8 +1098,8 @@ public abstract class AbstractBidirectionalReferenceRewriteFunctionalTest {
 		}
 
 		final Collection<ReferenceContract> reflectedProducts = category.getReferences(REF_CATEGORY_PRODUCTS);
-		assertTrue(
-			!reflectedProducts.isEmpty(),
+		assertFalse(
+			reflectedProducts.isEmpty(),
 			"Category `" + categoryPk + "` has no reflected `" + REF_CATEGORY_PRODUCTS + "` rows - the products " +
 				"were not written before this pass, so the reflected end's own `" + REF_ATTR_OWN_NOTE +
 				"` would stay unset."

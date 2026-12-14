@@ -23,6 +23,7 @@
 
 package io.evitadb.spi.store.catalog.persistence.storageParts.entity;
 
+import io.evitadb.api.exception.IdentifierOverflowException;
 import io.evitadb.api.requestResponse.data.structure.predicate.ReferenceDecodeCoverage;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeKey;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeValue;
@@ -30,6 +31,7 @@ import io.evitadb.api.requestResponse.data.Droppable;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.ReferenceContract.GroupEntityReference;
 import io.evitadb.api.requestResponse.data.ReferencesEditor.ReferencesBuilder;
+import io.evitadb.api.requestResponse.data.mutation.reference.ComparableReferenceKey;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.data.structure.Reference;
 import io.evitadb.api.requestResponse.data.structure.ReferenceAttributes;
@@ -37,20 +39,25 @@ import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
+import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.schema.dto.ReferenceSchema;
 import io.evitadb.api.requestResponse.schema.dto.RepresentativeAttributeDefinition;
+import io.evitadb.dataType.BigDecimalNumberRange;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart.MissingReferenceBehavior;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serializable;
+import java.math.BigDecimal;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
@@ -175,6 +182,102 @@ class ReferencesStoragePartTest {
 				assertTrue(
 					ReferenceKey.FULL_COMPARATOR.compare(arr[i - 1].getReferenceKey(), ref.getReferenceKey()) < 0);
 			}
+		}
+	}
+
+	@Test
+	@DisplayName("should re-sort when an assigned id overtakes an already numbered duplicate")
+	void shouldReSortWhenAssignedIdOvertakesAlreadyNumberedDuplicate() {
+		// `assignMissingIdsAndSort` only re-sorts when the assignment actually disturbed the ordering. This is
+		// the shape where it genuinely does: a brand new reference sorts *before* its already numbered duplicates
+		// (its internal primary key is still negative), but the id it receives is drawn from the counter and is
+		// therefore *higher* than theirs - so the container comes out of the assignment loop unsorted.
+		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part =
+			new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(
+				2, 10,
+				new Reference[]{
+					newRef("B", 1, 1, null, false),
+					newRef("D", 1, 4, null, false),
+					newRef("D", 1, 6, null, false),
+					newRef("E", 1, 7, null, false)
+				},
+				128
+			);
+
+		// inserted at the head of the `D` cluster, because -3 precedes both 4 and 6
+		part.replaceOrAddReference(
+			new ReferenceKey("D", 1, -3),
+			existing -> newRef("D", 1, -3, null, false),
+			() -> MissingReferenceBehavior.ACCEPT_INTERNAL_KEY
+		);
+
+		final Map<ComparableReferenceKey, ReferenceKey> assignedKeys = part.assignMissingIdsAndSort();
+		assertEquals(1, assignedKeys.size(), "Exactly one reference had a missing internal primary key");
+
+		final ReferenceContract[] references = part.getReferencesAsCollection().toArray(new ReferenceContract[0]);
+		assertEquals(5, references.length);
+		// the whole container must be sorted again - the newly numbered reference now belongs behind its duplicates
+		for (int i = 1; i < references.length; i++) {
+			assertTrue(
+				ReferenceKey.FULL_COMPARATOR.compare(
+					references[i - 1].getReferenceKey(), references[i].getReferenceKey()
+				) < 0,
+				"References must stay sorted, but `" + references[i - 1].getReferenceKey() +
+					"` is followed by `" + references[i].getReferenceKey() + "`"
+			);
+		}
+		// the assigned id continues the container's own counter
+		assertEquals(11, references[3].getReferenceKey().internalPrimaryKey());
+		assertEquals("D", references[3].getReferenceName());
+	}
+
+	@Test
+	@DisplayName("should keep order when appended references are numbered in place")
+	void shouldKeepOrderWhenAppendedReferencesAreNumberedInPlace() {
+		// the counterpart of the test above and the ordinary path: every inserted reference is numbered in array
+		// order from a monotonically growing counter, so the container leaves the assignment loop already sorted
+		// and the guarded `Arrays.sort` runs as a no-op. The guard itself (`lupkBefore != lastUsedPrimaryKey`) is
+		// still true here - it only asks whether *any* id was assigned, not whether that assignment disturbed the
+		// ordering. The shape that genuinely skips the sort is the insertion of a reference already carrying a
+		// known positive internal key: it flips `unassignedPrimaryKeys` without triggering a single assignment,
+		// and it is not what this test covers. The observable outcome must be identical either way.
+		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part =
+			new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(
+				3, 10,
+				new Reference[]{
+					newRef("A", 1, 1, null, false),
+					newRef("C", 1, 2, null, false)
+				},
+				128
+			);
+
+		part.replaceOrAddReference(
+			new ReferenceKey("B", 5, -1),
+			existing -> newRef("B", 5, -1, null, false),
+			() -> MissingReferenceBehavior.ACCEPT_INTERNAL_KEY
+		);
+		part.replaceOrAddReference(
+			new ReferenceKey("B", 2, -2),
+			existing -> newRef("B", 2, -2, null, false),
+			() -> MissingReferenceBehavior.ACCEPT_INTERNAL_KEY
+		);
+
+		assertEquals(2, part.assignMissingIdsAndSort().size());
+
+		final ReferenceContract[] references = part.getReferencesAsCollection().toArray(new ReferenceContract[0]);
+		assertEquals(4, references.length);
+		for (int i = 1; i < references.length; i++) {
+			assertTrue(
+				ReferenceKey.FULL_COMPARATOR.compare(
+					references[i - 1].getReferenceKey(), references[i].getReferenceKey()
+				) < 0,
+				"References must stay sorted, but `" + references[i - 1].getReferenceKey() +
+					"` is followed by `" + references[i].getReferenceKey() + "`"
+			);
+			assertTrue(
+				references[i].getReferenceKey().isKnownInternalPrimaryKey(),
+				"Every reference must end up with a terminal internal primary key"
+			);
 		}
 	}
 
@@ -414,8 +517,8 @@ class ReferencesStoragePartTest {
 	}
 
 	@Test
-	@DisplayName("should return referenced ids, distinct ids and group ids and ignore dropped")
-	void shouldReturnReferencedIdsAndDistinctIdsAndGroupIdsAndIgnoreDropped() {
+	@DisplayName("should return referenced ids and ignore dropped")
+	void shouldReturnReferencedIdsAndIgnoreDropped() {
 		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(
 			6, 0, new Reference[]{
 			newRef("A", 1, 10, group(2), false),
@@ -428,20 +531,10 @@ class ReferencesStoragePartTest {
 		);
 
 		assertArrayEquals(new int[]{1, 2}, part.getReferencedIds("A"));
-		assertArrayEquals(new int[]{1, 2}, part.getDistinctReferencedIds("A"));
-		assertArrayEquals(new int[]{1, 2}, part.getDistinctReferencedGroupIds("A"));
 		assertArrayEquals(new int[]{1, 1}, part.getReferencedIds("B"));
-		assertArrayEquals(new int[]{1}, part.getDistinctReferencedIds("B"));
-		assertArrayEquals(new int[]{2, 3}, part.getDistinctReferencedGroupIds("B"));
 		assertArrayEquals(new int[]{}, part.getReferencedIds("C"));
-		assertArrayEquals(new int[]{}, part.getDistinctReferencedIds("C"));
-		assertArrayEquals(new int[]{}, part.getDistinctReferencedGroupIds("C"));
 		assertArrayEquals(new int[]{}, part.getReferencedIds("D"));
-		assertArrayEquals(new int[]{}, part.getDistinctReferencedIds("D"));
-		assertArrayEquals(new int[]{}, part.getDistinctReferencedGroupIds("D"));
 		assertArrayEquals(new int[]{}, part.getReferencedIds("1"));
-		assertArrayEquals(new int[]{}, part.getDistinctReferencedIds("1"));
-		assertArrayEquals(new int[]{}, part.getDistinctReferencedGroupIds("1"));
 	}
 
 	@Test
@@ -513,13 +606,9 @@ class ReferencesStoragePartTest {
 		// isEmpty must report true when only dropped references are present
 		assertTrue(part.isEmpty());
 
-		// all getters must ignore dropped references and return empty arrays
+		// getReferencedIds must ignore dropped references and return an empty array for every name
 		assertArrayEquals(new int[0], part.getReferencedIds("A"));
 		assertArrayEquals(new int[0], part.getReferencedIds("B"));
-		assertArrayEquals(new int[0], part.getDistinctReferencedIds("A"));
-		assertArrayEquals(new int[0], part.getDistinctReferencedIds("B"));
-		assertArrayEquals(new int[0], part.getDistinctReferencedGroupIds("A"));
-		assertArrayEquals(new int[0], part.getDistinctReferencedGroupIds("B"));
 	}
 
 	@Test
@@ -555,7 +644,7 @@ class ReferencesStoragePartTest {
 		final List<ReferenceContract> result = part.findReferencesOrThrowException(new ReferenceKey("brand", 2));
 
 		assertEquals(1, result.size());
-		assertSame(refC, result.get(0));
+		assertSame(refC, result.getFirst());
 	}
 
 	@Test
@@ -776,7 +865,7 @@ class ReferencesStoragePartTest {
 			new ReferenceKey("F", 9), Droppable::dropped
 		);
 		assertEquals(1, dropped.size());
-		assertEquals(11, dropped.get(0).getReferenceKey().internalPrimaryKey());
+		assertEquals(11, dropped.getFirst().getReferenceKey().internalPrimaryKey());
 	}
 
 	@Test
@@ -911,6 +1000,76 @@ class ReferencesStoragePartTest {
 	}
 
 	@Nested
+	@DisplayName("Replacement of a reference attribute")
+	class ReferenceAttributeReplacementTest {
+
+		/**
+		 * Creates reference `A` to entity 1 holding the passed range in its attribute `range`.
+		 *
+		 * @param range the value of the attribute
+		 * @return new reference
+		 */
+		@Nonnull
+		private static Reference referenceWithRange(@Nonnull BigDecimalNumberRange range) {
+			return new Reference(
+				ReferencesBuilder.createImplicitSchema(
+					mockEntitySchema(), "A", EXAMPLE_ENTITY_TYPE, Cardinality.ZERO_OR_MORE, null
+				),
+				1,
+				new ReferenceKey("A", 1, 1),
+				null,
+				new ReferenceAttributes(
+					mockEntitySchema(),
+					Mockito.mock(ReferenceSchemaContract.class),
+					List.of(new AttributeValue(1, new AttributeKey("range"), range)),
+					Map.of("range", Mockito.mock(AttributeSchemaContract.class))
+				),
+				false
+			);
+		}
+
+		/**
+		 * `[1.0,2.0]` and `[10,20]` compare equal by their encoded bounds, yet a reader gets other bounds back. The
+		 * part must take the new reference and become dirty, and stay clean when the very same range arrives again.
+		 */
+		@Test
+		@DisplayName("should mark dirty when a range attribute differs only in bounds encoded to the same longs")
+		void shouldMarkDirtyWhenRangeAttributeDiffersOnlyInBoundsEncodedToSameLongs() {
+			final BigDecimalNumberRange oneToTwo =
+				BigDecimalNumberRange.between(new BigDecimal("1.0"), new BigDecimal("2.0"));
+			final ReferencesStoragePart changed =
+				new ReferencesStoragePart(8, 1, new Reference[]{referenceWithRange(oneToTwo)}, -1);
+
+			changed.replaceOrAddReference(
+				new ReferenceKey("A", 1, 1),
+				existing -> referenceWithRange(
+					BigDecimalNumberRange.between(new BigDecimal("10"), new BigDecimal("20"))
+				),
+				() -> MissingReferenceBehavior.ACCEPT_INTERNAL_KEY
+			);
+
+			assertTrue(changed.isDirty());
+			assertEquals(
+				"[10,20]",
+				String.valueOf(
+					(Object) changed.findReferenceOrThrowException(new ReferenceKey("A", 1)).getAttribute("range")
+				)
+			);
+
+			final ReferencesStoragePart unchanged =
+				new ReferencesStoragePart(8, 1, new Reference[]{referenceWithRange(oneToTwo)}, -1);
+			unchanged.replaceOrAddReference(
+				new ReferenceKey("A", 1, 1),
+				existing -> referenceWithRange(
+					BigDecimalNumberRange.between(new BigDecimal("1.0"), new BigDecimal("2.0"))
+				),
+				() -> MissingReferenceBehavior.ACCEPT_INTERNAL_KEY
+			);
+			assertFalse(unchanged.isDirty());
+		}
+	}
+
+	@Nested
 	@DisplayName("Narrowed view refusals")
 	class NarrowedViewTest {
 		private static final String DECODED = "brand";
@@ -970,8 +1129,6 @@ class ReferencesStoragePartTest {
 			final ReferencesStoragePart narrowed = narrowedPart();
 
 			assertArrayEquals(new int[]{100, 101}, narrowed.getReferencedIds(DECODED));
-			assertArrayEquals(new int[]{100, 101}, narrowed.getDistinctReferencedIds(DECODED));
-			assertArrayEquals(new int[]{900, 901}, narrowed.getDistinctReferencedGroupIds(DECODED));
 			assertTrue(narrowed.contains(new ReferenceKey(DECODED, 100, 1)));
 			assertTrue(narrowed.findReference(new ReferenceKey(DECODED, 100, 1)).isPresent());
 		}
@@ -1009,8 +1166,6 @@ class ReferencesStoragePartTest {
 			final ReferencesStoragePart narrowed = narrowedPart();
 
 			assertThrows(GenericEvitaInternalError.class, () -> narrowed.getReferencedIds(UNDECODED));
-			assertThrows(GenericEvitaInternalError.class, () -> narrowed.getDistinctReferencedIds(UNDECODED));
-			assertThrows(GenericEvitaInternalError.class, () -> narrowed.getDistinctReferencedGroupIds(UNDECODED));
 			assertThrows(
 				GenericEvitaInternalError.class,
 				() -> narrowed.contains(new ReferenceKey(UNDECODED, 100, 1))
@@ -1040,6 +1195,208 @@ class ReferencesStoragePartTest {
 			final Collection<ReferenceContract> asCollection = narrowed.getReferencesAsCollection();
 			assertEquals(2, asCollection.size());
 			assertEquals(512, narrowed.sizeInBytes().orElse(-1));
+		}
+	}
+
+	@Nested
+	@DisplayName("Start of the references to one target")
+	class ReferenceGroupStartTest {
+
+		/**
+		 * Finds the first index of the run for a name and target, or the insertion point when the run is absent,
+		 * in a sorted part with several internal keys per target, gaps between targets and names, and a row at the
+		 * largest possible target.
+		 *
+		 * @param referenceName the searched reference name
+		 * @param targetPrimaryKey the searched target
+		 * @param expectedStart the expected start or insertion point
+		 * @param description what the case exercises
+		 */
+		@ParameterizedTest(name = "{3}")
+		@DisplayName("finds the first row of a target or the point where it would be inserted")
+		@CsvSource({
+			"A, 1, 0, the first run of the array",
+			"A, 2, 1, the first of several internal keys of one target",
+			"A, 3, 4, the last target of a name",
+			"A, 0, 0, an absent target before the first one",
+			"A, 4, 5, an absent target after the last one of its name",
+			"B, 2, 5, the same target under another name",
+			"0, 2, 0, an absent name before all names",
+			"AA, 2, 5, an absent name between two names",
+			"C, 2, 6, an absent target before the largest one",
+			"C, 2147483647, 6, the largest possible target",
+			"D, 1, 7, an absent name after all names"
+		})
+		void shouldFindStartOfReferencesToOneTarget(
+			@Nonnull String referenceName, int targetPrimaryKey, int expectedStart, @Nonnull String description
+		) {
+			final ReferencesStoragePart part = new ReferencesStoragePart(
+				1, 7,
+				new Reference[]{
+					InternalPrimaryKeyExhaustionTest.realRef("A", 1, 1),
+					InternalPrimaryKeyExhaustionTest.realRef("A", 2, 2),
+					InternalPrimaryKeyExhaustionTest.realRef("A", 2, 3),
+					InternalPrimaryKeyExhaustionTest.realRef("A", 2, 4),
+					InternalPrimaryKeyExhaustionTest.realRef("A", 3, 5),
+					InternalPrimaryKeyExhaustionTest.realRef("B", 2, 6),
+					InternalPrimaryKeyExhaustionTest.realRef("C", Integer.MAX_VALUE, 7)
+				},
+				-1
+			);
+
+			assertEquals(expectedStart, part.findReferenceGroupStart(referenceName, targetPrimaryKey));
+		}
+
+		@Test
+		@DisplayName("an empty part starts every run at zero")
+		void shouldStartAtZeroInEmptyPart() {
+			final ReferencesStoragePart part = new ReferencesStoragePart(1, 0, new Reference[0], -1);
+
+			assertEquals(0, part.findReferenceGroupStart("A", 1));
+		}
+	}
+
+	@Nested
+	@DisplayName("Internal primary key exhaustion")
+	class InternalPrimaryKeyExhaustionTest {
+		private static final int LAST_KEY = Integer.MAX_VALUE;
+
+		/**
+		 * Includes the maximum target and internal key in the range for its reference name, whether the row is
+		 * followed by another name, ends the array, or follows a lower name.
+		 */
+		@Test
+		@DisplayName("a reference name includes the row at the largest possible key")
+		void shouldIncludeMaximumReferenceKeyInNameRange() {
+			final Reference largest = realRef("A", LAST_KEY, LAST_KEY);
+
+			assertArrayEquals(new int[]{LAST_KEY}, referencedIdsOfA(largest, realRef("B", 1, 1)));
+			assertArrayEquals(new int[]{LAST_KEY}, referencedIdsOfA(largest));
+			assertArrayEquals(new int[]{LAST_KEY}, referencedIdsOfA(realRef("0", LAST_KEY, LAST_KEY - 1), largest));
+		}
+
+		/**
+		 * Returns the targets of reference name `A` in a part holding the passed sorted references.
+		 *
+		 * @param references the references in their sorted order
+		 * @return the referenced primary keys of name `A`
+		 */
+		@Nonnull
+		private static int[] referencedIdsOfA(@Nonnull Reference... references) {
+			return new ReferencesStoragePart(1, LAST_KEY, references, -1).getReferencedIds("A");
+		}
+
+		/**
+		 * Builds a reference from real schema objects - the entity schema the engine builds for a collection that
+		 * declares nothing, and the implicit reference schema the builders derive from it.
+		 *
+		 * @param referenceName the reference name
+		 * @param primaryKey    the referenced entity primary key
+		 * @param internalPk    the internal primary key, negative for a reference that has none yet
+		 * @return the reference
+		 */
+		@Nonnull
+		private static Reference realRef(@Nonnull String referenceName, int primaryKey, int internalPk) {
+			final EntitySchema schema = EntitySchema._internalBuild(EXAMPLE_ENTITY_TYPE);
+			return new Reference(
+				schema,
+				ReferencesBuilder.createImplicitSchema(
+					schema, referenceName, EXAMPLE_ENTITY_TYPE, Cardinality.ZERO_OR_MORE, null
+				),
+				1,
+				new ReferenceKey(referenceName, primaryKey, internalPk),
+				null,
+				false
+			);
+		}
+
+		/**
+		 * Adds a reference that has no internal primary key yet.
+		 *
+		 * @param part          the storage part
+		 * @param referenceName the reference name
+		 * @param internalPk    the negative placeholder key
+		 */
+		private static void addNew(@Nonnull ReferencesStoragePart part, @Nonnull String referenceName, int internalPk) {
+			part.replaceOrAddReference(
+				new ReferenceKey(referenceName, 1, internalPk),
+				existing -> realRef(referenceName, 1, internalPk),
+				() -> MissingReferenceBehavior.ACCEPT_INTERNAL_KEY
+			);
+		}
+
+		/**
+		 * Returns the internal primary keys of the part's references in their order.
+		 *
+		 * @param part the storage part
+		 * @return the internal primary keys
+		 */
+		@Nonnull
+		private static int[] internalPrimaryKeysOf(@Nonnull ReferencesStoragePart part) {
+			return part.getReferencesAsCollection()
+				.stream()
+				.mapToInt(it -> it.getReferenceKey().internalPrimaryKey())
+				.toArray();
+		}
+
+		/**
+		 * Asserts the assignment is refused with an identifier overflow that tells the client what helps.
+		 *
+		 * @param part the storage part
+		 */
+		private static void assertRefused(@Nonnull ReferencesStoragePart part) {
+			final IdentifierOverflowException exception = assertThrows(
+				IdentifierOverflowException.class, part::assignMissingIdsAndSort
+			);
+			assertTrue(
+				exception.getPrivateMessage().contains("entity with primary key 7") &&
+					exception.getPrivateMessage().contains(String.valueOf(LAST_KEY)),
+				"The private message must name the entity and the position: " + exception.getPrivateMessage()
+			);
+			final String publicMessage = exception.getPublicMessage();
+			assertTrue(
+				publicMessage.contains("internal primary keys of the references of the entity with primary key 7") &&
+					publicMessage.contains("a restart does not help") &&
+					publicMessage.contains("remove the entity and insert it again"),
+				"The public message must name the id space and the remedy: " + publicMessage
+			);
+		}
+
+		@Test
+		@DisplayName("hands out the last key, then refuses a new reference without renumbering anything")
+		void shouldHandOutTheLastKeyAndRefuseTheNext() {
+			// restored just below the limit through the constructor the deserializer uses
+			final ReferencesStoragePart part = new ReferencesStoragePart(
+				7, LAST_KEY - 2, new Reference[]{realRef("A", 1, LAST_KEY - 2)}, 128
+			);
+			addNew(part, "B", -1);
+			addNew(part, "C", -2);
+			assertEquals(2, part.assignMissingIdsAndSort().size());
+			assertArrayEquals(new int[]{LAST_KEY - 2, LAST_KEY - 1, LAST_KEY}, internalPrimaryKeysOf(part));
+			assertEquals(LAST_KEY, part.getLastUsedPrimaryKey());
+
+			addNew(part, "D", -3);
+			assertRefused(part);
+
+			// nothing was renumbered, the new reference still waits for its key, and it stays refused
+			assertArrayEquals(new int[]{LAST_KEY - 2, LAST_KEY - 1, LAST_KEY, -3}, internalPrimaryKeysOf(part));
+			assertEquals(LAST_KEY, part.getLastUsedPrimaryKey());
+			assertRefused(part);
+		}
+
+		@Test
+		@DisplayName("refuses before the first key when fewer keys are left than references need")
+		void shouldRefuseBeforeTheFirstKeyWhenTooFewAreLeft() {
+			final ReferencesStoragePart part = new ReferencesStoragePart(
+				7, LAST_KEY - 1, new Reference[]{realRef("A", 1, LAST_KEY - 1)}, 128
+			);
+			addNew(part, "B", -1);
+			addNew(part, "C", -2);
+
+			// one key is left for two references - neither of them may get it
+			assertRefused(part);
+			assertArrayEquals(new int[]{LAST_KEY - 1, -1, -2}, internalPrimaryKeysOf(part));
+			assertEquals(LAST_KEY - 1, part.getLastUsedPrimaryKey());
 		}
 	}
 

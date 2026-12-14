@@ -257,6 +257,10 @@ for the collection `Product` using a REST mutation of the selected collection li
 [Imperative collection schema definition via REST API](/documentation/user/en/use/api/example/imperative-collection-schema-definition.rest)
 </SourceCodeTabs>
 
+REST schema responses omit unset optional fields, including descriptions, deprecation notices, attribute defaults,
+reference group types and their name variants, and histogram expressions. A missing `conflictResolution` means the
+catalog or collection inherits its policy.
+
 </LS>
 
 <LS to="c">

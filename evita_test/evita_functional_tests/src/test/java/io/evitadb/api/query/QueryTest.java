@@ -23,10 +23,15 @@
 
 package io.evitadb.api.query;
 
+import io.evitadb.api.query.filter.AttributeEquals;
+import io.evitadb.api.query.filter.AttributeIs;
+import io.evitadb.api.query.filter.AttributeSpecialValue;
 import io.evitadb.api.query.head.Collection;
+import io.evitadb.api.query.order.AttributeNatural;
 import io.evitadb.api.query.parser.DefaultQueryParser;
 import io.evitadb.api.query.parser.exception.EvitaSyntaxException;
 import io.evitadb.api.query.visitor.PrettyPrintingVisitor.StringWithParameters;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.time.OffsetDateTime;
@@ -500,7 +505,7 @@ class QueryTest {
 					and(
 						or(
 							attributeEquals("code", null),
-							attributeIsNull(null)
+							new AttributeIs(null, AttributeSpecialValue.NULL)
 						),
 						and(
 							attributeIsNotNull("valid")
@@ -509,7 +514,7 @@ class QueryTest {
 				),
 				orderBy(
 					attributeNatural("name"),
-					attributeNatural(null, DESC)
+					new AttributeNatural(null, DESC)
 				),
 				require(
 					page(1, 5)
@@ -594,10 +599,10 @@ class QueryTest {
 					and(
 						or(
 							attributeEquals("code", null),
-							attributeIsNull(null),
+							new AttributeIs(null, AttributeSpecialValue.NULL),
 							null,
 							or(
-								attributeEqualsTrue(null),
+								new AttributeEquals(null, Boolean.TRUE),
 								null
 							)
 						),
@@ -611,6 +616,27 @@ class QueryTest {
 						)
 					)
 				)
+			).normalizeQuery()
+		);
+	}
+
+	/**
+	 * Preserves the category code filter when the optional primary key is undefined.
+	 */
+	@Test
+	@DisplayName("should filter by category code when the category ID is undefined")
+	void shouldFilterByCategoryCodeWhenCategoryIdIsNull() {
+		final Integer categoryId = null;
+
+		assertEquals(
+			query(
+				collection("product"),
+				filterBy(hierarchyWithin("categories", attributeEquals("code", "phones")))
+			).normalizeQuery(),
+			query(
+				collection("product"),
+				filterBy(hierarchyWithin("categories",
+					and(entityPrimaryKeyInSet(categoryId), attributeEquals("code", "phones"))))
 			).normalizeQuery()
 		);
 	}

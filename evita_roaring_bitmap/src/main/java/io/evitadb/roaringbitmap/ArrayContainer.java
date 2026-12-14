@@ -4,7 +4,6 @@
 
 package io.evitadb.roaringbitmap;
 
-
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.DataInput;
@@ -51,8 +50,6 @@ public final class ArrayContainer extends Container implements Cloneable {
 	 * sorted array than as a bitmap.
 	 */
 	static final int DEFAULT_MAX_SIZE = 4096; // containers with DEFAULT_MAX_SZE or less integers
-	// should be ArrayContainers
-
 	@Serial private static final long serialVersionUID = 1L;
 
 	/**
@@ -331,7 +328,7 @@ public final class ArrayContainer extends Container implements Cloneable {
 	@Nonnull
 	@Override
 	public ArrayContainer andNot(@Nonnull final BitmapContainer value2) {
-		final ArrayContainer answer = new ArrayContainer(this.content.length);
+		final ArrayContainer answer = new ArrayContainer(this.cardinality);
 		int pos = 0;
 		for (int k = 0; k < this.cardinality; ++k) {
 			char val = this.content[k];
@@ -409,11 +406,12 @@ public final class ArrayContainer extends Container implements Cloneable {
 	}
 
 	/**
-	 * Membership test via binary search; O(log n).
+	 * Membership test via `Util.searchForContains`: a lower-bound search finished by a short linear
+	 * scan; `O(log n)`.
 	 */
 	@Override
 	public boolean contains(final char x) {
-		return Util.unsignedBinarySearch(this.content, 0, this.cardinality, x) >= 0;
+		return Util.searchForContains(this.content, this.cardinality, x) >= 0;
 	}
 
 	/**
@@ -630,16 +628,53 @@ public final class ArrayContainer extends Container implements Cloneable {
 	}
 
 	/**
-	 * Order-sensitive hash over the stored values.
+	 * Heap footprint: this object (an `int` cardinality and one reference) plus the `content` array measured
+	 * at its allocated length. The gap against {@link #getSizeInBytes()} is widest here of the three
+	 * encodings, because this is the only container whose backing array both grows geometrically and is
+	 * never trimmed when values are removed.
+	 */
+	@Override
+	public long getHeapSizeInBytes(@Nonnull HeapLayout layout) {
+		return layout.sizeOfObject(Integer.BYTES + layout.referenceSize())
+			+ layout.sizeOfArray(this.content.length, Character.BYTES);
+	}
+
+	/**
+	 * Hash of the value set, computed over the chunk's canonical word form — see {@link ContainerHash}, which
+	 * carries the reasoning and the three upstream defects this replaces.
+	 *
+	 * The values are ascending, so each occupied word is visited once and in order: bits accumulate into
+	 * `word` until the word index changes, and the completed word is folded before the next one starts. No
+	 * word array is materialized, and empty words are never visited at all — the cost is the cardinality,
+	 * not the chunk's 65,536-value capacity.
+	 *
+	 * **This diverges from upstream deliberately and must survive a re-sync.** Upstream folds the values
+	 * themselves with `hash += 31 * hash + value`, whose `+=` makes the base 32 and annihilates everything
+	 * before the last seven values; it also disagrees with {@link RunContainer#hashCode()} for a set the two
+	 * report as {@link #equals(Object) equal}.
 	 */
 	// content/cardinality are read while non-final on purpose: containers are mutable and the hash
 	// reflects their current contents.
 	@SuppressWarnings("NonFinalFieldReferencedInHashCode")
 	@Override
 	public int hashCode() {
-		int hash = 0;
+		int hash = ContainerHash.seed();
+		int pendingWordIndex = -1;
+		long pendingWord = 0L;
 		for (int k = 0; k < this.cardinality; ++k) {
-			hash += 31 * hash + this.content[k];
+			final int value = this.content[k];
+			final int wordIndex = value >>> 6;
+			if (wordIndex != pendingWordIndex) {
+				if (pendingWordIndex >= 0) {
+					hash = ContainerHash.fold(hash, pendingWordIndex, pendingWord);
+				}
+				pendingWordIndex = wordIndex;
+				pendingWord = 0L;
+			}
+			pendingWord |= 1L << value;
+		}
+		if (pendingWordIndex >= 0) {
+			hash = ContainerHash.fold(hash, pendingWordIndex, pendingWord);
 		}
 		return hash;
 	}
@@ -1159,10 +1194,14 @@ public final class ArrayContainer extends Container implements Cloneable {
 	 * Fills this container from the set bits of a bitmap container, used when demoting a
 	 * {@link BitmapContainer} back to an array. Assumes `content` is already sized to hold the
 	 * bitmap's cardinality.
+	 *
+	 * That cardinality is passed on to the extraction kernel, which is the one thing this site knows and
+	 * the kernel does not: a demotion carries up to {@link #DEFAULT_MAX_SIZE} values, well past the count
+	 * at which skipping empty blocks stops paying for itself.
 	 */
 	void loadData(@Nonnull final BitmapContainer bitmapContainer) {
 		this.cardinality = bitmapContainer.cardinality;
-		Util.fillArray(bitmapContainer.bitmap, this.content);
+		Util.fillArray(bitmapContainer.bitmap, this.content, this.cardinality);
 	}
 
 	/**
@@ -1401,10 +1440,15 @@ public final class ArrayContainer extends Container implements Cloneable {
 	}
 
 	/**
-	 * Number of stored values `<=` `lowbits`, via binary search; O(log n).
+	 * Number of stored values `<=` `lowbits`, via binary search; O(log n). The rank of
+	 * `Character.MAX_VALUE` is the whole cardinality, answered without searching.
 	 */
 	@Override
 	public int rank(final char lowbits) {
+		// rank(Character.MAX_VALUE) is the full cardinality (see Container.rank javadoc)
+		if (lowbits == Character.MAX_VALUE) {
+			return this.cardinality;
+		}
 		int answer = Util.unsignedBinarySearch(this.content, 0, this.cardinality, lowbits);
 		if (answer >= 0) {
 			return answer + 1;
@@ -1597,13 +1641,13 @@ public final class ArrayContainer extends Container implements Cloneable {
 	public int nextAbsentValue(final char fromValue) {
 		int index = Util.advanceUntil(this.content, -1, this.cardinality, fromValue);
 		if (index >= this.cardinality) {
-			return (int) (fromValue);
+			return fromValue;
 		}
 		if (index == this.cardinality - 1) {
 			return fromValue == this.content[this.cardinality - 1] ? (int) (fromValue) + 1 : (int) (fromValue);
 		}
 		if (this.content[index] != fromValue) {
-			return (int) (fromValue);
+			return fromValue;
 		}
 		if (this.content[index + 1] > fromValue + 1) {
 			return (int) (fromValue) + 1;
@@ -1637,13 +1681,13 @@ public final class ArrayContainer extends Container implements Cloneable {
 	public int previousAbsentValue(final char fromValue) {
 		int index = Util.advanceUntil(this.content, -1, this.cardinality, fromValue);
 		if (index >= this.cardinality) {
-			return (int) (fromValue);
+			return fromValue;
 		}
 		if (index == 0) {
 			return fromValue == this.content[0] ? (int) (fromValue) - 1 : (int) (fromValue);
 		}
 		if (this.content[index] != fromValue) {
-			return (int) (fromValue);
+			return fromValue;
 		}
 		if (this.content[index - 1] < fromValue - 1) {
 			return (int) (fromValue) - 1;

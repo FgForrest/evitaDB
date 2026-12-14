@@ -30,12 +30,18 @@ import io.evitadb.api.configuration.ServerOptions;
 import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.Query;
+import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.query.require.StatisticsType;
 import io.evitadb.api.requestResponse.EvitaResponse;
+import io.evitadb.api.index.EntityIndexType;
+import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
+import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.SealedEntity;
+import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
+import io.evitadb.api.requestResponse.data.structure.RepresentativeReferenceKey;
 import io.evitadb.api.requestResponse.extraResult.AttributeHistogram;
 import io.evitadb.api.requestResponse.extraResult.FacetSummary;
 import io.evitadb.api.requestResponse.extraResult.Hierarchy;
@@ -49,6 +55,7 @@ import io.evitadb.api.requestResponse.schema.SealedEntitySchema;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract.AttributeElement;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
+import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.exception.AttributeNotFilterableException;
 import io.evitadb.test.EvitaTestSupport.TestPaths;
 import io.evitadb.core.exception.AttributeNotSortableException;
@@ -58,9 +65,12 @@ import io.evitadb.core.exception.ReferenceNotFacetedException;
 import io.evitadb.core.exception.ReferenceNotIndexedException;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.index.EntityIndex;
+import io.evitadb.index.EntityIndexKey;
 import io.evitadb.test.Entities;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.utils.ArrayUtils;
+import io.evitadb.utils.Functions;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -69,10 +79,13 @@ import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.io.Serializable;
 import java.math.BigDecimal;
 import java.util.Currency;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
 import org.junit.jupiter.api.Tag;
 
 import static io.evitadb.api.functional.indexing.IndexingTestSupport.getGlobalIndex;
@@ -84,7 +97,9 @@ import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.utils.StringUtils.normalizeLineEndings;
 import static org.junit.jupiter.api.Assertions.*;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.HIERARCHY;
 import static io.evitadb.test.TestTags.INDEXING;
+import static io.evitadb.test.TestTags.PRICE;
 
 /**
  * This test verifies archiving (changing scope) of the entities.
@@ -774,10 +789,10 @@ public class EvitaArchivingTest implements EvitaTestSupport, IndexingTestSupport
 				"Group entity type index should be rebuilt in LIVE after restore"
 			);
 			assertNotNull(
-				getReferencedEntityIndex(
+				IndexingTestSupport.getReferencedEntityPartition(
 					productCollection3, Scope.LIVE, Entities.CATEGORY, 20
 				),
-				"Referenced entity index should be rebuilt in LIVE after restore"
+				"Referenced entity partition should be rebuilt in LIVE after restore"
 			);
 		}
 
@@ -921,6 +936,201 @@ public class EvitaArchivingTest implements EvitaTestSupport, IndexingTestSupport
 	}
 
 	@Nested
+	@DisplayName("Prices in reduced indexes reached from several references")
+	@Tag(PRICE)
+	class SharedReducedIndexPriceArchivalTest {
+		private static final String ATTRIBUTE_COUNTRY = "country";
+		private static final Scope[] BOTH_SCOPES = {Scope.LIVE, Scope.ARCHIVED};
+		private static final int PRODUCT = 100;
+		private static final int BRAND = 10;
+		private static final int CATEGORY = 20;
+		private static final int OTHER_CATEGORY = 21;
+		private static final String[] COUNTRIES = {"DE", "US"};
+
+		@Test
+		@DisplayName("Prices should move once through the group index shared by two references of the product")
+		void shouldMovePricesThroughGroupIndexSharedByTwoReferences() {
+			EvitaArchivingTest.this.evita.updateCatalog(
+				TEST_CATALOG,
+				session -> {
+					session.defineEntitySchema(Entities.BRAND).withoutGeneratedPrimaryKey().updateVia(session);
+					session.defineEntitySchema(Entities.CATEGORY).withoutGeneratedPrimaryKey().updateVia(session);
+					session.defineEntitySchema(Entities.PRODUCT)
+						.withoutGeneratedPrimaryKey()
+						.withIndexedPriceInCurrency(new Currency[]{CURRENCY_CZK}, BOTH_SCOPES)
+						.withReferenceToEntity(
+							Entities.CATEGORY, Entities.CATEGORY, Cardinality.ZERO_OR_MORE,
+							thatIs -> thatIs
+								.withGroupTypeRelatedToEntity(Entities.BRAND)
+								.indexedForFilteringAndPartitioningInScope(BOTH_SCOPES)
+								.indexedWithComponentsInScope(
+									Scope.LIVE,
+									ReferenceIndexedComponents.REFERENCED_ENTITY,
+									ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY
+								)
+								.indexedWithComponentsInScope(
+									Scope.ARCHIVED,
+									ReferenceIndexedComponents.REFERENCED_ENTITY,
+									ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY
+								)
+						)
+						.updateVia(session);
+
+					session.upsertEntity(session.createNewEntity(Entities.BRAND, BRAND));
+					session.upsertEntity(session.createNewEntity(Entities.CATEGORY, CATEGORY));
+					session.upsertEntity(session.createNewEntity(Entities.CATEGORY, OTHER_CATEGORY));
+
+					// both references resolve the same group index
+					session.createNewEntity(Entities.PRODUCT, PRODUCT)
+						.setPrice(1, PRICE_LIST_BASIC, CURRENCY_CZK, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, true)
+						.setReference(Entities.CATEGORY, CATEGORY, whichIs -> whichIs.setGroup(Entities.BRAND, BRAND))
+						.setReference(Entities.CATEGORY, OTHER_CATEGORY, whichIs -> whichIs.setGroup(Entities.BRAND, BRAND))
+						.upsertVia(session);
+				}
+			);
+			assertPriceIndexed(getReferencedGroupEntityIndex(productCollection(), Scope.LIVE, Entities.CATEGORY, BRAND));
+
+			EvitaArchivingTest.this.evita.updateCatalog(
+				TEST_CATALOG, session -> {
+					session.archiveEntity(Entities.PRODUCT, PRODUCT);
+				}
+			);
+			assertNull(getReferencedGroupEntityIndex(productCollection(), Scope.LIVE, Entities.CATEGORY, BRAND));
+			assertPriceIndexed(
+				getReferencedGroupEntityIndex(productCollection(), Scope.ARCHIVED, Entities.CATEGORY, BRAND)
+			);
+
+			EvitaArchivingTest.this.evita.updateCatalog(
+				TEST_CATALOG, session -> {
+					session.restoreEntity(Entities.PRODUCT, PRODUCT);
+				}
+			);
+			assertNull(getReferencedGroupEntityIndex(productCollection(), Scope.ARCHIVED, Entities.CATEGORY, BRAND));
+			assertPriceIndexed(getReferencedGroupEntityIndex(productCollection(), Scope.LIVE, Entities.CATEGORY, BRAND));
+		}
+
+		@Test
+		@DisplayName("Prices should move once through each partition of a target referenced twice by the product")
+		void shouldMovePricesThroughEachPartitionOfTargetReferencedTwice() {
+			EvitaArchivingTest.this.evita.updateCatalog(
+				TEST_CATALOG,
+				session -> {
+					session.defineEntitySchema(Entities.CATEGORY).withoutGeneratedPrimaryKey().updateVia(session);
+					session.defineEntitySchema(Entities.PRODUCT)
+						.withoutGeneratedPrimaryKey()
+						.withIndexedPriceInCurrency(new Currency[]{CURRENCY_CZK}, BOTH_SCOPES)
+						.withReferenceToEntity(
+							Entities.CATEGORY, Entities.CATEGORY, Cardinality.ZERO_OR_MORE_WITH_DUPLICATES,
+							thatIs -> thatIs
+								.indexedForFilteringAndPartitioningInScope(BOTH_SCOPES)
+								.withAttribute(
+									ATTRIBUTE_COUNTRY, String.class, whichIs -> whichIs.filterable().representative()
+								)
+						)
+						.updateVia(session);
+
+					session.upsertEntity(session.createNewEntity(Entities.CATEGORY, CATEGORY));
+					session.createNewEntity(Entities.PRODUCT, PRODUCT)
+						.setPrice(1, PRICE_LIST_BASIC, CURRENCY_CZK, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, true)
+						.upsertVia(session);
+				}
+			);
+			// one partition per country, each populated by the insertion of its own reference; both references
+			// resolve both partitions of the category
+			for (String country : COUNTRIES) {
+				EvitaArchivingTest.this.evita.updateCatalog(
+					TEST_CATALOG,
+					session -> {
+						session.getEntity(Entities.PRODUCT, PRODUCT, entityFetchAllContent())
+							.orElseThrow()
+							.openForWrite()
+							.setOrUpdateReference(
+								Entities.CATEGORY, CATEGORY, Functions.alwaysFalse(),
+								whichIs -> whichIs.setAttribute(ATTRIBUTE_COUNTRY, country)
+							)
+							.upsertVia(session);
+					}
+				);
+			}
+			assertPriceIndexedInEachPartition(Scope.LIVE);
+
+			EvitaArchivingTest.this.evita.updateCatalog(
+				TEST_CATALOG, session -> {
+					session.archiveEntity(Entities.PRODUCT, PRODUCT);
+				}
+			);
+			assertNoPartition(Scope.LIVE);
+			assertPriceIndexedInEachPartition(Scope.ARCHIVED);
+
+			EvitaArchivingTest.this.evita.updateCatalog(
+				TEST_CATALOG, session -> {
+					session.restoreEntity(Entities.PRODUCT, PRODUCT);
+				}
+			);
+			assertNoPartition(Scope.ARCHIVED);
+			assertPriceIndexedInEachPartition(Scope.LIVE);
+		}
+
+		/**
+		 * Returns the current product collection of the test catalog.
+		 */
+		@Nonnull
+		private EntityCollectionContract productCollection() {
+			return EvitaArchivingTest.this.evita.getCatalogInstance(TEST_CATALOG)
+				.orElseThrow()
+				.getCollectionForEntity(Entities.PRODUCT)
+				.orElseThrow();
+		}
+
+		/**
+		 * Returns the partition of {@link #CATEGORY} holding the references of `country` in `scope`, if it exists.
+		 */
+		@Nullable
+		private EntityIndex getPartition(@Nonnull Scope scope, @Nonnull String country) {
+			return ((EntityCollection) productCollection()).getIndexByKeyIfExists(
+				new EntityIndexKey(
+					EntityIndexType.REFERENCED_ENTITY,
+					scope,
+					new RepresentativeReferenceKey(
+						new ReferenceKey(Entities.CATEGORY, CATEGORY), new Serializable[]{country}
+					)
+				)
+			);
+		}
+
+		/**
+		 * Asserts that every partition of {@link #CATEGORY} exists in `scope` and indexes the product's price.
+		 */
+		private void assertPriceIndexedInEachPartition(@Nonnull Scope scope) {
+			for (String country : COUNTRIES) {
+				assertPriceIndexed(getPartition(scope, country));
+			}
+		}
+
+		/**
+		 * Asserts that no partition of {@link #CATEGORY} is left in `scope`.
+		 */
+		private void assertNoPartition(@Nonnull Scope scope) {
+			for (String country : COUNTRIES) {
+				assertNull(getPartition(scope, country), "The " + country + " partition must be gone in " + scope + ".");
+			}
+		}
+
+		/**
+		 * Asserts that `index` exists and its price index of the basic price list in CZK holds the product.
+		 */
+		private static void assertPriceIndexed(@Nullable EntityIndex index) {
+			assertNotNull(index, "The index must exist.");
+			assertTrue(
+				index.getPriceIndex(PRICE_LIST_BASIC, CURRENCY_CZK, PriceInnerRecordHandling.NONE)
+					.getIndexedPriceEntityIds()
+					.contains(PRODUCT),
+				"The index " + index + " must hold the price of the product."
+			);
+		}
+	}
+
+	@Nested
 	@DisplayName("Archived entity creation")
 	class ArchivedEntityCreationTest {
 
@@ -1019,9 +1229,283 @@ public class EvitaArchivingTest implements EvitaTestSupport, IndexingTestSupport
 
 	}
 
+	/**
+	 * Covers what a scope change and a deletion do to an entity's placement in the hierarchy index, which the rest
+	 * of this class does not reach - its cases move products and brands rather than hierarchical categories.
+	 *
+	 * Three states are pinned here, all of them about a placement rather than about the entity: a root moved
+	 * between scopes has to be re-placed in the target scope even though it has no parent to re-set; a root
+	 * deleted while archived has to be un-placed even though its removal emits no parent mutation to do it; and an
+	 * entity that never received a placement at all, because hierarchy was declared on the collection only after
+	 * it had been archived, still has to be deletable. Each of them is a way for the index and the entities to
+	 * disagree about what is in the hierarchy, which is the class of defect issue #1365 is about.
+	 */
+	@Nested
+	@DisplayName("Hierarchical entity scope transitions")
+	@Tag(HIERARCHY)
+	class HierarchicalScopeTransitionTest {
+
+		/**
+		 * A scope change re-indexes the entity in the target scope, and the hierarchy placement of a root has to be
+		 * re-indexed along with everything else - a root is a node with a `null` parent, not a node without a
+		 * placement. Skipping it would leave the archived hierarchy without its root and would make the opposite
+		 * transition fail on a node that was never added.
+		 */
+		@Test
+		@DisplayName("Hierarchy root should survive an archive and restore cycle")
+		void shouldArchiveAndRestoreHierarchyRoot() {
+			// category 1 is a root, category 2 is its child; hierarchy is indexed in both scopes
+			createSchemaForEntityArchiving(Scope.LIVE, Scope.ARCHIVED);
+			createBrandAndCategoryEntities();
+
+			assertEquals(List.of(1, 2), listCategoryHierarchy(Scope.LIVE));
+			assertEquals(List.of(), listCategoryHierarchy(Scope.ARCHIVED));
+
+			// archive the root itself - it leaves the live hierarchy and orphans the child left behind
+			EvitaArchivingTest.this.evita.updateCatalog(
+				TEST_CATALOG,
+				session -> {
+					session.archiveEntity(Entities.CATEGORY, 1);
+				}
+			);
+
+			assertEquals(List.of(), listCategoryHierarchy(Scope.LIVE));
+			assertEquals(List.of(1), listCategoryHierarchy(Scope.ARCHIVED));
+
+			// restoring the root puts it back at the top of the live hierarchy and re-adopts the orphan
+			EvitaArchivingTest.this.evita.updateCatalog(
+				TEST_CATALOG,
+				session -> {
+					session.restoreEntity(Entities.CATEGORY, 1);
+				}
+			);
+
+			assertEquals(List.of(1, 2), listCategoryHierarchy(Scope.LIVE));
+			assertEquals(List.of(), listCategoryHierarchy(Scope.ARCHIVED));
+		}
+
+		/**
+		 * Deleting an archived hierarchy root is where the placement of a root and the un-indexing of a removed
+		 * entity meet, and neither of the sibling cases covers it. Archiving the root puts it into the archived
+		 * hierarchy index as a root node; deleting it there has no `RemoveParentMutation` to tear that placement
+		 * down, because a root has no parent to remove, so the removal path has to do it on its own.
+		 *
+		 * The counterfactual is worth naming, because it fails on a different route than the restore case does:
+		 * with the root's placement never made, the deletion raises `No hierarchy was set for entity with primary
+		 * key 1!` instead of quietly leaving a phantom behind.
+		 */
+		@Test
+		@DisplayName("Deleting an archived hierarchy root removes it from the archived hierarchy")
+		void shouldRemoveAnArchivedHierarchyRootFromTheArchivedHierarchy() {
+			// category 1 is a root, category 2 is its child; hierarchy is indexed in both scopes
+			createSchemaForEntityArchiving(Scope.LIVE, Scope.ARCHIVED);
+			createBrandAndCategoryEntities();
+
+			EvitaArchivingTest.this.evita.updateCatalog(
+				TEST_CATALOG,
+				session -> {
+					session.archiveEntity(Entities.CATEGORY, 1);
+				}
+			);
+
+			assertEquals(List.of(), listCategoryHierarchy(Scope.LIVE));
+			assertEquals(List.of(1), listCategoryHierarchy(Scope.ARCHIVED));
+
+			// delete the root while it sits in the archived scope
+			EvitaArchivingTest.this.evita.updateCatalog(
+				TEST_CATALOG,
+				session -> {
+					assertTrue(
+						session.deleteEntity(Entities.CATEGORY, 1),
+						"The archived category 1 was expected to exist and be deleted."
+					);
+				}
+			);
+
+			// neither scope keeps a placement for the deleted root, and the child it left behind is attached nowhere
+			assertEquals(List.of(), listCategoryHierarchy(Scope.LIVE));
+			assertEquals(List.of(), listCategoryHierarchy(Scope.ARCHIVED));
+		}
+
+		/**
+		 * The hierarchy placement of a root is unconditional with respect to its parent but still gated on the
+		 * scope: `HierarchyPlacementMutator` consults `isHierarchyIndexedInScope` before touching an index. This
+		 * case pins that the two remain independent - a schema indexing hierarchy in the live scope alone survives
+		 * a full archive and restore cycle of its root, with the live hierarchy rebuilt exactly as it was.
+		 *
+		 * The archived scope is deliberately never listed: `hierarchyWithinRootSelf()` against a scope that does
+		 * not index hierarchy is rejected outright, so the omission is the assertion rather than a gap in it.
+		 */
+		@Test
+		@DisplayName("Hierarchy root survives archive and restore when only the live scope indexes hierarchy")
+		void shouldArchiveAndRestoreAHierarchyRootWhenTheArchivedScopeDoesNotIndexHierarchy() {
+			// hierarchy is indexed in the live scope only, so the archived scope holds no hierarchy index at all
+			createSchemaForEntityArchiving(Scope.LIVE);
+			createBrandAndCategoryEntities();
+
+			assertEquals(List.of(1, 2), listCategoryHierarchy(Scope.LIVE));
+
+			EvitaArchivingTest.this.evita.updateCatalog(
+				TEST_CATALOG,
+				session -> {
+					session.archiveEntity(Entities.CATEGORY, 1);
+				}
+			);
+
+			assertEquals(List.of(), listCategoryHierarchy(Scope.LIVE));
+
+			EvitaArchivingTest.this.evita.updateCatalog(
+				TEST_CATALOG,
+				session -> {
+					session.restoreEntity(Entities.CATEGORY, 1);
+				}
+			);
+
+			assertEquals(List.of(1, 2), listCategoryHierarchy(Scope.LIVE));
+		}
+
+		/**
+		 * An entity may reach the removal path without ever having been placed in the hierarchy index of its own
+		 * scope. Turning hierarchy on for a collection that already holds entities repairs the live global index
+		 * only, so anything archived beforehand keeps no placement, and the removal path then asks the index to
+		 * remove a node that was never added. A tear-down has to tolerate that: the absence is a legitimate state
+		 * of the index rather than a programming error, and refusing it turns an ordinary delete into a failure.
+		 *
+		 * The sequence is reachable through the ordinary schema API: create the collection non-hierarchical,
+		 * archive an entity, then declare hierarchy indexing for both scopes.
+		 */
+		@Test
+		@DisplayName("Deleting an archived entity whose hierarchy placement was never indexed succeeds")
+		void shouldDeleteArchivedEntityWhoseHierarchyPlacementWasNeverIndexed() {
+			// the collection starts out without a hierarchy at all
+			EvitaArchivingTest.this.evita.defineCatalog(TEST_CATALOG)
+				.withAttribute(
+					ATTRIBUTE_CODE, String.class,
+					thatIs -> thatIs
+						.uniqueGloballyInScope(Scope.LIVE, Scope.ARCHIVED)
+						.sortableInScope(Scope.LIVE, Scope.ARCHIVED)
+				)
+				.updateViaNewSession(EvitaArchivingTest.this.evita);
+
+			EvitaArchivingTest.this.evita.updateCatalog(
+				TEST_CATALOG,
+				session -> {
+					session.defineEntitySchema(Entities.CATEGORY)
+						.withoutGeneratedPrimaryKey()
+						.withGlobalAttribute(ATTRIBUTE_CODE)
+						.updateVia(session);
+
+					session.createNewEntity(Entities.CATEGORY, 1)
+						.setAttribute(ATTRIBUTE_CODE, "electronics")
+						.upsertVia(session);
+					session.createNewEntity(Entities.CATEGORY, 2)
+						.setAttribute(ATTRIBUTE_CODE, "TV")
+						.upsertVia(session);
+				}
+			);
+
+			// archive 2 while the collection is still flat, so it can never receive a placement
+			EvitaArchivingTest.this.evita.updateCatalog(
+				TEST_CATALOG,
+				session -> {
+					session.archiveEntity(Entities.CATEGORY, 2);
+				}
+			);
+
+			// only now does the collection become hierarchical in both scopes
+			EvitaArchivingTest.this.evita.updateCatalog(
+				TEST_CATALOG,
+				session -> {
+					session.defineEntitySchema(Entities.CATEGORY)
+						.withHierarchyIndexedInScope(Scope.LIVE, Scope.ARCHIVED)
+						.updateVia(session);
+				}
+			);
+
+			// turning hierarchy on repairs the live global index only, so the archived entity carries no
+			// placement at all - and its removal has to cope with that rather than refuse it
+			assertDoesNotThrow(
+				() -> EvitaArchivingTest.this.evita.updateCatalog(
+					TEST_CATALOG,
+					session -> {
+						assertTrue(
+							session.deleteEntity(Entities.CATEGORY, 2),
+							"The archived category 2 was expected to exist and be deleted."
+						);
+					}
+				)
+			);
+
+			// the entity really is gone from the scope it sat in, and the untouched one is still there, so the
+			// delete cannot have been swallowed
+			assertEquals(List.of(), listCategoryPrimaryKeys(Scope.ARCHIVED));
+			assertEquals(List.of(1), listCategoryPrimaryKeys(Scope.LIVE));
+		}
+
+		/**
+		 * Lists the primary keys of every category present in the given scope, ordered by primary key. Unlike
+		 * {@link #listCategoryHierarchy(Scope)} this does not go through the hierarchy index, which is exactly
+		 * what a case about entities holding no hierarchy placement needs.
+		 *
+		 * @param scope the scope to list
+		 * @return the primary keys of all categories in that scope
+		 */
+		@Nonnull
+		private List<Integer> listCategoryPrimaryKeys(@Nonnull Scope scope) {
+			final List<EntityReference> references = EvitaArchivingTest.this.evita.queryCatalog(
+				TEST_CATALOG,
+				session -> {
+					return session.queryList(
+						query(
+							collection(Entities.CATEGORY),
+							filterBy(scope(scope))
+						),
+						EntityReference.class
+					);
+				}
+			);
+			return references.stream()
+				.map(EntityReference::getPrimaryKey)
+				.sorted()
+				.toList();
+		}
+
+		/**
+		 * Lists every category the hierarchy index of the given scope can reach from its roots, ordered by primary
+		 * key so that the expectation does not depend on traversal order.
+		 *
+		 * @param scope the scope whose hierarchy index should be listed
+		 * @return primary keys of all categories reachable from the roots of that scope's hierarchy
+		 */
+		@Nonnull
+		private List<Integer> listCategoryHierarchy(@Nonnull Scope scope) {
+			final List<EntityReference> references = EvitaArchivingTest.this.evita.queryCatalog(
+				TEST_CATALOG,
+				session -> {
+					return session.queryList(
+						query(
+							collection(Entities.CATEGORY),
+							filterBy(
+								scope(scope),
+								hierarchyWithinRootSelf()
+							)
+						),
+						EntityReference.class
+					);
+				}
+			);
+			return references.stream()
+				.map(EntityReference::getPrimaryKey)
+				.sorted()
+				.toList();
+		}
+
+	}
+
 	@Nested
 	@DisplayName("Multi-scope querying")
 	class MultiScopeQueryingTest {
+		private static final String ATTRIBUTE_COUNTRY = "country";
 
 		@Test
 		@DisplayName("Results respect the filter even when both scopes are combined")
@@ -1120,6 +1604,319 @@ public class EvitaArchivingTest implements EvitaTestSupport, IndexingTestSupport
 					assertNotNull(reference.getReferencedEntity());
 				}
 			}
+
+			// archive brand 1 while product 100 stays live
+			EvitaArchivingTest.this.evita.updateCatalog(
+				TEST_CATALOG,
+				session -> {
+					session.archiveEntity(Entities.BRAND, 1);
+				}
+			);
+			// the premise: the row of the live owner to the archived brand is still indexed in LIVE
+			assertEquals(
+				new EntityReference(Entities.PRODUCT, 100),
+				queryProductReferenceBy(
+					new Scope[]{Scope.LIVE}, referenceHaving(Entities.BRAND, entityPrimaryKeyInSet(1))
+				)
+			);
+			// the archived brand is judged by the filter like any other target - it no longer bypasses it
+			final SealedEntity product = EvitaArchivingTest.this.evita.queryCatalog(
+				TEST_CATALOG,
+				session -> {
+					return session.queryOneSealedEntity(complexQuery).orElseThrow();
+				}
+			);
+			assertEquals(List.of(2), referencedPrimaryKeys(product, Entities.BRAND));
+			assertEquals(List.of(1), referencedPrimaryKeys(product, Entities.CATEGORY));
+			// a root scope of the reference filter widens the scopes of a live-only query the same way; the body of the
+			// archived brand is not asserted - the body request keeps the scopes of the query - and the filter is no
+			// root `entityPrimaryKeyInSet`, which would narrow the rows read from the storage, filter or not
+			final SealedEntity productInLiveQuery = EvitaArchivingTest.this.evita.queryCatalog(
+				TEST_CATALOG,
+				session -> {
+					return session.queryOneSealedEntity(
+						query(
+							collection(Entities.PRODUCT),
+							filterBy(entityPrimaryKeyInSet(100)),
+							require(
+								entityFetch(
+									referenceContent(
+										Entities.BRAND,
+										filterBy(scope(Scope.LIVE, Scope.ARCHIVED), not(entityPrimaryKeyInSet(1)))
+									)
+								)
+							)
+						)
+					).orElseThrow();
+				}
+			);
+			assertEquals(List.of(2), referencedPrimaryKeys(productInLiveQuery, Entities.BRAND));
+		}
+
+		@Test
+		@DisplayName("References of live and archived owners are decided independently of each other")
+		void shouldDecideReferencesOfLiveAndArchivedOwnersIndependently() {
+			createSchemaForEntityArchiving(Scope.LIVE);
+			createBrandAndCategoryEntities();
+			EvitaArchivingTest.this.evita.updateCatalog(
+				TEST_CATALOG,
+				session -> {
+					session.createNewEntity(Entities.PRODUCT, 100)
+						.setAttribute(ATTRIBUTE_CODE, "TV-123")
+						.setAttribute(ATTRIBUTE_NAME, Locale.ENGLISH, "TV")
+						.setReference(
+							Entities.CATEGORY, 1,
+							whichIs -> whichIs
+								.setAttribute(ATTRIBUTE_CATEGORY_MARKET, "EU")
+								.setAttribute(ATTRIBUTE_CATEGORY_OPEN, true)
+						)
+						.setReference(
+							Entities.CATEGORY, 2,
+							whichIs -> whichIs
+								.setAttribute(ATTRIBUTE_CATEGORY_MARKET, "US")
+								.setAttribute(ATTRIBUTE_CATEGORY_OPEN, true)
+						)
+						// category 99 does not exist
+						.setReference(
+							Entities.CATEGORY, 99,
+							whichIs -> whichIs
+								.setAttribute(ATTRIBUTE_CATEGORY_MARKET, "US")
+								.setAttribute(ATTRIBUTE_CATEGORY_OPEN, true)
+						)
+						.upsertVia(session);
+					session.createNewEntity(Entities.PRODUCT, 101)
+						.setAttribute(ATTRIBUTE_CODE, "TV-456")
+						.setAttribute(ATTRIBUTE_NAME, Locale.ENGLISH, "Radio")
+						.setReference(
+							Entities.CATEGORY, 1,
+							whichIs -> whichIs
+								.setAttribute(ATTRIBUTE_CATEGORY_MARKET, "US")
+								.setAttribute(ATTRIBUTE_CATEGORY_OPEN, true)
+						)
+						.upsertVia(session);
+				}
+			);
+			EvitaArchivingTest.this.evita.updateCatalog(
+				TEST_CATALOG,
+				session -> {
+					session.archiveEntity(Entities.PRODUCT, 100);
+				}
+			);
+
+			// the filter is confined to LIVE, so the archived owner keeps all its existing categories, whatever the
+			// live rows of the same categories say - and a live owner's answer does not depend on who else is fetched
+			assertEquals(
+				Map.of(100, List.of(1, 2), 101, List.of(1)),
+				categoriesOfOwners("US", 100, 101)
+			);
+			assertEquals(
+				Map.of(100, List.of(1, 2), 101, List.of()),
+				categoriesOfOwners("XX", 100, 101)
+			);
+			assertEquals(Map.of(101, List.of()), categoriesOfOwners("XX", 101));
+			assertEquals(Map.of(100, List.of(1, 2)), categoriesOfOwners("US", 100));
+		}
+
+		@Test
+		@DisplayName("Duplicate references of an archived owner are judged per row as well")
+		void shouldKeepDuplicateReferencesOfArchivedOwner() {
+			EvitaArchivingTest.this.evita.updateCatalog(
+				TEST_CATALOG,
+				session -> {
+					session.defineEntitySchema(Entities.CATEGORY).withoutGeneratedPrimaryKey().updateVia(session);
+					session.defineEntitySchema(Entities.PRODUCT)
+						.withoutGeneratedPrimaryKey()
+						.withReferenceToEntity(
+							Entities.CATEGORY, Entities.CATEGORY, Cardinality.ZERO_OR_MORE_WITH_DUPLICATES,
+							thatIs -> thatIs
+								.indexedForFilteringAndPartitioningInScope(Scope.LIVE)
+								.withAttribute(
+									ATTRIBUTE_COUNTRY, String.class,
+									whichIs -> whichIs.filterableInScope(Scope.LIVE).representative()
+								)
+						)
+						.updateVia(session);
+					session.upsertEntity(session.createNewEntity(Entities.CATEGORY, 1));
+					session.upsertEntity(session.createNewEntity(Entities.CATEGORY, 2));
+					session.upsertEntity(
+						duplicateCategories(session.createNewEntity(Entities.PRODUCT, 100), "1:CZ", "1:DE", "2:CZ")
+					);
+					session.upsertEntity(
+						duplicateCategories(session.createNewEntity(Entities.PRODUCT, 101), "1:CZ", "2:DE")
+					);
+				}
+			);
+			EvitaArchivingTest.this.evita.updateCatalog(
+				TEST_CATALOG,
+				session -> {
+					session.archiveEntity(Entities.PRODUCT, 101);
+				}
+			);
+
+			final Map<Integer, List<String>> confined = EvitaArchivingTest.this.evita.queryCatalog(
+				TEST_CATALOG,
+				session -> {
+					return countryCategoriesOfOwners(
+						session.queryListOfSealedEntities(
+							query(
+								collection(Entities.PRODUCT),
+								filterBy(entityPrimaryKeyInSet(100, 101), scope(Scope.LIVE, Scope.ARCHIVED)),
+								require(
+									entityFetch(
+										referenceContentWithAttributes(
+											Entities.CATEGORY,
+											filterBy(inScope(Scope.LIVE, attributeEquals(ATTRIBUTE_COUNTRY, "CZ")))
+										)
+									)
+								)
+							)
+						)
+					);
+				}
+			);
+			assertEquals(Map.of(100, List.of("1:CZ", "2:CZ"), 101, List.of("1:CZ", "2:DE")), confined);
+
+			// the categories live in LIVE only, so over the archive none of them exists for the filter to judge
+			final Map<Integer, List<String>> overArchive = EvitaArchivingTest.this.evita.queryCatalog(
+				TEST_CATALOG,
+				session -> {
+					return countryCategoriesOfOwners(
+						session.queryListOfSealedEntities(
+							query(
+								collection(Entities.PRODUCT),
+								filterBy(entityPrimaryKeyInSet(101), scope(Scope.ARCHIVED)),
+								require(
+									entityFetch(
+										referenceContentWithAttributes(
+											Entities.CATEGORY, filterBy(entityPrimaryKeyInSet(1, 2))
+										)
+									)
+								)
+							)
+						)
+					);
+				}
+			);
+			assertEquals(Map.of(101, List.of()), overArchive);
+		}
+
+		@Test
+		@DisplayName("An unconfined filter is applied to the references of an archived owner too")
+		void shouldApplyUnconfinedFilterToArchivedOwner() {
+			createSchemaForEntityArchiving(Scope.LIVE);
+			createBrandAndCategoryEntities();
+			EvitaArchivingTest.this.evita.updateCatalog(
+				TEST_CATALOG,
+				session -> {
+					session.createNewEntity(Entities.PRODUCT, 100)
+						.setAttribute(ATTRIBUTE_CODE, "TV-123")
+						.setAttribute(ATTRIBUTE_NAME, Locale.ENGLISH, "TV")
+						.setReference(Entities.BRAND, 1, whichIs -> whichIs.setAttribute(ATTRIBUTE_BRAND_EAN, "123"))
+						.setReference(Entities.BRAND, 2, whichIs -> whichIs.setAttribute(ATTRIBUTE_BRAND_EAN, "456"))
+						.upsertVia(session);
+				}
+			);
+			EvitaArchivingTest.this.evita.updateCatalog(
+				TEST_CATALOG,
+				session -> {
+					session.archiveEntity(Entities.PRODUCT, 100);
+				}
+			);
+			final SealedEntity product = EvitaArchivingTest.this.evita.queryCatalog(
+				TEST_CATALOG,
+				session -> {
+					return session.queryOneSealedEntity(
+						query(
+							collection(Entities.PRODUCT),
+							filterBy(entityPrimaryKeyInSet(100), scope(Scope.LIVE, Scope.ARCHIVED)),
+							// not a root `entityPrimaryKeyInSet`, which would narrow the rows read from the storage
+							require(
+								entityFetch(referenceContent(Entities.BRAND, filterBy(not(entityPrimaryKeyInSet(1)))))
+							)
+						)
+					).orElseThrow();
+				}
+			);
+			assertEquals(List.of(2), referencedPrimaryKeys(product, Entities.BRAND));
+		}
+
+		/**
+		 * Fetches the products over both scopes with their categories whose market a filter confined to LIVE admits.
+		 *
+		 * @param market   the admitted market
+		 * @param products the primary keys of the products
+		 * @return the referenced category primary keys by product
+		 */
+		@Nonnull
+		private Map<Integer, List<Integer>> categoriesOfOwners(@Nonnull String market, int... products) {
+			return EvitaArchivingTest.this.evita.queryCatalog(
+				TEST_CATALOG,
+				session -> {
+					final Map<Integer, List<Integer>> result = new TreeMap<>();
+					for (SealedEntity product : session.queryListOfSealedEntities(
+						query(
+							collection(Entities.PRODUCT),
+							filterBy(entityPrimaryKeyInSet(products), scope(Scope.LIVE, Scope.ARCHIVED)),
+							require(
+								entityFetch(
+									referenceContent(
+										Entities.CATEGORY,
+										filterBy(inScope(Scope.LIVE, attributeInSet(ATTRIBUTE_CATEGORY_MARKET, market)))
+									)
+								)
+							)
+						)
+					)) {
+						result.put(
+							product.getPrimaryKeyOrThrowException(), referencedPrimaryKeys(product, Entities.CATEGORY)
+						);
+					}
+					return result;
+				}
+			);
+		}
+
+		/**
+		 * Adds duplicate category references told apart by the country.
+		 *
+		 * @param builder    the product
+		 * @param categories `categoryPk:country` of each reference
+		 * @return the product
+		 */
+		@Nonnull
+		private static EntityBuilder duplicateCategories(
+			@Nonnull EntityBuilder builder,
+			@Nonnull String... categories
+		) {
+			for (String category : categories) {
+				final String[] parts = category.split(":");
+				builder.setOrUpdateReference(
+					Entities.CATEGORY, Integer.parseInt(parts[0]), Functions.alwaysFalse(),
+					whichIs -> whichIs.setAttribute(ATTRIBUTE_COUNTRY, parts[1])
+				);
+			}
+			return builder;
+		}
+
+		/**
+		 * Describes the category references of each product as `categoryPk:country`, sorted.
+		 *
+		 * @param products the products
+		 * @return the descriptions by product
+		 */
+		@Nonnull
+		private static Map<Integer, List<String>> countryCategoriesOfOwners(@Nonnull List<SealedEntity> products) {
+			final Map<Integer, List<String>> result = new TreeMap<>();
+			for (SealedEntity product : products) {
+				result.put(
+					product.getPrimaryKeyOrThrowException(),
+					product.getReferences(Entities.CATEGORY).stream()
+						.map(it -> it.getReferencedPrimaryKey() + ":" + it.getAttribute(ATTRIBUTE_COUNTRY))
+						.sorted()
+						.toList()
+				);
+			}
+			return result;
 		}
 
 		@Test
@@ -1294,38 +2091,69 @@ public class EvitaArchivingTest implements EvitaTestSupport, IndexingTestSupport
 				)
 			);
 
-			assertThrows(
-				ReferenceNotIndexedException.class,
-				() -> EvitaArchivingTest.this.evita.queryCatalog(
-					TEST_CATALOG,
-					session -> {
-						return session.queryList(
-							query(
-								collection(Entities.PRODUCT),
-								filterBy(
-									entityPrimaryKeyInSet(100, 101),
-									entityLocaleEquals(Locale.ENGLISH),
-									scope(Scope.LIVE, Scope.ARCHIVED)
-								),
-								require(
-									entityFetch(
-										attributeContent(ATTRIBUTE_CODE, ATTRIBUTE_NAME),
-										referenceContentWithAttributes(
-											Entities.BRAND,
-											filterBy(attributeInSet(ATTRIBUTE_BRAND_EAN, "123", "456"))
-										),
-										referenceContentWithAttributes(
-											Entities.CATEGORY,
-											filterBy(attributeInSet(ATTRIBUTE_CATEGORY_MARKET, "EU", "US"))
-										),
-										priceContentRespectingFilter()
-									)
-								)
+			// the filter of the fetched references reads each reference row itself, so its
+			// attribute leaves need no index - the rows of the archived product 100 are judged although ARCHIVED
+			// indexes neither the brands nor the categories, and the query is answered instead of refused
+			assertEquals(
+				Map.of(100, List.of("BRAND 1", "CATEGORY 2"), 101, List.of("BRAND 2", "CATEGORY 1")),
+				brandsAndCategoriesOfProducts(
+					filterBy(attributeInSet(ATTRIBUTE_BRAND_EAN, "123", "456")),
+					filterBy(attributeInSet(ATTRIBUTE_CATEGORY_MARKET, "EU", "US"))
+				)
+			);
+			assertEquals(
+				Map.of(100, List.of("CATEGORY 2"), 101, List.of("BRAND 2")),
+				brandsAndCategoriesOfProducts(
+					filterBy(attributeInSet(ATTRIBUTE_BRAND_EAN, "456")),
+					filterBy(attributeInSet(ATTRIBUTE_CATEGORY_MARKET, "EU"))
+				)
+			);
+		}
+
+		/**
+		 * Fetches products 100 and 101 over both scopes in English with their brands and categories the filters admit.
+		 *
+		 * @param brandFilter    the filter of the brand references
+		 * @param categoryFilter the filter of the category references
+		 * @return the admitted references of each product as `BRAND pk` and `CATEGORY pk`, sorted
+		 */
+		@Nonnull
+		private Map<Integer, List<String>> brandsAndCategoriesOfProducts(
+			@Nonnull FilterBy brandFilter,
+			@Nonnull FilterBy categoryFilter
+		) {
+			return EvitaArchivingTest.this.evita.queryCatalog(
+				TEST_CATALOG,
+				session -> {
+					final Map<Integer, List<String>> result = new TreeMap<>();
+					for (SealedEntity product : session.queryListOfSealedEntities(
+						query(
+							collection(Entities.PRODUCT),
+							filterBy(
+								entityPrimaryKeyInSet(100, 101),
+								entityLocaleEquals(Locale.ENGLISH),
+								scope(Scope.LIVE, Scope.ARCHIVED)
 							),
-							SealedEntity.class
+							require(
+								entityFetch(
+									attributeContent(ATTRIBUTE_CODE, ATTRIBUTE_NAME),
+									referenceContentWithAttributes(Entities.BRAND, brandFilter),
+									referenceContentWithAttributes(Entities.CATEGORY, categoryFilter),
+									priceContentRespectingFilter()
+								)
+							)
+						)
+					)) {
+						result.put(
+							product.getPrimaryKeyOrThrowException(),
+							product.getReferences().stream()
+								.map(it -> it.getReferenceName() + " " + it.getReferencedPrimaryKey())
+								.sorted()
+								.toList()
 						);
 					}
-				)
+					return result;
+				}
 			);
 		}
 
@@ -2913,6 +3741,21 @@ public class EvitaArchivingTest implements EvitaTestSupport, IndexingTestSupport
 				() -> queryProductReferenceBy(new Scope[] {scope}, priceInCurrency(CURRENCY_CZK), priceInPriceLists(PRICE_LIST_BASIC))
 			);
 		}
+	}
+
+	/**
+	 * Returns the referenced primary keys of the references of the entity, sorted.
+	 *
+	 * @param entity        the entity
+	 * @param referenceName the reference
+	 * @return the referenced primary keys
+	 */
+	@Nonnull
+	private static List<Integer> referencedPrimaryKeys(@Nonnull SealedEntity entity, @Nonnull String referenceName) {
+		return entity.getReferences(referenceName).stream()
+			.map(ReferenceContract::getReferencedPrimaryKey)
+			.sorted()
+			.toList();
 	}
 
 	@Nullable

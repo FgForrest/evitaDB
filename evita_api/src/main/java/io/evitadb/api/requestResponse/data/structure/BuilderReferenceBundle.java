@@ -42,8 +42,10 @@ import javax.annotation.Nullable;
 import javax.annotation.concurrent.NotThreadSafe;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -90,6 +92,12 @@ class BuilderReferenceBundle {
 	 * Map of primary keys for the references identified by {@link RepresentativeReferenceKey}.
 	 */
 	private final Map<RepresentativeReferenceKey, Integer> repRefKeysToInternalPk;
+	/**
+	 * Additional occupants of a representative key shared temporarily by existing-reference edits. The key's entry in
+	 * {@link #repRefKeysToInternalPk} always names one occupant and the set holds the others, so a set is never
+	 * empty: the key is dropped once its last additional occupant leaves.
+	 */
+	@Nullable private Map<RepresentativeReferenceKey, Set<Integer>> additionalRepresentativeOwners;
 	/**
 	 * Reverse map of representative reference keys for the internal primary keys.
 	 */
@@ -182,6 +190,23 @@ class BuilderReferenceBundle {
 		@Nonnull ReferenceContract upsertedReference,
 		@Nonnull Function<ReferenceKey, ReferenceContract> previousReferenceFetcher
 	) {
+		upsertWithDuplicateReferenceConversion(upsertedReference, previousReferenceFetcher, false);
+	}
+
+	/**
+	 * Registers the reference and optionally lets it share a representative key until the change set is built.
+	 *
+	 * @param upsertedReference the reference to register
+	 * @param previousReferenceFetcher the lookup for an existing reference sharing the business key
+	 * @param allowTemporaryCollision whether this registration may share a representative key
+	 * @throws InvalidMutationException when another reference holds the same representative key and sharing is
+	 *                                  disallowed
+	 */
+	void upsertWithDuplicateReferenceConversion(
+		@Nonnull ReferenceContract upsertedReference,
+		@Nonnull Function<ReferenceKey, ReferenceContract> previousReferenceFetcher,
+		boolean allowTemporaryCollision
+	) {
 		final ReferenceKey referenceKey = upsertedReference.getReferenceKey();
 		Assert.isPremiseValid(
 			!referenceKey.isUnknownReference(),
@@ -189,7 +214,7 @@ class BuilderReferenceBundle {
 		);
 		final RepresentativeReferenceKey rrk = this.internalPkToRepRefKeys.get(referenceKey.internalPrimaryKey());
 		if (rrk != null && rrk.representativeAttributeValues().length > 0) {
-			upsertDuplicateReference(upsertedReference);
+			upsertDuplicateReference(upsertedReference, allowTemporaryCollision);
 		} else {
 			final Integer genericInternalPk = this.repRefKeysToInternalPk.get(
 				new RepresentativeReferenceKey(
@@ -201,33 +226,44 @@ class BuilderReferenceBundle {
 				upsertNonDuplicateReference(upsertedReference);
 			} else if (genericInternalPk == 0) {
 				// zero in the map means that there are duplicates for this generic key
-				upsertDuplicateReference(upsertedReference);
+				upsertDuplicateReference(upsertedReference, allowTemporaryCollision);
 			} else if (!genericInternalPk.equals(referenceKey.internalPrimaryKey())) {
 				// the conversion registers the upserted reference as a duplicate on its own
 				convertToDuplicateReference(
 					upsertedReference,
 					previousReferenceFetcher.apply(
 						new ReferenceKey(referenceKey.referenceName(), referenceKey.primaryKey(), genericInternalPk)
-					)
+					),
+					allowTemporaryCollision
 				);
 			}
 		}
 	}
 
 	/**
-	 * Adds the provided reference to the internal structure as a duplicate.
-	 * This method checks whether the reference's internal primary key is already
-	 * associated with the representative reference key. If a duplicate reference is detected
-	 * with differing internal primary keys, the method will roll back the change and throw
-	 * an exception to signal the duplication issue.
+	 * Registers the reference as a duplicate under the representative key derived from its current attribute values.
+	 * A reference registered before under another key releases that key. The bundle is left unchanged when the key
+	 * is held by another reference.
 	 *
-	 * @param reference the reference object being added, must not be null.
-	 *                  This reference should uniquely identify itself with an internal
-	 *                  primary key and representative attributes. The method ensures proper
-	 *                  handling of duplicates within the internal structure.
+	 * @param reference the reference to register, identified by its internal primary key
+	 * @throws InvalidMutationException when another reference already holds the same representative key
 	 */
 	public void upsertDuplicateReference(
 		@Nonnull ReferenceContract reference
+	) {
+		upsertDuplicateReference(reference, false);
+	}
+
+	/**
+	 * Registers one duplicate under its current representative key.
+	 *
+	 * @param reference the reference to register
+	 * @param allowTemporaryCollision whether the key may be shared until the builder's change set is built
+	 * @throws InvalidMutationException when the key is already occupied and sharing is disallowed
+	 */
+	void upsertDuplicateReference(
+		@Nonnull ReferenceContract reference,
+		boolean allowTemporaryCollision
 	) {
 		Assert.isPremiseValid(
 			this.representativeAttributeDefinition != null,
@@ -244,40 +280,60 @@ class BuilderReferenceBundle {
 			referenceKey,
 			this.representativeAttributeDefinition.getRepresentativeValues(reference)
 		);
-		final Integer previousValue = this.repRefKeysToInternalPk.put(rrk, internalPk);
+		final Integer previousValue = this.repRefKeysToInternalPk.putIfAbsent(rrk, internalPk);
 		if (previousValue != null && !previousValue.equals(internalPk)) {
-			// rollback the change
-			this.repRefKeysToInternalPk.put(rrk, previousValue);
-			// this is a problem - we have two different references with the same representative keys
-			throw new InvalidMutationException(
-				"Cannot add duplicate reference `" + reference.getReferenceName() +
-					"` with the same representative attributes " + Arrays.toString(
-					rrk.representativeAttributeValues()) +
-					" as it would be indistinguishable from existing reference with internal id " +
-					previousValue + "!"
-			);
-		} else {
-			final RepresentativeReferenceKey previousRRK = this.internalPkToRepRefKeys.put(internalPk, rrk);
-			// the reference might have been registered under a different representative key before and that
-			// stale key needs to be dropped - but never the key we have just written, otherwise the reference
-			// would silently lose its slot and an indistinguishable twin could take it over
-			if (previousRRK != null && !previousRRK.equals(rrk)) {
-				final Integer removedPk = this.repRefKeysToInternalPk.remove(previousRRK);
-				Assert.isPremiseValid(
-					removedPk == null || removedPk == internalPk,
-					() -> "Inconsistent internal structure!"
+			if (!allowTemporaryCollision) {
+				throw new InvalidMutationException(
+					"Cannot add duplicate reference `" + rrk.referenceName() + "` to target " + rrk.primaryKey() +
+						" with the same representative attributes " +
+						Arrays.deepToString(rrk.representativeAttributeValues()) +
+						" as it would be indistinguishable from existing reference with internal id " +
+						previousValue + "!"
 				);
 			}
-			// only an internal primary key the bundle has not seen before adds to the number of references
-			// the reference key holds - builders re-register a reference on every commit, and re-registering
-			// or re-keying a reference the bundle already knows must leave the count alone
-			if (previousRRK == null) {
-				this.usedReferenceKeys.compute(
-					rrk.referenceKey(),
-					(rk, cardinality) -> cardinality == null ? 1 : cardinality + 1
-				);
+			if (this.additionalRepresentativeOwners == null) {
+				this.additionalRepresentativeOwners = CollectionUtils.createHashMap(2);
 			}
+			this.additionalRepresentativeOwners.computeIfAbsent(rrk, key -> CollectionUtils.createLinkedHashSet(2))
+				.add(internalPk);
 		}
+		final RepresentativeReferenceKey previousRRK = this.internalPkToRepRefKeys.put(internalPk, rrk);
+		if (previousRRK == null) {
+			this.usedReferenceKeys.merge(rrk.referenceKey(), 1, Integer::sum);
+		} else if (!previousRRK.equals(rrk)) {
+			Assert.isPremiseValid(
+				removeRepresentativeOwner(previousRRK, internalPk) ||
+					!this.repRefKeysToInternalPk.containsKey(previousRRK),
+				"Inconsistent internal structure!"
+			);
+		}
+	}
+
+	/**
+	 * Releases one owner of a representative key and keeps any other owner of that key registered.
+	 *
+	 * @param key the representative key to release
+	 * @param internalPk the internal key of the reference leaving the slot
+	 * @return whether the reference was registered under the key
+	 */
+	private boolean removeRepresentativeOwner(@Nonnull RepresentativeReferenceKey key, int internalPk) {
+		final Set<Integer> others = this.additionalRepresentativeOwners == null ?
+			null : this.additionalRepresentativeOwners.get(key);
+		if (others == null) {
+			return this.repRefKeysToInternalPk.remove(key, internalPk);
+		}
+		final Integer owner = this.repRefKeysToInternalPk.get(key);
+		if (owner != null && owner == internalPk) {
+			final Iterator<Integer> iterator = others.iterator();
+			this.repRefKeysToInternalPk.put(key, iterator.next());
+			iterator.remove();
+		} else if (!others.remove(internalPk)) {
+			return false;
+		}
+		if (others.isEmpty()) {
+			this.additionalRepresentativeOwners.remove(key);
+		}
+		return true;
 	}
 
 	/**
@@ -353,6 +409,23 @@ class BuilderReferenceBundle {
 		@Nonnull ReferenceContract reference,
 		@Nonnull ReferenceContract previousReference
 	) {
+		convertToDuplicateReference(reference, previousReference, false);
+	}
+
+	/**
+	 * Promotes a business key to duplicate mode and registers the incoming reference.
+	 *
+	 * @param reference the incoming reference
+	 * @param previousReference the reference already registered for the business key
+	 * @param allowTemporaryCollision whether the incoming and previous references may temporarily share a key
+	 * @throws InvalidMutationException when the previous reference holds the same representative key and sharing is
+	 *                                  disallowed
+	 */
+	void convertToDuplicateReference(
+		@Nonnull ReferenceContract reference,
+		@Nonnull ReferenceContract previousReference,
+		boolean allowTemporaryCollision
+	) {
 		final ReferenceKey referenceKey = reference.getReferenceKey();
 		Assert.isPremiseValid(
 			!referenceKey.isUnknownReference(),
@@ -388,7 +461,7 @@ class BuilderReferenceBundle {
 			this.internalPkToRepRefKeys.remove(genericInternalPk);
 			this.internalPkToRepRefKeys.put(previousRefInternalPk, newRRK);
 			// now we can add the new duplicate reference
-			upsertDuplicateReference(reference);
+			upsertDuplicateReference(reference, allowTemporaryCollision);
 		} else {
 			throw new GenericEvitaInternalError(
 				"Insertion should produce duplicate reference, but it did not!"
@@ -477,8 +550,7 @@ class BuilderReferenceBundle {
 			referenceKey,
 			this.representativeAttributeDefinition.getRepresentativeValues(reference)
 		);
-		final Integer removedPk = this.repRefKeysToInternalPk.remove(rrk);
-		if (removedPk == null || removedPk != internalPk) {
+		if (!removeRepresentativeOwner(rrk, internalPk)) {
 			throw new GenericEvitaInternalError(
 				"Reference " + referenceKey + " is not present in the structure!"
 			);
@@ -622,7 +694,7 @@ class BuilderReferenceBundle {
 	 * @return the initialized or newly constructed RepresentativeAttributeDefinition instance.
 	 */
 	@Nonnull
-	private RepresentativeAttributeDefinition getInitializedRepresentativeAttributeDefinition(
+	RepresentativeAttributeDefinition getInitializedRepresentativeAttributeDefinition(
 		@Nonnull ReferenceContract reference
 	) {
 		if (this.representativeAttributeDefinition == null) {

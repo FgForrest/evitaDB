@@ -23,6 +23,7 @@
 
 package io.evitadb.api.requestResponse.schema.dto;
 
+import io.evitadb.annotation.Internal;
 import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.exception.SchemaAlteringException;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;
@@ -33,6 +34,7 @@ import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexType;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
+import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract.AttributeElement;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedHistogramIndexDefinition;
@@ -292,6 +294,88 @@ public sealed class ReferenceSchema implements ReferenceSchemaContract permits R
 	}
 
 	/**
+	 * Fills in the default component set for every indexed scope the given map does not already cover.
+	 *
+	 * An indexed scope with no components is not a half-configured reference but a **silent** one: the indexed
+	 * components are what decide whether reduced indexes are built at all, while
+	 * {@link ReferenceIndexType} only governs how much is mirrored into them. Such a scope reports itself indexed,
+	 * resolves queries against whatever indexes already existed, and quietly indexes nothing written afterwards.
+	 *
+	 * An explicit component array is taken verbatim, so a reference already carrying components in one scope and then
+	 * indexed in a second would hand the second scope an index type and no components. Defaulting per scope rather
+	 * than only when the whole array is absent closes that, and cannot overwrite anything a caller asked for - it only
+	 * fills scopes the caller left empty.
+	 *
+	 * When `previousSchema` is given, the scopes it was already stored with and indexed nothing in are left alone - see
+	 * {@link #mayDefaultComponentsInScope}. Defaulting is a completion of what a caller declares, never a repair of what
+	 * a catalog stored.
+	 *
+	 * Returns the same map instance when every indexed scope is already covered (allocation-free happy path).
+	 *
+	 * @param indexedComponentsInScopes the components map to complete
+	 * @param indexedScopes             the index type per scope
+	 * @param previousSchema            the reference as it was before the mutation being applied, or `null` when the
+	 *                                  reference is being created
+	 * @return a completed copy, or the original map when nothing had to be filled in
+	 */
+	@Internal("change the indexing of a reference through the entity schema builder - this backs SetReferenceSchemaIndexedMutation")
+	@Nonnull
+	public static Map<Scope, Set<ReferenceIndexedComponents>> withDefaultsForUncoveredScopes(
+		@Nonnull Map<Scope, Set<ReferenceIndexedComponents>> indexedComponentsInScopes,
+		@Nonnull Map<Scope, ReferenceIndexType> indexedScopes,
+		@Nullable ReferenceSchemaContract previousSchema
+	) {
+		EnumMap<Scope, Set<ReferenceIndexedComponents>> completed = null;
+		for (final Map.Entry<Scope, ReferenceIndexType> entry : indexedScopes.entrySet()) {
+			final Scope scope = entry.getKey();
+			if (entry.getValue() == ReferenceIndexType.NONE ||
+				(previousSchema != null && !mayDefaultComponentsInScope(previousSchema, scope))) {
+				continue;
+			}
+			final Set<ReferenceIndexedComponents> declared = indexedComponentsInScopes.get(scope);
+			if (declared != null && !declared.isEmpty()) {
+				continue;
+			}
+			if (completed == null) {
+				completed = new EnumMap<>(Scope.class);
+				completed.putAll(indexedComponentsInScopes);
+			}
+			completed.put(
+				scope,
+				Collections.unmodifiableSet(EnumSet.of(ReferenceIndexedComponents.REFERENCED_ENTITY))
+			);
+		}
+		return completed == null ? indexedComponentsInScopes : completed;
+	}
+
+	/**
+	 * Tells whether a mutation of `previousSchema` may complete `scope` with the default component set when it leaves
+	 * the scope without components.
+	 *
+	 * It may not when `previousSchema` is already indexed in the scope with no component at all. Such a scope never
+	 * indexed anything - it is the shape catalogs stored before the default was filled in still carry - so completing
+	 * it would make it claim {@link ReferenceIndexedComponents#REFERENCED_ENTITY} over indexes that were never built,
+	 * and a change to some other scope of the reference would quietly silence both the schema rule in `validate()` and
+	 * the query guard that exist to refuse it. The scope keeps what it stored until the component is asked for
+	 * explicitly; every other scope - newly indexed, or indexed with components the mutation dropped - is eligible.
+	 *
+	 * @param previousSchema the reference as it was before the mutation
+	 * @param scope          the scope the mutation leaves without components
+	 * @return `true` when the default component set may be filled into the scope
+	 */
+	static boolean mayDefaultComponentsInScope(
+		@Nonnull ReferenceSchemaContract previousSchema,
+		@Nonnull Scope scope
+	) {
+		if (previousSchema instanceof ReflectedReferenceSchemaContract reflected && !reflected.isReflectedReferenceAvailable()) {
+			// a reflected reference that was never bound resolves neither inherited scopes nor inherited components
+			// (asking throws) - and it cannot have indexed anything yet, so there is no stored shape to preserve
+			return true;
+		}
+		return !previousSchema.isIndexedInScope(scope) || !previousSchema.getIndexedComponents(scope).isEmpty();
+	}
+
+	/**
 	 * Resolves the indexed components map from an optional
 	 * array of scoped indexed components. When the array
 	 * is non-null, it is converted; otherwise, the default
@@ -309,7 +393,9 @@ public sealed class ReferenceSchema implements ReferenceSchemaContract permits R
 		@Nonnull Map<Scope, ReferenceIndexType> indexedScopesMap
 	) {
 		return indexedComponentsInScopes != null
-			? toIndexedComponentsEnumMap(indexedComponentsInScopes)
+			? withDefaultsForUncoveredScopes(
+				toIndexedComponentsEnumMap(indexedComponentsInScopes), indexedScopesMap, null
+			)
 			: defaultIndexedComponents(indexedScopesMap);
 	}
 
@@ -854,6 +940,70 @@ public sealed class ReferenceSchema implements ReferenceSchemaContract permits R
 		}
 	}
 
+	/**
+	 * Reports every scope in which the reference is indexed without
+	 * {@link ReferenceIndexedComponents#REFERENCED_ENTITY} among its indexed components.
+	 *
+	 * The entity component builds the reduced entity indexes, and every query over a reference reads that index
+	 * family and nothing else - `referenceHaving`, `hierarchyWithin`, `hierarchyOfReference`, `referenceContent` with
+	 * a filter, `referenceProperty` ordering and `histogramHaving`. A scope indexed for
+	 * {@link ReferenceIndexedComponents#REFERENCED_GROUP_ENTITY} alone, or with no component at all, reports itself
+	 * indexed while every one of those queries answers it with nothing. Answering them from the group family instead
+	 * is not possible: rows without a group are indexed nowhere in it, and one group partition fuses the rows of an
+	 * owner, so row-local conditions cannot be told apart there.
+	 *
+	 * **Call this from `validate()` only, never from construction.** Construction-time validation also runs when a
+	 * stored catalog is loaded - on WAL replay of a `CreateReferenceSchemaMutation` and on rebinding a reflected
+	 * reference to the reference it reflects - and catalogs written before this rule existed store the refused
+	 * shapes. They must keep loading; the query engine refuses the queries it cannot answer over them instead.
+	 *
+	 * The effective (inheritance-resolved) getters are used, so a reflected reference must be bound to the reference
+	 * it reflects before it is passed here.
+	 *
+	 * @param referenceSchema the reference to check, with its indexed scopes and components resolved
+	 * @param entityType      name of the entity type owning the reference, quoted in the messages
+	 * @return one error message per offending scope, in {@link Scope} declaration order; empty when the reference is
+	 *         valid
+	 */
+	@Nonnull
+	static Stream<String> validateEntityComponentIndexed(
+		@Nonnull ReferenceSchemaContract referenceSchema,
+		@Nonnull String entityType
+	) {
+		Stream<String> errors = Stream.empty();
+		for (Scope scope : Scope.values()) {
+			if (!referenceSchema.isIndexedInScope(scope)) {
+				continue;
+			}
+			final Set<ReferenceIndexedComponents> components = referenceSchema.getIndexedComponents(scope);
+			if (!components.contains(ReferenceIndexedComponents.REFERENCED_ENTITY)) {
+				final String fix = referenceSchema instanceof ReflectedReferenceSchemaContract reflected &&
+					reflected.isIndexedComponentsInherited() ?
+					"The components are inherited from reference `" + reflected.getReflectedReferenceName() +
+						"` of entity `" + reflected.getReferencedEntityType() + "`, which carries no " +
+						"`REFERENCED_ENTITY` in scope `" + scope + "` - declare the indexed components of reference `" +
+						referenceSchema.getName() + "` explicitly, with `REFERENCED_ENTITY` in scope `" + scope +
+						"`, or index reference `" + reflected.getReflectedReferenceName() + "` in that scope with it." :
+					"Add `REFERENCED_ENTITY` to `indexedComponentsInScopes` of reference `" +
+						referenceSchema.getName() + "` in scope `" + scope + "`.";
+				errors = Stream.concat(
+					errors,
+					Stream.of(
+						"Reference `" + referenceSchema.getName() + "` of entity `" + entityType +
+							"` is indexed in scope `" + scope + "` with indexed components " + components +
+							", which lack `REFERENCED_ENTITY`. Every scope a reference is indexed in must contain " +
+							"`REFERENCED_ENTITY` - it builds the reduced entity indexes every query over the " +
+							"reference reads, so without it those queries could never match anything. " + fix +
+							" On a collection that already holds data the change does not index the entities " +
+							"already stored - they are indexed only as they are written - so data written before it " +
+							"stays invisible to queries over the reference until it is written again."
+					)
+				);
+			}
+		}
+		return errors;
+	}
+
 	protected ReferenceSchema(
 		@Nonnull String name,
 		@Nonnull Map<NamingConvention, String> nameVariants,
@@ -1146,11 +1296,12 @@ public sealed class ReferenceSchema implements ReferenceSchemaContract permits R
 			}
 		}
 
-		// grouped-reference histograms live in the group ReducedGroupEntityIndex; without
-		// REFERENCED_GROUP_ENTITY on indexedComponents the engine never creates that index
-		// and every histogram value is silently dropped. Validate the final post-mutation
-		// state here — individual mutations (Create, ModifyGroup, SetIndexed, SetBucketed)
-		// can each leave the schema temporarily inconsistent on the way to a valid result,
+		// grouped-reference histograms live in the histogram store of each group, but both sides depend
+		// on the group-type index that REFERENCED_GROUP_ENTITY on indexedComponents creates - the reader
+		// finds the groups there, and an entity's own write refuses a value whose group that index does
+		// not track, so without the component no grouped histogram can be filled or read.
+		// Validate the final post-mutation state here — individual mutations (Create, ModifyGroup,
+		// SetIndexed, SetBucketed) can each leave the schema temporarily inconsistent on the way to a valid result,
 		// so the invariant is enforced once at session commit rather than per-mutation.
 		if (this.referencedGroupType != null) {
 			for (final Map.Entry<Scope, Map<String, HistogramIndexDefinition>> entry : this.bucketedInScopes.entrySet()) {
@@ -1177,6 +1328,11 @@ public sealed class ReferenceSchema implements ReferenceSchemaContract permits R
 				}
 			}
 		}
+
+		referenceErrors = Stream.concat(
+			referenceErrors,
+			validateEntityComponentIndexed(this, entitySchema.getName())
+		);
 
 		referenceErrors = Stream.concat(
 			referenceErrors,

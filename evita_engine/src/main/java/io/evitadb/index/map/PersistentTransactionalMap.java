@@ -29,11 +29,13 @@ import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
 import io.evitadb.core.transaction.memory.TransactionalLayerProducer;
 import io.evitadb.core.transaction.memory.TransactionalStateProducer;
 import io.evitadb.core.transaction.memory.TransactionalObjectVersion;
+import io.evitadb.core.transaction.memory.WarmUpSavepoint;
 import io.evitadb.dataType.champ.ChampMap;
 import io.evitadb.index.map.TransactionalMap.TransactionalMemoryEntrySet;
 import io.evitadb.index.map.TransactionalMap.TransactionalMemoryKeySet;
 import io.evitadb.index.map.TransactionalMap.TransactionalMemoryValues;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.VMLayout;
 import lombok.Getter;
 
 import javax.annotation.Nonnull;
@@ -49,6 +51,8 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
+import java.util.function.ToLongFunction;
 
 import static io.evitadb.core.transaction.Transaction.getTransactionalLayerMaintainer;
 import static io.evitadb.core.transaction.Transaction.getTransactionalMemoryLayerIfExists;
@@ -163,6 +167,37 @@ public class PersistentTransactionalMap<K, V> implements Map<K, V>,
 	}
 
 	/**
+	 * Returns an immutable {@link ChampMap} view of the current state **without publishing it**, for a reader that
+	 * wants a stable snapshot and must not disturb the map it is reading.
+	 *
+	 * This is the read-path counterpart of {@link #sealed()}, and the difference matters only while the state is
+	 * still thawed. `sealed()` writes the frozen map back into `state`, which is right on the commit path - the next
+	 * transactional touch then finds it already sealed - but wrong for a reader:
+	 *
+	 * - it would make the **next** non-transactional write thaw the map again, an `O(N)` copy, so a reader alternating
+	 *   with warm-up writes turns each of them into a full rebuild;
+	 * - and publishing a snapshot built by iterating a `HashMap` that another thread is still writing to would
+	 *   overwrite `state` with a map missing whatever landed during the iteration, losing committed entries.
+	 *
+	 * Callers on the commit path must keep using {@link #sealed()} - a reader's snapshot is deliberately not
+	 * memoized, so relying on this to make later seals cheap would silently rebuild every time.
+	 *
+	 * A snapshot taken while another thread performs a non-transactional write may still fail loudly with
+	 * {@link java.util.ConcurrentModificationException} rather than silently, which is the intended trade: the
+	 * failure is confined to the reader instead of corrupting the map every other caller shares. A reader that must
+	 * not fail - the management surface - retries instead, through {@code ManagementReads#snapshotOf}, which keeps
+	 * this method loud for everyone else.
+	 *
+	 * @return an immutable view of the current state
+	 */
+	@Nonnull
+	public ChampMap<K, V> snapshot() {
+		final Map<K, V> current = this.state;
+		return current instanceof ChampMap ?
+			(ChampMap<K, V>) current : ChampMap.from(current);
+	}
+
+	/**
 	 * Returns the state as a mutable {@link HashMap}, thawing a sealed {@link ChampMap} once (`O(N)` copy)
 	 * if necessary. Used by the non-transactional write path so warm-up keeps `HashMap` throughput.
 	 *
@@ -180,6 +215,59 @@ public class PersistentTransactionalMap<K, V> implements Map<K, V>,
 	}
 
 	/* ===========================================================================================
+	 * Heap accounting.
+	 * =========================================================================================== */
+
+	/**
+	 * Returns the heap this map occupies, in bytes — this decorator plus the committed state beneath it, priced by
+	 * the two supplied sizers.
+	 *
+	 * The figure covers the **committed** structure only. A diff layer is owned by the transaction that opened it,
+	 * lives in transactional memory rather than here, and disappears at commit or rollback, so charging it to the map
+	 * would report a footprint that vanishes without the map changing.
+	 *
+	 * What the state costs depends on which of the two modes it is in, and the difference is real rather than an
+	 * artefact: a thawed {@link HashMap} buffer owns a bucket table and a node per entry, while a sealed
+	 * {@link ChampMap} owns a trie whose untouched sub-tries are shared with the previous version — and an *empty*
+	 * sealed map costs nothing at all, because sealing an empty map yields the JVM-wide {@link ChampMap#empty()}
+	 * singleton that no caller owns.
+	 *
+	 * @param keySizer   prices one key, or returns `0` when this map does not own it
+	 * @param valueSizer prices one value, or returns `0` when this map does not own it
+	 * @return the owned heap footprint in bytes, including alignment padding
+	 */
+	public long getHeapSizeInBytes(
+		@Nonnull ToLongFunction<? super K> keySizer,
+		@Nonnull ToLongFunction<? super V> valueSizer
+	) {
+		final VMLayout layout = VMLayout.current();
+		// id + the state slot
+		return layout.sizeOfObject(Long.BYTES + layout.referenceSize())
+			+ getStateHeapSizeInBytes(keySizer, valueSizer);
+	}
+
+	/**
+	 * Returns the heap of the backing state alone — everything {@link #getHeapSizeInBytes} counts except this
+	 * decorator's own object. Split out because {@link PersistentTransactionalProducerMap} carries a lambda that a
+	 * JOL walk cannot enter, so its own object has to be asserted by a separate, shallow measurement.
+	 *
+	 * @param keySizer   prices one key, or returns `0` when this map does not own it
+	 * @param valueSizer prices one value, or returns `0` when this map does not own it
+	 * @return the heap footprint of the backing state in bytes
+	 */
+	long getStateHeapSizeInBytes(
+		@Nonnull ToLongFunction<? super K> keySizer,
+		@Nonnull ToLongFunction<? super V> valueSizer
+	) {
+		// `this.state` directly, and deliberately neither `sealed()` nor `snapshot()`. `sealed()` writes the frozen
+		// map back into the field, so measuring a warm-up buffer would turn the next write into an O(N) thaw - a
+		// monitoring call that silently degrades the write path it is watching. `snapshot()` publishes nothing but
+		// still builds a whole throw-away trie per call. One volatile read, then dispatch on the concrete type,
+		// which IS the mode
+		return MapHeapSize.sizeOf(this.state, keySizer, valueSizer);
+	}
+
+	/* ===========================================================================================
 	 * TransactionalLayerCreator / TransactionalLayerProducer contract.
 	 * =========================================================================================== */
 
@@ -194,6 +282,19 @@ public class PersistentTransactionalMap<K, V> implements Map<K, V>,
 	@Override
 	public MapChanges<K, V> createLayer() {
 		return new MapChanges<>(sealed());
+	}
+
+	/**
+	 * The delegate branch journals PER OPERATION through {@link WarmUpMapJournal}, which records the entry each write
+	 * overwrites (value plus presence) before applying it — the same granularity as {@link TransactionalMap}, chosen
+	 * for the same reason: the whole-state pre-image of the accumulated base map is the rollback cliff the journal
+	 * strategy exists to avoid.
+	 *
+	 * @return always `true` — see above
+	 */
+	@Override
+	public boolean supportsWarmUpRollback() {
+		return true;
 	}
 
 	/**
@@ -286,27 +387,72 @@ public class PersistentTransactionalMap<K, V> implements Map<K, V>,
 	@Override
 	public Set<K> keySet() {
 		final MapChanges<K, V> layer = getTransactionalMemoryLayerIfExists(this);
-		return layer == null ?
-			this.state.keySet() :
-			new TransactionalMemoryKeySet<>(layer, this, getTransactionalLayerMaintainer());
+		if (layer != null) {
+			return new TransactionalMemoryKeySet<>(layer, this, getTransactionalLayerMaintainer());
+		}
+		final Map<K, V> current = this.state;
+		return warmUpWritesNeedJournaling(current) ? WarmUpMapJournal.keySet(current) : current.keySet();
 	}
 
 	@Nonnull
 	@Override
 	public Collection<V> values() {
 		final MapChanges<K, V> layer = getTransactionalMemoryLayerIfExists(this);
-		return layer == null ?
-			this.state.values() :
-			new TransactionalMemoryValues<>(layer, this, getTransactionalLayerMaintainer());
+		if (layer != null) {
+			return new TransactionalMemoryValues<>(layer, this, getTransactionalLayerMaintainer());
+		}
+		final Map<K, V> current = this.state;
+		return warmUpWritesNeedJournaling(current) ? WarmUpMapJournal.values(current) : current.values();
 	}
 
 	@Nonnull
 	@Override
 	public Set<Entry<K, V>> entrySet() {
 		final MapChanges<K, V> layer = getTransactionalMemoryLayerIfExists(this);
-		return layer == null ?
-			this.state.entrySet() :
-			new TransactionalMemoryEntrySet<>(layer, this);
+		if (layer != null) {
+			return new TransactionalMemoryEntrySet<>(layer, this);
+		}
+		final Map<K, V> current = this.state;
+		return warmUpWritesNeedJournaling(current) ? WarmUpMapJournal.entrySet(current) : current.entrySet();
+	}
+
+	/**
+	 * Resolves whether a collection view over the given state has to be handed out journaled — i.e. whether a warm-up
+	 * savepoint is open AND the state is the thawed buffer, whose views can actually be written through.
+	 *
+	 * A **sealed** state is deliberately excluded. {@link ChampMap} hands out immutable views, so a write through one
+	 * throws today and leaves nothing to revert; wrapping it would journal an inverse for a mutation that never
+	 * happened, and that inverse would itself throw when the rollback replayed it — turning a caller's
+	 * `UnsupportedOperationException` into a failed rollback, which costs the whole bulk load.
+	 *
+	 * @param state the state a view is about to be taken over
+	 * @return `true` when the view must journal the writes made through it
+	 */
+	private static boolean warmUpWritesNeedJournaling(@Nonnull Map<?, ?> state) {
+		return !(state instanceof ChampMap) && WarmUpSavepoint.getIfOpen() != null;
+	}
+
+	/**
+	 * Walks every entry of the map, handing each to `action`.
+	 *
+	 * **Overridden to stay allocation-free outside a transaction**, which the {@link Map} default is not - see
+	 * {@link TransactionalMap#forEach} for why an accessor a flush path reaches a map through costs sixteen retained
+	 * bytes per index rather than nothing. The gain applies while the state is a thawed {@link HashMap}, which is what
+	 * a cold-loaded catalog holds; a sealed {@link ChampMap} builds a throwaway entry-set view either way, and that
+	 * one is garbage rather than a permanent tenant of the map.
+	 *
+	 * @param action invoked once per entry with its key and value
+	 */
+	@Override
+	public void forEach(@Nonnull BiConsumer<? super K, ? super V> action) {
+		final MapChanges<K, V> layer = getTransactionalMemoryLayerIfExists(this);
+		if (layer == null) {
+			this.state.forEach(action);
+		} else {
+			for (final Entry<K, V> entry : new TransactionalMemoryEntrySet<>(layer, this)) {
+				action.accept(entry.getKey(), entry.getValue());
+			}
+		}
 	}
 
 	/* ===========================================================================================
@@ -327,7 +473,13 @@ public class PersistentTransactionalMap<K, V> implements Map<K, V>,
 		if (layer == null) {
 			Assert.notNull(key, "Null keys are not supported in transactional maps!");
 			Assert.notNull(value, "Null values are not supported in persistent transactional maps!");
-			return thawed().put(key, value);
+			final WarmUpSavepoint savepoint = WarmUpSavepoint.getIfOpen();
+			final Map<K, V> priorState = this.state;
+			final Map<K, V> mutable = thawed();
+			if (savepoint != null) {
+				journalWarmUpWrite(savepoint, priorState, mutable, key);
+			}
+			return mutable.put(key, value);
 		} else {
 			return layer.put(key, value);
 		}
@@ -345,7 +497,14 @@ public class PersistentTransactionalMap<K, V> implements Map<K, V>,
 		Assert.notNull(key, "Null keys are not supported in transactional maps!");
 		final MapChanges<K, V> layer = Transaction.getOrCreateTransactionalMemoryLayer(this);
 		if (layer == null) {
-			return thawed().remove(key);
+			final WarmUpSavepoint savepoint = WarmUpSavepoint.getIfOpen();
+			final Map<K, V> priorState = this.state;
+			final Map<K, V> mutable = thawed();
+			if (savepoint != null) {
+				//noinspection unchecked
+				journalWarmUpWrite(savepoint, priorState, mutable, (K) key);
+			}
+			return mutable.remove(key);
 		} else {
 			return layer.remove(key);
 		}
@@ -355,7 +514,18 @@ public class PersistentTransactionalMap<K, V> implements Map<K, V>,
 	public void putAll(@Nonnull Map<? extends K, ? extends V> t) {
 		final MapChanges<K, V> layer = Transaction.getOrCreateTransactionalMemoryLayer(this);
 		if (layer == null) {
+			final WarmUpSavepoint savepoint = WarmUpSavepoint.getIfOpen();
+			final Map<K, V> priorState = this.state;
 			final Map<K, V> mutable = thawed();
+			if (savepoint != null) {
+				if (priorState == mutable) {
+					for (final Entry<? extends K, ? extends V> entry : t.entrySet()) {
+						WarmUpMapJournal.journalSlot(savepoint, mutable, entry.getKey());
+					}
+				} else {
+					journalStateRestore(savepoint, priorState);
+				}
+			}
 			for (final Entry<? extends K, ? extends V> entry : t.entrySet()) {
 				Assert.notNull(entry.getKey(), "Null keys are not supported in transactional maps!");
 				Assert.notNull(entry.getValue(), "Null values are not supported in persistent transactional maps!");
@@ -372,6 +542,12 @@ public class PersistentTransactionalMap<K, V> implements Map<K, V>,
 	public void clear() {
 		final MapChanges<K, V> layer = Transaction.getOrCreateTransactionalMemoryLayer(this);
 		if (layer == null) {
+			final WarmUpSavepoint savepoint = WarmUpSavepoint.getIfOpen();
+			if (savepoint != null) {
+				// nothing has to be copied: the clear does not empty the buffer, it swaps a fresh one in, so putting
+				// the outgoing reference back is already an absolute O(1) restore of every entry
+				journalStateRestore(savepoint, this.state);
+			}
 			// a fresh mutable buffer keeps subsequent non-transactional warm-up writes O(1)
 			this.state = new HashMap<>();
 		} else {
@@ -380,6 +556,51 @@ public class PersistentTransactionalMap<K, V> implements Map<K, V>,
 					.orElseThrow(() -> new IllegalStateException("Transactional layer must be present!"))
 			);
 		}
+	}
+
+	/**
+	 * Records the inverse of a warm-up write about to change one key, choosing between the two forms the two-state
+	 * representation makes possible.
+	 *
+	 * When the state was already **thawed**, the buffer being written *is* the pre-mutation state, so only the one slot
+	 * the write overwrites can be captured — a copy of the buffer would be the accumulated base structure and would
+	 * reintroduce the per-entity rollback cliff.
+	 *
+	 * When the write **thawed a sealed snapshot**, the far better inverse is available for free: that snapshot is an
+	 * immutable {@link ChampMap} that nothing can subsequently change, so putting its reference back restores every
+	 * entry at once. Capturing the slot as well would be redundant, and would in fact restore it into a buffer the
+	 * reference swap is about to discard.
+	 *
+	 * Either way the inverse also normalizes the sealed-vs-thawed MODE back to what it was, which is what keeps a
+	 * {@link #sealed()} call landing in the middle of a savepoint from making the rollback incomplete.
+	 *
+	 * @param savepoint  the open savepoint to record into
+	 * @param priorState the state as it was BEFORE {@link #thawed()} ran
+	 * @param mutable    the thawed buffer the write will be applied to
+	 * @param key        the key whose slot is about to change
+	 */
+	private void journalWarmUpWrite(
+		@Nonnull WarmUpSavepoint savepoint,
+		@Nonnull Map<K, V> priorState,
+		@Nonnull Map<K, V> mutable,
+		K key
+	) {
+		if (priorState == mutable) {
+			WarmUpMapJournal.journalSlot(savepoint, mutable, key);
+		} else {
+			journalStateRestore(savepoint, priorState);
+		}
+	}
+
+	/**
+	 * Pushes an inverse that puts the given state reference back, restoring both the contents (when the reference is a
+	 * sealed, immutable snapshot) and the sealed-vs-thawed mode.
+	 *
+	 * @param savepoint  the open savepoint to record into
+	 * @param priorState the state reference to reinstate
+	 */
+	private void journalStateRestore(@Nonnull WarmUpSavepoint savepoint, @Nonnull Map<K, V> priorState) {
+		savepoint.push(() -> this.state = priorState);
 	}
 
 	/* ===========================================================================================

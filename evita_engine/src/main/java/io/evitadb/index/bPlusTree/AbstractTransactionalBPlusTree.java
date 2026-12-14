@@ -73,15 +73,15 @@ public abstract class AbstractTransactionalBPlusTree implements Serializable {
 	/**
 	 * Maximum number of keys per leaf node. Use odd number. The number of children in internal nodes is one more.
 	 */
-	@Getter protected final int internalNodeBlockSize;
+	protected final int internalNodeBlockSize;
 	/**
 	 * Minimum number of keys per internal node. Controls branching factor for internal nodes.
 	 */
-	@Getter protected final int minInternalNodeBlockSize;
+	protected final int minInternalNodeBlockSize;
 	/**
 	 * Minimum number of keys = values per leaf node. Controls branching factor for leaf nodes.
 	 */
-	@Getter protected final int minValueBlockSize;
+	protected final int minValueBlockSize;
 	/**
 	 * Root node of the tree.
 	 */
@@ -93,8 +93,34 @@ public abstract class AbstractTransactionalBPlusTree implements Serializable {
 	/**
 	 * Maximum number of keys = values per leaf node. Use odd number. The number of keys in internal nodes is one less.
 	 */
-	@Getter protected final int valueBlockSize;
+	protected final int valueBlockSize;
 	@Getter private final long id = TransactionalObjectVersion.SEQUENCE.nextId();
+
+	/**
+	 * Derives the internal node block size from a single block size, for the convenience constructors that take one
+	 * size for both leaf and internal nodes. Internal node block sizes must be odd, so an even `valueBlockSize` is
+	 * rounded down to the nearest odd number; an odd one is returned unchanged. The result never exceeds
+	 * `valueBlockSize`, which the constructor premises also require.
+	 *
+	 * @param valueBlockSize maximum number of values in a leaf node
+	 * @return the largest odd number not greater than `valueBlockSize`
+	 */
+	static int deriveInternalNodeBlockSize(int valueBlockSize) {
+		return (valueBlockSize - 1) | 1;
+	}
+
+	/**
+	 * Derives the minimum block size for a node of `blockSize` capacity, for the convenience constructors that take a
+	 * single block size. The result is the largest minimum the constructor premises accept, i.e.
+	 * `ceil(blockSize / 2) - 1`, so that a node merged from two underfull siblings is never immediately full. For an
+	 * odd `blockSize` this equals `blockSize / 2`.
+	 *
+	 * @param blockSize maximum number of entries in the node
+	 * @return the minimum number of entries in the node
+	 */
+	static int deriveMinBlockSize(int blockSize) {
+		return (blockSize - 1) / 2;
+	}
 
 	/**
 	 * Updates the keys in the parent nodes of a B+ Tree based on changes in a specific path.
@@ -710,6 +736,29 @@ public abstract class AbstractTransactionalBPlusTree implements Serializable {
 		@Nonnull private final Object[] values;
 		private final int peek;
 
+		/**
+		 * Captures the leaf's value array and occupancy as **two independent reads**, array first — the shape that
+		 * tears elsewhere in these trees, because `size()` bounds a walk that `valueAt(int)` then indexes on the
+		 * array captured beside it. Since the leaf arrays follow their content, a stale short array paired with a
+		 * fresh larger `peek` would run off the end rather than merely return a stale element.
+		 *
+		 * **It cannot tear here, because this path is thread-confined to the writer.** Both reads resolve through
+		 * {@code currentState()} → {@link Transaction#getTransactionalMemoryLayerIfExists}, which reads a
+		 * {@link ThreadLocal} binding of the current transaction. A flush running on any other thread would resolve
+		 * every leaf to its committed instance, read `dirty == false` on each one the transaction touched, and emit
+		 * no pages at all — so the paging tests passing is itself the evidence that the emission runs inside the
+		 * writing transaction's thread. In warm-up there is no transaction and the writes and the flush share the
+		 * single `@NotThreadSafe` session thread. Same thread, program order, no tear — which is why the reader-side
+		 * clamp the cursors and heap walks carry is deliberately absent here rather than forgotten.
+		 *
+		 * **This is confinement by consequence, not by an asserted invariant, and that is the hazard worth naming.**
+		 * Nothing here enforces it. Should a future change move page emission onto a background thread, it would not
+		 * fail by crashing: it would emit zero pages long before it managed an index out of bounds, so the first
+		 * symptom would be silently lost writes. Anything moving this off the writer's thread must give the leaf a
+		 * combined publish of `(values, peek)` first.
+		 *
+		 * @param leaf the leaf whose page contents this handle exposes
+		 */
 		LeafPageHandleImpl(@Nonnull LeafBPlusTreeNode<?> leaf) {
 			this.leaf = leaf;
 			this.values = leaf.getValueArray();
@@ -778,7 +827,7 @@ public abstract class AbstractTransactionalBPlusTree implements Serializable {
 		 */
 		@Nonnull
 		public <N extends BPlusTreeNode<N>> N leafNode() {
-			final CursorLevel deepestLevel = this.path.get(this.path.size() - 1);
+			final CursorLevel deepestLevel = this.path.getLast();
 			//noinspection unchecked
 			return (N) deepestLevel.siblings()[deepestLevel.index()];
 		}
@@ -1014,19 +1063,6 @@ public abstract class AbstractTransactionalBPlusTree implements Serializable {
 			//noinspection unchecked
 			return (N) this.siblings[this.index];
 		}
-	}
-
-	/**
-	 * Represents a node along with its associated index. This class is a record that holds an integer index
-	 * and a non-nullable node.
-	 *
-	 * @param node  the non-null node associated with the index
-	 * @param index the index associated with the value
-	 */
-	protected record NodeWithIndex(
-		@Nonnull BPlusTreeNode<?> node,
-		int index
-	) {
 	}
 
 	/**

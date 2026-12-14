@@ -69,13 +69,34 @@ class EntityPrimaryKeyInSetTest {
 			assertArrayEquals(new int[]{1, 7}, constraint.getPrimaryKeys());
 		}
 
+		/**
+		 * Omits the filter when a single value is undefined.
+		 */
 		@Test
-		@DisplayName("should return null for null variable")
+		@DisplayName("should leave the constraint out for a null variable")
 		void shouldReturnNullForNullVariable() {
-			final Integer nullInteger = null;
-			final EntityPrimaryKeyInSet constraint = entityPrimaryKeyInSet(nullInteger);
+			final Integer value = null;
 
-			assertNull(constraint);
+			assertNull(entityPrimaryKeyInSet(value));
+		}
+
+		/**
+		 * Keeps the filter applicable with no matches when an explicit list contains only nulls.
+		 */
+		@Test
+		@DisplayName("should match nothing for a list of only nulls")
+		void shouldMatchNothingWhenValueItemIsNull() {
+			assertArrayEquals(new int[0], entityPrimaryKeyInSet(new Integer[]{null}).getPrimaryKeys());
+			assertArrayEquals(new int[0], entityPrimaryKeyInSet(null, null).getPrimaryKeys());
+		}
+
+		/**
+		 * Compares a defined single value with a one-item list of the same value.
+		 */
+		@Test
+		@DisplayName("should produce equal constraints for a single value and a one-item list")
+		void shouldMatchOneItemListForSingleValue() {
+			assertEquals(entityPrimaryKeyInSet(new Integer[]{1}), entityPrimaryKeyInSet(1));
 		}
 
 		@Test
@@ -154,7 +175,7 @@ class EntityPrimaryKeyInSetTest {
 			final EntityPrimaryKeyInSet constraint = entityPrimaryKeyInSet(1, 2);
 			final AtomicReference<Constraint<?>> visited = new AtomicReference<>();
 
-			constraint.accept(c -> visited.set((Constraint<?>) c));
+			constraint.accept(c -> visited.set(c));
 
 			assertSame(constraint, visited.get());
 		}

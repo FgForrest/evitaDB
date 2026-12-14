@@ -51,7 +51,6 @@ import java.util.Random;
 import java.util.function.Supplier;
 
 import static io.evitadb.test.TestTags.INDEXING;
-import static io.evitadb.test.TestTags.SLOW;
 import static io.evitadb.test.TestTags.TRANSACTION;
 import static io.evitadb.utils.AssertionUtils.assertSavepointCommitKeeps;
 import static io.evitadb.utils.AssertionUtils.assertSavepointRollbackRestores;
@@ -78,6 +77,14 @@ import static io.evitadb.utils.AssertionUtils.assertSavepointRollbackRestores;
  * outside the baseline guarantees the in-savepoint batch is never a no-op. The run is time-bounded; the random seed is
  * echoed on failure for deterministic reproduction.
  *
+ * **ALIVE only, and deliberately not on {@link AbstractSavepointFuzzTest}.** Every other `LongRunningSavepoint*` suite
+ * runs its scenario in both phases through that harness; this one cannot, because the thing under test only exists in
+ * a transaction. {@link TransactionalContainerChanges} IS a diff layer — the bookkeeping the maintainer keeps of which
+ * nested producers a transaction created and removed, so it can sweep them at commit. In WARM_UP there is no
+ * transaction, no diff layer and therefore no such bookkeeping at all: writes go straight to the delegate structures,
+ * and what a {@code WarmUpSavepoint} rewinds is those structures' own state, which their own suites cover. There is no
+ * warm-up counterpart to port this scenario to, rather than one that has been skipped.
+ *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025
  */
 @DisplayName("Container-changes savepoint rollback/commit (generational fuzz)")
@@ -88,7 +95,6 @@ class LongRunningSavepointContainerChangesTest implements TimeBoundedTestSupport
 	private static final int REUSE_PERCENT = 30;
 
 	@ParameterizedTest(name = "Bare TransactionalContainerChanges rolls back / commits its created-removed bookkeeping")
-	@Tag(SLOW)
 	@ArgumentsSource(TimeArgumentProvider.class)
 	@DisplayName("Bare TransactionalContainerChanges rolls back / commits its created-removed bookkeeping")
 	void shouldRoundTripBareContainer(@Nonnull GenerationalTestInput input) {
@@ -99,7 +105,6 @@ class LongRunningSavepointContainerChangesTest implements TimeBoundedTestSupport
 	}
 
 	@ParameterizedTest(name = "AttributeIndexChanges (five containers) rolls back / commits its bookkeeping")
-	@Tag(SLOW)
 	@ArgumentsSource(TimeArgumentProvider.class)
 	@DisplayName("AttributeIndexChanges (five containers) rolls back / commits its bookkeeping")
 	void shouldRoundTripAttributeIndexChanges(@Nonnull GenerationalTestInput input) {
@@ -110,7 +115,6 @@ class LongRunningSavepointContainerChangesTest implements TimeBoundedTestSupport
 	}
 
 	@ParameterizedTest(name = "CatalogIndexChanges rolls back / commits its bookkeeping")
-	@Tag(SLOW)
 	@ArgumentsSource(TimeArgumentProvider.class)
 	@DisplayName("CatalogIndexChanges rolls back / commits its bookkeeping")
 	void shouldRoundTripCatalogIndexChanges(@Nonnull GenerationalTestInput input) {
@@ -121,7 +125,6 @@ class LongRunningSavepointContainerChangesTest implements TimeBoundedTestSupport
 	}
 
 	@ParameterizedTest(name = "PriceRefIndex.PriceIndexChanges rolls back / commits its bookkeeping")
-	@Tag(SLOW)
 	@ArgumentsSource(TimeArgumentProvider.class)
 	@DisplayName("PriceRefIndex.PriceIndexChanges rolls back / commits its bookkeeping")
 	void shouldRoundTripPriceRefIndexChanges(@Nonnull GenerationalTestInput input) {
@@ -132,7 +135,6 @@ class LongRunningSavepointContainerChangesTest implements TimeBoundedTestSupport
 	}
 
 	@ParameterizedTest(name = "PriceSuperIndex.PriceIndexChanges rolls back / commits its bookkeeping")
-	@Tag(SLOW)
 	@ArgumentsSource(TimeArgumentProvider.class)
 	@DisplayName("PriceSuperIndex.PriceIndexChanges rolls back / commits its bookkeeping")
 	void shouldRoundTripPriceSuperIndexChanges(@Nonnull GenerationalTestInput input) {
@@ -143,7 +145,6 @@ class LongRunningSavepointContainerChangesTest implements TimeBoundedTestSupport
 	}
 
 	@ParameterizedTest(name = "FacetIndexChanges rolls back / commits its bookkeeping")
-	@Tag(SLOW)
 	@ArgumentsSource(TimeArgumentProvider.class)
 	@DisplayName("FacetIndexChanges rolls back / commits its bookkeeping")
 	void shouldRoundTripFacetIndexChanges(@Nonnull GenerationalTestInput input) {
@@ -154,7 +155,6 @@ class LongRunningSavepointContainerChangesTest implements TimeBoundedTestSupport
 	}
 
 	@ParameterizedTest(name = "FacetEntityTypeIndexChanges rolls back / commits its bookkeeping")
-	@Tag(SLOW)
 	@ArgumentsSource(TimeArgumentProvider.class)
 	@DisplayName("FacetEntityTypeIndexChanges rolls back / commits its bookkeeping")
 	void shouldRoundTripFacetEntityTypeIndexChanges(@Nonnull GenerationalTestInput input) {
@@ -165,7 +165,6 @@ class LongRunningSavepointContainerChangesTest implements TimeBoundedTestSupport
 	}
 
 	@ParameterizedTest(name = "FacetGroupIndexChanges rolls back / commits its bookkeeping")
-	@Tag(SLOW)
 	@ArgumentsSource(TimeArgumentProvider.class)
 	@DisplayName("FacetGroupIndexChanges rolls back / commits its bookkeeping")
 	void shouldRoundTripFacetGroupIndexChanges(@Nonnull GenerationalTestInput input) {
@@ -239,7 +238,7 @@ class LongRunningSavepointContainerChangesTest implements TimeBoundedTestSupport
 	 */
 	private static void addMarker(@Nonnull LayerHolder<?> holder, @Nonnull List<RecordingProducer> pool) {
 		final Object layer = Transaction.getOrCreateTransactionalMemoryLayer(holder);
-		register(containersOf(layer).get(0), true, newProducer(pool));
+		register(containersOf(layer).getFirst(), true, newProducer(pool));
 	}
 
 	/**

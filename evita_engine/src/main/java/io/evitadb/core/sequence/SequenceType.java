@@ -29,7 +29,7 @@ import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.spi.store.catalog.shared.model.PriceInternalIdContainer;
 
 /**
- * This enum represents various type of sequences used in {@link Catalog} and {@link EntityCollection}.
+ * Identifies the key and ID sequences shared by instances of {@link Catalog} or {@link EntityCollection}.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */

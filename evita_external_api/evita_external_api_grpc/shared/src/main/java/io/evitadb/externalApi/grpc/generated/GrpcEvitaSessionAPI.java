@@ -433,7 +433,7 @@ public final class GrpcEvitaSessionAPI {
       "rpcCatalogVersionAtResponse\022\024\n\014startVers" +
       "ion\030\001 \001(\003\022\022\n\nendVersion\030\002 \001(\003\022O\n\014introdu" +
       "cedAt\030\003 \001(\01329.io.evitadb.externalApi.grp" +
-      "c.generated.GrpcOffsetDateTime\"\321\003\n\036GetMu" +
+      "c.generated.GrpcOffsetDateTime\"\225\004\n\036GetMu" +
       "tationsHistoryPageRequest\022)\n\004page\030\001 \001(\0132" +
       "\033.google.protobuf.Int32Value\022-\n\010pageSize" +
       "\030\002 \001(\0132\033.google.protobuf.Int32Value\0221\n\014s" +
@@ -445,440 +445,442 @@ public final class GrpcEvitaSessionAPI {
       "adb.externalApi.grpc.generated.GrpcChang" +
       "eCaptureCriteria\022P\n\007content\030\007 \001(\0162?.io.e" +
       "vitadb.externalApi.grpc.generated.GrpcCh" +
-      "angeCaptureContent\"\240\001\n\037GetMutationsHisto" +
-      "ryPageResponse\022V\n\rchangeCapture\030\001 \003(\0132?." +
+      "angeCaptureContent\022B\n\tcatalogId\030\010 \001(\0132/." +
       "io.evitadb.externalApi.grpc.generated.Gr" +
-      "pcChangeCatalogCapture\022\017\n\007hasNext\030\002 \001(\010\022" +
-      "\024\n\014sinceVersion\030\003 \001(\003\"\246\002\n\032GetMutationsHi" +
-      "storyRequest\0221\n\014sinceVersion\030\001 \001(\0132\033.goo" +
-      "gle.protobuf.Int64Value\022/\n\nsinceIndex\030\002 " +
-      "\001(\0132\033.google.protobuf.Int32Value\022R\n\010crit" +
-      "eria\030\003 \003(\0132@.io.evitadb.externalApi.grpc" +
-      ".generated.GrpcChangeCaptureCriteria\022P\n\007" +
-      "content\030\004 \001(\0162?.io.evitadb.externalApi.g" +
-      "rpc.generated.GrpcChangeCaptureContent\"u" +
-      "\n\033GetMutationsHistoryResponse\022V\n\rchangeC" +
-      "apture\030\001 \003(\0132?.io.evitadb.externalApi.gr" +
-      "pc.generated.GrpcChangeCatalogCapture\"\263\002" +
-      "\n\'GrpcRegisterChangeCatalogCaptureReques" +
-      "t\0221\n\014sinceVersion\030\001 \001(\0132\033.google.protobu" +
-      "f.Int64Value\022/\n\nsinceIndex\030\002 \001(\0132\033.googl" +
-      "e.protobuf.Int32Value\022R\n\010criteria\030\003 \003(\0132" +
-      "@.io.evitadb.externalApi.grpc.generated." +
-      "GrpcChangeCaptureCriteria\022P\n\007content\030\004 \001" +
-      "(\0162?.io.evitadb.externalApi.grpc.generat" +
-      "ed.GrpcChangeCaptureContent\"7\n\035GetTransa" +
-      "ctionOverviewRequest\022\026\n\016catalogVersion\030\001" +
-      " \003(\003\"~\n\036GetTransactionOverviewResponse\022\\" +
-      "\n\024transactionOverviews\030\001 \003(\0132>.io.evitad" +
-      "b.externalApi.grpc.generated.GrpcTransac" +
-      "tionOverview\"\262\003\n\027GrpcTransactionOverview" +
-      "\022\026\n\016catalogVersion\030\001 \001(\003\022F\n\rtransactionI" +
-      "d\030\002 \001(\0132/.io.evitadb.externalApi.grpc.ge" +
-      "nerated.GrpcUuid\022R\n\017commitTimestamp\030\003 \001(" +
-      "\01329.io.evitadb.externalApi.grpc.generate" +
-      "d.GrpcOffsetDateTime\022U\n\022processedTimesta" +
-      "mp\030\004 \001(\01329.io.evitadb.externalApi.grpc.g" +
-      "enerated.GrpcOffsetDateTime\022\035\n\025processin" +
-      "gLagInMillis\030\005 \001(\003\022\022\n\nreversible\030\006 \001(\010\022Y" +
-      "\n\022transactionChanges\030\007 \003(\0132=.io.evitadb." +
-      "externalApi.grpc.generated.GrpcTransacti" +
-      "onChanges\"\316\001\n\026GrpcTransactionChanges\022 \n\030" +
-      "catalogSchemaChangeCount\030\003 \001(\005\022\025\n\rmutati" +
-      "onCount\030\004 \001(\005\022\026\n\016walSizeInBytes\030\005 \001(\003\022c\n" +
-      "\027entityCollectionChanges\030\006 \003(\0132B.io.evit" +
-      "adb.externalApi.grpc.generated.GrpcEntit" +
-      "yCollectionChanges\"k\n\033GrpcEntityCollecti" +
-      "onChanges\022\022\n\nentityName\030\001 \001(\t\022\025\n\rschemaC" +
-      "hanges\030\002 \001(\005\022\020\n\010upserted\030\003 \001(\005\022\017\n\007remove" +
-      "d\030\004 \001(\005\"\332\002\n(GrpcRegisterChangeCatalogCap" +
-      "tureResponse\022=\n\004uuid\030\001 \001(\0132/.io.evitadb." +
-      "externalApi.grpc.generated.GrpcUuid\022P\n\007c" +
-      "apture\030\002 \001(\0132?.io.evitadb.externalApi.gr" +
-      "pc.generated.GrpcChangeCatalogCapture\022T\n" +
-      "\014responseType\030\003 \001(\0162>.io.evitadb.externa" +
-      "lApi.grpc.generated.GrpcCaptureResponseT" +
-      "ype\022G\n\theartBeat\030\004 \001(\01324.io.evitadb.exte" +
-      "rnalApi.grpc.generated.GrpcHeartBeat\"3\n\033" +
-      "GrpcGetCatalogSchemaRequest\022\024\n\014nameVaria" +
-      "nts\030\001 \001(\010\"\242\001\n\031GrpcCatalogSchemaResponse\022" +
-      "O\n\rcatalogSchema\030\001 \001(\01328.io.evitadb.exte" +
-      "rnalApi.grpc.generated.GrpcCatalogSchema" +
-      "\022\026\n\016catalogVersion\030\002 \001(\003\022\034\n\024catalogSchem" +
-      "aVersion\030\003 \001(\005\"C\n\027GrpcEntitySchemaReques" +
-      "t\022\022\n\nentityType\030\001 \001(\t\022\024\n\014nameVariants\030\002 " +
-      "\001(\010\"i\n\030GrpcEntitySchemaResponse\022M\n\014entit" +
-      "ySchema\030\001 \001(\01327.io.evitadb.externalApi.g" +
-      "rpc.generated.GrpcEntitySchema\"\200\001\n\036GrpcU" +
-      "pdateCatalogSchemaRequest\022^\n\017schemaMutat" +
-      "ions\030\001 \003(\0132E.io.evitadb.externalApi.grpc" +
-      ".generated.GrpcLocalCatalogSchemaMutatio" +
-      "n\"2\n\037GrpcUpdateCatalogSchemaResponse\022\017\n\007" +
-      "version\030\001 \001(\005\"z\n\'GrpcUpdateAndFetchCatal" +
-      "ogSchemaResponse\022O\n\rcatalogSchema\030\001 \001(\0132" +
-      "8.io.evitadb.externalApi.grpc.generated." +
-      "GrpcCatalogSchema\"3\n\035GrpcDefineEntitySch" +
-      "emaRequest\022\022\n\nentityType\030\001 \001(\t\"o\n\036GrpcDe" +
-      "fineEntitySchemaResponse\022M\n\014entitySchema" +
-      "\030\001 \001(\01327.io.evitadb.externalApi.grpc.gen" +
-      "erated.GrpcEntitySchema\"~\n\035GrpcUpdateEnt" +
-      "itySchemaRequest\022]\n\016schemaMutation\030\001 \001(\013" +
-      "2E.io.evitadb.externalApi.grpc.generated" +
-      ".GrpcModifyEntitySchemaMutation\"1\n\036GrpcU" +
-      "pdateEntitySchemaResponse\022\017\n\007version\030\001 \001" +
-      "(\005\"w\n&GrpcUpdateAndFetchEntitySchemaResp" +
-      "onse\022M\n\014entitySchema\030\001 \001(\01327.io.evitadb." +
-      "externalApi.grpc.generated.GrpcEntitySch" +
-      "ema\"\304\003\n\021GrpcEntityRequest\022\022\n\nprimaryKey\030" +
-      "\001 \001(\005\022\022\n\nentityType\030\002 \001(\t\022\017\n\007require\030\003 \001" +
-      "(\t\022T\n\025positionalQueryParams\030\004 \003(\01325.io.e" +
-      "vitadb.externalApi.grpc.generated.GrpcQu" +
-      "eryParam\022h\n\020namedQueryParams\030\005 \003(\0132N.io." +
+      "pcUuid\"\240\001\n\037GetMutationsHistoryPageRespon" +
+      "se\022V\n\rchangeCapture\030\001 \003(\0132?.io.evitadb.e" +
+      "xternalApi.grpc.generated.GrpcChangeCata" +
+      "logCapture\022\017\n\007hasNext\030\002 \001(\010\022\024\n\014sinceVers" +
+      "ion\030\003 \001(\003\"\352\002\n\032GetMutationsHistoryRequest" +
+      "\0221\n\014sinceVersion\030\001 \001(\0132\033.google.protobuf" +
+      ".Int64Value\022/\n\nsinceIndex\030\002 \001(\0132\033.google" +
+      ".protobuf.Int32Value\022R\n\010criteria\030\003 \003(\0132@" +
+      ".io.evitadb.externalApi.grpc.generated.G" +
+      "rpcChangeCaptureCriteria\022P\n\007content\030\004 \001(" +
+      "\0162?.io.evitadb.externalApi.grpc.generate" +
+      "d.GrpcChangeCaptureContent\022B\n\tcatalogId\030" +
+      "\005 \001(\0132/.io.evitadb.externalApi.grpc.gene" +
+      "rated.GrpcUuid\"u\n\033GetMutationsHistoryRes" +
+      "ponse\022V\n\rchangeCapture\030\001 \003(\0132?.io.evitad" +
+      "b.externalApi.grpc.generated.GrpcChangeC" +
+      "atalogCapture\"\367\002\n\'GrpcRegisterChangeCata" +
+      "logCaptureRequest\0221\n\014sinceVersion\030\001 \001(\0132" +
+      "\033.google.protobuf.Int64Value\022/\n\nsinceInd" +
+      "ex\030\002 \001(\0132\033.google.protobuf.Int32Value\022R\n" +
+      "\010criteria\030\003 \003(\0132@.io.evitadb.externalApi" +
+      ".grpc.generated.GrpcChangeCaptureCriteri" +
+      "a\022P\n\007content\030\004 \001(\0162?.io.evitadb.external" +
+      "Api.grpc.generated.GrpcChangeCaptureCont" +
+      "ent\022B\n\tcatalogId\030\005 \001(\0132/.io.evitadb.exte" +
+      "rnalApi.grpc.generated.GrpcUuid\"7\n\035GetTr" +
+      "ansactionOverviewRequest\022\026\n\016catalogVersi" +
+      "on\030\001 \003(\003\"~\n\036GetTransactionOverviewRespon" +
+      "se\022\\\n\024transactionOverviews\030\001 \003(\0132>.io.ev" +
+      "itadb.externalApi.grpc.generated.GrpcTra" +
+      "nsactionOverview\"\262\003\n\027GrpcTransactionOver" +
+      "view\022\026\n\016catalogVersion\030\001 \001(\003\022F\n\rtransact" +
+      "ionId\030\002 \001(\0132/.io.evitadb.externalApi.grp" +
+      "c.generated.GrpcUuid\022R\n\017commitTimestamp\030" +
+      "\003 \001(\01329.io.evitadb.externalApi.grpc.gene" +
+      "rated.GrpcOffsetDateTime\022U\n\022processedTim" +
+      "estamp\030\004 \001(\01329.io.evitadb.externalApi.gr" +
+      "pc.generated.GrpcOffsetDateTime\022\035\n\025proce" +
+      "ssingLagInMillis\030\005 \001(\003\022\022\n\nreversible\030\006 \001" +
+      "(\010\022Y\n\022transactionChanges\030\007 \003(\0132=.io.evit" +
+      "adb.externalApi.grpc.generated.GrpcTrans" +
+      "actionChanges\"\316\001\n\026GrpcTransactionChanges" +
+      "\022 \n\030catalogSchemaChangeCount\030\003 \001(\005\022\025\n\rmu" +
+      "tationCount\030\004 \001(\005\022\026\n\016walSizeInBytes\030\005 \001(" +
+      "\003\022c\n\027entityCollectionChanges\030\006 \003(\0132B.io." +
       "evitadb.externalApi.grpc.generated.GrpcE" +
-      "ntityRequest.NamedQueryParamsEntry\022F\n\006sc" +
-      "opes\030\006 \003(\01626.io.evitadb.externalApi.grpc" +
-      ".generated.GrpcEntityScope\032n\n\025NamedQuery" +
-      "ParamsEntry\022\013\n\003key\030\001 \001(\t\022D\n\005value\030\002 \001(\0132" +
-      "5.io.evitadb.externalApi.grpc.generated." +
-      "GrpcQueryParam:\0028\001\"]\n\022GrpcEntityResponse" +
-      "\022G\n\006entity\030\001 \001(\01327.io.evitadb.externalAp" +
-      "i.grpc.generated.GrpcSealedEntity\"Q\n\021Grp" +
-      "cPaginatedList\022\020\n\010pageSize\030\001 \001(\005\022\022\n\npage" +
-      "Number\030\002 \001(\005\022\026\n\016lastPageNumber\030\003 \001(\005\".\n\r" +
-      "GrpcStripList\022\r\n\005limit\030\001 \001(\005\022\016\n\006offset\030\002" +
-      " \001(\005\"\266\004\n\rGrpcDataChunk\022T\n\020entityReferenc" +
-      "es\030\001 \003(\0132:.io.evitadb.externalApi.grpc.g" +
-      "enerated.GrpcEntityReference\022O\n\016sealedEn" +
-      "tities\030\002 \003(\01327.io.evitadb.externalApi.gr" +
-      "pc.generated.GrpcSealedEntity\022O\n\016binaryE" +
-      "ntities\030\003 \003(\01327.io.evitadb.externalApi.g" +
-      "rpc.generated.GrpcBinaryEntity\022Q\n\rpagina" +
-      "tedList\030\004 \001(\01328.io.evitadb.externalApi.g" +
-      "rpc.generated.GrpcPaginatedListH\000\022I\n\tstr" +
-      "ipList\030\005 \001(\01324.io.evitadb.externalApi.gr" +
-      "pc.generated.GrpcStripListH\000\022\030\n\020totalRec" +
-      "ordCount\030\006 \001(\005\022\017\n\007isFirst\030\007 \001(\010\022\016\n\006isLas" +
-      "t\030\010 \001(\010\022\023\n\013hasPrevious\030\t \001(\010\022\017\n\007hasNext\030" +
-      "\n \001(\010\022\024\n\014isSinglePage\030\013 \001(\010\022\017\n\007isEmpty\030\014" +
-      " \001(\010B\007\n\005chunk\"1\n\033GrpcDeleteCollectionReq" +
-      "uest\022\022\n\nentityType\030\001 \001(\t\"/\n\034GrpcDeleteCo" +
-      "llectionResponse\022\017\n\007deleted\030\001 \001(\010\"B\n\033Grp" +
-      "cRenameCollectionRequest\022\022\n\nentityType\030\001" +
-      " \001(\t\022\017\n\007newName\030\002 \001(\t\"/\n\034GrpcRenameColle" +
-      "ctionResponse\022\017\n\007renamed\030\001 \001(\010\"b\n\034GrpcRe" +
-      "placeCollectionRequest\022\036\n\026entityTypeToBe" +
-      "Replaced\030\001 \001(\t\022\"\n\032entityTypeToBeReplaced" +
-      "With\030\002 \001(\t\"1\n\035GrpcReplaceCollectionRespo" +
-      "nse\022\020\n\010replaced\030\001 \001(\010\"5\n\037GrpcEntityColle" +
-      "ctionSizeRequest\022\022\n\nentityType\030\001 \001(\t\"0\n " +
-      "GrpcEntityCollectionSizeResponse\022\014\n\004size" +
-      "\030\001 \001(\005\"\215\001\n\020GrpcCloseRequest\022R\n\017commitBeh" +
-      "aviour\030\001 \001(\01629.io.evitadb.externalApi.gr" +
-      "pc.generated.GrpcCommitBehavior\022\023\n\013catal" +
-      "ogName\030\002 \001(\t\022\020\n\010rollback\030\003 \001(\010\"I\n\021GrpcCl" +
-      "oseResponse\022\026\n\016catalogVersion\030\001 \001(\003\022\034\n\024c" +
-      "atalogSchemaVersion\030\002 \001(\005\"E\n\034GrpcCloseWi" +
-      "thProgressRequest\022\023\n\013catalogName\030\001 \001(\t\022\020" +
-      "\n\010rollback\030\002 \001(\010\"\251\001\n\035GrpcCloseWithProgre" +
-      "ssResponse\022\026\n\016catalogVersion\030\001 \001(\003\022\034\n\024ca" +
-      "talogSchemaVersion\030\002 \001(\005\022R\n\rfinishedPhas" +
-      "e\030\003 \001(\0162;.io.evitadb.externalApi.grpc.ge" +
-      "nerated.GrpcTransactionPhase\"c\n\032GrpcGoLi" +
-      "veAndCloseResponse\022\017\n\007success\030\001 \001(\010\022\026\n\016c" +
-      "atalogVersion\030\002 \001(\003\022\034\n\024catalogSchemaVers" +
-      "ion\030\003 \001(\005\"y\n&GrpcGoLiveAndCloseWithProgr" +
-      "essResponse\022\026\n\016catalogVersion\030\001 \001(\003\022\034\n\024c" +
-      "atalogSchemaVersion\030\002 \001(\005\022\031\n\021progressInP" +
-      "ercent\030\003 \001(\005\"\264\001\n\030GrpcBackupCatalogReques" +
-      "t\022M\n\npastMoment\030\001 \001(\01329.io.evitadb.exter" +
-      "nalApi.grpc.generated.GrpcOffsetDateTime" +
-      "\022\024\n\014includingWAL\030\002 \001(\010\0223\n\016catalogVersion" +
-      "\030\003 \001(\0132\033.google.protobuf.Int64Value\"f\n\031G" +
-      "rpcBackupCatalogResponse\022I\n\ntaskStatus\030\001" +
-      " \001(\01325.io.evitadb.externalApi.grpc.gener" +
-      "ated.GrpcTaskStatus\"j\n\035GrpcFullBackupCat" +
-      "alogResponse\022I\n\ntaskStatus\030\001 \001(\01325.io.ev" +
-      "itadb.externalApi.grpc.generated.GrpcTas" +
-      "kStatus\".\n\027GrpcEntityTypesResponse\022\023\n\013en" +
-      "tityTypes\030\001 \003(\t\"\320\002\n\020GrpcQueryRequest\022\r\n\005" +
-      "query\030\001 \001(\t\022T\n\025positionalQueryParams\030\002 \003" +
-      "(\01325.io.evitadb.externalApi.grpc.generat" +
-      "ed.GrpcQueryParam\022g\n\020namedQueryParams\030\003 " +
-      "\003(\0132M.io.evitadb.externalApi.grpc.genera" +
-      "ted.GrpcQueryRequest.NamedQueryParamsEnt" +
-      "ry\032n\n\025NamedQueryParamsEntry\022\013\n\003key\030\001 \001(\t" +
-      "\022D\n\005value\030\002 \001(\01325.io.evitadb.externalApi" +
-      ".grpc.generated.GrpcQueryParam:\0028\001\"\'\n\026Gr" +
-      "pcQueryUnsafeRequest\022\r\n\005query\030\001 \001(\t\"\254\001\n\021" +
-      "GrpcQueryResponse\022H\n\nrecordPage\030\001 \001(\01324." +
-      "io.evitadb.externalApi.grpc.generated.Gr" +
-      "pcDataChunk\022M\n\014extraResults\030\002 \001(\01327.io.e" +
-      "vitadb.externalApi.grpc.generated.GrpcEx" +
-      "traResults\"\211\002\n\024GrpcQueryOneResponse\022S\n\017e" +
-      "ntityReference\030\001 \001(\0132:.io.evitadb.extern" +
-      "alApi.grpc.generated.GrpcEntityReference" +
-      "\022M\n\014sealedEntity\030\002 \001(\01327.io.evitadb.exte" +
-      "rnalApi.grpc.generated.GrpcSealedEntity\022" +
-      "M\n\014binaryEntity\030\003 \001(\01327.io.evitadb.exter" +
-      "nalApi.grpc.generated.GrpcBinaryEntity\"\217" +
-      "\002\n\025GrpcQueryListResponse\022T\n\020entityRefere" +
-      "nces\030\001 \003(\0132:.io.evitadb.externalApi.grpc" +
-      ".generated.GrpcEntityReference\022O\n\016sealed" +
-      "Entities\030\002 \003(\01327.io.evitadb.externalApi." +
-      "grpc.generated.GrpcSealedEntity\022O\n\016binar" +
-      "yEntities\030\003 \003(\01327.io.evitadb.externalApi" +
-      ".grpc.generated.GrpcBinaryEntity\"\263\003\n\027Grp" +
-      "cUpsertEntityRequest\022Q\n\016entityMutation\030\001" +
-      " \001(\01329.io.evitadb.externalApi.grpc.gener" +
-      "ated.GrpcEntityMutation\022\017\n\007require\030\002 \001(\t" +
-      "\022T\n\025positionalQueryParams\030\003 \003(\01325.io.evi" +
+      "ntityCollectionChanges\"k\n\033GrpcEntityColl" +
+      "ectionChanges\022\022\n\nentityName\030\001 \001(\t\022\025\n\rsch" +
+      "emaChanges\030\002 \001(\005\022\020\n\010upserted\030\003 \001(\005\022\017\n\007re" +
+      "moved\030\004 \001(\005\"\236\003\n(GrpcRegisterChangeCatalo" +
+      "gCaptureResponse\022=\n\004uuid\030\001 \001(\0132/.io.evit" +
+      "adb.externalApi.grpc.generated.GrpcUuid\022" +
+      "P\n\007capture\030\002 \001(\0132?.io.evitadb.externalAp" +
+      "i.grpc.generated.GrpcChangeCatalogCaptur" +
+      "e\022T\n\014responseType\030\003 \001(\0162>.io.evitadb.ext" +
+      "ernalApi.grpc.generated.GrpcCaptureRespo" +
+      "nseType\022G\n\theartBeat\030\004 \001(\01324.io.evitadb." +
+      "externalApi.grpc.generated.GrpcHeartBeat" +
+      "\022B\n\tcatalogId\030\005 \001(\0132/.io.evitadb.externa" +
+      "lApi.grpc.generated.GrpcUuid\"3\n\033GrpcGetC" +
+      "atalogSchemaRequest\022\024\n\014nameVariants\030\001 \001(" +
+      "\010\"\242\001\n\031GrpcCatalogSchemaResponse\022O\n\rcatal" +
+      "ogSchema\030\001 \001(\01328.io.evitadb.externalApi." +
+      "grpc.generated.GrpcCatalogSchema\022\026\n\016cata" +
+      "logVersion\030\002 \001(\003\022\034\n\024catalogSchemaVersion" +
+      "\030\003 \001(\005\"C\n\027GrpcEntitySchemaRequest\022\022\n\nent" +
+      "ityType\030\001 \001(\t\022\024\n\014nameVariants\030\002 \001(\010\"i\n\030G" +
+      "rpcEntitySchemaResponse\022M\n\014entitySchema\030" +
+      "\001 \001(\01327.io.evitadb.externalApi.grpc.gene" +
+      "rated.GrpcEntitySchema\"\200\001\n\036GrpcUpdateCat" +
+      "alogSchemaRequest\022^\n\017schemaMutations\030\001 \003" +
+      "(\0132E.io.evitadb.externalApi.grpc.generat" +
+      "ed.GrpcLocalCatalogSchemaMutation\"2\n\037Grp" +
+      "cUpdateCatalogSchemaResponse\022\017\n\007version\030" +
+      "\001 \001(\005\"z\n\'GrpcUpdateAndFetchCatalogSchema" +
+      "Response\022O\n\rcatalogSchema\030\001 \001(\01328.io.evi" +
+      "tadb.externalApi.grpc.generated.GrpcCata" +
+      "logSchema\"3\n\035GrpcDefineEntitySchemaReque" +
+      "st\022\022\n\nentityType\030\001 \001(\t\"o\n\036GrpcDefineEnti" +
+      "tySchemaResponse\022M\n\014entitySchema\030\001 \001(\01327" +
+      ".io.evitadb.externalApi.grpc.generated.G" +
+      "rpcEntitySchema\"~\n\035GrpcUpdateEntitySchem" +
+      "aRequest\022]\n\016schemaMutation\030\001 \001(\0132E.io.ev" +
+      "itadb.externalApi.grpc.generated.GrpcMod" +
+      "ifyEntitySchemaMutation\"1\n\036GrpcUpdateEnt" +
+      "itySchemaResponse\022\017\n\007version\030\001 \001(\005\"w\n&Gr" +
+      "pcUpdateAndFetchEntitySchemaResponse\022M\n\014" +
+      "entitySchema\030\001 \001(\01327.io.evitadb.external" +
+      "Api.grpc.generated.GrpcEntitySchema\"\304\003\n\021" +
+      "GrpcEntityRequest\022\022\n\nprimaryKey\030\001 \001(\005\022\022\n" +
+      "\nentityType\030\002 \001(\t\022\017\n\007require\030\003 \001(\t\022T\n\025po" +
+      "sitionalQueryParams\030\004 \003(\01325.io.evitadb.e" +
+      "xternalApi.grpc.generated.GrpcQueryParam" +
+      "\022h\n\020namedQueryParams\030\005 \003(\0132N.io.evitadb." +
+      "externalApi.grpc.generated.GrpcEntityReq" +
+      "uest.NamedQueryParamsEntry\022F\n\006scopes\030\006 \003" +
+      "(\01626.io.evitadb.externalApi.grpc.generat" +
+      "ed.GrpcEntityScope\032n\n\025NamedQueryParamsEn" +
+      "try\022\013\n\003key\030\001 \001(\t\022D\n\005value\030\002 \001(\01325.io.evi" +
       "tadb.externalApi.grpc.generated.GrpcQuer" +
-      "yParam\022n\n\020namedQueryParams\030\004 \003(\0132T.io.ev" +
-      "itadb.externalApi.grpc.generated.GrpcUps" +
-      "ertEntityRequest.NamedQueryParamsEntry\032n" +
-      "\n\025NamedQueryParamsEntry\022\013\n\003key\030\001 \001(\t\022D\n\005" +
-      "value\030\002 \001(\01325.io.evitadb.externalApi.grp" +
-      "c.generated.GrpcQueryParam:\0028\001\"\245\003\n\027GrpcD" +
-      "eleteEntityRequest\022\022\n\nentityType\030\001 \001(\t\022/" +
+      "yParam:\0028\001\"]\n\022GrpcEntityResponse\022G\n\006enti" +
+      "ty\030\001 \001(\01327.io.evitadb.externalApi.grpc.g" +
+      "enerated.GrpcSealedEntity\"Q\n\021GrpcPaginat" +
+      "edList\022\020\n\010pageSize\030\001 \001(\005\022\022\n\npageNumber\030\002" +
+      " \001(\005\022\026\n\016lastPageNumber\030\003 \001(\005\".\n\rGrpcStri" +
+      "pList\022\r\n\005limit\030\001 \001(\005\022\016\n\006offset\030\002 \001(\005\"\373\003\n" +
+      "\rGrpcDataChunk\022T\n\020entityReferences\030\001 \003(\013" +
+      "2:.io.evitadb.externalApi.grpc.generated" +
+      ".GrpcEntityReference\022O\n\016sealedEntities\030\002" +
+      " \003(\01327.io.evitadb.externalApi.grpc.gener" +
+      "ated.GrpcSealedEntity\022Q\n\rpaginatedList\030\004" +
+      " \001(\01328.io.evitadb.externalApi.grpc.gener" +
+      "ated.GrpcPaginatedListH\000\022I\n\tstripList\030\005 " +
+      "\001(\01324.io.evitadb.externalApi.grpc.genera" +
+      "ted.GrpcStripListH\000\022\030\n\020totalRecordCount\030" +
+      "\006 \001(\005\022\017\n\007isFirst\030\007 \001(\010\022\016\n\006isLast\030\010 \001(\010\022\023" +
+      "\n\013hasPrevious\030\t \001(\010\022\017\n\007hasNext\030\n \001(\010\022\024\n\014" +
+      "isSinglePage\030\013 \001(\010\022\017\n\007isEmpty\030\014 \001(\010B\007\n\005c" +
+      "hunkJ\004\010\003\020\004R\016binaryEntities\"1\n\033GrpcDelete" +
+      "CollectionRequest\022\022\n\nentityType\030\001 \001(\t\"/\n" +
+      "\034GrpcDeleteCollectionResponse\022\017\n\007deleted" +
+      "\030\001 \001(\010\"B\n\033GrpcRenameCollectionRequest\022\022\n" +
+      "\nentityType\030\001 \001(\t\022\017\n\007newName\030\002 \001(\t\"/\n\034Gr" +
+      "pcRenameCollectionResponse\022\017\n\007renamed\030\001 " +
+      "\001(\010\"b\n\034GrpcReplaceCollectionRequest\022\036\n\026e" +
+      "ntityTypeToBeReplaced\030\001 \001(\t\022\"\n\032entityTyp" +
+      "eToBeReplacedWith\030\002 \001(\t\"1\n\035GrpcReplaceCo" +
+      "llectionResponse\022\020\n\010replaced\030\001 \001(\010\"5\n\037Gr" +
+      "pcEntityCollectionSizeRequest\022\022\n\nentityT" +
+      "ype\030\001 \001(\t\"0\n GrpcEntityCollectionSizeRes" +
+      "ponse\022\014\n\004size\030\001 \001(\005\"\215\001\n\020GrpcCloseRequest" +
+      "\022R\n\017commitBehaviour\030\001 \001(\01629.io.evitadb.e" +
+      "xternalApi.grpc.generated.GrpcCommitBeha" +
+      "vior\022\023\n\013catalogName\030\002 \001(\t\022\020\n\010rollback\030\003 " +
+      "\001(\010\"I\n\021GrpcCloseResponse\022\026\n\016catalogVersi" +
+      "on\030\001 \001(\003\022\034\n\024catalogSchemaVersion\030\002 \001(\005\"E" +
+      "\n\034GrpcCloseWithProgressRequest\022\023\n\013catalo" +
+      "gName\030\001 \001(\t\022\020\n\010rollback\030\002 \001(\010\"\251\001\n\035GrpcCl" +
+      "oseWithProgressResponse\022\026\n\016catalogVersio" +
+      "n\030\001 \001(\003\022\034\n\024catalogSchemaVersion\030\002 \001(\005\022R\n" +
+      "\rfinishedPhase\030\003 \001(\0162;.io.evitadb.extern" +
+      "alApi.grpc.generated.GrpcTransactionPhas" +
+      "e\"c\n\032GrpcGoLiveAndCloseResponse\022\017\n\007succe" +
+      "ss\030\001 \001(\010\022\026\n\016catalogVersion\030\002 \001(\003\022\034\n\024cata" +
+      "logSchemaVersion\030\003 \001(\005\"y\n&GrpcGoLiveAndC" +
+      "loseWithProgressResponse\022\026\n\016catalogVersi" +
+      "on\030\001 \001(\003\022\034\n\024catalogSchemaVersion\030\002 \001(\005\022\031" +
+      "\n\021progressInPercent\030\003 \001(\005\"\264\001\n\030GrpcBackup" +
+      "CatalogRequest\022M\n\npastMoment\030\001 \001(\01329.io." +
+      "evitadb.externalApi.grpc.generated.GrpcO" +
+      "ffsetDateTime\022\024\n\014includingWAL\030\002 \001(\010\0223\n\016c" +
+      "atalogVersion\030\003 \001(\0132\033.google.protobuf.In" +
+      "t64Value\"f\n\031GrpcBackupCatalogResponse\022I\n" +
+      "\ntaskStatus\030\001 \001(\01325.io.evitadb.externalA" +
+      "pi.grpc.generated.GrpcTaskStatus\"j\n\035Grpc" +
+      "FullBackupCatalogResponse\022I\n\ntaskStatus\030" +
+      "\001 \001(\01325.io.evitadb.externalApi.grpc.gene" +
+      "rated.GrpcTaskStatus\".\n\027GrpcEntityTypesR" +
+      "esponse\022\023\n\013entityTypes\030\001 \003(\t\"\320\002\n\020GrpcQue" +
+      "ryRequest\022\r\n\005query\030\001 \001(\t\022T\n\025positionalQu" +
+      "eryParams\030\002 \003(\01325.io.evitadb.externalApi" +
+      ".grpc.generated.GrpcQueryParam\022g\n\020namedQ" +
+      "ueryParams\030\003 \003(\0132M.io.evitadb.externalAp" +
+      "i.grpc.generated.GrpcQueryRequest.NamedQ" +
+      "ueryParamsEntry\032n\n\025NamedQueryParamsEntry" +
+      "\022\013\n\003key\030\001 \001(\t\022D\n\005value\030\002 \001(\01325.io.evitad" +
+      "b.externalApi.grpc.generated.GrpcQueryPa" +
+      "ram:\0028\001\"\'\n\026GrpcQueryUnsafeRequest\022\r\n\005que" +
+      "ry\030\001 \001(\t\"\254\001\n\021GrpcQueryResponse\022H\n\nrecord" +
+      "Page\030\001 \001(\01324.io.evitadb.externalApi.grpc" +
+      ".generated.GrpcDataChunk\022M\n\014extraResults" +
+      "\030\002 \001(\01327.io.evitadb.externalApi.grpc.gen" +
+      "erated.GrpcExtraResults\"\316\001\n\024GrpcQueryOne" +
+      "Response\022S\n\017entityReference\030\001 \001(\0132:.io.e" +
+      "vitadb.externalApi.grpc.generated.GrpcEn" +
+      "tityReference\022M\n\014sealedEntity\030\002 \001(\01327.io" +
+      ".evitadb.externalApi.grpc.generated.Grpc" +
+      "SealedEntityJ\004\010\003\020\004R\014binaryEntity\"\324\001\n\025Grp" +
+      "cQueryListResponse\022T\n\020entityReferences\030\001" +
+      " \003(\0132:.io.evitadb.externalApi.grpc.gener" +
+      "ated.GrpcEntityReference\022O\n\016sealedEntiti" +
+      "es\030\002 \003(\01327.io.evitadb.externalApi.grpc.g" +
+      "enerated.GrpcSealedEntityJ\004\010\003\020\004R\016binaryE" +
+      "ntities\"\263\003\n\027GrpcUpsertEntityRequest\022Q\n\016e" +
+      "ntityMutation\030\001 \001(\01329.io.evitadb.externa" +
+      "lApi.grpc.generated.GrpcEntityMutation\022\017" +
+      "\n\007require\030\002 \001(\t\022T\n\025positionalQueryParams" +
+      "\030\003 \003(\01325.io.evitadb.externalApi.grpc.gen" +
+      "erated.GrpcQueryParam\022n\n\020namedQueryParam" +
+      "s\030\004 \003(\0132T.io.evitadb.externalApi.grpc.ge" +
+      "nerated.GrpcUpsertEntityRequest.NamedQue" +
+      "ryParamsEntry\032n\n\025NamedQueryParamsEntry\022\013" +
+      "\n\003key\030\001 \001(\t\022D\n\005value\030\002 \001(\01325.io.evitadb." +
+      "externalApi.grpc.generated.GrpcQueryPara" +
+      "m:\0028\001\"\245\003\n\027GrpcDeleteEntityRequest\022\022\n\nent" +
+      "ityType\030\001 \001(\t\022/\n\nprimaryKey\030\002 \001(\0132\033.goog" +
+      "le.protobuf.Int32Value\022\017\n\007require\030\003 \001(\t\022" +
+      "T\n\025positionalQueryParams\030\004 \003(\01325.io.evit" +
+      "adb.externalApi.grpc.generated.GrpcQuery" +
+      "Param\022n\n\020namedQueryParams\030\005 \003(\0132T.io.evi" +
+      "tadb.externalApi.grpc.generated.GrpcDele" +
+      "teEntityRequest.NamedQueryParamsEntry\032n\n" +
+      "\025NamedQueryParamsEntry\022\013\n\003key\030\001 \001(\t\022D\n\005v" +
+      "alue\030\002 \001(\01325.io.evitadb.externalApi.grpc" +
+      ".generated.GrpcQueryParam:\0028\001\"\247\003\n\030GrpcAr" +
+      "chiveEntityRequest\022\022\n\nentityType\030\001 \001(\t\022/" +
       "\n\nprimaryKey\030\002 \001(\0132\033.google.protobuf.Int" +
       "32Value\022\017\n\007require\030\003 \001(\t\022T\n\025positionalQu" +
       "eryParams\030\004 \003(\01325.io.evitadb.externalApi" +
-      ".grpc.generated.GrpcQueryParam\022n\n\020namedQ" +
-      "ueryParams\030\005 \003(\0132T.io.evitadb.externalAp" +
-      "i.grpc.generated.GrpcDeleteEntityRequest" +
-      ".NamedQueryParamsEntry\032n\n\025NamedQueryPara" +
-      "msEntry\022\013\n\003key\030\001 \001(\t\022D\n\005value\030\002 \001(\01325.io" +
-      ".evitadb.externalApi.grpc.generated.Grpc" +
-      "QueryParam:\0028\001\"\247\003\n\030GrpcArchiveEntityRequ" +
-      "est\022\022\n\nentityType\030\001 \001(\t\022/\n\nprimaryKey\030\002 " +
-      "\001(\0132\033.google.protobuf.Int32Value\022\017\n\007requ" +
-      "ire\030\003 \001(\t\022T\n\025positionalQueryParams\030\004 \003(\013" +
-      "25.io.evitadb.externalApi.grpc.generated" +
-      ".GrpcQueryParam\022o\n\020namedQueryParams\030\005 \003(" +
-      "\0132U.io.evitadb.externalApi.grpc.generate" +
-      "d.GrpcArchiveEntityRequest.NamedQueryPar" +
-      "amsEntry\032n\n\025NamedQueryParamsEntry\022\013\n\003key" +
-      "\030\001 \001(\t\022D\n\005value\030\002 \001(\01325.io.evitadb.exter" +
-      "nalApi.grpc.generated.GrpcQueryParam:\0028\001" +
-      "\"\247\003\n\030GrpcRestoreEntityRequest\022\022\n\nentityT" +
-      "ype\030\001 \001(\t\022/\n\nprimaryKey\030\002 \001(\0132\033.google.p" +
-      "rotobuf.Int32Value\022\017\n\007require\030\003 \001(\t\022T\n\025p" +
-      "ositionalQueryParams\030\004 \003(\01325.io.evitadb." +
-      "externalApi.grpc.generated.GrpcQueryPara" +
-      "m\022o\n\020namedQueryParams\030\005 \003(\0132U.io.evitadb" +
-      ".externalApi.grpc.generated.GrpcRestoreE" +
-      "ntityRequest.NamedQueryParamsEntry\032n\n\025Na" +
-      "medQueryParamsEntry\022\013\n\003key\030\001 \001(\t\022D\n\005valu" +
-      "e\030\002 \001(\01325.io.evitadb.externalApi.grpc.ge" +
-      "nerated.GrpcQueryParam:\0028\001\"\342\002\n\031GrpcDelet" +
-      "eEntitiesRequest\022\r\n\005query\030\001 \001(\t\022T\n\025posit" +
-      "ionalQueryParams\030\002 \003(\01325.io.evitadb.exte" +
-      "rnalApi.grpc.generated.GrpcQueryParam\022p\n" +
-      "\020namedQueryParams\030\003 \003(\0132V.io.evitadb.ext" +
-      "ernalApi.grpc.generated.GrpcDeleteEntiti" +
-      "esRequest.NamedQueryParamsEntry\032n\n\025Named" +
-      "QueryParamsEntry\022\013\n\003key\030\001 \001(\t\022D\n\005value\030\002" +
-      " \001(\01325.io.evitadb.externalApi.grpc.gener" +
-      "ated.GrpcQueryParam:\0028\001\"\316\002\n\030GrpcUpsertEn" +
+      ".grpc.generated.GrpcQueryParam\022o\n\020namedQ" +
+      "ueryParams\030\005 \003(\0132U.io.evitadb.externalAp" +
+      "i.grpc.generated.GrpcArchiveEntityReques" +
+      "t.NamedQueryParamsEntry\032n\n\025NamedQueryPar" +
+      "amsEntry\022\013\n\003key\030\001 \001(\t\022D\n\005value\030\002 \001(\01325.i" +
+      "o.evitadb.externalApi.grpc.generated.Grp" +
+      "cQueryParam:\0028\001\"\247\003\n\030GrpcRestoreEntityReq" +
+      "uest\022\022\n\nentityType\030\001 \001(\t\022/\n\nprimaryKey\030\002" +
+      " \001(\0132\033.google.protobuf.Int32Value\022\017\n\007req" +
+      "uire\030\003 \001(\t\022T\n\025positionalQueryParams\030\004 \003(" +
+      "\01325.io.evitadb.externalApi.grpc.generate" +
+      "d.GrpcQueryParam\022o\n\020namedQueryParams\030\005 \003" +
+      "(\0132U.io.evitadb.externalApi.grpc.generat" +
+      "ed.GrpcRestoreEntityRequest.NamedQueryPa" +
+      "ramsEntry\032n\n\025NamedQueryParamsEntry\022\013\n\003ke" +
+      "y\030\001 \001(\t\022D\n\005value\030\002 \001(\01325.io.evitadb.exte" +
+      "rnalApi.grpc.generated.GrpcQueryParam:\0028" +
+      "\001\"\342\002\n\031GrpcDeleteEntitiesRequest\022\r\n\005query" +
+      "\030\001 \001(\t\022T\n\025positionalQueryParams\030\002 \003(\01325." +
+      "io.evitadb.externalApi.grpc.generated.Gr" +
+      "pcQueryParam\022p\n\020namedQueryParams\030\003 \003(\0132V" +
+      ".io.evitadb.externalApi.grpc.generated.G" +
+      "rpcDeleteEntitiesRequest.NamedQueryParam" +
+      "sEntry\032n\n\025NamedQueryParamsEntry\022\013\n\003key\030\001" +
+      " \001(\t\022D\n\005value\030\002 \001(\01325.io.evitadb.externa" +
+      "lApi.grpc.generated.GrpcQueryParam:\0028\001\"\316" +
+      "\002\n\030GrpcUpsertEntityResponse\022U\n\017entityRef" +
+      "erence\030\001 \001(\0132:.io.evitadb.externalApi.gr" +
+      "pc.generated.GrpcEntityReferenceH\000\022I\n\006en" +
+      "tity\030\002 \001(\01327.io.evitadb.externalApi.grpc" +
+      ".generated.GrpcSealedEntityH\000\022\203\001\n&entity" +
+      "ReferenceWithAssignedPrimaryKeys\030\003 \001(\0132Q" +
+      ".io.evitadb.externalApi.grpc.generated.G" +
+      "rpcEntityReferenceWithAssignedPrimaryKey" +
+      "sH\000B\n\n\010response\"\310\001\n\030GrpcDeleteEntityResp" +
+      "onse\022U\n\017entityReference\030\001 \001(\0132:.io.evita" +
+      "db.externalApi.grpc.generated.GrpcEntity" +
+      "ReferenceH\000\022I\n\006entity\030\002 \001(\01327.io.evitadb" +
+      ".externalApi.grpc.generated.GrpcSealedEn" +
+      "tityH\000B\n\n\010response\"\311\001\n\031GrpcArchiveEntity" +
+      "Response\022U\n\017entityReference\030\001 \001(\0132:.io.e" +
+      "vitadb.externalApi.grpc.generated.GrpcEn" +
+      "tityReferenceH\000\022I\n\006entity\030\002 \001(\01327.io.evi" +
+      "tadb.externalApi.grpc.generated.GrpcSeal" +
+      "edEntityH\000B\n\n\010response\"\311\001\n\031GrpcRestoreEn" +
       "tityResponse\022U\n\017entityReference\030\001 \001(\0132:." +
       "io.evitadb.externalApi.grpc.generated.Gr" +
       "pcEntityReferenceH\000\022I\n\006entity\030\002 \001(\01327.io" +
       ".evitadb.externalApi.grpc.generated.Grpc" +
-      "SealedEntityH\000\022\203\001\n&entityReferenceWithAs" +
-      "signedPrimaryKeys\030\003 \001(\0132Q.io.evitadb.ext" +
-      "ernalApi.grpc.generated.GrpcEntityRefere" +
-      "nceWithAssignedPrimaryKeysH\000B\n\n\010response" +
-      "\"\310\001\n\030GrpcDeleteEntityResponse\022U\n\017entityR" +
-      "eference\030\001 \001(\0132:.io.evitadb.externalApi." +
-      "grpc.generated.GrpcEntityReferenceH\000\022I\n\006" +
-      "entity\030\002 \001(\01327.io.evitadb.externalApi.gr" +
-      "pc.generated.GrpcSealedEntityH\000B\n\n\010respo" +
-      "nse\"\311\001\n\031GrpcArchiveEntityResponse\022U\n\017ent" +
-      "ityReference\030\001 \001(\0132:.io.evitadb.external" +
-      "Api.grpc.generated.GrpcEntityReferenceH\000" +
-      "\022I\n\006entity\030\002 \001(\01327.io.evitadb.externalAp" +
-      "i.grpc.generated.GrpcSealedEntityH\000B\n\n\010r" +
-      "esponse\"\311\001\n\031GrpcRestoreEntityResponse\022U\n" +
-      "\017entityReference\030\001 \001(\0132:.io.evitadb.exte" +
-      "rnalApi.grpc.generated.GrpcEntityReferen" +
-      "ceH\000\022I\n\006entity\030\002 \001(\01327.io.evitadb.extern" +
-      "alApi.grpc.generated.GrpcSealedEntityH\000B" +
-      "\n\n\010response\"\250\002\n\'GrpcDeleteEntityAndItsHi" +
-      "erarchyResponse\022\027\n\017deletedEntities\030\001 \001(\005" +
-      "\022`\n\032deletedRootEntityReference\030\002 \001(\0132:.i" +
-      "o.evitadb.externalApi.grpc.generated.Grp" +
-      "cEntityReferenceH\000\022T\n\021deletedRootEntity\030" +
-      "\003 \001(\01327.io.evitadb.externalApi.grpc.gene" +
-      "rated.GrpcSealedEntityH\000\022 \n\030deletedEntit" +
-      "yPrimaryKeys\030\004 \003(\005B\n\n\010response\"\213\001\n\032GrpcD" +
-      "eleteEntitiesResponse\022\027\n\017deletedEntities" +
-      "\030\001 \001(\005\022T\n\023deletedEntityBodies\030\002 \003(\01327.io" +
+      "SealedEntityH\000B\n\n\010response\"\250\002\n\'GrpcDelet" +
+      "eEntityAndItsHierarchyResponse\022\027\n\017delete" +
+      "dEntities\030\001 \001(\005\022`\n\032deletedRootEntityRefe" +
+      "rence\030\002 \001(\0132:.io.evitadb.externalApi.grp" +
+      "c.generated.GrpcEntityReferenceH\000\022T\n\021del" +
+      "etedRootEntity\030\003 \001(\01327.io.evitadb.extern" +
+      "alApi.grpc.generated.GrpcSealedEntityH\000\022" +
+      " \n\030deletedEntityPrimaryKeys\030\004 \003(\005B\n\n\010res" +
+      "ponse\"\213\001\n\032GrpcDeleteEntitiesResponse\022\027\n\017" +
+      "deletedEntities\030\001 \001(\005\022T\n\023deletedEntityBo" +
+      "dies\030\002 \003(\01327.io.evitadb.externalApi.grpc" +
+      ".generated.GrpcSealedEntity\"y\n\027GrpcTrans" +
+      "actionResponse\022\026\n\016catalogVersion\030\001 \001(\003\022F" +
+      "\n\rtransactionId\030\002 \001(\0132/.io.evitadb.exter" +
+      "nalApi.grpc.generated.GrpcUuid2\2132\n\023Evita" +
+      "SessionService\022\230\001\n\020GetCatalogSchema\022B.io" +
       ".evitadb.externalApi.grpc.generated.Grpc" +
-      "SealedEntity\"y\n\027GrpcTransactionResponse\022" +
-      "\026\n\016catalogVersion\030\001 \001(\003\022F\n\rtransactionId" +
-      "\030\002 \001(\0132/.io.evitadb.externalApi.grpc.gen" +
-      "erated.GrpcUuid2\2132\n\023EvitaSessionService\022" +
-      "\230\001\n\020GetCatalogSchema\022B.io.evitadb.extern" +
-      "alApi.grpc.generated.GrpcGetCatalogSchem" +
-      "aRequest\032@.io.evitadb.externalApi.grpc.g" +
-      "enerated.GrpcCatalogSchemaResponse\022j\n\017Ge" +
-      "tCatalogState\022\026.google.protobuf.Empty\032?." +
-      "io.evitadb.externalApi.grpc.generated.Gr" +
-      "pcCatalogStateResponse\022\222\001\n\017GetEntitySche" +
-      "ma\022>.io.evitadb.externalApi.grpc.generat" +
-      "ed.GrpcEntitySchemaRequest\032?.io.evitadb." +
-      "externalApi.grpc.generated.GrpcEntitySch" +
-      "emaResponse\022k\n\021GetAllEntityTypes\022\026.googl" +
-      "e.protobuf.Empty\032>.io.evitadb.externalAp" +
-      "i.grpc.generated.GrpcEntityTypesResponse" +
-      "\022k\n\016GoLiveAndClose\022\026.google.protobuf.Emp" +
-      "ty\032A.io.evitadb.externalApi.grpc.generat" +
-      "ed.GrpcGoLiveAndCloseResponse\022\205\001\n\032GoLive" +
-      "AndCloseWithProgress\022\026.google.protobuf.E" +
-      "mpty\032M.io.evitadb.externalApi.grpc.gener" +
-      "ated.GrpcGoLiveAndCloseWithProgressRespo" +
-      "nse0\001\022\222\001\n\rBackupCatalog\022?.io.evitadb.ext" +
+      "GetCatalogSchemaRequest\032@.io.evitadb.ext" +
+      "ernalApi.grpc.generated.GrpcCatalogSchem" +
+      "aResponse\022j\n\017GetCatalogState\022\026.google.pr" +
+      "otobuf.Empty\032?.io.evitadb.externalApi.gr" +
+      "pc.generated.GrpcCatalogStateResponse\022\222\001" +
+      "\n\017GetEntitySchema\022>.io.evitadb.externalA" +
+      "pi.grpc.generated.GrpcEntitySchemaReques" +
+      "t\032?.io.evitadb.externalApi.grpc.generate" +
+      "d.GrpcEntitySchemaResponse\022k\n\021GetAllEnti" +
+      "tyTypes\022\026.google.protobuf.Empty\032>.io.evi" +
+      "tadb.externalApi.grpc.generated.GrpcEnti" +
+      "tyTypesResponse\022k\n\016GoLiveAndClose\022\026.goog" +
+      "le.protobuf.Empty\032A.io.evitadb.externalA" +
+      "pi.grpc.generated.GrpcGoLiveAndCloseResp" +
+      "onse\022\205\001\n\032GoLiveAndCloseWithProgress\022\026.go" +
+      "ogle.protobuf.Empty\032M.io.evitadb.externa" +
+      "lApi.grpc.generated.GrpcGoLiveAndCloseWi" +
+      "thProgressResponse0\001\022\222\001\n\rBackupCatalog\022?" +
+      ".io.evitadb.externalApi.grpc.generated.G" +
+      "rpcBackupCatalogRequest\032@.io.evitadb.ext" +
       "ernalApi.grpc.generated.GrpcBackupCatalo" +
-      "gRequest\032@.io.evitadb.externalApi.grpc.g" +
-      "enerated.GrpcBackupCatalogResponse\022\240\001\n\031B" +
-      "ackupCatalogWithProgress\022?.io.evitadb.ex" +
+      "gResponse\022\240\001\n\031BackupCatalogWithProgress\022" +
+      "?.io.evitadb.externalApi.grpc.generated." +
+      "GrpcBackupCatalogRequest\032@.io.evitadb.ex" +
       "ternalApi.grpc.generated.GrpcBackupCatal" +
-      "ogRequest\032@.io.evitadb.externalApi.grpc." +
-      "generated.GrpcBackupCatalogResponse0\001\022q\n" +
-      "\021FullBackupCatalog\022\026.google.protobuf.Emp" +
-      "ty\032D.io.evitadb.externalApi.grpc.generat" +
-      "ed.GrpcFullBackupCatalogResponse\022\177\n\035Full" +
-      "BackupCatalogWithProgress\022\026.google.proto" +
-      "buf.Empty\032D.io.evitadb.externalApi.grpc." +
-      "generated.GrpcFullBackupCatalogResponse0" +
-      "\001\022z\n\005Close\0227.io.evitadb.externalApi.grpc" +
-      ".generated.GrpcCloseRequest\0328.io.evitadb" +
-      ".externalApi.grpc.generated.GrpcCloseRes" +
-      "ponse\022\240\001\n\021CloseWithProgress\022C.io.evitadb" +
-      ".externalApi.grpc.generated.GrpcCloseWit" +
-      "hProgressRequest\032D.io.evitadb.externalAp" +
-      "i.grpc.generated.GrpcCloseWithProgressRe" +
-      "sponse0\001\022\200\001\n\010QueryOne\0227.io.evitadb.exter" +
-      "nalApi.grpc.generated.GrpcQueryRequest\032;" +
-      ".io.evitadb.externalApi.grpc.generated.G" +
-      "rpcQueryOneResponse\022\202\001\n\tQueryList\0227.io.e" +
+      "ogResponse0\001\022q\n\021FullBackupCatalog\022\026.goog" +
+      "le.protobuf.Empty\032D.io.evitadb.externalA" +
+      "pi.grpc.generated.GrpcFullBackupCatalogR" +
+      "esponse\022\177\n\035FullBackupCatalogWithProgress" +
+      "\022\026.google.protobuf.Empty\032D.io.evitadb.ex" +
+      "ternalApi.grpc.generated.GrpcFullBackupC" +
+      "atalogResponse0\001\022z\n\005Close\0227.io.evitadb.e" +
+      "xternalApi.grpc.generated.GrpcCloseReque" +
+      "st\0328.io.evitadb.externalApi.grpc.generat" +
+      "ed.GrpcCloseResponse\022\240\001\n\021CloseWithProgre" +
+      "ss\022C.io.evitadb.externalApi.grpc.generat" +
+      "ed.GrpcCloseWithProgressRequest\032D.io.evi" +
+      "tadb.externalApi.grpc.generated.GrpcClos" +
+      "eWithProgressResponse0\001\022\200\001\n\010QueryOne\0227.i" +
+      "o.evitadb.externalApi.grpc.generated.Grp" +
+      "cQueryRequest\032;.io.evitadb.externalApi.g" +
+      "rpc.generated.GrpcQueryOneResponse\022\202\001\n\tQ" +
+      "ueryList\0227.io.evitadb.externalApi.grpc.g" +
+      "enerated.GrpcQueryRequest\032<.io.evitadb.e" +
+      "xternalApi.grpc.generated.GrpcQueryListR" +
+      "esponse\022z\n\005Query\0227.io.evitadb.externalAp" +
+      "i.grpc.generated.GrpcQueryRequest\0328.io.e" +
       "vitadb.externalApi.grpc.generated.GrpcQu" +
-      "eryRequest\032<.io.evitadb.externalApi.grpc" +
-      ".generated.GrpcQueryListResponse\022z\n\005Quer" +
-      "y\0227.io.evitadb.externalApi.grpc.generate" +
-      "d.GrpcQueryRequest\0328.io.evitadb.external" +
-      "Api.grpc.generated.GrpcQueryResponse\022\214\001\n" +
-      "\016QueryOneUnsafe\022=.io.evitadb.externalApi" +
-      ".grpc.generated.GrpcQueryUnsafeRequest\032;" +
-      ".io.evitadb.externalApi.grpc.generated.G" +
-      "rpcQueryOneResponse\022\216\001\n\017QueryListUnsafe\022" +
-      "=.io.evitadb.externalApi.grpc.generated." +
-      "GrpcQueryUnsafeRequest\032<.io.evitadb.exte" +
-      "rnalApi.grpc.generated.GrpcQueryListResp" +
-      "onse\022\206\001\n\013QueryUnsafe\022=.io.evitadb.extern" +
-      "alApi.grpc.generated.GrpcQueryUnsafeRequ" +
-      "est\0328.io.evitadb.externalApi.grpc.genera" +
-      "ted.GrpcQueryResponse\022\200\001\n\tGetEntity\0228.io" +
-      ".evitadb.externalApi.grpc.generated.Grpc" +
-      "EntityRequest\0329.io.evitadb.externalApi.g" +
-      "rpc.generated.GrpcEntityResponse\022\244\001\n\023Upd" +
-      "ateCatalogSchema\022E.io.evitadb.externalAp" +
-      "i.grpc.generated.GrpcUpdateCatalogSchema" +
-      "Request\032F.io.evitadb.externalApi.grpc.ge" +
-      "nerated.GrpcUpdateCatalogSchemaResponse\022" +
-      "\264\001\n\033UpdateAndFetchCatalogSchema\022E.io.evi" +
-      "tadb.externalApi.grpc.generated.GrpcUpda" +
-      "teCatalogSchemaRequest\032N.io.evitadb.exte" +
-      "rnalApi.grpc.generated.GrpcUpdateAndFetc" +
-      "hCatalogSchemaResponse\022\241\001\n\022DefineEntityS" +
-      "chema\022D.io.evitadb.externalApi.grpc.gene" +
-      "rated.GrpcDefineEntitySchemaRequest\032E.io" +
-      ".evitadb.externalApi.grpc.generated.Grpc" +
-      "DefineEntitySchemaResponse\022\241\001\n\022UpdateEnt" +
-      "itySchema\022D.io.evitadb.externalApi.grpc." +
-      "generated.GrpcUpdateEntitySchemaRequest\032" +
-      "E.io.evitadb.externalApi.grpc.generated." +
-      "GrpcUpdateEntitySchemaResponse\022\261\001\n\032Updat" +
-      "eAndFetchEntitySchema\022D.io.evitadb.exter" +
-      "nalApi.grpc.generated.GrpcUpdateEntitySc" +
-      "hemaRequest\032M.io.evitadb.externalApi.grp" +
-      "c.generated.GrpcUpdateAndFetchEntitySche" +
-      "maResponse\022\233\001\n\020DeleteCollection\022B.io.evi" +
-      "tadb.externalApi.grpc.generated.GrpcDele" +
-      "teCollectionRequest\032C.io.evitadb.externa" +
-      "lApi.grpc.generated.GrpcDeleteCollection" +
-      "Response\022\233\001\n\020RenameCollection\022B.io.evita" +
-      "db.externalApi.grpc.generated.GrpcRename" +
-      "CollectionRequest\032C.io.evitadb.externalA" +
-      "pi.grpc.generated.GrpcRenameCollectionRe" +
-      "sponse\022\236\001\n\021ReplaceCollection\022C.io.evitad",
-      "b.externalApi.grpc.generated.GrpcReplace" +
-      "CollectionRequest\032D.io.evitadb.externalA" +
-      "pi.grpc.generated.GrpcReplaceCollectionR" +
-      "esponse\022\252\001\n\027GetEntityCollectionSize\022F.io" +
-      ".evitadb.externalApi.grpc.generated.Grpc" +
-      "EntityCollectionSizeRequest\032G.io.evitadb" +
-      ".externalApi.grpc.generated.GrpcEntityCo" +
-      "llectionSizeResponse\022\217\001\n\014UpsertEntity\022>." +
+      "eryResponse\022\214\001\n\016QueryOneUnsafe\022=.io.evit" +
+      "adb.externalApi.grpc.generated.GrpcQuery" +
+      "UnsafeRequest\032;.io.evitadb.externalApi.g" +
+      "rpc.generated.GrpcQueryOneResponse\022\216\001\n\017Q" +
+      "ueryListUnsafe\022=.io.evitadb.externalApi." +
+      "grpc.generated.GrpcQueryUnsafeRequest\032<." +
       "io.evitadb.externalApi.grpc.generated.Gr" +
-      "pcUpsertEntityRequest\032?.io.evitadb.exter" +
-      "nalApi.grpc.generated.GrpcUpsertEntityRe" +
-      "sponse\022\217\001\n\014DeleteEntity\022>.io.evitadb.ext" +
-      "ernalApi.grpc.generated.GrpcDeleteEntity" +
-      "Request\032?.io.evitadb.externalApi.grpc.ge" +
-      "nerated.GrpcDeleteEntityResponse\022\255\001\n\033Del" +
-      "eteEntityAndItsHierarchy\022>.io.evitadb.ex" +
-      "ternalApi.grpc.generated.GrpcDeleteEntit" +
-      "yRequest\032N.io.evitadb.externalApi.grpc.g" +
-      "enerated.GrpcDeleteEntityAndItsHierarchy" +
-      "Response\022\225\001\n\016DeleteEntities\022@.io.evitadb" +
-      ".externalApi.grpc.generated.GrpcDeleteEn" +
-      "titiesRequest\032A.io.evitadb.externalApi.g" +
-      "rpc.generated.GrpcDeleteEntitiesResponse" +
-      "\022\222\001\n\rArchiveEntity\022?.io.evitadb.external" +
-      "Api.grpc.generated.GrpcArchiveEntityRequ" +
-      "est\032@.io.evitadb.externalApi.grpc.genera" +
-      "ted.GrpcArchiveEntityResponse\022\222\001\n\rRestor" +
-      "eEntity\022?.io.evitadb.externalApi.grpc.ge" +
-      "nerated.GrpcRestoreEntityRequest\032@.io.ev" +
-      "itadb.externalApi.grpc.generated.GrpcRes" +
-      "toreEntityResponse\022b\n\rApplyMutation\0229.io" +
+      "pcQueryListResponse\022\206\001\n\013QueryUnsafe\022=.io" +
       ".evitadb.externalApi.grpc.generated.Grpc" +
-      "EntityMutation\032\026.google.protobuf.Empty\022j" +
-      "\n\020GetTransactionId\022\026.google.protobuf.Emp" +
-      "ty\032>.io.evitadb.externalApi.grpc.generat" +
-      "ed.GrpcTransactionResponse\022\236\001\n\023GetCatalo" +
-      "gVersionAt\022B.io.evitadb.externalApi.grpc" +
-      ".generated.GrpcCatalogVersionAtRequest\032C" +
+      "QueryUnsafeRequest\0328.io.evitadb.external" +
+      "Api.grpc.generated.GrpcQueryResponse\022\200\001\n" +
+      "\tGetEntity\0228.io.evitadb.externalApi.grpc" +
+      ".generated.GrpcEntityRequest\0329.io.evitad" +
+      "b.externalApi.grpc.generated.GrpcEntityR" +
+      "esponse\022\244\001\n\023UpdateCatalogSchema\022E.io.evi" +
+      "tadb.externalApi.grpc.generated.GrpcUpda" +
+      "teCatalogSchemaRequest\032F.io.evitadb.exte" +
+      "rnalApi.grpc.generated.GrpcUpdateCatalog" +
+      "SchemaResponse\022\264\001\n\033UpdateAndFetchCatalog" +
+      "Schema\022E.io.evitadb.externalApi.grpc.gen" +
+      "erated.GrpcUpdateCatalogSchemaRequest\032N." +
+      "io.evitadb.externalApi.grpc.generated.Gr" +
+      "pcUpdateAndFetchCatalogSchemaResponse\022\241\001" +
+      "\n\022DefineEntitySchema\022D.io.evitadb.extern" +
+      "alApi.grpc.generated.GrpcDefineEntitySch" +
+      "emaRequest\032E.io.evitadb.externalApi.grpc" +
+      ".generated.GrpcDefineEntitySchemaRespons" +
+      "e\022\241\001\n\022UpdateEntitySchema\022D.io.evitadb.ex" +
+      "ternalApi.grpc.generated.GrpcUpdateEntit" +
+      "ySchemaRequest\032E.io.evitadb.externalApi." +
+      "grpc.generated.GrpcUpdateEntitySchemaRes" +
+      "ponse\022\261\001\n\032UpdateAndFetchEntitySchema\022D.i" +
+      "o.evitadb.externalApi.grpc.generated.Grp" +
+      "cUpdateEntitySchemaRequest\032M.io.evitadb." +
+      "externalApi.grpc.generated.GrpcUpdateAnd" +
+      "FetchEntitySchemaResponse\022\233\001\n\020DeleteColl" +
+      "ection\022B.io.evitadb.externalApi.grpc.gen" +
+      "erated.GrpcDeleteCollectionRequest\032C.io." +
+      "evitadb.externalApi.grpc.generated.GrpcD" +
+      "eleteCollectionResponse\022\233\001\n\020RenameCollec" +
+      "tion\022B.io.evitadb.externalApi.grpc.gener" +
+      "ated.GrpcRenameCollectionRequest\032C.io.ev",
+      "itadb.externalApi.grpc.generated.GrpcRen" +
+      "ameCollectionResponse\022\236\001\n\021ReplaceCollect" +
+      "ion\022C.io.evitadb.externalApi.grpc.genera" +
+      "ted.GrpcReplaceCollectionRequest\032D.io.ev" +
+      "itadb.externalApi.grpc.generated.GrpcRep" +
+      "laceCollectionResponse\022\252\001\n\027GetEntityColl" +
+      "ectionSize\022F.io.evitadb.externalApi.grpc" +
+      ".generated.GrpcEntityCollectionSizeReque" +
+      "st\032G.io.evitadb.externalApi.grpc.generat" +
+      "ed.GrpcEntityCollectionSizeResponse\022\217\001\n\014" +
+      "UpsertEntity\022>.io.evitadb.externalApi.gr" +
+      "pc.generated.GrpcUpsertEntityRequest\032?.i" +
+      "o.evitadb.externalApi.grpc.generated.Grp" +
+      "cUpsertEntityResponse\022\217\001\n\014DeleteEntity\022>" +
       ".io.evitadb.externalApi.grpc.generated.G" +
-      "rpcCatalogVersionAtResponse\022\250\001\n\027GetMutat" +
-      "ionsHistoryPage\022E.io.evitadb.externalApi" +
-      ".grpc.generated.GetMutationsHistoryPageR" +
-      "equest\032F.io.evitadb.externalApi.grpc.gen" +
-      "erated.GetMutationsHistoryPageResponse\022\257" +
-      "\001\n\036GetMutationsHistoryPageForward\022E.io.e" +
-      "vitadb.externalApi.grpc.generated.GetMut" +
-      "ationsHistoryPageRequest\032F.io.evitadb.ex" +
-      "ternalApi.grpc.generated.GetMutationsHis" +
-      "toryPageResponse\022\236\001\n\023GetMutationsHistory" +
-      "\022A.io.evitadb.externalApi.grpc.generated" +
-      ".GetMutationsHistoryRequest\032B.io.evitadb" +
-      ".externalApi.grpc.generated.GetMutations" +
-      "HistoryResponse0\001\022\245\001\n\032GetMutationsHistor" +
-      "yForward\022A.io.evitadb.externalApi.grpc.g" +
-      "enerated.GetMutationsHistoryRequest\032B.io" +
-      ".evitadb.externalApi.grpc.generated.GetM" +
-      "utationsHistoryResponse0\001\022\245\001\n\026GetTransac" +
-      "tionOverview\022D.io.evitadb.externalApi.gr" +
-      "pc.generated.GetTransactionOverviewReque" +
-      "st\032E.io.evitadb.externalApi.grpc.generat" +
-      "ed.GetTransactionOverviewResponse\022\301\001\n\034Re" +
-      "gisterChangeCatalogCapture\022N.io.evitadb." +
-      "externalApi.grpc.generated.GrpcRegisterC" +
-      "hangeCatalogCaptureRequest\032O.io.evitadb." +
-      "externalApi.grpc.generated.GrpcRegisterC" +
-      "hangeCatalogCaptureResponse0\001B\014P\001\252\002\007Evit" +
-      "aDBb\006proto3"
+      "rpcDeleteEntityRequest\032?.io.evitadb.exte" +
+      "rnalApi.grpc.generated.GrpcDeleteEntityR" +
+      "esponse\022\255\001\n\033DeleteEntityAndItsHierarchy\022" +
+      ">.io.evitadb.externalApi.grpc.generated." +
+      "GrpcDeleteEntityRequest\032N.io.evitadb.ext" +
+      "ernalApi.grpc.generated.GrpcDeleteEntity" +
+      "AndItsHierarchyResponse\022\225\001\n\016DeleteEntiti" +
+      "es\022@.io.evitadb.externalApi.grpc.generat" +
+      "ed.GrpcDeleteEntitiesRequest\032A.io.evitad" +
+      "b.externalApi.grpc.generated.GrpcDeleteE" +
+      "ntitiesResponse\022\222\001\n\rArchiveEntity\022?.io.e" +
+      "vitadb.externalApi.grpc.generated.GrpcAr" +
+      "chiveEntityRequest\032@.io.evitadb.external" +
+      "Api.grpc.generated.GrpcArchiveEntityResp" +
+      "onse\022\222\001\n\rRestoreEntity\022?.io.evitadb.exte" +
+      "rnalApi.grpc.generated.GrpcRestoreEntity" +
+      "Request\032@.io.evitadb.externalApi.grpc.ge" +
+      "nerated.GrpcRestoreEntityResponse\022b\n\rApp" +
+      "lyMutation\0229.io.evitadb.externalApi.grpc" +
+      ".generated.GrpcEntityMutation\032\026.google.p" +
+      "rotobuf.Empty\022j\n\020GetTransactionId\022\026.goog" +
+      "le.protobuf.Empty\032>.io.evitadb.externalA" +
+      "pi.grpc.generated.GrpcTransactionRespons" +
+      "e\022\236\001\n\023GetCatalogVersionAt\022B.io.evitadb.e" +
+      "xternalApi.grpc.generated.GrpcCatalogVer" +
+      "sionAtRequest\032C.io.evitadb.externalApi.g" +
+      "rpc.generated.GrpcCatalogVersionAtRespon" +
+      "se\022\250\001\n\027GetMutationsHistoryPage\022E.io.evit" +
+      "adb.externalApi.grpc.generated.GetMutati" +
+      "onsHistoryPageRequest\032F.io.evitadb.exter" +
+      "nalApi.grpc.generated.GetMutationsHistor" +
+      "yPageResponse\022\257\001\n\036GetMutationsHistoryPag" +
+      "eForward\022E.io.evitadb.externalApi.grpc.g" +
+      "enerated.GetMutationsHistoryPageRequest\032" +
+      "F.io.evitadb.externalApi.grpc.generated." +
+      "GetMutationsHistoryPageResponse\022\236\001\n\023GetM" +
+      "utationsHistory\022A.io.evitadb.externalApi" +
+      ".grpc.generated.GetMutationsHistoryReque" +
+      "st\032B.io.evitadb.externalApi.grpc.generat" +
+      "ed.GetMutationsHistoryResponse0\001\022\245\001\n\032Get" +
+      "MutationsHistoryForward\022A.io.evitadb.ext" +
+      "ernalApi.grpc.generated.GetMutationsHist" +
+      "oryRequest\032B.io.evitadb.externalApi.grpc" +
+      ".generated.GetMutationsHistoryResponse0\001" +
+      "\022\245\001\n\026GetTransactionOverview\022D.io.evitadb" +
+      ".externalApi.grpc.generated.GetTransacti" +
+      "onOverviewRequest\032E.io.evitadb.externalA" +
+      "pi.grpc.generated.GetTransactionOverview" +
+      "Response\022\301\001\n\034RegisterChangeCatalogCaptur" +
+      "e\022N.io.evitadb.externalApi.grpc.generate" +
+      "d.GrpcRegisterChangeCatalogCaptureReques" +
+      "t\032O.io.evitadb.externalApi.grpc.generate" +
+      "d.GrpcRegisterChangeCatalogCaptureRespon" +
+      "se0\001B\014P\001\252\002\007EvitaDBb\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -921,7 +923,7 @@ public final class GrpcEvitaSessionAPI {
     internal_static_io_evitadb_externalApi_grpc_generated_GetMutationsHistoryPageRequest_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GetMutationsHistoryPageRequest_descriptor,
-        new java.lang.String[] { "Page", "PageSize", "SinceVersion", "SinceIndex", "TimeFrame", "Criteria", "Content", });
+        new java.lang.String[] { "Page", "PageSize", "SinceVersion", "SinceIndex", "TimeFrame", "Criteria", "Content", "CatalogId", });
     internal_static_io_evitadb_externalApi_grpc_generated_GetMutationsHistoryPageResponse_descriptor =
       getDescriptor().getMessageTypes().get(4);
     internal_static_io_evitadb_externalApi_grpc_generated_GetMutationsHistoryPageResponse_fieldAccessorTable = new
@@ -933,7 +935,7 @@ public final class GrpcEvitaSessionAPI {
     internal_static_io_evitadb_externalApi_grpc_generated_GetMutationsHistoryRequest_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GetMutationsHistoryRequest_descriptor,
-        new java.lang.String[] { "SinceVersion", "SinceIndex", "Criteria", "Content", });
+        new java.lang.String[] { "SinceVersion", "SinceIndex", "Criteria", "Content", "CatalogId", });
     internal_static_io_evitadb_externalApi_grpc_generated_GetMutationsHistoryResponse_descriptor =
       getDescriptor().getMessageTypes().get(6);
     internal_static_io_evitadb_externalApi_grpc_generated_GetMutationsHistoryResponse_fieldAccessorTable = new
@@ -945,7 +947,7 @@ public final class GrpcEvitaSessionAPI {
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcRegisterChangeCatalogCaptureRequest_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcRegisterChangeCatalogCaptureRequest_descriptor,
-        new java.lang.String[] { "SinceVersion", "SinceIndex", "Criteria", "Content", });
+        new java.lang.String[] { "SinceVersion", "SinceIndex", "Criteria", "Content", "CatalogId", });
     internal_static_io_evitadb_externalApi_grpc_generated_GetTransactionOverviewRequest_descriptor =
       getDescriptor().getMessageTypes().get(8);
     internal_static_io_evitadb_externalApi_grpc_generated_GetTransactionOverviewRequest_fieldAccessorTable = new
@@ -981,7 +983,7 @@ public final class GrpcEvitaSessionAPI {
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcRegisterChangeCatalogCaptureResponse_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcRegisterChangeCatalogCaptureResponse_descriptor,
-        new java.lang.String[] { "Uuid", "Capture", "ResponseType", "HeartBeat", });
+        new java.lang.String[] { "Uuid", "Capture", "ResponseType", "HeartBeat", "CatalogId", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcGetCatalogSchemaRequest_descriptor =
       getDescriptor().getMessageTypes().get(14);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcGetCatalogSchemaRequest_fieldAccessorTable = new
@@ -1089,7 +1091,7 @@ public final class GrpcEvitaSessionAPI {
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcDataChunk_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcDataChunk_descriptor,
-        new java.lang.String[] { "EntityReferences", "SealedEntities", "BinaryEntities", "PaginatedList", "StripList", "TotalRecordCount", "IsFirst", "IsLast", "HasPrevious", "HasNext", "IsSinglePage", "IsEmpty", "Chunk", });
+        new java.lang.String[] { "EntityReferences", "SealedEntities", "PaginatedList", "StripList", "TotalRecordCount", "IsFirst", "IsLast", "HasPrevious", "HasNext", "IsSinglePage", "IsEmpty", "Chunk", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcDeleteCollectionRequest_descriptor =
       getDescriptor().getMessageTypes().get(31);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcDeleteCollectionRequest_fieldAccessorTable = new
@@ -1227,13 +1229,13 @@ public final class GrpcEvitaSessionAPI {
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcQueryOneResponse_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcQueryOneResponse_descriptor,
-        new java.lang.String[] { "EntityReference", "SealedEntity", "BinaryEntity", });
+        new java.lang.String[] { "EntityReference", "SealedEntity", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcQueryListResponse_descriptor =
       getDescriptor().getMessageTypes().get(53);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcQueryListResponse_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcQueryListResponse_descriptor,
-        new java.lang.String[] { "EntityReferences", "SealedEntities", "BinaryEntities", });
+        new java.lang.String[] { "EntityReferences", "SealedEntities", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcUpsertEntityRequest_descriptor =
       getDescriptor().getMessageTypes().get(54);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcUpsertEntityRequest_fieldAccessorTable = new

@@ -28,6 +28,7 @@ import io.evitadb.exception.UnexpectedIOException;
 import io.evitadb.test.EvitaTestSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
@@ -135,6 +136,21 @@ class FileManagementServiceTest implements EvitaTestSupport {
 	}
 
 	// createManagedTempFile() Tests
+
+	@Test
+	@DisplayName("should create unique managed restore copies that are deleted on close")
+	void shouldCreateUniqueManagedRestoreCopies() {
+		final Path first = this.fileManagementService.createManagedRestoreCopy();
+		final Path second = this.fileManagementService.createManagedRestoreCopy();
+
+		assertNotEquals(first, second);
+		assertEquals(this.storageOptions.workDirectory(), first.getParent());
+		assertTrue(Files.exists(first));
+		assertTrue(Files.exists(second));
+		this.fileManagementService.close();
+		assertFalse(Files.exists(first), "A managed restore copy must be deleted on close.");
+		assertFalse(Files.exists(second), "A managed restore copy must be deleted on close.");
+	}
 
 	@Test
 	void shouldCreateManagedTempFile() {
@@ -269,6 +285,21 @@ class FileManagementServiceTest implements EvitaTestSupport {
 		for (Path file : managedFiles) {
 			assertFalse(Files.exists(file), "Managed file should be deleted on close: " + file);
 		}
+	}
+
+	@Test
+	@DisplayName("should delete restore copies left behind by a previous process on start")
+	void shouldDeleteLeftoverRestoreCopiesOnStart() throws IOException {
+		final Path copy = this.fileManagementService.createManagedRestoreCopy();
+		this.fileManagementService.close();
+		// a crashed process never got to close the service, so its copy stayed on disk
+		final Path leftover = Files.createFile(copy);
+		final Path unrelated = Files.createFile(this.storageOptions.workDirectory().resolve("unrelated.zip"));
+
+		this.fileManagementService = new FileManagementService(this.storageOptions);
+
+		assertFalse(Files.exists(leftover), "A leftover restore copy must be deleted on start.");
+		assertTrue(Files.exists(unrelated), "Other files of the work directory must stay.");
 	}
 
 	@Test

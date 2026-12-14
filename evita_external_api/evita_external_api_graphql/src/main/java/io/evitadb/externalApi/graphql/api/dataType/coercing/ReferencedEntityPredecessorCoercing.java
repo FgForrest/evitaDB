@@ -23,7 +23,10 @@
 
 package io.evitadb.externalApi.graphql.api.dataType.coercing;
 
+import graphql.GraphQLContext;
+import graphql.execution.CoercedVariables;
 import graphql.language.IntValue;
+import graphql.language.Value;
 import graphql.schema.Coercing;
 import graphql.schema.CoercingParseLiteralException;
 import graphql.schema.CoercingParseValueException;
@@ -31,6 +34,7 @@ import graphql.schema.CoercingSerializeException;
 import io.evitadb.dataType.ReferencedEntityPredecessor;
 
 import javax.annotation.Nonnull;
+import java.util.Locale;
 
 /**
  * {@link Coercing} for converting between Java's side {@link ReferencedEntityPredecessor} and client integer.
@@ -40,21 +44,29 @@ import javax.annotation.Nonnull;
 public class ReferencedEntityPredecessorCoercing implements Coercing<ReferencedEntityPredecessor, Integer> {
 
     @Override
-    public Integer serialize(@Nonnull Object dataFetcherResult) throws CoercingSerializeException {
-        if (!(dataFetcherResult instanceof ReferencedEntityPredecessor)) {
+    public Integer serialize(
+        @Nonnull Object dataFetcherResult,
+        @Nonnull GraphQLContext graphQLContext,
+        @Nonnull Locale locale
+    ) throws CoercingSerializeException {
+        if (!(dataFetcherResult instanceof ReferencedEntityPredecessor referencedEntityPredecessor)) {
             throw new CoercingSerializeException("ReferencedEntityPredecessor data fetcher result is not a ReferencedEntityPredecessor.");
         }
-        return ((ReferencedEntityPredecessor)dataFetcherResult).predecessorPk();
+        return referencedEntityPredecessor.predecessorPk();
     }
 
     @Nonnull
     @Override
-    public ReferencedEntityPredecessor parseValue(@Nonnull Object input) throws CoercingParseValueException {
-        if (!(input instanceof Integer)) {
+    public ReferencedEntityPredecessor parseValue(
+        @Nonnull Object input,
+        @Nonnull GraphQLContext graphQLContext,
+        @Nonnull Locale locale
+    ) throws CoercingParseValueException {
+        if (!(input instanceof Integer integerInput)) {
             throw new CoercingParseValueException("Predecessor input value is not an integer.");
         }
         try {
-            return new ReferencedEntityPredecessor((Integer) input);
+            return new ReferencedEntityPredecessor(integerInput);
         } catch (IllegalArgumentException ex) {
             throw new CoercingParseValueException(ex.getMessage(), ex);
         }
@@ -62,12 +74,17 @@ public class ReferencedEntityPredecessorCoercing implements Coercing<ReferencedE
 
     @Nonnull
     @Override
-    public ReferencedEntityPredecessor parseLiteral(@Nonnull Object input) throws CoercingParseLiteralException {
-        if (!(input instanceof IntValue)) {
+    public ReferencedEntityPredecessor parseLiteral(
+        @Nonnull Value<?> input,
+        @Nonnull CoercedVariables variables,
+        @Nonnull GraphQLContext graphQLContext,
+        @Nonnull Locale locale
+    ) throws CoercingParseLiteralException {
+        if (!(input instanceof IntValue intValue)) {
             throw new CoercingParseValueException("ReferencedEntityPredecessor input value is not an integer.");
         }
         try {
-            return new ReferencedEntityPredecessor(((IntValue) input).getValue().intValueExact());
+            return new ReferencedEntityPredecessor(intValue.getValue().intValueExact());
         } catch (IllegalArgumentException ex) {
             throw new CoercingParseLiteralException(ex.getMessage(), ex);
         }

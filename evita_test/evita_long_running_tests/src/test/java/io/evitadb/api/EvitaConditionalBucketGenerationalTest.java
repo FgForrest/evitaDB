@@ -37,7 +37,7 @@ import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.core.Evita;
 import io.evitadb.dataType.Scope;
 import io.evitadb.index.EntityIndex;
-import io.evitadb.index.ReducedGroupEntityIndex;
+import io.evitadb.index.GroupHistogramEntityIndex;
 import io.evitadb.index.ReferencedTypeEntityIndex;
 import io.evitadb.index.attribute.FilterIndex;
 import io.evitadb.index.invertedIndex.ValueToRecord;
@@ -51,7 +51,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ArgumentsSource;
 
@@ -66,9 +65,8 @@ import java.util.Map.Entry;
 import java.util.Random;
 import java.util.Set;
 
-import static io.evitadb.test.TestTags.SLOW;
+import static io.evitadb.api.functional.indexing.IndexingTestSupport.getGroupHistogramStore;
 import static io.evitadb.api.functional.indexing.IndexingTestSupport.getReferencedEntityTypeIndex;
-import static io.evitadb.api.functional.indexing.IndexingTestSupport.getReferencedGroupEntityIndex;
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static org.apache.commons.io.FileUtils.byteCountToDisplaySize;
@@ -85,7 +83,7 @@ import static io.evitadb.test.TestTags.QUERY;
  *
  * All tests exercise both grouped and ungrouped references within the same schema — random mutations
  * include `setGroup` / `removeGroup` operations that move histogram data between
- * `ReducedGroupEntityIndex` and `ReferencedTypeEntityIndex`.
+ * `GroupHistogramEntityIndex` and `ReferencedTypeEntityIndex`.
  *
  * Test 5 additionally exercises scope changes (LIVE ↔ ARCHIVED) to verify histogram data correctly
  * transitions between scope-specific indexes.
@@ -160,7 +158,6 @@ class EvitaConditionalBucketGenerationalTest implements EvitaTestSupport, TimeBo
 	// --- Test 1: Entity Attribute Condition ---
 
 	@ParameterizedTest(name = "Conditional histogram by entity attribute should survive generational test")
-	@Tag(SLOW)
 	@ArgumentsSource(TimeArgumentProvider.class)
 	@DisplayName("Generational test: bucketedPartially by entity attribute")
 	void shouldSurviveGenerationalTestWithEntityAttributeExpression(@Nonnull GenerationalTestInput input) {
@@ -281,7 +278,6 @@ class EvitaConditionalBucketGenerationalTest implements EvitaTestSupport, TimeBo
 	// --- Test 2: Reference Attribute Condition ---
 
 	@ParameterizedTest(name = "Conditional histogram by reference attribute should survive generational test")
-	@Tag(SLOW)
 	@ArgumentsSource(TimeArgumentProvider.class)
 	@DisplayName("Generational test: bucketedPartially by reference attribute")
 	void shouldSurviveGenerationalTestWithReferenceAttributeExpression(@Nonnull GenerationalTestInput input) {
@@ -391,26 +387,9 @@ class EvitaConditionalBucketGenerationalTest implements EvitaTestSupport, TimeBo
 		logFinished(finalState);
 	}
 
-	/**
-	 * Re-invokes [#shouldSurviveGenerationalTestWithReferenceAttributeExpression] with the
-	 * deterministic seed pinned to the CI failure. Lets a single CI green/red light up exactly
-	 * this scenario without depending on `-Dtest.seed=...` plumbing. A 5-minute interval is
-	 * sufficient to reach the originally-failing generation (~738, reproduced in ~43s before
-	 * the fix); the time-bounded driver short-circuits on the first assertion failure.
-	 */
-	@Test
-	@Tag(SLOW)
-	@DisplayName("Generative seed -1128235571 must not surface conditional histogram drift")
-	void shouldNotSurfaceHistogramDriftForSeedMinus1128235571() {
-		shouldSurviveGenerationalTestWithReferenceAttributeExpression(
-			new GenerationalTestInput(/* intervalInMinutes */ 5, /* randomSeed */ -1128235571)
-		);
-	}
-
 	// --- Test 3: Group Entity Attribute Condition (cross-entity fan-out) ---
 
 	@ParameterizedTest(name = "Conditional histogram by group entity attribute should survive generational test")
-	@Tag(SLOW)
 	@ArgumentsSource(TimeArgumentProvider.class)
 	@DisplayName("Generational test: bucketedPartially by group entity attribute")
 	void shouldSurviveGenerationalTestWithGroupEntityAttributeExpression(@Nonnull GenerationalTestInput input) {
@@ -548,7 +527,6 @@ class EvitaConditionalBucketGenerationalTest implements EvitaTestSupport, TimeBo
 	// --- Test 4: Referenced Entity Attribute Condition (cross-entity fan-out) ---
 
 	@ParameterizedTest(name = "Conditional histogram by referenced entity attribute should survive generational test")
-	@Tag(SLOW)
 	@ArgumentsSource(TimeArgumentProvider.class)
 	@DisplayName("Generational test: bucketedPartially by referenced entity attribute")
 	void shouldSurviveGenerationalTestWithReferencedEntityAttributeExpression(
@@ -661,28 +639,6 @@ class EvitaConditionalBucketGenerationalTest implements EvitaTestSupport, TimeBo
 		logFinished(finalState);
 	}
 
-	/**
-	 * Re-invokes [#shouldSurviveGenerationalTestWithReferencedEntityAttributeExpression] with the
-	 * deterministic seed pinned to the CI failure, mirroring
-	 * [#shouldNotSurfaceHistogramDriftForSeedMinus1128235571].
-	 *
-	 * This seed fails at **generation 4**, within ~2s, so a 5-minute interval is far more than enough
-	 * and the time-bounded driver short-circuits on the first assertion failure. Generation 4 reaches
-	 * the defect through an owner that references two parameter values whose `basicUnitValue` both
-	 * normalise to bucket `500`: a condition flip on the second one made the executor remove on mere
-	 * bucket membership and consume the first one's cardinality unit. The fast equivalent lives in
-	 * `ConditionalBucketIndexingTest` (`shouldKeepSiblingContributionWhen…`); this pins the exact
-	 * reported sequence.
-	 */
-	@Test
-	@Tag(SLOW)
-	@DisplayName("Generative seed 2095323828 must not surface conditional histogram drift")
-	void shouldNotSurfaceHistogramDriftForSeed2095323828() {
-		shouldSurviveGenerationalTestWithReferencedEntityAttributeExpression(
-			new GenerationalTestInput(/* intervalInMinutes */ 5, /* randomSeed */ 2095323828)
-		);
-	}
-
 	// --- Focused test for conditional histogram stale evaluateFilter after group attribute change ---
 
 	@org.junit.jupiter.api.Test
@@ -778,7 +734,6 @@ class EvitaConditionalBucketGenerationalTest implements EvitaTestSupport, TimeBo
 	// --- Test 5: Scope Changes (LIVE ↔ ARCHIVED) ---
 
 	@ParameterizedTest(name = "Histogram indexing should survive scope changes in generational test")
-	@Tag(SLOW)
 	@ArgumentsSource(TimeArgumentProvider.class)
 	@DisplayName("Generational test: histogram with LIVE/ARCHIVED scope transitions")
 	void shouldSurviveGenerationalTestWithScopeChanges(@Nonnull GenerationalTestInput input) {
@@ -863,7 +818,7 @@ class EvitaConditionalBucketGenerationalTest implements EvitaTestSupport, TimeBo
 		final int[] nextProductPK = {1};
 
 		final TestState finalState = runFor(
-			new GenerationalTestInput(1, 1), 100, new TestState(0),
+			input, 100, new TestState(0),
 			(random, testState) -> {
 				final int gen = testState.generation() + 1;
 				this.operationLog.setLength(0);
@@ -2108,7 +2063,7 @@ class EvitaConditionalBucketGenerationalTest implements EvitaTestSupport, TimeBo
 
 	/**
 	 * Shadow-based verification: asserts histogram FilterIndex matches expected state for both
-	 * grouped (`ReducedGroupEntityIndex`) and ungrouped (`ReferencedTypeEntityIndex`) paths.
+	 * grouped (`GroupHistogramEntityIndex`) and ungrouped (`ReferencedTypeEntityIndex`) paths.
 	 */
 	private void assertHistogramMatchesExpected(
 		@Nonnull String referenceName,
@@ -2130,13 +2085,13 @@ class EvitaConditionalBucketGenerationalTest implements EvitaTestSupport, TimeBo
 			for (int groupPK : allGroupPKs) {
 				final Map<Serializable, Set<Integer>> expected =
 					expectedGrouped.getOrDefault(groupPK, Map.of());
-				final EntityIndex entityIndex = getReferencedGroupEntityIndex(
+				final GroupHistogramEntityIndex store = getGroupHistogramStore(
 					collection, Scope.LIVE, referenceName, groupPK
 				);
 				final Map<Serializable, Set<Integer>> actual;
-				if (entityIndex instanceof ReducedGroupEntityIndex groupIndex) {
+				if (store != null) {
 					actual = extractHistogramState(
-						groupIndex.getHistogramFilterIndex(histogramName, null)
+						store.getHistogramFilterIndex(histogramName, null)
 					);
 				} else {
 					actual = Map.of();
@@ -2278,13 +2233,13 @@ class EvitaConditionalBucketGenerationalTest implements EvitaTestSupport, TimeBo
 			for (int groupPK : allGroupPKs) {
 				final Map<Serializable, Set<Integer>> expected =
 					expectedPerGroup.getOrDefault(groupPK, Map.of());
-				final EntityIndex entityIndex = getReferencedGroupEntityIndex(
+				final GroupHistogramEntityIndex store = getGroupHistogramStore(
 					collection, scope, referenceName, groupPK
 				);
 				final Map<Serializable, Set<Integer>> actual;
-				if (entityIndex instanceof ReducedGroupEntityIndex groupIndex) {
+				if (store != null) {
 					actual = extractHistogramState(
-						groupIndex.getHistogramFilterIndex(histogramName, null)
+						store.getHistogramFilterIndex(histogramName, null)
 					);
 				} else {
 					actual = Map.of();

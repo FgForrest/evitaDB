@@ -62,7 +62,6 @@ import java.util.stream.Stream;
 import static io.evitadb.api.query.QueryConstraints.entityFetchAllContent;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.QUERY;
-import static io.evitadb.test.TestTags.SLOW;
 import static java.util.Optional.ofNullable;
 import static org.apache.commons.io.FileUtils.byteCountToDisplaySize;
 import static org.apache.commons.io.FileUtils.sizeOfDirectory;
@@ -252,7 +251,6 @@ class LongRunningEvitaGenerationalTest implements EvitaTestSupport, TimeBoundedT
 	}
 
 	@ParameterizedTest(name = "Evita should survive generational randomized test upserting the values in transaction")
-	@Tag(SLOW)
 	@ArgumentsSource(TimeArgumentProvider.class)
 	void generationalTransactionalModificationProofTest(GenerationalTestInput input) {
 		final int maximumAmountOfRemovedEntities = 50;
@@ -359,7 +357,9 @@ class LongRunningEvitaGenerationalTest implements EvitaTestSupport, TimeBoundedT
 	@Nonnull
 	private static <T> T pickRandom(@Nonnull Random random, @Nonnull Collection<T> theSet) {
 		Assert.isTrue(!theSet.isEmpty(), "There are no values to choose from!");
-		final int index = theSet.size() == 1 ? 0 : random.nextInt(theSet.size() - 1) + 1;
+		// the index must span [0, size) - drawing from [1, size) walked past the first candidate, so whichever
+		// value the collection happens to iterate first could never be selected
+		final int index = random.nextInt(theSet.size());
 		final Iterator<T> it = theSet.iterator();
 		for (int i = 0; i < index; i++) {
 			it.next();

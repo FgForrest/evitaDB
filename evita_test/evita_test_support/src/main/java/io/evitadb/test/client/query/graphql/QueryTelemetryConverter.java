@@ -26,7 +26,17 @@ package io.evitadb.test.client.query.graphql;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.require.QueryTelemetry;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
+import io.evitadb.externalApi.api.catalog.dataApi.constraint.GenericDataLocator;
+import io.evitadb.externalApi.api.catalog.dataApi.constraint.ManagedEntityTypePointer;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ExtraResultsDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.FormulaPlanDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.QueryTelemetryDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.QueryTelemetryMetricsDescriptor;
+import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.extraResult.FormulaPlanNodeDescriptor;
+import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.extraResult.QueryTelemetryHeaderDescriptor;
+import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.extraResult.QueryTelemetryNodeDescriptor;
+import io.evitadb.test.client.query.graphql.GraphQLOutputFieldsBuilder.Argument;
+import io.evitadb.test.client.query.graphql.GraphQLOutputFieldsBuilder.ArgumentSupplier;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -43,12 +53,81 @@ public class QueryTelemetryConverter extends RequireConverter {
 		super(catalogSchema, query);
 	}
 
+	/**
+	 * Adds the `queryTelemetry` field for the passed constraint to the extra results.
+	 *
+	 * @param extraResultsBuilder builder of the extra results object
+	 * @param entityType          queried entity type, which roots the data locator of the `requirements` argument
+	 * @param queryTelemetry      the constraint to convert, nothing is added when null
+	 */
 	public void convert(@Nonnull GraphQLOutputFieldsBuilder extraResultsBuilder,
+	                    @Nonnull String entityType,
 	                    @Nullable QueryTelemetry queryTelemetry) {
 		if (queryTelemetry == null) {
 			return;
 		}
 
-		extraResultsBuilder.addPrimitiveField(ExtraResultsDescriptor.QUERY_TELEMETRY);
+		// the parts of the profile travel in the `requirements` argument, whose value is the value of the constraint
+		// itself; a bare `queryTelemetry()` needs no argument at all
+		final ArgumentSupplier[] arguments = queryTelemetry.getChildren().length == 0
+			? new ArgumentSupplier[0]
+			: new ArgumentSupplier[]{
+				(offset, multipleArguments) -> new Argument(
+					QueryTelemetryHeaderDescriptor.REQUIREMENTS,
+					offset,
+					multipleArguments,
+					convertRequireConstraint(
+						new GenericDataLocator(new ManagedEntityTypePointer(entityType)),
+						queryTelemetry
+					).orElseThrow()
+				)
+			};
+		// the plan is requested through the argument, but it still has to be selected to come back at all
+		final boolean planRequested = queryTelemetry.isPlanRequested();
+
+		extraResultsBuilder.addObjectField(
+			ExtraResultsDescriptor.QUERY_TELEMETRY,
+			telemetryBuilder -> {
+				telemetryBuilder
+					.addPrimitiveField(QueryTelemetryNodeDescriptor.LEVEL)
+					.addPrimitiveField(QueryTelemetryDescriptor.OPERATION)
+					.addPrimitiveField(QueryTelemetryDescriptor.START)
+					.addPrimitiveField(QueryTelemetryDescriptor.ARGUMENTS)
+					.addPrimitiveField(QueryTelemetryDescriptor.SPENT_TIME)
+					.addPrimitiveField(QueryTelemetryDescriptor.FORMATTED_SPENT_TIME)
+					.addPrimitiveField(QueryTelemetryDescriptor.SELF_TIME)
+					.addPrimitiveField(QueryTelemetryDescriptor.FORMATTED_SELF_TIME)
+					.addPrimitiveField(QueryTelemetryNodeDescriptor.STEPS_COUNT)
+					.addPrimitiveField(QueryTelemetryDescriptor.STARTED_AT)
+					.addObjectField(
+						QueryTelemetryDescriptor.METRICS,
+						metricsBuilder -> metricsBuilder
+							.addPrimitiveField(QueryTelemetryMetricsDescriptor.ESTIMATED_CARDINALITY)
+							.addPrimitiveField(QueryTelemetryMetricsDescriptor.ACTUAL_CARDINALITY)
+							.addPrimitiveField(QueryTelemetryMetricsDescriptor.ESTIMATED_COST)
+							.addPrimitiveField(QueryTelemetryMetricsDescriptor.ACTUAL_COST)
+							.addPrimitiveField(QueryTelemetryMetricsDescriptor.RECORDS_RETURNED)
+							.addPrimitiveField(QueryTelemetryMetricsDescriptor.IO_FETCH_COUNT)
+							.addPrimitiveField(QueryTelemetryMetricsDescriptor.IO_FETCHED_SIZE_BYTES)
+							.addPrimitiveField(QueryTelemetryMetricsDescriptor.PREFETCHED)
+					);
+				if (planRequested) {
+					telemetryBuilder.addObjectField(
+						QueryTelemetryNodeDescriptor.PLAN,
+						planBuilder -> planBuilder
+							.addPrimitiveField(FormulaPlanNodeDescriptor.LEVEL)
+							.addPrimitiveField(FormulaPlanDescriptor.ID)
+							.addPrimitiveField(FormulaPlanDescriptor.REF_TO)
+							.addPrimitiveField(FormulaPlanDescriptor.HASH)
+							.addPrimitiveField(FormulaPlanDescriptor.DESCRIPTION)
+							.addPrimitiveField(FormulaPlanDescriptor.ESTIMATED_COST)
+							.addPrimitiveField(FormulaPlanDescriptor.ACTUAL_COST)
+							.addPrimitiveField(FormulaPlanDescriptor.RESULT_COUNT)
+							.addPrimitiveField(FormulaPlanNodeDescriptor.CHILDREN_COUNT)
+					);
+				}
+			},
+			arguments
+		);
 	}
 }

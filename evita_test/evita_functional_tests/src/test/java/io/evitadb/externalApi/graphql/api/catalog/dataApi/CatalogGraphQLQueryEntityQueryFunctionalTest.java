@@ -25,6 +25,8 @@ package io.evitadb.externalApi.graphql.api.catalog.dataApi;
 
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.query.Query;
+import io.evitadb.api.query.RequireConstraint;
+import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.query.order.Segments;
 import io.evitadb.api.query.require.DebugMode;
@@ -51,10 +53,14 @@ import io.evitadb.api.requestResponse.extraResult.Hierarchy;
 import io.evitadb.api.requestResponse.extraResult.Hierarchy.LevelInfo;
 import io.evitadb.api.requestResponse.extraResult.HistogramContract;
 import io.evitadb.api.requestResponse.extraResult.PriceHistogram;
+import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
+import io.evitadb.api.requestResponse.schema.Cardinality;
+import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.comparator.LocalizedStringComparator;
 import io.evitadb.core.Evita;
 import io.evitadb.dataType.IntegerNumberRange;
 import io.evitadb.dataType.Scope;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.externalApi.api.catalog.dataApi.model.*;
 import io.evitadb.externalApi.api.catalog.dataApi.model.entity.attribute.AttributesDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.entity.attribute.AttributesProviderDescriptor;
@@ -64,9 +70,12 @@ import io.evitadb.externalApi.api.catalog.dataApi.model.entity.reference.Referen
 import io.evitadb.externalApi.api.catalog.dataApi.model.entity.reference.ReferenceWithReferencedEntityDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.AttributeHistogramDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ExtraResultsDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.FormulaPlanDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.FacetSummaryDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.FacetSummaryDescriptor.FacetGroupStatisticsDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.HierarchyDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.QueryTelemetryDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.QueryTelemetryMetricsDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.HistogramDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.HistogramDescriptor.BucketDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.EntityFacetStatisticsDescriptor;
@@ -81,6 +90,8 @@ import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.entity.PriceForS
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.extraResult.GraphQLExtraResultsDescriptor;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.extraResult.InScopeDescriptor;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.extraResult.LevelInfoDescriptor;
+import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.extraResult.FormulaPlanNodeDescriptor;
+import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.extraResult.QueryTelemetryNodeDescriptor;
 import io.evitadb.test.Entities;
 import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
@@ -89,11 +100,14 @@ import io.evitadb.test.tester.GraphQLTester;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.MapBuilder;
 import io.evitadb.utils.StringUtils;
+import io.restassured.response.ValidatableResponse;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import java.math.BigDecimal;
@@ -121,6 +135,7 @@ import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.test.TestTags.GRAPHQL;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
@@ -158,6 +173,51 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 	private static final String REFERENCED_ROOT_SIBLINGS_PATH = REFERENCED_HIERARCHY_PATH + ".rootSiblings";
 
 	private static final String GRAPHQL_THOUSAND_PRODUCTS_FOR_EMPTY_QUERY = GRAPHQL_THOUSAND_PRODUCTS + "forEmptyQuery";
+
+	private static final String SCOPED_REFERENCE_HISTOGRAMS = "graphqlScopedReferenceHistograms";
+
+	/**
+	 * Seeds a reference whose histogram names differ between LIVE and ARCHIVED.
+	 *
+	 * @param evita the engine holding the GraphQL catalog
+	 */
+	@DataSet(value = SCOPED_REFERENCE_HISTOGRAMS, openWebApi = GraphQLProvider.CODE, destroyAfterClass = true)
+	void setUpScopedReferenceHistograms(@Nonnull Evita evita) {
+		evita.updateCatalog(TEST_CATALOG, session -> {
+			session.defineEntitySchema("target").withoutGeneratedPrimaryKey().updateVia(session);
+			session.defineEntitySchema("targetGroup").withoutGeneratedPrimaryKey().updateVia(session);
+			session.defineEntitySchema(Entities.PRODUCT)
+				.withoutGeneratedPrimaryKey()
+				.withReferenceToEntity("target", "target", Cardinality.ZERO_OR_MORE, reference -> reference
+					.withGroupTypeRelatedToEntity("targetGroup")
+					.indexedForFilteringAndPartitioningInScope(Scope.values())
+					.indexedWithComponentsInScope(Scope.LIVE, ReferenceIndexedComponents.values())
+					.indexedWithComponentsInScope(Scope.ARCHIVED, ReferenceIndexedComponents.values())
+					.facetedInScope(Scope.values())
+					.withAttribute("score", Integer.class, attribute -> attribute.filterableInScope(Scope.values()))
+					.bucketedInScope(Scope.LIVE, "liveScore", ExpressionFactory.parse("$reference.attributes['score']"))
+					.bucketedInScope(
+						Scope.ARCHIVED, "archivedScore", ExpressionFactory.parse("$reference.attributes['score']")
+					)
+					.bucketedInScope(
+						Scope.LIVE, "sharedScore", ExpressionFactory.parse("$reference.attributes['score']")
+					)
+					.bucketedInScope(
+						Scope.ARCHIVED, "sharedScore", ExpressionFactory.parse("$reference.attributes['score']")
+					)
+				)
+				.updateVia(session);
+			session.createNewEntity("target", 1).upsertVia(session);
+			session.createNewEntity("targetGroup", 1).upsertVia(session);
+			session.createNewEntity(Entities.PRODUCT, 1)
+				.setReference("target", 1, reference -> reference.setGroup("targetGroup", 1).setAttribute("score", 3))
+				.upsertVia(session);
+			session.createNewEntity(Entities.PRODUCT, 2)
+				.setReference("target", 1, reference -> reference.setGroup("targetGroup", 1).setAttribute("score", 7))
+				.upsertVia(session);
+			session.archiveEntity(Entities.PRODUCT, 2);
+		});
+	}
 
 	@DataSet(value = GRAPHQL_THOUSAND_PRODUCTS_FOR_EMPTY_QUERY, openWebApi = GraphQLProvider.CODE, readOnly = false,
 		destroyAfterClass = true)
@@ -613,6 +673,134 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 
 	@Test
 	@UseDataSet(GRAPHQL_HUNDRED_ARCHIVED_PRODUCTS_WITH_ARCHIVE)
+	@DisplayName("Should refuse a scope negated in not as a client mistake")
+	void shouldRefuseScopeWhenNegated(GraphQLTester tester) {
+		tester.test(TEST_CATALOG)
+			.document(
+				"""
+					query {
+						queryProduct(filterBy: {not: {scope: LIVE}}) {
+							recordStrip(limit: 1) {
+								data {
+									primaryKey
+								}
+							}
+						}
+					}
+					"""
+			)
+			.executeAndThen()
+			.statusCode(200)
+			.body(ERRORS_PATH, hasSize(1))
+			.body(
+				ERRORS_PATH + "[0].message",
+				equalTo(
+					"Constraint `scope(LIVE)` cannot be negated in `not` - it selects the scopes to search in, it " +
+						"does not filter entities. Name the scopes you want in `scope(...)` instead."
+				)
+			);
+	}
+
+	/** The GraphQL or list reports a misplaced scope with the same diagnostic as the Java API. */
+	@Test
+	@UseDataSet(GRAPHQL_HUNDRED_ARCHIVED_PRODUCTS_WITH_ARCHIVE)
+	@DisplayName("Should refuse a scope in or as a client mistake")
+	void shouldRefuseScopeWhenInDisjunction(@Nonnull GraphQLTester tester) {
+		tester.test(TEST_CATALOG)
+			.document(
+				"""
+					query {
+						queryProduct(filterBy: {or: [{scope: ARCHIVED}, {attributeCodeEquals: "a"}]}) {
+							recordStrip(limit: 1) {
+								data {
+									primaryKey
+								}
+							}
+						}
+					}
+					"""
+			)
+			.executeAndThen()
+			.statusCode(200)
+			.body(ERRORS_PATH, hasSize(1))
+			.body(
+				ERRORS_PATH + "[0].message",
+				equalTo(
+					"Constraint `scope(ARCHIVED)` cannot be placed in `or` - it selects the scopes to search in, it " +
+						"does not filter entities. Name the scopes you want in `scope(...)` and put a condition " +
+						"that holds in one scope only in `inScope(...)`."
+				)
+			);
+	}
+
+	/** The GraphQL filter reports a misplaced scope with the same diagnostic as the Java API. */
+	@Test
+	@UseDataSet(GRAPHQL_HUNDRED_ARCHIVED_PRODUCTS_WITH_ARCHIVE)
+	@DisplayName("Should refuse a scope in userFilter as a client mistake")
+	void shouldRefuseScopeWhenInsideUserFilter(@Nonnull GraphQLTester tester) {
+		tester.test(TEST_CATALOG)
+			.document(
+				"""
+					query {
+						queryProduct(filterBy: {userFilter: {scope: ARCHIVED}}) {
+							recordStrip(limit: 1) {
+								data {
+									primaryKey
+								}
+							}
+						}
+					}
+					"""
+			)
+			.executeAndThen()
+			.statusCode(200)
+			.body(ERRORS_PATH, hasSize(1))
+			.body(
+				ERRORS_PATH + "[0].message",
+				equalTo(
+					"Constraint `scope(ARCHIVED)` cannot be placed in `userFilter` - it selects the scopes its whole " +
+						"entity level is searched in, so it may stand only at the root of the filter of that level " +
+						"or in `and`."
+				)
+			);
+	}
+
+	/** The GraphQL filter reports a misplaced scope with the same diagnostic as the Java API. */
+	@Test
+	@UseDataSet(GRAPHQL_HUNDRED_ARCHIVED_PRODUCTS_WITH_ARCHIVE)
+	@DisplayName("Should refuse a scope in inScope as a client mistake")
+	void shouldRefuseScopeWhenInsideInScope(@Nonnull GraphQLTester tester) {
+		tester.test(TEST_CATALOG)
+			.document(
+				"""
+					query {
+						queryProduct(filterBy: {inScope: {scope: LIVE, filtering: {scope: ARCHIVED}}}) {
+							recordStrip(limit: 1) {
+								data {
+									primaryKey
+								}
+							}
+						}
+					}
+					"""
+			)
+			.executeAndThen()
+			.statusCode(200)
+			.body(ERRORS_PATH, hasSize(1))
+			.body(
+				ERRORS_PATH + "[0].message",
+				equalTo(
+					"Constraint `scope(ARCHIVED)` cannot be placed in `inScope` - it selects the scopes its whole " +
+						"entity level is searched in, so it may stand only at the root of the filter of that level " +
+						"or in `and`." +
+						" Name the scopes in a `scope(...)` at the root of that level and keep only the conditions " +
+						"in `inScope(...)`."
+				)
+			);
+	}
+
+	@Test
+	@UseDataSet(GRAPHQL_HUNDRED_ARCHIVED_PRODUCTS_WITH_ARCHIVE)
 	@DisplayName("Should return both live and archived entities explicitly")
 	void shouldReturnBothLiveAndArchivedEntitiesExplicitly(Evita evita, GraphQLTester tester) {
 		final List<SealedEntity> liveEntities = getEntities(
@@ -1013,7 +1201,7 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 			.map(Entry::getKey)
 			.toList();
 		assertFalse(uniqueRanges.isEmpty());
-		final IntegerNumberRange uniqueRange = uniqueRanges.get(0);
+		final IntegerNumberRange uniqueRange = uniqueRanges.getFirst();
 
 		final EvitaResponse<SealedEntity> entities = queryEntities(
 			evita,
@@ -1501,7 +1689,7 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 				);
 
 				assertEquals(1, products.size());
-				final SealedEntity p = products.get(0);
+				final SealedEntity p = products.getFirst();
 				// check that it has at least 2 referenced parents
 				assertTrue(p.getReferences(Entities.CATEGORY)
 					.iterator()
@@ -1586,7 +1774,7 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 				);
 
 				assertEquals(1, products.size());
-				final SealedEntity p = products.get(0);
+				final SealedEntity p = products.getFirst();
 				// check that it has at least 2 referenced parents
 				assertTrue(p.getReferences(Entities.CATEGORY)
 					.iterator()
@@ -1673,7 +1861,7 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 				);
 
 				assertEquals(1, products.size());
-				final SealedEntity p = products.get(0);
+				final SealedEntity p = products.getFirst();
 				// check that it has only one referenced parents
 				assertTrue(p.getReferences(Entities.CATEGORY)
 					.iterator()
@@ -5411,6 +5599,56 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 
 	@Test
 	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
+	@DisplayName("Should honour the requested bucket count of each attribute histogram")
+	void shouldReturnAttributeHistogramsWithTheirOwnBucketCounts(GraphQLTester tester) {
+		// the resolver emits one `attributeHistogram` requirement per attribute, and one producer serves them all -
+		// the bucket count therefore has to travel with the attribute rather than with the producer
+		tester.test(TEST_CATALOG)
+			.document(
+				"""
+					         query {
+					             queryProduct {
+					                 recordPage(size: %d) {
+					                     data {
+					                         primaryKey
+					                     }
+					                 }
+					                 extraResults {
+					                     attributeHistogram {
+					                         quantity {
+					                             buckets(requestedCount: 20) {
+					                                 threshold
+					                             }
+					                         }
+					                         priority {
+					                             buckets(requestedCount: 3) {
+					                                 threshold
+					                             }
+					                         }
+					                     }
+					                 }
+					             }
+					         }
+					""",
+				Integer.MAX_VALUE
+			)
+			.executeAndThen()
+			.statusCode(200)
+			.body(ERRORS_PATH, nullValue())
+			.body(
+				resultPath(PRODUCT_QUERY_PATH, ResponseDescriptor.EXTRA_RESULTS,
+					ExtraResultsDescriptor.ATTRIBUTE_HISTOGRAM, ATTRIBUTE_PRIORITY) + ".buckets",
+				hasSize(lessThanOrEqualTo(3))
+			)
+			.body(
+				resultPath(PRODUCT_QUERY_PATH, ResponseDescriptor.EXTRA_RESULTS,
+					ExtraResultsDescriptor.ATTRIBUTE_HISTOGRAM, ATTRIBUTE_QUANTITY) + ".buckets",
+				hasSize(greaterThan(3))
+			);
+	}
+
+	@Test
+	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
 	@DisplayName("Should return attribute histogram in specific scope")
 	void shouldReturnAttributeHistogramInSpecificScope(Evita evita, GraphQLTester tester) {
 		final EvitaResponse<EntityReference> response = evita.queryCatalog(
@@ -7243,7 +7481,7 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									megaMenu: fromRoot { %s }
 								}
 							}
-							otherHierarchy {
+							otherHierarchy: hierarchy {
 								self {
 									megaMenu: siblings { %s }
 								}
@@ -7256,7 +7494,92 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 				getLevelInfoFragment())
 			.executeAndThen()
 			.statusCode(200)
-			.body(ERRORS_PATH, hasSize(greaterThan(0)));
+			.body(ERRORS_PATH, hasSize(greaterThan(0)))
+			.body(ERRORS_PATH + "[0].message", containsString("megaMenu"));
+	}
+
+	@Test
+	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
+	@DisplayName("Should return self hierarchies requested by two separate hierarchy fields")
+	void shouldReturnSelfHierarchiesRequestedByTwoHierarchyFields(Evita evita, GraphQLTester tester) {
+		final Hierarchy hierarchy = evita.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				final EvitaResponse<EntityReference> response = session.query(
+					query(
+						collection(Entities.CATEGORY),
+						filterBy(
+							entityLocaleEquals(CZECH_LOCALE)
+						),
+						require(
+							// we don't need the results whatsoever
+							page(1, 0),
+							debug(DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS, DebugMode.VERIFY_POSSIBLE_CACHING_TREES),
+							// two constraints aimed at a single target contribute to one result container
+							hierarchyOfSelf(
+								fromRoot(
+									"megaMenu",
+									entityFetch(hierarchyContent(), attributeContent()),
+									stopAt(distance(2))
+								)
+							),
+							hierarchyOfSelf(
+								siblings(
+									"rootSiblings",
+									entityFetch(hierarchyContent(), attributeContent()),
+									stopAt(distance(1))
+								)
+							)
+						)
+					),
+					EntityReference.class
+				);
+
+				return response.getExtraResult(Hierarchy.class);
+			});
+
+		final List<Map<String, Object>> flattenedMegaMenu = createFlattenedHierarchy(
+			hierarchy.getSelfHierarchy("megaMenu"));
+		assertFalse(flattenedMegaMenu.isEmpty());
+		final List<Map<String, Object>> flattenedRootSiblings = createFlattenedHierarchy(
+			hierarchy.getSelfHierarchy("rootSiblings"));
+		assertFalse(flattenedRootSiblings.isEmpty());
+
+		tester.test(TEST_CATALOG)
+			.document("""
+				{
+					queryCategory(
+						filterBy: {
+							entityLocaleEquals: cs_CZ
+						}
+					) {
+						recordPage(size: 0) {data {primaryKey}}
+						extraResults {
+							hierarchy {
+								self {
+									megaMenu: fromRoot(stopAt: { distance: 2 }) { %s }
+								}
+							}
+							siblingHierarchy: hierarchy {
+								self {
+									rootSiblings: siblings(stopAt: { distance: 1 }) { %s }
+								}
+							}
+						}
+					}
+				}
+				""",
+				getLevelInfoFragment(),
+				getLevelInfoFragment())
+			.executeAndThen()
+			.statusCode(200)
+			.body(ERRORS_PATH, nullValue())
+			.body(SELF_MEGA_MENU_PATH, equalTo(flattenedMegaMenu))
+			.body(
+				CATEGORY_QUERY_PATH + "." + ResponseDescriptor.EXTRA_RESULTS.name() + ".siblingHierarchy." +
+					HierarchyDescriptor.SELF.name() + ".rootSiblings",
+				equalTo(flattenedRootSiblings)
+			);
 	}
 
 	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
@@ -7870,7 +8193,7 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									megaMenu: fromRoot { %s }
 								}
 							}
-							otherHierarchy {
+							otherHierarchy: hierarchy {
 								category(emptyHierarchicalEntityBehaviour: REMOVE_EMPTY) {
 									megaMenu: siblings { %s }
 								}
@@ -7883,7 +8206,8 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 				getLevelInfoFragment())
 			.executeAndThen()
 			.statusCode(200)
-			.body(ERRORS_PATH, hasSize(greaterThan(0)));
+			.body(ERRORS_PATH, hasSize(greaterThan(0)))
+			.body(ERRORS_PATH + "[0].message", containsString("megaMenu"));
 	}
 
 	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
@@ -8030,6 +8354,108 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 			.executeAndThen()
 			.statusCode(200)
 			.body(ERRORS_PATH, hasSize(greaterThan(0)));
+	}
+
+	@Test
+	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
+	@DisplayName("Should return referenced hierarchies requested by a scoped and an unscoped hierarchy field")
+	void shouldReturnReferencedHierarchiesFromScopedAndUnscopedHierarchyFields(Evita evita, GraphQLTester tester) {
+		final Hierarchy hierarchy = evita.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				final EvitaResponse<EntityReference> response = session.query(
+					query(
+						collection(Entities.PRODUCT),
+						filterBy(
+							and(
+								entityLocaleEquals(CZECH_LOCALE),
+								hierarchyWithinRoot(Entities.CATEGORY)
+							)
+						),
+						require(
+							// we don't need the results whatsoever
+							page(1, 0),
+							debug(DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS, DebugMode.VERIFY_POSSIBLE_CACHING_TREES),
+							// the scope wrapper is exactly what forbids folding the two into a single constraint
+							inScope(
+								Scope.LIVE,
+								hierarchyOfReference(
+									Entities.CATEGORY,
+									orderBy(attributeNatural(ATTRIBUTE_CODE, DESC)),
+									fromRoot(
+										"megaMenu",
+										entityFetch(hierarchyContent(), attributeContent()),
+										stopAt(distance(2))
+									)
+								)
+							),
+							hierarchyOfReference(
+								Entities.CATEGORY,
+								orderBy(attributeNatural(ATTRIBUTE_CODE, DESC)),
+								fromRoot(
+									"sideMenu",
+									entityFetch(hierarchyContent(), attributeContent()),
+									stopAt(distance(1))
+								)
+							)
+						)
+					),
+					EntityReference.class
+				);
+
+				return response.getExtraResult(Hierarchy.class);
+			});
+
+		final List<Map<String, Object>> flattenedMegaMenu = createFlattenedHierarchy(
+			hierarchy.getReferenceHierarchy(Entities.CATEGORY, "megaMenu"));
+		assertFalse(flattenedMegaMenu.isEmpty());
+		final List<Map<String, Object>> flattenedSideMenu = createFlattenedHierarchy(
+			hierarchy.getReferenceHierarchy(Entities.CATEGORY, "sideMenu"));
+		assertFalse(flattenedSideMenu.isEmpty());
+
+		tester.test(TEST_CATALOG)
+			.document("""
+				{
+					queryProduct(
+						filterBy: {
+							entityLocaleEquals: cs_CZ
+						}
+					) {
+						recordPage(size: 0) {data {primaryKey}}
+						extraResults {
+							inScope(scope: LIVE) {
+								hierarchy {
+									category(
+										orderBy: {attributeCodeNatural: DESC},
+										emptyHierarchicalEntityBehaviour: REMOVE_EMPTY
+									) {
+										megaMenu: fromRoot(stopAt: { distance: 2 }) { %s }
+									}
+								}
+							}
+							hierarchy {
+								category(
+									orderBy: {attributeCodeNatural: DESC},
+									emptyHierarchicalEntityBehaviour: REMOVE_EMPTY
+								) {
+									sideMenu: fromRoot(stopAt: { distance: 1 }) { %s }
+								}
+							}
+						}
+					}
+				}
+				""",
+				getLevelInfoFragment(),
+				getLevelInfoFragment())
+			.executeAndThen()
+			.statusCode(200)
+			.body(ERRORS_PATH, nullValue())
+			.body(
+				resultPath(PRODUCT_QUERY_PATH, ResponseDescriptor.EXTRA_RESULTS, GraphQLExtraResultsDescriptor.IN_SCOPE,
+					ExtraResultsDescriptor.HIERARCHY, "category", "megaMenu"),
+				equalTo(flattenedMegaMenu)
+			)
+			.body(REFERENCED_HIERARCHY_PATH + ".sideMenu", equalTo(flattenedSideMenu));
 	}
 
 	@Test
@@ -9270,6 +9696,132 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 			);
 	}
 
+	/**
+	 * Compares the unwrapped GraphQL histogram or validation error with the equivalent Java query.
+	 *
+	 * @param scopeList the comma-separated scopes, or an empty string to omit the filter
+	 * @param histogramName the histogram field requested
+	 * @param missingDefinition whether a searched scope lacks the histogram definition
+	 * @param evita the engine holding the same data as GraphQL
+	 * @param tester the GraphQL client
+	 */
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', value = {
+		"ARCHIVED | archivedScore | false",
+		"LIVE, ARCHIVED | archivedScore | true",
+		"LIVE, ARCHIVED | sharedScore | false",
+		"'' | liveScore | false"
+	})
+	@UseDataSet(SCOPED_REFERENCE_HISTOGRAMS)
+	@DisplayName("Resolves unwrapped histogram names in the scopes searched by the query")
+	void shouldResolveReferenceHistogramInQueryScopes(
+		@Nonnull String scopeList,
+		@Nonnull String histogramName,
+		boolean missingDefinition,
+		@Nonnull Evita evita,
+		@Nonnull GraphQLTester tester
+	) {
+		final Scope[] scopes = scopeList.isEmpty() ? new Scope[0] :
+			Arrays.stream(scopeList.split(", ")).map(Scope::valueOf).toArray(Scope[]::new);
+		final RequireConstraint summary = referenceSummaryOfReferenceWithHistograms(
+			"target", FacetStatisticsDepth.NONE, null, null,
+			histogramStatistics(10, HistogramBehavior.OPTIMIZED, histogramName)
+		);
+		final String histogramPath =
+			PRODUCT_QUERY_PATH + ".extraResults.referenceSummary.target[0].histogramStatistics." + histogramName;
+		final ValidatableResponse graphQlResponse = tester.test(TEST_CATALOG)
+			.document(
+				"""
+					query {
+						queryProduct%s {
+							recordPage {
+								data { scope }
+							}
+							extraResults {
+								referenceSummary {
+									target {
+										histogramStatistics {
+											%s {
+												min
+												max
+												overallCount
+												buckets(requestedCount: 10, behavior: OPTIMIZED) {
+													threshold
+													occurrences
+													requested
+												}
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+					""",
+				scopeList.isEmpty() ? "" : "(filterBy: {scope: [" + scopeList + "]})",
+				histogramName
+			)
+			.executeAndThen()
+			.statusCode(200);
+
+		if (missingDefinition) {
+			final EvitaInvalidUsageException exception = assertThrows(
+				EvitaInvalidUsageException.class, () -> queryScopedReferenceHistogram(evita, scopes, summary)
+			);
+			final String expected = "Histogram `archivedScore` is not defined on reference `target` in scope `LIVE`.";
+			assertEquals(expected, exception.getMessage());
+			graphQlResponse
+				.body(ERRORS_PATH + "[0].message", containsString(expected))
+				.body(histogramPath, nullValue());
+			return;
+		}
+
+		final EvitaResponse<SealedEntity> response = queryScopedReferenceHistogram(evita, scopes, summary);
+		final HistogramContract histogram = response.getExtraResult(ReferenceSummary.class)
+			.getReferenceGroupStatistics("target", 1).getHistogramStatistics(histogramName);
+		assertNotNull(histogram);
+		final Map<String, Object> expected = map()
+			.e("min", histogram.getMin().toString())
+			.e("max", histogram.getMax().toString())
+			.e("overallCount", histogram.getOverallCount())
+			.e("buckets", Arrays.stream(histogram.getBuckets()).map(bucket -> map()
+				.e("threshold", bucket.threshold().toString())
+				.e("occurrences", bucket.occurrences())
+				.e("requested", bucket.requested())
+				.build()).toList())
+			.build();
+
+		graphQlResponse
+			.body(ERRORS_PATH, nullValue())
+			.body(PRODUCT_QUERY_DATA_PATH + ".scope", equalTo(
+				response.getRecordData().stream().map(entity -> entity.getScope().name()).toList()
+			))
+			.body(histogramPath, equalTo(expected));
+	}
+
+	/**
+	 * Runs the Java query for the same histogram and root filter as GraphQL.
+	 *
+	 * @param evita the engine holding the GraphQL fixture
+	 * @param scopes the searched scopes, or none to use the default
+	 * @param summary the histogram requirement, including any scope restriction
+	 * @return the products and reference histogram
+	 */
+	@Nonnull
+	private static EvitaResponse<SealedEntity> queryScopedReferenceHistogram(
+		@Nonnull Evita evita, @Nonnull Scope[] scopes, @Nonnull RequireConstraint summary
+	) {
+		return evita.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				return session.query(
+					query(collection(Entities.PRODUCT), filterBy(scope(scopes)), require(entityFetch(), summary)),
+					SealedEntity.class
+				);
+			}
+		);
+	}
+
 	@Test
 	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
 	@DisplayName("Should return reference summary with histogram statistics for products")
@@ -10339,6 +10891,302 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 				resultPath(PRODUCT_QUERY_DATA_PATH, EntityDescriptor.PRIMARY_KEY.name()),
 				equalTo(expectedEntities.getRecordData().stream().map(EntityClassifier::getPrimaryKeyOrThrowException).toList())
 			);
+	}
+
+	@Test
+	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
+	@DisplayName("Should return query telemetry with typed metrics")
+	void shouldReturnQueryTelemetry(GraphQLTester tester) {
+		// GraphQL publishes the telemetry tree flattened into a pre-order list of typed nodes carrying `level`,
+		// because the client - not the server - decides how deep it selects and a recursive `steps` field would
+		// silently truncate anything deeper than the selection set happens to reach. The list therefore starts at
+		// the root and its every subsequent entry is a descendant of the closest preceding entry with a lower level.
+		//
+		// Note the durations arrive as JSON *strings*: `Long` is a custom GraphQL scalar here (`LongCoercing`) that
+		// serializes to a string so that values beyond 2^53 survive a JavaScript client intact.
+		tester.test(TEST_CATALOG)
+			.document("""
+				{
+					queryProduct {
+						recordPage(size: 5) {
+							data {
+								primaryKey
+							}
+						}
+						extraResults {
+							queryTelemetry {
+								level
+								operation
+								start
+								arguments
+								spentTime
+								formattedSpentTime
+								selfTime
+								formattedSelfTime
+								stepsCount
+								startedAt
+								metrics {
+									recordsReturned
+									actualCardinality
+									estimatedCardinality
+									prefetched
+								}
+							}
+						}
+					}
+				}
+				""")
+			.executeAndExpectOkAndThen()
+			// a profile always has at least its root, and this query is decomposed well beyond that
+			.body(telemetryPath(), hasSize(greaterThan(1)))
+			.body(telemetryPath(0, QueryTelemetryNodeDescriptor.LEVEL), equalTo(1))
+			.body(telemetryPath(0, QueryTelemetryDescriptor.OPERATION), equalTo(QueryPhase.OVERALL.name()))
+			// the root is the zero point every other node is expressed against, so it reports exactly 0
+			.body(telemetryPath(0, QueryTelemetryDescriptor.START), equalTo("0"))
+			.body(telemetryPath(0, QueryTelemetryDescriptor.SPENT_TIME), notNullValue())
+			.body(telemetryPath(0, QueryTelemetryDescriptor.SELF_TIME), notNullValue())
+			.body(telemetryPath(0, QueryTelemetryDescriptor.FORMATTED_SPENT_TIME), notNullValue())
+			.body(telemetryPath(0, QueryTelemetryDescriptor.FORMATTED_SELF_TIME), notNullValue())
+			// only the root is stamped with the wall-clock instant that anchors the tree in time
+			.body(telemetryPath(0, QueryTelemetryDescriptor.STARTED_AT), notNullValue())
+			.body(telemetryPath(0, QueryTelemetryNodeDescriptor.STEPS_COUNT), greaterThan(0))
+			// the page size is the one metric this query pins exactly; the rest depend on the data and the plan
+			.body(
+				telemetryPath(0, QueryTelemetryDescriptor.METRICS, QueryTelemetryMetricsDescriptor.RECORDS_RETURNED),
+				equalTo("5")
+			)
+			.body(
+				telemetryPath(0, QueryTelemetryDescriptor.METRICS, QueryTelemetryMetricsDescriptor.ACTUAL_CARDINALITY),
+				notNullValue()
+			)
+			.body(
+				telemetryPath(
+					0, QueryTelemetryDescriptor.METRICS, QueryTelemetryMetricsDescriptor.ESTIMATED_CARDINALITY
+				),
+				notNullValue()
+			)
+			// the flag must arrive as a JSON boolean - the engine packs it as 1/0 internally, and shipping that
+			// packing would push the decoding onto every client
+			.body(
+				telemetryPath(0, QueryTelemetryDescriptor.METRICS, QueryTelemetryMetricsDescriptor.PREFETCHED),
+				instanceOf(Boolean.class)
+			)
+			// the node right after the root is its first child, which is what makes the pre-order claim testable
+			.body(telemetryPath(1, QueryTelemetryNodeDescriptor.LEVEL), equalTo(2))
+			// metrics describe the query as a whole and belong to the root alone
+			.body(telemetryPath(1, QueryTelemetryDescriptor.METRICS), nullValue());
+	}
+
+	@Test
+	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
+	@DisplayName("Should return formula plan in query telemetry when requested by the parts argument")
+	void shouldReturnQueryTelemetryWithFormulaPlan(GraphQLTester tester) {
+		// the plan is asked for through the `requirements` argument, which is typed from the `QUERY_TELEMETRY`
+		// constraint domain and resolves to `queryTelemetry(plan())` - the same constraint the other APIs send. The
+		// plan is flattened exactly as the steps are, so it too carries `level` and `childrenCount` in place of a
+		// recursive `children` field
+		tester.test(TEST_CATALOG)
+			// two constraints so the formula is a conjunction rather than a single node - an unfiltered query
+			// produces a one-node plan, which cannot show that the flattening carries structure at all
+			.document("""
+				{
+					queryProduct(
+						filterBy: {
+							entityPrimaryKeyInSet: [1, 2, 3, 4, 5, 6]
+							entityPrimaryKeyGreaterThan: 2
+						}
+					) {
+						recordPage(size: 5) {
+							data {
+								primaryKey
+							}
+						}
+						extraResults {
+							queryTelemetry(requirements: { plan: true }) {
+								level
+								operation
+								plan {
+									level
+									id
+									refTo
+									hash
+									description
+									estimatedCost
+									actualCost
+									resultCount
+									childrenCount
+								}
+							}
+						}
+					}
+				}
+				""")
+			.executeAndExpectOkAndThen()
+			.body(telemetryPath(0, QueryTelemetryNodeDescriptor.PLAN), hasSize(greaterThan(1)))
+			// the plan list is pre-order like the steps, so its first entry is the root of the executed formula
+			.body(planPath(0, 0, FormulaPlanNodeDescriptor.LEVEL), equalTo(1))
+			.body(planPath(0, 0, FormulaPlanDescriptor.DESCRIPTION), notNullValue())
+			.body(planPath(0, 0, FormulaPlanDescriptor.ESTIMATED_COST), notNullValue())
+			// the executed plan really ran, so unlike a rejected alternative it reports outcome numbers
+			.body(planPath(0, 0, FormulaPlanDescriptor.ACTUAL_COST), notNullValue())
+			.body(planPath(0, 0, FormulaPlanDescriptor.RESULT_COUNT), notNullValue())
+			// nothing precedes the plan root, so it can never be a back-reference into an earlier node
+			.body(planPath(0, 0, FormulaPlanDescriptor.REF_TO), nullValue())
+			// the entry after the root is its first child - the same pre-order claim the step list makes
+			.body(planPath(0, 1, FormulaPlanNodeDescriptor.LEVEL), equalTo(2));
+	}
+
+	@ParameterizedTest(name = "queryTelemetry{0}")
+	@ValueSource(strings = {"", "(requirements: {})", "(requirements: { plan: false })"})
+	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
+	@DisplayName("Should not compute formula plan when not requested by the parts argument")
+	void shouldNotReturnFormulaPlanWhenNotRequested(String arguments, GraphQLTester tester) {
+		// selecting `plan` is not a request for it - the argument is, exactly as in every other API. Without it,
+		// with no parts, or with the part switched off, the query resolves to a bare `queryTelemetry()` and the
+		// engine never renders a plan, so every step reports `null` rather than an empty list
+		tester.test(TEST_CATALOG)
+			.document(
+				"""
+					{
+						queryProduct(
+							filterBy: {
+								entityPrimaryKeyInSet: [1, 2, 3, 4, 5, 6]
+								entityPrimaryKeyGreaterThan: 2
+							}
+						) {
+							recordPage(size: 5) {
+								data {
+									primaryKey
+								}
+							}
+							extraResults {
+								queryTelemetry%s {
+									level
+									operation
+									plan {
+										level
+										description
+									}
+								}
+							}
+						}
+					}
+					""",
+				arguments
+			)
+			.executeAndExpectOkAndThen()
+			.body(telemetryPath(), hasSize(greaterThan(1)))
+			.body(telemetryPath(0, QueryTelemetryDescriptor.OPERATION), equalTo(QueryPhase.OVERALL.name()))
+			.body(telemetryPath() + "." + QueryTelemetryNodeDescriptor.PLAN.name(), everyItem(nullValue()));
+	}
+
+	@Test
+	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
+	@DisplayName("Should accept several query telemetry fields requesting the same parts")
+	void shouldAcceptMultipleQueryTelemetryFieldsWithSameParts(GraphQLTester tester) {
+		// the same extra-result field may be selected more than once - under aliases or through fragments - and
+		// occurrences asking for the same parts resolve to one constraint, so both receive the same profile
+		tester.test(TEST_CATALOG)
+			.document("""
+				{
+					queryProduct {
+						recordPage(size: 5) {
+							data {
+								primaryKey
+							}
+						}
+						extraResults {
+							queryTelemetry(requirements: { plan: true }) {
+								operation
+							}
+							otherTelemetry: queryTelemetry(requirements: { plan: true }) {
+								operation
+								plan {
+									level
+								}
+							}
+						}
+					}
+				}
+				""")
+			.executeAndExpectOkAndThen()
+			.body(telemetryPath(0, QueryTelemetryDescriptor.OPERATION), equalTo(QueryPhase.OVERALL.name()))
+			.body(
+				resultPath(PRODUCT_QUERY_PATH, ResponseDescriptor.EXTRA_RESULTS, "otherTelemetry") + "[0]." +
+					QueryTelemetryNodeDescriptor.PLAN.name(),
+				hasSize(greaterThan(0))
+			);
+	}
+
+	@Test
+	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
+	@DisplayName("Should return error for several query telemetry fields requesting different parts")
+	void shouldReturnErrorForMultipleQueryTelemetryFieldsWithDifferentParts(GraphQLTester tester) {
+		// a query carries a single `queryTelemetry` constraint, so occurrences with different arguments cannot all
+		// be honoured - the same rule the other parametrized extra results (e.g. the price histogram) apply
+		tester.test(TEST_CATALOG)
+			.document("""
+				{
+					queryProduct {
+						recordPage(size: 5) {
+							data {
+								primaryKey
+							}
+						}
+						extraResults {
+							queryTelemetry {
+								operation
+							}
+							otherTelemetry: queryTelemetry(requirements: { plan: true }) {
+								operation
+							}
+						}
+					}
+				}
+				""")
+			.executeAndThen()
+			.statusCode(200)
+			.body(ERRORS_PATH, hasSize(greaterThan(0)))
+			.body(ERRORS_PATH + "[0].message", containsString("multiple different"));
+	}
+
+	/**
+	 * Builds the response body path of a property of a single formula plan node.
+	 *
+	 * @param stepIndex position of the owning step in the flattened telemetry list - `0` being the root
+	 * @param planIndex position of the node in that step's flattened, pre-order plan list - `0` being its root
+	 * @param properties path of the property below that plan node
+	 * @return the full response path
+	 */
+	@Nonnull
+	private String planPath(int stepIndex, int planIndex, @Nonnull Object... properties) {
+		final String node = telemetryPath(stepIndex, QueryTelemetryNodeDescriptor.PLAN) + "[" + planIndex + "]";
+		return properties.length == 0 ? node : node + "." + resultPath(properties);
+	}
+
+	/**
+	 * Builds the response body path of the whole query telemetry list.
+	 *
+	 * @return the full response path
+	 */
+	@Nonnull
+	private String telemetryPath() {
+		return resultPath(
+			PRODUCT_QUERY_PATH, ResponseDescriptor.EXTRA_RESULTS, ExtraResultsDescriptor.QUERY_TELEMETRY
+		);
+	}
+
+	/**
+	 * Builds the response body path of a property of a single query telemetry node.
+	 *
+	 * @param index      position of the node in the flattened, pre-order telemetry list - `0` being the root
+	 * @param properties path of the property below that node
+	 * @return the full response path
+	 */
+	@Nonnull
+	private String telemetryPath(int index, @Nonnull Object... properties) {
+		final String node = telemetryPath() + "[" + index + "]";
+		return properties.length == 0 ? node : node + "." + resultPath(properties);
 	}
 
 	/**

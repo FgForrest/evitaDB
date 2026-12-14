@@ -23,6 +23,7 @@
 
 package io.evitadb.core.query.extraResult.translator.hierarchyStatistics.producer;
 
+import io.evitadb.api.query.order.OrderBy;
 import io.evitadb.api.requestResponse.extraResult.Hierarchy.LevelInfo;
 import io.evitadb.core.query.QueryExecutionContext;
 import io.evitadb.core.query.sort.NestedContextSorter;
@@ -30,6 +31,7 @@ import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
 import io.evitadb.utils.ArrayUtils;
+import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.roaringbitmap.RoaringBitmapWriter;
@@ -38,11 +40,13 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -59,11 +63,25 @@ public class HierarchySet {
 	 */
 	private final List<NamedComputer> computers = new LinkedList<>();
 	/**
+	 * The output names claimed by the statistics of a tree with no index in the requested scope. Such statistics
+	 * compute nothing and produce no output, but their names are taken all the same, exactly as with data.
+	 */
+	private final Set<String> claimedOutputNames = new HashSet<>(4);
+	/**
 	 * Contains optional sorter of the computed results. If the sorter is not defined the output hierarchy is sorted
 	 * by its primary key in ascending order.
 	 */
 	@Nullable
 	private NestedContextSorter sorter;
+	/**
+	 * Contains the `orderBy` constraint the {@link #sorter} was built from. Sibling `hierarchyOfSelf` /
+	 * `hierarchyOfReference` constraints aimed at the same target all contribute their output names to this single
+	 * set, which carries exactly one order - the remembered constraint is what allows a second, contradicting order
+	 * to be recognized instead of silently replacing the first one.
+	 */
+	@Nullable
+	@Getter
+	private OrderBy orderConstraint;
 
 	/**
 	 * Adds all {@link LevelInfo#entity()} primary keys to the `writer` traversing them recursively so that all entities
@@ -110,10 +128,46 @@ public class HierarchySet {
 	}
 
 	/**
-	 * Initializes the {@link #sorter} field.
+	 * Initializes the {@link #sorter} field along with the {@link #orderConstraint} it was built from. The order is
+	 * only ever set from a constraint that declares one - a sibling constraint that declares none leaves the order
+	 * already in effect untouched.
+	 *
+	 * @param orderConstraint the `orderBy` constraint the `sorter` was built from
+	 * @param sorter          sorter built from the `orderConstraint`
 	 */
-	public void setSorter(@Nullable NestedContextSorter sorter) {
+	public void setSorter(@Nonnull OrderBy orderConstraint, @Nonnull NestedContextSorter sorter) {
+		this.orderConstraint = orderConstraint;
 		this.sorter = sorter;
+	}
+
+	/**
+	 * Records the `orderBy` constraint declared by the statistics of a tree with no index in the requested scope,
+	 * without a sorter - such statistics produce no output to sort, but a sibling constraint contradicting their
+	 * order must be recognized exactly as with data.
+	 *
+	 * @param orderConstraint the `orderBy` constraint declared by the statistics
+	 */
+	public void claimOrder(@Nonnull OrderBy orderConstraint) {
+		this.orderConstraint = orderConstraint;
+	}
+
+	/**
+	 * Claims the `outputName` for the statistics of a tree with no index in the requested scope. Such statistics
+	 * produce no output, but the name is taken all the same, exactly as with data.
+	 *
+	 * @param outputName the label the result of the statistics would be indexed by
+	 */
+	public void claimOutputName(@Nonnull String outputName) {
+		this.claimedOutputNames.add(outputName);
+	}
+
+	/**
+	 * Returns true when at least one computer is registered in this set, so it produces any output at all.
+	 *
+	 * @return true when there is a computer to invoke
+	 */
+	public boolean hasComputers() {
+		return !this.computers.isEmpty();
 	}
 
 	/**
@@ -121,6 +175,24 @@ public class HierarchySet {
 	 */
 	public void addComputer(@Nonnull String outputName, @Nonnull AbstractHierarchyStatisticsComputer computer) {
 		this.computers.add(new NamedComputer(outputName, computer));
+	}
+
+	/**
+	 * Returns true when a computer producing the result labeled `outputName` is already registered in this set.
+	 *
+	 * @param outputName the label the result of a computer is indexed by
+	 * @return true when the name is already claimed
+	 */
+	public boolean containsOutputName(@Nonnull String outputName) {
+		if (this.claimedOutputNames.contains(outputName)) {
+			return true;
+		}
+		for (NamedComputer namedComputer : this.computers) {
+			if (outputName.equals(namedComputer.outputName())) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -147,7 +219,7 @@ public class HierarchySet {
 			final PersistentRoaringBitmap bitmap = writer.get();
 			// replace the output with the sorted one
 			final int[] normalizedSortedResult = this.sorter.sortAndSlice(
-				bitmap.isEmpty() ? EmptyBitmap.INSTANCE : new BaseBitmap(bitmap)
+				bitmap.isEmpty() ? EmptyBitmap.INSTANCE : new BaseBitmap(bitmap), context
 			);
 			for (Entry<String, List<LevelInfo>> entry : unsortedResult.entrySet()) {
 				entry.setValue(sort(entry.getValue(), normalizedSortedResult));

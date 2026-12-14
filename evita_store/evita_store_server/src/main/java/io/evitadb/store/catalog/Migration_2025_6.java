@@ -29,8 +29,9 @@ import com.carrotsearch.hppc.IntIntMap;
 import io.evitadb.api.requestResponse.data.structure.RepresentativeReferenceKey;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.core.collection.EntityCollection;
+import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.exception.GenericEvitaInternalError;
-import io.evitadb.index.EntityIndexType;
+import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
@@ -137,9 +138,15 @@ public interface Migration_2025_6 {
 		final HashMap<String, CollectionFileReference> newCollectionFileIndex = CollectionUtils.createHashMap(entityTypeFileIndexes.size());
 		// fetch all entity collection headers
 		for (CollectionFileReference entityTypeFileIndex : entityTypeFileIndexes) {
-			final EntityCollectionFileHeader entityCollectionHeader = Objects.requireNonNull(
-				storagePartPersistenceService.getStoragePart(
-					catalogVersion, entityTypeFileIndex.entityTypePrimaryKey(), EntityCollectionFileHeader.class
+			// the stored header may name a data file generation a compaction has already replaced - the catalog
+			// header is the copy that cannot lag, so the file is resolved from there (see EntityCollectionHeaderReconciler)
+			final EntityCollectionFileHeader entityCollectionHeader = EntityCollectionHeaderReconciler.reconcile(
+				catalogHeader.catalogName(),
+				entityTypeFileIndex,
+				Objects.requireNonNull(
+					storagePartPersistenceService.getStoragePart(
+						catalogVersion, entityTypeFileIndex.entityTypePrimaryKey(), EntityCollectionFileHeader.class
+					)
 				)
 			);
 			final DefaultEntityCollectionPersistenceService collectionPersistenceService = Objects.requireNonNull(
@@ -159,7 +166,10 @@ public interface Migration_2025_6 {
 						entityCollectionHeader.globalEntityIndexPrimaryKey(),
 						entityCollectionHeader.usedEntityIndexPrimaryKeys(),
 						entityCollectionHeader.lastKeyId(),
-						entityCollectionHeader.activeRecordShare()
+						entityCollectionHeader.activeRecordShare(),
+						// the migration only rewrites the compressed-key strings; it is not itself a write of the
+						// collection's data, so it carries the stamp across rather than re-stamping it as "now"
+						entityCollectionHeader.lastModifiedMillis()
 					)
 				)
 			);
@@ -181,7 +191,9 @@ public interface Migration_2025_6 {
 						catalogVersion, indexPrimaryKey, EntityIndexStoragePart.class
 					)
 				);
-				if (storagePart.getEntityIndexKey().type() == EntityIndexType.REFERENCED_ENTITY || storagePart.getEntityIndexKey().type() == EntityIndexType.REFERENCED_HIERARCHY_NODE) {
+				// a part written under the retired `REFERENCED_HIERARCHY_NODE` type arrives already folded into
+				// `REFERENCED_ENTITY` by `EntityIndexTypeSerializer`, so this one test covers both vintages
+				if (storagePart.getEntityIndexKey().type() == EntityIndexType.REFERENCED_ENTITY) {
 					final RepresentativeReferenceKey referenceKey = (RepresentativeReferenceKey) Objects.requireNonNull(
 						storagePart.getEntityIndexKey().discriminator()
 					);
@@ -425,6 +437,16 @@ public interface Migration_2025_6 {
 				)
 			);
 		}
+		//noinspection rawtypes,unchecked
+		final Class attributeType = ofNullable(filterIndexCnt.getAttributeType())
+			.orElseGet(
+				() -> (Class) entitySchema
+					.getReferenceOrThrowException(referenceName)
+					.getAttribute(attributeIndexKey.attribute().attributeName())
+					.orElseThrow()
+					.getType()
+			);
+		final Class<?> plainAttributeType = attributeType.isArray() ? attributeType.getComponentType() : attributeType;
 		final RangeIndex rangeIndex = filterIndexCnt.getRangeIndex();
 		final RangeIndex migratedRangeIndex;
 		if (rangeIndex == null) {
@@ -440,22 +462,20 @@ public interface Migration_2025_6 {
 					migrateReferencedEntityIdsBitmap(range.getEnds(), referencedEntityToIndexIdMap)
 				);
 			}
-			migratedRangeIndex = new RangeIndex(migratedRanges);
+			// this part is about to be REWRITTEN through the current serializer, which stamps the current
+			// serial-version-uid on it - the marker that says "these thresholds are epoch milliseconds". A pre-2025.6
+			// catalog holds them as epoch SECONDS, so a `DateTimeRange` index has to be rescaled here or the rewrite
+			// would silently relabel second thresholds as millisecond ones and no later reader could tell
+			migratedRangeIndex = DateTimeRange.class.equals(plainAttributeType)
+				? RangeIndex.rescaledFromSecondGranularity(new RangeIndex(migratedRanges))
+				: new RangeIndex(migratedRanges);
 		}
-		//noinspection rawtypes,unchecked
 		collectionStoragePartService.putStoragePart(
 			catalogVersion,
 			new FilterIndexStoragePart(
 				indexPrimaryKey,
 				filterIndexCnt.getAttributeIndexKey(),
-				ofNullable(filterIndexCnt.getAttributeType())
-					.orElseGet(
-						() -> (Class) entitySchema
-							.getReferenceOrThrowException(referenceName)
-							.getAttribute(attributeIndexKey.attribute().attributeName())
-							.orElseThrow()
-							.getType()
-					),
+				attributeType,
 				migratedHistogramPoints,
 				migratedRangeIndex,
 				filterIndexCnt.getStoragePartPK()

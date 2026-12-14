@@ -97,21 +97,24 @@ public interface DataStoreMemoryBuffer extends DataStoreReader {
 	<T extends StoragePart> void trapUpdate(long catalogVersion, @Nonnull T value);
 
 	/**
+	 * Makes the savepoint bracketing the current root entity mutation restore the CONTENT of the part trapped under
+	 * `(containerType, primaryKey)` as it is now, should the mutation fail. No-op when no savepoint is open or no live
+	 * part is trapped under that key.
+	 *
+	 * A trapped part read through {@link #fetch} is covered automatically. This is for a part the caller fetched
+	 * BEFORE the savepoint opened and still holds — that read could not record anything, yet the caller may mutate the
+	 * very instance the buffer keeps (see `DataStoreChanges#journalTrappedContent`).
+	 *
+	 * @param primaryKey    the primary key of the part
+	 * @param containerType the storage-part type of the part
+	 */
+	<T extends StoragePart> void journalTrappedContent(long primaryKey, @Nonnull Class<T> containerType);
+
+	/**
 	 * Method pops all trapped changes from the memory buffer and returns them. Additional call to this method will
 	 * return empty {@link TrappedChanges} instance unless new changes are trapped in the memory buffer.
 	 */
 	@Nonnull
 	TrappedChanges popTrappedChanges();
-
-	/**
-	 * Reports that the flush which collected this buffer's trapped changes has FAILED, so the buffer must never serve
-	 * another collect. Defaults to a no-op: only the warm-up buffer needs it, because only a warm-up collect is
-	 * destructive without a transaction to roll it back.
-	 *
-	 * @param cause the failure that broke the flush
-	 */
-	default void poison(@Nonnull Throwable cause) {
-		// no-op: the transactional buffer is discarded wholesale on a failed commit, so it cannot outlive its flush
-	}
 
 }

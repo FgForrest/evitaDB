@@ -23,6 +23,7 @@
 
 package io.evitadb.index;
 
+import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.data.structure.RepresentativeReferenceKey;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
@@ -56,7 +57,6 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.MANAGEMENT;
-import static io.evitadb.test.TestTags.SLOW;
 import static io.evitadb.test.TestTags.TRANSACTION;
 import static io.evitadb.utils.AssertionUtils.assertStateAfterCommit;
 import static io.evitadb.utils.AssertionUtils.assertStateAfterRollback;
@@ -117,6 +117,7 @@ class LongRunningReducedGroupEntityIndexTest implements TimeBoundedTestSupport {
 			null,
 			new Scope[]{Scope.LIVE},
 			null,
+			null,
 			false, false, false,
 			type, null,
 			ConflictResolutionOverride.INHERITED
@@ -127,7 +128,6 @@ class LongRunningReducedGroupEntityIndexTest implements TimeBoundedTestSupport {
 	@ParameterizedTest(
 		name = "ReducedGroupEntityIndex should survive generational randomized test"
 	)
-	@Tag(SLOW)
 	@ArgumentsSource(TimeArgumentProvider.class)
 	void generationalProofTest(GenerationalTestInput input) {
 		final ReferenceSchemaContract refSchema = mock(ReferenceSchemaContract.class);
@@ -196,7 +196,6 @@ class LongRunningReducedGroupEntityIndexTest implements TimeBoundedTestSupport {
 	@ParameterizedTest(
 		name = "ReducedGroupEntityIndex rollback discards every in-transaction mutation and leaves the base intact"
 	)
-	@Tag(SLOW)
 	@Tag(TRANSACTION)
 	@ArgumentsSource(TimeArgumentProvider.class)
 	void generationalRollbackProofTest(GenerationalTestInput input) {

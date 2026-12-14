@@ -34,7 +34,6 @@ import io.evitadb.api.query.HeadConstraint;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.QueryUtils;
 import io.evitadb.api.query.RequireConstraint;
-import io.evitadb.api.query.filter.EntityLocaleEquals;
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.head.Head;
 import io.evitadb.api.query.head.Label;
@@ -115,12 +114,10 @@ public class QueryEntitiesDataFetcher implements DataFetcher<DataFetcherResult<E
 	@Nonnull private final HierarchyOfResolver hierarchyOfResolver;
 	@Nonnull private final QueryTelemetryResolver queryTelemetryResolver;
 
+	/** Resolves the requested locale of the current entity level, excluding nested entity opinions. */
 	@Nullable
 	private static Locale extractDesiredLocale(@Nullable FilterBy filterBy) {
-		return Optional.ofNullable(filterBy)
-			.map(it -> QueryUtils.findConstraint(it, EntityLocaleEquals.class))
-			.map(EntityLocaleEquals::getLocale)
-			.orElse(null);
+		return QueryUtils.resolveLocale(filterBy);
 	}
 
 	public QueryEntitiesDataFetcher(@Nonnull CatalogSchemaContract catalogSchema,
@@ -180,7 +177,7 @@ public class QueryEntitiesDataFetcher implements DataFetcher<DataFetcherResult<E
 			this.orderConstraintResolver,
 			this.requireConstraintResolver
 		);
-		this.queryTelemetryResolver = QueryTelemetryResolver.getInstance();
+		this.queryTelemetryResolver = new QueryTelemetryResolver(entitySchema, this.requireConstraintResolver);
 	}
 
     @Nonnull
@@ -195,7 +192,7 @@ public class QueryEntitiesDataFetcher implements DataFetcher<DataFetcherResult<E
 			final Head head = buildHead(environment, arguments);
 		    final FilterBy filterBy = buildFilterBy(arguments);
 			final OrderBy orderBy = buildOrderBy(arguments);
-			final Require require = buildRequire(environment, arguments, extractDesiredLocale(filterBy));
+			final Require require = buildRequire(environment, arguments, filterBy);
 			return query(head, filterBy, orderBy, require);
 		});
 		log.debug("Generated evitaDB query for entity query fetch of type `{}` is `{}`.", this.entitySchema.getName(), query);
@@ -259,10 +256,21 @@ public class QueryEntitiesDataFetcher implements DataFetcher<DataFetcherResult<E
 		);
 	}
 
+	/**
+	 * Builds record and extra-result requirements using the resolved query filter.
+	 *
+	 * @param environment the selection set and request context
+	 * @param arguments the arguments supplied to the query field
+	 * @param filterBy the resolved filter at the queried entity level
+	 * @return the combined requirements for the Java query
+	 */
 	@Nonnull
-	private Require buildRequire(@Nonnull DataFetchingEnvironment environment,
-	                             @Nonnull Arguments arguments,
-	                             @Nullable Locale desiredLocale) {
+	private Require buildRequire(
+		@Nonnull DataFetchingEnvironment environment,
+		@Nonnull Arguments arguments,
+		@Nullable FilterBy filterBy
+	) {
+		final Locale desiredLocale = extractDesiredLocale(filterBy);
 		final List<RequireConstraint> requireConstraints = new LinkedList<>();
 
 		// build explicit require container
@@ -290,7 +298,7 @@ public class QueryEntitiesDataFetcher implements DataFetcher<DataFetcherResult<E
 		if (recordFields.isEmpty()) {
 			requireConstraints.add(strip(0, 0));
 		} else {
-			final SelectedField recordField = recordFields.get(0);
+			final SelectedField recordField = recordFields.getFirst();
 
 			// build paging require
 			requireConstraints.add(this.pagingRequireResolver.resolve(recordField));
@@ -335,7 +343,9 @@ public class QueryEntitiesDataFetcher implements DataFetcher<DataFetcherResult<E
 
 		requireConstraints.addAll(this.attributeHistogramResolver.resolve(extraResultsSelectionSet));
 		requireConstraints.add(this.priceHistogramResolver.resolve(extraResultsSelectionSet).orElse(null));
-		requireConstraints.addAll(this.referenceSummaryResolver.resolve(extraResultsSelectionSet, desiredLocale));
+		requireConstraints.addAll(
+			this.referenceSummaryResolver.resolve(extraResultsSelectionSet, filterBy, desiredLocale)
+		);
 		requireConstraints.addAll(this.hierarchyOfResolver.resolve(extraResultsSelectionSet, desiredLocale));
 		requireConstraints.add(this.queryTelemetryResolver.resolve(extraResultsSelectionSet).orElse(null));
 
@@ -344,11 +354,10 @@ public class QueryEntitiesDataFetcher implements DataFetcher<DataFetcherResult<E
 		);
 	}
 
+	/** Builds the response context from the queried entity level's own locale opinion. */
 	@Nonnull
 	private static EntityQueryContext buildResultContext(@Nonnull Query query) {
-		final Locale desiredLocale = Optional.ofNullable(QueryUtils.findFilter(query, EntityLocaleEquals.class))
-			.map(EntityLocaleEquals::getLocale)
-			.orElse(null);
+		final Locale desiredLocale = QueryUtils.resolveLocale(query.getFilterBy());
 
 		return new EntityQueryContext(
 			desiredLocale

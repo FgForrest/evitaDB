@@ -33,6 +33,7 @@ import io.evitadb.api.query.filter.GroupHaving;
 import io.evitadb.api.query.filter.Or;
 import io.evitadb.api.query.filter.ReferenceHaving;
 import io.evitadb.api.query.visitor.FinderVisitor;
+import io.evitadb.api.requestResponse.data.mutation.EntityMutation.EntityExistence;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.data.structure.RepresentativeReferenceKey;
 import io.evitadb.api.requestResponse.schema.Cardinality;
@@ -42,12 +43,15 @@ import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.schema.dto.ReferenceSchema;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedReferenceIndexType;
+import io.evitadb.core.buffer.WarmUpDataStoreMemoryBuffer;
+import io.evitadb.core.exception.ReferenceComponentNotIndexedException;
 import io.evitadb.core.expression.trigger.DependencyType;
 import io.evitadb.core.expression.trigger.FacetExpressionTrigger;
 import io.evitadb.core.expression.trigger.HistogramExpressionTrigger;
 import io.evitadb.dataType.Scope;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.index.EntityIndexKey;
-import io.evitadb.index.EntityIndexType;
+import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.index.GlobalEntityIndex;
 import io.evitadb.index.ReducedEntityIndex;
 import io.evitadb.index.ReducedGroupEntityIndex;
@@ -61,6 +65,8 @@ import io.evitadb.index.mutation.ReevaluateExpressionExecutor.AffectedEntityReso
 import io.evitadb.index.mutation.ReevaluateExpressionExecutor.AffectedReferenceEntry;
 import io.evitadb.index.mutation.ReevaluateExpressionExecutor.AffectedReferenceGroup;
 import io.evitadb.index.mutation.ReevaluateExpressionExecutor.ConditionalSplit;
+import io.evitadb.index.mutation.storagePart.ContainerizedLocalMutationExecutor;
+import io.evitadb.spi.store.catalog.persistence.StoragePartPersistenceService;
 import io.evitadb.spi.store.catalog.persistence.accessor.WritableEntityStorageContainerAccessor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -72,12 +78,16 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import org.junit.jupiter.api.Tag;
 
@@ -188,7 +198,7 @@ class ReevaluateExpressionExecutorTest {
 			// only include entries with ownerPK 20 or 30
 			final Bitmap filter = new BaseBitmap(20, 30);
 			final List<AffectedReferenceEntry> entries = collectEntries(
-				resolution.entriesForOwnerPKs(filter)
+				resolution.entriesForOwnerPKs(ContributionVerdicts.ownerLevel(filter))
 			);
 
 			// group1: PK 20 and 30 match; group2: PK 20 matches
@@ -210,7 +220,7 @@ class ReevaluateExpressionExecutorTest {
 
 			final Bitmap filter = new BaseBitmap(99);
 			final List<AffectedReferenceEntry> entries = collectEntries(
-				resolution.entriesForOwnerPKs(filter)
+				resolution.entriesForOwnerPKs(ContributionVerdicts.ownerLevel(filter))
 			);
 
 			assertTrue(entries.isEmpty());
@@ -227,17 +237,17 @@ class ReevaluateExpressionExecutorTest {
 			);
 
 			final List<AffectedReferenceEntry> entries = collectEntries(
-				resolution.entriesForOwnerPKs(new BaseBitmap(10))
+				resolution.entriesForOwnerPKs(ContributionVerdicts.ownerLevel(new BaseBitmap(10)))
 			);
 
 			assertEquals(1, entries.size());
-			assertNull(entries.get(0).groupPK());
+			assertNull(entries.getFirst().groupPK());
 		}
 	}
 
 	/**
 	 * Tests for the filtered entry iterator returned by
-	 * {@link AffectedEntityResolution#entriesForOwnerPKs(Bitmap)}.
+	 * {@link AffectedEntityResolution#entriesForOwnerPKs(ContributionVerdicts)}.
 	 */
 	@Nested
 	@DisplayName("FilteredEntryIterator")
@@ -253,7 +263,7 @@ class ReevaluateExpressionExecutorTest {
 				List.of(group)
 			);
 			final Iterator<AffectedReferenceEntry> iterator =
-				resolution.entriesForOwnerPKs(new BaseBitmap(10)).iterator();
+				resolution.entriesForOwnerPKs(ContributionVerdicts.ownerLevel(new BaseBitmap(10))).iterator();
 
 			// consume the single entry
 			assertTrue(iterator.hasNext());
@@ -278,7 +288,7 @@ class ReevaluateExpressionExecutorTest {
 
 			// filter only includes PKs from matchingGroup
 			final List<AffectedReferenceEntry> entries = collectEntries(
-				resolution.entriesForOwnerPKs(new BaseBitmap(10, 20))
+				resolution.entriesForOwnerPKs(ContributionVerdicts.ownerLevel(new BaseBitmap(10, 20)))
 			);
 
 			assertEquals(2, entries.size());
@@ -290,7 +300,9 @@ class ReevaluateExpressionExecutorTest {
 		@DisplayName("iterator handles empty resolution")
 		void shouldHandleEmptyResolution() {
 			final Iterator<AffectedReferenceEntry> iterator =
-				AffectedEntityResolution.EMPTY.entriesForOwnerPKs(new BaseBitmap(1, 2, 3)).iterator();
+				AffectedEntityResolution.EMPTY
+					.entriesForOwnerPKs(ContributionVerdicts.ownerLevel(new BaseBitmap(1, 2, 3)))
+					.iterator();
 
 			assertFalse(iterator.hasNext());
 		}
@@ -309,14 +321,63 @@ class ReevaluateExpressionExecutorTest {
 			final Bitmap shouldBe = new BaseBitmap(10, 20);
 			final Bitmap shouldNotBe = new BaseBitmap(30, 40);
 
-			final ConditionalSplit split = new ConditionalSplit(shouldBe, shouldNotBe);
+			final ConditionalSplit split = new ConditionalSplit(
+				ContributionVerdicts.ownerLevel(shouldBe),
+				ContributionVerdicts.ownerLevel(shouldNotBe)
+			);
 
-			assertEquals(2, split.shouldBeIndexed().size());
-			assertEquals(2, split.shouldNotBeIndexed().size());
-			assertTrue(split.shouldBeIndexed().contains(10));
-			assertTrue(split.shouldBeIndexed().contains(20));
-			assertTrue(split.shouldNotBeIndexed().contains(30));
-			assertTrue(split.shouldNotBeIndexed().contains(40));
+			assertEquals(2, split.shouldBeIndexed().allOwnerPKs().size());
+			assertEquals(2, split.shouldNotBeIndexed().allOwnerPKs().size());
+			assertTrue(split.shouldBeIndexed().allOwnerPKs().contains(10));
+			assertTrue(split.shouldBeIndexed().allOwnerPKs().contains(20));
+			assertTrue(split.shouldNotBeIndexed().allOwnerPKs().contains(30));
+			assertTrue(split.shouldNotBeIndexed().allOwnerPKs().contains(40));
+		}
+	}
+
+	/**
+	 * Pins the three-way contract of {@link ContributionVerdicts}: owner-level answers apply to every
+	 * referenced entity, reference-grained answers apply only to the reference they were computed for, and a
+	 * referenced entity the answer never mentions gets nothing rather than the owner-level fallback.
+	 */
+	@Nested
+	@DisplayName("ContributionVerdicts")
+	class ContributionVerdictsTest {
+
+		@Test
+		@DisplayName("an owner-level answer applies to every referenced entity")
+		void shouldApplyOwnerLevelAnswerToEveryReferencedEntity() {
+			final ContributionVerdicts verdicts = ContributionVerdicts.ownerLevel(new BaseBitmap(10, 20));
+
+			assertArrayEquals(new int[]{10, 20}, verdicts.forReferencedEntity(1).getArray());
+			assertArrayEquals(new int[]{10, 20}, verdicts.forReferencedEntity(999).getArray());
+			assertFalse(verdicts.isEmpty());
+		}
+
+		@Test
+		@DisplayName("a reference-grained answer keeps two references of one owner apart")
+		void shouldKeepTwoReferencesOfOneOwnerApart() {
+			// owner 10 holds two references; the condition holds for one of them and not the other
+			final ContributionVerdicts verdicts = new ContributionVerdicts(
+				new BaseBitmap(10),
+				Map.of(1, new BaseBitmap(10), 2, new BaseBitmap())
+			);
+
+			assertArrayEquals(new int[]{10}, verdicts.forReferencedEntity(1).getArray());
+			assertArrayEquals(new int[0], verdicts.forReferencedEntity(2).getArray());
+		}
+
+		@Test
+		@DisplayName("a referenced entity the answer never mentions gets nothing, not the owner-level set")
+		void shouldAnswerUnknownReferencedEntityWithNothing() {
+			// the decisive property: falling back to `allOwnerPKs` here would reinstate the owner-level
+			// collapse the reference-grained answer exists to prevent
+			final ContributionVerdicts verdicts = new ContributionVerdicts(
+				new BaseBitmap(10, 20),
+				Map.of(1, new BaseBitmap(10, 20))
+			);
+
+			assertArrayEquals(new int[0], verdicts.forReferencedEntity(2).getArray());
 		}
 	}
 
@@ -410,6 +471,90 @@ class ReevaluateExpressionExecutorTest {
 
 			// Since evaluateFilter returned empty → all PKs in shouldNotBeIndexed → no facets present
 			assertNoFacets(testTarget.globalIndex());
+		}
+
+		/**
+		 * The condition runs through the query engine, which refuses to read a reference indexed in the queried scope
+		 * without the component the condition needs - a shape a catalog stored before the schema rule existed can
+		 * carry. That refusal is meant for a query: here it would abort the write of an unrelated entity, or the
+		 * write-ahead log replay that recovers the catalog. The condition must instead be answered as matching nothing,
+		 * and the write must go through.
+		 */
+		@Test
+		@DisplayName("should treat a condition refused for a missing indexed component as matching nothing")
+		void shouldTreatAConditionRefusedForAMissingIndexedComponentAsMatchingNothing() {
+			final TestTarget testTarget = prepareRefusedConditionTarget(
+				new ReferenceComponentNotIndexedException("mirrors the refusal of the query guard")
+			);
+			seedFacet(testTarget.globalIndex(), testTarget.refSchema(), 3, 2, 100);
+
+			assertDoesNotThrow(
+				() -> ReevaluateExpressionExecutorTest.this.executor.execute(
+					ReevaluateExpressionMutation.withoutOldValues(
+						REFERENCE_NAME, 3, DependencyType.REFERENCED_ENTITY_ATTRIBUTE, Scope.LIVE
+					),
+					testTarget.target()
+				),
+				"A refusal meant for a query must not abort the index maintenance of a write"
+			);
+			verify(testTarget.target()).evaluateFilter(any(FilterBy.class), eq(Scope.LIVE));
+			assertNoFacets(testTarget.globalIndex());
+		}
+
+		/**
+		 * The control for the test above: only the dedicated refusal is absorbed. Any other failure of the condition
+		 * is a genuine error and must still propagate.
+		 */
+		@Test
+		@DisplayName("should propagate any other failure of the condition")
+		void shouldPropagateAnyOtherFailureOfTheCondition() {
+			final TestTarget testTarget = prepareRefusedConditionTarget(
+				new EvitaInvalidUsageException("an unrelated refusal")
+			);
+
+			assertThrows(
+				EvitaInvalidUsageException.class,
+				() -> ReevaluateExpressionExecutorTest.this.executor.execute(
+					ReevaluateExpressionMutation.withoutOldValues(
+						REFERENCE_NAME, 3, DependencyType.REFERENCED_ENTITY_ATTRIBUTE, Scope.LIVE
+					),
+					testTarget.target()
+				),
+				"Only the refusal for a missing indexed component may be absorbed by the write path"
+			);
+		}
+
+		/**
+		 * Prepares a target whose condition evaluation fails with the passed exception, for a facet trigger reading
+		 * the group of product 100's reference to referenced entity 3 in group 2.
+		 *
+		 * @param failure what the condition evaluation throws
+		 * @return the prepared target
+		 */
+		@Nonnull
+		private TestTarget prepareRefusedConditionTarget(@Nonnull RuntimeException failure) {
+			final FilterBy triggerFilter = new FilterBy(
+				new ReferenceHaving(
+					REFERENCE_NAME,
+					new GroupHaving(
+						new AttributeEquals("inputWidgetType", "INTERVAL")
+					)
+				)
+			);
+			final StubFacetTrigger facetTrigger = new StubFacetTrigger(
+				REFERENCE_NAME, triggerFilter, DependencyType.REFERENCED_ENTITY_ATTRIBUTE
+			);
+			final AffectedEntityResolution affected = new AffectedEntityResolution(
+				List.of(new AffectedReferenceGroup(3, 2, new BaseBitmap(100)))
+			);
+			final TestTarget testTarget = createTestTarget(affected, ReferenceIndexType.FOR_FILTERING);
+			final IndexMutationTarget target = testTarget.target();
+			when(target.evaluateFilter(any(FilterBy.class), eq(Scope.LIVE))).thenThrow(failure);
+			when(target.getFacetTrigger(REFERENCE_NAME, DependencyType.REFERENCED_ENTITY_ATTRIBUTE, Scope.LIVE))
+				.thenReturn(facetTrigger);
+			when(target.getHistogramTriggers(REFERENCE_NAME, Scope.LIVE))
+				.thenReturn(Collections.emptyList());
+			return testTarget;
 		}
 
 		@Test
@@ -547,9 +692,11 @@ class ReevaluateExpressionExecutorTest {
 		}
 
 		@Test
-		@DisplayName("global evaluation used when filter has no groupHaving")
-		void shouldUseGlobalEvaluationWhenNoGroupHaving() {
-			// Filter without groupHaving — only entityHaving
+		@DisplayName("per-contribution evaluation used when the condition reads the referenced entity")
+		void shouldEvaluatePerContributionWhenConditionReadsReferencedEntity() {
+			// Filter without groupHaving — only entityHaving. It still reads the referenced entity, so it can
+			// tell one of an owner's references from another and must be answered per contribution: a single
+			// global run would hand both contributions the verdict computed for whichever one matched.
 			final FilterBy triggerFilter = new FilterBy(
 				new ReferenceHaving(
 					REFERENCE_NAME,
@@ -563,8 +710,6 @@ class ReevaluateExpressionExecutorTest {
 				REFERENCE_NAME, triggerFilter, DependencyType.REFERENCED_ENTITY_ATTRIBUTE
 			);
 
-			// Even though groups have non-null groupPK, the filter has no groupHaving
-			// so global evaluation should be used (single evaluateFilter call)
 			final AffectedReferenceGroup group1 = new AffectedReferenceGroup(
 				3, 1, new BaseBitmap(100)
 			);
@@ -584,7 +729,7 @@ class ReevaluateExpressionExecutorTest {
 			// Pre-seed: product 200 was previously indexed in group=2 (will be removed)
 			seedFacet(testTarget.globalIndex(), testTarget.refSchema(), 3, 2, 200);
 
-			// Global evaluation returns product 100 as matching
+			// each contribution's evaluation returns product 100 as matching
 			when(target.evaluateFilter(any(FilterBy.class), eq(Scope.LIVE)))
 				.thenReturn(new BaseBitmap(100));
 			when(target.getFacetTrigger(REFERENCE_NAME, DependencyType.REFERENCED_ENTITY_ATTRIBUTE, Scope.LIVE))
@@ -595,12 +740,52 @@ class ReevaluateExpressionExecutorTest {
 			// Act
 			ReevaluateExpressionExecutorTest.this.executor.execute(mutation, target);
 
-			// Assert: evaluateFilter called exactly ONCE (global evaluation, not per-group)
-			verify(target, times(1)).evaluateFilter(any(), any());
+			// Assert: one evaluation per resolved contribution, not one for the whole mutation
+			verify(target, times(2)).evaluateFilter(any(), any());
 
 			// Product 100 should be added, product 200 should not be present
 			assertFacetPresent(testTarget.globalIndex(), REFERENCE_NAME, 1, 3, 100);
 			assertFacetAbsent(testTarget.globalIndex(), REFERENCE_NAME, 3, 200);
+		}
+
+		@Test
+		@DisplayName("global evaluation used when the condition reads neither the referenced entity nor the group")
+		void shouldUseGlobalEvaluationWhenConditionCannotTellReferencesApart() {
+			// An owner-level predicate: every reference of an owner shares one verdict by construction, so a
+			// single filter run is the exact answer and per-contribution evaluation would buy nothing.
+			final FilterBy triggerFilter = new FilterBy(
+				new AttributeEquals("isActive", true)
+			);
+
+			final StubFacetTrigger facetTrigger = new StubFacetTrigger(
+				REFERENCE_NAME, triggerFilter, DependencyType.REFERENCED_ENTITY_ATTRIBUTE
+			);
+
+			final AffectedEntityResolution affected = new AffectedEntityResolution(
+				List.of(
+					new AffectedReferenceGroup(3, 1, new BaseBitmap(100)),
+					new AffectedReferenceGroup(3, 2, new BaseBitmap(200))
+				)
+			);
+
+			final TestTarget testTarget = createTestTarget(affected, ReferenceIndexType.FOR_FILTERING);
+			final IndexMutationTarget target = testTarget.target();
+			final ReevaluateExpressionMutation mutation = ReevaluateExpressionMutation.withoutOldValues(
+				REFERENCE_NAME, 3, DependencyType.REFERENCED_ENTITY_ATTRIBUTE, Scope.LIVE
+			);
+
+			when(target.evaluateFilter(any(FilterBy.class), eq(Scope.LIVE)))
+				.thenReturn(new BaseBitmap(100, 200));
+			when(target.getFacetTrigger(REFERENCE_NAME, DependencyType.REFERENCED_ENTITY_ATTRIBUTE, Scope.LIVE))
+				.thenReturn(facetTrigger);
+			when(target.getHistogramTriggers(REFERENCE_NAME, Scope.LIVE))
+				.thenReturn(Collections.emptyList());
+
+			ReevaluateExpressionExecutorTest.this.executor.execute(mutation, target);
+
+			verify(target, times(1)).evaluateFilter(any(), any());
+			assertFacetPresent(testTarget.globalIndex(), REFERENCE_NAME, 1, 3, 100);
+			assertFacetPresent(testTarget.globalIndex(), REFERENCE_NAME, 2, 3, 200);
 		}
 
 		@Test
@@ -711,6 +896,54 @@ class ReevaluateExpressionExecutorTest {
 		}
 
 		@Test
+		@DisplayName("skips a partition the type index advertises but the collection no longer holds")
+		void shouldSkipStalePartitionPrimaryKeyWhenResolvingUngroupedOwners() {
+			final FilterBy triggerFilter = new FilterBy(
+				new ReferenceHaving(
+					REFERENCE_NAME,
+					new EntityHaving(
+						new AttributeEquals("isActive", true)
+					)
+				)
+			);
+			final StubFacetTrigger facetTrigger = new StubFacetTrigger(
+				REFERENCE_NAME, triggerFilter, DependencyType.REFERENCED_ENTITY_ATTRIBUTE
+			);
+			final AffectedReferenceGroup group = new AffectedReferenceGroup(
+				3, null, new BaseBitmap(100)
+			);
+			final TestTarget testTarget = createTestTargetUngrouped(
+				group, ReferenceIndexType.FOR_FILTERING
+			);
+			final IndexMutationTarget target = testTarget.target();
+			// the type index also advertises a partition primary key the collection does not hold (a stale
+			// selector) - the by-primary-key lookup answers null for it
+			final ReferencedTypeEntityIndex rtei = (ReferencedTypeEntityIndex) target.getIndexIfExists(
+				new EntityIndexKey(EntityIndexType.REFERENCED_ENTITY_TYPE, Scope.LIVE, REFERENCE_NAME)
+			);
+			final int stalePartitionPk = nextStoragePk();
+			rtei.insertPrimaryKeyIfMissing(stalePartitionPk, 3);
+			assertNull(target.getIndexByPrimaryKeyIfExists(stalePartitionPk));
+
+			final ReevaluateExpressionMutation mutation = ReevaluateExpressionMutation.withoutOldValues(
+				REFERENCE_NAME, 3, DependencyType.REFERENCED_ENTITY_ATTRIBUTE, Scope.LIVE
+			);
+			when(target.evaluateFilter(any(FilterBy.class), eq(Scope.LIVE)))
+				.thenReturn(new BaseBitmap(100));
+			when(target.getFacetTrigger(REFERENCE_NAME, DependencyType.REFERENCED_ENTITY_ATTRIBUTE, Scope.LIVE))
+				.thenReturn(facetTrigger);
+			when(target.getHistogramTriggers(REFERENCE_NAME, Scope.LIVE))
+				.thenReturn(Collections.emptyList());
+
+			// Act - must neither throw nor lose the owners of the partition that does exist
+			assertDoesNotThrow(() -> ReevaluateExpressionExecutorTest.this.executor.execute(mutation, target));
+
+			// the resolution still found owner 100 through the live partition, so the trigger was evaluated
+			verify(target, times(1)).evaluateFilter(any(), any());
+			verify(target).resolvePartitionIfExists(stalePartitionPk);
+		}
+
+		@Test
 		@DisplayName("skips processing when no facet or histogram triggers exist")
 		void shouldSkipProcessingWhenNoTriggersExist() {
 			final AffectedReferenceGroup group = new AffectedReferenceGroup(
@@ -815,9 +1048,9 @@ class ReevaluateExpressionExecutorTest {
 		}
 
 		/**
-		 * Reproduces production `INVALID_ARGUMENT` failure (issue #1233): catalog `senesi`,
-		 * `ParameterValue` upsert blowing up with `A total of 2 constraints were found in a query,
-		 * but expected is only one!`.
+		 * Reproduces a production `INVALID_ARGUMENT` failure: a production catalog,
+		 * `ParameterValue` upsert blowing up with ``A total of `2` constraints were found in a query,
+		 * but expected is only one: <the two constraints>.``
 		 *
 		 * `ReevaluateExpressionExecutor.evaluateCondition` decides whether per-group evaluation is
 		 * required by calling `FinderVisitor.findConstraint(filter, GroupHaving.class::isInstance)`.
@@ -871,15 +1104,15 @@ class ReevaluateExpressionExecutorTest {
 				.thenReturn(Collections.emptyList());
 
 			// Before the fix this call propagates `MoreThanSingleResultException` with message
-			// "A total of `2` constraints were found in a query, but expected is only one!"
+			// "A total of `2` constraints were found in a query, but expected is only one: ..."
 			assertDoesNotThrow(() ->
 				ReevaluateExpressionExecutorTest.this.executor.execute(mutation, target)
 			);
 		}
 
 		/**
-		 * Companion regression for issue #1233: once the existence check stops throwing on multiple
-		 * sibling `GroupHaving` constraints, the per-group evaluation must still produce a
+		 * Companion regression of the multiple-`GroupHaving` failure: once the existence check stops throwing on
+		 * multiple sibling `GroupHaving` constraints, the per-group evaluation must still produce a
 		 * **correctly scoped** filter — i.e. the group PK must be injected into **every** sibling
 		 * `GroupHaving`, not just the first one. Otherwise the unscoped sibling would match across
 		 * all groups, producing the same cross-reference false positive that
@@ -946,7 +1179,7 @@ class ReevaluateExpressionExecutorTest {
 		}
 
 		/**
-		 * Pre-existing limitation surfaced while fixing issue #1233: `parameterize` /
+		 * A limitation found next to the multiple-`GroupHaving` failure: `parameterize` /
 		 * `parameterizeWithGroupScope` previously walked only the top-level direct children of
 		 * `FilterBy`. When the trigger filter wrapped its `ReferenceHaving` instances in an
 		 * `Or` (e.g. expression `attrA == X || attrB == Y` on the same reference), neither inner
@@ -1058,7 +1291,7 @@ class ReevaluateExpressionExecutorTest {
 			);
 
 			// groupPK is non-null so the resolution-index mock fixtures fire, but the trigger
-			// filter has no GroupHaving — so `needsPerGroupEvaluation` is still false and the
+			// filter has no GroupHaving — so the per-contribution gate is still not tripped and the
 			// global path runs (which is where the recursive rewrite traverses arbitrary nesting).
 			final AffectedReferenceGroup group = new AffectedReferenceGroup(
 				3, 1, new BaseBitmap(100)
@@ -1094,14 +1327,14 @@ class ReevaluateExpressionExecutorTest {
 				1, matches.size(),
 				"Exactly one ReferenceHaving for REFERENCE_NAME (the inner, cross-scope one) must exist"
 			);
-			final ReferenceHaving inner = matches.get(0);
+			final ReferenceHaving inner = matches.getFirst();
 			final FilterConstraint[] innerChildren = inner.getChildren();
 			assertEquals(
 				1, innerChildren.length,
 				"Inner ReferenceHaving must remain with its single original child — not PK-injected"
 			);
-			assertTrue(
-				innerChildren[0] instanceof AttributeEquals,
+			assertInstanceOf(
+				AttributeEquals.class, innerChildren[0],
 				"Inner ReferenceHaving's only child must remain the original AttributeEquals"
 			);
 		}
@@ -1183,6 +1416,21 @@ class ReevaluateExpressionExecutorTest {
 	// -- target factory methods --
 
 	/**
+	 * Creates the mock {@link IndexMutationTarget} every factory below starts from. The partition resolvers are
+	 * default methods of the interface built on the stubbed by-primary-key lookup, so the mock runs the real ones -
+	 * stubbing them separately would let them disagree.
+	 *
+	 * @return the mock target
+	 */
+	@Nonnull
+	private static IndexMutationTarget mockTarget() {
+		final IndexMutationTarget target = mock(IndexMutationTarget.class);
+		when(target.resolvePartitionIfExists(anyInt())).thenCallRealMethod();
+		when(target.resolvePartitionForOwnerReadIfExists(any(), anyInt())).thenCallRealMethod();
+		return target;
+	}
+
+	/**
 	 * Creates a mock {@link IndexMutationTarget} backed by real indexes and schemas for grouped
 	 * references. The target's `evaluateFilter`, `getFacetTrigger`, and `getHistogramTriggers`
 	 * remain as mock stubs for per-test configuration.
@@ -1196,7 +1444,7 @@ class ReevaluateExpressionExecutorTest {
 		@Nonnull AffectedEntityResolution affected,
 		@Nonnull ReferenceIndexType indexType
 	) {
-		final IndexMutationTarget target = mock(IndexMutationTarget.class);
+		final IndexMutationTarget target = mockTarget();
 
 		final ReferenceSchema refSchema = createRealReferenceSchema(indexType);
 		final EntitySchema entitySchema = createRealEntitySchema(refSchema);
@@ -1229,7 +1477,7 @@ class ReevaluateExpressionExecutorTest {
 		@Nonnull AffectedReferenceGroup group,
 		@Nonnull ReferenceIndexType indexType
 	) {
-		final IndexMutationTarget target = mock(IndexMutationTarget.class);
+		final IndexMutationTarget target = mockTarget();
 
 		final ReferenceSchema refSchema = createRealReferenceSchema(indexType);
 		final EntitySchema entitySchema = createRealEntitySchema(refSchema);
@@ -1278,7 +1526,7 @@ class ReevaluateExpressionExecutorTest {
 		@Nonnull AffectedReferenceGroup group,
 		@Nonnull ReferenceIndexType indexType
 	) {
-		final IndexMutationTarget target = mock(IndexMutationTarget.class);
+		final IndexMutationTarget target = mockTarget();
 
 		// Schema WITHOUT a group type
 		final ReferenceSchema refSchema = createRealReferenceSchemaUngrouped(indexType);
@@ -1777,7 +2025,7 @@ class ReevaluateExpressionExecutorTest {
 			when(target.getHistogramTriggers(REFERENCE_NAME, Scope.LIVE))
 				.thenReturn(List.of(trigger));
 
-			final Map<String, Bitmap> conditionState =
+			final Map<String, ContributionVerdicts> conditionState =
 				ReevaluateExpressionExecutor.evaluateHistogramConditionState(
 					ReevaluateExpressionMutation.withoutOldValues(
 						REFERENCE_NAME, 3, DependencyType.REFERENCED_ENTITY_ATTRIBUTE, Scope.LIVE
@@ -1805,7 +2053,7 @@ class ReevaluateExpressionExecutorTest {
 			when(target.getHistogramTriggers(REFERENCE_NAME, Scope.LIVE))
 				.thenReturn(List.of(trigger));
 
-			final Map<String, Bitmap> conditionState =
+			final Map<String, ContributionVerdicts> conditionState =
 				ReevaluateExpressionExecutor.evaluateHistogramConditionState(
 					ReevaluateExpressionMutation.withoutOldValues(
 						REFERENCE_NAME, 3, DependencyType.REFERENCED_ENTITY_ATTRIBUTE, Scope.LIVE
@@ -1816,7 +2064,7 @@ class ReevaluateExpressionExecutorTest {
 			assertNotNull(conditionState);
 			assertArrayEquals(
 				new int[]{100, 200},
-				conditionState.get(HISTOGRAM_NAME).getArray(),
+				conditionState.get(HISTOGRAM_NAME).allOwnerPKs().getArray(),
 				"an unconditional trigger qualifies every affected owner"
 			);
 			// the pre-pass must not have touched a single index
@@ -1826,11 +2074,13 @@ class ReevaluateExpressionExecutorTest {
 		@Test
 		@DisplayName("captured state survives on the mutation without changing its identity")
 		void shouldCarryCapturedStateWithoutChangingIdentity() {
-			final ReevaluateExpressionMutation bare = ReevaluateExpressionMutation.withoutOldValues(
-				REFERENCE_NAME, 3, DependencyType.REFERENCED_ENTITY_ATTRIBUTE, Scope.LIVE
+			final Map<String, Map<Locale, Serializable>> sourceValues = Map.of("width", Map.of(Locale.ENGLISH, 5));
+			final ReevaluateExpressionMutation bare = new ReevaluateExpressionMutation(
+				REFERENCE_NAME, 3, DependencyType.REFERENCED_ENTITY_ATTRIBUTE, Scope.LIVE, sourceValues
 			);
-			final ReevaluateExpressionMutation enriched = bare.withPreviouslyIndexedOwnerPKs(
-				Map.of(HISTOGRAM_NAME, new BaseBitmap(100))
+			final ContainerizedLocalMutationExecutor storageAccessor = createStorageAccessor();
+			final ReevaluateExpressionMutation enriched = bare.withPreMutationState(
+				Map.of(HISTOGRAM_NAME, ContributionVerdicts.ownerLevel(new BaseBitmap(100))), storageAccessor
 			);
 
 			assertEquals(
@@ -1839,9 +2089,103 @@ class ReevaluateExpressionExecutorTest {
 			);
 			assertEquals(bare.hashCode(), enriched.hashCode());
 			assertNull(bare.previouslyIndexedOwnerPKs());
+			assertNull(bare.storageAccessor());
 			assertArrayEquals(
-				new int[]{100}, enriched.previouslyIndexedOwnerPKs().get(HISTOGRAM_NAME).getArray()
+				new int[]{100}, enriched.previouslyIndexedOwnerPKs().get(HISTOGRAM_NAME).allOwnerPKs().getArray()
 			);
+			assertSame(
+				storageAccessor, enriched.storageAccessor(),
+				"the dispatch reads stored values through the executor the copy carries"
+			);
+			assertSame(
+				sourceValues, enriched.preMutationSourceValues(),
+				"the copy must keep the pre-mutation values the mutation was created with"
+			);
+		}
+
+		/**
+		 * The histogram counterpart of the facet refusal test in {@link ConditionEvaluationTest}: a histogram condition
+		 * the query engine refuses for a missing indexed component must count as matching nothing - an inverted answer
+		 * would silently add every affected owner to the histogram buckets instead of failing. Covers both places the
+		 * condition is evaluated: a single run over all affected owners, and one run per contribution when the condition
+		 * reads the group. Each is checked against a control whose condition answers, so an always-empty result could
+		 * not pass.
+		 */
+		@Test
+		@DisplayName("treats a histogram condition refused for a missing indexed component as matching nothing")
+		void shouldTreatARefusedHistogramConditionAsMatchingNothing() {
+			final Map<String, FilterBy> conditions = Map.of(
+				"global", new FilterBy(new AttributeEquals("code", "x")),
+				"perContribution", new FilterBy(
+					new ReferenceHaving(REFERENCE_NAME, new GroupHaving(new AttributeEquals("inputWidgetType", "INTERVAL")))
+				)
+			);
+			final Map<String, String> actual = new TreeMap<>();
+			for (Map.Entry<String, FilterBy> condition : conditions.entrySet()) {
+				actual.put(
+					condition.getKey() + ".refused",
+					histogramConditionAnswer(
+						condition.getValue(),
+						target -> when(target.evaluateFilter(any(FilterBy.class), eq(Scope.LIVE)))
+							.thenThrow(new ReferenceComponentNotIndexedException("mirrors the refusal of the query guard"))
+					)
+				);
+				actual.put(
+					condition.getKey() + ".answered",
+					histogramConditionAnswer(
+						condition.getValue(),
+						target -> when(target.evaluateFilter(any(FilterBy.class), eq(Scope.LIVE)))
+							.thenReturn(new BaseBitmap(100, 200))
+					)
+				);
+			}
+			assertEquals(
+				Map.of(
+					"global.refused", "[]",
+					"global.answered", "[100, 200]",
+					"perContribution.refused", "[]",
+					"perContribution.answered", "[100, 200]"
+				),
+				actual,
+				"A refused histogram condition must qualify no owner, while an answered one qualifies the owners it names"
+			);
+		}
+
+		/**
+		 * Runs the read-only pre-pass for a histogram trigger with the given condition over products 100 and 200, both
+		 * referencing entity 3 in group 1, and renders the owners it reports as qualifying.
+		 *
+		 * @param condition        the condition of the histogram trigger
+		 * @param conditionAnswer  stubs how the target answers the condition
+		 * @return the qualifying owners, as an array rendering
+		 */
+		@Nonnull
+		private String histogramConditionAnswer(
+			@Nonnull FilterBy condition,
+			@Nonnull Consumer<IndexMutationTarget> conditionAnswer
+		) {
+			final AffectedReferenceGroup group = new AffectedReferenceGroup(3, 1, new BaseBitmap(100, 200));
+			final TestTarget testTarget = createTestTarget(
+				new AffectedEntityResolution(List.of(group)), ReferenceIndexType.FOR_FILTERING
+			);
+			final IndexMutationTarget target = testTarget.target();
+			// build the trigger first - Mockito rejects a mock() / when() nested inside another when()
+			final HistogramExpressionTrigger trigger = mock(HistogramExpressionTrigger.class);
+			when(trigger.getHistogramIndexName()).thenReturn(HISTOGRAM_NAME);
+			when(trigger.hasFilterByConstraint()).thenReturn(true);
+			when(trigger.getFilterByConstraint()).thenReturn(condition);
+			when(target.getHistogramTriggers(REFERENCE_NAME, Scope.LIVE)).thenReturn(List.of(trigger));
+			conditionAnswer.accept(target);
+
+			final Map<String, ContributionVerdicts> conditionState =
+				ReevaluateExpressionExecutor.evaluateHistogramConditionState(
+					ReevaluateExpressionMutation.withoutOldValues(
+						REFERENCE_NAME, 3, DependencyType.REFERENCED_ENTITY_ATTRIBUTE, Scope.LIVE
+					),
+					target
+				);
+			assertNotNull(conditionState, "The premise is a reference declaring a histogram trigger");
+			return Arrays.toString(conditionState.get(HISTOGRAM_NAME).allOwnerPKs().getArray());
 		}
 
 		/**
@@ -1854,6 +2198,31 @@ class ReevaluateExpressionExecutorTest {
 			when(trigger.getHistogramIndexName()).thenReturn(HISTOGRAM_NAME);
 			when(trigger.hasFilterByConstraint()).thenReturn(false);
 			return trigger;
+		}
+
+		/**
+		 * Creates a real storage-part executor of a product that is not stored, over a warm-up buffer whose persistence
+		 * service finds nothing. The test only carries the executor on a mutation and never reads through it.
+		 *
+		 * @return the executor
+		 */
+		@Nonnull
+		private ContainerizedLocalMutationExecutor createStorageAccessor() {
+			final WarmUpDataStoreMemoryBuffer buffer = new WarmUpDataStoreMemoryBuffer(
+				mock(StoragePartPersistenceService.class)
+			);
+			final EntitySchema schema = EntitySchema._internalBuild(ENTITY_TYPE);
+			return new ContainerizedLocalMutationExecutor(
+				buffer, buffer, 1L, 100, EntityExistence.MAY_EXIST,
+				() -> {
+					throw new UnsupportedOperationException("The catalog schema is not consulted by this test.");
+				},
+				() -> schema,
+				entityType -> null,
+				(entityType, entityPrimaryKey) -> null,
+				() -> 1,
+				false
+			);
 		}
 	}
 

@@ -59,6 +59,9 @@ public class EntitySchemaObjectBuilder {
 	@Nonnull private final ObjectDescriptorToOpenApiObjectTransformer objectBuilderTransformer;
 	@Nonnull private final PropertyDescriptorToOpenApiPropertyTransformer propertyBuilderTransformer;
 
+	/**
+	 * Registers reusable schema metadata types, including their mutation input variants.
+	 */
 	public void buildCommonTypes() {
 		// build common reusable objects
 		this.buildingContext.registerType(ScopedAttributeUniquenessTypeDescriptor.THIS.to(this.objectBuilderTransformer).build());
@@ -70,6 +73,12 @@ public class EntitySchemaObjectBuilder {
 		);
 		this.buildingContext.registerType(ScopedGlobalAttributeUniquenessTypeDescriptor.THIS_INPUT.to(
 			this.objectBuilderTransformer).build()
+		);
+		this.buildingContext.registerType(
+			ScopedAttributeFilterAcceleratorsDescriptor.THIS.to(this.objectBuilderTransformer).build()
+		);
+		this.buildingContext.registerType(
+			ScopedAttributeFilterAcceleratorsDescriptor.THIS_INPUT.to(this.objectBuilderTransformer).build()
 		);
 		this.buildingContext.registerType(
 			ScopedReferenceIndexTypeDescriptor.THIS.to(this.objectBuilderTransformer).build()
@@ -88,6 +97,12 @@ public class EntitySchemaObjectBuilder {
 		);
 		this.buildingContext.registerType(
 			ScopedHistogramIndexDefinitionDescriptor.THIS_INPUT.to(this.objectBuilderTransformer).build()
+		);
+		this.buildingContext.registerType(
+			ScopedFacetedPartiallyDescriptor.THIS.to(this.objectBuilderTransformer).build()
+		);
+		this.buildingContext.registerType(
+			ScopedFacetedPartiallyDescriptor.THIS_INPUT.to(this.objectBuilderTransformer).build()
 		);
 		this.buildingContext.registerType(
 			ScopedBucketedPartiallyDescriptor.THIS.to(this.objectBuilderTransformer).build()
@@ -293,7 +308,7 @@ public class EntitySchemaObjectBuilder {
 			.to(this.objectBuilderTransformer)
 			.name(AttributeSchemasDescriptor.THIS.name(entitySchema, referenceSchema));
 
-		entitySchema.getAttributes().values().forEach(attributeSchema ->
+		referenceSchema.getAttributes().values().forEach(attributeSchema ->
 			attributeSchemasObjectBuilder.property(buildAttributeSchemaProperty(attributeSchema)));
 
 		return this.buildingContext.registerType(attributeSchemasObjectBuilder.build());
@@ -315,7 +330,7 @@ public class EntitySchemaObjectBuilder {
 			.to(this.objectBuilderTransformer)
 			.name(SortableAttributeCompoundSchemasDescriptor.THIS.name(entitySchema, referenceSchema));
 
-		entitySchema.getSortableAttributeCompounds().values().forEach(sortableAttributeCompoundSchema ->
+		referenceSchema.getSortableAttributeCompounds().values().forEach(sortableAttributeCompoundSchema ->
 			objectBuilder.property(buildSortableAttributeCompoundSchemaProperty(sortableAttributeCompoundSchema)));
 
 		return this.buildingContext.registerType(objectBuilder.build());

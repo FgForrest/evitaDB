@@ -23,7 +23,10 @@
 
 package io.evitadb.externalApi.graphql.api.dataType.coercing;
 
+import graphql.GraphQLContext;
+import graphql.execution.CoercedVariables;
 import graphql.language.StringValue;
+import graphql.language.Value;
 import graphql.schema.Coercing;
 import graphql.schema.CoercingParseLiteralException;
 import graphql.schema.CoercingParseValueException;
@@ -35,6 +38,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
+import java.util.Locale;
 
 /**
  * {@link Coercing} for converting between Java's side {@link LocalDateTime} and client string.
@@ -47,12 +51,16 @@ public class LocalDateTimeCoercing implements Coercing<LocalDateTime, String> {
     private static final String EXPECTED_FORMAT = "yyyy-MM-ddTHH:mm:ss.sss";
 
     @Override
-    public String serialize(@Nonnull Object dataFetcherResult) throws CoercingSerializeException {
-        if (!(dataFetcherResult instanceof LocalDateTime)) {
+    public String serialize(
+        @Nonnull Object dataFetcherResult,
+        @Nonnull GraphQLContext graphQLContext,
+        @Nonnull Locale locale
+    ) throws CoercingSerializeException {
+        if (!(dataFetcherResult instanceof LocalDateTime localDateTime)) {
             throw new CoercingSerializeException("Local date time data fetcher result is not a local date time.");
         }
         try {
-            return ((LocalDateTime) dataFetcherResult).truncatedTo(ChronoUnit.MILLIS).format(FORMATTER);
+            return localDateTime.truncatedTo(ChronoUnit.MILLIS).format(FORMATTER);
         } catch (DateTimeException ex) {
             throw new CoercingSerializeException(ex.getMessage(), ex);
         }
@@ -60,12 +68,16 @@ public class LocalDateTimeCoercing implements Coercing<LocalDateTime, String> {
 
     @Nonnull
     @Override
-    public LocalDateTime parseValue(@Nonnull Object input) throws CoercingParseValueException {
-        if (!(input instanceof String)) {
+    public LocalDateTime parseValue(
+        @Nonnull Object input,
+        @Nonnull GraphQLContext graphQLContext,
+        @Nonnull Locale locale
+    ) throws CoercingParseValueException {
+        if (!(input instanceof String stringInput)) {
             throw new CoercingParseValueException("Local date time input is not a string.");
         }
         try {
-            return LocalDateTime.parse((String) input, FORMATTER).truncatedTo(ChronoUnit.MILLIS);
+            return LocalDateTime.parse(stringInput, FORMATTER).truncatedTo(ChronoUnit.MILLIS);
         } catch (DateTimeParseException ex) {
             throw new CoercingParseValueException(getParseErrorMessage(ex), ex);
         }
@@ -73,12 +85,17 @@ public class LocalDateTimeCoercing implements Coercing<LocalDateTime, String> {
 
     @Nonnull
     @Override
-    public LocalDateTime parseLiteral(@Nonnull Object input) throws CoercingParseLiteralException {
-        if (!(input instanceof StringValue)) {
+    public LocalDateTime parseLiteral(
+        @Nonnull Value<?> input,
+        @Nonnull CoercedVariables variables,
+        @Nonnull GraphQLContext graphQLContext,
+        @Nonnull Locale locale
+    ) throws CoercingParseLiteralException {
+        if (!(input instanceof StringValue stringValue)) {
             throw new CoercingParseValueException("Local date time input is not a StringValue.");
         }
         try {
-            return LocalDateTime.parse(((StringValue) input).getValue(), FORMATTER).truncatedTo(ChronoUnit.MILLIS);
+            return LocalDateTime.parse(stringValue.getValue(), FORMATTER).truncatedTo(ChronoUnit.MILLIS);
         } catch (DateTimeParseException ex) {
             throw new CoercingParseLiteralException(getParseErrorMessage(ex), ex);
         }

@@ -28,12 +28,14 @@ import io.evitadb.dataType.ConsistencySensitiveDataStructure.ConsistencyState;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.core.transaction.Transaction;
 import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
+import io.evitadb.index.bPlusTree.TransactionalLongBPlusTree.BPlusLeafTreeNode;
 import io.evitadb.index.bPlusTree.TransactionalLongBPlusTree.Entry;
+import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.TransactionalBitmap;
-import io.evitadb.index.list.TransactionalList;
 import io.evitadb.index.reference.TransactionalReference;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.ArrayUtils.InsertionPosition;
+import io.evitadb.utils.JolHeapSize;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
@@ -64,7 +66,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * Bounded, fixed-seed randomized churn tests guard the rebalancing and commit machinery against regressions; the
  * open-ended generational soak test lives in the long-running test module.
  *
- * @author Jan Novotny (novotny@fg.cz), FG Forrest a.s. (c) 2025
+ * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025
  */
 @SuppressWarnings("StringConcatenationMissingWhitespace")
 @DisplayName("Transactional long B+ tree")
@@ -123,9 +125,9 @@ class TransactionalLongBPlusTreeTest {
 		final String[] expectedArray = Arrays.stream(keyArray).mapToObj(i -> "Value" + i).toArray(String[]::new);
 		final String[] reconstructedArray = new String[expectedArray.length];
 		int index = expectedArray.length;
-		final Iterator<String> it = tree.valueReverseIterator();
+		final PrimitiveIterator.OfLong it = tree.keyReverseIterator();
 		while (it.hasNext()) {
-			reconstructedArray[--index] = it.next();
+			reconstructedArray[--index] = tree.search(it.nextLong()).orElseThrow();
 			assertEquals(expectedArray[index], reconstructedArray[index]);
 		}
 
@@ -458,6 +460,81 @@ class TransactionalLongBPlusTreeTest {
 			assertEquals("Value42", tree.search(42).orElse(null));
 		}
 
+		@Test
+		@DisplayName("the nullable search answers exactly what unwrapping the optional one would, for every key")
+		void shouldAnswerTheSameAsTheOptionalSearchForEveryKey() {
+			// `searchOrNull` exists only to save the Optional a hot caller unwraps immediately, so the property that
+			// matters is that it saves NOTHING ELSE. It is asserted key by key over a multi-level tree rather than on
+			// a single lookup, because the two forms share a descent whose leaf selection is where they could
+			// plausibly diverge.
+			final TransactionalLongBPlusTree<String> empty = new TransactionalLongBPlusTree<>(3, String.class);
+			assertNull(empty.searchOrNull(42), "an empty tree holds nothing, so there is nothing to answer with");
+
+			final TreeTuple testTree = prepareRandomTree(42, 50);
+			final TransactionalLongBPlusTree<String> tree = testTree.bPlusTree();
+			assertTrue(testTree.totalElements() > 10, "the tree must be deep enough to carry internal nodes");
+			for (final long key : testTree.plainArray()) {
+				assertEquals("Value" + key, tree.searchOrNull(key));
+				assertEquals(tree.search(key).orElse(null), tree.searchOrNull(key));
+			}
+			assertNull(tree.searchOrNull(99999), "an absent key answers null rather than throwing");
+			assertEquals(tree.search(99999).orElse(null), tree.searchOrNull(99999));
+		}
+
+		@Test
+		@DisplayName("inside a transaction the nullable search reads the writer's own layer, not the published one")
+		void shouldReadTheTransactionalLayerFromTheNullableSearch() {
+			// The leaf picks its key/value/peek arrays off the transactional layer when one exists, and that selection
+			// is duplicated in the nullable lookup rather than shared with the optional one - so it is a branch of its
+			// own, and until now it was reached only through the trigram index's own tests.
+			final TransactionalLongBPlusTree<String> tree = new TransactionalLongBPlusTree<>(3, String.class);
+			tree.insert(10, "Value10");
+			tree.insert(20, "Value20");
+
+			assertStateAfterCommit(
+				tree,
+				tested -> {
+					tested.insert(30, "Value30");
+					tested.insert(20, "Rewritten20");
+					tested.delete(10);
+					// the writer sees its own writes through the nullable form exactly as through the optional one
+					assertEquals("Value30", tested.searchOrNull(30));
+					assertEquals("Rewritten20", tested.searchOrNull(20));
+					assertNull(tested.searchOrNull(10));
+				},
+				(original, committed) -> {
+					assertEquals("Value30", committed.searchOrNull(30));
+					assertEquals("Rewritten20", committed.searchOrNull(20));
+					assertNull(committed.searchOrNull(10));
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("a rolled-back transaction leaves the nullable search answering the published values")
+		void shouldForgetARolledBackWriteInTheNullableSearch() {
+			// the counterpart of the case above: the layer the nullable lookup selected must go with the transaction,
+			// or a discarded write would keep being answered
+			final TransactionalLongBPlusTree<String> tree = new TransactionalLongBPlusTree<>(3, String.class);
+			tree.insert(10, "Value10");
+			tree.insert(20, "Value20");
+
+			assertStateAfterRollback(
+				tree,
+				tested -> {
+					tested.insert(30, "Value30");
+					tested.delete(20);
+					assertEquals("Value30", tested.searchOrNull(30));
+					assertNull(tested.searchOrNull(20));
+				},
+				(original, committed) -> {
+					assertNull(original.searchOrNull(30), "the discarded insert must not survive the rollback");
+					assertEquals("Value20", original.searchOrNull(20));
+					assertEquals("Value10", original.searchOrNull(10));
+				}
+			);
+		}
+
 	}
 
 	@Nested
@@ -487,6 +564,30 @@ class TransactionalLongBPlusTreeTest {
 		}
 
 		@Test
+		@DisplayName("refuses an updater that returns null instead of storing it")
+		void shouldRefuseAnUpdaterReturningNull() {
+			// A stored null would not surface as a failure anywhere: `search` and the leaf's `getValue` both answer
+			// `Optional.ofNullable`, so the key would read back as ABSENT while it demonstrably sits in a leaf. The
+			// updater's result is the only door a null can come through - `insert` takes a `@Nonnull V` - so both of
+			// upsert's branches refuse it, and the tree is left exactly as it was.
+			final TransactionalLongBPlusTree<String> tree = new TransactionalLongBPlusTree<>(3, String.class);
+			tree.insert(10, "Value10");
+			tree.insert(20, "Value20");
+
+			// the update branch: the key exists, so the updater is handed the value it would replace
+			assertThrows(GenericEvitaInternalError.class, () -> tree.upsert(20, existing -> null));
+			assertEquals("Value20", tree.search(20).orElse(null));
+
+			// the insert branch: the key is absent, so the updater is handed null and must not hand one back
+			assertThrows(GenericEvitaInternalError.class, () -> tree.upsert(30, existing -> null));
+			assertTrue(tree.search(30).isEmpty());
+			assertEquals(2, tree.size());
+
+			final ConsistencyReport report = tree.getConsistencyReport();
+			assertEquals(ConsistencyState.CONSISTENT, report.state(), report.report());
+		}
+
+		@Test
 		@DisplayName("inserts new entry for non-existent key")
 		void shouldInsertNonExistingValueViaUpsert() {
 			final TreeTuple testTree = prepareRandomTree(42, 50);
@@ -513,7 +614,8 @@ class TransactionalLongBPlusTreeTest {
 		@DisplayName("releases diff layer of a producer value replaced by a different instance via upsert")
 		void shouldNotLeakLayerWhenProducerValueIsReplacedByDifferentInstanceViaUpsert() {
 			final TransactionalLongBPlusTree<TransactionalBitmap> tree =
-				new TransactionalLongBPlusTree<>(TransactionalBitmap.class, TransactionalBitmap.class::cast);
+				new TransactionalLongBPlusTree<>(
+					64, 31, 31, 15, TransactionalBitmap.class, TransactionalBitmap.class::cast);
 			tree.insert(1, new TransactionalBitmap(10));
 
 			assertStateAfterCommit(
@@ -538,6 +640,58 @@ class TransactionalLongBPlusTreeTest {
 	@Nested
 	@DisplayName("Delete operations")
 	class DeleteOperationsTest {
+
+		@Test
+		@DisplayName("deleting an absent key in a transaction opens no write layer on its leaf")
+		void shouldOpenNoWriteLayerWhenDeletingAbsentKey() {
+			final TransactionalLongBPlusTree<String> tree = new TransactionalLongBPlusTree<>(3, String.class);
+			tree.insert(1, "Value1");
+			tree.insert(2, "Value2");
+			// both keys fit one leaf, so the root IS the leaf every removal below lands on
+			final BPlusLeafTreeNode<String> leaf = (BPlusLeafTreeNode<String>) tree.getRoot();
+			assertStateAfterCommit(
+				tree,
+				tested -> {
+					tested.delete(99);
+					assertNull(
+						Transaction.getTransactionalMemoryLayerIfExists(leaf),
+						"an absent key must be settled on the current state: no layer opened, nothing copied"
+					);
+				},
+				(original, committed) -> {
+					assertEquals(2, committed.size());
+					assertEquals("Value1", committed.search(1).orElseThrow());
+					assertEquals("Value2", committed.search(2).orElseThrow());
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("deleting a present key in a transaction writes through a layer on its leaf")
+		void shouldWriteThroughLayerWhenDeletingPresentKey() {
+			final TransactionalLongBPlusTree<String> tree = new TransactionalLongBPlusTree<>(3, String.class);
+			tree.insert(1, "Value1");
+			tree.insert(2, "Value2");
+			// both keys fit one leaf, so the root IS the leaf every removal below lands on
+			final BPlusLeafTreeNode<String> leaf = (BPlusLeafTreeNode<String>) tree.getRoot();
+			assertStateAfterCommit(
+				tree,
+				tested -> {
+					tested.delete(1);
+					assertNotNull(
+						Transaction.getTransactionalMemoryLayerIfExists(leaf),
+						"a removal that changes the leaf must write into the transaction's layer, not the shared node"
+					);
+				},
+				(original, committed) -> {
+					assertEquals(2, original.size());
+					assertEquals("Value1", original.search(1).orElseThrow());
+					assertEquals(1, committed.size());
+					assertTrue(committed.search(1).isEmpty());
+					assertEquals("Value2", committed.search(2).orElseThrow());
+				}
+			);
+		}
 
 		@Test
 		@DisplayName("deletes all elements one by one in random order")
@@ -657,7 +811,7 @@ class TransactionalLongBPlusTreeTest {
 		 * @param blockSize the leaf and internal node block size for the tree
 		 * @param seed      the random seed for reproducibility
 		 */
-		private void exerciseTransactionalChurn(int blockSize, long seed) {
+		private static void exerciseTransactionalChurn(int blockSize, long seed) {
 			final TransactionalLongBPlusTree<String> tree = new TransactionalLongBPlusTree<>(
 				blockSize, 1, blockSize, 1, String.class
 			);
@@ -711,7 +865,8 @@ class TransactionalLongBPlusTreeTest {
 		@DisplayName("releases diff layer of a modified producer value that is deleted in the same transaction")
 		void shouldNotLeakLayerWhenModifiedProducerValueIsDeleted() {
 			final TransactionalLongBPlusTree<TransactionalBitmap> tree =
-				new TransactionalLongBPlusTree<>(TransactionalBitmap.class, TransactionalBitmap.class::cast);
+				new TransactionalLongBPlusTree<>(
+					64, 31, 31, 15, TransactionalBitmap.class, TransactionalBitmap.class::cast);
 			tree.insert(1, new TransactionalBitmap(10));
 
 			assertStateAfterCommit(
@@ -732,7 +887,8 @@ class TransactionalLongBPlusTreeTest {
 		@DisplayName("sweeps cleanly when a freshly created producer value is added and deleted in the same transaction")
 		void shouldNotLeakLayerWhenFreshlyCreatedProducerValueIsAddedThenDeleted() {
 			final TransactionalLongBPlusTree<TransactionalBitmap> tree =
-				new TransactionalLongBPlusTree<>(TransactionalBitmap.class, TransactionalBitmap.class::cast);
+				new TransactionalLongBPlusTree<>(
+					64, 31, 31, 15, TransactionalBitmap.class, TransactionalBitmap.class::cast);
 
 			assertStateAfterCommit(
 				tree,
@@ -1027,7 +1183,7 @@ class TransactionalLongBPlusTreeTest {
 			final long[] keys = {key};
 			final String[] values = {"Value" + key};
 			return new TransactionalLongBPlusTree.BPlusLeafTreeNode<>(
-				keys, values, new long[3], new String[3], 0, 1, true, null
+				keys, values, new long[3], new String[3], 3, 0, 1, true, null
 			);
 		}
 
@@ -1558,44 +1714,6 @@ class TransactionalLongBPlusTreeTest {
 	class ForwardEntryIterationTest {
 
 		@Test
-		@DisplayName("iterates entries from exact existing key")
-		void shouldIterateThroughLeafNodeEntriesLeftToRightFromExactPosition() {
-			final TreeTuple testTree = prepareRandomTree(42, 100);
-			final Iterator<Entry<String>> it = testTree.bPlusTree().greaterOrEqualEntryIterator(40);
-			final long[] plainFullArray = testTree.plainArray();
-			final InsertionPosition insertionPosition =
-				ArrayUtils.computeInsertPositionOfLongInOrderedArray(40, plainFullArray);
-
-			assertTrue(insertionPosition.alreadyPresent());
-			final int startPos = insertionPosition.position();
-			//noinspection unchecked
-			final Entry<String>[] partialCopy = new Entry[plainFullArray.length - startPos];
-			for (int i = startPos; i < plainFullArray.length; i++) {
-				partialCopy[i - startPos] = new Entry<>(plainFullArray[i], "Value" + plainFullArray[i]);
-			}
-
-			//noinspection unchecked
-			final Entry<String>[] reconstructedArray = new Entry[partialCopy.length];
-			int index = 0;
-			while (it.hasNext()) {
-				reconstructedArray[index++] = it.next();
-			}
-
-			assertArrayEquals(partialCopy, reconstructedArray);
-			assertThrows(NoSuchElementException.class, it::next);
-		}
-
-		@Test
-		@DisplayName("returns empty entry iterator when start key exceeds maximum")
-		void shouldFailToIterateEntriesLeftToRightThroughNonExistingValues() {
-			final TreeTuple testTree = prepareRandomTree(42, 100);
-			final long[] keys = testTree.plainArray();
-			final Iterator<Entry<String>> it = testTree.bPlusTree().greaterOrEqualEntryIterator(
-				keys[keys.length - 1] + 1000);
-			assertFalse(it.hasNext());
-		}
-
-		@Test
 		@DisplayName("traverses full tree key and value pairs in ascending order")
 		void shouldIterateEntireTreeViaEntryIterator() {
 			final TreeTuple testTree = prepareRandomTree(42, 50);
@@ -1610,33 +1728,6 @@ class TransactionalLongBPlusTreeTest {
 				index++;
 			}
 			assertEquals(keys.length, index);
-			assertThrows(NoSuchElementException.class, it::next);
-		}
-
-		@Test
-		@DisplayName("iterates entries when start key falls in the gap after the last key of a leaf")
-		void shouldIterateEntriesFromKeyInGapBetweenLeaves() {
-			// key 40 falls past the last key of the leaf [10,20,30] while the following leaf [50,60]
-			// still holds entries >= 40; the iterator must cross the gap and return both entries
-			final TransactionalLongBPlusTree<String> tree = new TransactionalLongBPlusTree<>(3, String.class);
-			final long[] keys = {10, 20, 30, 50, 60};
-			for (final long key : keys) {
-				tree.insert(key, "Value" + key);
-			}
-
-			final Iterator<Entry<String>> it = tree.greaterOrEqualEntryIterator(40);
-			//noinspection unchecked
-			final Entry<String>[] reconstructed = new Entry[2];
-			int index = 0;
-			while (it.hasNext()) {
-				reconstructed[index++] = it.next();
-			}
-
-			//noinspection unchecked
-			final Entry<String>[] expected = new Entry[]{
-				new Entry<>(50, "Value50"), new Entry<>(60, "Value60")
-			};
-			assertArrayEquals(expected, reconstructed);
 			assertThrows(NoSuchElementException.class, it::next);
 		}
 
@@ -1663,186 +1754,6 @@ class TransactionalLongBPlusTreeTest {
 			verifyTreeConsistency(testTree.bPlusTree(), testTree.plainArray());
 			verifyReverseValueIterator(testTree.bPlusTree(), testTree.plainArray());
 			assertEquals(testTree.totalElements(), testTree.bPlusTree().size());
-		}
-
-		@Test
-		@DisplayName("iterates all values in descending key order")
-		void shouldIterateThroughLeafNodeValuesRightToLeft() {
-			final TreeTuple testTree = prepareRandomTree(System.currentTimeMillis(), 100);
-
-			final String[] reconstructedArray = new String[testTree.totalElements()];
-			int index = testTree.totalElements();
-			final Iterator<String> it = testTree.bPlusTree().valueReverseIterator();
-			while (it.hasNext()) {
-				reconstructedArray[--index] = it.next();
-			}
-
-			assertArrayEquals(testTree.asStringArray(), reconstructedArray);
-			assertThrows(NoSuchElementException.class, it::next);
-			assertEquals(testTree.totalElements(), testTree.bPlusTree().size());
-		}
-
-		@Test
-		@DisplayName("iterates values backwards from exact existing key")
-		void shouldIterateThroughLeafNodeValuesRightToLeftFromExactPosition() {
-			final TreeTuple testTree = prepareRandomTree(42, 100);
-			final Iterator<String> it = testTree.bPlusTree().lesserOrEqualValueIterator(40);
-			final long[] plainFullArray = testTree.plainArray();
-			final InsertionPosition insertionPosition =
-				ArrayUtils.computeInsertPositionOfLongInOrderedArray(40, plainFullArray);
-
-			assertTrue(insertionPosition.alreadyPresent());
-			final int endPos = insertionPosition.position();
-			final String[] partialCopy = new String[endPos + 1];
-			for (int i = endPos; i >= 0; i--) {
-				partialCopy[endPos - i] = "Value" + plainFullArray[i];
-			}
-
-			final String[] reconstructedArray = new String[partialCopy.length];
-			int index = 0;
-			while (it.hasNext()) {
-				reconstructedArray[index++] = it.next();
-			}
-
-			assertArrayEquals(partialCopy, reconstructedArray);
-			assertThrows(NoSuchElementException.class, it::next);
-		}
-
-		@Test
-		@DisplayName("iterates values backwards from non-existing key position")
-		void shouldIterateThroughLeafNodeValuesRightToLeftFromExactNonExistingPosition() {
-			final TreeTuple testTree = prepareRandomTree(42, 100);
-			final Iterator<String> it = testTree.bPlusTree().lesserOrEqualValueIterator(39);
-			final long[] plainFullArray = testTree.plainArray();
-			final InsertionPosition insertionPosition =
-				ArrayUtils.computeInsertPositionOfLongInOrderedArray(39, plainFullArray);
-
-			assertFalse(insertionPosition.alreadyPresent());
-			final int thePosition = insertionPosition.position();
-			final String[] partialCopy = new String[thePosition];
-			for (int i = partialCopy.length - 1; i >= 0; i--) {
-				partialCopy[thePosition - i - 1] = "Value" + plainFullArray[i];
-			}
-
-			final String[] reconstructedArray = new String[partialCopy.length];
-			int index = 0;
-			while (it.hasNext()) {
-				reconstructedArray[index++] = it.next();
-			}
-
-			assertArrayEquals(partialCopy, reconstructedArray);
-			assertThrows(NoSuchElementException.class, it::next);
-		}
-
-		@Test
-		@DisplayName("returns empty reverse iterator when below minimum")
-		void shouldFailToIterateValuesRightToLeftThroughNonExistingValues() {
-			final TreeTuple testTree = prepareRandomTree(42, 100);
-			final long[] keys = testTree.plainArray();
-
-			final Iterator<String> it = testTree.bPlusTree().lesserOrEqualValueIterator(keys[0] - 1000);
-			assertFalse(it.hasNext());
-
-			// start key above the maximum must yield the whole tree backwards, starting with the maximum
-			final Iterator<String> it2 = testTree.bPlusTree().lesserOrEqualValueIterator(
-				keys[keys.length - 1] + 1000);
-			assertTrue(it2.hasNext());
-			assertEquals("Value" + keys[keys.length - 1], it2.next());
-		}
-
-		@Test
-		@DisplayName("returns empty reverse iterator on empty tree")
-		void shouldIterateReverseOnEmptyTree() {
-			final TransactionalLongBPlusTree<String> tree = new TransactionalLongBPlusTree<>(3, String.class);
-			final Iterator<String> it = tree.valueReverseIterator();
-			assertFalse(it.hasNext());
-		}
-
-		@Test
-		@DisplayName("reverse iterates single element tree")
-		void shouldIterateReverseOnSingleElementTree() {
-			final TransactionalLongBPlusTree<String> tree = new TransactionalLongBPlusTree<>(3, String.class);
-			tree.insert(42, "Value42");
-			final Iterator<String> it = tree.valueReverseIterator();
-			assertTrue(it.hasNext());
-			assertEquals("Value42", it.next());
-			assertFalse(it.hasNext());
-		}
-
-		@Test
-		@DisplayName("iterates all elements backwards from maximum key")
-		void shouldIterateFromLastKeyReverse() {
-			final TreeTuple testTree = prepareRandomTree(42, 50);
-			final long[] keys = testTree.plainArray();
-			final long lastKey = keys[keys.length - 1];
-			final Iterator<String> it = testTree.bPlusTree().lesserOrEqualValueIterator(lastKey);
-			int count = 0;
-			while (it.hasNext()) {
-				it.next();
-				count++;
-			}
-			assertEquals(keys.length, count);
-		}
-
-		@Test
-		@DisplayName("iterates one element backwards from minimum key")
-		void shouldIterateFromFirstKeyReverse() {
-			final TreeTuple testTree = prepareRandomTree(42, 50);
-			final long[] keys = testTree.plainArray();
-			final long firstKey = keys[0];
-			final Iterator<String> it = testTree.bPlusTree().lesserOrEqualValueIterator(firstKey);
-			assertTrue(it.hasNext());
-			assertEquals("Value" + firstKey, it.next());
-			assertFalse(it.hasNext());
-		}
-
-		@Test
-		@DisplayName("iterates values backwards when start key falls in the gap before the first key of a leaf")
-		void shouldIterateValuesFromKeyInGapBetweenLeavesReverse() {
-			// key 40 falls below the first key of the leaf [50,60] while the preceding leaf [10,20,30]
-			// still holds values <= 40; the lesserOrEqualValueIterator must cross the inter-leaf gap and
-			// return, in descending order, every value <= 40
-			final TransactionalLongBPlusTree<String> tree = new TransactionalLongBPlusTree<>(3, String.class);
-			final long[] keys = {10, 20, 30, 50, 60};
-			for (final long key : keys) {
-				tree.insert(key, "Value" + key);
-			}
-
-			final Iterator<String> it = tree.lesserOrEqualValueIterator(40);
-			final String[] reconstructed = new String[3];
-			int index = 0;
-			while (it.hasNext()) {
-				reconstructed[index++] = it.next();
-			}
-
-			assertArrayEquals(new String[]{"Value30", "Value20", "Value10"}, reconstructed);
-			assertThrows(NoSuchElementException.class, it::next);
-		}
-
-		@Test
-		@DisplayName("matches sorted reference for arbitrary gap start keys across many leaves")
-		void shouldMatchReferenceForGapStartKeysReverse() {
-			final TreeTuple testTree = prepareRandomTree(913, 200);
-			final long[] keys = testTree.plainArray();
-
-			// probe every possible start key from below the minimum to above the maximum
-			for (long startKey = keys[0] - 2; startKey <= keys[keys.length - 1] + 2; startKey++) {
-				final InsertionPosition position =
-					ArrayUtils.computeInsertPositionOfLongInOrderedArray(startKey, keys);
-				// the reverse iterator yields every key <= startKey in descending order; when startKey is
-				// already present the matching index is included, otherwise the insertion point is exclusive
-				int from = position.alreadyPresent() ? position.position() : position.position() - 1;
-
-				final Iterator<String> it = testTree.bPlusTree().lesserOrEqualValueIterator(startKey);
-				int index = from;
-				while (it.hasNext()) {
-					assertTrue(index >= 0, "Iterator returned more values than reference for key " + startKey);
-					assertEquals(
-						"Value" + keys[index], it.next(), "Mismatch at key " + startKey + ", index " + index);
-					index--;
-				}
-				assertEquals(-1, index, "Iterator stopped early for start key " + startKey);
-			}
 		}
 
 	}
@@ -1966,77 +1877,6 @@ class TransactionalLongBPlusTreeTest {
 	}
 
 	@Nested
-	@DisplayName("Reverse entry iteration")
-	class ReverseEntryIterationTest {
-
-		@Test
-		@DisplayName("iterates entries backwards from exact existing key")
-		void shouldIterateThroughLeafNodeEntriesRightToLeftFromExactPosition() {
-			final TreeTuple testTree = prepareRandomTree(42, 100);
-			final Iterator<Entry<String>> it = testTree.bPlusTree().lesserOrEqualEntryIterator(40);
-			final long[] plainFullArray = testTree.plainArray();
-			final InsertionPosition insertionPosition =
-				ArrayUtils.computeInsertPositionOfLongInOrderedArray(40, plainFullArray);
-
-			assertTrue(insertionPosition.alreadyPresent());
-			final int endPos = insertionPosition.position();
-			//noinspection unchecked
-			final Entry<String>[] partialCopy = new Entry[endPos + 1];
-			for (int i = endPos; i >= 0; i--) {
-				partialCopy[endPos - i] = new Entry<>(plainFullArray[i], "Value" + plainFullArray[i]);
-			}
-
-			//noinspection unchecked
-			final Entry<String>[] reconstructedArray = new Entry[partialCopy.length];
-			int index = 0;
-			while (it.hasNext()) {
-				reconstructedArray[index++] = it.next();
-			}
-
-			assertArrayEquals(partialCopy, reconstructedArray);
-			assertThrows(NoSuchElementException.class, it::next);
-		}
-
-		@Test
-		@DisplayName("returns empty reverse entry iterator when below minimum")
-		void shouldFailToIterateEntriesRightToLeftThroughNonExistingValues() {
-			final TreeTuple testTree = prepareRandomTree(42, 100);
-			final long[] keys = testTree.plainArray();
-			final Iterator<Entry<String>> it = testTree.bPlusTree().lesserOrEqualEntryIterator(
-				keys[0] - 1000);
-			assertFalse(it.hasNext());
-		}
-
-		@Test
-		@DisplayName("iterates entries backwards when start key falls in the gap before the first key of a leaf")
-		void shouldIterateEntriesFromKeyInGapBetweenLeavesReverse() {
-			// key 40 falls below the first key of the leaf [50,60] while the preceding leaf [10,20,30]
-			// still holds entries <= 40; the iterator must cross the gap and return them in descending order
-			final TransactionalLongBPlusTree<String> tree = new TransactionalLongBPlusTree<>(3, String.class);
-			final long[] keys = {10, 20, 30, 50, 60};
-			for (final long key : keys) {
-				tree.insert(key, "Value" + key);
-			}
-
-			final Iterator<Entry<String>> it = tree.lesserOrEqualEntryIterator(40);
-			//noinspection unchecked
-			final Entry<String>[] reconstructed = new Entry[3];
-			int index = 0;
-			while (it.hasNext()) {
-				reconstructed[index++] = it.next();
-			}
-
-			//noinspection unchecked
-			final Entry<String>[] expected = new Entry[]{
-				new Entry<>(30, "Value30"), new Entry<>(20, "Value20"), new Entry<>(10, "Value10")
-			};
-			assertArrayEquals(expected, reconstructed);
-			assertThrows(NoSuchElementException.class, it::next);
-		}
-
-	}
-
-	@Nested
 	@DisplayName("Transactional semantics")
 	class TransactionalSemanticsTest {
 
@@ -2062,20 +1902,20 @@ class TransactionalLongBPlusTreeTest {
 			);
 		}
 
+		/** Verifies that committing the tree merges its nested bitmap changes. */
 		@Test
 		@DisplayName("propagates changes through transactional layer producers")
 		void shouldHandleTransactionalLayerProducers() {
-			//noinspection unchecked
-			final TransactionalLongBPlusTree<TransactionalList<String>> theTree =
+			final TransactionalLongBPlusTree<TransactionalBitmap> theTree =
 				new TransactionalLongBPlusTree<>(
-					TransactionalList.genericClass(),
-					list -> new TransactionalList<>((List<String>) list)
+					64, 31, 31, 15, TransactionalBitmap.class,
+					bitmap -> new TransactionalBitmap((Bitmap) bitmap)
 				);
-			theTree.insert(1, new TransactionalList<>(List.of("Value1", "Value2")));
+			theTree.insert(1, new TransactionalBitmap(1, 2));
 
 			assertStateAfterCommit(
 				theTree,
-				tested -> tested.search(1).orElseThrow().add("Value3"),
+				tested -> tested.search(1).orElseThrow().add(3),
 				(original, committed) -> {
 					assertEquals(2, original.search(1).orElseThrow().size());
 					assertEquals(3, committed.search(1).orElseThrow().size());
@@ -2403,13 +2243,6 @@ class TransactionalLongBPlusTreeTest {
 			assertEquals(ConsistencyState.CONSISTENT, report.state());
 		}
 
-		@Test
-		@DisplayName("genericClass returns the raw tree class")
-		void shouldReturnCorrectGenericClass() {
-			final Class<TransactionalLongBPlusTree<String>> theClass = TransactionalLongBPlusTree.genericClass();
-			assertSame(TransactionalLongBPlusTree.class, theClass);
-		}
-
 	}
 
 	@Nested
@@ -2455,7 +2288,7 @@ class TransactionalLongBPlusTreeTest {
 			final long[] keys = {key};
 			final String[] values = {"Value" + key};
 			return new TransactionalLongBPlusTree.BPlusLeafTreeNode<>(
-				keys, values, new long[3], new String[3], 0, 1, true, null
+				keys, values, new long[3], new String[3], 3, 0, 1, true, null
 			);
 		}
 
@@ -2698,33 +2531,14 @@ class TransactionalLongBPlusTreeTest {
 			);
 		}
 
+		/** Verifies that a producer value type requires a wrapper. */
 		@Test
 		@DisplayName("rejects value type implementing TransactionalLayerProducer without wrapper")
 		void shouldRejectTransactionalValueTypeWithoutWrapper() {
 			assertThrows(
 				GenericEvitaInternalError.class,
-				() -> new TransactionalLongBPlusTree<>(3, 1, 3, 1, TransactionalList.genericClass())
+				() -> new TransactionalLongBPlusTree<>(3, 1, 3, 1, TransactionalBitmap.class)
 			);
-		}
-
-		@Test
-		@DisplayName("default block sizes are applied by the wrapper constructor")
-		void shouldSetDefaultBlockSizesWithWrapperConstructor() {
-			//noinspection unchecked
-			final TransactionalLongBPlusTree<TransactionalList<String>> tree =
-				new TransactionalLongBPlusTree<>(
-					TransactionalList.genericClass(),
-					list -> new TransactionalList<>((List<String>) list)
-				);
-			assertEquals(64, tree.getValueBlockSize());
-			assertEquals(31, tree.getMinValueBlockSize());
-			assertEquals(31, tree.getInternalNodeBlockSize());
-			assertEquals(15, tree.getMinInternalNodeBlockSize());
-			assertEquals(0, tree.size());
-
-			// should work -- wrapper is provided
-			tree.insert(1, new TransactionalList<>(List.of("A")));
-			assertEquals(1, tree.size());
 		}
 
 	}
@@ -2888,21 +2702,21 @@ class TransactionalLongBPlusTreeTest {
 	@DisplayName("Deep atomicity")
 	class DeepAtomicityTest {
 
+		/** Verifies that rollback discards nested bitmap changes. */
 		@Test
 		@DisplayName("rollback of nested TransactionalLayerProducer value undoes changes")
 		void shouldRollbackNestedTransactionalLayerProducerValues() {
-			//noinspection unchecked
-			final TransactionalLongBPlusTree<TransactionalList<String>> tree =
+			final TransactionalLongBPlusTree<TransactionalBitmap> tree =
 				new TransactionalLongBPlusTree<>(
-					TransactionalList.genericClass(),
-					list -> new TransactionalList<>((List<String>) list)
+					64, 31, 31, 15, TransactionalBitmap.class,
+					bitmap -> new TransactionalBitmap((Bitmap) bitmap)
 				);
-			tree.insert(1, new TransactionalList<>(List.of("A", "B")));
+			tree.insert(1, new TransactionalBitmap(1, 2));
 
 			assertStateAfterRollback(
 				tree,
 				tested -> {
-					tested.search(1).orElseThrow().add("C");
+					tested.search(1).orElseThrow().add(3);
 					// within transaction, should see 3 elements
 					assertEquals(3, tested.search(1).orElseThrow().size());
 				},
@@ -2914,33 +2728,33 @@ class TransactionalLongBPlusTreeTest {
 			);
 		}
 
+		/** Verifies that commit merges both changed bitmaps. */
 		@Test
 		@DisplayName("commit with multiple TransactionalLayerProducer values")
 		void shouldCommitMultipleTransactionalLayerProducerValues() {
-			//noinspection unchecked
-			final TransactionalLongBPlusTree<TransactionalList<String>> tree =
+			final TransactionalLongBPlusTree<TransactionalBitmap> tree =
 				new TransactionalLongBPlusTree<>(
-					TransactionalList.genericClass(),
-					list -> new TransactionalList<>((List<String>) list)
+					64, 31, 31, 15, TransactionalBitmap.class,
+					bitmap -> new TransactionalBitmap((Bitmap) bitmap)
 				);
-			tree.insert(1, new TransactionalList<>(List.of("A")));
-			tree.insert(2, new TransactionalList<>(List.of("X")));
+			tree.insert(1, new TransactionalBitmap(1));
+			tree.insert(2, new TransactionalBitmap(10));
 
 			assertStateAfterCommit(
 				tree,
 				tested -> {
-					tested.search(1).orElseThrow().add("B");
-					tested.search(2).orElseThrow().add("Y");
+					tested.search(1).orElseThrow().add(2);
+					tested.search(2).orElseThrow().add(20);
 				},
 				(original, committed) -> {
 					// original unchanged
 					assertEquals(1, original.search(1).orElseThrow().size());
 					assertEquals(1, original.search(2).orElseThrow().size());
 					// committed has the changes
-					final TransactionalList<String> list1 = committed.search(1).orElseThrow();
-					assertEquals(2, list1.size());
-					final TransactionalList<String> list2 = committed.search(2).orElseThrow();
-					assertEquals(2, list2.size());
+					final TransactionalBitmap bitmap1 = committed.search(1).orElseThrow();
+					assertArrayEquals(new int[]{1, 2}, bitmap1.getArray());
+					final TransactionalBitmap bitmap2 = committed.search(2).orElseThrow();
+					assertArrayEquals(new int[]{10, 20}, bitmap2.getArray());
 				}
 			);
 		}
@@ -3037,7 +2851,7 @@ class TransactionalLongBPlusTreeTest {
 		/**
 		 * Reassembles the supplied sound single-leaf trees into one tree with a deterministic spine: internal
 		 * block size 3 caps a parent at four children, so five leaves split into two parents. The leaves are
-		 * non-overlapping, so the Phase 1 cross-leaf validation inside the assembler passes; the assembled tree is
+		 * non-overlapping, so the pre-spine cross-leaf validation inside the assembler passes; the assembled tree is
 		 * then used to exercise the op-time boundary checks against hypothetical boundary keys.
 		 *
 		 * @param leaves the ordered, non-overlapping single-leaf trees
@@ -3555,7 +3369,396 @@ class TransactionalLongBPlusTreeTest {
 				tree.insert(key, "Value" + key);
 			}
 
-			assertInternalNodeCapacity(tree.getRoot(), tree.getInternalNodeBlockSize());
+			assertInternalNodeCapacity(tree.getRoot(), 3);
+		}
+
+	}
+
+	@Nested
+	@DisplayName("Leaf arrays follow their content")
+	class LeafArraySizingTest {
+
+		/**
+		 * The leaf block size every fixture in this class is built with. Eight is the smallest power of two that
+		 * exposes all three sizing states a leaf passes through - the shared empty array, the four-slot floor and
+		 * the block size itself - with room left to reach the last one without the leaf splitting.
+		 */
+		private static final int BLOCK_SIZE = 8;
+
+		/**
+		 * Creates an empty tree whose leaves hold at most {@link #BLOCK_SIZE} entries, configured exactly as the
+		 * torn-leaf fixture is so both classes describe one and the same leaf shape.
+		 *
+		 * @return a fresh empty tree
+		 */
+		@Nonnull
+		private TransactionalLongBPlusTree<String> blockSizedTree() {
+			return new TransactionalLongBPlusTree<>(BLOCK_SIZE, 3, 3, 1, String.class);
+		}
+
+		/**
+		 * Returns the tree's root as a leaf, failing when a split has replaced it with an internal node. Every
+		 * assertion here is about one leaf's backing arrays, and silently measuring a spine root instead would make
+		 * them vacuous.
+		 *
+		 * @param tree the tree whose root leaf is wanted
+		 * @return the root leaf
+		 */
+		@Nonnull
+		private BPlusLeafTreeNode<String> rootLeaf(@Nonnull TransactionalLongBPlusTree<String> tree) {
+			final BPlusTreeNode<?> root = tree.getRoot();
+			assertInstanceOf(
+				BPlusLeafTreeNode.class, root,
+				"the fixture must stay within a single leaf - a split would leave nothing to measure"
+			);
+			//noinspection unchecked
+			return (BPlusLeafTreeNode<String>) root;
+		}
+
+		/**
+		 * Builds a tree whose single root leaf has grown its arrays all the way to the block size: the fifth insert
+		 * asks for more slots than the four-slot floor carries, and past half the block the growth goes straight to
+		 * the cap rather than doubling into it. Seven entries stop one short of full, so the leaf never splits and
+		 * the root stays the leaf under test.
+		 *
+		 * @return a tree whose root leaf holds seven entries on arrays of length {@link #BLOCK_SIZE}
+		 */
+		@Nonnull
+		private TransactionalLongBPlusTree<String> treeWithFullyGrownRootLeaf() {
+			final TransactionalLongBPlusTree<String> tree = blockSizedTree();
+			for (long key = 0; key < BLOCK_SIZE - 1; key++) {
+				tree.insert(key, "Value" + key);
+			}
+
+			final BPlusLeafTreeNode<String> leaf = rootLeaf(tree);
+			assertEquals(BLOCK_SIZE, leaf.getKeys().length, "the fixture needs arrays grown to the whole block");
+			assertEquals(BLOCK_SIZE, leaf.getValues().length, "the fixture needs arrays grown to the whole block");
+			return tree;
+		}
+
+		@Test
+		@DisplayName("an empty leaf allocates no slots at all")
+		void shouldLeaveAnEmptyLeafOnTheSharedEmptyKeyArray() {
+			final BPlusLeafTreeNode<String> leaf = rootLeaf(blockSizedTree());
+
+			assertSame(
+				ArrayUtils.EMPTY_LONG_ARRAY, leaf.getKeys(),
+				"an empty leaf must park on the shared empty key array rather than allocate a block up front"
+			);
+			assertEquals(
+				0, leaf.getValues().length,
+				"an empty leaf's value array must be zero-length - it is typed, so it cannot be a shared constant"
+			);
+		}
+
+		@Test
+		@DisplayName("the first insert allocates the four-slot floor rather than the whole block")
+		void shouldAllocateTheFloorOfFourOnTheFirstInsert() {
+			final TransactionalLongBPlusTree<String> tree = blockSizedTree();
+
+			tree.insert(0L, "Value0");
+
+			final BPlusLeafTreeNode<String> leaf = rootLeaf(tree);
+			assertEquals(
+				4, leaf.getKeys().length,
+				"one entry must sit on the four-slot floor, neither on the block size nor on a single slot"
+			);
+			assertEquals(4, leaf.getValues().length, "both arrays must be sized together");
+		}
+
+		@Test
+		@DisplayName("growth reaches the block size and stops there")
+		void shouldGrowToTheBlockSizeAndStopThere() {
+			final TransactionalLongBPlusTree<String> tree = blockSizedTree();
+			for (long key = 0; key < 4; key++) {
+				tree.insert(key, "Value" + key);
+			}
+			assertEquals(4, rootLeaf(tree).getKeys().length, "four entries still fit the floor exactly");
+
+			tree.insert(4L, "Value4");
+
+			assertEquals(
+				BLOCK_SIZE, rootLeaf(tree).getKeys().length,
+				"a fifth entry runs past half the block, so the growth goes straight to the cap"
+			);
+			assertEquals(BLOCK_SIZE, rootLeaf(tree).getValues().length, "both arrays must be grown together");
+
+			tree.insert(5L, "Value5");
+			tree.insert(6L, "Value6");
+
+			assertEquals(
+				BLOCK_SIZE, rootLeaf(tree).getKeys().length,
+				"the block size is the cap - further entries must not grow the array past the leaf they fill"
+			);
+			assertEquals(BLOCK_SIZE, rootLeaf(tree).getValues().length, "both arrays must stay at the cap together");
+		}
+
+		@Test
+		@DisplayName("commit trims the committed leaf only once the slack pays for the copy")
+		void shouldTrimTheCommittedLeafOnlyOnceTheSlackPaysForTheCopy() {
+			assertStateAfterCommit(
+				treeWithFullyGrownRootLeaf(),
+				tested -> {
+					for (long key = 2; key < BLOCK_SIZE - 1; key++) {
+						tested.delete(key);
+					}
+				},
+				(original, committed) -> {
+					assertEquals(2, committed.size(), "the transaction must leave two entries behind");
+					assertEquals(
+						4, rootLeaf(committed).getKeys().length,
+						"two entries under eight slots is a wide enough gap to pay for the copy, so the committed "
+							+ "leaf must come back on the four-slot floor"
+					);
+					assertEquals(4, rootLeaf(committed).getValues().length, "both arrays must be trimmed together");
+					assertEquals(
+						BLOCK_SIZE, rootLeaf(original).getKeys().length,
+						"the pre-commit tree must keep the arrays it had - the trim happens on the committed copy"
+					);
+				}
+			);
+
+			assertStateAfterCommit(
+				treeWithFullyGrownRootLeaf(),
+				tested -> {
+					for (long key = 4; key < BLOCK_SIZE - 1; key++) {
+						tested.delete(key);
+					}
+				},
+				(original, committed) -> {
+					assertEquals(4, committed.size(), "the transaction must leave four entries behind");
+					assertEquals(
+						BLOCK_SIZE, rootLeaf(committed).getKeys().length,
+						"four entries under eight slots is too narrow a gap to trim - shrinking here is what would "
+							+ "make a leaf hovering around a power of two alternate grow and trim on every commit"
+					);
+					assertEquals(
+						BLOCK_SIZE, rootLeaf(committed).getValues().length,
+						"both arrays must be left alone together"
+					);
+				}
+			);
+		}
+
+	}
+
+	@Nested
+	@DisplayName("Session-free heap walk when a leaf peek runs ahead of its arrays")
+	class TornLeafReaderBoundTest {
+
+		/**
+		 * Builds a single-leaf tree left in exactly the shape a session-free management reader can observe: a `peek`
+		 * that belongs to a growth whose longer arrays are not visible beside it.
+		 *
+		 * A content-sized leaf sizes both arrays to its load, so a leaf holding four entries really does own a
+		 * four-slot array and a read one slot past it really does run off the end — which is what makes the bound an
+		 * assertion rather than a formality. Before the leaf arrays followed their content this shape was
+		 * unreachable: every leaf carried a full-block array, so the same torn read landed inside it and merely
+		 * returned a stale element.
+		 *
+		 * @return a tree whose single leaf holds four live entries under a peek of four
+		 */
+		@Nonnull
+		private TransactionalLongBPlusTree<String> tornSingleLeafTree() {
+			final TransactionalLongBPlusTree<String> tree =
+				new TransactionalLongBPlusTree<>(8, 3, 3, 1, String.class);
+			for (long key = 0; key < 4; key++) {
+				tree.insert(key, "Value" + key);
+			}
+
+			//noinspection unchecked
+			final BPlusLeafTreeNode<String> leaf = (BPlusLeafTreeNode<String>) tree.getRoot();
+			assertEquals(4, leaf.getKeys().length, "the fixture needs a leaf sized exactly to its load");
+			assertEquals(3, leaf.getPeek(), "the fixture needs peek at the last occupied slot");
+
+			leaf.setPeek(leaf.getPeek() + 1);
+			assertEquals(4, leaf.getPeek(), "the fixture must leave peek one slot past the arrays");
+			assertEquals(4, leaf.getKeys().length, "the arrays must stay at the length they were");
+			return tree;
+		}
+
+		@Test
+		@DisplayName("the heap walk stays inside the array it read")
+		void shouldBoundTheHeapWalkWhenPeekRunsAheadOfTheArrays() {
+			// this is the reader the guard exists for: EntityCollection#describeIndex takes no snapshot and holds no
+			// transaction, and hands a live index to IndexDetailProjection for exactly this walk
+			assertTrue(
+				tornSingleLeafTree().getHeapSizeInBytes(element -> 0L) > 0,
+				"the heap walk must survive the torn leaf"
+			);
+		}
+
+	}
+
+	/**
+	 * An internal node grows in place by storing the new child pointers, then raising `peek`, and shrinks by nulling
+	 * the vacated slot next to lowering it - plain stores with no ordering edge to a session-free reader. Such a reader
+	 * can hold a `peek` whose last slot reads `null`, and the heap walk that `EntityCollection#describeIndex` runs over
+	 * a live {@link io.evitadb.index.range.RangeIndex} is exactly such a reader: it takes no snapshot, holds no
+	 * transaction and runs on a management thread while a warm-up load mutates the tree. The bucket tree's weekly sweep
+	 * met the same unpublished slot on macOS/AArch64.
+	 *
+	 * The torn state is built through {@link UnpublishedChildSlotSupport#tear}, and each test asserts the figure the
+	 * walk reports rather than merely that nothing was thrown: the torn node owns exactly the arrays it owned before,
+	 * and the unpublished slot owns nothing.
+	 */
+	@Nested
+	@DisplayName("Session-free heap walk over a child slot a grow has not published yet")
+	class UnpublishedChildSlot {
+		/**
+		 * The one value every entry of the fixtures holds, so the heap walk and the JOL measurement can both exclude
+		 * the payload by identity and compare the node graph alone.
+		 */
+		private static final String VALUE = "value";
+		/**
+		 * The largest tree tried before a fixture gives up looking for the node shape it needs.
+		 */
+		private static final int MAX_FIXTURE_KEYS = 200;
+		/**
+		 * Rounds of the no-op run; each round churns in place and then inside a committed transaction.
+		 */
+		private static final int NO_OP_ROUNDS = 12;
+		/**
+		 * Mutations per churn phase of the no-op run.
+		 */
+		private static final int NO_OP_OPERATIONS = 60;
+		/**
+		 * Keys the no-op run draws from - enough for the tree to grow four levels deep and collapse again.
+		 */
+		private static final int NO_OP_KEY_RANGE = 150;
+
+		/**
+		 * Builds a tree with an internal block of three separators, so a few dozen keys already stack internal nodes
+		 * and most of them keep a free child slot.
+		 *
+		 * @param keyCount the number of keys to insert, `0 .. keyCount - 1` in ascending order
+		 * @return the tree, every node of it mutated in place
+		 */
+		@Nonnull
+		private static TransactionalLongBPlusTree<String> treeOf(int keyCount) {
+			final TransactionalLongBPlusTree<String> tree = new TransactionalLongBPlusTree<>(8, 3, 3, 1, String.class);
+			for (long key = 0; key < keyCount; key++) {
+				tree.insert(key, VALUE);
+			}
+			return tree;
+		}
+
+		/**
+		 * Asserts that stepping over a `null` child cannot change the heap walk's figure on this tree: no live slot is
+		 * `null`, and the walk matches a JOL measurement of the same node graph.
+		 *
+		 * @param tree the consistent tree to check
+		 */
+		private static void assertHeapWalkIsAnIdentity(@Nonnull TransactionalLongBPlusTree<String> tree) {
+			UnpublishedChildSlotSupport.assertEveryLiveChildSlotPopulated(tree.getRoot());
+			assertEquals(
+				JolHeapSize.ownedSize(tree.getRoot(), VALUE),
+				tree.getNodeGraphHeapSizeInBytes(element -> 0L),
+				"on a consistent tree the heap walk must report exactly the measured node graph"
+			);
+		}
+
+		/**
+		 * Inserts an absent key or deletes a present one, `operations` times, keeping `present` in step.
+		 *
+		 * @param tree       the tree to mutate
+		 * @param present    the keys the tree holds
+		 * @param random     the source of keys
+		 * @param operations the number of mutations
+		 */
+		private static void churn(
+			@Nonnull TransactionalLongBPlusTree<String> tree,
+			@Nonnull TreeMap<Long, String> present,
+			@Nonnull Random random,
+			int operations
+		) {
+			for (int i = 0; i < operations; i++) {
+				final long key = random.nextInt(NO_OP_KEY_RANGE);
+				if (present.remove(key) != null) {
+					tree.delete(key);
+				} else {
+					tree.insert(key, VALUE);
+					present.put(key, VALUE);
+				}
+			}
+		}
+
+		/**
+		 * Tears the fixture's node and asserts the heap walk reports exactly what it reported before the tear.
+		 *
+		 * @param fixture the tree and the node to tear
+		 */
+		private static void assertHeapWalkStepsOverTheUnpublishedSlot(
+			@Nonnull UnpublishedChildSlotSupport.TornSpine<TransactionalLongBPlusTree<String>> fixture
+		) {
+			final TransactionalLongBPlusTree<String> tree = fixture.tree();
+			final long heapBefore = tree.getHeapSizeInBytes(element -> 0L);
+
+			UnpublishedChildSlotSupport.tear(fixture.node());
+
+			assertEquals(
+				heapBefore, tree.getHeapSizeInBytes(element -> 0L),
+				"the heap walk must step over the unpublished slot - the torn node owns no more heap than before"
+			);
+		}
+
+		@Test
+		@DisplayName("a root above the leaves whose peek admits an unpublished child")
+		void shouldStepOverAnUnpublishedSlotOfARootAboveTheLeaves() {
+			assertHeapWalkStepsOverTheUnpublishedSlot(
+				UnpublishedChildSlotSupport.fixture(
+					UnpublishedChildSlot::treeOf, MAX_FIXTURE_KEYS, UnpublishedChildSlotSupport::rootAboveLeaves
+				)
+			);
+		}
+
+		@Test
+		@DisplayName("an inner node whose peek admits an unpublished child")
+		void shouldStepOverAnUnpublishedSlotOfAnInnerNode() {
+			// one recursion level down: the walk enters the torn node from its parent's loop
+			assertHeapWalkStepsOverTheUnpublishedSlot(
+				UnpublishedChildSlotSupport.fixture(
+					UnpublishedChildSlot::treeOf, MAX_FIXTURE_KEYS, UnpublishedChildSlotSupport::innerNodeAboveLeaves
+				)
+			);
+		}
+
+		@Test
+		@DisplayName("the step is a no-op on every consistent tree, in place and after a commit")
+		void shouldLeaveTheHeapWalkUnchangedOnAConsistentTree() {
+			// in-place churn is the warm-up writer's own view; the committed copies are what a transaction publishes.
+			// Deletes drive steals and merges, whose donors null their vacated slots - none of it may leave a `null`
+			// inside a live run a consistent observer sees
+			final Random random = new Random(42);
+			final TreeMap<Long, String> present = new TreeMap<>();
+			final AtomicReference<TransactionalLongBPlusTree<String>> tree =
+				new AtomicReference<>(new TransactionalLongBPlusTree<>(8, 3, 3, 1, String.class));
+			int deepest = 0;
+			for (int round = 0; round < NO_OP_ROUNDS; round++) {
+				churn(tree.get(), present, random, NO_OP_OPERATIONS);
+				assertHeapWalkIsAnIdentity(tree.get());
+				deepest = Math.max(deepest, depthOf(tree.get().getRoot()));
+
+				assertStateAfterCommit(
+					tree.get(),
+					tested -> churn(tested, present, random, NO_OP_OPERATIONS),
+					(original, committed) -> {
+						assertHeapWalkIsAnIdentity(committed);
+						tree.set(committed);
+					}
+				);
+			}
+			assertTrue(deepest >= 3, "the churn must stack internal nodes, the deepest tree had " + deepest + " levels");
+		}
+
+		/**
+		 * The number of levels of the subtree, leaves included.
+		 *
+		 * @param node the subtree root
+		 * @return its depth
+		 */
+		private static int depthOf(@Nonnull BPlusTreeNode<?> node) {
+			return node instanceof InternalBPlusTreeNode<?> internal ? 1 + depthOf(internal.getChildren()[0]) : 1;
 		}
 
 	}

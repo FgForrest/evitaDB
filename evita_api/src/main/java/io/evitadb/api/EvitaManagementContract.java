@@ -23,16 +23,30 @@
 
 package io.evitadb.api;
 
+import io.evitadb.api.exception.CatalogNotFoundException;
+import io.evitadb.api.exception.CollectionNotFoundException;
+import io.evitadb.api.exception.IndexNotFoundException;
 import io.evitadb.api.exception.FileForFetchNotFoundException;
 import io.evitadb.api.exception.TaskNotFoundException;
 import io.evitadb.api.exception.TemporalDataNotAvailableException;
 import io.evitadb.api.file.FileForFetch;
 import io.evitadb.api.requestResponse.system.EngineSettings;
 import io.evitadb.api.requestResponse.system.SystemStatus;
+import io.evitadb.api.statistics.CatalogIdentity;
+import io.evitadb.api.statistics.CatalogStatistics;
+import io.evitadb.api.statistics.CatalogStatisticsComponent;
+import io.evitadb.api.statistics.ComponentAvailability;
+import io.evitadb.api.statistics.EntityCollectionStatistics;
+import io.evitadb.api.statistics.BrowsedIndex;
+import io.evitadb.api.statistics.IndexDetail;
+import io.evitadb.api.statistics.IndexBrowseCriteria;
+import io.evitadb.api.statistics.IndexBrowseResult;
+import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics;
 import io.evitadb.api.task.Task;
 import io.evitadb.api.task.TaskStatus;
 import io.evitadb.api.task.TaskStatus.TaskSimplifiedState;
 import io.evitadb.dataType.PaginatedList;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.UnexpectedIOException;
 
 import javax.annotation.Nonnull;
@@ -40,6 +54,7 @@ import javax.annotation.Nullable;
 import java.io.InputStream;
 import java.time.OffsetDateTime;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -72,8 +87,15 @@ import java.util.concurrent.CompletableFuture;
  * Obtain an instance via {@link EvitaContract#management()}:
  * ```
  * EvitaManagementContract management = evita.management();
- * CatalogStatistics[] stats = management.getCatalogStatistics();
+ * SystemStatus status = management.getSystemStatus();
  * ```
+ *
+ * **Catalog statistics** are component-selected: a caller names the components it needs instead of paying for every
+ * statistic of every catalog on every call. Three entry points, by how much is being asked about -
+ * {@link #getCatalogStatistics(String, Set)} for one catalog, {@link #getAllCatalogStatistics(Set)} for the whole
+ * instance, and {@link #getEntityCollectionStatistics(String, String, Set)} for one collection. They are the remote
+ * face of {@link CatalogContract#getStatistics(Set)} and {@link EntityCollectionContract#getStatistics(Set)}, which
+ * answer the same questions when the engine is embedded.
  *
  * **Thread-Safety**
  *
@@ -82,28 +104,6 @@ import java.util.concurrent.CompletableFuture;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2024
  */
 public interface EvitaManagementContract {
-
-	/**
-	 * Retrieves comprehensive statistics for all catalogs in the evitaDB instance, regardless of their state.
-	 * This method provides a global view of the instance's data, including active, inactive, and corrupted catalogs.
-	 *
-	 * **Use Cases**
-	 *
-	 * - Monitoring dashboards displaying instance health and capacity
-	 * - Administrative tools listing all available catalogs
-	 * - Capacity planning by analyzing disk usage and entity counts
-	 * - Health checks identifying corrupted or problematic catalogs
-	 *
-	 * **Performance Characteristics**
-	 *
-	 * This method aggregates data from all catalogs, which may be expensive for instances with many catalogs.
-	 * Results are computed on-demand and not cached.
-	 *
-	 * @return array of statistics for each catalog, ordered by catalog name; never null but may be empty
-	 *         if no catalogs exist
-	 */
-	@Nonnull
-	CatalogStatistics[] getCatalogStatistics();
 
 	/**
 	 * Creates a point-in-time backup of the specified catalog as a ZIP archive. This method supports backing up
@@ -131,6 +131,9 @@ public interface EvitaManagementContract {
 	 *
 	 * Historical backups are only possible while temporal data (WAL entries, version snapshots) remains available.
 	 * Data purging policies may limit how far back you can create point-in-time backups.
+	 *
+	 * A backup task or its future fails with {@link io.evitadb.api.exception.ExportFileTooLargeException} when the
+	 * archive would not fit in export storage. Raise the export storage size limit and restart the server to retry.
 	 *
 	 * @param catalogName    name of the catalog to backup
 	 * @param pastMoment     timestamp for point-in-time backup, or null for current state
@@ -179,6 +182,9 @@ public interface EvitaManagementContract {
 	 * Full backups are significantly larger and slower than point-in-time backups. They capture the entire on-disk
 	 * footprint of the catalog, which may include extensive temporal history.
 	 *
+	 * A backup task or its future fails with {@link io.evitadb.api.exception.ExportFileTooLargeException} when the
+	 * archive would not fit in export storage. Raise the export storage size limit and restart the server to retry.
+	 *
 	 * @param catalogName name of the catalog to backup
 	 * @return future that completes with {@link FileForFetch} descriptor when full backup is ready for download
 	 */
@@ -205,19 +211,108 @@ public interface EvitaManagementContract {
 	) throws UnexpectedIOException;
 
 	/**
-	 * Restores a catalog from the provided InputStream which contains the binary data of a previously backed up zip
-	 * file. The input stream is closed within the method.
+	 * Restores a catalog from a backup archive already stored on the server - typically the result of
+	 * {@link #backupCatalog} or {@link #fullBackupCatalog} - under a new name. The restored catalog is registered
+	 * as inactive and has to be activated before it can be used.
 	 *
-	 * @param catalogName the name of the catalog to restore
+	 * The call returns as soon as the restore task is queued. Copying the archive out of the export storage is the
+	 * first phase of the returned task, so the call itself never waits for IO proportional to the size of the
+	 * archive, and a failure of the copy is reported by the task rather than thrown from this method. A malformed
+	 * or already taken catalog name and a missing file are refused synchronously.
+	 *
+	 * @param catalogName the name of the catalog to restore, must not denote an existing catalog
 	 * @param fileId      fileId of the file containing the binary data of the zip file
-	 * @return jobId of the restore process
-	 * @throws UnexpectedIOException if an I/O error occurs
+	 * @return the restore task
+	 * @throws FileForFetchNotFoundException if no file with the given id exists
 	 */
 	@Nonnull
 	Task<?, Void> restoreCatalog(
 		@Nonnull String catalogName,
 		@Nonnull UUID fileId
 	) throws FileForFetchNotFoundException;
+
+	/**
+	 * Puts a catalog back to the state it was in at an earlier version, replacing the catalog currently served under
+	 * `targetCatalogName` with it.
+	 *
+	 * This is {@link #backupCatalog} and {@link #restoreCatalog(String, UUID)} and
+	 * {@link EvitaContract#activateCatalog} and {@link EvitaContract#replaceCatalog} run as one tracked operation,
+	 * which is the only way to reach a past state of a *live* catalog without taking it out of service: the archive
+	 * is unpacked into a temporary catalog and loaded there while the catalog being replaced keeps answering
+	 * queries, and only the final swap - a pointer swap, near-instant regardless of catalog size - makes the
+	 * restored data the answer clients get.
+	 *
+	 * The intermediate backup is bound by the export storage's size limit. An archive that does not fit fails the
+	 * returned task with {@link io.evitadb.api.exception.ExportFileTooLargeException} before anything is unpacked.
+	 * The catalog under `targetCatalogName` keeps serving untouched, and nothing is left behind. Raise the export
+	 * storage size limit and restart the server to retry.
+	 *
+	 * **Selecting the state.** `catalogVersion` names the version to go back to and is what the mutation history
+	 * reports; `pastMoment` names a moment and lets the engine resolve the version. When both are given
+	 * `catalogVersion` wins, exactly as in {@link #backupCatalog}. Passing neither restores the current state, which
+	 * is a valid if unusual way of asking for a defensive copy under another name. How far back either may reach is
+	 * bounded by the retained history - see the *time-travel* options in the storage configuration.
+	 *
+	 * **Where it lands.** `targetCatalogName` names the catalog that ends up holding the restored data; leaving it
+	 * unset - or setting it to `catalogName` - replaces the catalog the state was taken from, which is the ordinary
+	 * use. A different name is equally accepted whether or not a catalog already holds it: an existing one is
+	 * replaced on the same terms as the source would be, and a free one is simply created. **Which catalog is to be
+	 * replaced is decided when this call is made, and held to at the swap - by identity rather than by name.** The
+	 * swap happens minutes later, and a name is not an identity over such an interval, so the operation fails
+	 * instead of publishing whenever the target stopped being what it was: a name that was free and has since been
+	 * taken, a catalog that has since been dropped, and a name now held by a *different* catalog all refuse alike.
+	 * Note the third case in particular - a target dropped and recreated under the same name is a different catalog,
+	 * and replacing it was never what was asked for. The failure arrives on the returned task rather than from this
+	 * call, and the restored data is discarded as described below. The restored
+	 * catalog is registered, loaded and ready to serve, in the {@link CatalogState} its source held at that version -
+	 * a source still {@link CatalogState#WARMING_UP} comes back warming up, and nothing here takes it live.
+	 *
+	 * **This destroys data, in three ways that are easy to overlook:**
+	 *
+	 * - The catalog replaced under `targetCatalogName` is **purged entirely**, along with every version of it. Take
+	 *   a {@link #fullBackupCatalog} first if that state may be wanted back.
+	 * - The restored catalog carries **no mutation history**: the log is deliberately excluded, because a restore
+	 *   that included it would replay forward to the head of the log and land back on the state being escaped. So
+	 *   the result cannot itself be restored to an earlier version - its history starts here.
+	 * - Writes committed to the replaced catalog **after** the selected version - including those committed while
+	 *   this operation runs, since the catalog keeps accepting them throughout - go with it, without warning.
+	 *
+	 * **Asynchronous execution.** A task is returned immediately; track it via {@link #getTaskStatus(UUID)} or wait
+	 * on {@link Task#getFutureResult()}. Cancelling it is observed at the next phase boundary rather than
+	 * immediately, so it leaves the catalog under `targetCatalogName` untouched only up to the final swap - once
+	 * that swap has started, it commits regardless and cancellation no longer undoes it. A run that ends before the
+	 * swap keeps any completed intermediate backup archive among {@link #listFilesToFetch}, subject to export
+	 * retention and client deletion, so the restore can be retried from it by hand. A backup refused by the size
+	 * limit leaves no archive. A run that reaches the swap gives the archive up, on a best-effort basis: a removal that
+	 * fails is logged rather than failing the task, so the archive can outlive a successful run.
+	 *
+	 * **A failure inside the swap discards the restored data rather than publishing it.** The swap has a point of
+	 * no return - the storage handover, which relabels the restored catalog's folder before the exchange is
+	 * recorded in engine state - and a failure after it cannot be compensated. What survives is the *target*: it
+	 * keeps the contents it already had, because the exchange never committed. What does not is the restored
+	 * copy, which is declared {@link CatalogState#CORRUPTED} under the operation's internal scratch name and then
+	 * dropped by the clean-up. A restart does not recover it either - the engine binds catalog names to storage
+	 * folders, that binding never changed, and a folder whose stored name disagrees with its binding is renamed
+	 * back to agree with it. The archive is kept in this case, so the restore can be retried from it by hand.
+	 *
+	 * @param catalogName       name of the catalog whose past state is to be restored
+	 * @param pastMoment        moment to restore the catalog to, or null; ignored when `catalogVersion` is set
+	 * @param catalogVersion    version to restore the catalog to, or null to use `pastMoment` or the current state
+	 * @param targetCatalogName name of the catalog the restored state replaces, or null to replace `catalogName`
+	 * @return task tracking the whole operation, completing once the restored catalog is the one being served
+	 * @throws TemporalDataNotAvailableException when the requested version or moment is no longer retained
+	 * @throws CatalogNotFoundException          when no catalog of name `catalogName` exists
+	 * @throws EvitaInvalidUsageException        when `catalogName` is not in a usable state, or `targetCatalogName`
+	 *                                           is malformed or collides with a different catalog under another
+	 *                                           naming convention
+	 */
+	@Nonnull
+	Task<?, Void> restoreCatalogToVersion(
+		@Nonnull String catalogName,
+		@Nullable OffsetDateTime pastMoment,
+		@Nullable Long catalogVersion,
+		@Nullable String targetCatalogName
+	) throws TemporalDataNotAvailableException, CatalogNotFoundException, EvitaInvalidUsageException;
 
 	/**
 	 * Retrieves paginated list of background task statuses for monitoring long-running operations. Tasks represent
@@ -392,5 +487,192 @@ public interface EvitaManagementContract {
 	 */
 	@Nonnull
 	EngineSettings getEngineSettings();
+
+	/**
+	 * Returns a component-selected statistics snapshot of a single catalog.
+	 *
+	 * The caller names the {@link CatalogStatisticsComponent}s it wants and the engine computes only those, so a
+	 * management screen refreshing on a timer pays for what it displays and nothing else. Every requested component
+	 * gets an entry in {@link CatalogStatistics#componentStatus()} saying whether it was delivered and, if not, why -
+	 * a component that was never requested has no entry at all, which is what lets a caller tell the two apart.
+	 * {@link CatalogStatisticsComponent#IDENTITY} is delivered whether or not it was requested.
+	 *
+	 * **Aggregates only.** No component reported here breaks down per collection, so the size of the answer does not
+	 * grow with the number of collections in the catalog. Statistics of one collection are fetched by naming it - see
+	 * {@link #getEntityCollectionStatistics(String, String, Set)} - and the two are independent snapshots that may
+	 * observe different catalog versions.
+	 *
+	 * **A corrupted catalog still answers.** It reports its identity, the components that read the file system
+	 * directly, and {@link ComponentAvailability#CATALOG_UNUSABLE} for the rest, rather than failing the call.
+	 *
+	 * @param catalogName name of the catalog to describe
+	 * @param components  the components to compute; at least one must be named
+	 * @return the snapshot, carrying the requested components and the status of each
+	 * @throws CatalogNotFoundException   when no catalog of that name exists
+	 * @throws EvitaInvalidUsageException when no component is requested
+	 */
+	@Nonnull
+	CatalogStatistics getCatalogStatistics(
+		@Nonnull String catalogName,
+		@Nonnull Set<CatalogStatisticsComponent> components
+	) throws CatalogNotFoundException, EvitaInvalidUsageException;
+
+	/**
+	 * Returns a component-selected statistics snapshot of every catalog known to this instance, ordered by catalog
+	 * name. The instance-wide form of {@link #getCatalogStatistics(String, Set)}, and the replacement for the
+	 * statistics call that used to compute everything for every catalog on every invocation.
+	 *
+	 * Corrupted catalogs are included rather than skipped - a catalog missing from the answer would be
+	 * indistinguishable from a catalog that no longer exists, and a corrupted catalog is exactly what an operator
+	 * opens this call to find.
+	 *
+	 * Everything this call returns is multiplied by the number of catalogs, so components are weighed here on
+	 * **payload as much as on compute time**. The selection is opt-in and every component defined today is admitted -
+	 * {@link CatalogStatisticsComponent#INDEX_CARDINALITY} included, because what it reports here is the catalog
+	 * index's global unique indexes, a handful of `O(1)` counter readings whose listing stays in the same size class
+	 * as {@link CatalogStatisticsComponent#COLLECTIONS}, and never the far more expensive per-collection form.
+	 *
+	 * @param components the components to compute for each catalog; at least one must be named
+	 * @return one snapshot per catalog, ordered by catalog name
+	 * @throws EvitaInvalidUsageException when nothing is requested
+	 */
+	@Nonnull
+	Collection<CatalogStatistics> getAllCatalogStatistics(
+		@Nonnull Set<CatalogStatisticsComponent> components
+	) throws EvitaInvalidUsageException;
+
+	/**
+	 * Returns a component-selected statistics snapshot of a single entity collection.
+	 *
+	 * This is the only way to obtain per-collection numbers: {@link #getCatalogStatistics(String, Set)} reports
+	 * catalog-wide aggregates and never breaks them down by collection. The presence rules are the same as there, and
+	 * the two responses are independent snapshots - compare {@link CatalogIdentity#catalogVersion()} of each when
+	 * that matters.
+	 *
+	 * @param catalogName name of the catalog holding the collection
+	 * @param entityType  name of the entity collection to describe
+	 * @param components  the components to compute; every one of them must satisfy
+	 *                    {@link CatalogStatisticsComponent#isCollectionLevel()}
+	 * @return the snapshot, carrying the requested components and the status of each
+	 * @throws CatalogNotFoundException    when no catalog of that name exists
+	 * @throws CollectionNotFoundException when the catalog holds no collection of that entity type; an empty response
+	 *                                     would be indistinguishable from an empty collection
+	 * @throws EvitaInvalidUsageException  when a component that has no collection-level form is requested
+	 */
+	@Nonnull
+	EntityCollectionStatistics getEntityCollectionStatistics(
+		@Nonnull String catalogName,
+		@Nonnull String entityType,
+		@Nonnull Set<CatalogStatisticsComponent> components
+	) throws CatalogNotFoundException, CollectionNotFoundException, EvitaInvalidUsageException;
+
+	/**
+	 * Returns one page of the indexes held by a single entity collection, or of those the catalog holds itself,
+	 * filtered and ordered as asked.
+	 *
+	 * Where {@link CatalogStatisticsComponent#INDEX_SUMMARY} counts a collection's indexes by kind and scope, this
+	 * enumerates them individually. It is the drill-down that follows an alarming count: forty thousand
+	 * `REFERENCED_ENTITY` indexes say something is wrong, and only a listing says which reference caused it.
+	 *
+	 * **`entityType` chooses the owner, and that is the only difference between the two.** Naming a collection browses
+	 * its indexes; passing null browses the catalog's own - the globally-unique attribute index there is one of per
+	 * scope. Both answer with the same rows under the same criteria, so a client renders one table and holds one code
+	 * path. A catalog index carries no entity-index kind and no reference, so criteria naming either select none of
+	 * them; see {@link BrowsedIndex}.
+	 *
+	 * **Never poll the collection form.** Every call walks the collection's whole index map - `O(indexes)`, unavoidably,
+	 * because there is no per-kind index of the indexes to consult and building one would duplicate every key while
+	 * still costing a full pass to order. Filters and ordering change the constant, not the growth. Paging keeps the
+	 * *answer* small, not the work behind it, so this belongs in the same explicitly-requested category as
+	 * {@link CatalogStatisticsComponent#INDEX_CARDINALITY} rather than on a refresh timer. The catalog form is bounded
+	 * by the number of scopes and carries none of that cost.
+	 *
+	 * @param catalogName name of the catalog holding the indexes
+	 * @param entityType  name of the entity collection whose indexes to browse, or null to browse the indexes the
+	 *                    catalog holds itself
+	 * @param criteria    which indexes to select, in what order, and which page of them to return
+	 * @return the requested page, the number of indexes that matched, and the catalog version it was read at
+	 * @throws CatalogNotFoundException    when no catalog of that name exists
+	 * @throws CollectionNotFoundException when an entity type is named and the catalog holds no such collection; an
+	 *                                     empty page would be indistinguishable from a collection holding no indexes
+	 * @throws EvitaInvalidUsageException  when the criteria name a reference the entity schema does not declare. Only
+	 *                                     the collection form can raise this - a catalog browse has no entity schema to
+	 *                                     validate against, and answers a reference filter with an empty page
+	 */
+	@Nonnull
+	IndexBrowseResult browseIndexes(
+		@Nonnull String catalogName,
+		@Nullable String entityType,
+		@Nonnull IndexBrowseCriteria criteria
+	) throws CatalogNotFoundException, CollectionNotFoundException, EvitaInvalidUsageException;
+
+	/**
+	 * Describes one index in full - what it occupies on the heap, and how well it discriminates.
+	 *
+	 * The drill-down that follows {@link #browseIndexes(String, String, IndexBrowseCriteria)}: that lists an owner's
+	 * indexes cheaply, this measures one of them. Hand the same `entityType` back together with the
+	 * {@link BrowsedIndex#indexPrimaryKey()} of the row that looked worth investigating - the two together are the
+	 * index's identity, since the same handle under another owner is another index.
+	 *
+	 * **The caller names the index, and that is what bounds the cost.** Estimating an index's heap walks its contents,
+	 * which no cache can amortise - a measured warm second pass came back slower than the cold one. On a production
+	 * catalog the largest single index took 151 ms and the median took ~4 µs, so one named index is affordable while
+	 * sweeping a collection of a quarter of a million of them is not. There is deliberately no call that measures a
+	 * whole collection: a caller who wants a total issues these in parallel and sums them, which keeps the cost
+	 * visible to whoever chose to pay it.
+	 *
+	 * @param catalogName     name of the catalog holding the index
+	 * @param entityType      name of the entity collection holding the index, or null when the catalog holds it itself
+	 * @param indexPrimaryKey identity of the index to describe, as reported by {@link BrowsedIndex#indexPrimaryKey()}
+	 * @return the full description of that one index
+	 * @throws CatalogNotFoundException    when no catalog of that name exists
+	 * @throws CollectionNotFoundException when an entity type is named and the catalog holds no such collection
+	 * @throws IndexNotFoundException      when that owner holds no index under that handle. A collection's index can be
+	 *                                     reclaimed between the browse and the drill-down, and a catalog's is created
+	 *                                     lazily per scope, so this is an ordinary outcome rather than necessarily a
+	 *                                     mistake - but it can never mean the handle now denotes a *different* index
+	 */
+	@Nonnull
+	IndexDetail getIndexDetail(
+		@Nonnull String catalogName,
+		@Nullable String entityType,
+		int indexPrimaryKey
+	) throws CatalogNotFoundException, CollectionNotFoundException, IndexNotFoundException;
+
+	/**
+	 * Returns how often each schema capability of one owner was asked for by queries, against how often mutations had
+	 * to maintain it - the *"you never filter by EAN, so why are you paying to keep its filter index up to date?"*
+	 * reading.
+	 *
+	 * Where {@link #browseIndexes(String, String, IndexBrowseCriteria)} enumerates the *physical* indexes and what each
+	 * of them costs, this reports the *schema flags* those indexes exist to serve. That is the granularity an operator
+	 * can act on, since dropping a flag is one schema mutation that removes every index maintaining it at once - and it
+	 * is why the two are separate surfaces rather than extra columns on a browse row. Read
+	 * {@link SchemaCapabilityUsageStatistics} before acting on either count; in particular the request count is **not**
+	 * physical index usage and must never be presented as such.
+	 *
+	 * **`entityType` chooses the owner, exactly as it does for an index browse.** Naming a collection reports what its
+	 * schema declares; passing null reports what the catalog schema declares itself - the capabilities of its
+	 * globally-unique attributes, which live there because a query filtering by one may name no collection at all. A
+	 * client wanting the whole picture issues one call per owner and concatenates the rows, which is unambiguous
+	 * because every row names its owner.
+	 *
+	 * **This one is cheap, and may be polled.** The response is bounded by the schema - dozens of rows per owner -
+	 * rather than by the data, and producing it walks a map of that size; there is no index walk behind it and
+	 * therefore no reason for the paging, filtering and ordering an index browse needs.
+	 *
+	 * @param catalogName name of the catalog holding the schema
+	 * @param entityType  name of the entity collection whose capabilities to report, or null to report the ones the
+	 *                    catalog schema declares itself
+	 * @return one row per observed capability, empty when nothing has been observed since the catalog was loaded
+	 * @throws CatalogNotFoundException    when no catalog of that name exists
+	 * @throws CollectionNotFoundException when an entity type is named and the catalog holds no such collection; an
+	 *                                     empty list would be indistinguishable from a collection nothing has queried
+	 */
+	@Nonnull
+	List<SchemaCapabilityUsageStatistics> listCapabilityUsage(
+		@Nonnull String catalogName,
+		@Nullable String entityType
+	) throws CatalogNotFoundException, CollectionNotFoundException;
 
 }

@@ -23,11 +23,21 @@
 
 package io.evitadb.externalApi.graphql.api.system;
 
+import graphql.language.AstPrinter;
+import graphql.language.FieldDefinition;
+import graphql.language.ObjectTypeDefinition;
+import graphql.schema.idl.SchemaParser;
+import graphql.schema.idl.TypeDefinitionRegistry;
+import io.evitadb.externalApi.api.model.PropertyDescriptor;
+import io.evitadb.externalApi.api.system.model.progress.EngineMutationProgressChangeDescriptor;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.tester.GraphQLSchemaTester;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Tag;
+
+import javax.annotation.Nonnull;
+import java.util.List;
 
 import static io.evitadb.externalApi.graphql.api.testSuite.TestDataGenerator.GRAPHQL_THOUSAND_PRODUCTS;
 import static org.hamcrest.Matchers.allOf;
@@ -38,6 +48,8 @@ import static io.evitadb.test.TestTags.GRAPHQL;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.test.TestTags.SCHEMA;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Tests for GraphQL system DSL endpoint.
@@ -76,4 +88,32 @@ public class SystemGraphQLDslSchemaFunctionalTest extends SystemGraphQLEndpointF
 				containsString("SetReferenceSchemaConflictResolutionOverrideMutation")
 			));
 	}
+	/** Checks the version descriptions and nullable scalar types in the served GraphQL DSL. */
+	@Test
+	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
+	@DisplayName("Should expose shared progress descriptions on the existing GraphQL field types")
+	void shouldExposeSharedProgressDescriptions(@Nonnull GraphQLSchemaTester tester) {
+		final String dsl = tester.test(SYSTEM_URL).executeAndExpectOkAndThen().extract().asString();
+		final TypeDefinitionRegistry schema = new SchemaParser().parse(dsl);
+		for (final String type : List.of("EngineMutationProgressChange", "EngineMutationProgressStatus")) {
+			final ObjectTypeDefinition progress = schema.getType(type, ObjectTypeDefinition.class).orElseThrow();
+			assertProgressVersion(progress, EngineMutationProgressChangeDescriptor.CATALOG_VERSION, "Long");
+			assertProgressVersion(progress, EngineMutationProgressChangeDescriptor.CATALOG_SCHEMA_VERSION, "Int");
+		}
+	}
+
+	/** Checks one version field as served, including its type and description. */
+	private static void assertProgressVersion(
+		@Nonnull ObjectTypeDefinition progress, @Nonnull PropertyDescriptor descriptor, @Nonnull String type
+	) {
+		final FieldDefinition field = progress.getFieldDefinitions().stream()
+			.filter(candidate -> candidate.getName().equals(descriptor.name()))
+			.findFirst()
+			.orElseThrow();
+		final String description = field.getDescription().getContent().strip();
+		assertEquals(descriptor.description().strip(), description, field.getName());
+		assertTrue(description.contains("Has a value only"), field.getName());
+		assertEquals(type, AstPrinter.printAst(field.getType()), field.getName());
+	}
+
 }

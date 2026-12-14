@@ -40,7 +40,6 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static io.evitadb.test.TestTags.DATA_TYPE;
 import static io.evitadb.test.TestTags.INDEXING;
-import static io.evitadb.test.TestTags.SLOW;
 import static io.evitadb.test.TestTags.TRANSACTION;
 import static io.evitadb.utils.AssertionUtils.assertStateAfterCommit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -60,7 +59,6 @@ class LongRunningTransactionalSetTest implements TimeBoundedTestSupport {
 
 	@DisplayName("survives generational randomized test")
 	@ParameterizedTest(name = "TransactionalSet should survive generational randomized test applying modifications on it")
-	@Tag(SLOW)
 	@ArgumentsSource(TimeArgumentProvider.class)
 	void generationalProofTest(GenerationalTestInput input) {
 		final int initialCount = 100;
@@ -71,7 +69,9 @@ class LongRunningTransactionalSetTest implements TimeBoundedTestSupport {
 			50_000,
 			new TestState(new StringBuilder(256), initialSet),
 			(random, testState) -> {
-				final TransactionalSet<String> transactionalMap = new TransactionalSet<>(testState.initialSet());
+				final TransactionalSet<String> transactionalMap = new TransactionalSet<>(
+					testState.initialSet(), String.class
+				);
 				final Set<String> referenceMap = new HashSet<>(testState.initialSet());
 				final AtomicReference<Set<String>> committedResult = new AtomicReference<>();
 

@@ -36,7 +36,9 @@ import io.evitadb.api.observability.ReadinessState;
 import io.evitadb.api.requestResponse.system.SystemStatus;
 import io.evitadb.core.Evita;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.externalApi.api.system.ProbesProvider;
 import io.evitadb.externalApi.api.system.ProbesProvider.ApiState;
+import io.evitadb.externalApi.api.system.ProbesProvider.CatalogRoutingSettlement;
 import io.evitadb.externalApi.api.system.ProbesProvider.Readiness;
 import io.evitadb.externalApi.configuration.ApiOptions;
 import io.evitadb.externalApi.configuration.CertificateOptions;
@@ -48,12 +50,13 @@ import io.evitadb.externalApi.http.CorsService;
 import io.evitadb.externalApi.http.ExternalApiProvider;
 import io.evitadb.externalApi.http.ExternalApiProviderRegistrar;
 import io.evitadb.externalApi.http.ExternalApiServer;
+import io.evitadb.externalApi.http.routing.EndpointRoutingService;
 import io.evitadb.externalApi.system.configuration.SystemOptions;
-import io.evitadb.externalApi.utils.path.RoutingHandlerService;
 import io.evitadb.utils.CertificateUtils;
 import io.evitadb.utils.StringUtils;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.io.File;
 import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
@@ -69,6 +72,7 @@ import java.util.stream.Collectors;
  * Registers System API provider to provide system API to clients.
  *
  * @author Tomáš Pozler, 2023
+ * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
 public class SystemProviderRegistrar implements ExternalApiProviderRegistrar<SystemOptions> {
 	public static final String ENDPOINT_SERVER_NAME = "server-name";
@@ -77,17 +81,23 @@ public class SystemProviderRegistrar implements ExternalApiProviderRegistrar<Sys
 	public static final String ENDPOINT_SYSTEM_READINESS = "readiness";
 
 	/**
-	 * Prints the status of the APIs as a JSON string.
+	 * Prints API readiness and, during catalog startup, the number of pending catalogs.
 	 *
 	 * @param builder   http response builder
 	 * @param readiness the readiness of the APIs
+	 * @param status overall readiness including startup catalog routing
+	 * @param catalogsPending count to include during catalog startup, or null when catalog routing has settled
+	 * @return JSON readiness response
 	 */
 	private static HttpResponse printApiStatus(
 		@Nonnull HttpResponseBuilder builder,
-		@Nonnull Readiness readiness
+		@Nonnull Readiness readiness,
+		@Nonnull ReadinessState status,
+		@Nullable Integer catalogsPending
 	) {
 		return builder.content(MediaType.JSON, "{\n" +
-			"\t\"status\": \"" + readiness.state().name() + "\",\n" +
+			"\t\"status\": \"" + status.name() + "\",\n" +
+			(catalogsPending == null ? "" : "\t\"catalogsPending\": " + catalogsPending + ",\n") +
 			"\t\"apis\": {\n" +
 			Arrays.stream(readiness.apiStates())
 				.sorted(Comparator.comparing(ApiState::apiCode))
@@ -183,11 +193,14 @@ public class SystemProviderRegistrar implements ExternalApiProviderRegistrar<Sys
 	}
 
 	/**
-	 * Renders the readiness response.
+	 * Renders the readiness response. It answers HTTP 200 only when the probe reports `READY` and startup catalog
+	 * routing has settled. Until routing settles, `READY` is reported as `STARTING` and the response carries the number
+	 * of pending catalogs as `catalogsPending`. Every other state answers HTTP 503.
 	 *
 	 * @param evita             the evitaDB server
 	 * @param externalApiServer the external API server
 	 * @param enabledEndPoints  the enabled API endpoints
+	 * @return asynchronous HTTP readiness response
 	 */
 	private static CompletableFuture<HttpResponse> renderReadinessResponse(
 		@Nonnull Evita evita,
@@ -196,26 +209,24 @@ public class SystemProviderRegistrar implements ExternalApiProviderRegistrar<Sys
 	) {
 		return evita.executeAsyncInRequestThreadPool(
 			() -> {
-				final HttpResponseBuilder builder = HttpResponse.builder();
-				if (evita.isActive()) {
-					final Optional<Readiness> readiness = externalApiServer.getProbeProviders()
-						.stream()
-						.map(it -> it.getReadiness(evita, externalApiServer, enabledEndPoints))
-						.findFirst();
-
-					if (evita.isFullyInitialized() && readiness.map(it -> it.state() == ReadinessState.READY).orElse(false)) {
-						builder.status(HttpStatus.OK);
-						return printApiStatus(builder, readiness.get());
-					} else if (readiness.isPresent()) {
-						builder.status(HttpStatus.SERVICE_UNAVAILABLE);
-						return printApiStatus(builder, readiness.get());
-					} else {
-						builder.status(HttpStatus.SERVICE_UNAVAILABLE);
-						return builder.content(MediaType.JSON, "{\"status\": \"" + ReadinessState.UNKNOWN.name() + "\"}").build();
-					}
-				} else {
+				if (!evita.isActive()) {
 					return renderUnavailable();
 				}
+				final HttpResponseBuilder builder = HttpResponse.builder();
+				final Optional<ProbesProvider> probe = externalApiServer.getProbeProviders().stream().findFirst();
+				if (probe.isEmpty()) {
+					return builder.status(HttpStatus.SERVICE_UNAVAILABLE)
+						.content(MediaType.JSON, "{\"status\": \"" + ReadinessState.UNKNOWN.name() + "\"}").build();
+				}
+
+				final ProbesProvider provider = probe.get();
+				final Readiness readiness = provider.getReadiness(evita, externalApiServer, enabledEndPoints);
+				final CatalogRoutingSettlement outcome = provider.getCatalogRoutingSettlement(evita, externalApiServer);
+				final boolean settled = outcome.settled();
+				final ReadinessState status =
+					CatalogRoutingSettlement.resolveReadinessState(readiness.state(), settled);
+				builder.status(status == ReadinessState.READY ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE);
+				return printApiStatus(builder, readiness, status, settled ? null : outcome.catalogsPending());
 			}).toCompletableFuture();
 	}
 
@@ -271,6 +282,27 @@ public class SystemProviderRegistrar implements ExternalApiProviderRegistrar<Sys
 		return SystemOptions.class;
 	}
 
+	/**
+	 * Registers a certificate file at a fixed public download route, independently of its configured filename.
+	 *
+	 * @param router   builder receiving the download route
+	 * @param fileName fixed public download name
+	 * @param file     certificate file read on each request
+	 */
+	private static void registerCertificateDownload(
+		@Nonnull EndpointRoutingService.Builder router, @Nonnull String fileName, @Nonnull File file
+	) {
+		router.add(
+			HttpMethod.GET, "/" + fileName,
+			createCorsWrapper((ctx, req) -> {
+				ctx.addAdditionalResponseHeader(
+					HttpHeaderNames.CONTENT_DISPOSITION, "attachment; filename=\"" + fileName + "\""
+				);
+				return HttpFile.of(file).asService().serve(ctx, req);
+			})
+		);
+	}
+
 	@Nonnull
 	@Override
 	public ExternalApiProvider<SystemOptions> register(
@@ -279,7 +311,7 @@ public class SystemProviderRegistrar implements ExternalApiProviderRegistrar<Sys
 		@Nonnull ApiOptions apiOptions,
 		@Nonnull SystemOptions systemConfig
 	) {
-		final RoutingHandlerService router = new RoutingHandlerService();
+		final EndpointRoutingService.Builder router = new EndpointRoutingService.Builder();
 		router.add(
 			HttpMethod.GET,
 			"/" + ENDPOINT_SERVER_NAME,
@@ -323,63 +355,34 @@ public class SystemProviderRegistrar implements ExternalApiProviderRegistrar<Sys
 			)
 		);
 
-		final String fileName;
 		final CertificateOptions certificateSettings = apiOptions.certificate();
-
 		final boolean atLeastOnEndpointRequiresTls = apiOptions.atLeastOneEndpointRequiresTls();
 		if (atLeastOnEndpointRequiresTls) {
-			final File file;
+			final File serverCertificate;
 			if (certificateSettings.generateAndUseSelfSigned()) {
-				file = apiOptions.certificate()
-					.getFolderPath()
-					.toFile();
-				fileName = CertificateUtils.getGeneratedServerCertificateFileName();
+				serverCertificate = certificateSettings.getFolderPath()
+					.resolve(CertificateUtils.getGeneratedServerCertificateFileName()).toFile();
 			} else {
 				final CertificatePath certificatePath = certificateSettings.custom();
-				if (certificatePath == null || certificatePath.certificate() == null || certificatePath.privateKey() == null) {
+				if (certificatePath == null ||
+					certificatePath.certificate() == null || certificatePath.privateKey() == null) {
 					throw new GenericEvitaInternalError(
-						"Certificate path is not properly set in the configuration file and `generateAndUseSelfSigned` is set to false."
+						"Certificate path is not properly set in the configuration file and " +
+							"`generateAndUseSelfSigned` is set to false."
 					);
 				}
-				final String certificate = certificatePath.certificate();
-				final int lastSeparatorIndex = certificatePath.certificate().lastIndexOf(File.separator);
-				file = new File(certificate.substring(0, lastSeparatorIndex));
-				fileName = certificate.substring(lastSeparatorIndex);
+				serverCertificate = new File(certificatePath.certificate());
 			}
-			router.add(
-				HttpMethod.GET,
-				"/" + fileName,
-				createCorsWrapper(
-					(ctx, req) -> {
-						ctx.addAdditionalResponseHeader(HttpHeaderNames.CONTENT_DISPOSITION, "attachment; filename=\"" + fileName + "\"");
-						return HttpFile.of(new File(file, fileName)).asService().serve(ctx, req);
-					}
-				)
+			registerCertificateDownload(
+				router, CertificateUtils.getGeneratedServerCertificateFileName(), serverCertificate
 			);
-
-			router.add(
-				HttpMethod.GET,
-				"/" + CertificateUtils.getGeneratedClientCertificateFileName(),
-				createCorsWrapper(
-					(ctx, req) -> {
-						ctx.addAdditionalResponseHeader(HttpHeaderNames.CONTENT_DISPOSITION, "attachment; filename=\"" + CertificateUtils.getGeneratedClientCertificateFileName() + "\"");
-						return HttpFile.of(new File(file, CertificateUtils.getGeneratedClientCertificateFileName())).asService().serve(ctx, req);
-					}
-				)
-			);
-
-			router.add(
-				HttpMethod.GET,
-				"/" + CertificateUtils.getGeneratedClientCertificatePrivateKeyFileName(),
-				createCorsWrapper(
-					(ctx, req) -> {
-						ctx.addAdditionalResponseHeader(HttpHeaderNames.CONTENT_DISPOSITION, "attachment; filename=\"" + CertificateUtils.getGeneratedClientCertificatePrivateKeyFileName() + "\"");
-						return HttpFile.of(new File(file, CertificateUtils.getGeneratedClientCertificatePrivateKeyFileName())).asService().serve(ctx, req);
-					}
-				)
-			);
-		} else {
-			fileName = null;
+			if (certificateSettings.generateAndUseSelfSigned()) {
+				final File folder = serverCertificate.getParentFile();
+				final String clientCertificate = CertificateUtils.getGeneratedClientCertificateFileName();
+				final String clientKey = CertificateUtils.getGeneratedClientCertificatePrivateKeyFileName();
+				registerCertificateDownload(router, clientCertificate, new File(folder, clientCertificate));
+				registerCertificateDownload(router, clientKey, new File(folder, clientKey));
+			}
 		}
 
 		final boolean atLeastOnEndpointRequiresMtls = apiOptions.atLeastOnEndpointRequiresMtls();
@@ -390,7 +393,7 @@ public class SystemProviderRegistrar implements ExternalApiProviderRegistrar<Sys
 				.map(it -> it + ENDPOINT_SERVER_NAME)
 				.toArray(String[]::new)
 		);
-		if (certificateSettings.generateAndUseSelfSigned() && atLeastOnEndpointRequiresTls) {
+		if (atLeastOnEndpointRequiresTls) {
 			endpoints.put(
 				SystemProvider.SERVER_CERTIFICATE_URL,
 				Arrays.stream(systemConfig.getBaseUrls())
@@ -412,7 +415,7 @@ public class SystemProviderRegistrar implements ExternalApiProviderRegistrar<Sys
 					.toArray(String[]::new)
 			);
 		}
-		return new SystemProvider(systemConfig, router, endpoints, apiOptions.requestTimeoutInMillis());
+		return new SystemProvider(systemConfig, router.build(), endpoints, apiOptions.requestTimeoutInMillis());
 	}
 
 	@Nonnull

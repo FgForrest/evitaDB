@@ -23,6 +23,7 @@
 
 package io.evitadb.api.requestResponse;
 
+import io.evitadb.annotation.Internal;
 import io.evitadb.api.EntityCollectionContract;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.query.Constraint;
@@ -32,6 +33,9 @@ import io.evitadb.api.query.QueryUtils;
 import io.evitadb.api.query.filter.*;
 import io.evitadb.api.query.head.Collection;
 import io.evitadb.api.query.head.Label;
+import io.evitadb.api.query.order.AttributeNatural;
+import io.evitadb.api.query.order.EntityGroupProperty;
+import io.evitadb.api.query.order.EntityProperty;
 import io.evitadb.api.query.order.OrderBy;
 import io.evitadb.api.query.require.*;
 import io.evitadb.api.query.visitor.ConstraintCloneVisitor;
@@ -41,9 +45,13 @@ import io.evitadb.api.requestResponse.chunk.PageTransformer;
 import io.evitadb.api.requestResponse.chunk.StripTransformer;
 import io.evitadb.api.requestResponse.data.PricesContract.AccompanyingPrice;
 import io.evitadb.api.requestResponse.data.structure.predicate.ReferenceDecodeCoverage;
+import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
+import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
+import io.evitadb.dataType.ReferencedEntityPredecessor;
 import io.evitadb.dataType.Scope;
 import io.evitadb.dataType.expression.Expression;
 import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
@@ -62,6 +70,7 @@ import static io.evitadb.api.query.QueryConstraints.collection;
 import static io.evitadb.api.query.QueryConstraints.filterBy;
 import static io.evitadb.api.query.QueryConstraints.require;
 import static io.evitadb.api.query.QueryConstraints.scope;
+import static java.util.Optional.of;
 import static java.util.Optional.ofNullable;
 
 /**
@@ -75,6 +84,12 @@ import static java.util.Optional.ofNullable;
  * cache those extracted information to avoid paying parsing costs
  * twice in single request.
  *
+ * Besides caching, the request also **normalizes** the entity fetch: the content requirements the client wrote side
+ * by side are folded once, by {@link EntityFetchRequire#combineDuplicateRequirements()}, so that every per-kind
+ * accessor below sees at most one requirement of each kind and can keep looking it up with a single-result lookup.
+ * `getQuery()` is deliberately left out of that normalization and keeps the client's query verbatim, because
+ * traffic recording and query printing have to reproduce what was actually sent.
+ *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  * @see EvitaSessionContract#query(Query, Class)
  * @see EvitaResponse examples in super class
@@ -82,6 +97,10 @@ import static java.util.Optional.ofNullable;
 public class EvitaRequest {
 	private static final ConditionalGap[] EMPTY_GAPS = new ConditionalGap[0];
 
+	/**
+	 * The query as the client wrote it, never the reduced form. Duplicate content requirements are folded only into
+	 * {@link #getEntityRequirement()}, so that traffic recording and query printing reproduce the original input.
+	 */
 	@Getter private final Query query;
 	@Getter private final OffsetDateTime alignedNow;
 	@Nullable private final String entityType;
@@ -115,7 +134,7 @@ public class EvitaRequest {
 	@Nullable private AccompanyingPrice[] accompanyingPrices;
 	@Nullable private Integer start;
 	@Nullable private ConditionalGap[] conditionalGaps;
-	@Nullable private Map<String, HierarchyFilterConstraint> hierarchyWithin;
+	@Nullable private Map<String, List<HierarchyFilterConstraint>> hierarchyWithin;
 	@Nullable private Boolean requiredWithinHierarchy;
 	@Nullable private Boolean requiresHierarchyStatistics;
 	@Nullable private Boolean requiresHierarchyParents;
@@ -123,15 +142,39 @@ public class EvitaRequest {
 	@Nullable private EvitaRequest.ResultForm resultForm;
 	@Nullable private FacetRelationType defaultFacetRelationType;
 	@Nullable private FacetRelationType defaultGroupRelationType;
-	@Nullable private Map<String, FacetFilterBy> facetGroupConjunction;
-	@Nullable private Map<String, FacetFilterBy> facetGroupDisjunction;
-	@Nullable private Map<String, FacetFilterBy> facetGroupNegation;
-	@Nullable private Map<String, FacetFilterBy> facetGroupExclusivity;
+	@Nullable private Map<FacetGroupRelationKey, FacetFilterBy> facetGroupConjunction;
+	@Nullable private Map<FacetGroupRelationKey, FacetFilterBy> facetGroupDisjunction;
+	@Nullable private Map<FacetGroupRelationKey, FacetFilterBy> facetGroupNegation;
+	@Nullable private Map<FacetGroupRelationKey, FacetFilterBy> facetGroupExclusivity;
 	@Nullable private Boolean queryTelemetryRequested;
+	@Nullable private Boolean queryTelemetryPlanRequested;
 	@Nullable private Boolean priceHistogramRequested;
 	@Nullable private EnumSet<DebugMode> debugModes;
+	/**
+	 * The {@link #scopes} in the order the query requested them, which a unique lookup prefers them by.
+	 * NULL until {@link #getScopes()} resolves them.
+	 */
 	@Nullable private Scope[] scopesAsArray;
+	/**
+	 * Scopes this request searches: they select the indexes a pass reads and start its processing scope. The set
+	 * answers membership only, {@link #scopesAsArray} holds the order. NULL until {@link #getScopes()} resolves it from
+	 * the `scope(...)` the filter names for the queried entities, or to {@link Scope#DEFAULT_SCOPES} without one.
+	 *
+	 * A request derived for a nested pass may search only a part of what it admits: an `entityHaving` in a query over
+	 * both scopes plans one nested query per scope, each searching that scope alone. These scopes are therefore kept
+	 * apart from {@link #requestedScopes}, and neither can stand in for the other:
+	 *
+	 * - searching the requested scopes makes a pass narrowed by an enclosing `inScope(LIVE, ...)` read archived targets
+	 *   too, so a live owner matches by a target the container excludes, with no error
+	 * - admitting only the searched scopes refuses an `inScope` of a scope the query requests, because the pass over
+	 *   the other scope has to accept it too
+	 */
 	@Nullable private Set<Scope> scopes;
+	/**
+	 * Scopes an `inScope` in this request's filter may name, independently of the scopes searched by the request.
+	 * NULL means the same scopes as {@link #getScopes()}.
+	 */
+	@Nullable private Set<Scope> requestedScopes;
 	@Nullable private Map<String, RequirementContext> entityFetchRequirements;
 	@Nullable private Map<ReferenceContentKey, RequirementContext> namedEntityFetchRequirements;
 	@Nullable private RequirementContext defaultReferenceRequirement;
@@ -144,6 +187,7 @@ public class EvitaRequest {
 	 * narrower than what the query actually asked for - which drops references rather than merely decoding fewer.
 	 */
 	@Nullable private Map<String, int[]> referenceKeyNarrowing;
+	@Nullable private SchemaReferenceKeyNarrowing schemaReferenceKeyNarrowing;
 	@Nullable private Function<String, ChunkTransformer> referenceChunkTransformer;
 
 	/**
@@ -286,12 +330,14 @@ public class EvitaRequest {
 		this.facetGroupConjunction = evitaRequest.facetGroupConjunction;
 		this.facetGroupDisjunction = evitaRequest.facetGroupDisjunction;
 		this.facetGroupNegation = evitaRequest.facetGroupNegation;
+		this.facetGroupExclusivity = evitaRequest.facetGroupExclusivity;
 		this.requiresEntity = evitaRequest.requiresEntity;
 		this.requiresParent = evitaRequest.requiresParent;
 		this.parentContent = evitaRequest.parentContent;
 		this.entityRequirement = evitaRequest.entityRequirement;
 		this.expectedType = evitaRequest.expectedType;
 		this.debugModes = evitaRequest.debugModes;
+		this.requestedScopes = evitaRequest.requestedScopes;
 		this.scopes = evitaRequest.scopes;
 		this.scopesAsArray = evitaRequest.scopesAsArray;
 	}
@@ -301,12 +347,18 @@ public class EvitaRequest {
 	 * existing one with a different entity type, optional filter/order
 	 * constraints, and entity fetch requirements. Memoized values
 	 * that depend on the changed parts are reset.
+	 * A supplied filter resolves its own level's locale before inheriting this request's locale.
 	 *
 	 * @param evitaRequest the original request to derive from
 	 * @param entityType   the new entity type (may be null)
 	 * @param filterBy     optional filter constraints override
 	 * @param orderBy      optional order constraints override
-	 * @param requirements the entity fetch requirements
+	 * @param requirements the entity fetch requirements; they are reduced by
+	 *                     {@link EntityFetchRequire#combineDuplicateRequirements()} before they are stored and before
+	 *                     they are written into the derived query, so the derived request is described by at most one
+	 *                     requirement of each kind
+	 * @throws EvitaInvalidUsageException when two of the passed requirements address the same thing but contradict
+	 *                                    each other
 	 */
 	public EvitaRequest(
 		@Nonnull EvitaRequest evitaRequest,
@@ -315,8 +367,35 @@ public class EvitaRequest {
 		@Nullable OrderBy orderBy,
 		@Nonnull EntityFetchRequire requirements
 	) {
+		this(evitaRequest, entityType, filterBy, orderBy, requirements, null, null);
+	}
+
+	/**
+	 * Derives a content request with an optional explicit scope pair. Supplying the pair bypasses scope lookup in
+	 * the filter, preserving distinct searched and admitted scopes. Without it the original derivation is retained.
+	 *
+	 * @param evitaRequest source request
+	 * @param entityType entity type of the copy
+	 * @param filterBy filter override, NULL to retain the source filter
+	 * @param orderBy ordering override
+	 * @param requirements reduced content requirements
+	 * @param scopes explicit searched scopes, NULL for the original filter-based derivation
+	 * @param requestedScopes explicit admitted scopes, supplied together with searched scopes
+	 */
+	private EvitaRequest(
+		@Nonnull EvitaRequest evitaRequest,
+		@Nullable String entityType,
+		@Nullable FilterBy filterBy,
+		@Nullable OrderBy orderBy,
+		@Nonnull EntityFetchRequire requirements,
+		@Nullable Set<Scope> scopes,
+		@Nullable Set<Scope> requestedScopes
+	) {
 		this.requiresEntity = true;
-		this.entityRequirement = new EntityFetch(requirements.getRequirements());
+		// the fetch is reduced before it is stored and before it is written into the derived query, so that every
+		// consumer - including the nested query built below - sees at most one requirement of each kind
+		this.entityRequirement = new EntityFetch(requirements.getRequirements())
+			.combineDuplicateRequirements();
 		this.entityType = entityType;
 		this.query = entityType == null ?
 			Query.query(
@@ -350,8 +429,7 @@ public class EvitaRequest {
 		this.primaryKeys = evitaRequest.primaryKeys;
 		if (filterBy != null) {
 			this.localeExamined = true;
-			this.locale = ofNullable(QueryUtils.findConstraint(filterBy, EntityLocaleEquals.class))
-				.map(EntityLocaleEquals::getLocale)
+			this.locale = ofNullable(QueryUtils.resolveLocale(filterBy))
 				.orElseGet(evitaRequest::getLocale);
 		} else {
 			this.localeExamined = evitaRequest.localeExamined;
@@ -474,18 +552,28 @@ public class EvitaRequest {
 		this.facetGroupConjunction = evitaRequest.facetGroupConjunction;
 		this.facetGroupDisjunction = evitaRequest.facetGroupDisjunction;
 		this.facetGroupNegation = evitaRequest.facetGroupNegation;
+		this.facetGroupExclusivity = evitaRequest.facetGroupExclusivity;
 		this.expectedType = evitaRequest.expectedType;
 		this.debugModes = evitaRequest.debugModes;
 
-		final EntityScope overriddenScopes = QueryUtils.findFilter(
-			this.query, EntityScope.class, SeparateEntityScopeContainer.class
-		);
-		if (overriddenScopes == null) {
-			this.scopes = evitaRequest.scopes;
-			this.scopesAsArray = evitaRequest.scopesAsArray;
+		if (scopes != null) {
+			this.scopes = scopes;
+			this.scopesAsArray = scopes.toArray(Scope[]::new);
+			this.requestedScopes = Objects.requireNonNull(requestedScopes);
 		} else {
-			this.scopes = overriddenScopes.getScope();
-			this.scopesAsArray = this.scopes.toArray(Scope[]::new);
+			final EntityScope overriddenScopes = QueryUtils.findFilter(
+				this.query, EntityScope.class, SeparateEntityScopeContainer.class
+			);
+			if (overriddenScopes == null) {
+				this.requestedScopes = evitaRequest.requestedScopes;
+				this.scopes = evitaRequest.scopes;
+				this.scopesAsArray = evitaRequest.scopesAsArray;
+			} else {
+				// Only a filter override replaces admission; the retained source filter keeps the source admission.
+				this.requestedScopes = filterBy == null ? evitaRequest.requestedScopes : null;
+				this.scopes = overriddenScopes.getScope();
+				this.scopesAsArray = overriddenScopes.getScopesInRequestedOrder();
+			}
 		}
 	}
 
@@ -494,14 +582,15 @@ public class EvitaRequest {
 	 * existing one with a different entity type, optional
 	 * filter/order constraints, locale, and scopes. Most memoized
 	 * values are reset except those explicitly copied from the
-	 * original request.
+	 * original request. The explicit locale override wins; without it the nested filter's own level opinion
+	 * wins over the enclosing request's resolved locale.
 	 *
 	 * @param evitaRequest the original request to derive from
 	 * @param entityType   the new entity type
 	 * @param filterBy     optional filter constraints override
 	 * @param orderBy      optional order constraints override
 	 * @param locale       optional locale override
-	 * @param scopes       optional scopes override
+	 * @param scopes       optional scopes override, iterated in the order a unique lookup prefers them
 	 */
 	public EvitaRequest(
 		@Nonnull EvitaRequest evitaRequest,
@@ -542,8 +631,10 @@ public class EvitaRequest {
 		this.additionalPriceLists = evitaRequest.getFetchesAdditionalPriceLists();
 		this.defaultAccompanyingPricePriceLists = evitaRequest.getDefaultAccompanyingPricePriceLists();
 		this.accompanyingPrices = null;
+		final Locale filterLocale = QueryUtils.resolveLocale(filterBy);
 		this.localeExamined = true;
-		this.locale = locale == null ? evitaRequest.getLocale() : locale;
+		this.locale = locale == null ?
+			ofNullable(filterLocale).orElseGet(evitaRequest::getLocale) : locale;
 		this.requiredLocales = null;
 		this.requiredLocaleSet = null;
 		this.requiresParent = null;
@@ -572,6 +663,7 @@ public class EvitaRequest {
 		this.expectedType = evitaRequest.expectedType;
 		this.debugModes = null;
 		this.queryTelemetryRequested = evitaRequest.queryTelemetryRequested;
+		this.queryTelemetryPlanRequested = evitaRequest.queryTelemetryPlanRequested;
 		this.priceHistogramRequested = evitaRequest.priceHistogramRequested;
 		this.scopes = scopes;
 		this.scopesAsArray = this.scopes == null ?
@@ -608,15 +700,15 @@ public class EvitaRequest {
 	}
 
 	/**
-	 * Returns locale of the entity that is being requested.
+	 * Returns the requested entity level's resolved locale, coalescing equal opinions and rejecting conflicts.
+	 * Locales inside a different entity level do not set the locale of this request. Failed resolution is not memoized,
+	 * so conflicting opinions are refused on every access.
 	 */
 	@Nullable
 	public Locale getLocale() {
 		if (!this.localeExamined) {
+			this.locale = QueryUtils.resolveLocale(this.query.getFilterBy());
 			this.localeExamined = true;
-			this.locale = ofNullable(QueryUtils.findFilter(this.query, EntityLocaleEquals.class))
-				.map(EntityLocaleEquals::getLocale)
-				.orElse(null);
 		}
 		return this.locale;
 	}
@@ -631,9 +723,9 @@ public class EvitaRequest {
 	}
 
 	/**
-	 * Returns locale of the entity that is being requested. If locale
-	 * is not explicitly set in the query it falls back to
-	 * {@link #getImplicitLocale()}.
+	 * Returns {@link #getLocale()} or, when it is NULL, {@link #getImplicitLocale()}.
+	 *
+	 * @return the locale of this request, NULL when neither is known
 	 */
 	@Nullable
 	public Locale getRequiredOrImplicitLocale() {
@@ -646,14 +738,19 @@ public class EvitaRequest {
 	 * {@link EntityLocaleEquals} (check {@link DataInLocales} docs).
 	 * Accessor method caches the found result so that consecutive
 	 * calls of this method are pretty fast.
+	 *
+	 * The lookup runs against the **reduced** fetch returned by {@link #getEntityRequirement()}, which is what lets
+	 * a query name several `dataInLocales` requirements side by side — they are folded into one before this method
+	 * looks for it.
+	 *
+	 * @return set of locales the localized data should be materialised in, empty when every locale is requested,
+	 *         NULL when the query names neither a {@link DataInLocales} requirement nor a locale
+	 * @throws EvitaInvalidUsageException when two content requirements of the same kind contradict each other
 	 */
 	@Nullable
 	public Set<Locale> getRequiredLocales() {
 		if (this.requiredLocales == null) {
-			final EntityFetch entityFetch = QueryUtils.findRequire(
-				this.query, EntityFetch.class,
-				SeparateEntityContentRequireContainer.class
-			);
+			final EntityFetch entityFetch = getEntityRequirement();
 			if (entityFetch == null) {
 				this.requiredLocales = true;
 				final Locale theLocale = getLocale();
@@ -724,6 +821,16 @@ public class EvitaRequest {
 
 	/**
 	 * Method will determine if at least entity body is required for main entities.
+	 *
+	 * This is the method that actually performs the reduction: on its first call it finds the `entityFetch` of the
+	 * query, folds its duplicate content requirements into one requirement per kind and memoizes the result, which
+	 * {@link #getEntityRequirement()} then merely hands out. A caller that only ever asks this question therefore
+	 * pays for the reduction, and sees its refusal, just like a caller of the requirement getter.
+	 *
+	 * @return true when the query fetches entity bodies for the main entities
+	 * @throws EvitaInvalidUsageException when two content requirements of the same kind contradict each other; the
+	 *                                    memoized fields stay unassigned in that case, so every later call re-attempts
+	 *                                    the reduction and fails the same way instead of answering from a partial state
 	 */
 	public boolean isRequiresEntity() {
 		if (this.requiresEntity == null) {
@@ -731,8 +838,11 @@ public class EvitaRequest {
 				this.query, EntityFetch.class,
 				SeparateEntityContentRequireContainer.class
 			);
+			// the reduction is applied first - when it refuses a pair of contradicting requirements neither field is
+			// assigned and the next call re-attempts it and fails the same way instead of returning a partial answer
+			this.entityRequirement = entityFetch == null ?
+				null : entityFetch.combineDuplicateRequirements();
 			this.requiresEntity = entityFetch != null;
-			this.entityRequirement = entityFetch;
 		}
 		return this.requiresEntity;
 	}
@@ -742,6 +852,20 @@ public class EvitaRequest {
 	 * {@link SeparateEntityContentRequireContainer} implementations
 	 * of the same type are ignored because they relate to the
 	 * different entity context.
+	 *
+	 * The returned fetch is **reduced** - duplicate content requirements of the same kind that the client wrote side
+	 * by side are folded into a single requirement each by
+	 * {@link EntityFetchRequire#combineDuplicateRequirements()}, and irreconcilable siblings are refused with an
+	 * {@link EvitaInvalidUsageException}. `getQuery()` keeps the original, unreduced query so that traffic
+	 * recording and query printing reproduce what the client actually sent.
+	 *
+	 * Because of that reduction the per-kind getters below may keep looking the requirement up with
+	 * `QueryUtils.findConstraint`, which accepts a single result only - a
+	 * `MoreThanSingleResultException` raised from one of them means the reduction did not happen or did not cover
+	 * that kind, not that the query was invalid.
+	 *
+	 * @return the reduced entity fetch requirement or NULL when the query does not fetch entity bodies
+	 * @throws EvitaInvalidUsageException when two content requirements of the same kind contradict each other
 	 */
 	@Nullable
 	public EntityFetch getEntityRequirement() {
@@ -761,10 +885,21 @@ public class EvitaRequest {
 				this.parentContent = null;
 				this.requiresParent = false;
 			} else {
-				this.parentContent = QueryUtils.findConstraint(
+				// `entityFetchAllContent()` already puts a bare `hierarchyContent()` in the array, so a caller adding
+				// an explicit one through `entityFetchAllContentAnd(...)` ends up with two siblings. They express one
+				// requirement between them and are reduced with the constraint's own combining rule - which is also
+				// where a genuine disagreement (both sides asking for ancestor bodies under different behaviours)
+				// surfaces as a usage error instead of one side silently winning.
+				final List<HierarchyContent> parentContents = QueryUtils.findConstraints(
 					entityFetch, HierarchyContent.class,
 					SeparateEntityContentRequireContainer.class
 				);
+				HierarchyContent combinedParentContent = null;
+				for (final HierarchyContent parentContentItem : parentContents) {
+					combinedParentContent = combinedParentContent == null ?
+						parentContentItem : combinedParentContent.combineWith(parentContentItem);
+				}
+				this.parentContent = combinedParentContent;
 				this.requiresParent = this.parentContent != null;
 			}
 		}
@@ -892,14 +1027,19 @@ public class EvitaRequest {
 	 * {@link PriceContent} is present in the query. Accessor method
 	 * caches the found result so that consecutive calls of this
 	 * method are pretty fast.
+	 *
+	 * The lookup runs against the **reduced** fetch returned by {@link #getEntityRequirement()}, so a query may name
+	 * several `priceContent` requirements and several `accompanyingPriceContent` requirements for one price - they
+	 * are folded before this method looks for them.
+	 *
+	 * @return the price content mode requested for the main entities, {@link PriceContentMode#NONE} when the query
+	 *         fetches no prices at all
+	 * @throws EvitaInvalidUsageException when two content requirements of the same kind contradict each other
 	 */
 	@Nonnull
 	public PriceContentMode getRequiresEntityPrices() {
 		if (this.entityPrices == null) {
-			final EntityFetch entityFetch = QueryUtils.findRequire(
-				this.query, EntityFetch.class,
-				SeparateEntityContentRequireContainer.class
-			);
+			final EntityFetch entityFetch = getEntityRequirement();
 			if (entityFetch == null) {
 				this.entityPrices = PriceContentMode.NONE;
 				this.additionalPriceLists = ArrayUtils.EMPTY_STRING_ARRAY;
@@ -1029,18 +1169,31 @@ public class EvitaRequest {
 	}
 
 	/**
-	 * Returns TRUE if any {@link PriceInPriceLists} is present in the
-	 * query. Accessor method caches the found result so that
-	 * consecutive calls of this method are pretty fast.
+	 * Resolves and caches whether the request contains a {@link PriceInPriceLists} constraint.
+	 *
+	 * @return whether a price-list constraint is present, including an explicit empty constraint
+	 * @throws EvitaInvalidUsageException when the query contains more than one price-list constraint
 	 */
 	public boolean isRequiresPriceLists() {
+		Assert.isTrue(
+			tryResolveRequiredPriceLists(),
+			"Query can not contain more than one price in price lists filter constraints!"
+		);
+		return this.requiresPriceLists;
+	}
+
+	/**
+	 * Resolves and caches the request's price lists when there is at most one price-list constraint.
+	 *
+	 * @return whether at most one price-list constraint was found or the lists were already resolved
+	 */
+	private boolean tryResolveRequiredPriceLists() {
 		if (this.requiresPriceLists == null) {
 			final List<PriceInPriceLists> priceInPriceLists =
 				QueryUtils.findFilters(this.query, PriceInPriceLists.class);
-			Assert.isTrue(
-				priceInPriceLists.size() <= 1,
-				"Query can not contain more than one price in price lists filter constraints!"
-			);
+			if (priceInPriceLists.size() > 1) {
+				return false;
+			}
 			if (priceInPriceLists.isEmpty()) {
 				this.priceLists = ArrayUtils.EMPTY_STRING_ARRAY;
 				this.requiresPriceLists = false;
@@ -1049,14 +1202,14 @@ public class EvitaRequest {
 				this.requiresPriceLists = true;
 			}
 		}
-		return this.requiresPriceLists;
+		return true;
 	}
 
 	/**
-	 * Returns array of price list ids if filter
-	 * {@link PriceInPriceLists} is present in the query. Accessor
-	 * method caches the found result so that consecutive calls of
-	 * this method are pretty fast.
+	 * Returns the cached price-list priority, resolving it from {@link PriceInPriceLists} if needed.
+	 *
+	 * @return the ordered price-list names, or an empty array when the request specifies no lists
+	 * @throws EvitaInvalidUsageException when the query contains more than one price-list constraint
 	 */
 	@Nonnull
 	public String[] getRequiresPriceLists() {
@@ -1067,13 +1220,26 @@ public class EvitaRequest {
 	}
 
 	/**
-	 * Returns set of price list ids if requirement
-	 * {@link PriceInCurrency} is present in the query. Accessor
-	 * method caches the found result so that consecutive calls of
-	 * this method are pretty fast.
+	 * Returns the currency resolved from the query's {@link PriceInCurrency} filters and caches the result.
+	 *
+	 * @return the currency, or null when the request specifies no currency
+	 * @throws EvitaInvalidUsageException when the filters specify different currencies
 	 */
 	@Nullable
 	public Currency getRequiresCurrency() {
+		Assert.isTrue(
+			tryResolveRequiredCurrency(),
+			"Query can not contain more than one currency filtering constraints!"
+		);
+		return this.currency;
+	}
+
+	/**
+	 * Resolves and caches the request's currency, allowing repeated filters for the same currency.
+	 *
+	 * @return whether the currency was already resolved or the filters agree on one currency or specify none
+	 */
+	private boolean tryResolveRequiredCurrency() {
 		if (this.currencySet == null) {
 			final List<PriceInCurrency> currencyConstraints =
 				QueryUtils.findFilters(this.query, PriceInCurrency.class);
@@ -1082,27 +1248,61 @@ public class EvitaRequest {
 				final Currency curr = pic.getCurrency();
 				if (foundCurrency == null) {
 					foundCurrency = curr;
-				} else {
-					Assert.isTrue(
-						Objects.equals(foundCurrency, curr),
-						"Query can not contain more than one currency filtering constraints!"
-					);
+				} else if (!Objects.equals(foundCurrency, curr)) {
+					return false;
 				}
 			}
 			this.currency = foundCurrency;
 			this.currencySet = true;
 		}
-		return this.currency;
+		return true;
 	}
 
 	/**
-	 * Returns price valid in datetime if requirement
-	 * {@link io.evitadb.api.query.filter.PriceValidIn} is present
-	 * in the query. Accessor method caches the found result so that
-	 * consecutive calls of this method are pretty fast.
+	 * Checks the currency and ordered price lists needed for selling-price calculation. The check reuses
+	 * resolved values and caches successful lookups. Repeated occurrences of the same currency are allowed.
+	 * Multiple price-list constraints make the context unavailable even when their lists are identical.
+	 * The strict accessors still reject conflicting currency or list constraints. Price validity is resolved
+	 * separately by {@link #getRequiresPriceValidIn()}.
+	 *
+	 * @return whether the request resolves to a currency and at least one price list
+	 */
+	public boolean isSellingPriceContextAvailable() {
+		return tryResolveRequiredCurrency() && this.currency != null &&
+			(this.priceLists != null || tryResolveRequiredPriceLists()) && !ArrayUtils.isEmpty(this.priceLists);
+	}
+
+	/**
+	 * Returns the cached validity moment, resolving it from {@link PriceValidIn} if needed.
+	 *
+	 * @return the request-wide moment, or null when the request specifies none
+	 * @throws EvitaInvalidUsageException when the filters specify different validity moments
 	 */
 	@Nullable
 	public OffsetDateTime getRequiresPriceValidIn() {
+		Assert.isTrue(
+			tryResolveRequiredPriceValidIn(),
+			"Query can not contain more than one price validity constraints!"
+		);
+		return this.priceValidInTime;
+	}
+
+	/**
+	 * Checks whether a local validity criterion can use the request-wide validity context.
+	 *
+	 * @param moment local validity moment, or null when validity is unrestricted locally
+	 * @return whether the request resolves unambiguously to the same moment, including absent validity
+	 */
+	public boolean matchesRequiredPriceValidity(@Nullable OffsetDateTime moment) {
+		return tryResolveRequiredPriceValidIn() && Objects.equals(moment, this.priceValidInTime);
+	}
+
+	/**
+	 * Resolves and caches validity when all validity constraints agree.
+	 *
+	 * @return whether validity was already resolved or the filters agree on one moment or specify none
+	 */
+	private boolean tryResolveRequiredPriceValidIn() {
 		if (this.priceValidInTimeSet == null) {
 			final List<PriceValidIn> priceValidInConstraints = QueryUtils.findFilters(this.query, PriceValidIn.class);
 			OffsetDateTime foundValidIn = null;
@@ -1112,17 +1312,14 @@ public class EvitaRequest {
 				if (!foundAny) {
 					foundValidIn = moment;
 					foundAny = true;
-				} else {
-					Assert.isTrue(
-						Objects.equals(foundValidIn, moment),
-						"Query can not contain more than one price validity constraints!"
-					);
+				} else if (!Objects.equals(foundValidIn, moment)) {
+					return false;
 				}
 			}
 			this.priceValidInTime = foundValidIn;
 			this.priceValidInTimeSet = true;
 		}
-		return this.priceValidInTime;
+		return true;
 	}
 
 	/**
@@ -1179,23 +1376,24 @@ public class EvitaRequest {
 	 * Returns filter by representing group entity primary keys of
 	 * `referenceName` facets, that are requested to be joined by
 	 * conjunction (AND) instead of default disjunction (OR).
+	 *
+	 * The settings are keyed by the reference name **and** the {@link FacetGroupRelationLevel} the constraint
+	 * declared, because the two levels are orthogonal - a relation asked for between groups says nothing about
+	 * the relation between the facets inside one group.
+	 *
+	 * @param referenceName name of the reference the facets belong to
+	 * @param level         level the relation is being asked about
+	 * @return the settings declared for that reference at that level, empty when none were
 	 */
 	@Nonnull
-	public Optional<FacetFilterBy> getFacetGroupConjunction(@Nonnull String referenceName) {
+	public Optional<FacetFilterBy> getFacetGroupConjunction(
+		@Nonnull String referenceName,
+		@Nonnull FacetGroupRelationLevel level
+	) {
 		if (this.facetGroupConjunction == null) {
-			this.facetGroupConjunction = new HashMap<>();
-			QueryUtils.findRequires(this.query, FacetGroupsConjunction.class)
-				.forEach(it -> {
-					final String reqReferenceName = it.getReferenceName();
-					this.facetGroupConjunction.put(
-						reqReferenceName,
-						new FacetFilterBy(
-							it.getFacetGroups().orElse(null)
-						)
-					);
-				});
+			this.facetGroupConjunction = collectFacetGroupSettings(FacetGroupsConjunction.class);
 		}
-		return ofNullable(this.facetGroupConjunction.get(referenceName));
+		return ofNullable(this.facetGroupConjunction.get(new FacetGroupRelationKey(referenceName, level)));
 	}
 
 	/**
@@ -1203,69 +1401,126 @@ public class EvitaRequest {
 	 * `referenceName` facets, that are requested to be joined with
 	 * other facet groups by disjunction (OR) instead of default
 	 * conjunction (AND).
+	 *
+	 * The settings are keyed by the reference name **and** the {@link FacetGroupRelationLevel} the constraint
+	 * declared, because the two levels are orthogonal - a relation asked for between groups says nothing about
+	 * the relation between the facets inside one group.
+	 *
+	 * @param referenceName name of the reference the facets belong to
+	 * @param level         level the relation is being asked about
+	 * @return the settings declared for that reference at that level, empty when none were
 	 */
 	@Nonnull
-	public Optional<FacetFilterBy> getFacetGroupDisjunction(@Nonnull String referenceName) {
+	public Optional<FacetFilterBy> getFacetGroupDisjunction(
+		@Nonnull String referenceName,
+		@Nonnull FacetGroupRelationLevel level
+	) {
 		if (this.facetGroupDisjunction == null) {
-			this.facetGroupDisjunction = new HashMap<>();
-			QueryUtils.findRequires(this.query, FacetGroupsDisjunction.class)
-				.forEach(it -> {
-					final String reqReferenceName = it.getReferenceName();
-					this.facetGroupDisjunction.put(
-						reqReferenceName,
-						new FacetFilterBy(
-							it.getFacetGroups().orElse(null)
-						)
-					);
-				});
+			this.facetGroupDisjunction = collectFacetGroupSettings(FacetGroupsDisjunction.class);
 		}
-		return ofNullable(this.facetGroupDisjunction.get(referenceName));
+		return ofNullable(this.facetGroupDisjunction.get(new FacetGroupRelationKey(referenceName, level)));
 	}
 
 	/**
 	 * Returns filter by representing group entity primary keys of
 	 * `referenceName` facets, that are requested to be joined by
 	 * negation (AND NOT) instead of default disjunction (OR).
+	 *
+	 * Negation is the one relation whose level does not change the outcome, and it is therefore honoured at
+	 * **either** level: by De Morgan's laws negating each facet and combining the results with AND (`!a && !b`)
+	 * is the same set as negating the group's own disjunction (`!(a || b)`). A constraint declared at one level is
+	 * consequently returned for the other one too, so that the engine reaches the same answer whichever level the
+	 * code path asking happens to be deciding. The equivalence holds while the *other* relation stays at its
+	 * system default; {@link io.evitadb.api.query.require.FacetCalculationRules} can break it, and a query that
+	 * changes the defaults has to state the level it means.
+	 *
+	 * The three other relations are keyed by reference name **and** level, because for them the two levels are
+	 * genuinely orthogonal.
+	 *
+	 * @param referenceName name of the reference the facets belong to
+	 * @param level         level the relation is being asked about
+	 * @return the settings declared for that reference at either level, empty when none were
 	 */
 	@Nonnull
-	public Optional<FacetFilterBy> getFacetGroupNegation(@Nonnull String referenceName) {
+	public Optional<FacetFilterBy> getFacetGroupNegation(
+		@Nonnull String referenceName,
+		@Nonnull FacetGroupRelationLevel level
+	) {
 		if (this.facetGroupNegation == null) {
-			this.facetGroupNegation = new HashMap<>();
-			QueryUtils.findRequires(this.query, FacetGroupsNegation.class)
-				.forEach(it -> {
-					final String reqReferenceName = it.getReferenceName();
-					this.facetGroupNegation.put(
-						reqReferenceName,
-						new FacetFilterBy(
-							it.getFacetGroups().orElse(null)
-						)
-					);
-				});
+			this.facetGroupNegation = collectFacetGroupSettings(FacetGroupsNegation.class);
 		}
-		return ofNullable(this.facetGroupNegation.get(referenceName));
+		final FacetFilterBy declaredAtTheLevel = this.facetGroupNegation.get(
+			new FacetGroupRelationKey(referenceName, level)
+		);
+		if (declaredAtTheLevel != null) {
+			return of(declaredAtTheLevel);
+		}
+		final FacetGroupRelationLevel otherLevel =
+			level == FacetGroupRelationLevel.WITH_DIFFERENT_FACETS_IN_GROUP ?
+				FacetGroupRelationLevel.WITH_DIFFERENT_GROUPS :
+				FacetGroupRelationLevel.WITH_DIFFERENT_FACETS_IN_GROUP;
+		return ofNullable(this.facetGroupNegation.get(new FacetGroupRelationKey(referenceName, otherLevel)));
 	}
 
 	/**
 	 * Returns filter by representing group entity primary keys of
 	 * `referenceName` facets, that are requested to be calculated in
 	 * exclusive fashion (no other facet from same group is selected).
+	 *
+	 * The settings are keyed by the reference name **and** the {@link FacetGroupRelationLevel} the constraint
+	 * declared, because the two levels are orthogonal - a relation asked for between groups says nothing about
+	 * the relation between the facets inside one group.
+	 *
+	 * @param referenceName name of the reference the facets belong to
+	 * @param level         level the relation is being asked about
+	 * @return the settings declared for that reference at that level, empty when none were
 	 */
 	@Nonnull
-	public Optional<FacetFilterBy> getFacetGroupExclusivity(@Nonnull String referenceName) {
+	public Optional<FacetFilterBy> getFacetGroupExclusivity(
+		@Nonnull String referenceName,
+		@Nonnull FacetGroupRelationLevel level
+	) {
 		if (this.facetGroupExclusivity == null) {
-			this.facetGroupExclusivity = new HashMap<>();
-			QueryUtils.findRequires(this.query, FacetGroupsExclusivity.class)
-				.forEach(it -> {
-					final String reqReferenceName = it.getReferenceName();
-					this.facetGroupExclusivity.put(
-						reqReferenceName,
-						new FacetFilterBy(
-							it.getFacetGroups().orElse(null)
-						)
-					);
-				});
+			this.facetGroupExclusivity = collectFacetGroupSettings(FacetGroupsExclusivity.class);
 		}
-		return ofNullable(this.facetGroupExclusivity.get(referenceName));
+		return ofNullable(this.facetGroupExclusivity.get(new FacetGroupRelationKey(referenceName, level)));
+	}
+
+	/**
+	 * Collects the facet group relation settings of one relation type out of the query, keyed by the reference name
+	 * and the level the constraint declared.
+	 *
+	 * Two constraints of one relation type may address one reference as long as they aim at different levels - that
+	 * is what the levels are for. Two aiming at the same level contradict each other, because only one filter can
+	 * decide which groups the relation applies to, and are refused rather than resolved by whichever the query
+	 * happened to list last.
+	 *
+	 * @param constraintType the relation constraint class to collect
+	 * @return settings of that relation type, keyed by reference name and level
+	 * @throws EvitaInvalidUsageException when one reference is addressed twice at one level with different filters
+	 */
+	@Nonnull
+	private Map<FacetGroupRelationKey, FacetFilterBy> collectFacetGroupSettings(
+		@Nonnull Class<? extends FacetGroupsConstraint> constraintType
+	) {
+		final Map<FacetGroupRelationKey, FacetFilterBy> result = new HashMap<>();
+		for (final FacetGroupsConstraint constraint : QueryUtils.findRequires(this.query, constraintType)) {
+			final FacetGroupRelationKey key = new FacetGroupRelationKey(
+				constraint.getReferenceName(), constraint.getFacetGroupRelationLevel()
+			);
+			final FacetFilterBy settings = new FacetFilterBy(constraint.getFacetGroups().orElse(null));
+			final FacetFilterBy alreadyPresent = result.putIfAbsent(key, settings);
+			if (alreadyPresent != null && !Objects.equals(alreadyPresent.filterBy(), settings.filterBy())) {
+				final String reason = "Facet groups of reference `" + key.referenceName() + "` are addressed twice " +
+					"by `" + constraintType.getSimpleName() + "` at level `" + key.level() + "` with different " +
+					"group filters - state one filter for that level, or aim the second constraint at the other level";
+				throw new EvitaInvalidUsageException(
+					reason + ": " + alreadyPresent.filterBy() + " and " + settings.filterBy() + ".",
+					reason + "."
+				);
+			}
+		}
+		return result;
 	}
 
 	/**
@@ -1282,6 +1537,22 @@ public class EvitaRequest {
 	}
 
 	/**
+	 * Returns TRUE if requirement {@link QueryTelemetry} is present in the query **and** asks for the formula plan
+	 * via its {@link io.evitadb.api.query.require.QueryTelemetryPlan} child. Accessor method caches the found result
+	 * so that consecutive calls of this method are pretty fast.
+	 *
+	 * This is the single guard that keeps plan rendering off every query that did not ask for it - a plain
+	 * `queryTelemetry()` gets its timings and builds no plan structure whatsoever.
+	 */
+	public boolean isQueryTelemetryPlanRequested() {
+		if (this.queryTelemetryPlanRequested == null) {
+			final QueryTelemetry telemetry = QueryUtils.findRequire(this.query, QueryTelemetry.class);
+			this.queryTelemetryPlanRequested = telemetry != null && telemetry.isPlanRequested();
+		}
+		return this.queryTelemetryPlanRequested;
+	}
+
+	/**
 	 * Returns TRUE if requirement {@link PriceHistogram} is present in the query. Accessor method caches the
 	 * found result so that consecutive calls of this method are pretty fast. Read by the filter planner (see
 	 * `PriceListCompositionTerminationVisitor`) at {@code LowestPriceTerminationFormula} construction time to
@@ -1289,8 +1560,12 @@ public class EvitaRequest {
 	 */
 	public boolean isPriceHistogramRequested() {
 		if (this.priceHistogramRequested == null) {
+			// `findRequires` rather than `findRequire`: a duplicated requirement is decided by
+			// `PriceHistogramTranslator`, which runs whatever the query filters on, and the single-result lookup
+			// used here would have thrown `MoreThanSingleResultException` first - but only for queries that carry
+			// a price filter, since this accessor is reached from the price filter translators alone
 			this.priceHistogramRequested =
-				QueryUtils.findRequire(this.query, PriceHistogram.class) != null;
+				!QueryUtils.findRequires(this.query, PriceHistogram.class).isEmpty();
 		}
 		return this.priceHistogramRequested;
 	}
@@ -1363,7 +1638,13 @@ public class EvitaRequest {
 	}
 
 	/**
-	 * Returns default requirements for reference content.
+	 * Returns default requirements for reference content - the context derived from the `referenceContentAll…()`
+	 * requirement that names neither an instance nor any reference. There is at most one such requirement per request:
+	 * duplicates are folded into one by {@link EntityFetchRequire#combineDuplicateRequirements()} before the map is
+	 * built. A default requirement coexisting with reference-name specific ones is not a conflict - it is the
+	 * fallback consulted by {@link #getReferenceEntityFetch()} when no specific requirement claims the reference.
+	 *
+	 * @return the default reference requirement or NULL when the query names every reference it wants explicitly
 	 */
 	@Nullable
 	public RequirementContext getDefaultReferenceRequirement() {
@@ -1372,8 +1653,30 @@ public class EvitaRequest {
 	}
 
 	/**
-	 * Returns requested referenced entity requirements from the input query.
+	 * Returns requested referenced entity requirements from the input query, keyed by reference name.
 	 * Allows traversing through the object relational graph in unlimited depth.
+	 *
+	 * The map holds **one requirement per reference name**. The `referenceContent` requirements of the query are
+	 * folded by key first (see {@link EntityFetchRequire#combineDuplicateRequirements()}), which leaves at most one
+	 * requirement per *(instance name, name set)* key; requirements whose name sets merely **overlap** survive that
+	 * fold as separate requirements and are reconciled here: each one is projected onto every name it lists
+	 * ({@link ReferenceContent#forReferenceName(String)}) and the projections sharing a name are folded into one
+	 * through {@link ReferenceContent#combineWith(EntityContentRequire)}. So `referenceContent("a", "b")` written
+	 * beside `referenceContent("b", "c")` fetches `b` with the union of both bodies, and only a genuine
+	 * disagreement inside a shared name - two different `filterBy`, `orderBy` or chunking constraints - is refused
+	 * with an {@link EvitaInvalidUsageException}. A reference named twice **inside one** requirement
+	 * (`referenceContent("brand", "brand")`) folds with itself and claims the reference once.
+	 *
+	 * Requirements carrying an instance name are collected separately into {@link #getNamedReferenceEntityFetch()}
+	 * and the instance-less catch-all into {@link #getDefaultReferenceRequirement()}.
+	 *
+	 * All three lookups are published together, once the whole query has been walked without a conflict. A refused
+	 * query therefore leaves the request untouched and raises the very same usage exception on every call, instead
+	 * of reporting an internal error over the remains of the first, aborted attempt.
+	 *
+	 * @return map of reference name to the single requirement context that applies to it
+	 * @throws EvitaInvalidUsageException when two `referenceContent` requirements claiming one reference disagree on
+	 *                                    the `filterBy`, `orderBy` or chunking constraint applied to it
 	 */
 	@Nonnull
 	public Map<String, RequirementContext> getReferenceEntityFetch() {
@@ -1390,50 +1693,83 @@ public class EvitaRequest {
 						ReferenceContent.class,
 						SeparateEntityContentRequireContainer.class
 					);
-				this.entityReference = !referenceContent.isEmpty();
 
-				// find default requirement (no instance name, no reference names)
+				// find default requirement (no instance name, no reference names) - after the reduction performed by
+				// getEntityRequirement() there can be at most one, a second one is a programming error
 				RequirementContext defaultReq = null;
+				ReferenceContent defaultRefContent = null;
 				for (final ReferenceContent rc : referenceContent) {
 					if (rc.getInstanceName() == null &&
 						ArrayUtils.isEmpty(rc.getReferenceNames())) {
+						if (defaultRefContent != null) {
+							throw new GenericEvitaInternalError(
+								"Duplicate default reference content requirement survived the requirement " +
+									"reduction: " + defaultRefContent + " and " + rc + "!",
+								"Duplicate default reference content requirement found in the query!"
+							);
+						}
+						defaultRefContent = rc;
 						defaultReq = getRequirementContext(
 							rc, rc.getAttributeContent().orElse(null)
 						);
-						break;
 					}
 				}
-				this.defaultReferenceRequirement = defaultReq;
-
-				// build the requirements map
-				final Map<String, RequirementContext> result =
-					CollectionUtils.createHashMap(referenceContent.size());
+				// build the requirements maps into locals - the fields are published only once the whole loop
+				// succeeded, so a refused request reproduces the very same usage exception on every call
+				final Map<String, ReferenceContent> foldedPerName =
+					CollectionUtils.createLinkedHashMap(referenceContent.size());
+				Map<ReferenceContentKey, RequirementContext> namedResult = null;
 				for (final ReferenceContent rc : referenceContent) {
 					final String instanceName = rc.getInstanceName();
 					if (instanceName != null) {
 						// named reference
-						if (this.namedEntityFetchRequirements == null) {
-							this.namedEntityFetchRequirements = new TreeMap<>();
+						if (namedResult == null) {
+							namedResult = new TreeMap<>();
 						}
-						this.namedEntityFetchRequirements.put(
-							new ReferenceContentKey(instanceName, rc.getReferenceName()),
-							getRequirementContext(
-								rc, rc.getAttributeContent().orElse(null)
-							)
-						);
-					} else {
-						// unnamed reference - add each reference name
-						final String[] refNames = rc.getReferenceNames();
-						if (refNames.length > 0) {
-							final RequirementContext ctx = getRequirementContext(
-								rc, rc.getAttributeContent().orElse(null)
+						// after the reduction there can be at most one requirement per (instance, reference) key
+						final RequirementContext previouslyNamed =
+							namedResult.put(
+								new ReferenceContentKey(instanceName, rc.getReferenceName()),
+								getRequirementContext(
+									rc, rc.getAttributeContent().orElse(null)
+								)
 							);
-							for (final String refName : refNames) {
-								result.put(refName, ctx);
-							}
+						if (previouslyNamed != null) {
+							throw new GenericEvitaInternalError(
+								"Duplicate reference content requirement for instance `" + instanceName +
+									"` and reference `" + rc.getReferenceName() + "` survived the requirement " +
+									"reduction: " + rc + "!",
+								"Duplicate named reference content requirement found in the query!"
+							);
+						}
+					} else {
+						// unnamed reference - project the requirement onto each name it lists and fold the
+						// projections sharing a name, so that requirements with overlapping name sets contribute
+						// to the shared reference instead of one of them silently winning it. A name repeated
+						// inside a single requirement folds with itself and claims the reference once.
+						for (final String refName : rc.getReferenceNames()) {
+							final ReferenceContent projection = rc.forReferenceName(refName);
+							foldedPerName.compute(
+								refName,
+								(k, alreadyFolded) -> alreadyFolded == null
+									? projection
+									: alreadyFolded.combineWith(projection)
+							);
 						}
 					}
 				}
+				final Map<String, RequirementContext> result =
+					CollectionUtils.createHashMap(foldedPerName.size());
+				for (final Map.Entry<String, ReferenceContent> entry : foldedPerName.entrySet()) {
+					final ReferenceContent folded = entry.getValue();
+					result.put(
+						entry.getKey(),
+						getRequirementContext(folded, folded.getAttributeContent().orElse(null))
+					);
+				}
+				this.entityReference = !referenceContent.isEmpty();
+				this.defaultReferenceRequirement = defaultReq;
+				this.namedEntityFetchRequirements = namedResult;
 				this.entityFetchRequirements = result;
 				this.referenceKeyNarrowing = computeReferenceKeyNarrowing(referenceContent, defaultReq != null);
 			}
@@ -1459,6 +1795,114 @@ public class EvitaRequest {
 		}
 		return Objects.requireNonNullElse(this.referenceKeyNarrowing, Collections.emptyMap());
 	}
+
+	/**
+	 * Resolves the key narrowing used for decoding against the owner's schema. A reference ordered by a
+	 * referenced-entity predecessor needs every row of that name to resolve its order, even if the filter hides
+	 * some of those rows from the result.
+	 *
+	 * @param schema entity schema used to resolve the ordered attributes, or null when no schema is available
+	 * @return narrowed keys of the references that can be decoded by key
+	 */
+	@Nonnull
+	public Map<String, int[]> getReferenceKeyNarrowing(@Nullable EntitySchemaContract schema) {
+		return getReferenceKeyNarrowing(schema, getNamedReferenceEntityFetch());
+	}
+
+	/**
+	 * Resolves decode narrowing using the named requirements the reference fetcher will apply.
+	 * Enrichment can carry aliases from an earlier request alongside the ones declared by this request.
+	 *
+	 * @param schema current owner schema used to resolve the ordered attributes, or null without schema context
+	 * @param namedRequirements effective named requirements, including any aliases carried during enrichment
+	 * @return narrowed keys of the references that can be decoded by key
+	 */
+	@Nonnull
+	public Map<String, int[]> getReferenceKeyNarrowing(
+		@Nullable EntitySchemaContract schema,
+		@Nonnull Map<ReferenceContentKey, RequirementContext> namedRequirements
+	) {
+		final Map<String, int[]> narrowing = getReferenceKeyNarrowing();
+		if (schema == null || narrowing.isEmpty()) {
+			return narrowing;
+		}
+		final boolean cacheable = namedRequirements == getNamedReferenceEntityFetch();
+		final SchemaReferenceKeyNarrowing cached = this.schemaReferenceKeyNarrowing;
+		if (cacheable && cached != null && cached.schema() == schema) {
+			return cached.keys();
+		}
+		final Map<String, RequirementContext> unnamed = getReferenceEntityFetch();
+		Map<String, int[]> adjusted = null;
+		for (final String name : narrowing.keySet()) {
+			final ReferenceSchemaContract reference = schema.getReference(name).orElse(null);
+			if (reference != null && (requiresFullReferenceList(unnamed.get(name), reference) ||
+				requiresFullReferenceList(name, reference, namedRequirements))) {
+				if (adjusted == null) {
+					adjusted = new HashMap<>(narrowing);
+				}
+				adjusted.remove(name);
+			}
+		}
+		final Map<String, int[]> result = adjusted == null ? narrowing : Map.copyOf(adjusted);
+		if (cacheable) {
+			this.schemaReferenceKeyNarrowing = new SchemaReferenceKeyNarrowing(schema, result);
+		}
+		return result;
+	}
+
+	/**
+	 * Checks the effective aliases of a reference for predecessor ordering.
+	 *
+	 * @param name reference name whose decode narrowing is being resolved
+	 * @param reference schema declaring the reference attributes
+	 * @param namedRequirements effective named requirements for this fetch
+	 * @return true when an alias needs every row of the reference
+	 */
+	private static boolean requiresFullReferenceList(
+		@Nonnull String name,
+		@Nonnull ReferenceSchemaContract reference,
+		@Nonnull Map<ReferenceContentKey, RequirementContext> namedRequirements
+	) {
+		for (final Map.Entry<ReferenceContentKey, RequirementContext> entry : namedRequirements.entrySet()) {
+			if (name.equals(entry.getKey().referenceName()) && requiresFullReferenceList(entry.getValue(), reference)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Checks whether this reference content orders by an attribute carrying a referenced-entity predecessor.
+	 * Ordering inside entity or group properties uses a different schema.
+	 *
+	 * @param requirement reference content context, or null when the reference was not requested here
+	 * @param reference schema declaring the reference attributes
+	 * @return true when decoding must retain every row of the reference
+	 */
+	private static boolean requiresFullReferenceList(
+		@Nullable RequirementContext requirement,
+		@Nonnull ReferenceSchemaContract reference
+	) {
+		return requirement != null && requirement.orderBy() != null && !QueryUtils.findConstraints(
+			requirement.orderBy(),
+			constraint -> constraint instanceof AttributeNatural natural &&
+				reference.getAttribute(natural.getAttributeName())
+					.map(attribute -> ReferencedEntityPredecessor.class.equals(attribute.getPlainType()))
+					.orElse(false),
+			constraint -> constraint instanceof EntityProperty || constraint instanceof EntityGroupProperty
+		).isEmpty();
+	}
+
+	/**
+	 * Memoizes the decode narrowing for the schema used by the current fetch.
+	 *
+	 * @param schema entity schema whose attribute types determined the narrowing
+	 * @param keys narrowing by reference name
+	 */
+	private record SchemaReferenceKeyNarrowing(
+		@Nonnull EntitySchemaContract schema,
+		@Nonnull Map<String, int[]> keys
+	) {}
 
 	/**
 	 * Works out which reference names every requirement asking for them bounds to an exact set of referenced entity
@@ -1574,7 +2018,14 @@ public class EvitaRequest {
 	/**
 	 * Returns requested referenced entity requirements with instance name from the input query.
 	 * Allows traversing through the object relational graph in unlimited depth.
+	 *
+	 * The map holds **one requirement per (instance name, reference name) key** - requirements sharing a key are
+	 * folded into one by {@link EntityFetchRequire#combineDuplicateRequirements()} before the map is built, so two
+	 * aliases of the same reference stay two independent entries while two occurrences of one alias become one.
+	 *
+	 * @return map of the instance/reference key to the single requirement context that applies to it
 	 */
+	@Internal("use getReferenceEntityFetch() for the requirements a query states")
 	@Nonnull
 	public Map<ReferenceContentKey, RequirementContext> getNamedReferenceEntityFetch() {
 		if (this.entityFetchRequirements == null) {
@@ -1600,7 +2051,15 @@ public class EvitaRequest {
 	}
 
 	/**
-	 * Returns {@link HierarchyWithin} query
+	 * Returns the {@link HierarchyWithin} query restricting the hierarchy of `referenceName`, or `null` when the
+	 * query restricts none. The result seeds the computation of hierarchy statistics, which can be based on exactly
+	 * one hierarchy filter - a query that restricts one hierarchy by two contradicting constraints is therefore
+	 * refused here rather than described by statistics matching only one of them. Note that the filter itself stays
+	 * legal: only asking for the statistics of an ambiguously restricted hierarchy is not.
+	 *
+	 * @param referenceName the reference whose hierarchy filter is looked up, `null` for the queried entity itself
+	 * @return the single hierarchy filter aimed at that target, or `null` when there is none
+	 * @throws EvitaInvalidUsageException when the query restricts the target's hierarchy by two different constraints
 	 */
 	@Nullable
 	public HierarchyFilterConstraint getHierarchyWithin(@Nullable String referenceName) {
@@ -1613,11 +2072,37 @@ public class EvitaRequest {
 						this.query.getFilterBy(),
 						HierarchyFilterConstraint.class
 					)
-					.forEach(it -> this.hierarchyWithin.put(it.getReferenceName().orElse(null), it));
+					.forEach(
+						it -> this.hierarchyWithin
+							.computeIfAbsent(it.getReferenceName().orElse(null), s -> new ArrayList<>(2))
+							.add(it)
+					);
 			}
 			this.requiredWithinHierarchy = true;
 		}
-		return this.hierarchyWithin == null ? null : this.hierarchyWithin.get(referenceName);
+		final List<HierarchyFilterConstraint> constraints = this.hierarchyWithin == null ?
+			null : this.hierarchyWithin.get(referenceName);
+		if (constraints == null || constraints.isEmpty()) {
+			return null;
+		}
+		final HierarchyFilterConstraint theConstraint = constraints.get(0);
+		for (int i = 1; i < constraints.size(); i++) {
+			final HierarchyFilterConstraint anotherConstraint = constraints.get(i);
+			if (!theConstraint.equals(anotherConstraint)) {
+				// the statistics of a single hierarchy are computed from exactly one hierarchy filter, while the
+				// filter planner translates every one of them - returning either would make the extra result
+				// disagree with the record set it is supposed to describe
+				final String reason = "Statistics of " +
+					(referenceName == null ?
+						"the queried entity's own hierarchy" : "the hierarchy of reference `" + referenceName + "`") +
+					" are requested while the query restricts that hierarchy by two different constraints - " +
+					"the statistics can be computed from only one of them";
+				throw new EvitaInvalidUsageException(
+					reason + ": " + theConstraint + " and " + anotherConstraint + ".", reason + "."
+				);
+			}
+		}
+		return theConstraint;
 	}
 
 	/**
@@ -1625,6 +2110,18 @@ public class EvitaRequest {
 	 * and entity `requirements`. The copy will share already resolved
 	 * and memoized values of this request except those that relate to
 	 * the changed entity type and requirements.
+	 *
+	 * The passed requirements are **reduced** in the copy - duplicate content requirements of the same kind are
+	 * folded into one by {@link EntityFetchRequire#combineDuplicateRequirements()}, so the derived request is
+	 * described by at most one requirement of each kind. This is where a nested fetch scope (the `entityFetch`
+	 * written inside a {@link ReferenceContent}, for instance) gets reduced, since the fold applied to the outer
+	 * container is shallow.
+	 *
+	 * @param entityType   the new entity type (may be null)
+	 * @param requirements the entity fetch requirements for the derived request
+	 * @return a new request fetching `requirements` for `entityType`
+	 * @throws EvitaInvalidUsageException when two of the passed requirements address the same thing but contradict
+	 *                                    each other
 	 */
 	@Nonnull
 	public EvitaRequest deriveCopyWith(
@@ -1644,6 +2141,17 @@ public class EvitaRequest {
 	 * and entity `requirements`. The copy will share already resolved
 	 * and memoized values of this request except those that relate to
 	 * the changed entity type and requirements.
+	 *
+	 * The passed requirements are **reduced** in the copy exactly as in
+	 * {@link #deriveCopyWith(String, EntityFetchRequire)}.
+	 *
+	 * @param entityType   the new entity type (may be null)
+	 * @param filterBy     optional filter constraints override
+	 * @param orderBy      optional order constraints override
+	 * @param requirements the entity fetch requirements for the derived request
+	 * @return a new request fetching `requirements` for `entityType` under the passed filter and order
+	 * @throws EvitaInvalidUsageException when two of the passed requirements address the same thing but contradict
+	 *                                    each other
 	 */
 	@Nonnull
 	public EvitaRequest deriveCopyWith(
@@ -1659,10 +2167,45 @@ public class EvitaRequest {
 	}
 
 	/**
+	 * Derives a content request with explicit searched and admitted scopes, without reading a scope from its filter.
+	 * Other metadata and requirement reduction follow
+	 * {@link #deriveCopyWith(String, FilterBy, OrderBy, EntityFetchRequire)}.
+	 *
+	 * @param entityType entity type of the copy
+	 * @param filterBy body metadata filter, NULL to retain the source filter
+	 * @param orderBy ordering override
+	 * @param requirements entity content to fetch
+	 * @param scopes scopes searched for bodies
+	 * @param requestedScopes scopes admitted below the bodies
+	 * @return the derived content request
+	 */
+	@Nonnull
+	public EvitaRequest deriveCopyWithScopes(
+		@Nullable String entityType,
+		@Nullable FilterBy filterBy,
+		@Nullable OrderBy orderBy,
+		@Nonnull EntityFetchRequire requirements,
+		@Nonnull Set<Scope> scopes,
+		@Nonnull Set<Scope> requestedScopes
+	) {
+		return new EvitaRequest(this, entityType, filterBy, orderBy, requirements, scopes, requestedScopes);
+	}
+
+	/**
 	 * Method creates copy of this request with changed `entityType`
 	 * and `filterConstraint`. The copy will share already resolved
 	 * and memoized values of this request except those that relate
 	 * to the changed entity type and the filtering constraints.
+	 *
+	 * The iteration order of `scopes` becomes the requested order of the copy, which a unique lookup
+	 * prefers the earlier scopes by - pass an ordered set when the order matters. An explicit locale wins;
+	 * otherwise the nested filter's own opinion takes precedence over the enclosing request's locale.
+	 *
+	 * The filter of the copy holds `scope(scopes)` at its own level and retains every `inScope` and every scope of a
+	 * separate entity level. Translators decide how each retained container applies in the searched scopes.
+	 * Requested scopes are the inherited ones united with the searched scopes - a `scope(...)` of the filter plays no
+	 * part in them, a caller honouring it passes it to
+	 * {@link #deriveCopyWith(String, FilterBy, OrderBy, Locale, Set, Set)}.
 	 */
 	@Nonnull
 	public EvitaRequest deriveCopyWith(
@@ -1672,11 +2215,40 @@ public class EvitaRequest {
 		@Nullable Locale locale,
 		@Nonnull Set<Scope> scopes
 	) {
+		final Set<Scope> inheritedRequestedScopes = getRequestedScopes();
+		return deriveCopyWith(
+			entityType, filterConstraint, orderConstraint, locale, scopes,
+			inheritedRequestedScopes.containsAll(scopes) ?
+				inheritedRequestedScopes : CollectionUtils.combine(inheritedRequestedScopes, scopes)
+		);
+	}
+
+	/**
+	 * Derives a request searching the passed scopes while admitting `inScope` containers from the requested scopes.
+	 * Scope enforcement replaces only scopes of this entity level and retains all other filter constraints.
+	 *
+	 * @param entityType the entity type of the copy
+	 * @param filterConstraint the filter to copy, NULL for an otherwise unrestricted filter
+	 * @param orderConstraint the ordering of the copy
+	 * @param locale the explicit locale override, NULL to inherit the resolved locale
+	 * @param scopes the searched scopes, in the order preferred by unique lookups
+	 * @param requestedScopes the scopes an `inScope` of the filter may name
+	 * @return the derived request
+	 */
+	@Nonnull
+	public EvitaRequest deriveCopyWith(
+		@Nonnull String entityType,
+		@Nullable FilterBy filterConstraint,
+		@Nullable OrderBy orderConstraint,
+		@Nullable Locale locale,
+		@Nonnull Set<Scope> scopes,
+		@Nonnull Set<Scope> requestedScopes
+	) {
 		final EntityScope enforcedScope = scope(scopes.toArray(Scope[]::new));
 		final FilterBy filterBy = filterConstraint == null ?
 			filterBy(enforcedScope) :
 			(FilterBy) ConstraintCloneVisitor.clone(filterConstraint, new ScopeEnforcer(enforcedScope));
-		return new EvitaRequest(
+		final EvitaRequest copy = new EvitaRequest(
 			this,
 			entityType,
 			filterBy,
@@ -1684,20 +2256,27 @@ public class EvitaRequest {
 			locale,
 			scopes
 		);
+		copy.requestedScopes = requestedScopes;
+		return copy;
 	}
 
 	/**
-	 * Retrieves the set of scopes associated with the current query.
+	 * Retrieves the scopes associated with the current query, answering membership only - see
+	 * {@link #getScopesAsArray()} for the order a unique lookup prefers them in.
 	 * If the scopes have not been initialized, it attempts to find the required
 	 * scopes from the query, falling back to the default scopes if none are found.
 	 *
-	 * @return an EnumSet of Scope objects representing the scopes for the current query
+	 * @return the {@link Scope}s the current query searches; the iteration order is not meaningful
 	 */
 	@Nonnull
 	public Set<Scope> getScopes() {
 		if (this.scopes == null || this.scopesAsArray == null) {
-			this.scopesAsArray = ofNullable(QueryUtils.findFilter(this.query, EntityScope.class))
-				.map(it -> it.getScope().toArray(Scope[]::new))
+			// a `scope(...)` nested in `referenceHaving`, `entityHaving` or another separate container targets the entities
+			// that container reaches, never the queried ones - the lookup stops at its boundary
+			this.scopesAsArray = ofNullable(
+					QueryUtils.findFilter(this.query, EntityScope.class, SeparateEntityScopeContainer.class)
+				)
+				.map(EntityScope::getScopesInRequestedOrder)
 				.orElse(Scope.DEFAULT_SCOPES);
 			final EnumSet<Scope> theScopes = EnumSet.noneOf(Scope.class);
 			Collections.addAll(theScopes, this.scopesAsArray);
@@ -1707,10 +2286,24 @@ public class EvitaRequest {
 	}
 
 	/**
-	 * Retrieves an array representation of the scopes.
+	 * Returns the scopes an `inScope` of this request's filter may name. Unlike {@link #getScopes()}, which selects
+	 * the scopes searched in this pass, these scopes retain the enclosing query's admission of other scopes.
+	 *
+	 * @return the requested filter scopes, or the searched scopes when no separate set was supplied
+	 */
+	@Nonnull
+	public Set<Scope> getRequestedScopes() {
+		return this.requestedScopes == null ? getScopes() : this.requestedScopes;
+	}
+
+	/**
+	 * Retrieves the scopes in the order the query requested them in `scope(...)`, each once.
 	 * Internally, it initializes the scopes by calling the getScopes() method.
 	 *
-	 * @return an array of Scope objects representing the initialized scopes.
+	 * The order is meaningful, unlike the order of {@link #getScopes()}: a lookup by a unique value that lives in
+	 * several requested scopes walks this array and prefers the scope listed first.
+	 *
+	 * @return the requested scopes in the requested order
 	 */
 	@Nonnull
 	public Scope[] getScopesAsArray() {
@@ -1723,6 +2316,8 @@ public class EvitaRequest {
 	 * Internal method that consults input query and initializes pagination information.
 	 * If there is no pagination in the input query, first page with
 	 * size of 20 records is used as default.
+	 *
+	 * @throws EvitaInvalidUsageException when the query carries both `page` and `strip`
 	 */
 	private void initPagination() {
 		final Optional<Page> page = ofNullable(
@@ -1737,6 +2332,15 @@ public class EvitaRequest {
 				SeparateEntityContentRequireContainer.class
 			)
 		);
+		if (page.isPresent() && strip.isPresent()) {
+			// the two are irreconcilable by construction - each of them selects a different `ResultForm`, so there is
+			// no combined answer to give and picking either one silently discards what the query asked for
+			final String reason = "Query cannot combine `page` and `strip` - each of them selects a different form " +
+				"of the result, so exactly one of them may be present";
+			throw new EvitaInvalidUsageException(
+				reason + ": " + page.get() + " and " + strip.get() + ".", reason + "."
+			);
+		}
 		if (page.isPresent()) {
 			final Page thePage = page.get();
 			this.limit = thePage.getPageSize();
@@ -1896,6 +2500,21 @@ public class EvitaRequest {
 	}
 
 	/**
+	 * Identifies the facet group relation settings of one reference at one {@link FacetGroupRelationLevel}. The two
+	 * levels are orthogonal - a relation declared between groups says nothing about the relation between the facets
+	 * inside a single group - so the level is part of the key rather than something the settings are read without.
+	 *
+	 * @param referenceName name of the reference whose facets the relation applies to
+	 * @param level         level the relation was declared at
+	 */
+	public record FacetGroupRelationKey(
+		@Nonnull String referenceName,
+		@Nonnull FacetGroupRelationLevel level
+	) {
+
+	}
+
+	/**
 	 * Represents a ConditionalGap with a specified size and an
 	 * associated expression.
 	 *
@@ -1916,33 +2535,47 @@ public class EvitaRequest {
 	}
 
 	/**
-	 * ScopeEnforcer is a private static class that enforces a specific {@link EntityScope}
-	 * and ensures it is added to filterBy constraint.
+	 * Copies a filter for a request of the enforced scopes. The root of the copy is always a {@link FilterBy} holding
+	 * the enforced scope exactly once, in place of the `scope(...)` of the filter when it names one.
+	 *
+	 * Every `inScope` is retained for translation in the searched scopes. A `scope(...)` below a separate entity
+	 * container belongs to the entity that container reaches and is retained at any depth.
 	 */
 	@RequiredArgsConstructor
 	private static class ScopeEnforcer implements
 		BiFunction<ConstraintCloneVisitor, Constraint<?>, Constraint<?>> {
+		/**
+		 * The scope the copy of the filter holds.
+		 */
 		private final EntityScope enforcedScope;
+		/**
+		 * Whether the copied filter names a `scope(...)` at its own level, which the enforced scope replaced.
+		 */
 		private boolean scopeFound;
 
 		@Nullable
 		@Override
 		public Constraint<?> apply(
-			ConstraintCloneVisitor constraintCloneVisitor,
-			Constraint<?> constraint
+			@Nonnull ConstraintCloneVisitor visitor,
+			@Nonnull Constraint<?> constraint
 		) {
 			if (constraint instanceof EntityScope) {
+				// a scope below a separate container targets the entity it reaches, never this request's entity
+				if (visitor.isWithin(SeparateEntityScopeContainer.class)) {
+					return constraint;
+				}
 				this.scopeFound = true;
 				return this.enforcedScope;
-			} else if (constraint instanceof FilterBy && !this.scopeFound) {
-				constraintCloneVisitor.addOnCurrentLevel(this.enforcedScope);
-				return constraint;
-			} else if (constraint instanceof FilterInScope fis) {
-				// when the `inScope` doesn't match the enforced scope, exclude the container with its contents
-				return this.enforcedScope.getScope().contains(fis.getScope()) ? fis : null;
-			} else {
-				return constraint;
+			} else if (constraint instanceof FilterBy filterBy) {
+				// the children first, only they tell whether the filter names a scope - and the scope cannot be added
+				// on the current level of the visitor, because at the root it has none and would take it for the result
+				final List<Constraint<?>> children = visitor.analyseChildren(filterBy);
+				if (!this.scopeFound) {
+					children.add(0, this.enforcedScope);
+				}
+				return new FilterBy(children.toArray(FilterConstraint[]::new));
 			}
+			return constraint;
 		}
 	}
 
@@ -1952,6 +2585,7 @@ public class EvitaRequest {
 	 * @param instanceName  optional name of the reference content instance
 	 * @param referenceName name of the reference
 	 */
+	@Internal("the key type of the named requirement map; not part of the request contract")
 	public record ReferenceContentKey(
 		@Nullable String instanceName,
 		@Nonnull String referenceName

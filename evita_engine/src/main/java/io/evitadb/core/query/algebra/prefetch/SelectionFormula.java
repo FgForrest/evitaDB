@@ -39,7 +39,7 @@ import io.evitadb.core.query.algebra.price.predicate.PriceAmountPredicate;
 import io.evitadb.core.query.algebra.utils.FormulaFactory;
 import io.evitadb.core.query.algebra.utils.visitor.FormulaFinder;
 import io.evitadb.core.query.algebra.utils.visitor.FormulaFinder.LookUp;
-import io.evitadb.core.query.extraResult.translator.histogram.producer.PriceHistogramComputer;
+import io.evitadb.core.query.filter.translator.price.alternative.SellingPriceAvailableBitmapFilter;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.price.model.priceRecord.PriceRecordContract;
 import io.evitadb.utils.Assert;
@@ -67,6 +67,9 @@ import java.util.Optional;
  * the underlying data store anyway, so when we prefetch it - we may avoid expensive bitmap joins to check additional
  * constraints of the request.
  *
+ * For price histograms, the wrapper uses a collecting prefetch filter when its context matches the delegate's
+ * conjunction. Otherwise it forwards variant observations from the delegate's inner price accessors.
+ *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
 public class SelectionFormula extends AbstractFormula implements ChildrenDependentFormula, FilteredPriceRecordAccessor, FilteredOutPriceRecordAccessor, RequirementsDefiner {
@@ -93,9 +96,7 @@ public class SelectionFormula extends AbstractFormula implements ChildrenDepende
 	 */
 	@Nullable private Collection<FilteredPriceRecordAccessor> memoizedInnerAccessors;
 	/**
-	 * Memoized result of {@link #exposesPerInnerRecordHistogramRecords()}. Both inputs to the answer —
-	 * the delegate tree shape and each inner LP's final `collectPerInnerRecordPrices` flag — are
-	 * immutable after construction, so the boolean is computed at most once per instance.
+	 * Memoized histogram capability of the active prefetch filter or the delegate's inner accessors.
 	 */
 	@Nullable private Boolean memoizedExposesPerInnerRecordHistogramRecords;
 	/**
@@ -171,181 +172,165 @@ public class SelectionFormula extends AbstractFormula implements ChildrenDepende
 		return "APPLY PREDICATE ON PREFETCHED ENTITIES IF POSSIBLE";
 	}
 
+	/**
+	 * Reads the requested price predicate from the active filter.
+	 *
+	 * @return the price predicate, or `null` when no accessor supplies one
+	 */
 	@Nullable
 	@Override
 	public PriceAmountPredicate getRequestedPredicate() {
 		if (this.memoizedPredicate == null) {
 			Assert.isPremiseValid(this.executionContext != null, "The formula hasn't been initialized!");
-			// if the entities were prefetched we passed the "is it worthwhile" check
-			this.memoizedPredicate = Optional.ofNullable(this.executionContext.getPrefetchedEntities())
-				// ask the alternative solution for filtered price records
-				.map(it ->
-					this.alternative instanceof FilteredOutPriceRecordAccessor ?
-						((FilteredOutPriceRecordAccessor) this.alternative).getRequestedPredicate() :
-						PriceAmountPredicate.ALL
-				)
-				// otherwise collect the filtered records from the delegate
-				.orElseGet(() -> {
-					// collect all FilteredPriceRecordAccessor that were involved in computing delegate result
-					final Collection<FilteredOutPriceRecordAccessor> filteredOutPriceRecordAccessors = FormulaFinder.findAmongChildren(
-						this, FilteredOutPriceRecordAccessor.class, LookUp.SHALLOW
-					);
-					// all accessors must have the same predicate
-					PriceAmountPredicate predicate = null;
-					for (FilteredOutPriceRecordAccessor filteredOutPriceRecordAccessor : filteredOutPriceRecordAccessors) {
-						if (predicate == null) {
-							predicate = filteredOutPriceRecordAccessor.getRequestedPredicate();
-						} else {
-							Assert.isPremiseValid(
-								Objects.equals(predicate, filteredOutPriceRecordAccessor.getRequestedPredicate()),
-								"All filtered out price record accessors must have the same predicate!"
-							);
-						}
+			if (this.executionContext.isPrefetchExecution()) {
+				this.memoizedPredicate = this.alternative instanceof FilteredOutPriceRecordAccessor accessor ?
+					accessor.getRequestedPredicate() : PriceAmountPredicate.ALL;
+			}
+			if (this.memoizedPredicate == null) {
+				final Collection<FilteredOutPriceRecordAccessor> accessors = FormulaFinder.findAmongChildren(
+					this, FilteredOutPriceRecordAccessor.class, LookUp.SHALLOW
+				);
+				PriceAmountPredicate predicate = null;
+				for (final FilteredOutPriceRecordAccessor accessor : accessors) {
+					if (predicate == null) {
+						predicate = accessor.getRequestedPredicate();
+					} else {
+						Assert.isPremiseValid(
+							Objects.equals(predicate, accessor.getRequestedPredicate()),
+							"All filtered out price record accessors must have the same predicate!"
+						);
 					}
-					return predicate;
-				});
+				}
+				this.memoizedPredicate = predicate;
+			}
 		}
 		return this.memoizedPredicate;
 	}
 
+	/**
+	 * Collects the keys excluded by the active price filter.
+	 *
+	 * @return a formula for the keys excluded by the price predicate
+	 */
 	@Nonnull
 	@Override
 	public Formula getCloneWithPricePredicateFilteredOutResults() {
 		if (this.memoizedClone == null) {
 			Assert.isPremiseValid(this.executionContext != null, "The formula hasn't been initialized!");
-			// if the entities were prefetched we passed the "is it worthwhile" check
-			this.memoizedClone = Optional.ofNullable(this.executionContext.getPrefetchedEntities())
-				// ask the alternative solution for filtered price records
-				.map(it ->
-					this.alternative instanceof FilteredOutPriceRecordAccessor ?
-						((FilteredOutPriceRecordAccessor) this.alternative).getCloneWithPricePredicateFilteredOutResults() :
-						EmptyFormula.INSTANCE
-				)
-				// otherwise collect the filtered records from the delegate
-				.orElseGet(() -> {
-					// collect all FilteredPriceRecordAccessor that were involved in computing delegate result
-					final Collection<FilteredOutPriceRecordAccessor> accessors = FormulaFinder.findAmongChildren(
-						this, FilteredOutPriceRecordAccessor.class, LookUp.SHALLOW
-					);
-					final Formula[] filteredOutRecords = new Formula[accessors.size()];
-					int index = 0;
-					for (FilteredOutPriceRecordAccessor accessor : accessors) {
-						filteredOutRecords[index++] = accessor.getCloneWithPricePredicateFilteredOutResults();
-					}
-					return FormulaFactory.or(filteredOutRecords);
-				});
+			if (this.executionContext.isPrefetchExecution()) {
+				this.memoizedClone = this.alternative instanceof FilteredOutPriceRecordAccessor accessor ?
+					accessor.getCloneWithPricePredicateFilteredOutResults() : EmptyFormula.INSTANCE;
+			} else {
+				final Collection<FilteredOutPriceRecordAccessor> accessors = FormulaFinder.findAmongChildren(
+					this, FilteredOutPriceRecordAccessor.class, LookUp.SHALLOW
+				);
+				final Formula[] filteredOutRecords = new Formula[accessors.size()];
+				int index = 0;
+				for (final FilteredOutPriceRecordAccessor accessor : accessors) {
+					filteredOutRecords[index++] = accessor.getCloneWithPricePredicateFilteredOutResults();
+				}
+				this.memoizedClone = FormulaFactory.or(filteredOutRecords);
+			}
 		}
 		return this.memoizedClone;
 	}
 
+	/**
+	 * Provides the selling-price records from the same route as the filter bitmap.
+	 *
+	 * @param context current execution context
+	 * @return the records supplied by the active filter
+	 */
 	@Nonnull
 	@Override
 	public FilteredPriceRecords getFilteredPriceRecords(@Nonnull QueryExecutionContext context) {
-		// if the entities were prefetched we passed the "is it worthwhile" check
-		return Optional.ofNullable(this.executionContext.getPrefetchedEntities())
-			// ask the alternative solution for filtered price records
-			.map(it -> {
-					if (this.alternative instanceof FilteredPriceRecordAccessor fpra) {
-						return fpra.getFilteredPriceRecords(context);
-					} else {
-						return new ResolvedFilteredPriceRecords();
-					}
-				}
-			)
-			// otherwise collect the filtered records from the delegate
-			.orElseGet(() -> FilteredPriceRecords.createFromFormulas(this, this.compute(), this.executionContext));
+		if (!this.executionContext.isPrefetchExecution()) {
+			return FilteredPriceRecords.createFromFormulas(this, this.compute(), this.executionContext);
+		}
+		return this.alternative instanceof FilteredPriceRecordAccessor accessor ?
+			accessor.getFilteredPriceRecords(context) : new ResolvedFilteredPriceRecords();
 	}
 
 	/**
-	 * Propagates the histogram side-output capability from inner accessors so {@link PriceHistogramComputer}'s
-	 * per-inner-record path continues to fire even when prefetch wiring (`PriceInPriceListsTranslator`) inserts
-	 * a {@link SelectionFormula} between the histogram and the histogram-aware
-	 * `io.evitadb.core.query.algebra.price.termination.LowestPriceTerminationFormula`. A naive
-	 * top-level-only probe would miss wrapped LPs and incorrectly disable the per-inner-record granularity.
+	 * Tells whether the prefetch alternative can supply selling price records for price sorting.
 	 *
-	 * Semantics are "any-true": this wrapper exposes the side-output when **at least one** inner accessor
-	 * does. A single `SelectionFormula` is inserted above the whole price filter container, so in a catalog
-	 * mixing {@link io.evitadb.api.requestResponse.data.PriceInnerRecordHandling} values its inner accessor
-	 * set legitimately contains both the flagged `LOWEST_PRICE` termination formula and the non-exposing
-	 * `NONE`/`SUM` branches. Under the previous "all-true" rule that mix silently dropped the histogram back
-	 * to per-entity granularity (issue #1433). {@link #getFilteredPriceRecordsForHistogram} therefore returns
-	 * only the *exposing* inners' contribution, and the histogram producer routes every entity not covered by
-	 * it through the per-entity collector.
+	 * @return whether the alternative supplies records for price sorting
+	 */
+	public boolean hasPrefetchedPriceRecordAccessor() {
+		return this.alternative instanceof FilteredPriceRecordAccessor;
+	}
+
+	/**
+	 * Returns the membership of the prefetch filter, for sorting a price branch under a disjunction or negation.
 	 *
-	 * **Prefetch parity**: the probe ignores `isPrefetchExecution()` — both alternative plans (index and
-	 * prefetch) must return the same histogram. `QueryPlanner.verifyConsistentResultsInAllPlans` executes
-	 * the query under the bitmap-favouring *and* the prefetch-favouring policy and compares the whole
-	 * `EvitaResponse`, extra results included, so a divergence raises `InconsistentResultsException` — but
-	 * only when a query enables `VERIFY_ALTERNATIVE_INDEX_RESULTS` **and** `PREFER_PREFETCHING` together.
-	 * The cost of
-	 * running the inner LP's `computeInternal()` on the prefetch path to populate the side-output is
-	 * accepted because histogram queries are inherently expensive; the alternative is silently wrong
-	 * histograms whenever prefetch is enabled.
+	 * @return query entity keys that satisfy the prefetch price filter
+	 */
+	@Nonnull
+	public Bitmap getPrefetchedPriceFilterBitmap() {
+		return this.alternative.filter(this.executionContext);
+	}
+
+	/**
+	 * Exposes per-inner-record histogram observations supplied by the active price filter.
+	 *
+	 * @return whether the active price filter or delegate supplies per-inner-record observations
 	 */
 	@Override
 	public boolean exposesPerInnerRecordHistogramRecords() {
 		if (this.memoizedExposesPerInnerRecordHistogramRecords == null) {
-			this.memoizedExposesPerInnerRecordHistogramRecords = computeExposesPerInnerRecordHistogramRecords();
+			final SellingPriceAvailableBitmapFilter prefetchedFilter = getPrefetchedHistogramFilter();
+			if (prefetchedFilter == null) {
+				this.memoizedExposesPerInnerRecordHistogramRecords =
+					FilteredPriceRecords.anyAccessorExposesPerInnerRecordHistogram(findInnerAccessors());
+			} else {
+				// A short-circuited Boolean branch may still have observations for the histogram.
+				prefetchedFilter.filter(this.executionContext);
+				this.memoizedExposesPerInnerRecordHistogramRecords =
+					prefetchedFilter.exposesPerInnerRecordHistogramRecords();
+			}
 		}
 		return this.memoizedExposesPerInnerRecordHistogramRecords;
 	}
 
 	/**
-	 * One-shot computation backing {@link #exposesPerInnerRecordHistogramRecords()}. Delegates to the
-	 * shared {@link FilteredPriceRecords#anyAccessorExposesPerInnerRecordHistogram(Collection)} probe
-	 * so the rule cannot drift between the wrapper and the histogram producer. An empty inner-accessor
-	 * set returns `false` because there is no histogram-aware LP to forward to — notably, a wrapper
-	 * inserted above a price-free sub-tree must not claim a capability it has no records for.
+	 * Returns the prefetch histogram source when it represents the delegate's price context.
 	 *
-	 * @return `true` iff at least one inner {@link FilteredPriceRecordAccessor} exposes the
-	 *         per-inner-record histogram side-output
+	 * @return the prefetched accessor, or `null` when the delegate supplies histogram observations
 	 */
-	private boolean computeExposesPerInnerRecordHistogramRecords() {
-		return FilteredPriceRecords.anyAccessorExposesPerInnerRecordHistogram(findInnerAccessors());
+	@Nullable
+	private SellingPriceAvailableBitmapFilter getPrefetchedHistogramFilter() {
+		return this.executionContext != null && this.executionContext.isPrefetchExecution()
+			&& this.alternative instanceof SellingPriceAvailableBitmapFilter filter
+			&& filter.collectsPerInnerRecordHistogramPrices() ? filter : null;
 	}
 
 	/**
-	 * Merges the per-inner-record histogram records of the delegate's **histogram-exposing** inner
-	 * accessors into a single flat array. Non-exposing inner accessors (the `NONE` and `SUM` handling
-	 * branches, which have no per-inner-record data points to contribute) are deliberately skipped: the
-	 * entities they cover are picked up by `PriceHistogramComputer`'s per-entity collector pass over
-	 * whatever the returned records did not cover. Calling
-	 * {@link FilteredPriceRecordAccessor#getFilteredPriceRecordsForHistogram} on them here would either
-	 * trip a flag-off LP's guard or contribute raw per-price-id records that inflate the buckets.
+	 * Collects the observations for each inner record from the active route. The histogram collector adds the
+	 * regular selling records of entities without per-inner-record observations.
 	 *
-	 * Always delegates to the inner accessors — even on the prefetch path — so both alternative plans
-	 * produce the same histogram (see the JavaDoc on
-	 * {@link #exposesPerInnerRecordHistogramRecords()}). The inner LP's `compute()` is triggered
-	 * lazily by its own override and populates the side-output regardless of whether
-	 * `SelectionFormula.computeInternal()` short-circuited via the prefetch alternative.
-	 *
-	 * Behaviour matrix:
-	 *
-	 * - no exposing inner accessor → fall back to {@link #getFilteredPriceRecords(QueryExecutionContext)},
-	 *   honouring the default interface contract for non-histogram-aware accessors. Defensive only: the
-	 *   caller probes {@link #exposesPerInnerRecordHistogramRecords()} first;
-	 * - exactly one exposing inner accessor → fast path returns its records directly, without the
-	 *   intermediate array and `System.arraycopy` round-trip;
-	 * - two or more exposing inner accessors → the concatenation is delegated to
-	 *   {@link FilteredPriceRecords#mergePerInnerRecordHistogramRecords(Collection, QueryExecutionContext)}
-	 *   so the algorithm stays in one place.
+	 * @param context current execution context
+	 * @return variant observations, or the ordinary price records when the delegate has no variant accessor
 	 */
 	@Nonnull
 	@Override
 	public FilteredPriceRecords getFilteredPriceRecordsForHistogram(@Nonnull QueryExecutionContext context) {
+		final SellingPriceAvailableBitmapFilter prefetchedFilter = getPrefetchedHistogramFilter();
+		if (prefetchedFilter != null) {
+			return prefetchedFilter.getFilteredPriceRecordsForHistogram(context);
+		}
 		final List<FilteredPriceRecordAccessor> exposingAccessors =
 			FilteredPriceRecords.collectPerInnerRecordHistogramAccessors(findInnerAccessors());
 		if (exposingAccessors.isEmpty()) {
 			return getFilteredPriceRecords(context);
 		}
 		if (exposingAccessors.size() == 1) {
-			return exposingAccessors.get(0).getFilteredPriceRecordsForHistogram(context);
+			return exposingAccessors.getFirst().getFilteredPriceRecordsForHistogram(context);
 		}
 		final PriceRecordContract[] merged = FilteredPriceRecords.mergePerInnerRecordHistogramRecords(
 			exposingAccessors, context
 		);
 		if (merged.length == 0) {
-			return FilteredPriceRecords.EMPTY;
+			return ResolvedFilteredPriceRecords.EMPTY;
 		}
 		return new ResolvedFilteredPriceRecords(merged, SortingForm.NOT_SORTED);
 	}
@@ -410,7 +395,7 @@ public class SelectionFormula extends AbstractFormula implements ChildrenDepende
 	@Override
 	protected Bitmap computeInternal() {
 		Assert.isPremiseValid(this.executionContext != null, "The formula hasn't been initialized!");
-		// if the entities were prefetched we passed the "is it worthwhile" check
+		// filter on the bodies only when the plan chose them - a required lookup may prefetch only some candidates
 		if (this.executionContext.isPrefetchExecution()) {
 			return this.alternative.filter(this.executionContext);
 		} else {

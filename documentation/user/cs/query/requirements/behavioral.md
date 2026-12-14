@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '77da5b36c170430534ee4d9a4a2903da4de68555'
+commit: '4f4bf94120e5667bded014a2e6e81839c94d4a17'
 ---
 ## V rozsahu
 
@@ -115,7 +115,7 @@ a [řadicí omezení](../ordering/behavioral.md#v-rozsahu) se stejným účelem 
 <Note type="info">
 
 Některá require omezení umožňují kombinovat výsledky z více referencí. Například [souhrn referencí](reference.md#referenční-souhrn),
-[histogram atributů](histogram.md#histogram-atributu) a [histogram cen](histogram.md#cenový-histogram) lze
+[histogram atributů](histogram.md#histogram-atributu) a [histogram cen](histogram.md#histogram-cen) lze
 vypočítat jak pro živé, tak pro archivované entity, pokud jsou k dispozici odpovídající indexy.
 
 </Note>

@@ -23,6 +23,7 @@
 
 package io.evitadb.index;
 
+import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
@@ -30,6 +31,7 @@ import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaCont
 import io.evitadb.api.requestResponse.schema.dto.AttributeSchema;
 import io.evitadb.core.exception.ReferenceNotIndexedException;
 import io.evitadb.dataType.Scope;
+import io.evitadb.dataType.array.CompositeIntArray;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.attribute.FilterIndex;
 import io.evitadb.index.attribute.UniqueIndex;
@@ -114,6 +116,7 @@ class ReferencedTypeEntityIndexTest extends AbstractEntityIndexTest<ReferencedTy
 			name,
 			null,
 			new Scope[]{Scope.LIVE},
+			null,
 			null,
 			false, false, false,
 			type, null,
@@ -400,6 +403,7 @@ class ReferencedTypeEntityIndexTest extends AbstractEntityIndexTest<ReferencedTy
 	/**
 	 * Tests for reference lookup methods:
 	 * {@link ReferencedTypeEntityIndex#getAllReferenceIndexes(int)},
+	 * {@link ReferencedTypeEntityIndex#getReferenceIndexPrimaryKeyIterator(int)},
 	 * {@link ReferencedTypeEntityIndex#getReferencedPrimaryKeysForIndexPks(Bitmap)},
 	 * and {@link ReferencedTypeEntityIndex#getIndexPrimaryKeys(PersistentRoaringBitmap)}.
 	 */
@@ -426,6 +430,27 @@ class ReferencedTypeEntityIndexTest extends AbstractEntityIndexTest<ReferencedTy
 			final int[] indexes = ReferencedTypeEntityIndexTest.this.index.getAllReferenceIndexes(999);
 
 			assertEquals(0, indexes.length);
+		}
+
+		@Test
+		@DisplayName("should iterate the index PKs of a referenced entity PK")
+		void shouldIterateReferenceIndexPrimaryKeys() {
+			// index PK 10 and 20 both reference entity 5
+			ReferencedTypeEntityIndexTest.this.index.insertPrimaryKeyIfMissing(10, 5);
+			ReferencedTypeEntityIndexTest.this.index.insertPrimaryKeyIfMissing(20, 5);
+
+			final int[] indexes = CompositeIntArray.toArray(
+				ReferencedTypeEntityIndexTest.this.index.getReferenceIndexPrimaryKeyIterator(5)
+			);
+
+			assertArrayEquals(new int[]{10, 20}, indexes);
+			assertArrayEquals(ReferencedTypeEntityIndexTest.this.index.getAllReferenceIndexes(5), indexes);
+		}
+
+		@Test
+		@DisplayName("should iterate nothing for unknown referenced entity PK")
+		void shouldIterateNothingForUnknownReferencedPk() {
+			assertFalse(ReferencedTypeEntityIndexTest.this.index.getReferenceIndexPrimaryKeyIterator(999).hasNext());
 		}
 
 		@Test
@@ -924,6 +949,19 @@ class ReferencedTypeEntityIndexTest extends AbstractEntityIndexTest<ReferencedTy
 		}
 
 		@Test
+		@DisplayName("should answer getActivity with a holder instead of throwing")
+		void shouldReturnActivityHolder() {
+			// this is the stub `FilterByVisitor` plants where a reference index does not exist, so it is the one that
+			// can genuinely reach a winning target index set - and the plan builder records a query on every member of
+			// that set. `EntityIndex#getActivity()` is final so ByteBuddy cannot override it with the throwing
+			// classification; drop that modifier and such a query fails from the planner instead of running
+			final ReferencedTypeEntityIndex stub = createStub();
+
+			assertNotNull(stub.getActivity(), "A stub must answer with the holder its super instance allocated");
+			assertDoesNotThrow(() -> stub.getActivity().recordQuery(System.currentTimeMillis()));
+		}
+
+		@Test
 		@DisplayName("should throw ReferenceNotIndexedException for insertPrimaryKeyIfMissing")
 		void shouldThrowForInsert() {
 			final ReferencedTypeEntityIndex stub = createStub();
@@ -1232,6 +1270,29 @@ class ReferencedTypeEntityIndexTest extends AbstractEntityIndexTest<ReferencedTy
 					HISTOGRAM_NAME, null, new BigDecimal("1.50"), 10, 3
 				)
 			);
+		}
+
+		/**
+		 * The histograms of a grouped reference live in the histogram store of each group, so the group-type index of
+		 * the reference never holds one: a value written into it is refused and leaves no histogram behind.
+		 */
+		@Test
+		@DisplayName("a group-type index refuses a histogram value")
+		void shouldRefuseHistogramValueWhenIndexIsGroupTypeIndex() {
+			final ReferencedTypeEntityIndex groupTypeIndex = new ReferencedTypeEntityIndex(
+				INDEX_PK, ENTITY_TYPE,
+				new EntityIndexKey(EntityIndexType.REFERENCED_GROUP_ENTITY_TYPE, Scope.LIVE, REFERENCE_NAME)
+			);
+
+			final GenericEvitaInternalError error = assertThrows(
+				GenericEvitaInternalError.class,
+				() -> groupTypeIndex.insertHistogramValue(HISTOGRAM_NAME, null, 42, 10, Integer.class, 0)
+			);
+
+			assertTrue(error.getMessage().contains(HISTOGRAM_NAME), error.getMessage());
+			assertTrue(error.getMessage().contains(REFERENCE_NAME), error.getMessage());
+			assertNull(groupTypeIndex.getHistogramIndex(HISTOGRAM_NAME), "no histogram is created");
+			assertTrue(groupTypeIndex.isEmpty(), "the index stays empty");
 		}
 
 		@Test

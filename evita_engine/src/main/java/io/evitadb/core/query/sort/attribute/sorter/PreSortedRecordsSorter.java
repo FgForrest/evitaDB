@@ -6,7 +6,7 @@
  *             |  __/\ V /| | || (_| | |_| | |_) |
  *              \___| \_/ |_|\__\__,_|____/|____/
  *
- *   Copyright (c) 2023-2025
+ *   Copyright (c) 2023-2026
  *
  *   Licensed under the Business Source License, Version 1.1 (the "License");
  *   you may not use this file except in compliance with the License.
@@ -23,6 +23,7 @@
 
 package io.evitadb.core.query.sort.attribute.sorter;
 
+import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.sort.SortedRecordsSupplierFactory.SortedRecordsProvider;
 import io.evitadb.core.query.sort.Sorter;
@@ -58,9 +59,15 @@ public class PreSortedRecordsSorter implements Sorter {
 	private final Supplier<SortedRecordsProvider[]> sortedRecordsSupplier;
 	/**
 	 * The {@link Comparator} instance used for sorting records when {@link MergeMode#APPEND_FIRST} is used and multiple
-	 * {@link SortedRecordsProvider} are provided and needs to be merged together.
+	 * {@link SortedRecordsProvider} are provided and needs to be merged together. With {@link MergeMode#APPEND_ALL} it
+	 * merges the providers of one traversal block; `null` there appends them one after another (a chain).
 	 */
 	@SuppressWarnings("rawtypes") private final Comparator comparator;
+	/**
+	 * Direction of the ordering, applied to the primary keys of records whose values compare equal when multiple
+	 * {@link SortedRecordsProvider} are merged with {@link MergeMode#APPEND_FIRST}.
+	 */
+	private final OrderDirection primaryKeyOrder;
 	/**
 	 * Field contains memoized value of {@link #getSortedRecordsProviders()} method.
 	 */
@@ -70,16 +77,35 @@ public class PreSortedRecordsSorter implements Sorter {
 	 */
 	private MergedSortedRecordsSupplierContract memoizedResult;
 
+	/**
+	 * Creates the sorter.
+	 *
+	 * @param mergeMode             the mode of combining multiple providers
+	 * @param comparator            comparator of the provider values in the ordering direction, required for
+	 *                              {@link MergeMode#APPEND_FIRST}
+	 * @param primaryKeyOrder       direction of the ordering, applied to the primary keys of records with equal values
+	 * @param sortedRecordsSupplier supplier of the providers in the order in which they claim records
+	 */
 	public PreSortedRecordsSorter(
 		@Nonnull MergeMode mergeMode,
 		@SuppressWarnings("rawtypes") @Nullable Comparator comparator,
+		@Nonnull OrderDirection primaryKeyOrder,
 		@Nonnull Supplier<SortedRecordsProvider[]> sortedRecordsSupplier
 	) {
 		this.mergeMode = mergeMode;
 		this.comparator = comparator;
+		this.primaryKeyOrder = primaryKeyOrder;
 		this.sortedRecordsSupplier = sortedRecordsSupplier;
 	}
 
+	/**
+	 * Applies the indexed order when the sorting stage needs index records.
+	 *
+	 * @param sortingContext candidate keys and page window
+	 * @param result destination for sorted keys
+	 * @param skippedRecordsConsumer optional consumer of the keys skipped before the window
+	 * @return the sorting state after this stage
+	 */
 	@Nonnull
 	@Override
 	public SortingContext sortAndSlice(
@@ -87,7 +113,7 @@ public class PreSortedRecordsSorter implements Sorter {
 		@Nonnull int[] result,
 		@Nullable IntConsumer skippedRecordsConsumer
 	) {
-		if (sortingContext.queryContext().getPrefetchedEntities() == null) {
+		if (!sortingContext.queryContext().hasPrefetchedEntitiesForSorting()) {
 			return getMemoizedResult()
 				.sortAndSlice(sortingContext, result, skippedRecordsConsumer);
 		} else {
@@ -98,8 +124,10 @@ public class PreSortedRecordsSorter implements Sorter {
 	/**
 	 * Retrieves the memoized result of the merged sorted records supplier. If the result is not memoized yet,
 	 * it initializes the memoized result based on the specified merge mode. When {@code MergeMode.APPEND_ALL}
-	 * is used, it creates a {@link MergedSortedRecordsSupplierSorter}. Otherwise, it initializes a
-	 * {@link MergedComparableSortedRecordsSupplierSorter} with the provided comparator and sorted records providers.
+	 * is used, it creates a {@link MergedSortedRecordsSupplierSorter}, which merges the providers of one traversal
+	 * block by the comparator when there is one and appends them otherwise. Otherwise, it initializes a
+	 * {@link MergedComparableSortedRecordsSupplierSorter} with the provided comparator, the ordering direction that
+	 * breaks ties by primary key, and the sorted records providers.
 	 *
 	 * @return a {@link MergedSortedRecordsSupplierContract} representing the memoized merged sorted records supplier.
 	 */
@@ -108,10 +136,13 @@ public class PreSortedRecordsSorter implements Sorter {
 		if (this.memoizedResult == null) {
 			this.memoizedResult = this.mergeMode == MergeMode.APPEND_ALL ?
 				new MergedSortedRecordsSupplierSorter(
-					getSortedRecordsProviders()
+					getSortedRecordsProviders(),
+					this.comparator,
+					this.primaryKeyOrder
 				) :
 				new MergedComparableSortedRecordsSupplierSorter(
 					Objects.requireNonNull(this.comparator),
+					this.primaryKeyOrder,
 					getSortedRecordsProviders()
 				);
 		}
@@ -141,7 +172,9 @@ public class PreSortedRecordsSorter implements Sorter {
 
 		/**
 		 * This mode will append all sorted records from first {@link SortedRecordsProvider}, then second, etc. until all
-		 * sorted records are consumed. Duplicate record records are eliminated from the result.
+		 * sorted records are consumed. Duplicate record records are eliminated from the result. Within one traversal
+		 * block, the providers of comparable values are merged by value instead (see
+		 * {@link MergedSortedRecordsSupplierSorter}).
 		 */
 		APPEND_ALL,
 		/**

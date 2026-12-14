@@ -32,7 +32,7 @@ import io.evitadb.dataType.Predecessor;
 import io.evitadb.dataType.Scope;
 import io.evitadb.function.Functions;
 import io.evitadb.index.EntityIndexKey;
-import io.evitadb.index.EntityIndexType;
+import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.index.attribute.ChainIndex.ChainDescriptor;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
@@ -479,20 +479,6 @@ class ChainIndexLoaderPagingRoundTripTest implements EvitaTestSupport {
 
 		@Override
 		public <T extends StoragePart> int countStorageParts(long catalogVersion, @Nonnull Class<T> containerType) {
-			throw new UnsupportedOperationException();
-		}
-
-		@Nonnull
-		@Override
-		public <T extends StoragePart> byte[] serializeStoragePart(@Nonnull T storagePart) {
-			throw new UnsupportedOperationException();
-		}
-
-		@Nonnull
-		@Override
-		public <T extends StoragePart> T deserializeStoragePart(
-			@Nonnull byte[] storagePart, @Nonnull Class<T> containerType
-		) {
 			throw new UnsupportedOperationException();
 		}
 

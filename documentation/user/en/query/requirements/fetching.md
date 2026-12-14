@@ -135,6 +135,214 @@ Same as the [`entityFetch`](#entity-fetch) but used for fetching entities that r
 
 </LS>
 
+## Two content requirements of the same kind in one entityFetch
+
+<LS to="e,j,c">
+
+Two content requirements of the same kind can easily end up next to each other in a single `entityFetch` - the query
+may be assembled from several places in your code, or you may have added a requirement next to a fetch-all shorthand
+that already contains one of the same kind. Such a pair is not an error and neither half of it is lost. The
+requirements are folded into the single requirement the query is executed with, and wherever the two have a superset
+the rule is the same: **the superset wins**. Where they have none - two different selections of the same references,
+say - evitaDB refuses the query instead of silently picking one; the cases are listed at the end of this section.
+
+```evitaql
+entityFetch(
+    attributeContent("code"),
+    attributeContent("name")
+)
+```
+
+The query above fetches `code` **and** `name`, exactly as `attributeContent("code", "name")` would. Each kind of
+content requirement has its own notion of a superset:
+
+- [`attributeContent`](#attribute-content) and [`associatedDataContent`](#associated-data-content) unite their name
+  lists, and [`attributeContentAll`](#attribute-content-all) and
+  [`associatedDataContentAll`](#associated-data-content-all) absorb any sibling naming particular items
+- [`dataInLocales`](#data-in-locales) unites its locales, and [`dataInLocalesAll`](#data-in-locales-all) absorbs
+  a sibling naming particular locales
+- [`priceContent`](#price-content) keeps the richer of the two fetch modes and unites the additional price lists
+- [`hierarchyContent`](#hierarchy-content) unites the bodies requested for the parent entities, and a `stopAt` bound
+  present on one side only is dropped - the side carrying no bound asks for the whole parent chain, which is the
+  superset of any bounded one
+- [`referenceContent`](#reference-content) and [`accompanyingPriceContent`](#accompanying-price-content) may
+  legitimately appear several times in one `entityFetch`, so they are folded **per key** - see the two sections below
+
+<LS to="j">
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### What does the fold do to `entityFetchAllContentAnd(...)`?
+</NoteTitle>
+
+Because the fold always favours the superset, a fetch-all shorthand combines with whatever you add next to it and
+never narrows. `entityFetchAllContentAnd(attributeContent("code"))` fetches **all** the attributes, and `entityFetchAllContentAnd(hierarchyContent(stopAt(distance(1))))` fetches the
+**whole** parent chain rather than one level of it: `entityFetchAllContent()` already contains `attributeContentAll()`
+and a bare `hierarchyContent()`, and both of those are the superset. Ask for a narrower body with a plain
+`entityFetch` rather than with the fetch-all shorthand.
+
+</Note>
+
+</LS>
+
+### Folding referenceContent per reference
+
+The key of a `referenceContent` is the set of references it addresses - a single reference name, the set of names it
+lists, or, when the reference is fetched under its own logical instance name, that name as well. Only requirements
+sharing a key are folded, and within one key:
+
+- the reference attributes and the nested `entityFetch` / `entityGroupFetch` bodies are united, recursively, so that
+  nothing either side asked for is lost
+- a `filterBy` or a chunking (`page` / `strip`) constraint has to be **the same on both sides, or absent from both**.
+  The two requirements share a single output slot, and a restriction only one of them carries has no superset:
+  dropping it would return the references the restricting side asked to exclude, honouring it would hide the ones the
+  unrestricted side asked for. Both readings change what comes back, so evitaDB refuses the pair instead of picking
+  one for you - write the restriction on both sides, or on neither
+- an `orderBy` present on **one side only** is kept. This is the single exception to the rule above, and it is safe
+  for one reason: an order shapes the sequence of the references without dropping any of them, so keeping the only
+  order present hides nothing from either side
+- a disagreement on the [managed references behaviour](#managed-references-behaviour) narrows to `EXISTING`, so
+  a request to suppress references pointing at missing entities is never lost by folding
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### What if two requirements list overlapping - but not identical - reference names?
+</NoteTitle>
+
+They are folded per name. `referenceContent("a", "b")` written next to `referenceContent("b", "c")` projects each
+requirement onto every name it lists, and the projections sharing a name are folded by the rules above - so `b` is
+fetched with the union of both bodies while `a` and `c` keep theirs.
+
+</Note>
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### Why isn't my filtered `referenceContent` refused when the query also filters that reference?
+</NoteTitle>
+
+Because these rules govern the requirements **you** write, and the engine's own are not among them. Internally it
+may load *more* references than your query projects - evaluating a
+[`referenceHaving`](../filtering/references.md#reference-having) filter or an ordering by a
+[reference property](../ordering/reference.md) in memory needs the reference records themselves, so the query planner
+adds a requirement of its own for that reference, without your filter, order or page.
+
+That widening is invisible: whatever the engine loaded, the response is assembled from the requirements you wrote, so
+the references you get back - and their order and page - are exactly the ones your query asked for. A
+`referenceContent` that filters or pages the very reference a `referenceHaving` or an ordering also names is therefore
+perfectly ordinary, and is never refused as a disagreement with the requirement the planner added.
+
+</Note>
+
+A [`referenceContentAll`](#reference-content-all) requirement and a name-specific `referenceContent("brand")` carry
+different keys and are therefore **never** folded together. Both stay in effect - the name-specific requirement
+decides how `brand` is fetched and the wildcard one remains the fallback for every other reference:
+
+```evitaql
+entityFetch(
+    referenceContentAllWithAttributes(),
+    referenceContent("brand")
+)
+```
+
+The query above fetches `brand` without its reference attributes, and every other reference with them.
+
+### Folding accompanyingPriceContent per price name
+
+The key of an [`accompanyingPriceContent`](#accompanying-price-content) is the name of the price it calculates, which
+is what makes several of them in one `entityFetch` the normal case - two requirements naming different prices
+calculate two independent prices and both survive. Two requirements naming the *same* price are folded into one when
+they list exactly the same price lists.
+
+A requirement carrying **no** price lists does not ask for an empty sequence - it defers to the query level
+[`defaultAccompanyingPriceLists`](price.md#default-accompanying-price-lists). Requesting one price name once in that
+form and once with its own price lists is refused, and deliberately so even when the default currently resolves to
+exactly the same price lists:
+
+```evitaql
+require(
+    defaultAccompanyingPriceLists("reference"),
+    entityFetch(
+        priceContentRespectingFilter(),
+        accompanyingPriceContentDefault(),                 // price `default` from the query level default
+        accompanyingPriceContent("default", "reference")   // price `default` from `reference`
+    )
+)
+```
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### Why refuse a pair that agrees today?
+</NoteTitle>
+
+The two agree only by coincidence of what the default currently is. They stop agreeing the moment either the default
+or the explicit sequence changes - and price lists are typically assembled from variables, so that change is a routine
+edit somewhere else in the code. Nothing in the query would show the reader that the two requirements had drifted
+apart, so the pair is refused while the disagreement is still hypothetical. State the price lists on both
+requirements, or defer on both.
+
+</Note>
+
+Note that the first argument of `accompanyingPriceContent` is the **name** the price is labelled with in the result,
+not a price list: `accompanyingPriceContent("default", "reference")` calculates the price named `default` from the
+single price list `reference`.
+
+### Requirements that cannot be reconciled
+
+Some pairs have no superset at all, and evitaDB refuses them with an exception instead of letting one of them
+silently win:
+
+- two `referenceContent` requirements for one reference disagreeing about the `filterBy` or the chunking constraint -
+  whether the two carry a **different** one or only one of them carries it at all. A filter and a page each select
+  a subset of the references, and no union of two different selections - "everything" included - preserves both
+  intents
+- two `referenceContent` requirements for one reference carrying **different** `orderBy` constraints. An order
+  sequences the references rather than selecting them, so an order carried by a single side is kept rather than
+  refused; only two genuinely different orders contradict each other
+- two `hierarchyContent` requirements bounding the parent chain with **different** `stopAt` constraints
+- a `priceContent(NONE)` requirement beside one that does fetch prices. The other two modes differ in how many
+  prices come back and the wider one answers both, but `NONE` is the opposite instruction rather than a third
+  width - widening it would answer a request for no prices with prices. This is what makes
+  `entityFetchAllContentAnd(priceContent(NONE))` an error rather than a way to spell "everything except prices":
+  the all-content shorthand already contains `priceContentAll()`, and by the time the two are folded neither
+  carries any record of having come from a shorthand. List the requirements you want instead
+- two `accompanyingPriceContent` requirements calculating one price from **different** price lists, including two
+  lists that differ only in their order - the sequence is a priority order and any merge would invent a priority
+  neither side asked for - and equally when one of them names its price lists while the other defers them to
+  `defaultAccompanyingPriceLists`
+
+</LS>
+
+<LS to="g,r">
+
+Neither the GraphQL nor the REST API can ask for the same kind of content twice in a single entity fetch. REST takes
+the entity fetch as an object keyed by the requirement name, so a requirement can be written only once, and
+a GraphQL alias on a reference field becomes a separate named instance of that reference rather than a second
+requirement for the same one. The ambiguity the other APIs have to resolve therefore cannot arise here.
+
+Accompanying prices are the one exception in GraphQL, because they are selected under a price for sale rather than
+written as a requirement. `priceForSale`, `priceForSaleMin`, `priceForSaleMax` and `allPricesForSale` are siblings,
+and an `accompanyingPrice` selected under two of them without an alias carries the same name in both places:
+
+```graphql
+priceForSale    { accompanyingPrice(priceLists: "reference") { priceWithTax } }
+priceForSaleMin { accompanyingPrice(priceLists: "vip") { priceWithTax } }
+```
+
+An accompanying price name is calculated once for the whole query and then applied to every price for sale, so the
+two selections above ask for one name to be calculated from two different price list sequences. That is refused with
+an error. Give one of them a GraphQL alias - `vipPrice: accompanyingPrice(priceLists: "vip")` - and it becomes
+a separate accompanying price, calculated alongside the first rather than instead of it.
+
+</LS>
+
 <LS to="g">
 
 ## Entity content
@@ -188,21 +396,40 @@ The query returns the following entity body of the `Brand` entity:
 
 ```evitaql-syntax
 attributeContent(
-    argument:string+
+    argument:string*
 )
 ```
 
 <dl>
-    <dt>argument:string+</dt>
+    <dt>argument:string*</dt>
     <dd>
-        one or more mandatory entity or reference attribute names to be fetched along with the entity
+        zero or more entity or reference attribute names to be fetched along with the entity
     </dd>
 </dl>
+
+An empty list in the Java factory or a bound EvitaQL list requests **all attributes**. A null Java array has
+this same meaning. In EvitaQL, bind an empty list explicitly; a lone list parameter bound to null is a syntax
+error. Use `attributeContentAll()` when no selection is needed.
+Null name items are rejected by both the Java factory and EvitaQL.
 
 The `attributeContent` (<LS to="e,j,r"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/AttributeContent.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/AttributeContent.cs</SourceClass></LS>)
 requirement is used to retrieve one or more entity or reference [attributes](../../use/data-model.md#attributes-unique-filterable-sortable-localized). [Localized attributes](../../use/data-model.md#localized-attributes)
 are only fetched if there is a *locale context* in the query, either by using the [`entityLocaleEquals`](../filtering/locale.md#entity-locale-equals)
 filter constraint or the [`dataInLocales`](#data-in-locales) require constraint.
+
+For a named localized attribute in a nested `entityFetch` or `entityGroupFetch`, the locale context belongs to that
+body's level. The locale of its own `entityHaving` or `groupHaving` takes precedence when no `or`, `not` or `inScope`
+of the reference filter encloses it, followed by the reference filter's locale and then the enclosing body's locale.
+A `dataInLocales` requirement also supplies a locale context: the one in the body's own fetch, or, when that fetch
+names none, the one of the enclosing fetch. Entity and group bodies are separate levels: `entityHaving` does not
+supply the group's locale. Named localized attributes and associated data require a resolved locale or a
+`dataInLocales` that reaches their fetch level. Otherwise, fetching a named localized attribute or associated data
+throws `EntityLocaleMissingException` (attributes unique in any requested scope retain the implicit-locale exemption).
+This rule also applies to direct `getEntity` calls, fetching mutations, reference attributes at the owner's level,
+and hierarchy parent bodies. Unknown attribute, associated data and reference names are rejected even when no entity
+or reference row exists. Bulk `attributeContentAll()` and `associatedDataContentAll()` without a locale are accepted
+and return only non-localized data. A named localized leaf beside bulk content still requires a locale; validation
+checks the requirements as written.
 
 <Note type="info">
 
@@ -389,16 +616,21 @@ All the localized attributes are missing, because there is no localization conte
 
 ```evitaql-syntax
 associatedDataContent(
-    argument:string+
+    argument:string*
 )
 ```
 
 <dl>
-    <dt>argument:string+</dt>
+    <dt>argument:string*</dt>
     <dd>
-        one or more mandatory entity associated data names to be fetched along with the entity
+        zero or more entity associated data names to be fetched along with the entity
     </dd>
 </dl>
+
+An empty list in the Java factory or a bound EvitaQL list requests **all associated data**. A null Java array has
+this same meaning. In EvitaQL, bind an empty list explicitly; a lone list parameter bound to null is a syntax
+error. Use `associatedDataContentAll()` when no selection is needed.
+Null name items are rejected by both the Java factory and EvitaQL.
 
 The `associatedDataContent` (<LS to="e,j,r"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/AssociatedDataContent.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/AssociatedDataContent.cs</SourceClass></LS>)
 requirement is used to retrieve one or more entity [associated data](../../use/data-model.md#associated-data).
@@ -587,18 +819,23 @@ All the localized associated data are missing, because there is no localization 
 
 ```evitaql-syntax
 dataInLocales(
-    argument:string+
+    argument:string*
 )
 ```
 
 <dl>
-    <dt>argument:string+</dt>
+    <dt>argument:string*</dt>
     <dd>
-        a mandatory specification of the one or more [locales](https://en.wikipedia.org/wiki/IETF_language_tag) in which
+        zero or more [locales](https://en.wikipedia.org/wiki/IETF_language_tag) in which
         the localized entity or reference localized attributes and entity associated data will be fetched; examples of
         a valid language tags are: `en-US` or `en-GB`, `cs` or `cs-CZ`, `de` or `de-AT`, `de-CH`, `fr` or `fr-CA` etc.
     </dd>
 </dl>
+
+An empty list in the Java factory or a bound EvitaQL list requests **all locales**. A null Java array has
+this same meaning. In EvitaQL, bind an empty list explicitly; a lone list parameter bound to null is a syntax
+error. Use `dataInLocalesAll()` when no selection is needed.
+Null locale items are ignored; a list containing only nulls requests all locales.
 
 The `dataInLocales` (<LS to="e,j,r"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/DataInLocales.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/DataInLocales.cs</SourceClass></LS>)
 requirement is used in two scenarios:
@@ -738,11 +975,25 @@ associated data are available.
 
 ```evitaql-syntax
 hierarchyContent(
+    argument:enum(COMPLETE|MATCHING)?,
     requireConstraint:(entityFetch|stopAt)*
 )
 ```
 
 <dl>
+    <dt>argument:enum(COMPLETE|MATCHING)?</dt>
+    <dd>
+        <p>**Default:** `MATCHING`</p>
+
+        <p>
+        optional argument that decides what happens to a parent entity whose requested body cannot be fetched;
+        the default `MATCHING` cuts the chain just below such a parent, so that every returned parent carries
+        the body you asked for, while `COMPLETE` keeps such a parent in the chain as a bodyless pointer and continues
+        the traversal above it (see [hierarchy parents behaviour](#hierarchy-parents-behaviour) chapter for more details);
+        the argument has no effect unless the `entityFetch` constraint is present, because without it no parent body
+        is requested and nothing can fail to be fetched
+        </p>
+    </dd>
     <dt>requireConstraint:(entityFetch|stopAt)*</dt>
     <dd>
         optional one or more constraints that allow you to define the completeness of the hierarchy entities and
@@ -767,7 +1018,25 @@ the hierarchy placement is directly available in the retrieved entity object.
 
 If you provide a nested [`entityFetch`](#entity-fetch) constraint, the hierarchy information will contain the bodies of
 the parent entities in the required width. The [`attributeContent`](#attribute-content) inside the `entityFetch` allows
-you to access the attributes of the parent entities, etc.
+you to access the attributes of the parent entities, etc. Not every parent is guaranteed to be able to provide the body
+you ask for, though - the [hierarchy parents behaviour](#hierarchy-parents-behaviour) argument decides what the chain
+looks like when one of them can't.
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### Which hierarchy is traversed for entities in different scopes?
+</NoteTitle>
+
+The direct parent is read from the entity itself, the parents above it from the hierarchy index of the
+[scope](../filtering/constant.md#scope) the entity lives in. An entity living in a scope that doesn't index
+the hierarchy therefore reports its direct parent only. A query that spans several scopes fetches the hierarchy
+placement of every entity in its own scope and needs no `inScope` container for it - only the filter of a `stopAt`
+`node` constraint is evaluated in every traversed scope, so an attribute filterable in one scope only must be
+wrapped in the [`inScope`](../filtering/behavioral.md#in-scope) container there.
+
+</Note>
 
 To fetch an entity with basic hierarchy information, use the following query:
 
@@ -853,6 +1122,11 @@ The result is similar to using a [`parents`](hierarchy.md#parents) requirement, 
 information about statistics and the ability to list siblings of the entity parents. On the other hand, it's easier to
 use - since the hierarchy placement is directly available in the retrieved entity object.
 
+Not every parent is guaranteed to be able to provide the body you select, though. The `parents` field ends the chain
+below the first parent that can't, so everything it returns carries the requested body; the sibling `parentsComplete`
+field returns the very same axis without that cut, reporting such a parent as a bodyless pointer and continuing above
+it. See the [hierarchy parents behaviour](#hierarchy-parents-behaviour) chapter for the details.
+
 To fetch an entity with basic hierarchy information, use the following query:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
@@ -901,6 +1175,121 @@ chapter.
 </Note>
 
 </LS>
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### Hierarchy Parents Behaviour
+</NoteTitle>
+
+A parent entity may sit in the hierarchy tree and still be unable to provide the body you asked for. There are three
+ways this happens:
+
+- the parent holds **no data in the locale the query filters by** - you asked for the English variant of the tree with
+  the [`entityLocaleEquals`](../filtering/locale.md#entity-locale-equals) constraint and one of the parent categories
+  exists in Czech only;
+- the parent **was deleted**, while the entity below it still refers to its primary key;
+- the parent primary key **never belonged to an entity** - evitaDB doesn't enforce referential integrity on the parent
+  primary key, so an entity may legitimately be created with a parent that is going to be indexed later.
+
+The parent axis is walked from the direct parent upwards, and
+<LS to="e,j,c">the first optional argument of the `hierarchyContent` requirement</LS><LS to="r">the `parentsBehaviour`
+argument of the `hierarchyContent` requirement</LS><LS to="g">the field you select</LS> decides what the walk does when
+it reaches such a parent:
+
+- **MATCHING**: the chain is cut just below that parent - neither it nor anything above it is returned. Every parent you
+  receive therefore carries the body you asked for, at the price of the ones you never see.
+- **COMPLETE**: every parent is returned. The one that can't provide a body is reported as a bodyless pointer carrying
+  nothing but its primary key, and the traversal continues above it. A parent **with** a body may therefore appear above
+  a bodyless one, and your code has to be prepared for that.
+
+The last two cases - a deleted parent, and a parent primary key that never belonged to an entity - break the tree at
+that point, so there is nothing above the break for evitaDB to reach in the first place. `COMPLETE` then ends the chain
+at that bodyless pointer instead of continuing past it, and `MATCHING` ends it just below. The pointer is still worth
+having: it tells you the entity's ancestry goes on beyond what evitaDB is able to show you, which is precisely what
+`MATCHING` hides.
+
+`MATCHING` is the default, so an existing query keeps returning exactly what it returned before this argument existed.
+Reach for `COMPLETE` when you need the parents *above* an unfetchable one - a breadcrumb that has to reach the root even
+though one of its nodes isn't translated is the typical case - and be ready to render the bodyless pointers it brings
+with it.
+
+The behaviour is defined in terms of the **requested** body, so it decides something only when there is a body to
+request. <LS to="e,j,c,r">A `hierarchyContent()` with no nested `entityFetch` constraint</LS><LS to="g">A `parents` or
+`parentsComplete` selection that asks for nothing but the primary key</LS> requests no parent body at all, nothing can
+fail to be fetched, and the whole chain of parent primary keys the entity has - up to the root, or up to a break in
+the tree - is returned under either behaviour.
+
+<LS to="e,j,c">
+
+**A caveat on combining two `hierarchyContent` requirements.** Two `hierarchyContent` requirements in a single
+`entityFetch` are reduced to one, and the reduction widens rather than
+narrows. The `entityFetchAllContent()` shortcut already contains a bare `hierarchyContent()`, so writing
+`entityFetchAllContentAnd(hierarchyContent(stopAt(distance(1))))` produces exactly such a pair - and because an absent
+bound is the wider of the two, **the `stopAt(distance(1))` bound is dropped** and the whole parent chain is fetched.
+This is the same widening that makes [`attributeContentAll`](#attribute-content-all) swallow an
+`attributeContent("code")` written beside it. If you need the bound, don't ask for the full entity content next to it.
+
+The parents behaviour, on the other hand, survives the reduction: a requirement that asks for no parent body states no
+preference, so `entityFetchAllContentAnd(hierarchyContent(COMPLETE, entityFetch(attributeContentAll())))` really does
+fetch the complete chain. Only when **both** requirements ask for parent bodies and name different behaviours does
+the query fail - as it also does when both carry a `stopAt` and the two bounds differ. Neither behaviour is a superset
+of the other, so evitaDB refuses to guess which one you meant instead of silently picking one.
+
+</LS>
+
+<LS to="g">
+
+The behaviour isn't spelled out as an argument in GraphQL - each of the two values has a field of its own on
+the hierarchical entity object:
+
+- **`parents`** reports the axis under `MATCHING`. Its name, type and arguments are the ones it has always had, and
+  the elements it returns are entity objects - but it is now honest about that: where a parent couldn't be materialized
+  the list ends there, instead of going on with elements carrying nothing but a primary key.
+- **`parentsComplete`** reports the same axis under `COMPLETE`. Because its elements are either an entity or a bodyless
+  pointer, the field returns a **union** of the non-hierarchical entity object and a parent-pointer object named after
+  the collection - for a `Category` entity these are `NonHierarchicalCategory` and `CategoryCompleteParentPointer` - so
+  you select from it with inline fragments and can tell the two apart by `__typename`.
+
+Both fields accept the same `stopAt` argument as before. Selecting both at once is allowed and costs a single fetch, but
+the two `stopAt` arguments must then be equal - the server builds one `hierarchyContent` requirement from the union of
+the two selection sets, and it refuses to guess which of two different bounds you meant.
+
+</LS>
+
+<LS to="r">
+
+The behaviour is an argument of the `hierarchyContent` requirement, named `parentsBehaviour` in the REST query body and
+accepting the `COMPLETE` and `MATCHING` values described above. Which of the two you asked for then decides which
+property of the returned entity to read:
+
+- **`parentEntity`** always reports the axis under `MATCHING` - the chain of parent bodies cut below the first parent
+  that couldn't be materialized. Its name and meaning are the ones it has always had, and it is now honest about its own
+  declared type: whenever parent bodies were requested at all, the chain it carries no longer contains a bodyless
+  pointer, where before it could. A `hierarchyContent` that asks for **no** parent body has nothing that can fail and
+  reports the whole primary-key chain here, so the property is typed as a `oneOf` of the entity object and a bodyless
+  parent pointer named after the collection - `Category` and `CategoryParentPointer` for a `Category` entity. The two
+  shapes never mix within one response: whichever of them your requirement produces, the whole chain is made of it.
+- **`parentEntityComplete`** reports the same axis under `COMPLETE`, and its elements are typed as a `oneOf` of
+  the entity object and a bodyless parent pointer - `Category` and `CategoryCompleteParentPointer`. The property is
+  written only when the fetched chain really contains such a pointer; when every parent could be materialized the two
+  views are identical and only `parentEntity` is returned.
+
+  The two axes nest through the property they are read from, so they cannot share one pointer object: a
+  `CategoryParentPointer` carries `parentEntity` and a `CategoryCompleteParentPointer` carries `parentEntityComplete`.
+  Both pointer objects are closed (`additionalProperties: false`), which is what makes each `oneOf` unambiguous -
+  a materialized parent carries a `version` the pointer branch refuses, and a bodyless one lacks the `version`, `scope`
+  and locale properties the entity branch requires.
+
+Watch out for the shape a `MATCHING` cut takes when it is the **direct parent** that can't provide a body: the cut then
+yields nothing at all, and `parentEntity` is **absent from the response entirely** - the same as for a root entity that
+genuinely has no parent. If you need to tell those two apart, or need the parents above the direct one, read the chain
+through `parentEntityComplete`.
+
+</LS>
+
+</Note>
 
 ## Price content
 
@@ -1420,7 +1809,7 @@ As you can see, the filtered price list is returned.
 ```evitaql-syntax
 referenceContent(
     argument:enum(ANY|EXISTING)?,
-    argument:string*,
+    argument:string+,
     filterConstraint:filterBy?,
     orderConstraint:orderBy?,
     requireConstraint:entityFetch?,
@@ -1437,12 +1826,12 @@ referenceContent(
         <p>
         optional argument, if set to `EXISTING` only existing references to managed entities are returned;
         the default behavior is set to `ANY`, which returns all references set to the entity, regardless of whether 
-        they point to to existing or non-existing entities (see [managed references behaviour](../requirements/reference.md#managed-references-behaviour) chapter for more details)
+        they point to to existing or non-existing entities (see [managed references behaviour](#managed-references-behaviour) chapter for more details)
         </p>
     </dd>
-    <dt>argument:string*</dt>
+    <dt>argument:string+</dt>
     <dd>
-        optional zero or more string arguments representing the names of the references to fetch for the entity;
+        one or more string arguments representing the names of the references to fetch for the entity;
         if more than one name is given in the argument, any corresponding constraints in the same `referenceContent`
         container will apply to all of them;
         if none are given, all references are fetched and any corresponding constraints in the same `referenceContent`
@@ -1450,9 +1839,28 @@ referenceContent(
     </dd>
     <dt>filterConstraint:filterBy?</dt>
     <dd>
+        <p>
         optional filter constraint that allows you to filter the references to be fetched for the entity;
         the filter constraint is targeted at the reference attributes, so if you want to filter by properties of the referenced
         entity, you must use the [`entityHaving`](../filtering/references.md#entity-having) constraint
+        </p>
+        <p>
+        the filter is evaluated on each reference of each returned entity on its own and needs no index, see
+        [filtering references](#filtering-references)
+        </p>
+        <p>
+        a bare [`entityLocaleEquals`](../filtering/locale.md#entity-locale-equals) in this filter is evaluated against
+        the locales of the entity owning the references. An entity without data in that locale gets no references at all,
+        while an entity with data in it keeps even the references to entities that have none. To filter the references
+        by the locale of the referenced entity, wrap the constraint in `entityHaving`.
+        </p>
+        <p>
+        referenced entity bodies and their ordering use the locale named by an `entityHaving` of this filter that no
+        `or`, `not` or `inScope` encloses; group bodies and their ordering use the locale named by such a
+        `groupHaving`. A level without its own opinion inherits the reference filter's locale, then the enclosing
+        owner's locale. Each body fetch can also use
+        [`dataInLocales`](#data-in-locales) to specify which localized data to fetch
+        </p>
     </dd>
     <dt>orderConstraint:orderBy?</dt>
     <dd>
@@ -1479,6 +1887,12 @@ referenceContent(
         constraint allows you specify offset and limit for the returned references
     </dd>
 </dl>
+
+An empty list in the Java factory or a bound EvitaQL list requests **all references**. A null Java array has
+this same meaning. In EvitaQL, bind an empty list explicitly; a lone list parameter bound to null is a syntax
+error. Use `referenceContentAll()` when no selection is needed.
+Null name items are rejected by both the Java factory and EvitaQL.
+A null scalar reference name is also rejected. The literal `referenceContent()` does not parse.
 
 The `referenceContent` (<LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/ReferenceContent.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/ReferenceContent.cs</SourceClass></LS>)
 requirement allows you to access the information about the references the entity has towards other entities (either
@@ -1726,11 +2140,114 @@ As you can see only the parameters of the groups having *isVisibleInDetail* set 
 
 </Note>
 
+<LS to="e,j,c">
+
+The filter is evaluated reference by reference on the entities the query returns: each reference of each returned entity
+is judged on its own, by the data of that reference and by the scope and the locales of the entity that owns it. Nothing
+is looked up in an index, so the filter works the same way whatever the schema allows the main query to do:
+
+- a reference attribute used in the filter doesn't have to be [filterable or unique](../../use/data-model.md#attributes-unique-filterable-sortable-localized),
+- the reference doesn't have to be indexed in the scope the owning entity lives in (or in any scope at all),
+- the reference doesn't have to index the `REFERENCED_ENTITY` and `REFERENCED_GROUP_ENTITY` components for the
+  `entityHaving` and `groupHaving` constraints to work.
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### Which constraints can the filter contain?
+</NoteTitle>
+
+The filter may combine the [`and`](../filtering/logical.md#and), [`or`](../filtering/logical.md#or) and
+[`not`](../filtering/logical.md#not) containers, the `inScope` container, the attribute constraints,
+[`entityPrimaryKeyInSet`](../filtering/constant.md#entity-primary-key-in-set),
+[`entityLocaleEquals`](../filtering/locale.md#entity-locale-equals), [`entityHaving`](../filtering/references.md#entity-having),
+`groupHaving` and one [`scope`](../filtering/constant.md#scope) constraint, at the root of the `filterBy` container or
+in `and` there. Any other constraint has no meaning on a single reference and the query is refused with an
+`EvitaInvalidUsageException` naming the constraint and the reference - so is a `scope` constraint nested in any other
+container, a second `scope` constraint, an attribute that the reference doesn't define, and a range where the lower
+bound of an `attributeBetween` is greater than the upper bound. All of that is refused whether or not the returned
+entities hold any reference to filter.
+
+The `entityHaving` and `groupHaving` constraints read the referenced entity and the group entity, so the entity types
+must be managed by evitaDB, otherwise the query is refused. A filter outside of any `inScope` container is applied to
+the references of the entities in all the queried scopes; wrap its part in [`inScope`](../filtering/behavioral.md#in-scope)
+to apply it to the references of the entities living in a single scope only. Such a filter is evaluated on
+the fetched references themselves and doesn't need the references or their attributes to be indexed in the scope of
+their owner - but the referenced entities an `entityHaving` filters by are searched in every scope the owners are
+queried in. An `entityHaving` by an attribute filterable in one scope only is therefore refused, unless it names
+that scope in its own `scope` constraint, which searches the referenced entities in that scope for the owners of
+every scope, or it is wrapped in `inScope`, which applies it to the references of the owners in that scope only.
+An ordering of references that aren't indexed in every queried scope is accepted only inside
+an [`inScope`](../ordering/behavioral.md#in-scope) container of the ordering.
+
+The referenced entities fetched by `entityFetch` are fetched in the [`scope`](../filtering/constant.md#scope) named
+by an `entityHaving` of the filter that no `or`, `not` or `inScope` encloses, and the groups fetched by
+`entityGroupFetch` in the `scope` named by such a `groupHaving`. Otherwise they are fetched in the scopes of every way
+a reference can pass the filter: the scope each enclosed `entityHaving` (or `groupHaving`) names, and the scopes the
+entities owning the references are fetched in for every way that names none. So
+`or(entityHaving(and(scope(ARCHIVED), …)), attributeEquals("rank", 1))` fetches the referenced entities in the
+archived scope and in the scopes of their owners, and a filter that names no scope for the level fetches them in the
+scopes of their owners. A `referenceContent` nested in that `entityFetch` or `entityGroupFetch` filters the
+references of the fetched entities, so an `inScope` in its filter may name the scopes they are fetched in - even a
+scope the query itself doesn't request - and a scope its own filter names, at its root or in its own `entityHaving`.
+Any other scope is refused, whether or not some reference reaches the filter.
+
+</Note>
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### How are the reference attributes compared, and in which locale?
+</NoteTitle>
+
+The reference attributes are compared exactly as an index would compare them: decimal numbers at the number of decimal
+places of the attribute schema, strings and dates in their normalized form, localized strings by the collation of the
+locale, an array attribute matches when any of its elements does, and a range attribute by its overlap with the
+requested range.
+
+A localized reference attribute is read in the reference filter's own locale. This level excludes opinions inside
+`entityHaving` and `groupHaving`, which belong to the referenced entity and group respectively. Equal
+`entityLocaleEquals` opinions may repeat within one level; different opinions at that level are refused.
+
+Without its own opinion, the reference filter inherits the resolved locale of its immediately enclosing owner body.
+A nested entity or group opinion does not choose the locale of the reference attributes. If no locale is resolved,
+the query is refused unless the attribute is unique across all locales.
+
+</Note>
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### What happens to the references to missing entities or groups?
+</NoteTitle>
+
+When the `referenceContent` has a filter, only the references to entities that exist in the queried scopes or in a
+scope the filter names (and in the required locale, if the entity type has localized data) can match; a reference to a
+missing entity is not returned.
+A reference to a group that doesn't exist or was removed has no group, and `groupHaving` doesn't match it.
+
+</Note>
+
+</LS>
+
 #### Ordering references
 
 By default, the references are ordered by the primary key of the referenced entity. If you want to order the references
 by a different property - either the attribute set on the reference itself or the property of the referenced entity -
 you can use the order constraint inside the `referenceContent` requirement.
+
+Each ordering in the `orderBy` ranks the references that have a value for it. A reference without one - the
+attribute is not set on it, the referenced entity or its group lacks the ordered property, or a `Predecessor` /
+`ReferencedEntityPredecessor` attribute gives it no place in the chain - passes to the next ordering, and the
+references no ordering ranks come last, in ascending referenced primary key order.
+
+An [`inScope`](../ordering/behavioral.md#in-scope) ordering applies to the references of owners in the named scope.
+The references of other owners pass to the next ordering in the same `orderBy`, with ascending referenced primary
+key as the final fallback. When combining `entityGroupProperty` and `entityProperty`, put `entityGroupProperty` first
+and put both in the same `inScope` container or leave both unwrapped.
 
 <Note type="info">
 

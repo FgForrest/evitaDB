@@ -23,6 +23,8 @@
 
 package io.evitadb.index;
 
+import io.evitadb.api.configuration.ServerOptions;
+import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
@@ -41,6 +43,7 @@ import io.evitadb.index.component.AttributeCardinalityIndexMapComponent;
 import io.evitadb.index.component.HistogramIndexMapComponent;
 import io.evitadb.index.component.PriceIndexComponent;
 import io.evitadb.index.component.ReferenceTypeCardinalityComponent;
+import io.evitadb.index.component.VirtualReferencePartitionComponent;
 import io.evitadb.index.component.loader.AttributeCardinalityIndexMapLoader;
 import io.evitadb.index.component.loader.AttributeIndexLoader;
 import io.evitadb.index.component.loader.FacetIndexLoader;
@@ -49,6 +52,7 @@ import io.evitadb.index.component.loader.HistogramIndexMapLoader;
 import io.evitadb.index.component.loader.IndexReloadPlan;
 import io.evitadb.index.component.loader.LoadedComponentBundle;
 import io.evitadb.index.component.loader.ReferenceTypeCardinalityLoader;
+import io.evitadb.index.component.loader.VirtualReferencePartitionLoader;
 import io.evitadb.index.facet.FacetIndex;
 import io.evitadb.index.hierarchy.HierarchyIndex;
 import io.evitadb.index.map.TransactionalMap;
@@ -67,6 +71,7 @@ import one.edee.oss.proxycian.bytebuddy.ByteBuddyDispatcherInvocationHandler;
 import one.edee.oss.proxycian.bytebuddy.ByteBuddyProxyGenerator;
 import one.edee.oss.proxycian.util.ReflectionUtils;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
+import io.evitadb.utils.VMLayout;
 
 import javax.annotation.Nonnull;
 import java.util.function.IntConsumer;
@@ -79,6 +84,7 @@ import java.util.Arrays;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.PrimitiveIterator.OfInt;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -88,9 +94,18 @@ import static java.util.Optional.ofNullable;
 
 /**
  * Referenced type entity index exists once per {@link EntitySchemaContract#getReference(String)} and indexes not
- * the owner entity primary key, but the referenced entity primary key with attributes that lay on the reference
- * relation. We need this index to be able to navigate to {@link AbstractReducedEntityIndex} that were specially created to
- * speed up queries that involve the references.
+ * the owner entity primary key, but the primary key of the {@link AbstractReducedEntityIndex} holding the rows of
+ * one referenced entity, together with attributes that lay on the reference relation. We need this index to be
+ * able to navigate to those reduced indexes, which were specially created to speed up queries that involve the
+ * references.
+ *
+ * **It stores reduced index primary keys, not referenced entity primary keys**, and the two are easy to confuse
+ * because the reference relation connects them. {@link #insertPrimaryKeyIfMissing(int, int)} is handed both and
+ * stores only the first; the second is tracked for cardinality alone. A filter evaluated against this index
+ * therefore yields reduced index primary keys, which is why
+ * {@link io.evitadb.core.query.filter.FilterByVisitor#getReferencedRecordIdFormula} translates them through
+ * {@link AbstractReducedEntityIndex#getReferenceKey()} before handing them to a caller that wants referenced
+ * entity primary keys.
  *
  * This index doesn't maintain the prices of entities — only the attributes present on relations.
  *
@@ -98,7 +113,16 @@ import static java.util.Optional.ofNullable;
  * it stores per-reference histogram data in a `histogramIndexes` map ({@code Map<String, HistogramIndex>}). These
  * histogram indexes back the {@link io.evitadb.api.query.require.ReferenceHistogramStatistics} computation for
  * non-grouped references: the accumulator calls {@link #getHistogramFilterIndex(String, Locale)} to obtain the
- * source {@link io.evitadb.index.attribute.FilterIndex} and runs histogram bucket computation against it.
+ * source {@link io.evitadb.index.attribute.FilterIndex} and runs histogram bucket computation against it. Only the
+ * index of a `REFERENCED_ENTITY_TYPE` key holds histograms: those of a grouped reference live in the
+ * {@link GroupHistogramEntityIndex} of each group, except a contribution that carries no group, which is written here.
+ *
+ * **Virtual reference partitions** — this index also carries one {@link VirtualReferencePartitionIndex}, recording
+ * what is known about single-owner reference partitions that have no reduced entity index of their own: the owner
+ * each partition belongs to, its representative attribute tuple, its sortable attribute and compound values, and
+ * its chain predecessors. It is exposed by {@link #getVirtualReferencePartitionIndex()}, persisted as its own root
+ * and leaf-page storage parts, and loaded back by
+ * {@link io.evitadb.index.component.loader.VirtualReferencePartitionLoader}.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
@@ -171,16 +195,33 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 	@Delegate(types = PriceIndexContract.class)
 	private final PriceIndexContract priceIndex = VoidPriceIndex.INSTANCE;
 	/**
-	 * This index keeps information about cardinality of index primary keys for each owner entity primary key.
-	 * The referenced primary keys are indexed into {@link #entityIds} but they may be added to this index multiple times.
-	 * In order to know when they could be removed from {@link #entityIds} we need to know how many times they were added
-	 * and this is being tracked in this data structure.
+	 * Keeps the cardinality of each {@link AbstractReducedEntityIndex} primary key this index tracks. **No owner
+	 * entity primary key is involved anywhere in it** - {@link #insertPrimaryKeyIfMissing(int, int)} is handed the
+	 * reduced index primary key and the primary key that index is keyed by (the referenced entity, or the group for
+	 * a group index), and those are the two numbers this structure pairs.
+	 *
+	 * It keeps two tallies for that pair: the overall count for the reduced index primary key, and a
+	 * per-referenced-entity one that backs the reverse lookup from a referenced entity to the reduced index primary
+	 * keys reaching it.
+	 *
+	 * What is indexed into {@link #entityIds} is the reduced index primary key, and one of them is registered once
+	 * per owner row that lands in it, so the same key arrives here many times over. Knowing how many times is what
+	 * tells us when it may leave {@link #entityIds}: the superclass is touched only on the 0 -> 1 crossing, and
+	 * {@link #removePrimaryKey(int, int)} only on the 1 -> 0 one.
 	 *
 	 * In order to optimize storage we keep only cardinalities that are greater than 1. The cardinality = 1 can be
-	 * determined by the presence of the referenced primary key in {@link #entityIds}.
+	 * determined by the presence of the reduced index primary key in {@link #entityIds}.
 	 */
 	@Nonnull
 	private final ReferenceTypeCardinalityIndex indexPrimaryKeyCardinality;
+	/**
+	 * Keeps the owner, the referenced entity and the representative attribute values of the reference partitions
+	 * that have no reduced entity index of their own. It is registered on both families of this index, but only a
+	 * {@link EntityIndexType#REFERENCED_ENTITY_TYPE} index ever hands it out - see
+	 * {@link #getVirtualReferencePartitionIndex()} - so the group family's instance stays empty and persists nothing.
+	 */
+	@Nonnull
+	private final VirtualReferencePartitionIndex virtualReferencePartitionIndex;
 	/**
 	 * This transactional map (index) contains for each attribute single instance of {@link FilterIndex}
 	 * (respective single instance for each attribute-locale combination in case of language specific attribute).
@@ -191,6 +232,15 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 	 * for all locale variants of each histogram definition.
 	 */
 	@Nonnull private final TransactionalMap<String, HistogramIndex> histogramIndexes;
+	/**
+	 * The {@link HistogramIndexMapComponent} wrapper registered over {@link #histogramIndexes}, held here **only** so
+	 * {@link #getHeapSizeInBytes()} can ask it what it weighs. It is the one component carrying state of its own -
+	 * the on-disk leaf-page baseline of the last flush - which nothing else can reach and which would otherwise be
+	 * charged nowhere; every other wrapper is a pure adapter over fields charged at this index, priced inline there.
+	 *
+	 * Assigned by {@link #registerSubclassComponents()} rather than in a constructor, so it cannot be `final`.
+	 */
+	@Nonnull private HistogramIndexMapComponent histogramComponent;
 
 	/**
 	 * Creates a proxy instance of {@link ReferencedTypeEntityIndex} that throws a {@link ReferenceNotIndexedException}
@@ -236,8 +286,26 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 		@Nonnull String entityType,
 		@Nonnull EntityIndexKey entityIndexKey
 	) {
-		super(primaryKey, entityType, entityIndexKey);
+		this(primaryKey, entityType, entityIndexKey, ServerOptions.DEFAULT_USAGE_STATISTICS_TRACKING);
+	}
+
+	/**
+	 * Creates a fresh index, stating whether it counts its own usage.
+	 *
+	 * @param primaryKey              the primary key of this index
+	 * @param entityType              the type of entity being indexed
+	 * @param entityIndexKey          the key identifying this index
+	 * @param usageStatisticsTracking whether to allocate an {@link io.evitadb.index.IndexActivity} holder for it
+	 */
+	public ReferencedTypeEntityIndex(
+		int primaryKey,
+		@Nonnull String entityType,
+		@Nonnull EntityIndexKey entityIndexKey,
+		boolean usageStatisticsTracking
+	) {
+		super(primaryKey, entityType, entityIndexKey, usageStatisticsTracking);
 		this.indexPrimaryKeyCardinality = new ReferenceTypeCardinalityIndex();
+		this.virtualReferencePartitionIndex = new VirtualReferencePartitionIndex();
 		this.cardinalityIndexes = new TransactionalMap<>(
 			CollectionUtils.createHashMap(16), AttributeCardinalityIndex.class, Function.identity()
 		);
@@ -250,6 +318,12 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 		captureOriginalsFromComponents();
 	}
 
+	/**
+	 * Reconstructs a reference-type entity index from persisted or committed state.
+	 *
+	 * @param activity the activity holder to keep counting into — the copied index's own instance on the commit-time
+	 *                 merge copy, a fresh one when loading from disk; see {@link IndexActivity}
+	 */
 	public ReferencedTypeEntityIndex(
 		int primaryKey,
 		@Nonnull EntityIndexKey entityIndexKey,
@@ -260,15 +334,18 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 		@Nonnull HierarchyIndex hierarchyIndex,
 		@Nonnull FacetIndex facetIndex,
 		@Nonnull ReferenceTypeCardinalityIndex indexPrimaryKeyCardinality,
+		@Nonnull VirtualReferencePartitionIndex virtualReferencePartitionIndex,
 		@Nonnull Map<AttributeIndexKey, AttributeCardinalityIndex> cardinalityIndexes,
-		@Nonnull Map<String, HistogramIndex> histogramIndexes
+		@Nonnull Map<String, HistogramIndex> histogramIndexes,
+		@Nullable IndexActivity activity
 	) {
 		super(
 			primaryKey, entityIndexKey, version,
 			entityIds, entityIdsByLanguage,
-			attributeIndex, hierarchyIndex, facetIndex
+			attributeIndex, hierarchyIndex, facetIndex, activity
 		);
 		this.indexPrimaryKeyCardinality = indexPrimaryKeyCardinality;
+		this.virtualReferencePartitionIndex = virtualReferencePartitionIndex;
 		this.cardinalityIndexes = new TransactionalMap<>(
 			cardinalityIndexes, AttributeCardinalityIndex.class, Function.identity()
 		);
@@ -284,9 +361,9 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 	/**
 	 * Returns the read-side reload plan for `ReferencedTypeEntityIndex`. Unlike the reduced
 	 * variants, RTEI does not carry a price sub-index (its `priceIndex` field is
-	 * `VoidPriceIndex.INSTANCE`), so the plan omits any price loader. The plan adds three
-	 * subclass-owned loaders: per-attribute cardinality, histogram map, and the cross-reference
-	 * type-cardinality bookkeeping.
+	 * `VoidPriceIndex.INSTANCE`), so the plan omits any price loader. The plan adds four
+	 * subclass-owned loaders: per-attribute cardinality, histogram map, the cross-reference
+	 * type-cardinality bookkeeping and the virtual reference partition index.
 	 *
 	 * @return the immutable reload plan for this subclass
 	 */
@@ -302,6 +379,7 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 		.add(new AttributeCardinalityIndexMapLoader())
 		.add(new HistogramIndexMapLoader())
 		.add(new ReferenceTypeCardinalityLoader())
+		.add(new VirtualReferencePartitionLoader())
 		.build((bundles, context) -> {
 			final LoadedComponentBundle.AttributeIndexes attributes =
 				(LoadedComponentBundle.AttributeIndexes) bundles.get(LoadedComponentBundle.AttributeIndexes.class);
@@ -317,8 +395,20 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 			final LoadedComponentBundle.ReferenceTypeCardinality refTypeCardinality =
 				(LoadedComponentBundle.ReferenceTypeCardinality)
 					bundles.get(LoadedComponentBundle.ReferenceTypeCardinality.class);
+			final LoadedComponentBundle.VirtualReferencePartitions virtualReferencePartitions =
+				(LoadedComponentBundle.VirtualReferencePartitions)
+					bundles.get(LoadedComponentBundle.VirtualReferencePartitions.class);
 			final io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexStoragePart manifest =
 				context.entityIndexStoragePart();
+			// the histograms of an ungrouped reference live in its referenced-type index, those of a group in the
+			// group's histogram store: no current writer lists histogram keys on a group-type manifest and the storage
+			// migration removes the legacy ones, so keys there mean an image that bypassed that migration
+			Assert.isPremiseValid(
+				manifest.getEntityIndexKey().type() != EntityIndexType.REFERENCED_GROUP_ENTITY_TYPE ||
+					manifest.getHistogramIndexes().isEmpty(),
+				() -> "Index " + manifest.getPrimaryKey() + " (`" + manifest.getEntityIndexKey() +
+					"`) contains legacy histogram keys " + manifest.getHistogramIndexes() + " - refusing to load it."
+			);
 			return new ReferencedTypeEntityIndex(
 				manifest.getPrimaryKey(),
 				manifest.getEntityIndexKey(),
@@ -339,8 +429,12 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 				hierarchy.hierarchyIndex(),
 				facet.facetIndex(),
 				refTypeCardinality.referenceTypeCardinalityIndex(),
+				virtualReferencePartitions.virtualReferencePartitionIndex(),
 				cardinalities.cardinalityIndexes(),
-				histograms.histogramIndexes()
+				histograms.histogramIndexes(),
+				// loaded from disk — the counters start over, which is what "since catalog load" means, and are
+				// not opened at all when the server does not track usage statistics
+				context.createActivity()
 			);
 		});
 
@@ -364,7 +458,8 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 	@Override
 	public boolean isEmpty() {
 		// null check required: parent constructor calls isEmpty() before subclass fields are initialized
-		return super.isEmpty() && this.indexPrimaryKeyCardinality.isEmpty() && this.histogramIndexes.isEmpty();
+		return super.isEmpty() && this.indexPrimaryKeyCardinality.isEmpty() && this.histogramIndexes.isEmpty() &&
+			this.virtualReferencePartitionIndex.isEmpty();
 	}
 
 	@Nonnull
@@ -419,6 +514,19 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 	}
 
 	/**
+	 * Iterates the advertised partition primary keys of one referenced entity without the `int[]` copy
+	 * {@link #getAllReferenceIndexes(int)} makes. See
+	 * {@link ReferenceTypeCardinalityIndex#getReferenceIndexPrimaryKeyIterator(int)} for the contract of the iterator.
+	 *
+	 * @param referencedEntityPrimaryKey the primary key of the referenced entity
+	 * @return the partition primary key iterator, empty when the target has no advertisements
+	 */
+	@Nonnull
+	public OfInt getReferenceIndexPrimaryKeyIterator(int referencedEntityPrimaryKey) {
+		return this.indexPrimaryKeyCardinality.getReferenceIndexPrimaryKeyIterator(referencedEntityPrimaryKey);
+	}
+
+	/**
 	 * Visits every reduced-index primary key this type index advertises, in a single pass.
 	 * See {@link ReferenceTypeCardinalityIndex#forEachIndexPrimaryKey(IntConsumer)} for why callers that
 	 * need all of them should prefer this over the per-referenced-PK accessors.
@@ -446,10 +554,10 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 	}
 
 	/**
-	 * Registers the four subclass-owned {@link io.evitadb.index.component.IndexComponent}
+	 * Registers the five subclass-owned {@link io.evitadb.index.component.IndexComponent}
 	 * adapters into the parent {@link EntityIndex#addComponent} loop so cardinality / histogram /
-	 * reference-type-cardinality flush, reset and remove-layer all flow through the uniform
-	 * component path. The void price component preserves the parity with peer subclasses — its
+	 * reference-type-cardinality / virtual-reference-partition flush, reset and remove-layer all flow through
+	 * the uniform component path. The void price component preserves the parity with peer subclasses — its
 	 * `getPriceListAndCurrencyIndexes()` returns the empty collection so the manifest contribution
 	 * is trivially empty.
 	 *
@@ -462,10 +570,35 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 		// consistency with peer subclasses — it is a no-op on every loop step
 		addComponent(new PriceIndexComponent(VoidPriceIndex.INSTANCE));
 		addComponent(new AttributeCardinalityIndexMapComponent(this.cardinalityIndexes, this.indexKey));
-		addComponent(new HistogramIndexMapComponent(this.histogramIndexes, this.indexKey));
+		this.histogramComponent = new HistogramIndexMapComponent(this.histogramIndexes, this.indexKey);
+		addComponent(this.histogramComponent);
 		addComponent(
 			new ReferenceTypeCardinalityComponent(this.indexPrimaryKeyCardinality, getReferenceName())
 		);
+		addComponent(
+			new VirtualReferencePartitionComponent(this.virtualReferencePartitionIndex, getReferenceName())
+		);
+	}
+
+	/**
+	 * Returns the index of the reference partitions that have no reduced entity index of their own.
+	 *
+	 * Only partitions of referenced entities are kept there - a group is never a virtual partition - so the index is
+	 * handed out by a {@link EntityIndexType#REFERENCED_ENTITY_TYPE} index alone, and asking the
+	 * {@link EntityIndexType#REFERENCED_GROUP_ENTITY_TYPE} one is a programming error.
+	 *
+	 * @return the virtual reference partition index of this reference
+	 */
+	@Nonnull
+	public VirtualReferencePartitionIndex getVirtualReferencePartitionIndex() {
+		// a plain branch rather than an assertion with a message, so the valid path builds no string
+		if (getIndexKey().type() != EntityIndexType.REFERENCED_ENTITY_TYPE) {
+			throw new GenericEvitaInternalError(
+				"Virtual reference partitions are kept only by the referenced entity type index, not by `" +
+					getIndexKey().type() + "`!"
+			);
+		}
+		return this.virtualReferencePartitionIndex;
 	}
 
 	/**
@@ -549,12 +682,13 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 			createAttributeKey(referenceSchema, attributeSchema, allowedLocales, locale, value),
 			lookupKey -> new AttributeCardinalityIndex(attributeSchema.getPlainType())
 		);
+		final int indexedDecimalPlaces = attributeSchema.getIndexedDecimalPlaces();
 		if (value instanceof Serializable[] valueArray) {
 			// for array values we need to add only new items to the index (their former cardinality was zero)
 			final Serializable[] onlyNewItemsValueArray = (Serializable[]) Array.newInstance(valueArray.getClass().getComponentType(), valueArray.length);
 			int onlyNewItemsValueArrayIndex = 0;
 			for (Serializable valueItem : valueArray) {
-				if (theCardinalityIndex.addRecord(valueItem, recordId) == CardinalityChange.BOUNDARY_CROSSED) {
+				if (theCardinalityIndex.addRecord(theCardinalityIndex.normalizeKey(valueItem, indexedDecimalPlaces), recordId) == CardinalityChange.BOUNDARY_CROSSED) {
 					onlyNewItemsValueArray[onlyNewItemsValueArrayIndex++] = valueItem;
 				}
 			}
@@ -567,7 +701,7 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 			}
 		} else {
 			// for non-array values we need to call super method only if cardinality was zero
-			if (theCardinalityIndex.addRecord(value, recordId) == CardinalityChange.BOUNDARY_CROSSED) {
+			if (theCardinalityIndex.addRecord(theCardinalityIndex.normalizeKey(value, indexedDecimalPlaces), recordId) == CardinalityChange.BOUNDARY_CROSSED) {
 				super.insertFilterAttribute(
 					referenceSchema, attributeSchema, allowedLocales, locale,
 					value, recordId, foldedUnique
@@ -593,12 +727,13 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 			theCardinalityIndex != null,
 			() -> "Cardinality index for attribute " + attributeSchema.getName() + " not found."
 		);
+		final int indexedDecimalPlaces = attributeSchema.getIndexedDecimalPlaces();
 		if (value instanceof Serializable[] valueArray) {
 			// for array values we need to remove only items which cardinality reaches zero
 			final Serializable[] onlyRemovedItemsValueArray = (Serializable[]) Array.newInstance(valueArray.getClass().getComponentType(), valueArray.length);
 			int onlyRemovedItemsValueArrayIndex = 0;
 			for (Serializable valueItem : valueArray) {
-				if (theCardinalityIndex.removeRecord(valueItem, recordId) == CardinalityChange.BOUNDARY_CROSSED) {
+				if (theCardinalityIndex.removeRecord(theCardinalityIndex.normalizeKey(valueItem, indexedDecimalPlaces), recordId) == CardinalityChange.BOUNDARY_CROSSED) {
 					onlyRemovedItemsValueArray[onlyRemovedItemsValueArrayIndex++] = valueItem;
 				}
 			}
@@ -611,7 +746,7 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 			}
 		} else {
 			// for non-array values we need to call super method only if cardinality reaches zero
-			if (theCardinalityIndex.removeRecord(value, recordId) == CardinalityChange.BOUNDARY_CROSSED) {
+			if (theCardinalityIndex.removeRecord(theCardinalityIndex.normalizeKey(value, indexedDecimalPlaces), recordId) == CardinalityChange.BOUNDARY_CROSSED) {
 				super.removeFilterAttribute(
 					referenceSchema, attributeSchema, allowedLocales, locale,
 					value, recordId
@@ -694,6 +829,16 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 		return histogramIndex == null ? null : histogramIndex.getFilterIndex(locale);
 	}
 
+	/**
+	 * {@inheritDoc}
+	 *
+	 * Only the index of a `REFERENCED_ENTITY_TYPE` key holds histograms - those of an ungrouped reference. The
+	 * histograms of a grouped reference live in the histogram store of each group ({@link GroupHistogramEntityIndex}),
+	 * so the group-type index refuses a value: one written there would be read by nothing and would keep the index
+	 * from being dropped once the last group leaves it.
+	 *
+	 * @throws GenericEvitaInternalError when this is the index of a `REFERENCED_GROUP_ENTITY_TYPE` key
+	 */
 	@Override
 	public void insertHistogramValue(
 		@Nonnull String histogramName,
@@ -703,6 +848,14 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 		@Nonnull Class<? extends Serializable> valueType,
 		int indexedDecimalPlaces
 	) {
+		if (this.indexKey.type() == EntityIndexType.REFERENCED_GROUP_ENTITY_TYPE) {
+			throw new GenericEvitaInternalError(
+				"Cannot insert histogram value into the group-type index " + this.indexKey + " (primary key " +
+					this.primaryKey + "): histogram `" + histogramName + "` of reference `" + getReferenceName() +
+					"`, owner primary key " + ownerPK + ". The histograms of a grouped reference belong to the " +
+					"histogram store of its group."
+			);
+		}
 		HistogramIndexOperations.insertHistogramValue(
 			this.histogramIndexes, this.dirty, getReferenceName(),
 			histogramName, locale, value, ownerPK, valueType, indexedDecimalPlaces
@@ -721,6 +874,39 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 			this.histogramIndexes, this.dirty, getTransactionalLayerMaintainer(),
 			histogramName, locale, value, ownerPK, indexedDecimalPlaces
 		);
+	}
+
+	/**
+	 * {@inheritDoc}
+	 *
+	 * {@link #priceIndex} is {@link io.evitadb.index.price.VoidPriceIndex#INSTANCE} — one instance for the whole JVM
+	 * that this index shares with every other reference-type index — so only its slot is charged.
+	 */
+	@Override
+	public long getHeapSizeInBytes() {
+		final VMLayout layout = VMLayout.current();
+		// the reference name, attribute name and locale of an attribute key all belong to the schema
+		final long attributeIndexKey = layout.sizeOfObject(3L * layout.referenceSize());
+		// the priceIndex / indexPrimaryKeyCardinality / virtualReferencePartitionIndex / cardinalityIndexes /
+		// histogramIndexes / histogramComponent slots
+		return getBaseHeapSizeInBytes(6L * layout.referenceSize())
+			+ this.indexPrimaryKeyCardinality.getHeapSizeInBytes()
+			+ this.virtualReferencePartitionIndex.getHeapSizeInBytes()
+			+ this.cardinalityIndexes.getHeapSizeInBytes(
+				key -> attributeIndexKey, AttributeCardinalityIndex::getHeapSizeInBytes
+			)
+			+ this.histogramIndexes.getHeapSizeInBytes(
+				histogramName -> 0L, HistogramIndex::getHeapSizeInBytes
+			)
+			// the five components this class registers: a price one over the void singleton, a cardinality one holding
+			// its map plus the index key, and a reference-type cardinality one and a virtual reference partition one,
+			// each holding its index plus the reference name. All four are pure adapters over fields charged above, so
+			// their shells are all they cost
+			+ layout.sizeOfObject(layout.referenceSize())
+			+ 3L * layout.sizeOfObject(2L * layout.referenceSize())
+			// the fifth prices itself: alongside its map and the index key it holds the on-disk leaf-page baseline of
+			// the last flush, which no field of this index points at and which a shell charge would report as free
+			+ this.histogramComponent.getHeapSizeInBytes();
 	}
 
 	@Override
@@ -745,8 +931,11 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 			transactionalLayer.getStateCopyWithCommittedChanges(this.hierarchyIndex),
 			transactionalLayer.getStateCopyWithCommittedChanges(this.facetIndex),
 			transactionalLayer.getStateCopyWithCommittedChanges(this.indexPrimaryKeyCardinality),
+			transactionalLayer.getStateCopyWithCommittedChanges(this.virtualReferencePartitionIndex),
 			transactionalLayer.getStateCopyWithCommittedChanges(this.cardinalityIndexes),
-			transactionalLayer.getStateCopyWithCommittedChanges(this.histogramIndexes)
+			transactionalLayer.getStateCopyWithCommittedChanges(this.histogramIndexes),
+			// the very same holder, not a copy: this is one logical index carried into the next catalog version
+			getActivity()
 		);
 	}
 
@@ -754,7 +943,8 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 	public void removeLayer(@Nonnull TransactionalLayerMaintainer transactionalLayer) {
 		// drop our own diff layer (no-op for VoidTransactionMemoryProducer) and propagate the
 		// recursive remove into every registered component via the base method — the base loop
-		// covers the AttributeCardinality, Histogram and ReferenceTypeCardinality components too
+		// covers the AttributeCardinality, Histogram, ReferenceTypeCardinality and VirtualReferencePartition
+		// components too
 		super.removeTransactionalMemoryOfReferencedProducers(transactionalLayer);
 	}
 

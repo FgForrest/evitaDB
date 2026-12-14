@@ -30,15 +30,28 @@ import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.data.PriceContract;
 import io.evitadb.api.requestResponse.data.PricesContract;
 import io.evitadb.api.requestResponse.data.PricesContract.AccompanyingPrice;
+import io.evitadb.api.requestResponse.data.PricesContract.PriceForSaleWithAccompanyingPrices;
+import io.evitadb.api.requestResponse.data.SealedEntity;
+import io.evitadb.api.requestResponse.data.structure.EntityDecorator;
+import io.evitadb.api.requestResponse.data.structure.InitialEntityBuilder;
+import io.evitadb.api.requestResponse.data.structure.Price;
+import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
+import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
+import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
+import io.evitadb.api.requestResponse.schema.mutation.entity.SetEntitySchemaWithPriceMutation;
+import io.evitadb.dataType.Scope;
 import io.evitadb.utils.ArrayUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.Collections;
@@ -48,6 +61,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
+import static io.evitadb.api.query.Query.query;
+import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.PRICE;
 import static io.evitadb.test.TestTags.QUERY;
@@ -1142,6 +1157,81 @@ class PriceContractSerializablePredicateTest {
 			assertNotSame(predicate, richerCopy);
 			assertEquals(PriceContentMode.ALL, richerCopy.getPriceContentMode());
 			assertTrue(richerCopy.getPriceListsAsSet().contains("vip"));
+		}
+	}
+
+	@Nested
+	@DisplayName("Price for sale computed elsewhere")
+	class PreSeededPriceForSaleTest {
+
+		/**
+		 * @param indexedPricePlaces precision of the entity schema
+		 */
+		@ParameterizedTest
+		@ValueSource(ints = {2, 4})
+		@DisplayName("a full-precision seed supplies the selling price of an entity without raw prices")
+		void shouldKeepFullPrecisionSeedWithNoStoredPrices(int indexedPricePlaces) {
+			final Currency eur = Currency.getInstance("EUR");
+			final OffsetDateTime now = OffsetDateTime.now();
+			final EntitySchemaContract schema = new SetEntitySchemaWithPriceMutation(
+				true, new Scope[]{Scope.LIVE}, indexedPricePlaces
+			).mutate(Mockito.mock(CatalogSchemaContract.class), EntitySchema._internalBuild("product"));
+			final EvitaRequest request = new EvitaRequest(
+				query(
+					collection(schema.getName()),
+					filterBy(priceInCurrency(eur), priceInPriceLists("standard")),
+					require(entityFetch(priceContentRespectingFilter()))
+				),
+				now, SealedEntity.class, null
+			);
+			final Price priceForSale = new Price(
+				1, "standard", eur, null, new BigDecimal("1.013"), BigDecimal.ZERO, new BigDecimal("1.013"),
+				null, true
+			);
+			final PriceForSaleWithAccompanyingPrices seed =
+				new PriceForSaleWithAccompanyingPrices(priceForSale, Collections.emptyMap());
+			final EntityDecorator entity = new EntityDecorator(
+				new InitialEntityBuilder(schema, 1).toInstance(), schema, null,
+				new LocaleSerializablePredicate(request), new HierarchySerializablePredicate(request),
+				new AttributeValueSerializablePredicate(request), new AssociatedDataValueSerializablePredicate(request),
+				new ReferenceContractSerializablePredicate(request, schema),
+				new PriceContractSerializablePredicate(request, seed), now
+			);
+
+			assertTrue(entity.getPrices().isEmpty());
+			assertEquals(
+				Optional.of(new BigDecimal("1.013")), entity.getPriceForSale().map(PriceContract::priceWithoutTax),
+				"Seeded selling price"
+			);
+			assertSame(seed, entity.getPriceForSaleWithAccompanyingPrices(AccompanyingPrice.EMPTY_ARRAY).orElseThrow());
+			assertTrue(entity.getPriceRangeForSale().isEmpty());
+			assertEquals(Optional.of(priceForSale), entity.getPriceForSale());
+		}
+
+		@Test
+		@DisplayName("the context pre-seeded with a price for sale keeps the price mode of the request")
+		void shouldKeepPriceModeOfRequestInContextPreSeededWithPriceForSale() {
+			final Currency czk = Currency.getInstance("CZK");
+			final EvitaRequest request = new EvitaRequest(
+				query(
+					collection("product"),
+					filterBy(priceInCurrency(czk), priceInPriceLists("basic")),
+					require(priceType(QueryPriceMode.WITHOUT_TAX), entityFetch(priceContentRespectingFilter()))
+				),
+				OffsetDateTime.now(), SealedEntity.class, null
+			);
+			final Price priceForSale = new Price(
+				1, "basic", czk, null, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, null, true
+			);
+
+			final PriceContractSerializablePredicate predicate = new PriceContractSerializablePredicate(
+				request, new PriceForSaleWithAccompanyingPrices(priceForSale, Collections.emptyMap())
+			);
+
+			assertEquals(QueryPriceMode.WITHOUT_TAX, predicate.getQueryPriceMode());
+			assertEquals(
+				QueryPriceMode.WITHOUT_TAX, predicate.getPriceForSaleContext().orElseThrow().queryPriceMode()
+			);
 		}
 	}
 }

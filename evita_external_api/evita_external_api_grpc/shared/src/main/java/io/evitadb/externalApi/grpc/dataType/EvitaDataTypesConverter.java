@@ -27,8 +27,15 @@ import com.google.protobuf.Int32Value;
 import com.google.protobuf.Int64Value;
 import com.google.protobuf.StringValue;
 import com.google.protobuf.Timestamp;
-import io.evitadb.api.CatalogStatistics;
-import io.evitadb.api.CatalogStatistics.EntityCollectionStatistics;
+import io.evitadb.api.statistics.CatalogIdentity;
+import io.evitadb.api.statistics.CatalogStatistics;
+import io.evitadb.api.statistics.CollectionIndexSummary;
+import io.evitadb.api.statistics.CollectionRecordCounts;
+import io.evitadb.api.statistics.CollectionStorageSize;
+import io.evitadb.api.statistics.EntityCollectionStatistics;
+import io.evitadb.api.statistics.IndexSummaryStatistics;
+import io.evitadb.api.statistics.RecordCounts;
+import io.evitadb.api.statistics.StorageSizeStatistics;
 import io.evitadb.api.file.FileForFetch;
 import io.evitadb.api.requestResponse.data.AssociatedDataContract.AssociatedDataValue;
 import io.evitadb.api.task.TaskStatus;
@@ -105,6 +112,14 @@ public class EvitaDataTypesConverter {
 	 * Representation of maximal supported timestamp by gRPC. More info at <a href="https://github.com/protocolbuffers/protobuf/blob/main/src/google/protobuf/timestamp.proto">official google docs</a>.
 	 */
 	public static final Instant GRPC_MAX_INSTANT = Instant.ofEpochSecond(LocalDate.of(GRPC_YEAR_MAX, 12, 31).toEpochSecond(LocalTime.of(23, 59, 59), ZoneOffset.UTC));
+	/**
+	 * The first date a protobuf `Timestamp` can carry - the date of {@link #GRPC_MIN_INSTANT}.
+	 */
+	private static final LocalDate GRPC_MIN_DATE = LocalDate.of(GRPC_YEAR_MIN, 1, 1);
+	/**
+	 * The last date a protobuf `Timestamp` can carry - the date of {@link #GRPC_MAX_INSTANT}.
+	 */
+	private static final LocalDate GRPC_MAX_DATE = LocalDate.of(GRPC_YEAR_MAX, 12, 31);
 
 	/**
 	 * Converts the given {@link GrpcEvitaValue} to a {@link Serializable} value.
@@ -799,24 +814,83 @@ public class EvitaDataTypesConverter {
 	}
 
 	/**
+	 * Tells whether the wire timestamp denotes the upper sentinel - a timestamp in the last second of the protobuf
+	 * `Timestamp` range, i.e. whose seconds equal those of {@link #GRPC_MAX_INSTANT}.
+	 *
+	 * The nanoseconds are ignored on purpose: the Java converter sends `OffsetDateTime.MAX` as
+	 * {@link #GRPC_MAX_INSTANT} with zero nanos, while a C# client sends `DateTime.MaxValue` as
+	 * `9999-12-31T23:59:59.9999999Z`, and both mean the same "forever". A timestamp with even larger seconds cannot
+	 * come from a valid `Timestamp` - the protobuf specification forbids it, though a parser does not refuse it - and
+	 * is read as the sentinel too, because no finite value it could decode to is representable on the wire. The offset
+	 * plays no part - the comparison is made on the instant.
+	 *
+	 * @param timestamp the wire timestamp
+	 * @return `true` when the timestamp stands for the latest representable moment
+	 */
+	private static boolean isGrpcMaxSentinel(@Nonnull Timestamp timestamp) {
+		return timestamp.getSeconds() >= GRPC_MAX_INSTANT.getEpochSecond();
+	}
+
+	/**
+	 * Tells whether the wire timestamp denotes the lower sentinel - exactly {@link #GRPC_MIN_INSTANT}, seconds and
+	 * zero nanos, which is what both the Java converter and a C# client sending `DateTime.MinValue`
+	 * (`0001-01-01T00:00:00Z`) put on the wire. Unlike the upper edge, a moment later in the first second is an
+	 * ordinary finite value and decodes as such. The counterpart of {@link #isGrpcMaxSentinel(Timestamp)}: a timestamp
+	 * with smaller seconds than the range allows cannot come from a valid `Timestamp` and is read as the sentinel too.
+	 *
+	 * @param timestamp the wire timestamp
+	 * @return `true` when the timestamp stands for the earliest representable moment
+	 */
+	private static boolean isGrpcMinSentinel(@Nonnull Timestamp timestamp) {
+		final long seconds = timestamp.getSeconds();
+		final long minSeconds = GRPC_MIN_INSTANT.getEpochSecond();
+		return seconds < minSeconds || (seconds == minSeconds && timestamp.getNanos() == 0);
+	}
+
+	/**
+	 * Clamps the instant into the range a protobuf `Timestamp` may carry: a later instant leaves as
+	 * {@link #GRPC_MAX_INSTANT}, an earlier one as {@link #GRPC_MIN_INSTANT}. A client in another language decodes
+	 * an out-of-range `Timestamp` with an error, and evitaDB legitimately holds moments far outside it - the JDK
+	 * sentinels, clamped to the window of moments expressible as epoch milliseconds, lie about 292 million years
+	 * away. The edges are exactly what {@link #isGrpcMaxSentinel(Timestamp)} and {@link #isGrpcMinSentinel(Timestamp)}
+	 * read back as the sentinels, so a clamped value survives a round trip through any client.
+	 *
+	 * @param instant the instant to clamp
+	 * @return the instant itself when it fits the protobuf range, otherwise the nearest edge of it
+	 */
+	@Nonnull
+	private static Instant clampToGrpcRange(@Nonnull Instant instant) {
+		if (instant.isAfter(GRPC_MAX_INSTANT)) {
+			return GRPC_MAX_INSTANT;
+		} else if (instant.isBefore(GRPC_MIN_INSTANT)) {
+			return GRPC_MIN_INSTANT;
+		} else {
+			return instant;
+		}
+	}
+
+	/**
 	 * This method is used to convert {@link GrpcOffsetDateTime} to {@link OffsetDateTime}.
+	 *
+	 * Only the edges of the protobuf `Timestamp` range are decoded as the JDK sentinels `OffsetDateTime.MIN` /
+	 * `OffsetDateTime.MAX` - see {@link #isGrpcMinSentinel(Timestamp)} and {@link #isGrpcMaxSentinel(Timestamp)}.
+	 * Every other moment, including any other moment of year 1 or year 9999, is decoded as the moment that was sent.
 	 *
 	 * @param dateTime value to be converted
 	 * @return {@link OffsetDateTime} value
 	 */
 	@Nonnull
 	public static OffsetDateTime toOffsetDateTime(@Nonnull GrpcOffsetDateTime dateTime) {
-		final OffsetDateTime grpcOffsetDateTime = OffsetDateTime.ofInstant(
-			Instant.ofEpochSecond(dateTime.getTimestamp().getSeconds(), dateTime.getTimestamp().getNanos()),
-			ZoneOffset.of(dateTime.getOffset())
-		);
-		if (grpcOffsetDateTime.getYear() == GRPC_YEAR_MIN) {
+		final Timestamp timestamp = dateTime.getTimestamp();
+		if (isGrpcMinSentinel(timestamp)) {
 			return OffsetDateTime.MIN;
-		}
-		if (grpcOffsetDateTime.getYear() == GRPC_YEAR_MAX) {
+		} else if (isGrpcMaxSentinel(timestamp)) {
 			return OffsetDateTime.MAX;
 		}
-		return grpcOffsetDateTime;
+		return OffsetDateTime.ofInstant(
+			Instant.ofEpochSecond(timestamp.getSeconds(), timestamp.getNanos()),
+			ZoneOffset.of(dateTime.getOffset())
+		);
 	}
 
 	@Nonnull
@@ -827,22 +901,25 @@ public class EvitaDataTypesConverter {
 	/**
 	 * This method is used to convert {@link GrpcOffsetDateTime} to {@link LocalDateTime}.
 	 *
+	 * Only the edges of the protobuf `Timestamp` range are decoded as the JDK sentinels `LocalDateTime.MIN` /
+	 * `LocalDateTime.MAX` - see {@link #isGrpcMinSentinel(Timestamp)} and {@link #isGrpcMaxSentinel(Timestamp)}. Every
+	 * other moment is decoded as the moment that was sent.
+	 *
 	 * @param dateTime value to be converted
 	 * @return {@link LocalDateTime} value
 	 */
 	@Nonnull
 	public static LocalDateTime toLocalDateTime(@Nonnull GrpcOffsetDateTime dateTime) {
-		final LocalDateTime grpcLocalDateTime = LocalDateTime.ofInstant(
-			Instant.ofEpochSecond(dateTime.getTimestamp().getSeconds(), dateTime.getTimestamp().getNanos()),
-			ZoneOffset.of(dateTime.getOffset())
-		);
-		if (grpcLocalDateTime.getYear() == GRPC_YEAR_MIN) {
+		final Timestamp timestamp = dateTime.getTimestamp();
+		if (isGrpcMinSentinel(timestamp)) {
 			return LocalDateTime.MIN;
-		}
-		if (grpcLocalDateTime.getYear() == GRPC_YEAR_MAX) {
+		} else if (isGrpcMaxSentinel(timestamp)) {
 			return LocalDateTime.MAX;
 		}
-		return grpcLocalDateTime;
+		return LocalDateTime.ofInstant(
+			Instant.ofEpochSecond(timestamp.getSeconds(), timestamp.getNanos()),
+			ZoneOffset.of(dateTime.getOffset())
+		);
 	}
 
 	@Nonnull
@@ -853,19 +930,30 @@ public class EvitaDataTypesConverter {
 	/**
 	 * This method is used to convert {@link GrpcOffsetDateTime} to {@link LocalDate}.
 	 *
+	 * A date has a day's granularity, so its sentinels are the edge **days** of the protobuf `Timestamp` range:
+	 * `0001-01-01` (or earlier) is decoded as `LocalDate.MIN` and `9999-12-31` (or later - an edge instant read at a
+	 * positive offset falls on the next day) as `LocalDate.MAX`, as is any timestamp the scalar sentinels are read
+	 * from (see {@link #isGrpcMaxSentinel(Timestamp)}). A date carries no time of day, so unlike a moment it cannot be
+	 * told apart from the sentinel within the edge day. Every other date is decoded as the date that was sent.
+	 *
 	 * @param dateTime value to be converted
 	 * @return {@link LocalDate} value
 	 */
 	@Nonnull
 	public static LocalDate toLocalDate(@Nonnull GrpcOffsetDateTime dateTime) {
+		final Timestamp timestamp = dateTime.getTimestamp();
+		if (isGrpcMinSentinel(timestamp)) {
+			return LocalDate.MIN;
+		} else if (isGrpcMaxSentinel(timestamp)) {
+			return LocalDate.MAX;
+		}
 		final LocalDate grpcLocalDate = LocalDate.ofInstant(
-			Instant.ofEpochSecond(dateTime.getTimestamp().getSeconds(), dateTime.getTimestamp().getNanos()),
+			Instant.ofEpochSecond(timestamp.getSeconds(), timestamp.getNanos()),
 			ZoneOffset.of(dateTime.getOffset())
 		);
-		if (grpcLocalDate.getYear() == GRPC_YEAR_MIN) {
+		if (!grpcLocalDate.isAfter(GRPC_MIN_DATE)) {
 			return LocalDate.MIN;
-		}
-		if (grpcLocalDate.getYear() == GRPC_YEAR_MAX) {
+		} else if (!grpcLocalDate.isBefore(GRPC_MAX_DATE)) {
 			return LocalDate.MAX;
 		}
 		return grpcLocalDate;
@@ -914,6 +1002,12 @@ public class EvitaDataTypesConverter {
 	/**
 	 * This method is used to convert {@link GrpcDateTimeRange} to {@link DateTimeRange}.
 	 *
+	 * The sub-second component of each bound is carried across, exactly as
+	 * {@link #toOffsetDateTime(GrpcOffsetDateTime)} carries it for a scalar moment. The writer has always sent it;
+	 * dropping it here was invisible while a range compared at whole-second granularity, and became a real loss of
+	 * precision once ranges started comparing at the millisecond — a bound sent as `12:00:00.750Z` would have been
+	 * stored, and matched, as `12:00:00Z`.
+	 *
 	 * @param grpcDateTimeRange value to be converted
 	 * @return {@link DateTimeRange} value
 	 */
@@ -921,8 +1015,14 @@ public class EvitaDataTypesConverter {
 	public static DateTimeRange toDateTimeRange(@Nonnull GrpcDateTimeRange grpcDateTimeRange) {
 		final boolean fromSet = grpcDateTimeRange.hasFrom();
 		final boolean toSet = grpcDateTimeRange.hasTo();
-		final Instant from = Instant.ofEpochSecond(grpcDateTimeRange.getFrom().getTimestamp().getSeconds());
-		final Instant to = Instant.ofEpochSecond(grpcDateTimeRange.getTo().getTimestamp().getSeconds());
+		final Instant from = Instant.ofEpochSecond(
+			grpcDateTimeRange.getFrom().getTimestamp().getSeconds(),
+			grpcDateTimeRange.getFrom().getTimestamp().getNanos()
+		);
+		final Instant to = Instant.ofEpochSecond(
+			grpcDateTimeRange.getTo().getTimestamp().getSeconds(),
+			grpcDateTimeRange.getTo().getTimestamp().getNanos()
+		);
 		final OffsetDateTime fromRange = OffsetDateTime.ofInstant(from, ZoneId.of(fromSet ? grpcDateTimeRange.getFrom().getOffset() : DEFAULT_ZONE_OFFSET.getId()));
 		final OffsetDateTime toRange = OffsetDateTime.ofInstant(to, ZoneId.of(toSet ? grpcDateTimeRange.getTo().getOffset() : DEFAULT_ZONE_OFFSET.getId()));
 		if (!fromSet && toSet) {
@@ -1210,20 +1310,16 @@ public class EvitaDataTypesConverter {
 	/**
 	 * This method is used to convert {@link OffsetDateTime} to {@link GrpcOffsetDateTime}.
 	 *
+	 * An instant outside the protobuf `Timestamp` range leaves as the nearest edge of it, with the original offset -
+	 * see {@link #clampToGrpcRange(Instant)}.
+	 *
 	 * @param offsetDateTime value to be converted
 	 * @return {@link GrpcOffsetDateTime} value
 	 */
 	@Nonnull
 	public static GrpcOffsetDateTime toGrpcOffsetDateTime(@Nonnull OffsetDateTime offsetDateTime) {
 		final String offset = offsetDateTime.getOffset().getId();
-		final Instant dateTime;
-		if (LocalDate.MIN.equals(offsetDateTime.toLocalDate())) {
-			dateTime = GRPC_MIN_INSTANT;
-		} else if (LocalDate.MAX.equals(offsetDateTime.toLocalDate())) {
-			dateTime = GRPC_MAX_INSTANT;
-		} else {
-			dateTime = offsetDateTime.toInstant();
-		}
+		final Instant dateTime = clampToGrpcRange(offsetDateTime.toInstant());
 		return GrpcOffsetDateTime.newBuilder()
 			.setTimestamp(Timestamp.newBuilder()
 				.setSeconds(dateTime.getEpochSecond())
@@ -1245,20 +1341,16 @@ public class EvitaDataTypesConverter {
 	/**
 	 * This method is used to convert {@link LocalDateTime} to {@link GrpcOffsetDateTime}.
 	 *
+	 * A moment outside the protobuf `Timestamp` range leaves as the nearest edge of it - see
+	 * {@link #clampToGrpcRange(Instant)}.
+	 *
 	 * @param localDateTime value to be converted
 	 * @return {@link GrpcOffsetDateTime} value
 	 */
 	@Nonnull
 	public static GrpcOffsetDateTime toGrpcLocalDateTime(@Nonnull LocalDateTime localDateTime) {
 		final String offset = DEFAULT_ZONE_OFFSET.getId();
-		final Instant dateTime;
-		if (LocalDate.MIN.equals(localDateTime.toLocalDate())) {
-			dateTime = GRPC_MIN_INSTANT;
-		} else if (LocalDate.MAX.equals(localDateTime.toLocalDate())) {
-			dateTime = GRPC_MAX_INSTANT;
-		} else {
-			dateTime = localDateTime.toInstant(DEFAULT_ZONE_OFFSET);
-		}
+		final Instant dateTime = clampToGrpcRange(localDateTime.toInstant(DEFAULT_ZONE_OFFSET));
 		return GrpcOffsetDateTime.newBuilder()
 			.setTimestamp(Timestamp.newBuilder()
 				.setSeconds(dateTime.getEpochSecond())
@@ -1280,19 +1372,17 @@ public class EvitaDataTypesConverter {
 	/**
 	 * This method is used to convert {@link LocalDate} to {@link GrpcOffsetDateTime}.
 	 *
+	 * A date outside the protobuf `Timestamp` range leaves as the nearest edge of it - see
+	 * {@link #clampToGrpcRange(Instant)}.
+	 *
 	 * @param localDate value to be converted
 	 * @return {@link GrpcOffsetDateTime} value
 	 */
 	@Nonnull
 	public static GrpcOffsetDateTime toGrpcLocalDate(@Nonnull LocalDate localDate) {
-		final Instant dateTime;
-		if (LocalDate.MIN.equals(localDate)) {
-			dateTime = GRPC_MIN_INSTANT;
-		} else if (LocalDate.MAX.equals(localDate)) {
-			dateTime = GRPC_MAX_INSTANT;
-		} else {
-			dateTime = LocalDateTime.of(localDate, LocalTime.MIDNIGHT).toInstant(DEFAULT_ZONE_OFFSET);
-		}
+		final Instant dateTime = clampToGrpcRange(
+			LocalDateTime.of(localDate, LocalTime.MIDNIGHT).toInstant(DEFAULT_ZONE_OFFSET)
+		);
 		final String offset = DEFAULT_ZONE_OFFSET.getId();
 		return GrpcOffsetDateTime.newBuilder()
 			.setTimestamp(Timestamp.newBuilder()
@@ -1371,6 +1461,12 @@ public class EvitaDataTypesConverter {
 	/**
 	 * This method is used to convert {@link BigDecimalNumberRange} to {@link GrpcBigDecimalNumberRange}.
 	 *
+	 * The decimal places sent are the ones the comparison bounds of the range are encoded at -
+	 * {@link BigDecimalNumberRange#getEffectiveRetainedDecimalPlaces()}. A range created without explicit retained
+	 * decimal places is encoded at the scale of its own bounds, and {@link #toBigDecimalNumberRange} rebuilds every
+	 * bounded range at the decimal places it receives, so sending anything else would make the range read back compare
+	 * differently from the range sent.
+	 *
 	 * @param bigDecimalNumberRange value to be converted
 	 * @return {@link GrpcBigDecimalNumberRange} value
 	 */
@@ -1383,8 +1479,7 @@ public class EvitaDataTypesConverter {
 		if (bigDecimalNumberRange.getPreciseTo() != null) {
 			grpcBigDecimalRangeBuilder.setTo(toGrpcBigDecimal(bigDecimalNumberRange.getPreciseTo()));
 		}
-		final Integer retainedDecimalPlaces = bigDecimalNumberRange.getRetainedDecimalPlaces();
-		grpcBigDecimalRangeBuilder.setDecimalPlacesToCompare(retainedDecimalPlaces == null ? 0 : retainedDecimalPlaces);
+		grpcBigDecimalRangeBuilder.setDecimalPlacesToCompare(bigDecimalNumberRange.getEffectiveRetainedDecimalPlaces());
 		return grpcBigDecimalRangeBuilder.build();
 	}
 
@@ -1711,91 +1806,88 @@ public class EvitaDataTypesConverter {
 	}
 
 	/**
-	 * This method is used to convert a {@link CatalogStatistics} to {@link GrpcCatalogStatistics}.
-	 * @param catalogStatistics catalog statistics to be converted
+	 * Projects the component model onto {@link GrpcCatalogStatistics}, the flat message the deprecated instance-wide
+	 * statistics RPC carries.
+	 *
+	 * **This is the only place the legacy statistics shape exists.** Nothing in the Java API speaks it any more - the
+	 * engine answers through {@link CatalogStatistics} and {@link EntityCollectionStatistics}, and this method exists
+	 * solely so that the wire contract of `GetCatalogStatistics` does not move for clients that still call it. It goes
+	 * away with that RPC.
+	 *
+	 * A component the catalog did not deliver maps onto the legacy `-1` "unknown" marker, which is exactly what a
+	 * corrupted catalog has always reported for these numbers. `sizeOnDiskInBytes` is delivered even by an unusable
+	 * catalog, since file lengths are readable whether or not its contents parse.
+	 *
+	 * @param catalogStatistics    catalog-level statistics carrying at least `IDENTITY`
+	 * @param collectionStatistics statistics of the catalog's collections, in the order they should appear on the wire
 	 * @return {@link GrpcCatalogStatistics} instance
+	 * @deprecated exists only to feed the deprecated `GetCatalogStatistics` procedure and is removed with it
 	 */
+	@Deprecated(since = "2026.2", forRemoval = true)
 	@Nonnull
-	public static GrpcCatalogStatistics toGrpcCatalogStatistics(@Nonnull CatalogStatistics catalogStatistics) {
+	public static GrpcCatalogStatistics toGrpcCatalogStatistics(
+		@Nonnull CatalogStatistics catalogStatistics,
+		@Nonnull EntityCollectionStatistics[] collectionStatistics
+	) {
+		final CatalogIdentity identity = catalogStatistics.identity();
 		final GrpcCatalogStatistics.Builder builder = GrpcCatalogStatistics.newBuilder()
-			.setCatalogName(catalogStatistics.catalogName())
-			.setCorrupted(catalogStatistics.unusable())
-			.setUnusable(catalogStatistics.unusable())
-			.setReadOnly(catalogStatistics.readOnly())
-			.setCatalogVersion(catalogStatistics.catalogVersion())
-			.setTotalRecords(catalogStatistics.totalRecords())
-			.setIndexCount(catalogStatistics.indexCount())
-			.setSizeOnDiskInBytes(catalogStatistics.sizeOnDiskInBytes())
-			.addAllEntityCollectionStatistics(
-				Arrays.stream(catalogStatistics.entityCollectionStatistics())
-					.filter(Objects::nonNull)
-					.map(EvitaDataTypesConverter::toGrpcEntityCollectionStatistics)
-					.collect(Collectors.toList())
+			.setCatalogName(identity.catalogName())
+			.setCorrupted(identity.unusable())
+			.setUnusable(identity.unusable())
+			.setReadOnly(identity.readOnly())
+			.setCatalogVersion(identity.catalogVersion())
+			.setTotalRecords(
+				catalogStatistics.recordCountsIfPresent().map(RecordCounts::totalRecords).orElse(-1L)
+			)
+			.setIndexCount(
+				catalogStatistics.indexSummaryIfPresent().map(IndexSummaryStatistics::totalIndexCount).orElse(-1L)
+			)
+			.setSizeOnDiskInBytes(
+				catalogStatistics.storageSizeIfPresent().map(StorageSizeStatistics::sizeOnDiskInBytes).orElse(-1L)
 			);
-		if (catalogStatistics.catalogState() != null) {
-			builder.setCatalogState(EvitaEnumConverter.toGrpcCatalogState(catalogStatistics.catalogState()));
+		for (final EntityCollectionStatistics collection : collectionStatistics) {
+			builder.addEntityCollectionStatistics(toGrpcEntityCollectionStatistics(collection));
+		}
+		if (identity.catalogState() != null) {
+			builder.setCatalogState(EvitaEnumConverter.toGrpcCatalogState(identity.catalogState()));
 		} else {
 			builder.setCatalogState(GrpcCatalogState.UNKNOWN_CATALOG_STATE);
 		}
-		if (catalogStatistics.catalogId() != null) {
-			builder.setCatalogId(toGrpcUuid(catalogStatistics.catalogId()));
+		if (identity.catalogId() != null) {
+			builder.setCatalogId(toGrpcUuid(identity.catalogId()));
 		}
 		return builder
 			.build();
 	}
 
 	/**
-	 * This method is used to convert a {@link EntityCollectionStatistics} to {@link GrpcEntityCollectionStatistics}.
+	 * Projects one collection's component model onto the flat row the deprecated instance-wide statistics RPC carries
+	 * per entity collection. See {@link #toGrpcCatalogStatistics(CatalogStatistics, EntityCollectionStatistics[])} for
+	 * why this shape survives.
+	 *
 	 * @param entityCollectionStatistics entity collection statistics to be converted
 	 * @return {@link GrpcEntityCollectionStatistics} instance
+	 * @deprecated exists only to feed the deprecated `GetCatalogStatistics` procedure and is removed with it
 	 */
+	@Deprecated(since = "2026.2", forRemoval = true)
 	@Nonnull
-	public static GrpcEntityCollectionStatistics toGrpcEntityCollectionStatistics(@Nonnull EntityCollectionStatistics entityCollectionStatistics) {
+	public static GrpcEntityCollectionStatistics toGrpcEntityCollectionStatistics(
+		@Nonnull EntityCollectionStatistics entityCollectionStatistics
+	) {
 		return GrpcEntityCollectionStatistics.newBuilder()
 			.setEntityType(entityCollectionStatistics.entityType())
-			.setTotalRecords(entityCollectionStatistics.totalRecords())
-			.setIndexCount(entityCollectionStatistics.indexCount())
-			.setSizeOnDiskInBytes(entityCollectionStatistics.sizeOnDiskInBytes())
+			.setTotalRecords(
+				entityCollectionStatistics.recordCountsIfPresent().map(CollectionRecordCounts::totalRecords).orElse(-1)
+			)
+			.setIndexCount(
+				entityCollectionStatistics.indexSummaryIfPresent()
+					.map(CollectionIndexSummary::totalIndexCount).orElse(-1)
+			)
+			.setSizeOnDiskInBytes(
+				entityCollectionStatistics.storageSizeIfPresent()
+					.map(CollectionStorageSize::sizeOnDiskInBytes).orElse(-1L)
+			)
 			.build();
-	}
-
-	/**
-	 * This method is used to convert a {@link GrpcCatalogStatistics} to {@link CatalogStatistics}.
-	 * @param grpcCatalogStatistics catalog statistics to be converted
-	 * @return {@link CatalogStatistics} instance
-	 */
-	@Nonnull
-	public static CatalogStatistics toCatalogStatistics(@Nonnull GrpcCatalogStatistics grpcCatalogStatistics) {
-		return new CatalogStatistics(
-			grpcCatalogStatistics.hasCatalogId() ? toUuid(grpcCatalogStatistics.getCatalogId()) : null,
-			grpcCatalogStatistics.getCatalogName(),
-			grpcCatalogStatistics.getUnusable(),
-			grpcCatalogStatistics.getReadOnly(),
-			EvitaEnumConverter.toCatalogState(grpcCatalogStatistics.getCatalogState()),
-			grpcCatalogStatistics.getCatalogVersion(),
-			grpcCatalogStatistics.getTotalRecords(),
-			grpcCatalogStatistics.getIndexCount(),
-			grpcCatalogStatistics.getSizeOnDiskInBytes(),
-			grpcCatalogStatistics.getEntityCollectionStatisticsList().stream()
-				.map(EvitaDataTypesConverter::toEntityCollectionStatistics)
-				.toArray(EntityCollectionStatistics[]::new)
-
-		);
-	}
-
-	/**
-	 * This method is used to convert a {@link GrpcEntityCollectionStatistics} to {@link EntityCollectionStatistics}.
-	 * @param grpcEntityCollectionStatistics entity collection statistics to be converted
-	 * @return {@link EntityCollectionStatistics} instance
-	 */
-	@Nonnull
-	public static EntityCollectionStatistics toEntityCollectionStatistics(@Nonnull GrpcEntityCollectionStatistics grpcEntityCollectionStatistics) {
-		return new EntityCollectionStatistics(
-			grpcEntityCollectionStatistics.getEntityType(),
-			grpcEntityCollectionStatistics.getTotalRecords(),
-			grpcEntityCollectionStatistics.getIndexCount(),
-			grpcEntityCollectionStatistics.getSizeOnDiskInBytes()
-		);
 	}
 
 	/**

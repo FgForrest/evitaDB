@@ -432,7 +432,13 @@ class AttributeIndexMutatorTest extends AbstractMutatorTestBase {
 						null,
 						null,
 						null,
-						this.classifierResolver
+						this.classifierResolver,
+						this.usageRegistry,
+						this.catalogUsageRegistry,
+
+						true,
+						MissingHistogramValueBehavior.REFUSE,
+						new PartitionReservations()
 					),
 					null,
 					this.productAttributeSchemaProvider,
@@ -460,7 +466,13 @@ class AttributeIndexMutatorTest extends AbstractMutatorTestBase {
 						null,
 						null,
 						null,
-						this.classifierResolver
+						this.classifierResolver,
+						this.usageRegistry,
+						this.catalogUsageRegistry,
+
+						true,
+						MissingHistogramValueBehavior.REFUSE,
+						new PartitionReservations()
 					),
 					null,
 					this.productAttributeSchemaProvider,
@@ -493,7 +505,13 @@ class AttributeIndexMutatorTest extends AbstractMutatorTestBase {
 				null,
 				null,
 				null,
-				this.classifierResolver
+				this.classifierResolver,
+				this.usageRegistry,
+				this.catalogUsageRegistry,
+
+				true,
+				MissingHistogramValueBehavior.REFUSE,
+				new PartitionReservations()
 			),
 			null,
 			this.productAttributeSchemaProvider,
@@ -516,7 +534,13 @@ class AttributeIndexMutatorTest extends AbstractMutatorTestBase {
 				null,
 				null,
 				null,
-				this.classifierResolver
+				this.classifierResolver,
+				this.usageRegistry,
+				this.catalogUsageRegistry,
+
+				true,
+				MissingHistogramValueBehavior.REFUSE,
+				new PartitionReservations()
 			),
 			null,
 			this.productAttributeSchemaProvider,
@@ -644,7 +668,13 @@ class AttributeIndexMutatorTest extends AbstractMutatorTestBase {
 				null,
 				null,
 				null,
-				this.classifierResolver
+				this.classifierResolver,
+				this.usageRegistry,
+				this.catalogUsageRegistry,
+
+				true,
+				MissingHistogramValueBehavior.REFUSE,
+				new PartitionReservations()
 			),
 			null,
 			this.productAttributeSchemaProvider,
@@ -671,7 +701,7 @@ class AttributeIndexMutatorTest extends AbstractMutatorTestBase {
 			getEntityAttributeValueSupplier(this.productSchema, 1),
 			this.productIndex,
 			this.productIndex,
-			attrVariantCount, -3
+			attrVariantCount, -3, true
 		);
 
 		assertArrayEquals(new int[]{1}, this.productIndex.getFilterIndex(null, variantCountSchema, null).getRecordsEqualTo(7).getArray());

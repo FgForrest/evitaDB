@@ -73,8 +73,8 @@ import java.util.UUID;
  *
  * **Isolation Guarantees**
  *
- * - Read Committed: Each query sees all changes committed before the query started
- * - Snapshot Isolation: Within a transaction, all reads see a consistent snapshot
+ * - Snapshot Isolation: Reads use the catalog version pinned when the session opened, plus the transaction's
+ *   own uncommitted changes when a read-write session has an open transaction
  * - Write conflicts: Transactions that modify overlapping data are detected at commit time and the later one is
  *   rejected (optimistic first-writer-wins) — this is not full serializable isolation
  *
@@ -175,7 +175,7 @@ public interface TransactionContract extends AutoCloseable {
 	 *
 	 * - **Performance**: Earlier stages return faster but with fewer guarantees
 	 * - **Durability**: WAL persistence ensures crash recovery
-	 * - **Visibility**: Index propagation ensures immediate query consistency
+	 * - **Visibility**: Publishing the updated catalog makes changes queryable in newly opened sessions
 	 *
 	 * **Choosing a Behavior**
 	 *
@@ -190,7 +190,7 @@ public interface TransactionContract extends AutoCloseable {
 	 * - Background indexing is acceptable
 	 *
 	 * - Use {@link #WAIT_FOR_CHANGES_VISIBLE} (default) for strong consistency:
-	 * - Changes must be immediately queryable after commit
+	 * - Changes must be queryable in sessions opened after the commit completes
 	 * - Durability is required
 	 * - Standard ACID expectations
 	 */
@@ -236,8 +236,9 @@ public interface TransactionContract extends AutoCloseable {
 		 * **Performance**
 		 *
 		 * Slower than {@link #WAIT_FOR_CONFLICT_RESOLUTION} due to fsync overhead, but faster than
-		 * {@link #WAIT_FOR_CHANGES_VISIBLE}. Each transaction pays its own device sync and WAL appends are serialized,
-		 * so latency grows with concurrent commit activity; fsync operations are **not** batched across transactions.
+		 * {@link #WAIT_FOR_CHANGES_VISIBLE}. WAL appends are serialized and the device sync is batched: a single
+		 * fsync covers every transaction appended since the previous one, so concurrent commits share the cost of
+		 * a sync instead of each paying its own (see `ConflictResolutionAndWalAppendingTransactionStage`).
 		 *
 		 * **Use Cases**
 		 *
@@ -257,8 +258,7 @@ public interface TransactionContract extends AutoCloseable {
 		 * **Guarantees**
 		 *
 		 * - Changes are durable (WAL fsynced)
-		 * - Changes are immediately visible to all queries (indexes updated)
-		 * - Next query in any session will see these changes
+		 * - Changes are visible to queries in sessions opened after the commit completes
 		 *
 		 * **Performance**
 		 *
@@ -281,8 +281,8 @@ public interface TransactionContract extends AutoCloseable {
 		/**
 		 * Returns the default commit behavior for evitaDB transactions.
 		 *
-		 * The default is {@link #WAIT_FOR_CHANGES_VISIBLE}, which provides strong consistency (changes are immediately
-		 * visible after commit) and durability (changes survive crashes).
+		 * The default is {@link #WAIT_FOR_CHANGES_VISIBLE}, which provides strong consistency (changes are queryable
+		 * in sessions opened after the commit completes) and durability (changes survive crashes).
 		 *
 		 * @return {@link #WAIT_FOR_CHANGES_VISIBLE}
 		 */

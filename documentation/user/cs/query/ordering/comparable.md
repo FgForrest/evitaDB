@@ -1,12 +1,12 @@
 ---
 title: Porovnatelné řazení
-perex: Přirozené řazení u porovnatelných datových typů je nejběžnějším typem řazení. Umožňuje třídit entity podle jejich atributů v jejich přirozeném pořadí (číselném, abecedním, časovém atd.).
+perex: Přirozené řazení na porovnatelných datových typech je nejběžnějším typem řazení. Umožňuje třídit entity podle jejich atributů v přirozeném pořadí (číselném, abecedním, časovém atd.).
 date: '25.6.2023'
 author: Ing. Jan Novotný
 proofreading: needed
 preferredLang: evitaql
 translated: 'true'
-commit: '77da5b36c170430534ee4d9a4a2903da4de68555'
+commit: ecc9ddd4a929f8020bca123be8bf4b2ed9b635b7
 ---
 ## Atribut natural
 
@@ -143,7 +143,7 @@ atributu, nejsou dále řazeny podle druhého atributu, ale podle primárního k
 
 Pokud chceme využít rychlé „předřazené“ indexy, není jiná možnost, protože sekundární pořadí by nebylo známo až do
 doby vykonání dotazu. Pokud chcete řadit podle více atributů konvenčním způsobem, je potřeba předem definovat
-[compound atribut pro řazení](../../use/schema.md#složené-atributy-pro-řazení) a použít jeho název místo
+[compound atribut pro řazení](../../use/schema.md#složeniny-řaditelných-atributů) a použít jeho název místo
 výchozího názvu atributu. Tento compound atribut pokrývá více atributů a připraví speciální index pro řazení právě
 této kombinace atributů, přičemž respektuje předdefinované pořadí a chování hodnot NULL.
 V dotazu pak můžete použít název compound atributu místo výchozího názvu atributu a dosáhnout očekávaných výsledků.

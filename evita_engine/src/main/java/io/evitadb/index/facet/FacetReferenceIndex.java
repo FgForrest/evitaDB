@@ -33,6 +33,7 @@ import io.evitadb.core.transaction.memory.TransactionalContainerChanges.Containe
 import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
 import io.evitadb.core.transaction.memory.TransactionalLayerProducer;
 import io.evitadb.core.transaction.memory.TransactionalObjectVersion;
+import com.carrotsearch.hppc.IntArrayList;
 import io.evitadb.function.TriFunction;
 import io.evitadb.index.IndexDataStructure;
 import io.evitadb.index.bitmap.BaseBitmap;
@@ -43,24 +44,25 @@ import io.evitadb.core.expression.trigger.DependencyType;
 import io.evitadb.index.reference.TransactionalReference;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.VMLayout;
 import lombok.Getter;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
-import java.util.Objects;
 import java.util.Optional;
+import java.util.PrimitiveIterator.OfInt;
 import java.util.function.Function;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
-import java.util.stream.StreamSupport;
 
 import static io.evitadb.utils.CollectionUtils.createHashMap;
+import static io.evitadb.utils.CollectionUtils.createLinkedHashMap;
 import static java.util.Optional.ofNullable;
 
 /**
@@ -296,6 +298,30 @@ public class FacetReferenceIndex implements TransactionalLayerProducer<FacetEnti
 	}
 
 	/**
+	 * Returns the heap this reference's facet indexes occupy, in bytes — this object, the facet-to-group mapping with
+	 * its group arrays, every grouped {@link FacetGroupIndex} and the non-grouped one.
+	 *
+	 * {@link #referenceName} contributes its **slot alone**: it is the schema's reference name, the very instance the
+	 * enclosing {@link FacetIndex} files this index under. The boxed keys of both maps are charged, and are charged
+	 * separately even where they hold the same facet id — {@link #facetToGroupIndex} and the per-group facet map box
+	 * it at their own registration sites, so they are two objects, and rule 1 charges a box to every holder rather
+	 * than letting `-XX:AutoBoxCacheMax` decide the answer.
+	 *
+	 * @return the owned heap footprint in bytes, including alignment padding
+	 */
+	public long getHeapSizeInBytes() {
+		final VMLayout layout = VMLayout.current();
+		final long boxedInteger = layout.sizeOfObject(Integer.BYTES);
+		// id, then the referenceName / facetToGroupIndex / groupedFacets / notGroupedFacets slots
+		return layout.sizeOfObject(Long.BYTES + 4L * layout.referenceSize())
+			+ this.facetToGroupIndex.getHeapSizeInBytes(
+				key -> boxedInteger, groups -> layout.sizeOfArray(groups.length, Integer.BYTES)
+			)
+			+ this.groupedFacets.getHeapSizeInBytes(key -> boxedInteger, FacetGroupIndex::getHeapSizeInBytes)
+			+ this.notGroupedFacets.getHeapSizeInBytes(FacetGroupIndex::getHeapSizeInBytes);
+	}
+
+	/**
 	 * Returns stream of all {@link FacetGroupIndex} in this index. It combines both non-grouped and grouped indexes.
 	 */
 	@Nonnull
@@ -322,41 +348,157 @@ public class FacetReferenceIndex implements TransactionalLayerProducer<FacetEnti
 	/**
 	 * Method returns formula that allows computation of all entity primary keys that have at least one
 	 * of `facetId` as its faceted reference.
+	 *
+	 * **The facets are bucketed by group *id*, never by the {@link FacetGroupIndex} object.** That is the
+	 * whole reason this method is a loop rather than a `Collectors.groupingBy`. {@link FacetGroupIndex} is a
+	 * Lombok `@Data` class, so using one as a map key hashes it structurally: the hash walks its
+	 * {@link TransactionalMap} of {@link FacetIdIndex}, each of those walks its bitmap, and each bitmap
+	 * walks every roaring container it holds. On a production e-commerce catalog that put container hashing
+	 * at roughly 5% of facet-query CPU, paid once per facet on every facet summary, to distinguish buckets
+	 * that an `int` already distinguishes.
+	 *
+	 * A group id identifies its index exactly — {@link #groupedFacets} maps one to the other — and the
+	 * ungrouped index is keyed by `null`, which a {@link java.util.LinkedHashMap} accepts and
+	 * `Collectors.groupingBy` would have rejected. The map keeps encounter order, so the formulas come back
+	 * in ascending facet-id order of first appearance rather than in the hash order this method used to
+	 * return them in.
+	 *
+	 * A facet this index does not know is left out: the groups of a facet are the groups the references to it are
+	 * filed under, and an index holding no reference to the facet cannot say which they are - another index of the
+	 * same query may know them.
+	 *
+	 * @param formulaFactory builds one formula per group from its id, its facets and their entity-id indexes
+	 * @param facetId        the facets to compute for
+	 * @return one formula per distinct group the given facets belong to; empty when none of them is indexed
 	 */
 	@Nonnull
 	public List<FacetGroupFormula> getFacetReferencingEntityIdsFormula(
 		@Nonnull TriFunction<Integer, Bitmap, Bitmap[], FacetGroupFormula> formulaFactory,
 		@Nonnull Bitmap facetId
 	) {
-		final Map<FacetGroupIndex, List<Integer>> facetsByGroup = StreamSupport.stream(facetId.spliterator(), false)
-			.flatMap(fId -> ofNullable(this.facetToGroupIndex.get(fId))
-				.map(groupIds -> Arrays.stream(groupIds).mapToObj(groupId -> new GroupFacetIdDTO(this.groupedFacets.get(groupId), fId)))
-				.orElseGet(() -> Stream.of(new GroupFacetIdDTO(this.notGroupedFacets.get(), fId)))
-			)
-			.filter(it -> it.groupIndex() != null)
-			.collect(
-				Collectors.groupingBy(
-					GroupFacetIdDTO::groupIndex,
-					Collectors.mapping(GroupFacetIdDTO::facetId, Collectors.toList())
+		// sized by the number of buckets it can end up holding, never by the width of the request: `facetId` is
+		// the computed result of the `facetHaving` inner filter and is unbounded by construction, while the
+		// accumulator holds one entry per group plus one for the ungrouped index. Sizing it by the request made
+		// a 10,000-facet `facetHaving` allocate a 16,384-slot table - measured at 133 KB - to hold a handful of
+		// buckets, on the very path this method exists to make cheap.
+		final Map<Integer, GroupBucket> facetsByGroup = createLinkedHashMap(
+			Math.min(facetId.size(), this.groupedFacets.size() + 1)
+		);
+		final OfInt facetIdIterator = facetId.iterator();
+		while (facetIdIterator.hasNext()) {
+			final int facetPrimaryKey = facetIdIterator.nextInt();
+			final int[] groupIds = this.facetToGroupIndex.get(facetPrimaryKey);
+			if (groupIds == null) {
+				// the facet belongs to no group - it is indexed in the single ungrouped index, under the
+				// `null` key; a facet this index does not know at all has no group here, and it must not be
+				// given one: another index may know it in its own groups
+				final FacetGroupIndex notGroupedFacetIndex = this.notGroupedFacets.get();
+				if (notGroupedFacetIndex != null && notGroupedFacetIndex.getFacetIdIndex(facetPrimaryKey) != null) {
+					collect(facetsByGroup, null, notGroupedFacetIndex, facetPrimaryKey);
+				}
+			} else {
+				for (int i = 0; i < groupIds.length; i++) {
+					final int groupId = groupIds[i];
+					collect(facetsByGroup, groupId, this.groupedFacets.get(groupId), facetPrimaryKey);
+				}
+				// the group is a property of the reference, so the facet may be referenced without a group as well
+				final FacetGroupIndex notGroupedFacetIndex = this.notGroupedFacets.get();
+				if (notGroupedFacetIndex != null && notGroupedFacetIndex.getFacetIdIndex(facetPrimaryKey) != null) {
+					collect(facetsByGroup, null, notGroupedFacetIndex, facetPrimaryKey);
+				}
+			}
+		}
+
+		final List<FacetGroupFormula> result = new ArrayList<>(facetsByGroup.size());
+		for (final GroupBucket bucket : facetsByGroup.values()) {
+			final FacetGroupIndex groupIndex = bucket.groupIndex();
+			final BaseBitmap groupFacets = new BaseBitmap(bucket.facetIds().toArray());
+			result.add(
+				formulaFactory.apply(
+					groupIndex.getGroupId(), groupFacets, groupIndex.getFacetIdIndexesAsArray(groupFacets)
 				)
 			);
-		return facetsByGroup
-			.entrySet()
-			.stream()
-			.map(entry -> {
-				final FacetGroupIndex groupIndex = entry.getKey();
-				if (groupIndex == null) {
-					return null;
-				} else {
-					final BaseBitmap groupFacets = new BaseBitmap(entry.getValue().stream().mapToInt(it -> it).toArray());
-					//noinspection DataFlowIssue
-					return formulaFactory.apply(
-						groupIndex.getGroupId(), groupFacets, groupIndex.getFacetIdIndexesAsArray(groupFacets)
-					);
-				}
-			})
-			.filter(Objects::nonNull)
-			.collect(Collectors.toList());
+		}
+		return result;
+	}
+
+	/**
+	 * Adds one facet id to its group's bucket, creating the bucket on first sight and skipping the facet
+	 * altogether when the group it names has no index — which is what the `groupIndex() != null` filter did
+	 * before this method was a loop.
+	 *
+	 * The `get` / `put` pair is deliberate: `computeIfAbsent` would have to capture `groupIndex` in its
+	 * mapping function, and this runs once per requested facet, so that closure would be allocated for every
+	 * facet of the request merely to be discarded on all but the first of each group.
+	 *
+	 * @param facetsByGroup   the accumulator, keyed by group id (`null` for the ungrouped index)
+	 * @param groupId         the group the facet belongs to, `null` when it belongs to none
+	 * @param groupIndex      the index that group is stored in, `null` when the group is not indexed
+	 * @param facetPrimaryKey the facet to record
+	 */
+	private static void collect(
+		@Nonnull Map<Integer, GroupBucket> facetsByGroup,
+		@Nullable Integer groupId,
+		@Nullable FacetGroupIndex groupIndex,
+		int facetPrimaryKey
+	) {
+		if (groupIndex == null) {
+			return;
+		}
+		final GroupBucket bucket = facetsByGroup.get(groupId);
+		if (bucket == null) {
+			final GroupBucket newBucket = new GroupBucket(groupIndex, new IntArrayList());
+			newBucket.facetIds().add(facetPrimaryKey);
+			facetsByGroup.put(groupId, newBucket);
+		} else {
+			bucket.facetIds().add(facetPrimaryKey);
+		}
+	}
+
+	/**
+	 * Returns the groups the references to the facet are filed under - the group is a property of a reference, so
+	 * a facet may be referenced under several groups, without a group included.
+	 *
+	 * @param facetId the primary key of the facet
+	 * @return the groups in ascending order, NULL (last) standing for the references without a group; empty when no
+	 * reference to the facet is indexed here
+	 */
+	@Nonnull
+	public List<Integer> getGroupsOfFacet(int facetId) {
+		final int[] groupIds = this.facetToGroupIndex.get(facetId);
+		final FacetGroupIndex notGroupedFacetIndex = this.notGroupedFacets.get();
+		final boolean referencedWithoutGroup = notGroupedFacetIndex != null &&
+			notGroupedFacetIndex.getFacetIdIndex(facetId) != null;
+		final List<Integer> groups = new ArrayList<>((groupIds == null ? 0 : groupIds.length) + 1);
+		if (groupIds != null) {
+			for (final int groupId : groupIds) {
+				groups.add(groupId);
+			}
+		}
+		if (referencedWithoutGroup) {
+			groups.add(null);
+		}
+		return groups;
+	}
+
+	/**
+	 * Returns true if every reference to the facet indexed here is filed under the passed group, and at least one is -
+	 * i.e. {@link #getGroupsOfFacet(int)} lists that group alone. Unlike that method it allocates nothing, so that it
+	 * can be asked about every facet of the reference summary, the most of which have a single group.
+	 *
+	 * @param facetId the primary key of the facet
+	 * @param groupId the group, NULL for the references without a group
+	 * @return true if the facet is referenced under the passed group only
+	 */
+	public boolean isReferencedOnlyUnder(int facetId, @Nullable Integer groupId) {
+		final int[] groupIds = this.facetToGroupIndex.get(facetId);
+		final int groupCount = groupIds == null ? 0 : groupIds.length;
+		final FacetGroupIndex notGroupedFacetIndex = this.notGroupedFacets.get();
+		final boolean referencedWithoutGroup = notGroupedFacetIndex != null &&
+			notGroupedFacetIndex.getFacetIdIndex(facetId) != null;
+		return groupId == null ?
+			groupCount == 0 && referencedWithoutGroup :
+			groupCount == 1 && groupIds[0] == groupId && !referencedWithoutGroup;
 	}
 
 	/**
@@ -438,6 +580,19 @@ public class FacetReferenceIndex implements TransactionalLayerProducer<FacetEnti
 		return new FacetEntityTypeIndexChanges();
 	}
 
+	/**
+	 * {@link FacetEntityTypeIndexChanges} is pure in-transaction bookkeeping — it records which contained group
+	 * indexes a commit-merge has to visit — and the delegate branch is an explicit `if (txLayer != null)` that writes
+	 * nothing. The facet data a mutation touches lives in the contained {@link FacetGroupIndex} instances and the
+	 * transactional maps holding them, which journal their own warm-up writes.
+	 *
+	 * @return always `true` — see above
+	 */
+	@Override
+	public boolean supportsWarmUpRollback() {
+		return true;
+	}
+
 	@Nonnull
 	@Override
 	public FacetReferenceIndex createCopyWithMergedTransactionalMemory(
@@ -506,7 +661,18 @@ public class FacetReferenceIndex implements TransactionalLayerProducer<FacetEnti
 		}
 	}
 
-	private record GroupFacetIdDTO(@Nullable FacetGroupIndex groupIndex, int facetId) {
+	/**
+	 * One group's accumulated facets while {@link #getFacetReferencingEntityIdsFormula} walks the requested
+	 * facet ids: the index the group is stored in, and the facet ids seen for it so far, in encounter order.
+	 *
+	 * The facet ids are held in a primitive list rather than a `List<Integer>` because this runs once per
+	 * facet per facet summary, and boxing them only to unbox them into a {@link BaseBitmap} is the kind of
+	 * allocation this method exists to avoid.
+	 *
+	 * @param groupIndex the index the group's facets live in
+	 * @param facetIds   the facets seen for this group, in encounter order
+	 */
+	private record GroupBucket(@Nonnull FacetGroupIndex groupIndex, @Nonnull IntArrayList facetIds) {
 	}
 
 }

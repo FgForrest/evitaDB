@@ -4,10 +4,12 @@
 
 package io.evitadb.roaringbitmap;
 
-import javax.annotation.Nonnull;
-import java.util.Arrays;
+import io.evitadb.roaringbitmap.kernel.VectorKernels;
 
-import static java.lang.Long.numberOfTrailingZeros;
+import javax.annotation.Nonnull;
+import java.io.DataInput;
+import java.io.IOException;
+import java.util.Arrays;
 
 /**
  * Low-level static helpers shared by the Roaring bitmap container implementations: unsigned
@@ -32,6 +34,21 @@ public final class Util {
 	 * scan; kept as a flag so the two strategies can be benchmarked against each other.
 	 */
 	public static final boolean USE_HYBRID_BINSEARCH = true;
+
+	/**
+	 * Skips exactly `n` bytes. {@link DataInput#skipBytes} may skip fewer bytes than requested
+	 * (for example with a `javax.crypto.CipherInputStream`); reads consume the remainder.
+	 *
+	 * @param in the input
+	 * @param n the number of bytes to skip
+	 * @throws java.io.EOFException if the input ends before `n` bytes are skipped
+	 * @throws IOException if an I/O error occurs
+	 */
+	public static void skipFully(@Nonnull final DataInput in, final int n) throws IOException {
+		for (int remaining = n - in.skipBytes(n); remaining > 0; remaining--) {
+			in.readByte();
+		}
+	}
 
 	/**
 	 * Adds the unsigned constant `offsets` to every value of `source`, producing two fresh
@@ -208,7 +225,9 @@ public final class Util {
 	 * order, each position emitted as its low 16-bit `char`. `container` must be large enough to hold
 	 * the intersection cardinality.
 	 *
-	 * Complexity: `O(words + popcount)`.
+	 * Complexity: `O(words + popcount)`. Runs on the `extractAnd` kernel of
+	 * {@link io.evitadb.roaringbitmap.kernel.BitmapKernels}, which skips whole blocks whose combined
+	 * words are empty where the provider selected a vector implementation.
 	 *
 	 * @param container output array receiving the set-bit positions, filled from index `0`
 	 * @param bitmap1   first word array
@@ -217,17 +236,10 @@ public final class Util {
 	 */
 	public static void fillArrayAND(
 		@Nonnull final char[] container, @Nonnull final long[] bitmap1, @Nonnull final long[] bitmap2) {
-		int pos = 0;
 		if (bitmap1.length != bitmap2.length) {
 			throw new IllegalArgumentException("not supported");
 		}
-		for (int k = 0; k < bitmap1.length; ++k) {
-			long bitset = bitmap1[k] & bitmap2[k];
-			while (bitset != 0) {
-				container[pos++] = (char) (k * 64 + numberOfTrailingZeros(bitset));
-				bitset &= (bitset - 1);
-			}
-		}
+		VectorKernels.BITMAP.extractAnd(bitmap1, bitmap2, container);
 	}
 
 	/**
@@ -235,7 +247,9 @@ public final class Util {
 	 * word array but absent from the second) into `container` in ascending order, each position
 	 * emitted as its low 16-bit `char`. `container` must hold the difference cardinality.
 	 *
-	 * Complexity: `O(words + popcount)`.
+	 * Complexity: `O(words + popcount)`. Runs on the `extractAndNot` kernel of
+	 * {@link io.evitadb.roaringbitmap.kernel.BitmapKernels}, which skips whole blocks whose combined
+	 * words are empty where the provider selected a vector implementation.
 	 *
 	 * @param container output array receiving the set-bit positions, filled from index `0`
 	 * @param bitmap1   first word array
@@ -244,17 +258,33 @@ public final class Util {
 	 */
 	public static void fillArrayANDNOT(
 		@Nonnull final char[] container, @Nonnull final long[] bitmap1, @Nonnull final long[] bitmap2) {
-		int pos = 0;
 		if (bitmap1.length != bitmap2.length) {
 			throw new IllegalArgumentException("not supported");
 		}
-		for (int k = 0; k < bitmap1.length; ++k) {
-			long bitset = bitmap1[k] & (~bitmap2[k]);
-			while (bitset != 0) {
-				container[pos++] = (char) (k * 64 + numberOfTrailingZeros(bitset));
-				bitset &= (bitset - 1);
-			}
+		VectorKernels.BITMAP.extractAndNot(bitmap1, bitmap2, container);
+	}
+
+	/**
+	 * {@link #fillArrayANDNOT(char[], long[], long[])} for a caller that already counted the difference,
+	 * which lets the kernel pick a decoding strategy suited to the density; see
+	 * {@link #fillArray(long[], char[], int)} for what the count buys and what it costs to get wrong.
+	 *
+	 * @param container   output array receiving the set-bit positions, filled from index `0`
+	 * @param bitmap1     first word array
+	 * @param bitmap2     second word array (must have the same length as `bitmap1`)
+	 * @param cardinality number of set bits the caller expects the difference to hold
+	 * @throws IllegalArgumentException if the two word arrays differ in length
+	 */
+	public static void fillArrayANDNOT(
+		@Nonnull final char[] container,
+		@Nonnull final long[] bitmap1,
+		@Nonnull final long[] bitmap2,
+		final int cardinality
+	) {
+		if (bitmap1.length != bitmap2.length) {
+			throw new IllegalArgumentException("not supported");
 		}
+		VectorKernels.BITMAP.extractAndNot(bitmap1, bitmap2, container, cardinality);
 	}
 
 	/**
@@ -262,7 +292,9 @@ public final class Util {
 	 * two word arrays) into `container` in ascending order, each position emitted as its low 16-bit
 	 * `char`. `container` must hold the symmetric-difference cardinality.
 	 *
-	 * Complexity: `O(words + popcount)`.
+	 * Complexity: `O(words + popcount)`. Runs on the `extractXor` kernel of
+	 * {@link io.evitadb.roaringbitmap.kernel.BitmapKernels}, which skips whole blocks whose combined
+	 * words are empty where the provider selected a vector implementation.
 	 *
 	 * @param container output array receiving the set-bit positions, filled from index `0`
 	 * @param bitmap1   first word array
@@ -271,17 +303,33 @@ public final class Util {
 	 */
 	public static void fillArrayXOR(
 		@Nonnull final char[] container, @Nonnull final long[] bitmap1, @Nonnull final long[] bitmap2) {
-		int pos = 0;
 		if (bitmap1.length != bitmap2.length) {
 			throw new IllegalArgumentException("not supported");
 		}
-		for (int k = 0; k < bitmap1.length; ++k) {
-			long bitset = bitmap1[k] ^ bitmap2[k];
-			while (bitset != 0) {
-				container[pos++] = (char) (k * 64 + numberOfTrailingZeros(bitset));
-				bitset &= (bitset - 1);
-			}
+		VectorKernels.BITMAP.extractXor(bitmap1, bitmap2, container);
+	}
+
+	/**
+	 * {@link #fillArrayXOR(char[], long[], long[])} for a caller that already counted the symmetric
+	 * difference, which lets the kernel pick a decoding strategy suited to the density; see
+	 * {@link #fillArray(long[], char[], int)} for what the count buys and what it costs to get wrong.
+	 *
+	 * @param container   output array receiving the set-bit positions, filled from index `0`
+	 * @param bitmap1     first word array
+	 * @param bitmap2     second word array (must have the same length as `bitmap1`)
+	 * @param cardinality number of set bits the caller expects the symmetric difference to hold
+	 * @throws IllegalArgumentException if the two word arrays differ in length
+	 */
+	public static void fillArrayXOR(
+		@Nonnull final char[] container,
+		@Nonnull final long[] bitmap1,
+		@Nonnull final long[] bitmap2,
+		final int cardinality
+	) {
+		if (bitmap1.length != bitmap2.length) {
+			throw new IllegalArgumentException("not supported");
 		}
+		VectorKernels.BITMAP.extractXor(bitmap1, bitmap2, container, cardinality);
 	}
 
 	/**
@@ -340,7 +388,9 @@ public final class Util {
 	 * Exact Hamming weight (population count) of the bits set at absolute bit indices `[start, end)`,
 	 * masking the partial first and last words so only bits inside the range are counted.
 	 *
-	 * Complexity: `O((end - start) / 64)`.
+	 * Complexity: `O((end - start) / 64)`. Runs on the `cardinalityInRange` kernel of
+	 * {@link io.evitadb.roaringbitmap.kernel.BitmapKernels}, so the interior words are counted with SIMD
+	 * where the provider selected a vector implementation.
 	 *
 	 * @param bitmap array of words representing a bitset
 	 * @param start  first bit index (inclusive)
@@ -348,20 +398,8 @@ public final class Util {
 	 * @return number of set bits within the range, `0` when `start >= end`
 	 */
 	public static int cardinalityInBitmapRange(@Nonnull final long[] bitmap, final int start, final int end) {
-		if (start >= end) {
-			return 0;
-		}
-		final int firstword = start / 64;
-		final int endword = (end - 1) / 64;
-		if (firstword == endword) {
-			return Long.bitCount(bitmap[firstword] & ((~0L << start) & (~0L >>> -end)));
-		}
-		int answer = Long.bitCount(bitmap[firstword] & (~0L << start));
-		for (int i = firstword + 1; i < endword; i++) {
-			answer += Long.bitCount(bitmap[i]);
-		}
-		answer += Long.bitCount(bitmap[endword] & (~0L >>> -end));
-		return answer;
+		// masked first and last word, kernel over the whole words between them - `BitmapKernels.cardinalityInRange`
+		return VectorKernels.BITMAP.cardinalityInRange(bitmap, start, end);
 	}
 
 	/**
@@ -584,6 +622,34 @@ public final class Util {
 		resetBitmapRange(bitmap, start, end);
 		final int cardafter = cardinalityInBitmapWordRange(bitmap, start, end);
 		return cardafter - cardbefore;
+	}
+
+	/**
+	 * Looks for `k` in the sorted range `array[0..end)` and returns its index, or `-1` if it is absent.
+	 * Tuned for membership queries rather than insertion: a plain lower-bound search with no early exit
+	 * on equality (rarely taken, and an extra branch per step), finished by a linear scan of at most 32
+	 * elements. `char` compares unsigned, so the order matches {@link #unsignedBinarySearch}.
+	 *
+	 * @param array array sorted in unsigned-ascending order
+	 * @param end   index one past the last of the search range (exclusive)
+	 * @param k     value to look for
+	 * @return the index of `k`, or `-1` when absent
+	 */
+	static int searchForContains(@Nonnull final char[] array, final int end, final char k) {
+		int low = 0;
+		int high = end;
+		while (high - low > 32) {
+			final int middle = (low + high) >>> 1;
+			if (array[middle] < k) {
+				low = middle + 1;
+			} else {
+				high = middle;
+			}
+		}
+		while (low < high && array[low] < k) {
+			low++;
+		}
+		return (low < end && array[low] == k) ? low : -1;
 	}
 
 	/**
@@ -1021,21 +1087,13 @@ public final class Util {
 	}
 
 	/**
-	 * Converts the argument to a {@code long} by an unsigned conversion. In an unsigned conversion to
-	 * a {@code long}, the high-order 32 bits of the {@code long} are zero and the low-order 32 bits
-	 * are equal to the bits of the integer argument.
+	 * Equivalent to {@link Integer#toUnsignedLong(int)}.
 	 *
-	 * Consequently, zero and positive {@code int} values are mapped to a numerically equal
-	 * {@code long} value and negative {@code
-	 * int} values are mapped to a {@code long} value equal to the input plus `2^32`.
-	 *
-	 * @param x the value to convert to an unsigned {@code long}
-	 * @return the argument converted to {@code long} by an unsigned conversion
-	 * @since 1.8
+	 * @param x the value to convert to an unsigned `long`
+	 * @return the argument converted to `long` by an unsigned conversion
 	 */
-	// Duplicated from jdk8 Integer.toUnsignedLong
 	public static long toUnsignedLong(final int x) {
-		return ((long) x) & 0xffffffffL;
+		return Integer.toUnsignedLong(x);
 	}
 
 	/**
@@ -1095,22 +1153,38 @@ public final class Util {
 	 * its low 16-bit position (`64 * wordIndex + trailingZeros`). `array` must hold at least the
 	 * bitmap's population count.
 	 *
-	 * Complexity: `O(words + popcount)`.
+	 * Complexity: `O(words + popcount)`. Runs on the `extract` kernel of
+	 * {@link io.evitadb.roaringbitmap.kernel.BitmapKernels}, which skips whole blocks of empty words where
+	 * the provider selected a vector implementation.
+	 *
+	 * **Announcing no cardinality reads as announcing a sparse one**, so the empty-block skip is taken
+	 * unconditionally here. That is the right default for the caller that cannot count — a lazily-counted
+	 * container is a repaired union bitmap, which is the shape the skip was written for. A caller that does
+	 * know the count should say so through {@link #fillArray(long[], char[], int)} instead, because above a
+	 * few hundred values the skip becomes a loss.
 	 *
 	 * @param bitmap source word array representing a bitset
 	 * @param array  output array receiving the set-bit positions, filled from index `0`
 	 */
 	public static void fillArray(@Nonnull final long[] bitmap, @Nonnull final char[] array) {
-		int pos = 0;
-		int base = 0;
-		for (int k = 0; k < bitmap.length; ++k) {
-			long bitset = bitmap[k];
-			while (bitset != 0) {
-				array[pos++] = (char) (base + numberOfTrailingZeros(bitset));
-				bitset &= (bitset - 1);
-			}
-			base += 64;
-		}
+		VectorKernels.BITMAP.extract(bitmap, array);
+	}
+
+	/**
+	 * {@link #fillArray(long[], char[])} for a caller that already knows the bitmap's population count,
+	 * which lets the kernel pick a decoding strategy suited to the density — block skipping pays on a
+	 * sparse word array and costs on a dense one.
+	 *
+	 * The values written are the same either way; the count is advisory and a wrong one costs only speed.
+	 * The overload without it announces nothing, and is read as a sparse container.
+	 *
+	 * @param bitmap      source word array representing a bitset
+	 * @param array       output array receiving the set-bit positions, filled from index `0`
+	 * @param cardinality number of set bits the caller expects `bitmap` to hold
+	 */
+	public static void fillArray(
+		@Nonnull final long[] bitmap, @Nonnull final char[] array, final int cardinality) {
+		VectorKernels.BITMAP.extract(bitmap, array, cardinality);
 	}
 
 	/**

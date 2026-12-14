@@ -109,10 +109,10 @@ Every generational test:
 2. Is named `LongRunning<StructureName>Test` (e.g. `LongRunningPersistentTransactionalMapTest`) and the class
    `implements TimeBoundedTestSupport`.
 3. Carries the required **layer + capability** class-level tags (e.g. `@Tag(INDEXING) @Tag(DATA_TYPE) @Tag(TRANSACTION)`).
-4. Declares the proof as a `@ParameterizedTest(name = "…")` annotated with the **cost tag `@Tag(SLOW)`** (there is
-   no `LONG_RUNNING_TEST` tag — `SLOW` is what excludes the test from the fast suite) and
-   `@ArgumentsSource(TimeArgumentProvider.class)`.
-5. Accepts a `@Nonnull GenerationalTestInput input` carrying `intervalInMinutes` (default 1) and `randomSeed`.
+4. Declares the proof as a `@ParameterizedTest(name = "…")` annotated with
+   `@ArgumentsSource(TimeArgumentProvider.class)`. It carries no cost tag: the module it lives in is what keeps it
+   out of the fast suite.
+5. Accepts a `@Nonnull GenerationalTestInput input` carrying `intervalInSeconds` (default 30) and `randomSeed`.
 
 ```java
 @DisplayName("PersistentTransactionalMap (generational randomized proof)")
@@ -123,7 +123,6 @@ class LongRunningPersistentTransactionalMapTest implements TimeBoundedTestSuppor
 
 @DisplayName("survives generational randomized test applying modifications on it")
 @ParameterizedTest(name = "PersistentTransactionalMap should survive generational randomized test applying modifications on it")
-@Tag(SLOW)
 @ArgumentsSource(TimeArgumentProvider.class)
 void generationalProofTest(@Nonnull GenerationalTestInput input) {
     final Map<String, Integer> initialState = generateRandomInitialMap(
@@ -221,20 +220,24 @@ Every generational test class lives in `evita_test/evita_long_running_tests` and
 
 | Data structure                       | Generational test class (long-running module)      | Operations tested                                      |
 |--------------------------------------|----------------------------------------------------|--------------------------------------------------------|
-| `TransactionalIntArray`              | `LongRunningTransactionalIntArrayTest`             | Insert, remove, contains, indexOf                      |
-| `TransactionalObjArray`              | `LongRunningTransactionalObjArrayTest`             | Insert, remove of comparable objects                   |
-| `TransactionalMap`                   | `LongRunningTransactionalMapTest`                  | Put, remove, iterator-update, iterator-remove          |
-| `TransactionalSet`                   | `LongRunningTransactionalSetTest`                  | Add, remove, retainAll, removeAll                      |
-| `TransactionalList`                  | `LongRunningTransactionalListTest`                 | Add, remove, index-based access                        |
-| `TransactionalBitmap`                | `LongRunningTransactionalBitmapTest`              | Add, remove bits, cardinality                          |
-| `TransactionalBoolean`               | `LongRunningTransactionalBooleanTest`             | Set/clear, toggle                                      |
-| `TransactionalComplexObjArray`       | `LongRunningTransactionalComplexObjArrayTest`     | Insert, merge, subtract, obsolete check                |
-| `TransactionalBucketBPlusTree`       | `LongRunningTransactionalBucketBPlusTreeTest`     | Insert, remove, lookup; columnar bucket store          |
-| `TransactionalLongBPlusTree`         | `LongRunningTransactionalLongBPlusTreeTest`       | Insert, remove, lookup, range queries (primitive long key) |
-| `TransactionalObjectBPlusTree`       | `LongRunningTransactionalObjectBPlusTreeTest`     | Insert, remove, lookup with comparable keys            |
-| `CumulativeWeightBPlusTree`          | `LongRunningCumulativeWeightBPlusTreeTest`        | Insert, remove, cumulative-weight / rank queries       |
-| `PersistentTransactionalMap`         | `LongRunningPersistentTransactionalMapTest`       | Put, remove, iterator-update, iterator-remove vs. a `HashMap` oracle (committed snapshot must be a `ChampMap`) |
-| `PersistentTransactionalProducerMap` | `LongRunningPersistentTransactionalProducerMapTest` | Insert, remove, **in-place marked mutation** vs. a `key → committedValue` oracle |
+| `TransactionalIntArray`        | `LongRunningTransactionalIntArrayTest` | Add, read the array, remove → committed array |
+| `TransactionalUnorderedIntArray` | `LongRunningTransactionalUnorderedIntArrayTest` | Append/insert/rm → order/index |
+| `UnorderedLookupTree` | `LongRunningUnorderedLookupTreeTest` | Positional insert, remove → order, lookups, integrity |
+| `TransactionalMap`  | `LongRunningTransactionalMapTest` | Put/remove, entry setValue, iterator remove → map contents |
+| Bitmap-valued map | `LongRunningTransactionalMapWithBitmapValuesTest` | Put/remove, bitmap add/remove → map and bits |
+| `TransactionalSet`                   | `LongRunningTransactionalSetTest`  | Add/remove, iterator remove → membership |
+| `TransactionalBitmap`      | `LongRunningTransactionalBitmapTest` | Add, select with a one-record `getRange`, remove → ordered bits and size |
+| `TransactionalBoolean`          | `LongRunningTransactionalBooleanTest` | Set true/false → live and committed values |
+| `TransactionalReference` | `LongRunningTransactionalReferenceTest` | Set true/false → live and committed values |
+| `TransactionalRangePoint` | `LongRunningTransactionalRangePointTest` | Add/remove starts/ends → bitmaps, threshold |
+| `TransactionalBucketBPlusTree` | `LongRunningTransactionalBucketBPlusTreeTest` | Record add/rm → bucket order/count |
+| `TransactionalLongBPlusTree`   | `LongRunningTransactionalLongBPlusTreeTest` | Ins/upsert/rm, search/bit add → order |
+| `TransactionalObjectBPlusTree`  | `LongRunningTransactionalObjectBPlusTreeTest` | Insert/upsert/delete → value order |
+| `TransactionalElementBPlusTree` | `LongRunningTransactionalElementBPlusTreeTest` | Insert/delete → both ID orders |
+| `TransactionalIntToLongBPlusTree` | `LongRunningTransactionalIntToLongBPlusTreeTest` | Insert/overwrite/remove → ordered keys and value lookups |
+| `CumulativeWeightBPlusTree`  | `LongRunningCumulativeWeightBPlusTreeTest` | Insert/remove/reweight → order and ranks |
+| `PersistentTransactionalMap`      | `LongRunningPersistentTransactionalMapTest` | Put/rm, edit/rm entries → ChampMap |
+| `PersistentTransactionalProducerMap` | `LongRunningPersistentTransactionalProducerMapTest` | Put/rm, edit+mark → map |
 
 The bare functional `…Test` classes (e.g. `PersistentTransactionalMapTest`) keep only fast example-based unit
 tests; each one points at its `LongRunning…Test` sibling in a class-javadoc note so the generational proof is
@@ -304,9 +307,9 @@ assertThrows(StaleTransactionMemoryException.class, () -> {
 
 ## Running generational tests
 
-Generational tests live in the `evita_test/evita_long_running_tests` module (whose surefire config sets
-`skipTests=true` by default) and each proof method is tagged `@Tag(SLOW)` — so they are excluded from the
-normal fast run on two counts. There is no `LONG_RUNNING_TEST` tag; `SLOW` is the cost tag that gates them.
+Generational tests live in the `evita_test/evita_long_running_tests` module, whose surefire config sets
+`skipTests=true` by default, so they are excluded from the normal fast run. Only the `longRunning` profile runs
+the module, as a whole.
 
 **Maven:**
 ```
@@ -314,7 +317,17 @@ mvn clean install -P longRunning
 ```
 
 **Environment configuration:**
-- `interval` -- duration in minutes (default: 1). Set higher for thorough pre-release testing.
+- `intervalInSeconds` -- duration of each generative test in seconds (default: 30). Set higher for thorough
+  pre-release testing. It is a JUnit configuration parameter read from the test JVM's system properties; the
+  long-running module's surefire fork ignores `-DargLine`, so pass it as
+  `-DlongRunningArgLine='-Xmx5g -DintervalInSeconds=600'`. The older minute-based `interval` is still honoured
+  when `intervalInSeconds` is absent.
+- `test.seed` -- the random seed, to reproduce a reported failure (same `-DlongRunningArgLine` route).
+
+The default is short on purpose. The per-test budget is multiplied by the number of generative tests (well over
+two hundred) and divided only by the number of test classes that run in parallel (one per CPU core), and that
+quotient is the floor of the weekly `All tests including long-running` CI job. A new generative test therefore
+costs every weekly run its budget; each run draws a fresh seed, so breadth accumulates week by week.
 
 **IntelliJ IDEA:**
-Run the `LongRunning…Test` class directly, or select the `SLOW`-tagged method in your JUnit run configuration.
+Run the `LongRunning…Test` class or method directly.

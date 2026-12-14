@@ -60,7 +60,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * so a service method's hand-off lands back on the transport event loop, where the gate detects the
  * self-deadlock and runs ungated on purpose. Every functional test that streams therefore takes the
  * *ungated* branch, and the gated one is only reached by an end-to-end test that opts into real thread
- * pools - which lives in the long-running module behind `@Tag(SLOW)`. Driving the gate directly against
+ * pools - which lives in the long-running module. Driving the gate directly against
  * a fake observer is what keeps its contract checked on every build.
  *
  * The behaviours pinned here are the ones whose absence is invisible until production:
@@ -146,7 +146,7 @@ class GrpcOutboundGateTest {
 
 		// The horizon must be the *streaming* budget, not the 1 s the call arrived with. Asserted as a
 		// lower bound because Armeria stores the timeout relative to request start, so elapsed time only
-		// pushes it further out - see `GrpcTimeoutUtilTest`.
+		// pushes it further out - see `RequestTimeoutUtilTest`.
 		assertTrue(
 			serviceContext.requestTimeoutMillis() >= stallTimeoutMillis,
 			"A granted message must be re-armed to at least the stall budget, but the horizon was " +

@@ -45,10 +45,36 @@ if [ -z "$MILESTONE_NUMBER" ]; then
   exit 1
 fi
 
+# A body holds an upgrade note when it has a GitHub `> [!IMPORTANT]` block, the place where breaking changes describe
+# what a user must do when upgrading.
+NOTE_FILTER='((.body // "") | test("(^|\\n) *> *\\[!IMPORTANT\\]"))'
+
 # Fetch issues with milestone
 issues=$(gh issue list --repo "$REPO" --milestone "$MILESTONE" --state all --limit 1000 \
-  --json number,title,labels \
-  --jq '.[] | {number, title, labels: [.labels[].name]}')
+  --json number,title,labels,url,body \
+  --jq ".[] | {number, title, url, labels: [.labels[].name], note: $NOTE_FILTER}")
+
+# Merged pull requests of the milestone labelled as breaking: a breaking change made without an issue of its own
+# would otherwise be missing from the release notes.
+breaking_prs=$(gh pr list --repo "$REPO" --state merged --limit 1000 \
+  --search "milestone:\"$MILESTONE\" label:\"breaking change\"" \
+  --json number,title,url,body,closingIssuesReferences \
+  --jq ".[] | {number, title, url, note: $NOTE_FILTER, closes: [.closingIssuesReferences[].number]}")
+
+# Formats a breaking-change bullet. Its reference links the upgrade note when there is one; an item without a note
+# is reported on stderr, so that the note can be added before the release is published.
+#
+# $1 - title of the issue or pull request
+# $2 - its number
+# $3 - URL of the issue or pull request whose body holds the upgrade note, empty when there is none
+_breaking_entry() {
+  if [ -n "$3" ]; then
+    echo "* $1 (#$2, [upgrade note]($3))"
+  else
+    echo "Warning: breaking change #$2 has no [!IMPORTANT] upgrade note: $1" >&2
+    echo "* $1 (#$2)"
+  fi
+}
 
 
 # Grouping logic
@@ -58,6 +84,10 @@ groups["feature"]="🚀 Features"
 groups["bugfix"]="🐛 Bug Fixes"
 
 declare -a breaking=()
+# numbers of the listed breaking issues
+declare -A breaking_listed=()
+# URL of every listed issue whose body holds an upgrade note, by issue number
+declare -A note_urls=()
 declare -a feature=()
 declare -a bugfix=()
 
@@ -65,6 +95,10 @@ declare -a bugfix=()
 while read -r issue; do
   number=$(echo "$issue" | jq -r '.number')
   title=$(echo "$issue" | jq -r '.title')
+  url=$(echo "$issue" | jq -r '.url')
+  if [ "$(echo "$issue" | jq -r '.note')" = "true" ]; then
+    note_urls["$number"]="$url"
+  fi
   labels=$(echo "$issue" | jq -r '.labels[]' 2>/dev/null || echo "")
 
   category=""
@@ -86,13 +120,39 @@ while read -r issue; do
   entry="* $(echo "$title" | sed 's/^feat:/feat:/') (#$number)"
 
   if [ "$category" = "breaking" ]; then
-    breaking+=("$entry")
+    breaking+=("$(_breaking_entry "$title" "$number" "${note_urls[$number]}")")
+    breaking_listed["$number"]=1
   elif [ "$category" = "feature" ]; then
     feature+=("$entry")
   elif [ "$category" = "bugfix" ]; then
     bugfix+=("$entry")
   fi
 done < <(echo "$issues" | jq -c '.')
+
+# Add the breaking pull requests that close none of the listed breaking issues - those are covered by the issue.
+while read -r pr; do
+  [ -n "$pr" ] || continue
+  covered=false
+  # the note is in the pull request, or else in the first listed issue it closes that has one
+  pr_note_url=""
+  if [ "$(echo "$pr" | jq -r '.note')" = "true" ]; then
+    pr_note_url=$(echo "$pr" | jq -r '.url')
+  fi
+  while read -r closed; do
+    [ -n "$closed" ] || continue
+    if [ -n "${breaking_listed[$closed]}" ]; then
+      covered=true
+    fi
+    if [ -z "$pr_note_url" ] && [ -n "${note_urls[$closed]}" ]; then
+      pr_note_url="${note_urls[$closed]}"
+    fi
+  done < <(echo "$pr" | jq -r '.closes[]')
+  if [ "$covered" = false ]; then
+    # the conventional-commit type of a pull request title is dropped, as list-commits.sh drops it from subjects
+    pr_title=$(echo "$pr" | jq -r '.title' | sed -E 's/^[a-z]+(\([^)]*\))?!?: //')
+    breaking+=("$(_breaking_entry "$pr_title" "$(echo "$pr" | jq -r '.number')" "$pr_note_url")")
+  fi
+done < <(echo "$breaking_prs" | jq -c '.')
 
 # Print sections
 echo "## What’s Changed"

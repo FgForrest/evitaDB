@@ -70,7 +70,7 @@ public class ObservabilityProviderRegistrar implements ExternalApiProviderRegist
 		@Nonnull ObservabilityOptions observabilityConfig
 	) {
 		final ObservabilityManager observabilityManager = new ObservabilityManager(
-			apiOptions.headers(), observabilityConfig, evita
+			apiOptions.headers(), observabilityConfig, evita, externalApiServer.getPrometheusRegistry()
 		);
 		final TracingConfig tracingConfig = observabilityConfig.getTracing();
 		if (tracingConfig != null && tracingConfig.endpoint() != null) {

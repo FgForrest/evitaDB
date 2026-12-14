@@ -6,7 +6,7 @@
  *             |  __/\ V /| | || (_| | |_| | |_) |
  *              \___| \_/ |_|\__\__,_|____/|____/
  *
- *   Copyright (c) 2023-2025
+ *   Copyright (c) 2023-2026
  *
  *   Licensed under the Business Source License, Version 1.1 (the "License");
  *   you may not use this file except in compliance with the License.
@@ -23,8 +23,8 @@
 
 package io.evitadb.core.query.sort.price.translator;
 
-import com.carrotsearch.hppc.IntObjectHashMap;
-import com.carrotsearch.hppc.IntObjectMap;
+import com.carrotsearch.hppc.IntIntHashMap;
+import com.carrotsearch.hppc.IntIntMap;
 import io.evitadb.api.exception.EntityHasNoPricesException;
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.query.order.PriceNatural;
@@ -32,37 +32,46 @@ import io.evitadb.api.query.require.PriceContent;
 import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.PriceContract;
+import io.evitadb.api.requestResponse.data.PricesContract.PriceForSaleComputationResult;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
-import io.evitadb.core.query.algebra.price.FilteredPriceRecordAccessor;
-import io.evitadb.core.query.algebra.utils.visitor.FormulaFinder;
-import io.evitadb.core.query.algebra.utils.visitor.FormulaFinder.LookUp;
+import io.evitadb.core.query.algebra.price.predicate.PricePredicate;
+import io.evitadb.core.query.response.ServerEntityDecorator;
 import io.evitadb.core.query.sort.EntityComparator;
 import io.evitadb.core.query.sort.NoSorter;
 import io.evitadb.core.query.sort.OrderByVisitor;
 import io.evitadb.core.query.sort.Sorter;
 import io.evitadb.core.query.sort.generic.PrefetchedRecordsSorter;
 import io.evitadb.core.query.sort.price.FilteredPricesSorter;
+import io.evitadb.core.query.sort.price.PriceSortingSources;
 import io.evitadb.core.query.sort.translator.OrderingConstraintTranslator;
+import io.evitadb.index.price.model.priceRecord.PriceRecordContract;
 import io.evitadb.utils.Assert;
 import lombok.RequiredArgsConstructor;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.io.Serial;
 import java.io.Serializable;
-import java.math.BigDecimal;
-import java.util.Collection;
-import java.util.Comparator;
 import java.util.List;
-import java.util.function.Function;
+import java.util.Map;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /**
- * This implementation of {@link OrderingConstraintTranslator} converts {@link PriceNatural} to {@link Sorter}.
+ * Translates {@link PriceNatural} into sorters that compare indexed selling amounts.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
 public class PriceNaturalTranslator implements OrderingConstraintTranslator<PriceNatural> {
 
+	/**
+	 * Orders by indexed selling amounts. Mixed priced arms in a collection can share one prefetch sort when
+	 * their executed filter proves which source supplied each key.
+	 *
+	 * @param priceNatural the requested price ordering
+	 * @param orderByVisitor the query's price mode, filter tree and ordered scopes
+	 * @return the sorters that apply the price ordering to the selected scopes
+	 */
 	@Nonnull
 	@Override
 	public Stream<Sorter> createSorter(@Nonnull PriceNatural priceNatural, @Nonnull OrderByVisitor orderByVisitor) {
@@ -74,54 +83,103 @@ public class PriceNaturalTranslator implements OrderingConstraintTranslator<Pric
 			);
 		}
 
-		// if prefetch happens we need to prefetch prices so that the attribute comparator can work
+		// are filtered prices used in the filtering?
+		final PriceSortingSources priceSources = new PriceSortingSources(
+			orderByVisitor.getFilteringFormula(), orderByVisitor.getFilterByVisitor().hasNegatedPriceConstraint()
+		);
+		if (priceSources.isEmpty()) {
+			// without a price filter there is no price for sale to sort by on either route - the prefetched entities
+			// carry no price context either, so no prefetch comparator is registered and no price is prefetched;
+			// outside a segment every entity of the ordered scopes keeps its ascending primary key order, a segment
+			// takes none of them
+			return orderByVisitor.isWithinSegment() ?
+				Stream.empty() : Stream.of(orderByVisitor.restrictToOrderedScopes(NoSorter.INSTANCE));
+		}
+
+		// The entity comparator reads the selling price when the filter has no indexed record to reuse.
 		orderByVisitor.addRequirementToPrefetch(PriceContent.respectingFilter());
 
-		// are filtered prices used in the filtering?
-		final Collection<FilteredPriceRecordAccessor> filteredPriceRecordAccessors = FormulaFinder.find(
-			orderByVisitor.getFilteringFormula(), FilteredPriceRecordAccessor.class, LookUp.SHALLOW
+		// create filtered prices sorter
+		final FilteredPricesSorter thisSorter = new FilteredPricesSorter(
+			priceNatural.getOrderDirection(),
+			orderByVisitor.getQueryPriceMode(),
+			priceSources
 		);
 
-		final Sorter thisSorter;
-		if (!filteredPriceRecordAccessors.isEmpty()) {
-			// if so, create filtered prices sorter
-			thisSorter = new FilteredPricesSorter(
-					priceNatural.getOrderDirection(),
-					orderByVisitor.getQueryPriceMode(),
-					filteredPriceRecordAccessors
-			);
-		} else {
-			// otherwise, we cannot sort the entities by price
-			thisSorter = NoSorter.INSTANCE;
-		}
+		final EntityComparator entityComparator = new PriceForSaleEntityComparator(
+			orderByVisitor.getQueryPriceMode(), priceNatural.getOrderDirection(),
+			orderByVisitor.getPrefetchedPriceRecordCheck(priceSources)
+		);
+		final Sorter prefetchSorter = new PrefetchedRecordsSorter(entityComparator);
 
-		final EntityComparator entityComparator;
-		final Function<PriceContract, BigDecimal> priceExtractor = orderByVisitor.getQueryPriceMode() == QueryPriceMode.WITH_TAX ?
-			PriceContract::priceWithTax : PriceContract::priceWithoutTax;
-		if (priceNatural.getOrderDirection() == OrderDirection.ASC) {
-			entityComparator = new PriceForSaleEntityComparator(priceExtractor, Comparator.naturalOrder());
-		} else {
-			entityComparator = new PriceForSaleEntityComparator(priceExtractor, Comparator.reverseOrder());
+		// an `inScope` ordering sorts only the entities of its scope on either route, the others are passed on
+		if (orderByVisitor.isEntityTypeKnown() && priceSources.supportsPrefetchArmOrdering()) {
+			return Stream.of(orderByVisitor.restrictToOrderedScopes(
+				thisSorter.withPrefetchArmOrdering(prefetchSorter, thisSorter, null)
+			));
 		}
-
 		return Stream.of(
-			new PrefetchedRecordsSorter(entityComparator),
-			thisSorter
+			orderByVisitor.restrictToOrderedScopes(prefetchSorter),
+			orderByVisitor.restrictToOrderedScopes(thisSorter)
 		);
 	}
 
 	/**
-	 * The PriceForSaleEntityComparator class is responsible for comparing two EntityContract objects based on their prices.
-	 * It implements the EntityComparator and Serializable interfaces.
-	 * It uses a provided priceExtractor function to extract BigDecimal prices from PriceContract objects and a provided
-	 * priceComparator to compare these prices. If an entity doesn't have a price for sale, it falls back to BigDecimal.ZERO.
+	 * Sorts prefetched entities by their index-equivalent selling amount and memoizes that amount for the query.
+	 * The stable sort preserves ascending query entity-key order for equal amounts in both directions,
+	 * as the index sorter does.
 	 */
 	@RequiredArgsConstructor
 	private static class PriceForSaleEntityComparator implements EntityComparator, Serializable {
 		@Serial private static final long serialVersionUID = 5350421028034052368L;
-		private final Function<PriceContract, BigDecimal> priceExtractor;
-		private final Comparator<BigDecimal> priceComparator;
-		private final IntObjectMap<BigDecimal> memoizedPrices = new IntObjectHashMap<>(64);
+
+		/**
+		 * Price mode selecting the with-tax or without-tax amount to compare.
+		 */
+		private final QueryPriceMode queryPriceMode;
+		/**
+		 * Direction of the ordering.
+		 */
+		private final OrderDirection direction;
+		/**
+		 * Membership check for a selling record emitted by the price filter, or `null` when every entity qualifies.
+		 */
+		@Nullable private final Predicate<EntityContract> hasPriceRecord;
+		/**
+		 * Indexed selling amounts by entity primary key, filled by {@link #canSort}.
+		 */
+		private final IntIntMap memoizedPrices = new IntIntHashMap(64);
+
+		/**
+		 * Classifies the entity using the filter's indexed selling record or an indexed selection.
+		 *
+		 * @param entity the prefetched entity to classify, always a {@link ServerEntityDecorator}
+		 * @return whether the entity has a selling price
+		 */
+		@Override
+		public boolean canSort(@Nonnull EntityContract entity) {
+			if (this.hasPriceRecord != null && !this.hasPriceRecord.test(entity)) {
+				return false;
+			}
+			final PriceRecordContract record = FilteredPricesSorter.getPrefetchedSellingPriceRecord(entity);
+			final int amount;
+			if (record != null) {
+				amount = PricePredicate.toIndexedPrice(record, this.queryPriceMode);
+			} else {
+				final ServerEntityDecorator decorator = (ServerEntityDecorator) entity;
+				final PriceForSaleComputationResult selection = decorator.getIndexedPriceForSale(null).orElse(null);
+				if (selection == null) {
+					return false;
+				}
+				final int indexedPricePlaces = decorator.getSchema().getIndexedPricePlaces();
+				final Map<Integer, PriceContract> components = selection.sumComponents();
+				amount = components == null ?
+					PricePredicate.toIndexedPrice(selection.priceForSale(), indexedPricePlaces, this.queryPriceMode) :
+					PricePredicate.toIndexedPrice(components.values(), indexedPricePlaces, this.queryPriceMode);
+			}
+			this.memoizedPrices.put(entity.getPrimaryKeyOrThrowException(), amount);
+			return true;
+		}
 
 		@Nonnull
 		@Override
@@ -129,30 +187,17 @@ public class PriceNaturalTranslator implements OrderingConstraintTranslator<Pric
 			return List.of();
 		}
 
-		@Override
-		public int compare(EntityContract o1, EntityContract o2) {
-			return this.priceComparator.compare(
-				getPriceForSaleOrElseZero(o1),
-				getPriceForSaleOrElseZero(o2)
-			);
-		}
-
 		/**
-		 * Retrieves the price for sale of the given entity or returns zero if no price is available.
-		 * The result is memoized to improve performance for subsequent calls with the same entity.
-		 *
-		 * @param o1 The entity from which to retrieve the price for sale.
-		 * @return The price for sale of the entity or zero if no price is available.
+		 * @param first first sortable entity
+		 * @param second second sortable entity
+		 * @return the comparison of their indexed selling amounts in the requested direction
 		 */
-		@Nonnull
-		private BigDecimal getPriceForSaleOrElseZero(@Nonnull EntityContract o1) {
-			final BigDecimal memoizedResult = this.memoizedPrices.get(o1.getPrimaryKey());
-			if (memoizedResult != null) {
-				return memoizedResult;
-			}
-			final BigDecimal calculatedResult = o1.getPriceForSale().map(this.priceExtractor).orElse(BigDecimal.ZERO);
-			this.memoizedPrices.put(o1.getPrimaryKey(), calculatedResult);
-			return calculatedResult;
+		@Override
+		public int compare(@Nonnull EntityContract first, @Nonnull EntityContract second) {
+			final int firstAmount = this.memoizedPrices.get(first.getPrimaryKeyOrThrowException());
+			final int secondAmount = this.memoizedPrices.get(second.getPrimaryKeyOrThrowException());
+			return this.direction == OrderDirection.ASC ?
+				Integer.compare(firstAmount, secondAmount) : Integer.compare(secondAmount, firstAmount);
 		}
 	}
 }

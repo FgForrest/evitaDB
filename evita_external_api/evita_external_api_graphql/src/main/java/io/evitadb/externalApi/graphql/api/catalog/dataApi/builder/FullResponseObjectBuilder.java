@@ -36,6 +36,7 @@ import io.evitadb.api.query.order.OrderBy;
 import io.evitadb.api.query.order.OrderGroupBy;
 import io.evitadb.api.query.require.HierarchyNode;
 import io.evitadb.api.query.require.HierarchyStopAt;
+import io.evitadb.api.query.require.QueryTelemetry;
 import io.evitadb.api.query.require.Spacing;
 import io.evitadb.api.requestResponse.extraResult.ReferenceSummary.RequestImpact;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
@@ -46,6 +47,7 @@ import io.evitadb.dataType.Scope;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.DataLocator;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.EntityDataLocator;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.ExternalEntityTypePointer;
+import io.evitadb.externalApi.api.catalog.dataApi.constraint.GenericDataLocator;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.HierarchyDataLocator;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.ManagedEntityTypePointer;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.SegmentDataLocator;
@@ -63,9 +65,11 @@ import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.FacetSummary
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.HierarchyDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.HistogramDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.HistogramDescriptor.BucketDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.QueryTelemetryMetricsDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.EntityFacetStatisticsDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.FacetRequestImpactDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.FacetStatisticsDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.HistogramStatisticsDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.ReferenceGroupStatisticsDescriptor;
 import io.evitadb.externalApi.graphql.api.builder.BuiltFieldDescriptor;
@@ -108,7 +112,6 @@ import static graphql.schema.GraphQLList.list;
 import static graphql.schema.GraphQLNonNull.nonNull;
 import static graphql.schema.GraphQLTypeReference.typeRef;
 import static io.evitadb.externalApi.api.ExternalApiNamingConventions.PROPERTY_NAME_NAMING_CONVENTION;
-import static io.evitadb.externalApi.graphql.api.dataType.GraphQLScalars.OBJECT;
 
 /**
  * Builds schema object representing {@link io.evitadb.api.requestResponse.EvitaResponse} with entities and extra results.
@@ -193,6 +196,18 @@ public class FullResponseObjectBuilder {
 
 		this.buildingContext.registerType(buildHistogramObject());
 		this.buildingContext.registerType(buildFacetRequestImpactObject());
+
+		// the metrics object has to be registered before the telemetry node that references it; both are static
+		// (identical for every entity type and catalog), so a single shared instance serves the whole schema
+		this.buildingContext.registerType(
+			QueryTelemetryMetricsDescriptor.THIS.to(this.objectBuilderTransformer).build()
+		);
+		this.buildingContext.registerType(
+			FormulaPlanNodeDescriptor.THIS.to(this.objectBuilderTransformer).build()
+		);
+		this.buildingContext.registerType(
+			QueryTelemetryNodeDescriptor.THIS.to(this.objectBuilderTransformer).build()
+		);
 	}
 
 	@Nonnull
@@ -327,7 +342,7 @@ public class FullResponseObjectBuilder {
 			// add inScope only for fields that operate on user data
 			extraResultFields.add(buildExtraResultsInScopeField(entitySchema, extraResultFields));
 		}
-		extraResultFields.add(buildQueryTelemetryField());
+		extraResultFields.add(buildQueryTelemetryField(entitySchema));
 
 		extraResultFields.forEach(extraResultField ->
 			this.buildingContext.registerFieldToObject(
@@ -428,7 +443,9 @@ public class FullResponseObjectBuilder {
 	}
 
 	@Nonnull
-	private BuiltFieldDescriptor buildAttributeHistogramForSingleAttributeField(@Nonnull AttributeSchemaContract attributeSchema) {
+	private static BuiltFieldDescriptor buildAttributeHistogramForSingleAttributeField(
+		@Nonnull AttributeSchemaContract attributeSchema
+	) {
 		final GraphQLFieldDefinition attributeFieldForSingleAttribute = newFieldDefinition()
 			.name(attributeSchema.getNameVariant(PROPERTY_NAME_NAMING_CONVENTION))
 			.type(typeRef(HistogramDescriptor.THIS.name()))
@@ -886,9 +903,7 @@ public class FullResponseObjectBuilder {
 		return EntityFacetStatisticsDescriptor.THIS
 			.to(this.objectBuilderTransformer)
 			.name(EntityFacetStatisticsDescriptor.THIS.name(entitySchema, referenceSchema))
-			.field(EntityFacetStatisticsDescriptor.FACET_ENTITY
-				.to(this.fieldBuilderTransformer)
-				.type(facetEntityObject))
+			.field(FacetStatisticsDescriptor.FACET_ENTITY.to(this.fieldBuilderTransformer).type(facetEntityObject))
 			.build();
 	}
 
@@ -1258,11 +1273,27 @@ public class FullResponseObjectBuilder {
 	}
 
 	@Nonnull
-	private BuiltFieldDescriptor buildQueryTelemetryField() {
+	private BuiltFieldDescriptor buildQueryTelemetryField(@Nonnull EntitySchemaContract entitySchema) {
+		// the parts of the profile are typed from the `QUERY_TELEMETRY` constraint domain, so a new part shows up
+		// in the argument without any change here
+		final DataLocator queryTelemetryDataLocator = new GenericDataLocator(
+			new ManagedEntityTypePointer(entitySchema.getName())
+		);
+		final GraphQLInputType requirementsConstraint = this.complementaryRequireConstraintSchemaBuilder.build(
+			queryTelemetryDataLocator,
+			QueryTelemetry.class
+		);
+
 		return new BuiltFieldDescriptor(
 			ExtraResultsDescriptor.QUERY_TELEMETRY
 				.to(this.fieldBuilderTransformer)
-				.type(nonNull(OBJECT)) // workaround because GQL doesn't support infinite recursive structures
+				// the telemetry tree is of unbounded depth, and GraphQL puts the client in charge of how deep it
+				// selects - so it is published flattened into a pre-order list carrying `level`, the same trade
+				// `LevelInfo` makes for the hierarchy extra result, rather than as an untyped JSON scalar
+				.type(nonNull(list(nonNull(typeRef(QueryTelemetryNodeDescriptor.THIS.name())))))
+				.argument(QueryTelemetryHeaderDescriptor.REQUIREMENTS
+					.to(this.argumentBuilderTransformer)
+					.type(requirementsConstraint))
 				.build(),
 			QueryTelemetryDataFetcher.getInstance()
 		);

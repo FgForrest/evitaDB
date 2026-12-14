@@ -26,9 +26,14 @@ package io.evitadb.index.attribute;
 import io.evitadb.api.requestResponse.data.structure.RepresentativeReferenceKey;
 import io.evitadb.core.query.sort.SortedRecordsSupplierFactory;
 import io.evitadb.core.transaction.memory.Snapshotable;
+import io.evitadb.core.transaction.memory.WarmUpSavepoint;
+import io.evitadb.core.transaction.memory.WarmUpTouchStamped;
 import io.evitadb.index.array.TransactionalUnorderedIntArray;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.utils.ArrayUtils;
+import io.evitadb.utils.VMLayout;
+import lombok.Getter;
+import lombok.Setter;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -48,8 +53,15 @@ import static io.evitadb.index.attribute.SortIndex.invert;
  */
 @NotThreadSafe
 public class SortIndexChanges
-	implements Serializable, Snapshotable<SortIndexChanges.SortIndexChangesMemento> {
+	implements Serializable, WarmUpTouchStamped, Snapshotable<SortIndexChanges.SortIndexChangesMemento> {
 	@Serial private static final long serialVersionUID = -4791973822619493092L;
+	/**
+	 * This structure's first-touch mark for the warm-up savepoint mechanism: the stamp of the
+	 * {@link WarmUpSavepoint} that most recently captured its pre-image. {@link WarmUpTouchStamped}
+	 * carries the requirements the field has to meet, and why breaking one of them corrupts a
+	 * rollback rather than merely slowing it down.
+	 */
+	@Getter @Setter private transient long warmUpTouchStamp;
 
 	/**
 	 * Reference to the {@link SortIndex} this data structure is linked to.
@@ -199,7 +211,30 @@ public class SortIndexChanges
 	 * Invoked from every {@link SortIndex} mutation path.
 	 */
 	public void sortOrderChanged() {
+		recordWarmUpSavepointTouch();
 		invalidateSupplierArrays();
+	}
+
+	/**
+	 * Registers this helper with the warm-up savepoint bracketing the current root entity mutation, if one is open, so
+	 * that a rolled-back mutation leaves the memoized supplier arrays INVALIDATED (see {@link WarmUpSavepoint}).
+	 *
+	 * Outside a transaction this instance is not a diff layer but the owning {@link SortIndex}'s own long-lived
+	 * scratch helper (see `SortIndex#getOrCreateSortIndexChanges`), so nothing discards it when a warm-up mutation
+	 * fails. The method above already drops the arrays on the forward path; what the journal entry covers is an
+	 * ORDER BY executed LATER inside the same root entity mutation, which would rematerialize them from the
+	 * half-mutated `sortedRecords` and leave them stale once those are rewound.
+	 *
+	 * The existing {@link Snapshotable} contract is reused verbatim rather than hand-rolling an inverse: the memento
+	 * carries no state and {@link #restore(SortIndexChangesMemento)} is exactly the re-invalidation wanted here.
+	 *
+	 * Recorded once per savepoint. Outside a savepoint it costs one {@link ThreadLocal} read returning `null`.
+	 */
+	private void recordWarmUpSavepointTouch() {
+		final WarmUpSavepoint savepoint = WarmUpSavepoint.getIfOpen();
+		if (savepoint != null) {
+			savepoint.recordFirstTouch(this);
+		}
 	}
 
 	/**
@@ -234,6 +269,57 @@ public class SortIndexChanges
 	public void restore(@Nonnull SortIndexChangesMemento memento) {
 		// O(1): drop the memoized caches so they rebuild from the restored SortIndex on next access
 		invalidateSupplierArrays();
+	}
+
+	/**
+	 * Returns the heap this layer occupies, in bytes — its own object and whichever of the two direction caches have
+	 * been materialized.
+	 *
+	 * {@link #sortIndex} contributes its **slot alone**: it is a back-reference to the very index that owns this
+	 * layer, so following it would charge that index's whole graph a second time and recurse.
+	 *
+	 * The descending cache is priced **without its bitmap**. Both directions point at the same
+	 * {@link MaterializedSortRecords#allRecords} instance — the record-id set does not depend on direction, and
+	 * {@link #getDescendingArrays()} deliberately hands the ascending holder's bitmap straight through rather than
+	 * rebuilding it. Two concurrently-live holders of one object: it is charged once, to the ascending cache, which
+	 * always exists whenever the descending one does.
+	 *
+	 * @return the owned heap footprint in bytes, including alignment padding
+	 */
+	public long getHeapSizeInBytes() {
+		final VMLayout layout = VMLayout.current();
+		// warmUpTouchStamp + the sortIndex back-reference plus the two cache slots
+		long size = layout.sizeOfObject(Long.BYTES + 3L * layout.referenceSize());
+		if (this.memoizedAscending != null) {
+			size += sizeOfMaterializedSortRecords(this.memoizedAscending, true);
+		}
+		if (this.memoizedDescending != null) {
+			size += sizeOfMaterializedSortRecords(this.memoizedDescending, false);
+		}
+		return size;
+	}
+
+	/**
+	 * Prices one direction's supplier arrays.
+	 *
+	 * Package-private so {@link SortIndex} can price its own committed-snapshot cache with the same arithmetic — that
+	 * one is built by an independent {@code materialize()} call and shares nothing with this layer, so it passes
+	 * `true`.
+	 *
+	 * @param records         the materialized arrays to price
+	 * @param chargeAllRecords whether the record-id bitmap belongs to this holder, or is shared with another
+	 * @return the heap footprint in bytes, including alignment padding
+	 */
+	static long sizeOfMaterializedSortRecords(
+		@Nonnull MaterializedSortRecords records,
+		boolean chargeAllRecords
+	) {
+		final VMLayout layout = VMLayout.current();
+		// id + the two array slots and the bitmap slot
+		final long size = layout.sizeOfObject(Long.BYTES + 3L * layout.referenceSize())
+			+ layout.sizeOfArray(records.sortedRecordIds().length, Integer.BYTES)
+			+ layout.sizeOfArray(records.recordPositions().length, Integer.BYTES);
+		return chargeAllRecords ? size + records.allRecords().getHeapSizeInBytes() : size;
 	}
 
 	/**

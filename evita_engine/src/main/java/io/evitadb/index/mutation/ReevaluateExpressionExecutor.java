@@ -23,18 +23,24 @@
 
 package io.evitadb.index.mutation;
 
+import io.evitadb.api.exception.ReferencePartitionReindexRequiredException;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.filter.And;
 import io.evitadb.api.query.filter.EntityHaving;
 import io.evitadb.api.query.filter.EntityPrimaryKeyInSet;
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.filter.GroupHaving;
+import io.evitadb.api.query.filter.HierarchyWithin;
+import io.evitadb.api.query.filter.HierarchyWithinRoot;
+import io.evitadb.api.query.filter.Not;
+import io.evitadb.api.query.filter.Or;
 import io.evitadb.api.query.filter.ReferenceHaving;
 import io.evitadb.api.query.visitor.ConstraintCloneVisitor;
 import io.evitadb.api.query.visitor.FinderVisitor;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexType;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
+import io.evitadb.core.exception.ReferenceComponentNotIndexedException;
 import io.evitadb.core.expression.trigger.DependencyType;
 import io.evitadb.core.expression.trigger.ExpressionIndexTrigger;
 import io.evitadb.core.expression.trigger.FacetExpressionTrigger;
@@ -45,10 +51,18 @@ import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.EntityIndex;
 import io.evitadb.index.EntityIndexKey;
-import io.evitadb.index.EntityIndexType;
+import io.evitadb.index.GlobalEntityIndex;
+import io.evitadb.index.GroupHistogramEntityIndex;
+import io.evitadb.api.index.EntityIndexType;
+import io.evitadb.index.HistogramCapableEntityIndex;
 import io.evitadb.index.HistogramIndex;
+import io.evitadb.index.IndexWriteTarget;
 import io.evitadb.index.ReducedGroupEntityIndex;
+import io.evitadb.index.ReferencePartition;
+import io.evitadb.index.ReferencePartitions;
 import io.evitadb.index.ReferencedTypeEntityIndex;
+import io.evitadb.index.VirtualReferencePartition;
+import io.evitadb.index.VirtualReferencePartitionIndex;
 import io.evitadb.index.attribute.FilterIndex;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
@@ -58,11 +72,16 @@ import io.evitadb.index.facet.FacetIdIndex;
 import io.evitadb.index.facet.FacetReferenceIndex;
 import io.evitadb.index.hierarchy.predicate.HierarchyFilteringPredicate;
 import io.evitadb.index.invertedIndex.ValueToRecord;
+import io.evitadb.index.membership.ReducedIndexMembership;
 import io.evitadb.index.mutation.local.ReferenceIndexMutator;
+import io.evitadb.index.mutation.storagePart.ContainerizedLocalMutationExecutor;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey;
+import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
+import io.evitadb.utils.NumberUtils;
 import lombok.extern.slf4j.Slf4j;
+import io.evitadb.roaringbitmap.PeekableIntIterator;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.roaringbitmap.RoaringBitmapWriter;
 
@@ -70,6 +89,7 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
@@ -77,6 +97,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
+import java.util.OptionalLong;
+import java.util.PrimitiveIterator.OfInt;
 import java.util.Set;
 import java.util.function.ObjIntConsumer;
 import java.util.function.Supplier;
@@ -122,7 +144,7 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 				return new BaseBitmap();
 			}
 			if (this.groups.size() == 1) {
-				return this.groups.get(0).ownerPKs();
+				return this.groups.getFirst().ownerPKs();
 			}
 			final PersistentRoaringBitmap[] bitmaps = new PersistentRoaringBitmap[this.groups.size()];
 			for (int i = 0; i < this.groups.size(); i++) {
@@ -132,14 +154,16 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		}
 
 		/**
-		 * Returns a lazily filtered iterable yielding entries only for owner PKs present in `pks`.
+		 * Returns a lazily filtered iterable yielding only the entries `verdicts` answered positively.
+		 * The membership test is taken per referenced entity, so a verdict that differs between two of an
+		 * owner's references is honoured rather than collapsed onto both.
 		 *
-		 * @param pks filter bitmap; only owner PKs present in this bitmap are yielded
+		 * @param verdicts the condition's answer, at whatever granularity it was answered
 		 * @return lazily filtered iterable over matching entries
 		 */
 		@Nonnull
-		Iterable<AffectedReferenceEntry> entriesForOwnerPKs(@Nonnull Bitmap pks) {
-			return () -> new FilteredEntryIterator(this.groups, pks);
+		Iterable<AffectedReferenceEntry> entriesForOwnerPKs(@Nonnull ContributionVerdicts verdicts) {
+			return () -> new FilteredEntryIterator(this.groups, verdicts);
 		}
 	}
 
@@ -169,14 +193,155 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	}
 
 	/**
-	 * Result of evaluating a trigger's condition against affected owner PKs. Splits the affected set into
-	 * two disjoint bitmaps: entities for which the condition is true (should be indexed) and entities for
-	 * which it is false (should not be indexed).
+	 * Result of evaluating a trigger's condition against affected owner PKs — the contributions for which the
+	 * condition is true (should be indexed) and those for which it is false (should not be indexed).
 	 *
-	 * @param shouldBeIndexed    owner PKs for which the condition is now true
-	 * @param shouldNotBeIndexed owner PKs for which the condition is now false
+	 * The two sides are disjoint per referenced entity, never at owner level. An owner holding one qualifying
+	 * and one non-qualifying reference legitimately appears in both, since
+	 * {@link ContributionVerdicts#allOwnerPKs()} unions across contributions — and telling those two references
+	 * apart is the whole reason the answer is carried per contribution. Read a side through
+	 * {@link ContributionVerdicts#forReferencedEntity(int)} or
+	 * {@link AffectedEntityResolution#entriesForOwnerPKs(ContributionVerdicts)}; subtracting one side's
+	 * owner-level bitmap from the other's answers nothing.
+	 *
+	 * @param shouldBeIndexed    contributions for which the condition is now true
+	 * @param shouldNotBeIndexed contributions for which the condition is now false
 	 */
-	record ConditionalSplit(@Nonnull Bitmap shouldBeIndexed, @Nonnull Bitmap shouldNotBeIndexed) {
+	record ConditionalSplit(
+		@Nonnull ContributionVerdicts shouldBeIndexed,
+		@Nonnull ContributionVerdicts shouldNotBeIndexed
+	) {
+	}
+
+	/**
+	 * Identifies one stored value read by {@link StoredReferencedEntityValues}.
+	 *
+	 * @param entityType       the type of the referenced entity
+	 * @param entityPrimaryKey the primary key of the referenced entity
+	 * @param attributeName    the name of the attribute
+	 * @param locale           the locale of a localized attribute, or `null`
+	 */
+	private record StoredValueKey(
+		@Nonnull String entityType,
+		int entityPrimaryKey,
+		@Nonnull String attributeName,
+		@Nullable Locale locale
+	) {
+	}
+
+	/**
+	 * Reads the stored values of referenced entities' attributes for the histograms of one dispatched
+	 * {@link ReevaluateExpressionMutation}, through the storage-part executor the mutation carries
+	 * ({@link ReevaluateExpressionMutation#storageAccessor()}) and the very method the owner's own upsert reads the
+	 * same value with ({@link ContainerizedLocalMutationExecutor#readReferencedEntityAttribute}). The cross-entity path
+	 * reads an array-typed value this way, because the source `FilterIndex` cannot tell what the owner's upsert writes
+	 * for it: the index folds repeated elements onto one key, and it holds no record for an empty array.
+	 *
+	 * Each read is memoized by the entity, the attribute and the locale for the lifetime of one dispatch, so the
+	 * removal and the addition of every histogram of the mutation, and every entry of the same referenced entity, share
+	 * one read. The memo keeps the raw value the executor returns, `null` included, never a value expanded for one
+	 * histogram: two histograms may read the same attribute with different defaults, and each expands the raw value
+	 * with its own descriptor (`ReferenceIndexMutator#resolveHistogramValues`). The memo cannot go stale: it lives for
+	 * one dispatch, and a dispatch writes indexes only, so no stored value it reads changes while it runs.
+	 */
+	private static final class StoredReferencedEntityValues {
+		/**
+		 * The dispatched mutation, carrying the storage-part executor the values are read through and the scope of the
+		 * histograms; a referenced entity in another scope reads as having no value.
+		 */
+		@Nonnull private final ReevaluateExpressionMutation mutation;
+		/**
+		 * An estimate of the number of distinct reads, used only to size the memo.
+		 */
+		private final int expectedReads;
+		/**
+		 * The raw values read so far, created on the first read; a key mapped to `null` is a read that found no value.
+		 */
+		@Nullable private Map<StoredValueKey, Serializable> values;
+
+		/**
+		 * Creates the reader of one dispatch.
+		 *
+		 * @param mutation      the dispatched mutation, carrying the storage-part executor the values are read through
+		 *                      and the scope of the histograms
+		 * @param expectedReads an estimate of the number of distinct reads, used only to size the memo
+		 */
+		StoredReferencedEntityValues(
+			@Nonnull ReevaluateExpressionMutation mutation,
+			int expectedReads
+		) {
+			this.mutation = mutation;
+			this.expectedReads = expectedReads;
+		}
+
+		/**
+		 * Returns the stored value of an attribute of a referenced entity, normalized as the owner's own upsert reads
+		 * it, reading it on the first request only.
+		 *
+		 * @param entityType       the type of the referenced entity
+		 * @param entityPrimaryKey the primary key of the referenced entity
+		 * @param attributeName    the name of the attribute
+		 * @param locale           the locale of a localized attribute, or `null`
+		 * @return the stored raw value, or `null` when the entity has no value there, is in another scope, does not
+		 *         exist (it reads as an empty body) or is removed within the same root mutation (its removal drops
+		 *         every attribute)
+		 * @throws GenericEvitaInternalError when the mutation carries no storage-part executor - the collector attaches
+		 *                                   one wherever its pre-pass captured the mutation, so a missing one means the
+		 *                                   pre-pass and the dispatch disagree on the mutations of the batch
+		 */
+		@Nullable
+		private Serializable read(
+			@Nonnull String entityType,
+			int entityPrimaryKey,
+			@Nonnull String attributeName,
+			@Nullable Locale locale
+		) {
+			final ContainerizedLocalMutationExecutor storageAccessor = this.mutation.storageAccessor();
+			if (storageAccessor == null) {
+				throw new GenericEvitaInternalError(
+					"The cross-entity mutation " + this.mutation + " carries no storage accessor, but the histogram " +
+						"value of attribute `" + attributeName + "` of `" + entityType + "` " + entityPrimaryKey +
+						" must be read from storage. The pre-pass of the collector did not capture this mutation."
+				);
+			}
+			final StoredValueKey key = new StoredValueKey(entityType, entityPrimaryKey, attributeName, locale);
+			if (this.values == null) {
+				this.values = CollectionUtils.createHashMap(this.expectedReads);
+			} else {
+				final Serializable memoized = this.values.get(key);
+				if (memoized != null || this.values.containsKey(key)) {
+					return memoized;
+				}
+			}
+			final Serializable value = storageAccessor.readReferencedEntityAttribute(
+				entityType, entityPrimaryKey, attributeName, locale, this.mutation.scope()
+			);
+			this.values.put(key, value);
+			return value;
+		}
+
+		/**
+		 * Returns the histogram values the stored value of the histogram's source attribute of a referenced entity
+		 * contributes: the value {@link #read} returns, expanded with the histogram's own descriptor as the owner's own
+		 * upsert expands it (`ReferenceIndexMutator#resolveHistogramValues`).
+		 *
+		 * @param entityType       the type of the referenced entity
+		 * @param entityPrimaryKey the primary key of the referenced entity
+		 * @param resolution       the value resolution metadata of the histogram
+		 * @param locale           the locale of a localized attribute, or `null`
+		 * @return the histogram values, empty when the entity contributes nothing
+		 */
+		@Nonnull
+		Serializable[] readHistogramValues(
+			@Nonnull String entityType,
+			int entityPrimaryKey,
+			@Nonnull HistogramValueDescriptor resolution,
+			@Nullable Locale locale
+		) {
+			return ReferenceIndexMutator.resolveHistogramValues(
+				read(entityType, entityPrimaryKey, resolution.sourceAttributeName(), locale), resolution
+			);
+		}
 	}
 
 	/**
@@ -234,11 +399,11 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	 *
 	 * @param mutation the cross-entity re-evaluation signal about to be applied
 	 * @param target   access to the owning entity collection's schema, triggers, and indexes
-	 * @return owner PKs whose condition currently holds, keyed by histogram name, or `null` when the reference
+	 * @return the condition's answer, keyed by histogram name, or `null` when the reference
 	 *         has no histogram triggers at all
 	 */
 	@Nullable
-	public static Map<String, Bitmap> evaluateHistogramConditionState(
+	public static Map<String, ContributionVerdicts> evaluateHistogramConditionState(
 		@Nonnull ReevaluateExpressionMutation mutation,
 		@Nonnull IndexMutationTarget target
 	) {
@@ -250,12 +415,15 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		}
 		final AffectedEntityResolution affected = resolveAffected(target, mutation);
 		final Bitmap allAffectedOwnerPKs = affected.allOwnerPKs();
-		final Map<String, Bitmap> result = CollectionUtils.createHashMap(histogramTriggers.size());
+		final Map<String, ContributionVerdicts> result = CollectionUtils.createHashMap(histogramTriggers.size());
 		if (allAffectedOwnerPKs.isEmpty()) {
 			// no owner referenced the mutated entity yet, so no owner can have contributed — record that
 			// explicitly rather than returning null, which would re-enable unrestricted removal
 			for (final HistogramExpressionTrigger trigger : histogramTriggers) {
-				result.put(trigger.getHistogramIndexName(), EmptyBitmap.INSTANCE);
+				result.put(
+					trigger.getHistogramIndexName(),
+					ContributionVerdicts.ownerLevel(EmptyBitmap.INSTANCE)
+				);
 			}
 			return result;
 		}
@@ -270,10 +438,34 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 			// rebuild the same thing.
 			result.put(
 				trigger.getHistogramIndexName(),
-				new BaseBitmap(split.shouldBeIndexed())
+				materialize(split.shouldBeIndexed())
 			);
 		}
 		return result;
+	}
+
+	/**
+	 * Copies every bitmap in `verdicts` out of the indexes that own them.
+	 *
+	 * The mutations this pre-pass runs ahead of are about to modify the very indexes a passthrough filter plan
+	 * may hand back by reference, and these bitmaps have to outlive them. The {@link BaseBitmap} copy
+	 * constructor clones the compressed representation when the source is roaring-backed (it always is here);
+	 * going through `getArray()` would spend an `int[]` of the full cardinality to rebuild the same thing.
+	 *
+	 * @param verdicts the freshly evaluated answer
+	 * @return an equivalent answer owning its own bitmaps
+	 */
+	@Nonnull
+	private static ContributionVerdicts materialize(@Nonnull ContributionVerdicts verdicts) {
+		final Map<Integer, Bitmap> perReferencedEntity = verdicts.perReferencedEntity();
+		if (perReferencedEntity == null) {
+			return ContributionVerdicts.ownerLevel(new BaseBitmap(verdicts.allOwnerPKs()));
+		}
+		final Map<Integer, Bitmap> copy = CollectionUtils.createHashMap(perReferencedEntity.size());
+		for (final Map.Entry<Integer, Bitmap> entry : perReferencedEntity.entrySet()) {
+			copy.put(entry.getKey(), new BaseBitmap(entry.getValue()));
+		}
+		return new ContributionVerdicts(new BaseBitmap(verdicts.allOwnerPKs()), copy);
 	}
 
 	/**
@@ -289,31 +481,56 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	 * @param allAffectedOwnerPKs all owners affected by the mutation
 	 * @param mutation            the cross-entity re-evaluation signal
 	 * @param histogramName       name of the histogram definition being processed
-	 * @return the owners whose contribution may be removed
+	 * @return the contributions whose histogram entry may be removed
 	 */
 	@Nonnull
-	private static Bitmap restrictToPreviouslyIndexed(
+	private static ContributionVerdicts restrictToPreviouslyIndexed(
 		@Nonnull Bitmap allAffectedOwnerPKs,
 		@Nonnull ReevaluateExpressionMutation mutation,
 		@Nonnull String histogramName
 	) {
-		final Map<String, Bitmap> previouslyIndexedByHistogram = mutation.previouslyIndexedOwnerPKs();
+		final Map<String, ContributionVerdicts> previouslyIndexedByHistogram =
+			mutation.previouslyIndexedOwnerPKs();
 		if (previouslyIndexedByHistogram == null) {
 			// No pre-pass ran for this mutation, so fall back to the historical (unrestricted) behaviour. In
 			// production this is unreachable: `LocalMutationExecutorCollector` is the sole caller of
 			// `EntityCollection#applyIndexMutations` and always attaches the captured state. It is reached only
 			// by tests that construct a mutation directly. A future second dispatch path that skips the pre-pass
 			// would silently reintroduce the sibling-cardinality defect here — attach the state there too.
-			return allAffectedOwnerPKs;
+			return ContributionVerdicts.ownerLevel(allAffectedOwnerPKs);
 		}
-		final Bitmap previouslyIndexed = previouslyIndexedByHistogram.get(histogramName);
+		final ContributionVerdicts previouslyIndexed = previouslyIndexedByHistogram.get(histogramName);
 		if (previouslyIndexed == null || previouslyIndexed.isEmpty()) {
-			return EmptyBitmap.INSTANCE;
+			return ContributionVerdicts.ownerLevel(EmptyBitmap.INSTANCE);
 		}
-		final int[] restricted = and(
-			getRoaringBitmap(allAffectedOwnerPKs), getRoaringBitmap(previouslyIndexed)
-		).toArray();
-		return restricted.length == 0 ? EmptyBitmap.INSTANCE : new BaseBitmap(restricted);
+		final PersistentRoaringBitmap affectedRoaring = getRoaringBitmap(allAffectedOwnerPKs);
+		final Map<Integer, Bitmap> perReferencedEntity = previouslyIndexed.perReferencedEntity();
+		if (perReferencedEntity == null) {
+			final int[] restricted = and(
+				affectedRoaring, getRoaringBitmap(previouslyIndexed.allOwnerPKs())
+			).toArray();
+			return ContributionVerdicts.ownerLevel(
+				restricted.length == 0 ? EmptyBitmap.INSTANCE : new BaseBitmap(restricted)
+			);
+		}
+		// Narrow each referenced entity's captured owners independently. A contribution the capture never saw
+		// keeps no entry here, and `ContributionVerdicts.forReferencedEntity` answers it with an empty bitmap —
+		// it did not exist before the batch, so it contributed nothing that could be removed.
+		final Map<Integer, Bitmap> restrictedPerReferencedEntity =
+			CollectionUtils.createHashMap(perReferencedEntity.size());
+		final RoaringBitmapWriter<PersistentRoaringBitmap> unionWriter = buildWriter();
+		for (final Map.Entry<Integer, Bitmap> entry : perReferencedEntity.entrySet()) {
+			final PersistentRoaringBitmap restricted = and(
+				affectedRoaring, getRoaringBitmap(entry.getValue())
+			);
+			if (!restricted.isEmpty()) {
+				restrictedPerReferencedEntity.put(entry.getKey(), new BaseBitmap(restricted));
+				unionWriter.addMany(restricted.toArray());
+			}
+		}
+		return new ContributionVerdicts(
+			new BaseBitmap(unionWriter.get()), restrictedPerReferencedEntity
+		);
 	}
 
 	/**
@@ -343,7 +560,14 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		final EntityIndex globalIndex = target.getOrCreateIndex(
 			new EntityIndexKey(EntityIndexType.GLOBAL, scope)
 		);
-		// Reduced indexes only exist when the reference uses FOR_FILTERING_AND_PARTITIONING indexing.
+		// Reduced indexes exist for EVERY reference indexed at FOR_FILTERING or above - the local path creates
+		// them behind `isIndexedReferenceForFiltering` (`EntityIndexLocalMutationExecutor#unindexReferences` and
+		// its peers), and a production catalog can hold two orders of magnitude more of them for FOR_FILTERING
+		// references than for partitioned ones. What is restricted to FOR_FILTERING_AND_PARTITIONING is the
+		// maintenance of FACETS inside them, which is what this flag governs. Reading it as "no index exists" is
+		// wrong and load-bearing: it makes the cross-entity walk's cost look bounded by the current schema when
+		// in fact a client raising one reference to FOR_FILTERING_AND_PARTITIONING widens that walk over
+		// partitions that already exist, with no reindexing and no entity writes (issue #1529).
 		final boolean targetReduced =
 			refSchema.getReferenceIndexType(scope) == ReferenceIndexType.FOR_FILTERING_AND_PARTITIONING;
 		// The reference owns up to two *independent* families of reduced indexes, and which of them exist is
@@ -384,6 +608,7 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		final Map<Integer, List<SiblingReducedIndex>> siblingReducedIndexes = resolveSiblingReducedIndexes(
 			target, scope, referenceName, allAffectedOwnerPKs
 		);
+		final String entityType = target.getEntitySchema().getName();
 
 		// Apply the *same* presence-aware decision matrix the local indexing path uses
 		// (ReferenceIndexMutator#applyFacetDecisionMatrix). The cross-entity executor never migrates a
@@ -404,7 +629,7 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 				target, refTypeIndex, groupTypeIndex, groupComponentIndexed,
 				refSchema, refKey, entry, true
 			);
-			applyFacetToSiblingReducedIndexes(siblingReducedIndexes, refKey, entry, true);
+			applyFacetToSiblingReducedIndexes(siblingReducedIndexes, entityType, refKey, entry, true);
 		}
 		for (AffectedReferenceEntry entry : affected.entriesForOwnerPKs(split.shouldNotBeIndexed())) {
 			final ReferenceKey refKey = new ReferenceKey(referenceName, entry.referencedEntityPK());
@@ -415,7 +640,7 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 				target, refTypeIndex, groupTypeIndex, groupComponentIndexed,
 				refSchema, refKey, entry, false
 			);
-			applyFacetToSiblingReducedIndexes(siblingReducedIndexes, refKey, entry, false);
+			applyFacetToSiblingReducedIndexes(siblingReducedIndexes, entityType, refKey, entry, false);
 		}
 	}
 
@@ -425,11 +650,22 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	 * {@link #applyFacetToReducedIndexes} and are deliberately left out here.
 	 *
 	 * The membership direction available on the indexes is `referenced entity -> reduced index -> owner PKs`,
-	 * so the map is built by walking the `REFERENCED_ENTITY_TYPE` / `REFERENCED_GROUP_ENTITY_TYPE` index of
-	 * every partitioned reference and intersecting each reduced index's member bitmap with the affected
-	 * owners. That is one pass over the collection's reduced indexes per trigger, which is why it happens
-	 * once here rather than per `(owner, reference)` entry, and why it is skipped outright when nothing is
-	 * affected. Reading the owners' reference containers instead would be a storage read per owner.
+	 * so a reduced index can only be attributed to an owner by intersecting the index's own member bitmap with
+	 * the affected owners. What differs between the two paths below is only *how many* indexes are intersected;
+	 * every emitted pair comes out of such an intersection either way, which is what keeps the accelerated path
+	 * an accelerator. Either way it is one pass per trigger, which is why it happens once here rather than per
+	 * `(owner, reference)` entry, and why it is skipped outright when nothing is affected. Reading the owners'
+	 * reference containers instead would be a storage read per owner.
+	 *
+	 * Per partitioned sibling reference, one of two paths runs:
+	 *
+	 * - **no reverse lookup** — every reduced index the reference advertises is walked, through its
+	 *   `REFERENCED_ENTITY_TYPE` and `REFERENCED_GROUP_ENTITY_TYPE` index. This is what the trigger did before
+	 *   {@link ReducedIndexMembership} existed and remains the correct-but-unaccelerated baseline;
+	 * - **a reverse lookup exists** — the indexes it covers are narrowed to those named for the affected
+	 *   owners ({@link #collectOwnersFromMembership}) and the ones it left residual are probed whole, both
+	 *   through {@link #collectOwnersOfProbedIndexes}. The reference's full advertisement is never read, which
+	 *   is the `O(total reduced indexes)` traversal this removes.
 	 *
 	 * @param target               access to the entity collection's schema and index store
 	 * @param scope                the scope whose indexes are inspected
@@ -450,19 +686,197 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		final Map<Integer, List<SiblingReducedIndex>> result =
 			CollectionUtils.createHashMap(affectedOwnerPKs.size());
 		final PersistentRoaringBitmap affected = getRoaringBitmap(affectedOwnerPKs);
+		final GlobalEntityIndex membershipHolder = asGlobalEntityIndexIfExists(
+			target.getIndexIfExists(new EntityIndexKey(EntityIndexType.GLOBAL, scope)),
+			() -> EntityIndexType.GLOBAL + "/" + scope
+		);
 		for (final ReferenceSchemaContract siblingSchema : target.getEntitySchema().getReferences().values()) {
 			if (siblingSchema.getName().equals(mutatedReferenceName) ||
 				siblingSchema.getReferenceIndexType(scope) != ReferenceIndexType.FOR_FILTERING_AND_PARTITIONING) {
 				continue;
 			}
-			collectOwnersOfReducedIndexes(
-				target, scope, EntityIndexType.REFERENCED_ENTITY_TYPE, siblingSchema, affected, result
-			);
-			collectOwnersOfReducedIndexes(
-				target, scope, EntityIndexType.REFERENCED_GROUP_ENTITY_TYPE, siblingSchema, affected, result
-			);
+			// The reverse lookup covers the reduced indexes small enough to be worth an entry each, and names
+			// the rest in a residual set that is iterated DIRECTLY - filtering the reference's full
+			// advertisement instead would pay the very `O(total reduced indexes)` traversal this exists to
+			// remove. A reference can legitimately have no lookup at all: it gained its partitioning flag
+			// after the collection was loaded and the engine does not rebuild indexes for a schema change
+			// (issue #409), or a schema change discarded a lookup nothing maintains any more, or no write has
+			// yet created one. In every such case the walk below runs over every advertised index exactly as
+			// it did before this structure existed. Correct either way; only the speed differs.
+			final ReducedIndexMembership membership = membershipHolder == null ?
+				null : membershipHolder.getReducedIndexMembership(siblingSchema.getName());
+			if (membership == null) {
+				collectOwnersOfReducedIndexes(
+					target, scope, EntityIndexType.REFERENCED_ENTITY_TYPE, siblingSchema, affected, result
+				);
+				collectOwnersOfReducedIndexes(
+					target, scope, EntityIndexType.REFERENCED_GROUP_ENTITY_TYPE, siblingSchema, affected, result
+				);
+			} else {
+				collectOwnersFromMembership(target, scope, siblingSchema, membership, affected, result);
+				collectOwnersOfProbedIndexes(
+					target, scope, siblingSchema, membership.getResidualIndexPrimaryKeys(), affected, result
+				);
+			}
 		}
 		return result;
+	}
+
+	/**
+	 * Narrows the probe to the reduced indexes the reverse lookup names for the affected owners.
+	 *
+	 * The lookup is used here as an index **selector** and nothing more: it decides *which* reduced indexes
+	 * are worth looking at, and each selected index is then asked itself who is in it, exactly as the
+	 * residual half and the unaccelerated walk do. That is what keeps the structure an accelerator rather
+	 * than an authority — a stale entry can only send the probe at an index that turns out to hold no
+	 * affected owner, and an entry naming an index the collection no longer holds resolves to `null` and is
+	 * dropped. Emitting the map's `(owner, index)` pairs directly would instead write a facet into a
+	 * partition the owner had already left, and would raise from the middle of an index mutation for an
+	 * index that no longer exists. The saving the structure is measured on — not visiting *every* partition
+	 * — is untouched, because the intersection is paid only for the indexes actually selected.
+	 *
+	 * The affected set is intersected against the lookup's covered-owner union **once**, so only owners that
+	 * can possibly hit are looked up — which is what keeps the per-reference split as cheap as a single map
+	 * merged across the collection (measured 0.4 % apart in the sparse shape).
+	 *
+	 * @param target         access to the entity collection's index store
+	 * @param scope          the scope whose indexes are inspected
+	 * @param siblingSchema  the reference whose lookup is consulted
+	 * @param membership     the reference's reverse lookup
+	 * @param affected       roaring bitmap of affected owner PKs
+	 * @param result         accumulator, keyed by owner PK
+	 */
+	private static void collectOwnersFromMembership(
+		@Nonnull IndexMutationTarget target,
+		@Nonnull Scope scope,
+		@Nonnull ReferenceSchemaContract siblingSchema,
+		@Nonnull ReducedIndexMembership membership,
+		@Nonnull PersistentRoaringBitmap affected,
+		@Nonnull Map<Integer, List<SiblingReducedIndex>> result
+	) {
+		final Bitmap coveredOwners = membership.getCoveredOwners();
+		if (coveredOwners.isEmpty()) {
+			return;
+		}
+		// the union of the indexes named for the affected covered owners - a covered index is named by up to
+		// `T` owners, so collecting the distinct keys before probing turns `O(affected owners)` index
+		// resolutions into `O(indexes actually named)` ones
+		final BaseBitmap selectedIndexPKs = new BaseBitmap();
+		for (final int owner : and(getRoaringBitmap(coveredOwners), affected).toArray()) {
+			selectedIndexPKs.addAll(membership.getIndexPrimaryKeys(owner));
+		}
+		collectOwnersOfProbedIndexes(target, scope, siblingSchema, selectedIndexPKs, affected, result);
+	}
+
+	/**
+	 * Probes a named set of reduced indexes and records, for every affected owner they hold, the index
+	 * holding it. Shared by both halves of the accelerated resolution: the residual set — the indexes holding
+	 * more owners than covering them is worth — and the covered indexes selected by
+	 * {@link #collectOwnersFromMembership}. Iterating a named set rather than filtering the reference's
+	 * advertisement is the whole point: the selected set is bounded by the affected owners, while the
+	 * advertisement is bounded by nothing.
+	 *
+	 * The residual set is bounded only for the indexes that earned their place by SIZE — at most `M / T` of
+	 * them for `M` total memberships and a threshold of `T`. It carries indexes registered for other reasons
+	 * too (see {@link ReducedIndexMembership#getResidualIndexPrimaryKeys()}), and a freshly seeded slice is the
+	 * limiting case: every advertised index is residual, so this probes the whole advertisement and buys
+	 * nothing until {@link ReducedIndexMembership#ownerAdded} has demoted the small ones as they are written.
+	 *
+	 * @param target           access to the entity collection's index store
+	 * @param scope            the scope whose indexes are inspected
+	 * @param siblingSchema    the reference whose reduced indexes are probed
+	 * @param indexPrimaryKeys primary keys of the reduced indexes to probe
+	 * @param affected         roaring bitmap of affected owner PKs, intersected against each index
+	 * @param result           accumulator, keyed by owner PK
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when the sibling reference is not indexed for
+	 *                                                         partitioning in the scope
+	 */
+	private static void collectOwnersOfProbedIndexes(
+		@Nonnull IndexMutationTarget target,
+		@Nonnull Scope scope,
+		@Nonnull ReferenceSchemaContract siblingSchema,
+		@Nonnull Bitmap indexPrimaryKeys,
+		@Nonnull PersistentRoaringBitmap affected,
+		@Nonnull Map<Integer, List<SiblingReducedIndex>> result
+	) {
+		assertPartitioningSibling(siblingSchema, scope);
+		final OfInt it = indexPrimaryKeys.iterator();
+		while (it.hasNext()) {
+			probeReducedIndexForAffectedOwners(target, scope, siblingSchema, it.nextInt(), affected, result);
+		}
+	}
+
+	/**
+	 * Probes a single reduced index and records, for every affected owner it holds, the index holding it.
+	 *
+	 * This is the whole body of both resolutions: the accelerated one reaches it once per index named by
+	 * {@link #collectOwnersOfProbedIndexes}, the unaccelerated walk once per index the reference advertises
+	 * ({@link #collectOwnersOfReducedIndexes}). They differ in how they arrive at the primary key and in
+	 * nothing that happens to it afterwards, which is why the two paths cannot drift apart in what a probe
+	 * means.
+	 *
+	 * @param target         access to the entity collection's index store
+	 * @param scope          the scope whose indexes are inspected
+	 * @param siblingSchema  the reference whose reduced index is probed
+	 * @param reducedIndexPK primary key of the reduced index to probe
+	 * @param affected       roaring bitmap of affected owner PKs, intersected against the index
+	 * @param result         accumulator, keyed by owner PK
+	 */
+	private static void probeReducedIndexForAffectedOwners(
+		@Nonnull IndexMutationTarget target,
+		@Nonnull Scope scope,
+		@Nonnull ReferenceSchemaContract siblingSchema,
+		int reducedIndexPK,
+		@Nonnull PersistentRoaringBitmap affected,
+		@Nonnull Map<Integer, List<SiblingReducedIndex>> result
+	) {
+		final EntityIndex probedIndex = target.getIndexByPrimaryKeyIfExists(reducedIndexPK);
+		// Not an unexpected state, and not the empty-index sweep that drops it either - that sweep fires on
+		// `EntityIndex#isEmpty()`, a conjunction in which the owner bitmap is one term among several. What
+		// retires a reduced index the moment its last owner leaves is the advertisement:
+		// `ReferencedTypeEntityIndex` counts owners per (index, referenced entity) tuple and un-advertises
+		// on the 1 -> 0 crossing, in the same synchronous step. A set naming an index that no longer
+		// resolves is therefore a stale SELECTOR entry, which this structure's contract tolerates by design
+		// - nothing it records is an answer, and an index the collection does not hold can hold no affected
+		// owner. The unaccelerated walk skips such a key the same way. A key naming a single-owner partition the
+		// registry holds a row for is no stale entry - its owner is collected from the row.
+		if (probedIndex == null) {
+			collectOwnerOfRegisteredPartition(target, scope, siblingSchema, reducedIndexPK, affected, result);
+			return;
+		}
+		final int[] owners = and(getRoaringBitmap(probedIndex.getAllPrimaryKeys()), affected).toArray();
+		if (owners.length == 0) {
+			return;
+		}
+		// Re-fetch through the registering accessor, and only for partitions that really hold an
+		// affected owner. That registration is what enrols the index in the "dirty" set, and hence
+		// what gets its transactional layer swept at commit - mutating the plainly-read instance
+		// instead leaves the layer stranded and the whole transaction dies with
+		// StaleTransactionMemoryException. Doing it after the intersection keeps every untouched
+		// partition out of the dirty set.
+		final SiblingReducedIndex sibling = new SiblingReducedIndex(
+			target.getOrCreateIndexByPrimaryKey(reducedIndexPK), siblingSchema
+		);
+		// Appended without a duplicate check. One reduced index primary key reaches this method at most once
+		// per sibling reference and a `SiblingReducedIndex` carries that reference's own schema, so an owner
+		// is not normally offered the same pair twice: the covered half collects its selected keys into a
+		// bitmap before probing, the residual set IS a bitmap, and the unaccelerated walk's two families draw
+		// their primary keys from one collection-wide sequence and never collide.
+		// What that argument does NOT cover is the seam between the two accelerated halves. The covered half
+		// selects out of the owner -> index map, never out of `ReducedIndexMembership#getCoveredIndexPrimaryKeys`,
+		// and it never intersects the two - so an entry naming an index that has since been promoted to residual
+		// puts that index in front of both halves. `dropCoverage` forgets one entry per member of the membership
+		// handed to it, so such an entry survives a promotion whenever the entry was built from a membership the
+		// index did not actually have. **No engine path is known to produce that state**: every caller passes
+		// `referenceIndex.getAllPrimaryKeys()`, the live membership, so entries and members move in lockstep. It
+		// is constructible through `ReducedIndexMembership`'s own API, which is what
+		// `ReducedIndexMembershipTest#promotionKeepsAnEntryBuiltFromDriftedMembership` pins - and it is harmless
+		// if it ever arises, because `ReferenceIndexMutator#applyFacetDecisionMatrix` short-circuits through pure
+		// reads when the facet is already in its target bucket and so never reaches `addFacet` or
+		// `removeFromCurrentGroup`.
+		for (final int owner : owners) {
+			result.computeIfAbsent(owner, __ -> new ArrayList<>(4)).add(sibling);
+		}
 	}
 
 	/**
@@ -476,6 +890,8 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	 * @param siblingSchema the reference whose partitions are walked
 	 * @param affected      roaring bitmap of affected owner PKs, intersected against each partition
 	 * @param result        accumulator, keyed by owner PK
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when the sibling reference is not indexed for
+	 *                                                         partitioning in the scope
 	 */
 	private static void collectOwnersOfReducedIndexes(
 		@Nonnull IndexMutationTarget target,
@@ -485,6 +901,7 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		@Nonnull PersistentRoaringBitmap affected,
 		@Nonnull Map<Integer, List<SiblingReducedIndex>> result
 	) {
+		assertPartitioningSibling(siblingSchema, scope);
 		// absence is legitimate - the reference simply has no partitions of this kind yet - but an index
 		// registered under a REFERENCED_*_TYPE key is a ReferencedTypeEntityIndex by construction, so any
 		// other type is a programming error and must not be skipped silently
@@ -497,47 +914,34 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		}
 		// One pass over the advertising map. The per-referenced-PK accessors would box every key, hash it a
 		// second time into the same map and allocate an `int[]` per entry - and this traversal runs over
-		// *every* partition of the collection on *every* trigger, so those per-partition allocations are
-		// the bulk of the walk's constant factor.
-		referencedTypeIndex.forEachReferenceIndexPrimaryKey(reducedIndexPK -> {
-			final EntityIndex probedIndex = target.getIndexByPrimaryKeyIfExists(reducedIndexPK);
-			if (probedIndex == null) {
-				return;
-			}
-			final int[] owners = and(getRoaringBitmap(probedIndex.getAllPrimaryKeys()), affected).toArray();
-			if (owners.length == 0) {
-				return;
-			}
-			// Re-fetch through the registering accessor, and only for partitions that really hold an
-			// affected owner. That registration is what enrols the index in the "dirty" set, and hence
-			// what gets its transactional layer swept at commit - mutating the plainly-read instance
-			// instead leaves the layer stranded and the whole transaction dies with
-			// StaleTransactionMemoryException. Doing it after the intersection keeps every untouched
-			// partition out of the dirty set.
-			final EntityIndex reducedIndex = target.getOrCreateIndexByPrimaryKey(reducedIndexPK);
-			final SiblingReducedIndex sibling = new SiblingReducedIndex(reducedIndex, siblingSchema);
-			for (final int owner : owners) {
-				final List<SiblingReducedIndex> indexes =
-					result.computeIfAbsent(owner, __ -> new ArrayList<>(4));
-				// references sharing a reduced group index resolve to the same instance more than once
-				if (!indexes.contains(sibling)) {
-					indexes.add(sibling);
-				}
-			}
-		});
+		// *every* partition the reference advertises, on every trigger that reaches it without a reverse
+		// lookup, so those per-partition allocations are the bulk of the walk's constant factor.
+		referencedTypeIndex.forEachReferenceIndexPrimaryKey(
+			reducedIndexPK -> probeReducedIndexForAffectedOwners(
+				target, scope, siblingSchema, reducedIndexPK, affected, result
+			)
+		);
 	}
 
 	/**
 	 * Applies the facet decision matrix to the owner's sibling reduced indexes resolved by
 	 * {@link #resolveSiblingReducedIndexes}. No-op for owners that belong to no partition.
 	 *
+	 * A sibling partition may be a registry row the sibling reference left while it was indexed for filtering only,
+	 * before it became indexed for partitioning. Such a row holds no facet: a facet the decision keeps out of the
+	 * partitions passes it over, a facet the decision puts into them is refused - exactly as the local re-evaluation
+	 * decides it (see `ReferenceIndexMutator#reEvaluateFacetExpressionsInAllIndexes`).
+	 *
 	 * @param siblingReducedIndexes owner PK to sibling reduced indexes
+	 * @param entityType            the entity type owning the references
 	 * @param refKey                the `(referenceName, referencedEntityPK)` key
 	 * @param entry                 the `(referencedEntityPK, groupPK, ownerPK)` triple
 	 * @param nowFaceted            `true` when the owner should be faceted in `entry.groupPK()`
+	 * @throws ReferencePartitionReindexRequiredException when the facet would enter a row of the former indexing
 	 */
 	private static void applyFacetToSiblingReducedIndexes(
 		@Nonnull Map<Integer, List<SiblingReducedIndex>> siblingReducedIndexes,
+		@Nonnull String entityType,
 		@Nonnull ReferenceKey refKey,
 		@Nonnull AffectedReferenceEntry entry,
 		boolean nowFaceted
@@ -546,14 +950,89 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		if (indexes == null) {
 			return;
 		}
-		for (int i = 0; i < indexes.size(); i++) {
-			final SiblingReducedIndex sibling = indexes.get(i);
-			// the schema handed to a reduced index identifies *that index's* reference, not the facet's -
-			// see SiblingReducedIndex
-			ReferenceIndexMutator.applyFacetDecisionMatrix(
-				sibling.index(), sibling.indexSchema(), refKey, entry.groupPK(), entry.ownerPK(), nowFaceted
-			);
+		for (final SiblingReducedIndex sibling : indexes) {
+			switch (sibling.index()) {
+				// the schema handed to a reduced index identifies *that index's* reference, not the facet's -
+				// see SiblingReducedIndex
+				case EntityIndex index -> ReferenceIndexMutator.applyFacetDecisionMatrix(
+					index, sibling.indexSchema(), refKey, entry.groupPK(), entry.ownerPK(), nowFaceted
+				);
+				// a row of the former indexing holds no facet - a facet leaving it or staying out of it leaves it as
+				// it is, a facet entering it has no place there
+				case VirtualReferencePartition row -> {
+					if (nowFaceted) {
+						throw new ReferencePartitionReindexRequiredException(
+							entityType, row.getRepresentativeReferenceKey().referenceName(), row.getIndexKey().scope()
+						);
+					}
+				}
+			}
 		}
+	}
+
+	/**
+	 * Asserts that a sibling reference whose reduced indexes the facet trigger walks is indexed for partitioning -
+	 * {@link #resolveSiblingReducedIndexes} filters every other reference out before any walk begins, and only a
+	 * partitioned reference keeps facets in its reduced indexes.
+	 *
+	 * @param siblingSchema the sibling reference
+	 * @param scope         the scope whose indexes are walked
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when the sibling reference is not indexed for
+	 *                                                         partitioning in the scope
+	 */
+	private static void assertPartitioningSibling(
+		@Nonnull ReferenceSchemaContract siblingSchema,
+		@Nonnull Scope scope
+	) {
+		Assert.isPremiseValid(
+			siblingSchema.getReferenceIndexType(scope) == ReferenceIndexType.FOR_FILTERING_AND_PARTITIONING,
+			() -> "Sibling reference `" + siblingSchema.getName() + "` is not indexed for partitioning in scope `" +
+				scope + "` - its reduced indexes hold no facets to walk!"
+		);
+	}
+
+	/**
+	 * Collects the owner of a single-owner partition that a primary key the sibling probe could not resolve to an
+	 * index names, when the registry of the sibling reference holds the partition's row and its owner is affected.
+	 * The probe is reached only for references indexed for partitioning (see {@link #assertPartitioningSibling}),
+	 * whose registry holds no row but those the reference left while it was indexed for filtering only - a reference
+	 * raised to partitioning converts nothing, and the residual set seeded from its advertisement names its registered
+	 * partitions as well. Skipping such a primary key as a stale selector entry would silently skip the row's owner,
+	 * whose facet decision {@link #applyFacetToSiblingReducedIndexes} must still take. A primary key naming neither an
+	 * index nor a row is a stale selector entry and is skipped.
+	 *
+	 * Only the branch that found no index pays the registry lookup.
+	 *
+	 * @param target         access to the entity collection's index store
+	 * @param scope          the scope whose indexes are inspected
+	 * @param siblingSchema  the reference whose reduced index was probed
+	 * @param reducedIndexPK primary key the probe could not resolve to an index
+	 * @param affected       roaring bitmap of affected owner PKs
+	 * @param result         accumulator, keyed by owner PK
+	 */
+	private static void collectOwnerOfRegisteredPartition(
+		@Nonnull IndexMutationTarget target,
+		@Nonnull Scope scope,
+		@Nonnull ReferenceSchemaContract siblingSchema,
+		int reducedIndexPK,
+		@Nonnull PersistentRoaringBitmap affected,
+		@Nonnull Map<Integer, List<SiblingReducedIndex>> result
+	) {
+		final ReferencedTypeEntityIndex typeIndex = findReferencedTypeEntityIndex(
+			target, EntityIndexType.REFERENCED_ENTITY_TYPE, scope, siblingSchema.getName()
+		);
+		if (typeIndex == null) {
+			return;
+		}
+		final OptionalLong row = typeIndex.getVirtualReferencePartitionIndex().getPartitionOwner(reducedIndexPK);
+		if (row.isEmpty() || !affected.contains(NumberUtils.unpackHigh(row.getAsLong()))) {
+			return;
+		}
+		final VirtualReferencePartition partition = Objects.requireNonNull(
+			ReferencePartitions.resolveRegisteredForWrite(typeIndex, reducedIndexPK)
+		);
+		result.computeIfAbsent(partition.ownerPrimaryKey(), __ -> new ArrayList<>(4))
+			.add(new SiblingReducedIndex(partition, siblingSchema));
 	}
 
 	/**
@@ -566,11 +1045,15 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	 * {@link ReferenceIndexType#FOR_FILTERING} reference into partitions belonging to other references, the
 	 * two must be kept apart.
 	 *
-	 * @param index       the reduced index holding the owner
+	 * A partition the other reference left as a registry row while it was indexed for filtering only is paired too:
+	 * it holds no facet, so the decision passes it over unless a facet would enter it, which is refused (see
+	 * {@link #applyFacetToSiblingReducedIndexes}).
+	 *
+	 * @param index       the reduced index holding the owner, or the row of the former indexing of its reference
 	 * @param indexSchema the schema of the reference the index was created for
 	 */
 	private record SiblingReducedIndex(
-		@Nonnull EntityIndex index,
+		@Nonnull IndexWriteTarget index,
 		@Nonnull ReferenceSchemaContract indexSchema
 	) {
 	}
@@ -631,6 +1114,11 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	 * key is family-specific: the referenced entity's PK for the entity-side family, the group's PK for the
 	 * group-side one.
 	 *
+	 * The family may contain registry rows the reference left while it was indexed for filtering only, before it
+	 * became indexed for partitioning. Such a row holds no facet: a facet the decision keeps out of it passes it over,
+	 * a facet of its owner the decision puts into it is refused - as the local re-evaluation decides it. Only a type
+	 * index whose registry holds a row pays the lookup of the row.
+	 *
 	 * @param target       access to the entity collection's index store
 	 * @param typeIndex    the `*_TYPE` index of the family being walked
 	 * @param partitionKey key the family is partitioned by - referenced entity PK or group PK
@@ -638,6 +1126,9 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	 * @param refKey       the `(referenceName, referencedEntityPK)` key
 	 * @param entry        the `(referencedEntityPK, groupPK, ownerPK)` triple
 	 * @param nowFaceted   `true` when the owner should be faceted in `entry.groupPK()`, `false` otherwise
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when the reference is not indexed for partitioning in
+	 *                                                         the type index's scope
+	 * @throws ReferencePartitionReindexRequiredException     when the facet would enter a row of the former indexing
 	 */
 	private static void applyFacetToReducedIndexFamily(
 		@Nonnull IndexMutationTarget target,
@@ -648,8 +1139,34 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		@Nonnull AffectedReferenceEntry entry,
 		boolean nowFaceted
 	) {
+		// only a reference indexed for partitioning keeps facets in its reduced indexes - see `targetReduced`
+		final Scope scope = typeIndex.getIndexKey().scope();
+		Assert.isPremiseValid(
+			refSchema.getReferenceIndexType(scope) == ReferenceIndexType.FOR_FILTERING_AND_PARTITIONING,
+			() -> "Facets of reference `" + refSchema.getName() + "` are not maintained in its reduced indexes - " +
+				"it is not indexed for partitioning in scope `" + scope + "`!"
+		);
 		final int[] reducedStoragePKs = typeIndex.getAllReferenceIndexes(partitionKey);
+		// a reference indexed for partitioning has registry rows only from its former indexing for filtering alone, and
+		// only in its entity-side family - a group is never a single-owner partition kept as a row
+		final VirtualReferencePartitionIndex rowsOfFormerIndexing =
+			typeIndex.getIndexKey().type() == EntityIndexType.REFERENCED_ENTITY_TYPE ?
+				typeIndex.getVirtualReferencePartitionIndex() : null;
+		final boolean anyRowOfFormerIndexing = rowsOfFormerIndexing != null && !rowsOfFormerIndexing.isEmpty();
 		for (int reducedStoragePK : reducedStoragePKs) {
+			if (anyRowOfFormerIndexing) {
+				final OptionalLong row = rowsOfFormerIndexing.getPartitionOwner(reducedStoragePK);
+				if (row.isPresent()) {
+					// a row of the former indexing holds no facet - a facet leaving it or staying out of it leaves it
+					// as it is, a facet of its owner entering it has no place there
+					if (nowFaceted && NumberUtils.unpackHigh(row.getAsLong()) == entry.ownerPK()) {
+						throw new ReferencePartitionReindexRequiredException(
+							target.getEntitySchema().getName(), refSchema.getName(), scope
+						);
+					}
+					continue;
+				}
+			}
 			final EntityIndex reducedIndex = target.getOrCreateIndexByPrimaryKey(reducedStoragePK);
 			Assert.isPremiseValid(
 				reducedIndex != null,
@@ -683,14 +1200,30 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		final Scope scope = mutation.scope();
 		final ReferenceSchemaContract refSchema = target.getEntitySchema()
 			.getReference(referenceName).orElseThrow();
-		// Grouped references store per-group reduced indexes; ungrouped references use REFERENCED_ENTITY_TYPE.
 		final boolean isGrouped = refSchema.getReferencedGroupType() != null;
-		final EntityIndexType rteiType = isGrouped
-			? EntityIndexType.REFERENCED_GROUP_ENTITY_TYPE
-			: EntityIndexType.REFERENCED_ENTITY_TYPE;
-		final ReferencedTypeEntityIndex rtei = findReferencedTypeEntityIndexForModification(
-			target, rteiType, scope, referenceName
-		);
+		final ReferencedTypeEntityIndex rtei;
+		if (isGrouped) {
+			// a grouped reference keeps its histograms in the store of each group, so its group-type index is only
+			// read - for the reduced indexes of a group - and never registered for modification; the affected owners
+			// were resolved through it, so it exists
+			rtei = findReferencedTypeEntityIndex(
+				target, EntityIndexType.REFERENCED_GROUP_ENTITY_TYPE, scope, referenceName
+			);
+			if (rtei == null) {
+				throw new GenericEvitaInternalError(
+					"The group-type index of reference `" + referenceName + "` in scope `" + scope + "` is missing, " +
+						"although the owners affected by the change were resolved through it."
+				);
+			}
+		} else {
+			// an ungrouped reference keeps its histograms in the referenced-type index
+			rtei = findReferencedTypeEntityIndexForModification(
+				target, EntityIndexType.REFERENCED_ENTITY_TYPE, scope, referenceName
+			);
+		}
+		// the stored values of referenced entities, created for the first histogram of this mutation reading an array
+		// and shared by all of them, so each value is read once per dispatch
+		StoredReferencedEntityValues storedValues = null;
 
 		for (final HistogramExpressionTrigger trigger : histogramTriggers) {
 			final String histogramName = trigger.getHistogramIndexName();
@@ -719,19 +1252,30 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 			final boolean canUseScopedRemoval = resolution.source() == HistogramValueSource.REFERENCED_ENTITY_ATTRIBUTE;
 			// only owners that actually contributed before this batch may have their contribution removed —
 			// removing on mere bucket membership consumes a sibling reference's cardinality unit
-			final Bitmap ownerPKsToRemove = restrictToPreviouslyIndexed(
+			final ContributionVerdicts ownerPKsToRemove = restrictToPreviouslyIndexed(
 				allAffectedOwnerPKs, mutation, histogramName
 			);
 			if (canUseScopedRemoval) {
+				// an array value is read from the referenced entity's storage, as the owner's own upsert reads it - the
+				// source FilterIndex folds repeated elements onto one key and holds no record for an empty array
+				final StoredReferencedEntityValues histogramStoredValues;
+				if (resolution.arrayType()) {
+					if (storedValues == null) {
+						storedValues = new StoredReferencedEntityValues(mutation, affected.groups().size());
+					}
+					histogramStoredValues = storedValues;
+				} else {
+					histogramStoredValues = null;
+				}
 				// Scoped removal: deterministic remove using known values from source FilterIndex
 				// or pre-mutation captured values when the value source attribute itself changed.
 				scopedRemoveForReferencedEntityAttribute(
 					histogramName, resolution, ownerPKsToRemove,
-					affected, rtei, isGrouped, target, locales, mutation, scope
+					affected, rtei, isGrouped, target, locales, mutation, scope, histogramStoredValues
 				);
 				addHistogramEntries(
 					histogramName, trigger, split.shouldBeIndexed(), affected, rtei, isGrouped,
-					target, referenceName, scope, locales
+					target, referenceName, scope, locales, histogramStoredValues
 				);
 			} else {
 				// REFERENCE_ATTRIBUTE path: deterministic remove+re-add using values from the
@@ -742,16 +1286,17 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 				);
 				addHistogramEntries(
 					histogramName, trigger, split.shouldBeIndexed(), affected, rtei, isGrouped,
-					target, referenceName, scope, locales
+					target, referenceName, scope, locales, null
 				);
 			}
 		}
 	}
 
 	/**
-	 * Evaluates the trigger's FilterBy constraint against affected owner PKs and splits them into two disjoint
-	 * sets: those for which the condition is now true (should be indexed) and those for which it is false
+	 * Evaluates the trigger's FilterBy constraint against affected owner PKs and splits them into the
+	 * contributions for which the condition is now true (should be indexed) and those for which it is false
 	 * (should not be indexed). For unconditional triggers (no FilterBy), all affected PKs are in the "true" set.
+	 * The two sides are disjoint per referenced entity rather than at owner level — see {@link ConditionalSplit}.
 	 *
 	 * When the condition filter contains a `groupHaving` clause and the mutation fires for a referenced entity
 	 * attribute change (not a group entity change), the evaluation is performed per-group to avoid cross-reference
@@ -765,7 +1310,7 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	 * @param target              access to the entity collection's filter evaluator
 	 * @param affected            resolved affected groups with per-group owner PKs
 	 * @param allAffectedOwnerPKs union bitmap of all affected owner PKs
-	 * @return split result with disjoint shouldBeIndexed / shouldNotBeIndexed bitmaps
+	 * @return split result carrying the shouldBeIndexed / shouldNotBeIndexed contributions
 	 */
 	@Nonnull
 	private static ConditionalSplit evaluateCondition(
@@ -776,20 +1321,48 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		@Nonnull Bitmap allAffectedOwnerPKs
 	) {
 		if (!trigger.hasFilterByConstraint()) {
-			return new ConditionalSplit(allAffectedOwnerPKs, new BaseBitmap());
+			return new ConditionalSplit(
+				ContributionVerdicts.ownerLevel(allAffectedOwnerPKs),
+				ContributionVerdicts.ownerLevel(new BaseBitmap())
+			);
 		}
-		final DependencyType depType = mutation.dependencyType();
-		final boolean needsPerGroupEvaluation =
-			(depType == DependencyType.REFERENCED_ENTITY_ATTRIBUTE
-				|| depType == DependencyType.REFERENCED_ENTITY_REFERENCE_ATTRIBUTE)
-				&& affected.groups().stream().anyMatch(g -> g.groupPK() != null)
-				&& !FinderVisitor.findConstraints(
-					trigger.getFilterByConstraint(),
-					GroupHaving.class::isInstance
-				).isEmpty();
-
-		if (needsPerGroupEvaluation) {
-			return evaluateConditionPerGroup(trigger, mutation, target, affected);
+		// A condition can only tell one of an owner's references from another if it actually reads something
+		// that differs between them — the referenced entity, the group the reference sits in, or an attribute
+		// carried by the reference itself. When it reads none of those (a pure `$entity.…` or
+		// `$entity.parentEntity.…` predicate), every reference of an owner shares one verdict by construction
+		// and a single filter run is the exact answer, not an approximation. This gate is what keeps the
+		// per-contribution evaluation off the paths that cannot benefit from it.
+		//
+		// The reference's own attributes are not findable in the constraint tree the way the other two are.
+		// `ExpressionToQueryTranslator` wraps a referenced-entity read in `entityHaving` and a group read in
+		// `groupHaving`, but a `$reference.attributes[…]` read becomes a bare `referenceHaving` carrying no
+		// scope container at all — and a parent dependency translates to `hierarchyWithinSelf`, equally
+		// containerless. Their combination therefore carries neither marker, so the trigger's own record of the
+		// reference attributes it reads is the only reliable signal for that shape.
+		//
+		// **The number of resolved contributions is deliberately not part of this test.** `affected` enumerates
+		// only the contributions *this mutation* resolves; the owner's other references never appear in it, and
+		// they are exactly what an unpinned `groupHaving` or `entityHaving` can be satisfied by. A single
+		// resolved contribution therefore still needs both pins — it just costs one filter run to apply them.
+		final FilterConstraint conditionConstraint = trigger.getFilterByConstraint();
+		final boolean readsReferencedEntity = !FinderVisitor.findConstraints(
+			conditionConstraint, EntityHaving.class::isInstance
+		).isEmpty();
+		final boolean readsGroup = !FinderVisitor.findConstraints(
+			conditionConstraint, GroupHaving.class::isInstance
+		).isEmpty();
+		final boolean readsReferenceAttribute = !trigger.getLocalReferenceAttributes().isEmpty();
+		// A group read cannot separate one of this mutation's contributions from another when the mutated
+		// entity IS the group: `resolveForGroupEntityAttribute` only ever resolves contributions sitting in
+		// that one group, and `parameterize` pins it inside the `groupHaving` on the global path, so a single
+		// run already answers each of them exactly. Fanning out would cost one filter run per referenced
+		// entity in the group to recompute the same verdict. A read of the referenced entity or of the
+		// reference's own attributes can still differ, and keeps its own signal above.
+		final boolean groupAlreadyPinnedByMutation =
+			mutation.dependencyType() == DependencyType.GROUP_ENTITY_ATTRIBUTE
+				|| mutation.dependencyType() == DependencyType.GROUP_ENTITY_REFERENCE_ATTRIBUTE;
+		if (readsReferencedEntity || readsReferenceAttribute || (readsGroup && !groupAlreadyPinnedByMutation)) {
+			return evaluateConditionPerContribution(trigger, mutation, target, affected);
 		} else {
 			return evaluateConditionGlobal(trigger, mutation, target, allAffectedOwnerPKs);
 		}
@@ -809,10 +1382,9 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	) {
 		final FilterBy parameterizedFilter = parameterize(
 			trigger.getFilterByConstraint(), mutation.referenceName(),
-			mutation.mutatedEntityPK(), mutation.dependencyType(),
-			!trigger.getLocalReferenceAttributes().isEmpty()
+			mutation.mutatedEntityPK(), mutation.dependencyType()
 		);
-		final Bitmap truePKs = target.evaluateFilter(parameterizedFilter, mutation.scope());
+		final Bitmap truePKs = evaluateConditionFilter(target, parameterizedFilter, mutation);
 		final Bitmap shouldBeIndexed = and(
 			new PersistentRoaringBitmap[]{
 				getRoaringBitmap(allAffectedOwnerPKs),
@@ -825,113 +1397,214 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 				getRoaringBitmap(truePKs)
 			)
 		);
-		return new ConditionalSplit(shouldBeIndexed, shouldNotBeIndexed);
+		return new ConditionalSplit(
+			ContributionVerdicts.ownerLevel(shouldBeIndexed),
+			ContributionVerdicts.ownerLevel(shouldNotBeIndexed)
+		);
 	}
 
 	/**
-	 * Per-group evaluation: for each affected group, parameterizes the filter with both the referenced
-	 * entity PK AND the group entity PK, ensuring that `groupHaving` checks only the specific group
-	 * of the reference being evaluated, not other groups of the same owner entity.
+	 * Per-contribution evaluation: runs the condition once for each resolved
+	 * `(referencedEntityPK, groupPK)` contribution, with the filter pinned to that contribution, and keeps
+	 * the answers apart instead of unioning them.
+	 *
+	 * This is what makes the answer reference-grained. A filter answers in owner PKs, so a single run can
+	 * only ever say "this owner has *a* reference satisfying the condition" — and the executor then applies
+	 * that to every one of the owner's references. Pinning per contribution turns the same question into
+	 * "does *this* reference satisfy it", which is what the histogram's `(value, owner)` cardinality counter
+	 * is actually gated on.
+	 *
+	 * Cost is one filter evaluation per resolved contribution rather than one per mutation. The gate in
+	 * {@link #evaluateCondition} keeps this off conditions that cannot tell an owner's references apart.
+	 *
+	 * @param trigger  the expression trigger carrying the condition
+	 * @param mutation the cross-entity re-evaluation signal
+	 * @param target   access to the entity collection's filter evaluator
+	 * @param affected resolved contributions with their owner PKs
+	 * @return split result carrying the per-referenced-entity answers
 	 */
 	@Nonnull
-	private static ConditionalSplit evaluateConditionPerGroup(
+	private static ConditionalSplit evaluateConditionPerContribution(
 		@Nonnull ExpressionIndexTrigger trigger,
 		@Nonnull ReevaluateExpressionMutation mutation,
 		@Nonnull IndexMutationTarget target,
 		@Nonnull AffectedEntityResolution affected
 	) {
+		final List<AffectedReferenceGroup> groups = affected.groups();
 		final RoaringBitmapWriter<PersistentRoaringBitmap> shouldBeWriter = buildWriter();
 		final RoaringBitmapWriter<PersistentRoaringBitmap> shouldNotBeWriter = buildWriter();
-		for (final AffectedReferenceGroup group : affected.groups()) {
-			final FilterBy parameterizedFilter = parameterizeWithGroupScope(
-				trigger.getFilterByConstraint(), mutation.referenceName(),
-				mutation.mutatedEntityPK(), mutation.dependencyType(),
-				group.groupPK(), !trigger.getLocalReferenceAttributes().isEmpty()
+		final Map<Integer, Bitmap> shouldBePerRef = CollectionUtils.createHashMap(groups.size());
+		final Map<Integer, Bitmap> shouldNotBePerRef = CollectionUtils.createHashMap(groups.size());
+		for (final AffectedReferenceGroup group : groups) {
+			final FilterBy parameterizedFilter = parameterizeForContribution(
+				trigger.getFilterByConstraint(), mutation.referenceName(), group,
+				!trigger.getLocalReferenceAttributes().isEmpty()
 			);
-			final Bitmap truePKs = target.evaluateFilter(parameterizedFilter, mutation.scope());
+			final Bitmap truePKs = evaluateConditionFilter(target, parameterizedFilter, mutation);
 			final PersistentRoaringBitmap groupOwnerPKs = getRoaringBitmap(group.ownerPKs());
 			final PersistentRoaringBitmap matched = and(groupOwnerPKs, getRoaringBitmap(truePKs));
 			final PersistentRoaringBitmap notMatched = andNot(groupOwnerPKs, getRoaringBitmap(truePKs));
 			shouldBeWriter.addMany(matched.toArray());
 			shouldNotBeWriter.addMany(notMatched.toArray());
+			// Two contributions can share a referenced entity across different groups; their owner sets are
+			// disjoint (an owner holds at most one reference to a given target), so merging them under one
+			// key preserves every owner's own verdict.
+			mergeVerdict(shouldBePerRef, group.referencedEntityPK(), matched);
+			mergeVerdict(shouldNotBePerRef, group.referencedEntityPK(), notMatched);
 		}
 		return new ConditionalSplit(
-			new BaseBitmap(shouldBeWriter.get()),
-			new BaseBitmap(shouldNotBeWriter.get())
+			new ContributionVerdicts(new BaseBitmap(shouldBeWriter.get()), shouldBePerRef),
+			new ContributionVerdicts(new BaseBitmap(shouldNotBeWriter.get()), shouldNotBePerRef)
 		);
 	}
 
 	/**
-	 * Extended parameterization that injects both the referenced entity PK (via `entityHaving`)
-	 * and the group entity PK (via `groupHaving(entityPrimaryKeyInSet)`) into the filter.
-	 * The group PK is injected into the ORIGINAL filter FIRST (before entity PK scoping) so that
-	 * the `GroupHaving` clause is still directly accessible for merging. This ensures that the
-	 * resulting filter has a single `GroupHaving(and(condition, entityPrimaryKeyInSet(groupPK)))`,
-	 * preventing cross-reference false positives.
+	 * Evaluates the parameterized condition of a trigger against the owner collection in the mutation's scope.
 	 *
-	 * @param triggerFilterBy          the pre-translated `FilterBy` from the trigger
-	 * @param referenceName            name of the reference whose `referenceHaving` clause receives the PK scope
-	 * @param mutatedEntityPK          PK of the mutated entity
-	 * @param dependencyType           relationship between the mutated entity and the owner entity
-	 * @param groupPK                  PK of the group the evaluated references sit in, or `null` when ungrouped
-	 * @param readsReferenceAttributes `true` when the condition reads attributes of the reference itself
-	 * @return a new `FilterBy` with both PK scopes injected
+	 * The condition runs through the query engine, and the query engine refuses to read a reference indexed in the
+	 * queried scope without the component the condition needs - see
+	 * {@link ReferenceComponentNotIndexedException}. That refusal is meant for a query, whose caller can fix the schema
+	 * or narrow the query; here it would abort the write of an unrelated entity, or the replay of the write-ahead log
+	 * that recovers the catalog. A catalog stored before the schema rule existed can carry such a reference, so the
+	 * refusal is caught and the condition answered as matching no owner. The answer was meaningless before the refusal
+	 * existed too - the condition read an index that was never built - so nothing that used to be right is lost. The
+	 * broken schema is logged, and every query over the reference still refuses loudly.
+	 *
+	 * @param target   access to the entity collection's filter evaluator
+	 * @param filter   the parameterized condition
+	 * @param mutation the cross-entity re-evaluation signal, providing the scope and the reference
+	 * @return the owners satisfying the condition, empty when the condition cannot be answered
 	 */
 	@Nonnull
-	private static FilterBy parameterizeWithGroupScope(
+	private static Bitmap evaluateConditionFilter(
+		@Nonnull IndexMutationTarget target,
+		@Nonnull FilterBy filter,
+		@Nonnull ReevaluateExpressionMutation mutation
+	) {
+		try {
+			return target.evaluateFilter(filter, mutation.scope());
+		} catch (ReferenceComponentNotIndexedException ex) {
+			log.warn(
+				"Condition of the expression on reference `{}` of entity `{}` in scope `{}` cannot be evaluated, " +
+					"the entities it covers are treated as not matching it: {}",
+				mutation.referenceName(), target.getEntitySchema().getName(), mutation.scope(), ex.getMessage()
+			);
+			return EmptyBitmap.INSTANCE;
+		}
+	}
+
+	/**
+	 * Accumulates `owners` under `referencedEntityPK`, OR-ing with anything already recorded for that key.
+	 *
+	 * @param target             the per-referenced-entity verdict map being built
+	 * @param referencedEntityPK key to record under
+	 * @param owners             the owners answered for this contribution
+	 */
+	private static void mergeVerdict(
+		@Nonnull Map<Integer, Bitmap> target,
+		int referencedEntityPK,
+		@Nonnull PersistentRoaringBitmap owners
+	) {
+		if (owners.isEmpty()) {
+			return;
+		}
+		target.compute(
+			referencedEntityPK,
+			(k, existing) -> existing == null
+				? new BaseBitmap(owners)
+				: new BaseBitmap(or(getRoaringBitmap(existing), owners))
+		);
+	}
+
+	/**
+	 * Pins the trigger's filter to one resolved contribution, so it answers "does *this* reference of the
+	 * owner satisfy the condition" rather than "does this owner have *a* reference that does".
+	 *
+	 * Both axes are taken from the contribution itself rather than from the mutation, which is what makes
+	 * this work for every dependency type. For a `REFERENCED_ENTITY_*` mutation the contribution's referenced
+	 * entity *is* the mutated entity and the pin is the one {@link #parameterize} would apply; for a `GROUP_*`
+	 * mutation the contribution's group is the mutated entity and its referenced entity is the axis the
+	 * dependency type could never supply; for a `PARENT_*` mutation neither is, and the hierarchy constraint
+	 * in the filter goes on carrying the owner-level half unchanged.
+	 *
+	 * Injection order is irrelevant: {@link #injectPkScope} descends through the boolean containers, so
+	 * whichever pin runs second still finds the scope container the first one left behind, wherever an `and`
+	 * put it.
+	 *
+	 * **An axis the condition does not read is pinned only when the reference row cannot be told apart
+	 * otherwise.** Every pin reaches the query engine as a lookup of the target entity, and the engine does not
+	 * see a reference whose managed target does not exist (yet) - whereas the owner's own write evaluates the
+	 * expression per reference and indexes such a reference with its `??` default. A pin the condition does not
+	 * need would therefore answer "did not contribute" for a contribution that exists, and the default would
+	 * stay in the histogram once the target arrives. The contribution's owner set already scopes the answer to
+	 * the right owners, so a group-only condition is answered exactly by the group pin, and the group pin itself
+	 * is never needed beside the referenced-entity one: an owner holds one reference to a target, and the
+	 * verdicts are keyed by the referenced entity alone. Only a condition reading the reference's own attributes
+	 * needs the referenced entity pinned without a container to hold it, and for that shape a missing target
+	 * still reads as not matching.
+	 *
+	 * @param triggerFilterBy          the pre-translated `FilterBy` from the trigger
+	 * @param referenceName            name of the reference whose `referenceHaving` clauses receive the pins
+	 * @param group                    the contribution being decided
+	 * @param readsReferenceAttributes `true` when the condition reads attributes of the reference itself
+	 * @return a `FilterBy` answering for that contribution alone
+	 */
+	@Nonnull
+	private static FilterBy parameterizeForContribution(
 		@Nonnull FilterBy triggerFilterBy,
 		@Nonnull String referenceName,
-		int mutatedEntityPK,
-		@Nonnull DependencyType dependencyType,
-		@Nullable Integer groupPK,
+		@Nonnull AffectedReferenceGroup group,
 		boolean readsReferenceAttributes
 	) {
-		if (groupPK == null) {
-			return parameterize(
-				triggerFilterBy, referenceName, mutatedEntityPK, dependencyType, readsReferenceAttributes
+		FilterBy result = rewriteMatchingReferenceHavings(
+			triggerFilterBy, referenceName,
+			new EntityPrimaryKeyInSet(group.referencedEntityPK()), false, readsReferenceAttributes
+		);
+		final Integer groupPK = group.groupPK();
+		if (groupPK != null) {
+			result = rewriteMatchingReferenceHavings(
+				result, referenceName, new EntityPrimaryKeyInSet(groupPK), true, false
 			);
 		}
-		// Inject group PK scope into the ORIGINAL filter first (before entity PK injection); the
-		// recursive rewrite reaches every matching ReferenceHaving regardless of nesting (Or/And/Not),
-		// and injectPkScope merges the PK into every GroupHaving sibling in each match.
-		final EntityPrimaryKeyInSet groupPkConstraint = new EntityPrimaryKeyInSet(groupPK);
-		final FilterBy groupScoped = rewriteMatchingReferenceHavings(
-			triggerFilterBy, referenceName, groupPkConstraint, true, true
-		);
-		// then apply the standard entity PK scoping
-		return parameterize(groupScoped, referenceName, mutatedEntityPK, dependencyType, readsReferenceAttributes);
+		return result;
 	}
 
 	/**
 	 * Scoped removal for {@link HistogramValueSource#REFERENCED_ENTITY_ATTRIBUTE} sources. Instead
 	 * of scanning all histogram buckets and removing the owner PK from each (which destroys entries
 	 * contributed by non-affected references), this method only removes the specific value contributed
-	 * by each affected referenced entity, identified via the source collection's FilterIndex.
+	 * by each affected referenced entity, identified via the source collection's FilterIndex, or - for an array value,
+	 * which that index folds - via the referenced entity's stored value.
 	 *
-	 * When the affected entity's current value is NOT found in the histogram (indicating a value
-	 * change rather than a condition change), falls back to blanket removal for those owner PKs.
+	 * When the value source attribute itself changed, the captured pre-mutation value names the contribution instead
+	 * of the current one. A (value, owner) pair the histogram does not hold is skipped.
 	 *
 	 * @param histogramName    name of the histogram definition
 	 * @param resolution       value resolution metadata
-	 * @param ownerPKsToRemove owner PKs whose histogram entries should be cleared
+	 * @param ownerPKsToRemove per-contribution owners whose histogram entries should be cleared
 	 * @param affected         resolved affected groups
-	 * @param rtei             the top-level referenced-type entity index
+	 * @param rtei             the referenced-type index of an ungrouped reference, registered for modification, or the
+	 *                         group-type index of a grouped one, which is only read
 	 * @param isGrouped        `true` when the reference has a group type
 	 * @param target           access to entity collection indexes
 	 * @param locales          locales for localized histograms; empty set for non-localized
 	 * @param mutation         the cross-entity re-evaluation signal carrying optional pre-mutation values
+	 * @param scope            scope of the entity collection
+	 * @param storedValues     the stored values of the referenced entities when the histogram reads an array, or
+	 *                         `null` when the current value comes from the source FilterIndex
 	 */
 	private static void scopedRemoveForReferencedEntityAttribute(
 		@Nonnull String histogramName,
 		@Nonnull HistogramValueDescriptor resolution,
-		@Nonnull Bitmap ownerPKsToRemove,
+		@Nonnull ContributionVerdicts ownerPKsToRemove,
 		@Nonnull AffectedEntityResolution affected,
 		@Nonnull ReferencedTypeEntityIndex rtei,
 		boolean isGrouped,
 		@Nonnull IndexMutationTarget target,
 		@Nonnull Set<Locale> locales,
 		@Nonnull ReevaluateExpressionMutation mutation,
-		@Nonnull Scope scope
+		@Nonnull Scope scope,
+		@Nullable StoredReferencedEntityValues storedValues
 	) {
 		if (ownerPKsToRemove.isEmpty()) {
 			return;
@@ -948,13 +1621,13 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 			for (final Locale locale : locales) {
 				scopedRemoveForRefEntityAttrForLocale(
 					histogramName, locale, resolution, ownerPKsToRemove,
-					affected, rtei, isGrouped, target, preMutationValues, scope
+					affected, rtei, isGrouped, target, preMutationValues, scope, storedValues
 				);
 			}
 		} else {
 			scopedRemoveForRefEntityAttrForLocale(
 				histogramName, null, resolution, ownerPKsToRemove,
-				affected, rtei, isGrouped, target, preMutationValues, scope
+				affected, rtei, isGrouped, target, preMutationValues, scope, storedValues
 			);
 		}
 	}
@@ -980,33 +1653,37 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 
 	/**
 	 * Per-locale implementation of scoped histogram removal. For each affected reference group,
-	 * looks up the referenced entity's current value in the source FilterIndex and removes only
-	 * that specific (value, ownerPK) pair from the histogram. Owner PKs whose histogram entry
-	 * does not match the source value (indicating a value change) are collected for full re-index
-	 * by the caller.
+	 * looks up the referenced entity's current value in the source FilterIndex - or, for an array value, reads it from
+	 * storage and expands it as the owner's own upsert does - and removes only that specific (value, ownerPK) pair from
+	 * the histogram. A captured pre-mutation value takes precedence over the current one.
 	 *
 	 * @param histogramName    name of the histogram definition
 	 * @param locale           locale for localized histograms, or `null` for non-localized
 	 * @param resolution       value resolution metadata
-	 * @param ownerPKsToRemove   owner PKs whose histogram entries should be cleared
+	 * @param ownerPKsToRemove   per-contribution owners whose histogram entries should be cleared
 	 * @param affected           resolved affected groups
-	 * @param rtei               the top-level referenced-type entity index
+	 * @param rtei               the referenced-type index of an ungrouped reference, registered for modification, or
+	 *                           the group-type index of a grouped one, which is only read
 	 * @param isGrouped          `true` when the reference has a group type
 	 * @param target             access to entity collection indexes
 	 * @param preMutationValues  per-locale pre-mutation raw values when the value source was mutated, or null;
 	 *                           a locale mapped to `null` was unset, a missing locale was not mutated
+	 * @param scope              scope of the entity collection
+	 * @param storedValues       the stored values of the referenced entities when the histogram reads an array, or
+	 *                           `null` when the current value comes from the source FilterIndex
 	 */
 	private static void scopedRemoveForRefEntityAttrForLocale(
 		@Nonnull String histogramName,
 		@Nullable Locale locale,
 		@Nonnull HistogramValueDescriptor resolution,
-		@Nonnull Bitmap ownerPKsToRemove,
+		@Nonnull ContributionVerdicts ownerPKsToRemove,
 		@Nonnull AffectedEntityResolution affected,
 		@Nonnull ReferencedTypeEntityIndex rtei,
 		boolean isGrouped,
 		@Nonnull IndexMutationTarget target,
 		@Nullable Map<Locale, Serializable> preMutationValues,
-		@Nonnull Scope scope
+		@Nonnull Scope scope,
+		@Nullable StoredReferencedEntityValues storedValues
 	) {
 		final String sourceEntityType = Objects.requireNonNull(resolution.sourceEntityType());
 
@@ -1024,14 +1701,17 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 			knownOldValues = null;
 		}
 
-		final FilterIndex sourceFilterIndex = target.getSourceFilterIndex(
-			sourceEntityType, resolution.sourceAttributeName(), locale, scope
-		);
-		final PersistentRoaringBitmap removePKs = getRoaringBitmap(ownerPKsToRemove);
-
+		// an array value is read from storage below, so its source FilterIndex is not needed
+		final FilterIndex sourceFilterIndex = storedValues == null ?
+			target.getSourceFilterIndex(sourceEntityType, resolution.sourceAttributeName(), locale, scope) : null;
 		for (final AffectedReferenceGroup group : affected.groups()) {
 			final PersistentRoaringBitmap groupPKs = getRoaringBitmap(group.ownerPKs());
-			final PersistentRoaringBitmap matched = and(removePKs, groupPKs);
+			// the removal set is taken for *this* contribution: an owner that withdrew one reference's
+			// contribution must not have a sibling reference's cardinality unit consumed on its behalf
+			final PersistentRoaringBitmap matched = and(
+				getRoaringBitmap(ownerPKsToRemove.forReferencedEntity(group.referencedEntityPK())),
+				groupPKs
+			);
 
 			if (!matched.isEmpty()) {
 				// values to remove: known old values (value-change) or current source values (condition-change)
@@ -1039,6 +1719,15 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 				if (knownOldValues != null) {
 					// value source changed: use pre-captured old values for deterministic removal
 					valuesToRemove = knownOldValues.length > 0 ? List.of(knownOldValues) : List.of();
+				} else if (storedValues != null) {
+					// the array value was not captured, so the current stored value is the one contributed - expanded
+					// element by element as the owner's own upsert expands it: a repeated element counts as often as
+					// it is listed, an empty array contributes nothing and only a missing value takes the default
+					valuesToRemove = Arrays.asList(
+						storedValues.readHistogramValues(
+							sourceEntityType, group.referencedEntityPK(), resolution, locale
+						)
+					);
 				} else {
 					// condition-only change: current source values == old values (value is unchanged)
 					valuesToRemove = resolveAllRefEntityValues(
@@ -1046,8 +1735,9 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 					);
 				}
 
-				// remove each (value, ownerPK) pair from both RGEI and RTEI; skip when the histogram
-				// does not contain the entry (never created — condition was false, or different scope)
+				// remove each (value, ownerPK) pair from the index holding the histograms of the contribution; skip
+				// when the histogram does not contain the entry (never created — condition was false, or different
+				// scope)
 				for (final Serializable value : valuesToRemove) {
 					for (int ownerPK : matched) {
 						removeHistogramValue(
@@ -1154,33 +1844,37 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	 *
 	 * @param histogramName            name of the histogram definition
 	 * @param trigger                  the histogram trigger with value resolution metadata
-	 * @param histogramShouldBeIndexed owner PKs that must have a histogram value
+	 * @param histogramShouldBeIndexed per-contribution owners that must have a histogram value
 	 * @param affected                 resolved affected groups
-	 * @param rtei                     the top-level referenced-type index
+	 * @param rtei                     the referenced-type index of an ungrouped reference, registered for modification,
+	 *                                 or the group-type index of a grouped one, which is only read
 	 * @param isGrouped                `true` when the reference has a group type
 	 * @param target                   access to entity collection indexes
 	 * @param referenceName            name of the reference
 	 * @param scope                    scope of the entity collection
 	 * @param locales                  locales for localized histograms; empty set for non-localized
+	 * @param storedValues             the stored values of the referenced entities when the histogram reads an array
+	 *                                 of a referenced entity, or `null` otherwise
 	 */
 	private static void addHistogramEntries(
 		@Nonnull String histogramName,
 		@Nonnull HistogramExpressionTrigger trigger,
-		@Nonnull Bitmap histogramShouldBeIndexed,
+		@Nonnull ContributionVerdicts histogramShouldBeIndexed,
 		@Nonnull AffectedEntityResolution affected,
 		@Nonnull ReferencedTypeEntityIndex rtei,
 		boolean isGrouped,
 		@Nonnull IndexMutationTarget target,
 		@Nonnull String referenceName,
 		@Nonnull Scope scope,
-		@Nonnull Set<Locale> locales
+		@Nonnull Set<Locale> locales,
+		@Nullable StoredReferencedEntityValues storedValues
 	) {
 		if (!histogramShouldBeIndexed.isEmpty()) {
 			final HistogramValueDescriptor resolution = trigger.getValueDescriptor();
 			if (resolution.source() == HistogramValueSource.REFERENCED_ENTITY_ATTRIBUTE) {
 				addFromReferencedEntityAttribute(
 					histogramName, resolution, histogramShouldBeIndexed,
-					affected, rtei, isGrouped, target, locales, scope
+					affected, rtei, isGrouped, target, locales, scope, storedValues
 				);
 			} else {
 				addFromReferenceAttribute(
@@ -1193,28 +1887,34 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 
 	/**
 	 * Inserts histogram values sourced from a **referenced entity attribute**. Scans the source
-	 * collection's `FilterIndex` and applies default values for missing referenced entities.
-	 * For localized attributes, performs the scan-and-insert for each locale separately.
+	 * collection's `FilterIndex` and applies default values for missing referenced entities, or - for an array value -
+	 * reads the stored value of each referenced entity. For localized attributes, performs the insert for each locale
+	 * separately.
 	 *
 	 * @param histogramName            name of the histogram definition
 	 * @param resolution               value resolution metadata
-	 * @param histogramShouldBeIndexed owner PKs that must have a histogram value
+	 * @param histogramShouldBeIndexed per-contribution owners that must have a histogram value
 	 * @param affected                 resolved affected groups
-	 * @param rtei                     the top-level referenced-type index
+	 * @param rtei                     the referenced-type index of an ungrouped reference, registered for modification,
+	 *                                 or the group-type index of a grouped one, which is only read
 	 * @param isGrouped                `true` when the reference has a group type
 	 * @param target                   access to cross-entity filter indexes
 	 * @param locales                  locales for localized histograms; empty set for non-localized
+	 * @param scope                    scope of the entity collection
+	 * @param storedValues             the stored values of the referenced entities when the histogram reads an array,
+	 *                                 or `null` when the values come from the source FilterIndex
 	 */
 	private static void addFromReferencedEntityAttribute(
 		@Nonnull String histogramName,
 		@Nonnull HistogramValueDescriptor resolution,
-		@Nonnull Bitmap histogramShouldBeIndexed,
+		@Nonnull ContributionVerdicts histogramShouldBeIndexed,
 		@Nonnull AffectedEntityResolution affected,
 		@Nonnull ReferencedTypeEntityIndex rtei,
 		boolean isGrouped,
 		@Nonnull IndexMutationTarget target,
 		@Nonnull Set<Locale> locales,
-		@Nonnull Scope scope
+		@Nonnull Scope scope,
+		@Nullable StoredReferencedEntityValues storedValues
 	) {
 		final String sourceEntityType = resolution.sourceEntityType();
 		if (sourceEntityType == null) {
@@ -1224,62 +1924,68 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 			for (final Locale locale : locales) {
 				addFromReferencedEntityAttributeForLocale(
 					histogramName, locale, resolution, histogramShouldBeIndexed,
-					affected, rtei, isGrouped, target, scope
+					affected, rtei, isGrouped, target, scope, storedValues
 				);
 			}
 		} else {
 			addFromReferencedEntityAttributeForLocale(
 				histogramName, null, resolution, histogramShouldBeIndexed,
-				affected, rtei, isGrouped, target, scope
+				affected, rtei, isGrouped, target, scope, storedValues
 			);
 		}
 	}
 
 	/**
 	 * Inserts histogram values sourced from a referenced entity attribute for a single locale
-	 * (or `null` for non-localized). Scans the source collection's `FilterIndex` and applies
-	 * default values for missing referenced entities.
+	 * (or `null` for non-localized). Scans the source collection's `FilterIndex`, when present, and applies
+	 * default values for referenced entities without a source value.
 	 *
 	 * @param histogramName            name of the histogram definition
 	 * @param locale                   locale for the source FilterIndex, or `null` for non-localized
 	 * @param resolution               value resolution metadata
-	 * @param histogramShouldBeIndexed owner PKs that must have a histogram value
+	 * @param histogramShouldBeIndexed per-contribution owners that must have a histogram value
 	 * @param affected                 resolved affected groups
-	 * @param rtei                     the top-level referenced-type index
+	 * @param rtei                     the referenced-type index of an ungrouped reference, registered for modification,
+	 *                                 or the group-type index of a grouped one, which is only read
 	 * @param isGrouped                `true` when the reference has a group type
 	 * @param target                   access to cross-entity filter indexes
+	 * @param scope                    scope of the entity collection
+	 * @param storedValues             the stored values of the referenced entities when the histogram reads an array,
+	 *                                 or `null` when the values come from the source FilterIndex
 	 */
 	private static void addFromReferencedEntityAttributeForLocale(
 		@Nonnull String histogramName,
 		@Nullable Locale locale,
 		@Nonnull HistogramValueDescriptor resolution,
-		@Nonnull Bitmap histogramShouldBeIndexed,
+		@Nonnull ContributionVerdicts histogramShouldBeIndexed,
 		@Nonnull AffectedEntityResolution affected,
 		@Nonnull ReferencedTypeEntityIndex rtei,
 		boolean isGrouped,
 		@Nonnull IndexMutationTarget target,
-		@Nonnull Scope scope
+		@Nonnull Scope scope,
+		@Nullable StoredReferencedEntityValues storedValues
 	) {
+		if (storedValues != null) {
+			// the source FilterIndex has one bucket per distinct key and no record for an empty array, so neither the
+			// bucket scan nor the default of an entity found in no bucket would match what the owner's upsert writes
+			addStoredReferencedEntityValues(
+				histogramName, locale, resolution, histogramShouldBeIndexed, affected, rtei, isGrouped, target,
+				storedValues
+			);
+			return;
+		}
 		final String sourceEntityType = Objects.requireNonNull(resolution.sourceEntityType());
 		final FilterIndex sourceFilterIndex = target.getSourceFilterIndex(
 			sourceEntityType, resolution.sourceAttributeName(), locale, scope
 		);
-		if (sourceFilterIndex == null) {
-			if (log.isDebugEnabled()) {
-				log.debug(
-					"Source FilterIndex for entity `{}` attr `{}` locale `{}` not found -- skipping histogram.",
-					sourceEntityType, resolution.sourceAttributeName(), locale
-				);
-			}
-		} else {
-			final Class<? extends Serializable> plainType = resolution.plainType();
-			final boolean rangeSource = resolution.innerNumericType() != null;
-			final PersistentRoaringBitmap shouldBeIndexedBitmap =
-				getRoaringBitmap(histogramShouldBeIndexed);
+		final Class<? extends Serializable> plainType = resolution.plainType();
+		final boolean rangeSource = resolution.innerNumericType() != null;
+		// Track which referenced entity PKs were matched in at least one bucket so that defaults can be applied.
+		// An absent source index has no matches, so eligible references still receive their default value.
+		final RoaringBitmapWriter<PersistentRoaringBitmap> encounteredRefPKsWriter = buildWriter();
+		if (sourceFilterIndex != null) {
 			final ValueToRecord[] sourceBuckets =
 				sourceFilterIndex.getHistogramOfAllRecords().getBuckets();
-			// Track which referenced entity PKs were matched in at least one bucket so that defaults can be applied.
-			final RoaringBitmapWriter<PersistentRoaringBitmap> encounteredRefPKsWriter = buildWriter();
 
 			for (final ValueToRecord sourceBucket : sourceBuckets) {
 				final Serializable emittedValue = resolveEmittedBucketValue(
@@ -1295,9 +2001,14 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 					if (refPKsInBucket.contains(group.referencedEntityPK())) {
 						encounteredRefPKsWriter.add(group.referencedEntityPK());
 						final PersistentRoaringBitmap ownerPKs = getRoaringBitmap(group.ownerPKs());
-						// Intersect "should be indexed" with the group's owner PKs
-						// to avoid touching unrelated entities.
-						final PersistentRoaringBitmap matched = and(shouldBeIndexedBitmap, ownerPKs);
+						// Intersect *this contribution's* verdict with the group's owner PKs. An owner whose
+						// OTHER reference satisfies the condition must not be indexed on this one's behalf.
+						final PersistentRoaringBitmap matched = and(
+							getRoaringBitmap(
+								histogramShouldBeIndexed.forReferencedEntity(group.referencedEntityPK())
+							),
+							ownerPKs
+						);
 						for (int ownerPK : matched) {
 							insertHistogramValue(
 								histogramName, locale, emittedValue, ownerPK, group, rtei, isGrouped,
@@ -1307,23 +2018,84 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 					}
 				}
 			}
+		}
 
-			// default values for missing referenced entities (already typed to plainType at build time)
-			final Number defaultValue = resolution.defaultValue();
-			if (defaultValue != null) {
-				final PersistentRoaringBitmap encounteredRefPKs = encounteredRefPKsWriter.get();
-				for (final AffectedReferenceGroup group : affected.groups()) {
-					// Skip groups whose referenced entity was already found in at least one source bucket.
-					if (!encounteredRefPKs.contains(group.referencedEntityPK())) {
-						final PersistentRoaringBitmap ownerPKs = getRoaringBitmap(group.ownerPKs());
-						final PersistentRoaringBitmap matched = and(shouldBeIndexedBitmap, ownerPKs);
-						for (int ownerPK : matched) {
-							insertHistogramValue(
-								histogramName, locale, defaultValue, ownerPK, group, rtei, isGrouped,
-								target, plainType, resolution.indexedDecimalPlaces()
-							);
-						}
+		// default values for referenced entities without source values (already typed to plainType at build time)
+		final Number defaultValue = resolution.defaultValue();
+		if (defaultValue != null) {
+			final PersistentRoaringBitmap encounteredRefPKs = encounteredRefPKsWriter.get();
+			for (final AffectedReferenceGroup group : affected.groups()) {
+				// Skip groups whose referenced entity was already found in at least one source bucket.
+				if (!encounteredRefPKs.contains(group.referencedEntityPK())) {
+					final PersistentRoaringBitmap ownerPKs = getRoaringBitmap(group.ownerPKs());
+					final PersistentRoaringBitmap matched = and(
+						getRoaringBitmap(
+							histogramShouldBeIndexed.forReferencedEntity(group.referencedEntityPK())
+						),
+						ownerPKs
+					);
+					for (int ownerPK : matched) {
+						insertHistogramValue(
+							histogramName, locale, defaultValue, ownerPK, group, rtei, isGrouped,
+							target, plainType, resolution.indexedDecimalPlaces()
+						);
 					}
+				}
+			}
+		}
+	}
+
+	/**
+	 * Inserts the histogram values of an array-typed referenced entity attribute for a single locale (or `null` for
+	 * non-localized), reading each referenced entity's stored value and expanding it as the owner's own upsert does
+	 * (`ReferenceIndexMutator#resolveHistogramValues`): one value per element, a repeated element as often as it is
+	 * listed, nothing for an empty array, and the default only where the entity has no value. A referenced entity is
+	 * read only when the condition admits at least one of its owners.
+	 *
+	 * @param histogramName            name of the histogram definition
+	 * @param locale                   locale of the value and of the histogram, or `null` for non-localized
+	 * @param resolution               value resolution metadata
+	 * @param histogramShouldBeIndexed per-contribution owners that must have a histogram value
+	 * @param affected                 resolved affected groups
+	 * @param rtei                     the top-level referenced-type index
+	 * @param isGrouped                `true` when the reference has a group type
+	 * @param target                   access to entity collection indexes
+	 * @param storedValues             the stored values of the referenced entities
+	 */
+	private static void addStoredReferencedEntityValues(
+		@Nonnull String histogramName,
+		@Nullable Locale locale,
+		@Nonnull HistogramValueDescriptor resolution,
+		@Nonnull ContributionVerdicts histogramShouldBeIndexed,
+		@Nonnull AffectedEntityResolution affected,
+		@Nonnull ReferencedTypeEntityIndex rtei,
+		boolean isGrouped,
+		@Nonnull IndexMutationTarget target,
+		@Nonnull StoredReferencedEntityValues storedValues
+	) {
+		final String sourceEntityType = Objects.requireNonNull(resolution.sourceEntityType());
+		final Class<? extends Serializable> plainType = resolution.plainType();
+		for (final AffectedReferenceGroup group : affected.groups()) {
+			// intersect *this contribution's* verdict with the group's owner PKs - an owner whose OTHER reference
+			// satisfies the condition must not be indexed on this one's behalf
+			final PersistentRoaringBitmap matched = and(
+				getRoaringBitmap(histogramShouldBeIndexed.forReferencedEntity(group.referencedEntityPK())),
+				getRoaringBitmap(group.ownerPKs())
+			);
+			if (matched.isEmpty()) {
+				continue;
+			}
+			final Serializable[] values = storedValues.readHistogramValues(
+				sourceEntityType, group.referencedEntityPK(), resolution, locale
+			);
+			final PeekableIntIterator ownerPKs = matched.getIntIterator();
+			while (ownerPKs.hasNext()) {
+				final int ownerPK = ownerPKs.next();
+				for (final Serializable value : values) {
+					insertHistogramValue(
+						histogramName, locale, value, ownerPK, group, rtei, isGrouped,
+						target, plainType, resolution.indexedDecimalPlaces()
+					);
 				}
 			}
 		}
@@ -1336,9 +2108,10 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	 *
 	 * @param histogramName            name of the histogram definition
 	 * @param resolution               value resolution metadata
-	 * @param histogramShouldBeIndexed owner PKs that must have a histogram value
+	 * @param histogramShouldBeIndexed per-contribution owners that must have a histogram value
 	 * @param affected                 resolved affected groups
-	 * @param rtei                     the top-level referenced-type index
+	 * @param rtei                     the referenced-type index of an ungrouped reference, registered for modification,
+	 *                                 or the group-type index of a grouped one, which is only read
 	 * @param isGrouped                `true` when the reference has a group type
 	 * @param target                   access to entity collection indexes
 	 * @param referenceName            name of the reference
@@ -1347,7 +2120,7 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	private static void addFromReferenceAttribute(
 		@Nonnull String histogramName,
 		@Nonnull HistogramValueDescriptor resolution,
-		@Nonnull Bitmap histogramShouldBeIndexed,
+		@Nonnull ContributionVerdicts histogramShouldBeIndexed,
 		@Nonnull AffectedEntityResolution affected,
 		@Nonnull ReferencedTypeEntityIndex rtei,
 		boolean isGrouped,
@@ -1378,9 +2151,10 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	 * @param histogramName            name of the histogram definition
 	 * @param locale                   locale for the reference attribute FilterIndex, or `null`
 	 * @param resolution               value resolution metadata
-	 * @param histogramShouldBeIndexed owner PKs that must have a histogram value
+	 * @param histogramShouldBeIndexed per-contribution owners that must have a histogram value
 	 * @param affected                 resolved affected groups
-	 * @param rtei                     the top-level referenced-type index
+	 * @param rtei                     the referenced-type index of an ungrouped reference, registered for modification,
+	 *                                 or the group-type index of a grouped one, which is only read
 	 * @param isGrouped                `true` when the reference has a group type
 	 * @param target                   access to entity collection indexes
 	 * @param referenceName            name of the reference
@@ -1389,14 +2163,13 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		@Nonnull String histogramName,
 		@Nullable Locale locale,
 		@Nonnull HistogramValueDescriptor resolution,
-		@Nonnull Bitmap histogramShouldBeIndexed,
+		@Nonnull ContributionVerdicts histogramShouldBeIndexed,
 		@Nonnull AffectedEntityResolution affected,
 		@Nonnull ReferencedTypeEntityIndex rtei,
 		boolean isGrouped,
 		@Nonnull IndexMutationTarget target,
 		@Nonnull String referenceName
 	) {
-		final PersistentRoaringBitmap shouldBeIndexedBitmap = getRoaringBitmap(histogramShouldBeIndexed);
 		final String sourceAttrName = resolution.sourceAttributeName();
 		final AttributeIndexKey attrKey = new AttributeIndexKey(referenceName, sourceAttrName, locale);
 
@@ -1405,6 +2178,9 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 			// each ReducedGroupEntityIndex holds its own per-reference attribute index.
 			for (final AffectedReferenceGroup group : affected.groups()) {
 				if (group.groupPK() != null) {
+					final PersistentRoaringBitmap groupShouldBeIndexed = getRoaringBitmap(
+						histogramShouldBeIndexed.forReferencedEntity(group.referencedEntityPK())
+					);
 					final int[] storagePKs = rtei.getAllReferenceIndexes(group.groupPK());
 					for (int storagePK : storagePKs) {
 						final ReducedGroupEntityIndex rgei = asReducedGroupEntityIndex(
@@ -1412,7 +2188,7 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 						);
 						processRefAttrFilterIndex(
 							histogramName, locale, resolution, rgei.getFilterIndex(attrKey),
-							shouldBeIndexedBitmap, group, rtei, true, target
+							groupShouldBeIndexed, group, rtei, true, target
 						);
 					}
 				}
@@ -1423,7 +2199,10 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 			for (final AffectedReferenceGroup group : affected.groups()) {
 				processRefAttrFilterIndex(
 					histogramName, locale, resolution, refAttrFilterIndex,
-					shouldBeIndexedBitmap, group, rtei, false, target
+					getRoaringBitmap(
+						histogramShouldBeIndexed.forReferencedEntity(group.referencedEntityPK())
+					),
+					group, rtei, false, target
 				);
 			}
 		}
@@ -1440,7 +2219,8 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	 * @param filterIndex            the `FilterIndex` for the reference attribute, or `null`
 	 * @param shouldBeIndexedBitmap  bitmap of eligible owner PKs
 	 * @param group                  the group being processed
-	 * @param rtei                   the top-level referenced-type index
+	 * @param rtei                   the referenced-type index of an ungrouped reference, registered for modification,
+	 *                               or the group-type index of a grouped one, which is only read
 	 * @param isGrouped              `true` when the reference has a group type
 	 * @param target                 access to entity collection indexes
 	 */
@@ -1549,7 +2329,7 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	private static void removeFromReferenceAttribute(
 		@Nonnull String histogramName,
 		@Nonnull HistogramValueDescriptor resolution,
-		@Nonnull Bitmap ownerPKsToRemove,
+		@Nonnull ContributionVerdicts ownerPKsToRemove,
 		@Nonnull AffectedEntityResolution affected,
 		@Nonnull ReferencedTypeEntityIndex rtei,
 		boolean isGrouped,
@@ -1583,20 +2363,22 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		@Nonnull String histogramName,
 		@Nullable Locale locale,
 		@Nonnull HistogramValueDescriptor resolution,
-		@Nonnull Bitmap ownerPKsToRemove,
+		@Nonnull ContributionVerdicts ownerPKsToRemove,
 		@Nonnull AffectedEntityResolution affected,
 		@Nonnull ReferencedTypeEntityIndex rtei,
 		boolean isGrouped,
 		@Nonnull IndexMutationTarget target,
 		@Nonnull String referenceName
 	) {
-		final PersistentRoaringBitmap removeBitmap = getRoaringBitmap(ownerPKsToRemove);
 		final String sourceAttrName = resolution.sourceAttributeName();
 		final AttributeIndexKey attrKey = new AttributeIndexKey(referenceName, sourceAttrName, locale);
 
 		if (isGrouped) {
 			for (final AffectedReferenceGroup group : affected.groups()) {
 				if (group.groupPK() != null) {
+					final PersistentRoaringBitmap groupToRemove = getRoaringBitmap(
+						ownerPKsToRemove.forReferencedEntity(group.referencedEntityPK())
+					);
 					final int[] storagePKs = rtei.getAllReferenceIndexes(group.groupPK());
 					for (int storagePK : storagePKs) {
 						final ReducedGroupEntityIndex rgei = asReducedGroupEntityIndex(
@@ -1604,7 +2386,7 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 						);
 						processRefAttrFilterIndexForRemoval(
 							histogramName, locale, resolution, rgei.getFilterIndex(attrKey),
-							removeBitmap, group, rtei, true, target
+							groupToRemove, group, rtei, true, target
 						);
 					}
 				}
@@ -1614,7 +2396,10 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 			for (final AffectedReferenceGroup group : affected.groups()) {
 				processRefAttrFilterIndexForRemoval(
 					histogramName, locale, resolution, refAttrFilterIndex,
-					removeBitmap, group, rtei, false, target
+					getRoaringBitmap(
+						ownerPKsToRemove.forReferencedEntity(group.referencedEntityPK())
+					),
+					group, rtei, false, target
 				);
 			}
 		}
@@ -1646,10 +2431,23 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	}
 
 	/**
-	 * Removes a histogram value from the RTEI and (for grouped references) from each matching
-	 * {@link ReducedGroupEntityIndex}. Mirrors {@link #insertHistogramValue}. Skips removal
-	 * when the histogram index does not exist or does not contain the (value, ownerPK) pair
-	 * (the entry was never created — e.g. condition was false, or entity is in a different scope).
+	 * Removes a histogram value from the one index holding the histograms of the contribution - the referenced-type
+	 * index of an ungrouped reference, and for a grouped one the histogram store of the group (see
+	 * {@link GroupHistogramEntityIndex}) or, for a reference without a group, the referenced-type index, as the local
+	 * path routes it. Mirrors {@link #insertHistogramValue}. Skips the removal when that index or its histogram does
+	 * not exist or does not contain the (value, ownerPK) pair (the entry was never created — e.g. the condition was
+	 * false, or the entity is in a different scope).
+	 *
+	 * @param histogramName        name of the histogram definition
+	 * @param locale               locale for the histogram index, or `null` for non-localized
+	 * @param value                the value to remove
+	 * @param ownerPK              primary key of the owner entity
+	 * @param group                the contribution whose value is removed
+	 * @param rtei                 the referenced-type index of an ungrouped reference, registered for modification,
+	 *                             or the group-type index of a grouped one, which is only read
+	 * @param isGrouped            `true` when the reference has a group type
+	 * @param target               access to entity collection indexes
+	 * @param indexedDecimalPlaces the source attribute schema's indexed decimal places
 	 */
 	private static void removeHistogramValue(
 		@Nonnull String histogramName,
@@ -1661,18 +2459,18 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		@Nonnull IndexMutationTarget target,
 		int indexedDecimalPlaces
 	) {
-		if (isGrouped && group.groupPK() != null) {
-			final int[] storagePKs = rtei.getAllReferenceIndexes(group.groupPK());
-			for (int storagePK : storagePKs) {
-				final ReducedGroupEntityIndex rgei = asReducedGroupEntityIndex(
-					target.getOrCreateIndexByPrimaryKey(storagePK), storagePK
-				);
-				if (histogramContainsOwner(rgei.getHistogramIndex(histogramName), locale, value, ownerPK)) {
-					rgei.removeHistogramValue(histogramName, locale, value, ownerPK, indexedDecimalPlaces);
+		if (isGrouped) {
+			final EntityIndexKey histogramIndexKey = histogramIndexKeyOfGroupedContribution(rtei, group.groupPK());
+			final EntityIndex index = target.getIndexIfExists(histogramIndexKey);
+			if (index != null) {
+				final HistogramCapableEntityIndex histogramIndex = asHistogramIndex(index, histogramIndexKey);
+				if (histogramContainsOwner(histogramIndex.getHistogramIndex(histogramName), locale, value, ownerPK)) {
+					// registered for modification, so the change is persisted and a store it empties is dropped
+					target.getOrCreateIndex(histogramIndexKey);
+					histogramIndex.removeHistogramValue(histogramName, locale, value, ownerPK, indexedDecimalPlaces);
 				}
 			}
-		}
-		if (histogramContainsOwner(rtei.getHistogramIndex(histogramName), locale, value, ownerPK)) {
+		} else if (histogramContainsOwner(rtei.getHistogramIndex(histogramName), locale, value, ownerPK)) {
 			rtei.removeHistogramValue(histogramName, locale, value, ownerPK, indexedDecimalPlaces);
 		}
 	}
@@ -1711,21 +2509,28 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	}
 
 	/**
-	 * Inserts a histogram value into the RTEI and (for grouped references) into each matching
-	 * {@link ReducedGroupEntityIndex}.
+	 * Inserts a histogram value into the one index holding the histograms of the contribution - the referenced-type
+	 * index of an ungrouped reference, and for a grouped one the histogram store of the group (see
+	 * {@link GroupHistogramEntityIndex}), which its first value creates, or, for a reference without a group, the
+	 * referenced-type index, as the local path routes it. The store is one per reference, group and scope, so the
+	 * value is written once however many reduced indexes the group spans. The referenced-type index of a reference
+	 * without a group is never created here: it exists whenever the schema indexes the entity component of the
+	 * reference, so its absence fails the insertion.
 	 *
 	 * @param histogramName  name of the histogram definition
 	 * @param locale         locale for the histogram index, or `null` for non-localized
 	 * @param value          the value to insert (a `Number` for plain numeric attributes or a `Range`
 	 *                       instance for Range-typed attributes)
 	 * @param ownerPK        primary key of the owner entity
-	 * @param group          the group for reduced-index routing
-	 * @param rtei           the top-level referenced-type index
+	 * @param group          the contribution whose value is inserted
+	 * @param rtei           the referenced-type index of an ungrouped reference, registered for modification, or the
+	 *                       group-type index of a grouped one, which is only read
 	 * @param isGrouped            `true` when the reference has a group type
 	 * @param target               access to entity collection indexes
 	 * @param valueType            the plain type of the attribute
 	 * @param indexedDecimalPlaces the source attribute schema's indexed decimal places, threaded to the
 	 *                             histogram-index write boundary for scale normalization
+	 * @throws GenericEvitaInternalError when the referenced-type index a reference without a group writes to is missing
 	 */
 	private static void insertHistogramValue(
 		@Nonnull String histogramName,
@@ -1739,16 +2544,69 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		@Nonnull Class<? extends Serializable> valueType,
 		int indexedDecimalPlaces
 	) {
-		if (isGrouped && group.groupPK() != null) {
-			final int[] storagePKs = rtei.getAllReferenceIndexes(group.groupPK());
-			for (int storagePK : storagePKs) {
-				final ReducedGroupEntityIndex rgei = asReducedGroupEntityIndex(
-					target.getOrCreateIndexByPrimaryKey(storagePK), storagePK
+		if (isGrouped) {
+			final EntityIndexKey histogramIndexKey = histogramIndexKeyOfGroupedContribution(rtei, group.groupPK());
+			if (group.groupPK() == null && target.getIndexIfExists(histogramIndexKey) == null) {
+				throw new GenericEvitaInternalError(
+					"Cannot insert histogram value: ReferencedTypeEntityIndex is missing for reference `" +
+						rtei.getReferenceName() + "`, histogram `" + histogramName + "`, owner primary key " + ownerPK +
+						", scope `" + histogramIndexKey.scope() + "`. A reference without a group keeps its " +
+						"histograms there; add `REFERENCED_ENTITY` to indexedComponentsInScopes for this scope."
 				);
-				rgei.insertHistogramValue(histogramName, locale, value, ownerPK, valueType, indexedDecimalPlaces);
 			}
+			// registered for modification, so the change is persisted
+			asHistogramIndex(target.getOrCreateIndex(histogramIndexKey), histogramIndexKey)
+				.insertHistogramValue(histogramName, locale, value, ownerPK, valueType, indexedDecimalPlaces);
+		} else {
+			rtei.insertHistogramValue(histogramName, locale, value, ownerPK, valueType, indexedDecimalPlaces);
 		}
-		rtei.insertHistogramValue(histogramName, locale, value, ownerPK, valueType, indexedDecimalPlaces);
+	}
+
+	/**
+	 * Returns the key of the index holding the histograms of one contribution of a grouped reference: the histogram
+	 * store of its group, or - for a reference without a group - the referenced-type index of the reference.
+	 *
+	 * @param groupTypeIndex the group-type index of the reference, naming the reference and the scope
+	 * @param groupPK        the group of the contribution, or `null` when the reference has none
+	 * @return the key of the index holding the histograms of the contribution
+	 */
+	@Nonnull
+	private static EntityIndexKey histogramIndexKeyOfGroupedContribution(
+		@Nonnull ReferencedTypeEntityIndex groupTypeIndex,
+		@Nullable Integer groupPK
+	) {
+		final String referenceName = groupTypeIndex.getReferenceName();
+		final Scope scope = groupTypeIndex.getIndexKey().scope();
+		return groupPK == null ?
+			new EntityIndexKey(EntityIndexType.REFERENCED_ENTITY_TYPE, scope, referenceName) :
+			GroupHistogramEntityIndex.keyOf(referenceName, groupPK, scope);
+	}
+
+	/**
+	 * Casts the index registered under the key of an index holding histograms to its concrete type: a
+	 * {@link GroupHistogramEntityIndex} under the key of the store of a group, a {@link ReferencedTypeEntityIndex}
+	 * under a `REFERENCED_ENTITY_TYPE` key. The key resolves to that type by construction, so any other type is a
+	 * programming error.
+	 *
+	 * @param index the index registered under `key`
+	 * @param key   the key of the index
+	 * @return the index holding the histograms
+	 */
+	@Nonnull
+	private static HistogramCapableEntityIndex asHistogramIndex(
+		@Nonnull EntityIndex index,
+		@Nonnull EntityIndexKey key
+	) {
+		final EntityIndexType type = key.type();
+		if (type == EntityIndexType.REFERENCED_GROUP_HISTOGRAM && index instanceof GroupHistogramEntityIndex store) {
+			return store;
+		}
+		if (type == EntityIndexType.REFERENCED_ENTITY_TYPE && index instanceof ReferencedTypeEntityIndex typeIndex) {
+			return typeIndex;
+		}
+		throw new GenericEvitaInternalError(
+			"Unexpected index " + index.getClass().getName() + " registered under " + key + "."
+		);
 	}
 
 	/**
@@ -1906,9 +2764,11 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 			// entity component indexes exist — use reduced entity indexes to find owner PKs
 			final List<AffectedReferenceGroup> groups = new ArrayList<>(storagePKs.length);
 			for (int storagePK : storagePKs) {
-				final EntityIndex reducedIndex = target.getIndexByPrimaryKeyIfExists(storagePK);
-				if (reducedIndex != null) {
-					final Bitmap ownerPKs = reducedIndex.getAllPrimaryKeys();
+				// lenient - a partition the type index still advertises but the collection no longer holds is skipped;
+				// only the owners are read, so a partition the registry holds a row for answers them from its row
+				final ReferencePartition partition = target.resolvePartitionForOwnerReadIfExists(rtei, storagePK);
+				if (partition != null) {
+					final Bitmap ownerPKs = partition.getAllPrimaryKeys();
 					if (!ownerPKs.isEmpty()) {
 						groups.add(new AffectedReferenceGroup(refEntityPK, null, ownerPKs));
 					}
@@ -1946,12 +2806,14 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	}
 
 	/**
-	 * Resolves affected owner PKs when the mutated entity is the **parent** entity. Retrieves all
-	 * hierarchy descendants and dispatches to grouped/ungrouped variant.
+	 * Resolves affected owner PKs when the mutated entity is the **parent** entity. A condition reads the attributes
+	 * of the direct parent only, so the direct children of the parent are retrieved and dispatched to the
+	 * grouped/ungrouped variant.
 	 *
 	 * @param target   access to entity collection indexes and schema
 	 * @param mutation carries the mutated parent entity PK, reference name, and scope
-	 * @return structured resolution restricted to the parent's children; never null
+	 * @return structured resolution restricted to the parent's direct children - empty when the scope has no global
+	 * index or the parent is not a node of the scope's hierarchy index; never null
 	 */
 	@Nonnull
 	private static AffectedEntityResolution resolveForParentEntityAttribute(
@@ -1967,7 +2829,13 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		if (globalIndex == null) {
 			return AffectedEntityResolution.EMPTY;
 		}
-		// Depth 0 means "all descendants at any level under parentPK".
+		// A parent the scope's hierarchy holds no node for has no children to re-evaluate: a new entity seen by the
+		// pre-mutation pre-pass, an entity in a scope without hierarchy indexing, or one stored there before the
+		// hierarchy was indexed in it.
+		if (!globalIndex.containsHierarchyNode(parentPK)) {
+			return AffectedEntityResolution.EMPTY;
+		}
+		// depth 0 lists the direct children only, matching the `directRelation()` a parent condition translates to
 		final Bitmap childrenPKs = globalIndex.listHierarchyNodesFromParentDownTo(
 			parentPK, 0, HierarchyFilteringPredicate.ACCEPT_ALL_NODES_PREDICATE
 		);
@@ -1988,7 +2856,7 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	 *
 	 * @param target          access to entity collection indexes
 	 * @param referenceName   name of the reference
-	 * @param childrenPKs     bitmap of all hierarchy descendants of the mutated parent
+	 * @param childrenPKs     bitmap of the direct children of the mutated parent
 	 * @param scope           scope of the entity collection
 	 * @return structured resolution restricted to children of the parent; never null
 	 */
@@ -2045,7 +2913,7 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	 *
 	 * @param target          access to entity collection indexes
 	 * @param referenceName   name of the reference
-	 * @param childrenPKs     bitmap of all hierarchy descendants of the mutated parent
+	 * @param childrenPKs     bitmap of the direct children of the mutated parent
 	 * @param scope           scope of the entity collection
 	 * @return structured resolution restricted to children of the parent; never null
 	 */
@@ -2071,11 +2939,13 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		for (int refPK : allRefPKs) {
 			final int[] storagePKs = rtei.getAllReferenceIndexes(refPK);
 			for (int storagePK : storagePKs) {
-				final EntityIndex reducedIndex = target.getIndexByPrimaryKeyIfExists(storagePK);
-				if (reducedIndex == null) {
+				// lenient - a partition the type index still advertises but the collection no longer holds is skipped;
+				// only the owners are read, so a partition the registry holds a row for answers them from its row
+				final ReferencePartition partition = target.resolvePartitionForOwnerReadIfExists(rtei, storagePK);
+				if (partition == null) {
 					continue;
 				}
-				final Bitmap ownerPKs = reducedIndex.getAllPrimaryKeys();
+				final Bitmap ownerPKs = partition.getAllPrimaryKeys();
 				if (!ownerPKs.isEmpty()) {
 					// Intersect the reduced index's owner PKs with the hierarchy children bitmap;
 					// only owners that are actually children of the mutated parent are relevant.
@@ -2099,19 +2969,10 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	 * single mutated entity. For parent dependencies the filter is returned unchanged (scoping is
 	 * handled by the resolution step).
 	 *
-	 * **A referenced entity the condition does not read is pinned only for a condition reading the reference's
-	 * own attributes.** The pin reaches the query engine as `entityHaving`, a lookup of the referenced entity, and
-	 * the engine does not see a reference whose managed target does not exist (yet) - whereas the owner's own
-	 * write evaluates the expression per reference and indexes such a reference with its `??` default. An
-	 * unneeded pin would therefore answer "did not contribute" for a contribution that exists, and the default
-	 * would stay in the histogram once the referenced entity arrives. The affected owners already reference the
-	 * mutated entity, so the pin adds nothing else for a condition that does not read it.
-	 *
-	 * @param triggerFilterBy          the pre-translated `FilterBy` from the trigger
-	 * @param referenceName            name of the reference whose `referenceHaving` clause receives the PK scope
-	 * @param mutatedEntityPK          PK of the mutated entity
-	 * @param dependencyType           relationship between the mutated entity and the owner entity
-	 * @param readsReferenceAttributes `true` when the condition reads attributes of the reference itself
+	 * @param triggerFilterBy   the pre-translated `FilterBy` from the trigger
+	 * @param referenceName     name of the reference whose `referenceHaving` clause receives the PK scope
+	 * @param mutatedEntityPK   PK of the mutated entity
+	 * @param dependencyType    relationship between the mutated entity and the owner entity
 	 * @return a new `FilterBy` with PK-scoping injected; unchanged for parent deps
 	 */
 	@Nonnull
@@ -2119,8 +2980,7 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		@Nonnull FilterBy triggerFilterBy,
 		@Nonnull String referenceName,
 		int mutatedEntityPK,
-		@Nonnull DependencyType dependencyType,
-		boolean readsReferenceAttributes
+		@Nonnull DependencyType dependencyType
 	) {
 		// Parent entity dependency does not require PK scoping: the children bitmap from the resolution step
 		// already limits the scope to the right owners. Returning the original avoids an unnecessary allocation.
@@ -2132,9 +2992,7 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		final EntityPrimaryKeyInSet pkConstraint = new EntityPrimaryKeyInSet(mutatedEntityPK);
 		final boolean isGroupScope = dependencyType == DependencyType.GROUP_ENTITY_ATTRIBUTE
 			|| dependencyType == DependencyType.GROUP_ENTITY_REFERENCE_ATTRIBUTE;
-		return rewriteMatchingReferenceHavings(
-			triggerFilterBy, referenceName, pkConstraint, isGroupScope, isGroupScope || readsReferenceAttributes
-		);
+		return rewriteMatchingReferenceHavings(triggerFilterBy, referenceName, pkConstraint, isGroupScope, true);
 	}
 
 	/**
@@ -2151,6 +3009,14 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	 * owner-scope mutation's PK. The guard `!visitor.isWithin(EntityHaving.class)
 	 * && !visitor.isWithin(GroupHaving.class)` skips such inner clauses even when they happen to
 	 * carry the same `referenceName` as the owner-scope reference (e.g. self-referencing schemas).
+	 *
+	 * A hierarchy container is the third such foreign scope. `PARENT_ENTITY_REFERENCE_ATTRIBUTE`
+	 * translates to `hierarchyWithinSelf(referenceHaving(otherRef, ...), directRelation())`, whose inner
+	 * clause describes the *parent's* reference, not the owner's — pinning the owner's contribution into it
+	 * would ask the wrong entity. `HierarchyWithin` / `HierarchyWithinRoot` are therefore guarded the same
+	 * way. This matters for any condition mixing a parent predicate with a referenced-entity one, whichever
+	 * of the two dependency types the mutation fires under, since both halves are present in the filter
+	 * either way.
 	 *
 	 * @param filterBy       the filter to rewrite
 	 * @param referenceName  the reference whose `ReferenceHaving` instances receive the PK scope
@@ -2176,6 +3042,8 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 				&& rh.getReferenceName().equals(referenceName)
 				&& !visitor.isWithin(EntityHaving.class)
 				&& !visitor.isWithin(GroupHaving.class)
+				&& !visitor.isWithin(HierarchyWithin.class)
+				&& !visitor.isWithin(HierarchyWithinRoot.class)
 				? injectPkScope(rh, referenceName, pkConstraint, isGroupScope, pinWithoutContainer)
 				: constraint
 		);
@@ -2192,21 +3060,45 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	}
 
 	/**
-	 * Injects the given PK constraint into the matching {@link ReferenceHaving} clause. Every existing
-	 * {@link GroupHaving} (or {@link EntityHaving} for entity-scoped dependencies) child receives the
-	 * PK constraint merged into its body, so a {@link ReferenceHaving} carrying multiple sibling
-	 * scope containers (produced by the expression translator when the same reference declares more
-	 * than one `groupEntity?.…` / `entity?.…` predicate) is correctly constrained on every branch.
-	 * When no scope container is present, a new one wrapping the PK constraint is appended as an
-	 * And-sibling, unless `pinWithoutContainer` says the caller does not need the axis pinned; see
-	 * {@link #parameterize} for why an unneeded pin is harmful.
+	 * Injects the given PK constraint into the matching {@link ReferenceHaving} clause. Every
+	 * {@link GroupHaving} (or {@link EntityHaving} for entity-scoped dependencies) reachable from the
+	 * clause through {@link And} / {@link Or} containers receives the PK constraint merged into its
+	 * body, so the mutated entity's identity is asserted *inside* the same scope container as the
+	 * condition's own predicates.
+	 *
+	 * Merging inside the container rather than beside it is what makes the scoping bind. An `and`
+	 * under a `referenceHaving` intersects owner sets; it does not require one reference to satisfy
+	 * every branch. A PK constraint added as a sibling therefore asserts only "the owner has *a*
+	 * reference to the mutated entity", which any owner holding a second, unrelated reference
+	 * satisfies for free — so the condition could be answered by a reference other than the one being
+	 * re-evaluated, and the trigger would resolve an owner-level answer where it needs a
+	 * reference-level one. Everything inside a single {@link EntityHaving} / {@link GroupHaving}, by
+	 * contrast, constrains one and the same target entity.
+	 *
+	 * The shape that makes this reachable is not exotic: {@code ExpressionToQueryTranslator#mergeReferenceHaving}
+	 * collapses same-name sibling `referenceHaving` clauses into `referenceHaving(name, and(…))`, so any
+	 * condition with two predicates on the referenced entity — including the `bucketedPartially` +
+	 * `assignedWhen` pair, which is built that way by construction — buries its scope containers one
+	 * level below the clause's direct children.
+	 *
+	 * Descent deliberately stops at {@link Not}. `not(entityHaving(x))` asks whether the owner has
+	 * *some* reference whose target fails `x`; merging the PK into it would ask whether some reference
+	 * fails "x and is the mutated entity", which any unrelated sibling reference satisfies. Pinning a
+	 * negated branch means restructuring it to `entityHaving(and(pk, not(x)))` rather than merging into
+	 * it. That is deliberately out of scope here, and currently unreachable: `!=` and `!` are folded
+	 * *inside* the scope container by `ExpressionToQueryTranslator#wrapForPathType`, never around it.
+	 *
+	 * When no scope container is reachable, a new one wrapping the PK constraint is appended as an
+	 * And-sibling — the widest scoping available for that shape, and the behaviour that predates this
+	 * descent — unless `pinWithoutContainer` says the caller does not need the axis pinned; see
+	 * {@link #parameterizeForContribution} for why an unneeded pin is harmful.
 	 *
 	 * @param rh            the original referenceHaving clause
 	 * @param referenceName the reference name for the new ReferenceHaving
 	 * @param pkConstraint  the PK constraint to inject
 	 * @param isGroupScope  `true` when the scope container is {@link GroupHaving}, `false` for
 	 *                      {@link EntityHaving}
-	 * @param pinWithoutContainer `true` to append a new scope container when none is present, `false` to
+	 * @param pinWithoutContainer `true` to append a new scope container when none is reachable, `false` to
 	 *                      return the clause unchanged in that case
 	 * @return a new {@link ReferenceHaving} with the PK constraint injected, or `rh` itself when there was
 	 *         nothing to merge into and `pinWithoutContainer` is `false`
@@ -2220,21 +3112,10 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		boolean pinWithoutContainer
 	) {
 		final FilterConstraint[] rhChildren = rh.getChildren();
-		final FilterConstraint[] updatedChildren = new FilterConstraint[rhChildren.length];
-		boolean scopeContainerFound = false;
-		for (int j = 0; j < rhChildren.length; j++) {
-			final FilterConstraint child = rhChildren[j];
-			if (isGroupScope && child instanceof final GroupHaving existing) {
-				updatedChildren[j] = new GroupHaving(new And(existing.getChild(), pkConstraint));
-				scopeContainerFound = true;
-			} else if (!isGroupScope && child instanceof final EntityHaving existing) {
-				updatedChildren[j] = new EntityHaving(new And(existing.getChild(), pkConstraint));
-				scopeContainerFound = true;
-			} else {
-				updatedChildren[j] = child;
-			}
-		}
-		if (scopeContainerFound) {
+		final FilterConstraint[] updatedChildren = mergePkIntoScopeContainers(
+			rhChildren, pkConstraint, isGroupScope
+		);
+		if (updatedChildren != null) {
 			return updatedChildren.length == 1
 				? new ReferenceHaving(referenceName, updatedChildren[0])
 				: new ReferenceHaving(referenceName, new And(updatedChildren));
@@ -2242,7 +3123,7 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		if (!pinWithoutContainer) {
 			return rh;
 		}
-		// No existing scope container — wrap PK in a new one and add as an And-sibling.
+		// No reachable scope container — wrap PK in a new one and add as an And-sibling.
 		final FilterConstraint pkScope = isGroupScope
 			? new GroupHaving(pkConstraint)
 			: new EntityHaving(pkConstraint);
@@ -2250,6 +3131,88 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		System.arraycopy(rhChildren, 0, andChildren, 0, rhChildren.length);
 		andChildren[rhChildren.length] = pkScope;
 		return new ReferenceHaving(referenceName, new And(andChildren));
+	}
+
+	/**
+	 * Rewrites `children` by merging `pkConstraint` into every scope container reachable through
+	 * {@link And} / {@link Or} containers. Returns `null` when the array holds no reachable scope
+	 * container at all, so the caller can tell "nothing to merge into" from "merged" without a second
+	 * traversal — and so an untouched array is never reallocated.
+	 *
+	 * @param children     the container's children to rewrite
+	 * @param pkConstraint the PK constraint to merge into each reachable scope container
+	 * @param isGroupScope `true` when the scope container is {@link GroupHaving}, `false` for
+	 *                     {@link EntityHaving}
+	 * @return a rewritten copy of `children`, or `null` when no scope container was reachable
+	 */
+	@Nullable
+	private static FilterConstraint[] mergePkIntoScopeContainers(
+		@Nonnull FilterConstraint[] children,
+		@Nonnull EntityPrimaryKeyInSet pkConstraint,
+		boolean isGroupScope
+	) {
+		FilterConstraint[] rewritten = null;
+		for (int i = 0; i < children.length; i++) {
+			final FilterConstraint merged = mergePkIntoScopeContainer(
+				children[i], pkConstraint, isGroupScope
+			);
+			if (merged != null) {
+				if (rewritten == null) {
+					rewritten = children.clone();
+				}
+				rewritten[i] = merged;
+			}
+		}
+		return rewritten;
+	}
+
+	/**
+	 * Merges `pkConstraint` into `constraint` when it is — or transitively contains through
+	 * {@link And} / {@link Or} — a scope container of the requested kind. Returns `null` when it does
+	 * not, leaving the caller to keep the original node.
+	 *
+	 * See {@link #injectPkScope} for why the merge goes *inside* the container, and why the descent
+	 * stops at {@link Not}.
+	 *
+	 * @param constraint   the node to rewrite
+	 * @param pkConstraint the PK constraint to merge into each reachable scope container
+	 * @param isGroupScope `true` when the scope container is {@link GroupHaving}, `false` for
+	 *                     {@link EntityHaving}
+	 * @return the rewritten node, or `null` when it holds no reachable scope container
+	 */
+	@Nullable
+	private static FilterConstraint mergePkIntoScopeContainer(
+		@Nonnull FilterConstraint constraint,
+		@Nonnull EntityPrimaryKeyInSet pkConstraint,
+		boolean isGroupScope
+	) {
+		if (isGroupScope) {
+			if (constraint instanceof final GroupHaving existing) {
+				return new GroupHaving(
+					ArrayUtils.mergeArrays(existing.getChildren(), new FilterConstraint[]{pkConstraint})
+				);
+			}
+		} else if (constraint instanceof final EntityHaving existing) {
+			return new EntityHaving(
+				ArrayUtils.mergeArrays(existing.getChildren(), new FilterConstraint[]{pkConstraint})
+			);
+		}
+		if (constraint instanceof final And and) {
+			final FilterConstraint[] rewritten = mergePkIntoScopeContainers(
+				and.getChildren(), pkConstraint, isGroupScope
+			);
+			return rewritten == null ? null : new And(rewritten);
+		}
+		if (constraint instanceof final Or or) {
+			final FilterConstraint[] rewritten = mergePkIntoScopeContainers(
+				or.getChildren(), pkConstraint, isGroupScope
+			);
+			return rewritten == null ? null : new Or(rewritten);
+		}
+		// Everything else — a reference-attribute predicate, a Not, a scope container of the opposite
+		// kind, a nested referenceHaving belonging to the referenced entity's own scope — carries no
+		// container this pass may merge into, and is returned to the caller unchanged.
+		return null;
 	}
 
 	/**
@@ -2340,6 +3303,33 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	}
 
 	/**
+	 * Asserts that the given index is a {@link GlobalEntityIndex} and returns the cast, or `null` when there
+	 * is no index at all. Absence is a legitimate state - a scope no entity has entered yet - while an index
+	 * registered under a `GLOBAL` key and turning out to be something else is a programming error that must
+	 * surface rather than be read as "absent".
+	 *
+	 * @param index           index to check, may be `null`
+	 * @param contextSupplier lazily evaluated description of the expected index location
+	 * @return the cast index, or `null` when there is none
+	 */
+	@Nullable
+	private static GlobalEntityIndex asGlobalEntityIndexIfExists(
+		@Nullable EntityIndex index,
+		@Nonnull Supplier<String> contextSupplier
+	) {
+		if (index == null) {
+			return null;
+		}
+		if (!(index instanceof final GlobalEntityIndex gei)) {
+			throw new GenericEvitaInternalError(
+				"Expected GlobalEntityIndex for " + contextSupplier.get() +
+					" but got " + index.getClass().getSimpleName()
+			);
+		}
+		return gei;
+	}
+
+	/**
 	 * Asserts that the given index is a {@link ReducedGroupEntityIndex} and returns the cast.
 	 *
 	 * @param index     the entity index to check (may be {@code null})
@@ -2367,8 +3357,10 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	private static class FilteredEntryIterator implements Iterator<AffectedReferenceEntry> {
 		/** All resolved reference groups to iterate over. */
 		private final List<AffectedReferenceGroup> groups;
-		/** Membership bitmap — only owner PKs present in this bitmap are yielded. */
-		private final PersistentRoaringBitmap filterBitmap;
+		/** The condition's answer, consulted per referenced entity as each group is entered. */
+		private final ContributionVerdicts verdicts;
+		/** Membership bitmap for the group currently being iterated. */
+		@Nullable private PersistentRoaringBitmap filterBitmap;
 		/** Index of the current group in {@link #groups} being iterated. */
 		private int groupIdx;
 		/** Current group's owner PK array, or {@code null} when not yet loaded / fully consumed. */
@@ -2383,14 +3375,14 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		@Nullable private AffectedReferenceEntry nextEntry;
 
 		/**
-		 * @param groups resolved reference groups to iterate over
-		 * @param pks    membership filter bitmap
+		 * @param groups   resolved reference groups to iterate over
+		 * @param verdicts the condition's answer, resolved per referenced entity
 		 */
 		FilteredEntryIterator(
-			@Nonnull List<AffectedReferenceGroup> groups, @Nonnull Bitmap pks
+			@Nonnull List<AffectedReferenceGroup> groups, @Nonnull ContributionVerdicts verdicts
 		) {
 			this.groups = groups;
-			this.filterBitmap = getRoaringBitmap(pks);
+			this.verdicts = verdicts;
 			this.groupIdx = 0;
 			this.ownerIdx = 0;
 			this.currentOwnerPKs = null;
@@ -2420,17 +3412,24 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 		private void advance() {
 			this.nextEntry = null;
 			while (this.groupIdx < this.groups.size()) {
-				if (this.currentOwnerPKs == null) {
+				int[] ownerPKs = this.currentOwnerPKs;
+				if (ownerPKs == null) {
 					// Load the next group: cache its reference/group PKs and obtain the raw owner PK array.
 					final AffectedReferenceGroup group = this.groups.get(this.groupIdx);
 					this.currentRefEntityPK = group.referencedEntityPK();
 					this.currentGroupPK = group.groupPK();
-					this.currentOwnerPKs = group.ownerPKs().getArray();
+					ownerPKs = group.ownerPKs().getArray();
+					this.currentOwnerPKs = ownerPKs;
+					// re-read the membership set for this group: the verdict may differ between two of an
+					// owner's references, and collapsing them onto one is the defect this iterator avoids
+					this.filterBitmap = getRoaringBitmap(
+						this.verdicts.forReferencedEntity(group.referencedEntityPK())
+					);
 					this.ownerIdx = 0;
 				}
-				while (this.ownerIdx < this.currentOwnerPKs.length) {
-					final int ownerPK = this.currentOwnerPKs[this.ownerIdx++];
-					if (this.filterBitmap.contains(ownerPK)) {
+				while (this.ownerIdx < ownerPKs.length) {
+					final int ownerPK = ownerPKs[this.ownerIdx++];
+					if (Objects.requireNonNull(this.filterBitmap).contains(ownerPK)) {
 						this.nextEntry = new AffectedReferenceEntry(
 							this.currentRefEntityPK, this.currentGroupPK, ownerPK
 						);

@@ -1,12 +1,9 @@
 package io.evitadb.roaringbitmap;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static io.evitadb.roaringbitmap.ValidationRangeConsumer.Value.ABSENT;
 import static io.evitadb.roaringbitmap.ValidationRangeConsumer.Value.PRESENT;
+import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Sets;
@@ -305,7 +302,7 @@ public class TestContainer {
 			content[2] = 4;
 			final Container c = makeContainer(content);
 			final Container c1 = c.inot(65190, 65201);
-			assertTrue(c1 instanceof ArrayContainer);
+			assertInstanceOf(ArrayContainer.class, c1);
 			assertEquals(14, c1.getCardinality());
 			assertTrue(
 				checkContent(
@@ -366,7 +363,7 @@ public class TestContainer {
 			final char[] content = {1, 3, 5, 7, 9};
 			Container c = makeContainer(content);
 			c = c.inot(4, 1000);
-			assertTrue(c instanceof ArrayContainer);
+			assertInstanceOf(ArrayContainer.class, c);
 			assertEquals(999 - 4 + 1 - 3 + 2, c.getCardinality());
 			c = c.inot(4, 1000); // back
 			assertTrue(checkContent(c, content));
@@ -388,10 +385,10 @@ public class TestContainer {
 			}
 			Container c = makeContainer(content);
 			c = c.inot(4, 1000);
-			assertTrue(c instanceof BitmapContainer);
+			assertInstanceOf(BitmapContainer.class, c);
 			assertEquals(31773, c.getCardinality());
 			c = c.inot(4, 1000); // back, as a bitmap
-			assertTrue(c instanceof BitmapContainer);
+			assertInstanceOf(BitmapContainer.class, c);
 			assertTrue(checkContent(c, content));
 		}
 
@@ -412,10 +409,10 @@ public class TestContainer {
 			}
 			Container c = makeContainer(content);
 			c = c.inot(4, 9);
-			assertTrue(c instanceof BitmapContainer);
+			assertInstanceOf(BitmapContainer.class, c);
 			assertEquals(32762, c.getCardinality());
 			c = c.inot(4, 9); // back, as a bitmap
-			assertTrue(c instanceof BitmapContainer);
+			assertInstanceOf(BitmapContainer.class, c);
 			assertTrue(checkContent(c, content));
 		}
 
@@ -436,16 +433,16 @@ public class TestContainer {
 			Container c = makeContainer(content);
 			c = c.inot(5, 31001);
 			if (c.getCardinality() <= ArrayContainer.DEFAULT_MAX_SIZE) {
-				assertTrue(c instanceof ArrayContainer);
+				assertInstanceOf(ArrayContainer.class, c);
 			} else {
-				assertTrue(c instanceof BitmapContainer);
+				assertInstanceOf(BitmapContainer.class, c);
 			}
 			assertEquals(1773, c.getCardinality());
 			c = c.inot(5, 31001); // back, as a bitmap
 			if (c.getCardinality() <= ArrayContainer.DEFAULT_MAX_SIZE) {
-				assertTrue(c instanceof ArrayContainer);
+				assertInstanceOf(ArrayContainer.class, c);
 			} else {
-				assertTrue(c instanceof BitmapContainer);
+				assertInstanceOf(BitmapContainer.class, c);
 			}
 			assertTrue(checkContent(c, content));
 		}
@@ -466,11 +463,11 @@ public class TestContainer {
 
 			Container c = makeContainer(content);
 			c = c.inot(5, 22);
-			assertTrue(c instanceof ArrayContainer);
+			assertInstanceOf(ArrayContainer.class, c);
 
 			assertEquals(10, c.getCardinality());
 			c = c.inot(5, 22); // back, as a bitmap
-			assertTrue(c instanceof ArrayContainer);
+			assertInstanceOf(ArrayContainer.class, c);
 			assertTrue(checkContent(c, content));
 		}
 	}
@@ -511,7 +508,7 @@ public class TestContainer {
 			}
 			final Container c = makeContainer(content);
 			final Container c1 = c.not(51413, 51471);
-			assertTrue(c1 instanceof ArrayContainer);
+			assertInstanceOf(ArrayContainer.class, c1);
 			assertEquals(40 + 58, c1.getCardinality());
 			final char[] rightAns = new char[98];
 			for (int i = 244; i <= 283; ++i) {
@@ -537,7 +534,7 @@ public class TestContainer {
 			}
 			final Container c = makeContainer(content);
 			final Container c1 = c.not(1, 59);
-			assertTrue(c1 instanceof ArrayContainer);
+			assertInstanceOf(ArrayContainer.class, c1);
 			assertEquals(40 + 58, c1.getCardinality());
 			final char[] rightAns = new char[98];
 			for (int i = 1; i <= 58; ++i) {
@@ -588,7 +585,7 @@ public class TestContainer {
 			final char[] content = {1, 3, 5, 7, 9};
 			final Container c = makeContainer(content);
 			final Container c1 = c.not(4, 1000);
-			assertTrue(c1 instanceof ArrayContainer);
+			assertInstanceOf(ArrayContainer.class, c1);
 			assertEquals(999 - 4 + 1 - 3 + 2, c1.getCardinality());
 			final Container c2 = c1.not(4, 1000); // back
 			assertTrue(checkContent(c2, content));
@@ -610,10 +607,10 @@ public class TestContainer {
 			}
 			final Container c = makeContainer(content);
 			final Container c1 = c.not(4, 1000);
-			assertTrue(c1 instanceof BitmapContainer);
+			assertInstanceOf(BitmapContainer.class, c1);
 			assertEquals(31773, c1.getCardinality());
 			final Container c2 = c1.not(4, 1000); // back, as a bitmap
-			assertTrue(c2 instanceof BitmapContainer);
+			assertInstanceOf(BitmapContainer.class, c2);
 			assertTrue(checkContent(c2, content));
 		}
 
@@ -634,10 +631,10 @@ public class TestContainer {
 			}
 			final Container c = makeContainer(content);
 			final Container c1 = c.not(4, 9);
-			assertTrue(c1 instanceof BitmapContainer);
+			assertInstanceOf(BitmapContainer.class, c1);
 			assertEquals(32762, c1.getCardinality());
 			final Container c2 = c1.not(4, 9); // back, as a bitmap
-			assertTrue(c2 instanceof BitmapContainer);
+			assertInstanceOf(BitmapContainer.class, c2);
 			assertTrue(checkContent(c2, content));
 		}
 
@@ -658,16 +655,16 @@ public class TestContainer {
 			final Container c = makeContainer(content);
 			final Container c1 = c.not(5, 31001);
 			if (c1.getCardinality() <= ArrayContainer.DEFAULT_MAX_SIZE) {
-				assertTrue(c1 instanceof ArrayContainer);
+				assertInstanceOf(ArrayContainer.class, c1);
 			} else {
-				assertTrue(c1 instanceof BitmapContainer);
+				assertInstanceOf(BitmapContainer.class, c1);
 			}
 			assertEquals(1773, c1.getCardinality());
 			final Container c2 = c1.not(5, 31001); // back, as a bitmap
 			if (c2.getCardinality() <= ArrayContainer.DEFAULT_MAX_SIZE) {
-				assertTrue(c2 instanceof ArrayContainer);
+				assertInstanceOf(ArrayContainer.class, c2);
 			} else {
-				assertTrue(c2 instanceof BitmapContainer);
+				assertInstanceOf(BitmapContainer.class, c2);
 			}
 			assertTrue(checkContent(c2, content));
 		}
@@ -688,10 +685,10 @@ public class TestContainer {
 			}
 			final Container c = makeContainer(content);
 			final Container c1 = c.not(4, 65536);
-			assertTrue(c1 instanceof BitmapContainer);
+			assertInstanceOf(BitmapContainer.class, c1);
 			assertEquals(32773, c1.getCardinality());
 			final Container c2 = c1.not(4, 65536); // back, as a bitmap
-			assertTrue(c2 instanceof BitmapContainer);
+			assertInstanceOf(BitmapContainer.class, c2);
 			assertTrue(checkContent(c2, content));
 		}
 
@@ -712,10 +709,10 @@ public class TestContainer {
 			}
 			final Container c = makeContainer(content);
 			final Container c1 = c.not(0, 65201);
-			assertTrue(c1 instanceof BitmapContainer);
+			assertInstanceOf(BitmapContainer.class, c1);
 			assertEquals(32438, c1.getCardinality());
 			final Container c2 = c1.not(0, 65201); // back, as a bitmap
-			assertTrue(c2 instanceof BitmapContainer);
+			assertInstanceOf(BitmapContainer.class, c2);
 			assertTrue(checkContent(c2, content));
 		}
 	}
@@ -934,7 +931,7 @@ public class TestContainer {
 
 			final Container result = rc1.or(rc2);
 			assertTrue(result.getCardinality() < ArrayContainer.DEFAULT_MAX_SIZE);
-			assertTrue(result instanceof ArrayContainer);
+			assertInstanceOf(ArrayContainer.class, result);
 		}
 	}
 
@@ -1156,7 +1153,7 @@ public class TestContainer {
 				ac.add(s);
 			}
 			final Container c = ac.runOptimize();
-			assertTrue(c instanceof RunContainer);
+			assertInstanceOf(RunContainer.class, c);
 			assertEquals(ac, c);
 		}
 
@@ -1166,7 +1163,7 @@ public class TestContainer {
 				ac.add(s);
 			}
 			Container c = ac.runOptimize();
-			assertTrue(c instanceof ArrayContainer);
+			assertInstanceOf(ArrayContainer.class, c);
 			assertSame(ac, c);
 		}
 
@@ -1178,7 +1175,7 @@ public class TestContainer {
 				bc.add((char) i);
 			}
 			final Container c = bc.runOptimize();
-			assertTrue(c instanceof RunContainer);
+			assertInstanceOf(RunContainer.class, c);
 			assertEquals(bc, c);
 		}
 
@@ -1190,7 +1187,7 @@ public class TestContainer {
 				bc.add((char) i);
 			}
 			final Container c = bc.runOptimize();
-			assertTrue(c instanceof BitmapContainer);
+			assertInstanceOf(BitmapContainer.class, c);
 			assertSame(c, bc);
 		}
 
@@ -1202,7 +1199,7 @@ public class TestContainer {
 				rc.add(s);
 			}
 			final Container c = rc.runOptimize();
-			assertTrue(c instanceof RunContainer);
+			assertInstanceOf(RunContainer.class, c);
 			assertSame(c, rc);
 		}
 
@@ -1214,7 +1211,7 @@ public class TestContainer {
 				rc.add(s);
 			}
 			final Container c = rc.runOptimize();
-			assertTrue(c instanceof ArrayContainer);
+			assertInstanceOf(ArrayContainer.class, c);
 			assertEquals(c, rc);
 		}
 
@@ -1226,7 +1223,7 @@ public class TestContainer {
 				rc.add(i);
 			}
 			final Container c = rc.runOptimize();
-			assertTrue(c instanceof BitmapContainer);
+			assertInstanceOf(BitmapContainer.class, c);
 			assertEquals(c, rc);
 		}
 	}
@@ -1243,18 +1240,18 @@ public class TestContainer {
 				c = c.add((char) i);
 			}
 			assertEquals(4096, c.getCardinality());
-			assertTrue(c instanceof ArrayContainer);
+			assertInstanceOf(ArrayContainer.class, c);
 			for (int i = 0; i < 4096; ++i) {
 				c = c.add((char) i);
 			}
 			assertEquals(4096, c.getCardinality());
-			assertTrue(c instanceof ArrayContainer);
+			assertInstanceOf(ArrayContainer.class, c);
 			c = c.add((char) 4096);
 			assertEquals(4097, c.getCardinality());
-			assertTrue(c instanceof BitmapContainer);
+			assertInstanceOf(BitmapContainer.class, c);
 			c = c.remove((char) 4096);
 			assertEquals(4096, c.getCardinality());
-			assertTrue(c instanceof ArrayContainer);
+			assertInstanceOf(ArrayContainer.class, c);
 		}
 	}
 
@@ -1535,6 +1532,89 @@ public class TestContainer {
 				}
 			}
 			return cartesianProduct.stream();
+		}
+	}
+
+	/**
+	 * Ports upstream #895's `containerOfType` scenario.
+	 */
+	private static Container containerOfType(final int type, @Nonnull final int[] values) {
+		// values must be sorted
+		switch (type) {
+			case 0:
+				char[] chars = new char[values.length];
+				for (int i = 0; i < values.length; i++) {
+					chars[i] = (char) values[i];
+				}
+				return new ArrayContainer(chars);
+			case 1:
+				Container bitmap = new BitmapContainer();
+				for (int v : values) {
+					bitmap = bitmap.add((char) v);
+				}
+				assertTrue(bitmap instanceof BitmapContainer);
+				return bitmap;
+			default:
+				Container run = new RunContainer();
+				for (int v : values) {
+					run = run.add((char) v);
+				}
+				assertTrue(run instanceof RunContainer);
+				return run;
+		}
+	}
+
+	/**
+	 * Ports upstream #895's `valuesWith` scenario.
+	 */
+	private static int[] valuesWith(@Nonnull final int[] values, @Nonnull final int... extra) {
+		return IntStream.concat(IntStream.of(values), IntStream.of(extra)).sorted().toArray();
+	}
+
+	/**
+	 * Ports upstream #895's `crossTypeEquality` scenario.
+	 */
+	@Test
+	public void crossTypeEquality() {
+		// from CRoaring's container_comparison_unit.c (generic_equal_test); 0 = array, 1 = bitmap,
+		// 2 = run
+		int[] tens = IntStream.range(0, 100).map(i -> i * 10).toArray();
+		int[] full = IntStream.range(0, 65536).toArray();
+		int[] withoutFirst = IntStream.range(1, 65536).toArray();
+		int[] withoutSecond = IntStream.range(0, 65536).filter(i -> i != 1).toArray();
+		int[] withoutSecondToLast = IntStream.range(0, 65536).filter(i -> i != 65534).toArray();
+		int[] withoutLast = IntStream.range(0, 65535).toArray();
+		for (int t1 = 0; t1 < 3; t1++) {
+			for (int t2 = 0; t2 < 3; t2++) {
+				if (t1 + t2 == 1) {
+					// array and bitmap containers never compare equal: they hold disjoint cardinality ranges
+					// in a well-formed bitmap (CRoaring compares them by content)
+					continue;
+				}
+				String types = t1 + "/" + t2;
+				assertEquals(containerOfType(t1, new int[0]), containerOfType(t2, new int[0]), types);
+				assertEquals(containerOfType(t1, tens), containerOfType(t2, tens), types);
+				Container a = containerOfType(t1, valuesWith(tens, 273));
+				Container b = containerOfType(t2, tens);
+				assertNotEquals(a, b, types);
+				assertNotEquals(b, a, types);
+				b = containerOfType(t2, valuesWith(tens, 854));
+				assertNotEquals(a, b, types);
+				assertNotEquals(b, a, types);
+				a = containerOfType(t1, valuesWith(tens, 273, 854));
+				b = containerOfType(t2, valuesWith(tens, 273, 854));
+				assertEquals(a, b, types);
+				assertEquals(b, a, types);
+				assertEquals(containerOfType(t1, full), containerOfType(t2, full), types);
+				assertNotEquals(
+						containerOfType(t1, withoutFirst), containerOfType(t2, withoutSecond), types);
+				assertNotEquals(
+						containerOfType(t2, withoutSecond), containerOfType(t1, withoutFirst), types);
+				assertNotEquals(
+						containerOfType(t1, withoutSecondToLast), containerOfType(t2, withoutLast), types);
+				assertNotEquals(
+						containerOfType(t2, withoutLast), containerOfType(t1, withoutSecondToLast), types);
+			}
 		}
 	}
 }

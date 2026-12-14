@@ -117,6 +117,14 @@ message GetMutationsHistoryPageRequest {
   // enough information (e.g. `mutationCount` on the transaction header) to verify a transaction was
   // received in full.
   GrpcChangeCaptureContent content = 7;
+  // Identity of the catalog incarnation the traversal's anchor (`sinceVersion`/`sinceIndex`) was recorded on -
+  // the `catalogId` a client stored together with a position it took from an earlier page or capture. Catalog
+  // versions mean something only within one incarnation: replacing, restoring or duplicating a catalog starts
+  // a different version sequence under the same name. When set and the session's catalog is a different
+  // incarnation, the call fails with `ChangeCaptureResumePositionInvalidException` (reason
+  // `DIFFERENT_INCARNATION`) instead of reading an unrelated version sequence. If unset, no identity is
+  // checked - the request is served from whatever catalog currently carries the session's catalog name.
+  GrpcUuid catalogId = 8;
 }
 
 // Response to GetMutationsHistoryPage request. Unlike `GrpcPaginatedList`/`GrpcDataChunk` elsewhere in
@@ -177,6 +185,15 @@ message GetMutationsHistoryRequest {
   // enough information (e.g. `mutationCount` on the transaction header) to verify a transaction was
   // received in full.
   GrpcChangeCaptureContent content = 4;
+  // Identity of the catalog incarnation `sinceVersion`/`sinceIndex` was recorded on - the `catalogId` a client
+  // stored together with the position. Catalog versions mean something only within one incarnation: replacing,
+  // restoring or duplicating a catalog starts a different version sequence under the same name. When set and
+  // the session's catalog is a different incarnation, the stream fails with
+  // `ChangeCaptureResumePositionInvalidException` (reason `DIFFERENT_INCARNATION`) instead of streaming an
+  // unrelated version sequence - or, for a version the new incarnation has not reached yet, an empty one. If
+  // unset, no identity is checked. The streamed captures do not carry the identity themselves; it is the
+  // `catalogId` of the session the request was sent in.
+  GrpcUuid catalogId = 5;
 }
 
 // Response to GetMutationsHistory / GetMutationsHistoryForward request. The server sends one such message
@@ -204,6 +221,18 @@ message GrpcRegisterChangeCatalogCaptureRequest {
   // Whether delivered captures carry only mutation headers (`CHANGE_HEADER`, the default - proto3 zero
   // value - when this field is left unset) or full mutation bodies (`CHANGE_BODY`).
   GrpcChangeCaptureContent content = 4;
+  // Identity of the catalog incarnation `sinceVersion`/`sinceIndex` was recorded on - together they form the
+  // resume position of a consumer continuing a stream it consumed before. Catalog versions mean something only
+  // within one incarnation: replacing, restoring or duplicating a catalog starts a different version sequence
+  // under the same name, and a position from the previous one would otherwise wait - silently, with heartbeats
+  // flowing - for a version the new catalog may reach much later. When set and the session's catalog is a
+  // different incarnation, the stream fails before its acknowledgement with
+  // `ChangeCaptureResumePositionInvalidException` (reason `DIFFERENT_INCARNATION`). If unset, no identity is
+  // checked; a `sinceVersion` more than one version past the catalog is refused either way (reason
+  // `AHEAD_OF_CATALOG`). Servers that predate this field ignore it - a client recognises such a server by the
+  // absence of `GrpcRegisterChangeCatalogCaptureResponse.catalogId` on the acknowledgement and has to compare
+  // the identity itself.
+  GrpcUuid catalogId = 5;
 }
 
 // Request to GetTransactionOverview request.
@@ -272,8 +301,8 @@ message GrpcEntityCollectionChanges {
 // `CHANGE` (`capture` populated, `heartBeat` is not), or `HEARTBEAT` (`heartBeat` populated, `capture`
 // is not) - the periodic keep-alive sent while no matching mutation has occurred.
 message GrpcRegisterChangeCatalogCaptureResponse {
-  // Identification of the registered subscription. Present on every message, not just the initial
-  // acknowledgement.
+  // Identification of the registered subscription. Set on `ACKNOWLEDGEMENT` and `HEARTBEAT` messages (when a
+  // subscription id is available), unset on `CHANGE` messages.
   GrpcUuid uuid = 1;
   // The single mutation (CDC event) delivered by this message. Populated only when `responseType` is
   // `CHANGE`; unset otherwise.
@@ -284,6 +313,14 @@ message GrpcRegisterChangeCatalogCaptureResponse {
   // Heartbeat information. Populated when `responseType` is `ACKNOWLEDGEMENT` or `HEARTBEAT`; unset when
   // `responseType` is `CHANGE`.
   GrpcHeartBeat heartBeat = 4;
+  // Identity of the catalog incarnation the subscription is bound to - every capture of the stream belongs to
+  // its version sequence, so a consumer storing `capture.version`/`capture.index` as its resume position stores
+  // this value with it and passes it back as `GrpcRegisterChangeCatalogCaptureRequest.catalogId`. Populated
+  // when `responseType` is `ACKNOWLEDGEMENT` or `HEARTBEAT`; unset on `CHANGE` messages, whose captures
+  // belong to the incarnation the acknowledgement named. Its presence on the acknowledgement also tells the
+  // client that the server checked `GrpcRegisterChangeCatalogCaptureRequest.catalogId`; an acknowledgement
+  // without it comes from a server that predates the field and ignored the requested identity.
+  GrpcUuid catalogId = 5;
 }
 
 // Request to GetCatalogSchema request.
@@ -431,22 +468,21 @@ message GrpcStripList {
   int32 offset = 2;
 }
 
-// A page or strip of entities, in one of three representations (references, full sealed entities, or
-// binary entities) depending on what the query's `require` block asked for. Only one representation is
-// populated per response and only one of the two pagination descriptors below is set, matching whichever
+// A page or strip of entities, represented as references or full sealed entities depending on what the
+// query's `require` block asked for. Only one representation is populated per response and only one of
+// the two pagination descriptors below is set, matching whichever
 // paging requirement (`page()`/`strip()`) the query used.
 message GrpcDataChunk {
   // Entity references (type + primary key only, no content). Populated when the query's `require` block
-  // has no `entityFetch` requirement; `sealedEntities`/`binaryEntities` are then both empty.
+  // has no `entityFetch` requirement; `sealedEntities` is then empty.
   repeated GrpcEntityReference entityReferences = 1;
-  // Fully fetched entities in structured (non-binary) form. Populated when `require` has an `entityFetch`
-  // requirement and the session is not using the binary storage format; `entityReferences`/`binaryEntities`
-  // are then both empty.
+  // Fully fetched entities in structured form. Populated when `require` has an `entityFetch`
+  // requirement; `entityReferences` is then empty.
   repeated GrpcSealedEntity sealedEntities = 2;
-  // Fully fetched entities in the server's binary storage format, for clients that decode entities
-  // themselves. Populated when `require` has an `entityFetch` requirement and the session uses the binary
-  // storage format; `entityReferences`/`sealedEntities` are then both empty.
-  repeated GrpcBinaryEntity binaryEntities = 3;
+  // Field 3 carried entities in the binary entity form, removed together with binary entity support. Kept reserved
+  // rather than reused so an older peer never decodes a new field as binary entities.
+  reserved 3;
+  reserved "binaryEntities";
   // Exactly one of these is set, matching which paging requirement (`page()`/`strip()`) the query used.
   oneof chunk {
     // Set when the query used page-based paging (`page()`).
@@ -529,7 +565,8 @@ message GrpcEntityCollectionSizeResponse {
 
 // Request for Close, which commits or rollbacks the changes in the session and terminates it.
 message GrpcCloseRequest {
-  // Contains the requested commit behaviour
+  // Contains the requested commit behaviour. If omitted, the server uses the proto3 zero value,
+  // `WAIT_FOR_CONFLICT_RESOLUTION`.
   GrpcCommitBehavior commitBehaviour = 1;
   // Name of the catalog to which the session relates.
   string catalogName = 2;
@@ -666,7 +703,7 @@ message GrpcQueryUnsafeRequest {
 
 // Response to Query request.
 message GrpcQueryResponse {
-  // The fetched page or strip of entities (in whichever of the three representations the query's
+  // The fetched page or strip of entities (in whichever of the two representations the query's
   // `require` block asked for - see `GrpcDataChunk`).
   GrpcDataChunk recordPage = 1;
   // Extra results computed by `require` constraints beyond the entity page itself (facet summary,
@@ -676,40 +713,40 @@ message GrpcQueryResponse {
 }
 
 // Response for a query executed via QueryOne, i.e. expecting zero or one matching entity. At most one of
-// `entityReference`/`sealedEntity`/`binaryEntity` is populated. If an entity matched, which one is chosen
-// the same way as in `GrpcDataChunk`: no `entityFetch` requirement in the query's `require` block yields
-// `entityReference`; an `entityFetch` requirement yields `sealedEntity` (structured form) or `binaryEntity`
-// (binary storage form), depending on whether the session uses the binary storage format. If no entity
-// matched the query, all three fields are left unset - this is not an error.
+// `entityReference`/`sealedEntity` is populated. The populated field is chosen the same way as in
+// `GrpcDataChunk`: no `entityFetch` requirement in the query's `require` block yields
+// `entityReference`; an `entityFetch` requirement yields `sealedEntity`. If no entity matched the query,
+// both fields are left unset - this is not an error.
 message GrpcQueryOneResponse {
   // The matched entity as a reference (type + primary key only). See the message-level comment for when
-  // this field (vs. the other two) is populated.
+  // this field (vs. the other) is populated.
   GrpcEntityReference entityReference = 1;
-  // The matched entity, fully fetched in structured (non-binary) form. See the message-level comment for
-  // when this field (vs. the other two) is populated.
+  // The matched entity, fully fetched in structured form. See the message-level comment for
+  // when this field (vs. the other) is populated.
   GrpcSealedEntity sealedEntity = 2;
-  // The matched entity, fully fetched in the server's binary storage format. See the message-level comment
-  // for when this field (vs. the other two) is populated.
-  GrpcBinaryEntity binaryEntity = 3;
+  // Field 3 carried the entity in the binary entity form, removed together with binary entity support. Kept reserved
+  // rather than reused so an older peer never decodes a new field as a binary entity.
+  reserved 3;
+  reserved "binaryEntity";
 }
 
 // Response for a query executed via QueryList, i.e. expecting a flat list of matching entities (no paging
 // metadata - use plain `Query` via `GrpcQueryResponse` if paging is needed). Exactly one of
-// `entityReferences`/`sealedEntities`/`binaryEntities` is the active field, chosen the same way as in
+// `entityReferences`/`sealedEntities` is the active field, chosen the same way as in
 // `GrpcDataChunk`: no `entityFetch` requirement in the query's `require` block selects `entityReferences`;
-// an `entityFetch` requirement selects `sealedEntities` (structured form) or `binaryEntities` (binary
-// storage form), depending on whether the session uses the binary storage format. The other two fields are
-// always left empty; note the active field is itself also empty when zero entities matched.
+// an `entityFetch` requirement selects `sealedEntities`. The other field is always left empty;
+// note the active field is itself also empty when zero entities matched.
 message GrpcQueryListResponse {
   // Matched entities as references (type + primary key only). See the message-level comment for when this
-  // field (vs. the other two) is the active one.
+  // field (vs. the other) is the active one.
   repeated GrpcEntityReference entityReferences = 1;
-  // Matched entities, fully fetched in structured (non-binary) form. See the message-level comment for
-  // when this field (vs. the other two) is the active one.
+  // Matched entities, fully fetched in structured form. See the message-level comment for
+  // when this field (vs. the other) is the active one.
   repeated GrpcSealedEntity sealedEntities = 2;
-  // Matched entities, fully fetched in the server's binary storage format. See the message-level comment
-  // for when this field (vs. the other two) is the active one.
-  repeated GrpcBinaryEntity binaryEntities = 3;
+  // Field 3 carried entities in the binary entity form, removed together with binary entity support. Kept reserved
+  // rather than reused so an older peer never decodes a new field as binary entities.
+  reserved 3;
+  reserved "binaryEntities";
 }
 
 // Request for upserting (inserting/updating) an entity and returning it fetched in the richness

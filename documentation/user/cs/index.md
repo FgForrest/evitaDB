@@ -4,7 +4,7 @@ date: '11.5.2026'
 author: Ing. Jan Novotný
 proofreading: done
 translated: 'true'
-commit: '77da5b36c170430534ee4d9a4a2903da4de68555'
+commit: '4f4bf94120e5667bded014a2e6e81839c94d4a17'
 ---
 evitaDB pomáhá vývojářům vytvářet rychlé aplikace produktových katalogů, které jsou srdcem každého e-commerce webu.
 Katalogy pracují s hierarchickými strukturami, fasetovým vyhledáváním, vyhledáváním podle ceny, rozsahem, lokalizací a fulltextem.
@@ -119,7 +119,7 @@ Nicméně evitaDB je v současnosti ve verzi beta a stále probíhá intenzivní
    5. [Skrýt části menu kategorií](solve/render-category-menu.md#skrývání-částí-stromu-kategorií)
 3. [Filtrování produktů v kategorii](solve/render-products-in-category.md)
    1. [S fasetovým vyhledáváním](solve/render-products-in-category.md#filtrování-podle-facety)
-   2. [S cenovým filtrem](solve/render-products-in-category.md#filtrování-podle-ceny)
+   2. [S cenovým filtrem](solve/render-products-in-category.md#cenový-filtr)
 4. [Vykreslení referencované značky](solve/render-products-in-brand.md)
    1. [S výpisem produktů](solve/render-products-in-brand.md#výpis-produktů)
    2. [S výpisem zapojených kategorií](solve/render-products-in-brand.md#výpis-kategorií)

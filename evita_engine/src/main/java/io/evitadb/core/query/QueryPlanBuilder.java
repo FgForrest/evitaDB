@@ -36,6 +36,9 @@ import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.indexSelection.TargetIndexes;
 import io.evitadb.core.query.sort.NoSorter;
 import io.evitadb.core.query.sort.Sorter;
+import io.evitadb.index.Index;
+import io.evitadb.index.IndexActivity;
+import io.evitadb.index.usage.SchemaCapabilityUsage;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 
@@ -44,6 +47,7 @@ import javax.annotation.Nullable;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 
 import static java.util.Optional.ofNullable;
 
@@ -74,10 +78,10 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 	@Nonnull
 	@Getter private final TargetIndexes<?> targetIndexes;
 	/**
-	 * Optional visitor that collected information about target entities so that they can
-	 * be fetched upfront and filtered/ordered by their properties.
+	 * Collects information about entities that can be prefetched for filtering or sorting.
+	 * A builder used only to check constraints has no prefetch visitor.
 	 */
-	@Nonnull
+	@Nullable
 	@Getter private final PrefetchFormulaVisitor prefetchFormulaVisitor;
 	/**
 	 * The sorters that is responsible for ordering the filtered results.
@@ -98,10 +102,28 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 	@Getter private Collection<ExtraResultProducer> extraResultProducers = Collections.emptyList();
 
 	/**
-	 * Returns empty query plan.
+	 * Returns empty query plan - the answer to a query the index selection proved to match nothing.
+	 *
+	 * Such a query uses no index, so no index counts it as queried, but it still counts the schema capabilities it
+	 * requested ({@link SchemaCapabilityUsage}): its constraints were checked by
+	 * {@link QueryPlanner#planOverEmptyIndexes} exactly as they are translated where the entities exist, and dropping
+	 * any flag they needed would break the query.
+	 * The drain counts them once per logical query, the same as {@link #build()} does - a query is answered either by
+	 * this plan or by a built one, never by both, and what a plan of a nested query counted already is not counted
+	 * again (see {@link QueryPlanningContext#drainRequestedCapabilitiesToCount()}).
+	 *
+	 * @param queryContext planning context of the query, holding the capabilities its check accumulated
+	 * @return the plan producing no entity
 	 */
 	@Nonnull
 	public static QueryPlan empty(@Nonnull QueryPlanningContext queryContext) {
+		final List<SchemaCapabilityUsage> requestedCapabilities = queryContext.drainRequestedCapabilitiesToCount();
+		if (!requestedCapabilities.isEmpty()) {
+			final long now = System.currentTimeMillis();
+			for (SchemaCapabilityUsage requestedCapability : requestedCapabilities) {
+				requestedCapability.recordRequested(now);
+			}
+		}
 		return new QueryPlan(
 			queryContext,
 			"None",
@@ -176,20 +198,81 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 
 	/**
 	 * Creates a final query plan instance.
+	 *
+	 * This is also where the winning index set is counted as **queried** ({@link IndexActivity}). The seam is here
+	 * rather than on {@link QueryPlan} because this is the last point that still holds the index *instances*, which
+	 * the plan itself does not - it carries only their description string. A query answered without any index at all
+	 * goes through {@link #empty(QueryPlanningContext)} instead and correctly counts no index.
+	 *
+	 * **One increment means "the planner handed this plan back", not "this plan produced a response".** The set counted
+	 * is the one that won the cost comparison, and a losing variant is normally never built - but two callers build a
+	 * plan only to take a single piece off it: `ReferencedEntityFetcher` reads `getSorters()` when references are
+	 * ordered by a referenced entity's property, and `HavingTranslatorHelper` reads `getFilter()`. Both count, and that
+	 * is the intended reading - the sorter and the formula do run against those very indexes.
+	 *
+	 * **Under the two verification debug modes one query counts an index repeatedly, and counts losing candidates
+	 * too.** With {@link io.evitadb.api.query.require.DebugMode#VERIFY_ALTERNATIVE_INDEX_RESULTS} or
+	 * {@link io.evitadb.api.query.require.DebugMode#VERIFY_POSSIBLE_CACHING_TREES} enabled,
+	 * {@link QueryPlanner#verifyConsistentResultsInAllPlans} builds and executes the preferred plan, every alternative
+	 * and every cacheable variant, after which the preferred plan is built once more to be returned. Those plans
+	 * genuinely execute against the indexes they name, so the extra increments are work performed rather than a
+	 * miscount, and are left standing; exact arithmetic on these readings simply requires a session with no
+	 * verification debug mode enabled.
+	 *
+	 * This is also where the schema capabilities the query asked for are counted as **requested**
+	 * ({@link SchemaCapabilityUsage}), and the two readings deliberately behave differently under those debug modes.
+	 * The capability side counts **once per logical query regardless**, because
+	 * {@link QueryPlanningContext#drainRequestedCapabilitiesToCount()} hands the accumulator over and leaves the
+	 * context holding nothing - every further build of that same query finds an empty list - and leaves out what
+	 * another plan of the same logical query, a nested query planned with it or by its fetch, counted already. That
+	 * difference is not an
+	 * inconsistency: an index counts a physical read that genuinely happened again, while a capability counts a
+	 * question the query asked, and asking it a second time to verify the answer does not make it a second question.
+	 * The empty-plan short-circuit {@link #empty(QueryPlanningContext)} counts the capabilities but no index. It is
+	 * taken when index selection comes back empty, and the constraints of such a query are translated only to be
+	 * checked - over empty indexes, by {@link QueryPlanner#planOverEmptyIndexes} - in a pass whose plan is thrown away.
+	 * What that translation accumulates is drained by the empty plan instead, because the query asked for it all the
+	 * same: counting it nowhere would make a flag only such queries use look dead.
+	 *
+	 * The cost is `O(winning set)` volatile increments plus one per distinct capability the query named, both bounded
+	 * from below by the reads the query is about to perform on those very indexes.
+	 *
+	 * @return the executable query plan
 	 */
 	@Nonnull
 	public QueryPlan build() {
+		final PrefetchFormulaVisitor prefetch = Objects.requireNonNull(
+			this.prefetchFormulaVisitor, "A builder checking constraints cannot build a query plan."
+		);
 		ofNullable(this.queryContext.getQueryFinishedEvent())
 			.ifPresent(FinishedEvent::startExecuting);
+		final List<? extends Index<?>> winningIndexes = this.targetIndexes.getIndexes();
+		final List<SchemaCapabilityUsage> requestedCapabilities = this.queryContext.drainRequestedCapabilitiesToCount();
+		if (!winningIndexes.isEmpty() || !requestedCapabilities.isEmpty()) {
+			// one instant for both readings, so a single query cannot stamp them with two different moments
+			final long now = System.currentTimeMillis();
+			for (final Index<?> index : winningIndexes) {
+				// absent on a server that does not track usage statistics - no holder was ever allocated for the index
+				final IndexActivity activity = index.getActivity();
+				if (activity != null) {
+					activity.recordQuery(now);
+				}
+			}
+			// the holders were resolved while the schema was being looked up anyway, so this is an increment per
+			// distinct capability the query named - no lookup, no hashing, no allocation
+			for (SchemaCapabilityUsage requestedCapability : requestedCapabilities) {
+				requestedCapability.recordRequested(now);
+			}
+		}
 		// propagate all collected requirements to the prefetch formula visitor
-		this.prefetchFormulaVisitor.addRequirement(
+		prefetch.addRequirement(
 			this.queryContext.getRequirementsToPrefetch()
 		);
 		return new QueryPlan(
 			this.queryContext,
 			this.targetIndexes.getIndexDescription(),
 			this.filterFormula,
-			this.prefetchFormulaVisitor.createPrefetcherIfNeededOrWorthwhile().orElse(null),
+			prefetch.createPrefetcherIfNeededOrWorthwhile().orElse(null),
 			this.sorters == null || this.sorters.isEmpty() ? List.of(NoSorter.INSTANCE) : this.sorters,
 			this.slicer,
 			this.extraResultProducers

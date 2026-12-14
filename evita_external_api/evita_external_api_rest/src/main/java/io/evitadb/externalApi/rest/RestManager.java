@@ -26,11 +26,14 @@ package io.evitadb.externalApi.rest;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.linecorp.armeria.server.HttpService;
 import io.evitadb.api.CatalogContract;
+import io.evitadb.api.CatalogState;
+import io.evitadb.api.exception.CatalogGoingLiveException;
 import io.evitadb.api.exception.CatalogRequiresUpgradeException;
 import io.evitadb.api.requestResponse.cdc.ChangeCaptureContent;
 import io.evitadb.api.requestResponse.cdc.ChangeSystemCaptureCriteria;
 import io.evitadb.api.requestResponse.cdc.ChangeSystemCaptureRequest;
 import io.evitadb.core.Evita;
+import io.evitadb.externalApi.api.system.management.TaskStatusWatcher;
 import io.evitadb.core.catalog.UnusableCatalog;
 import io.evitadb.exception.EvitaInternalError;
 import io.evitadb.externalApi.configuration.HeaderOptions;
@@ -54,15 +57,17 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
-import static io.evitadb.utils.CollectionUtils.createHashMap;
-import static io.evitadb.utils.CollectionUtils.createHashSet;
+import static io.evitadb.utils.CollectionUtils.createConcurrentHashMap;
 
 /**
  * Creates REST endpoints for particular Evita catalogs according generated OpenAPI schema.
@@ -88,6 +93,10 @@ public class RestManager {
 	 * REST specific options.
 	 */
 	@Nonnull private final RestOptions restOptions;
+	/**
+	 * Server-wide bridge pushing status changes of server tasks to subscribers.
+	 */
+	@Nonnull private final TaskStatusWatcher taskStatusWatcher;
 
 	/**
 	 * REST specific endpoint router.
@@ -96,23 +105,60 @@ public class RestManager {
 	/**
 	 * All registered catalogs
 	 */
-	@Nonnull private final Set<String> registeredCatalogs = createHashSet(20);
+	@Nonnull private final Set<String> registeredCatalogs = Collections.newSetFromMap(createConcurrentHashMap(20));
 
 	/**
-	 * Completable future that is completed when all initial catalogs are registered.
+	 * Catalogs whose latest attempted publication failed. A successful registration or refresh removes the catalog.
+	 */
+	@Nonnull private final Set<String> failedCatalogs = Collections.newSetFromMap(createConcurrentHashMap(20));
+
+	/**
+	 * Catalogs this manager owes no publication for, because they were already active when it subscribed to catalog
+	 * events and their announcement may have preceded the subscription.
+	 */
+	@Nonnull private final Set<String> catalogsNotOwed = Collections.newSetFromMap(createConcurrentHashMap(20));
+
+	/**
+	 * Whether the system change capture subscription has terminated.
+	 */
+	private volatile boolean catalogRoutingSubscriptionAbandoned;
+
+	/**
+	 * Tracks completion of the initial engine catalog loads for logging.
 	 */
 	private final CompletableFuture<Void> fullyInitialized;
 
 	@Nullable private SystemBuildStatistics systemBuildStatistics;
-	@Nonnull private final Map<String, CatalogBuildStatistics> catalogBuildStatistics = createHashMap(20);
+	/**
+	 * Build statistics of each registered catalog, keyed by catalog name. Concurrent, because live system change
+	 * capture callbacks add and remove catalogs on the capture executor while {@link #emitObservabilityEvents()}
+	 * iterates them on the thread initializing the web API server, for example when an embedded engine is still
+	 * loading catalogs. Mutations committed before the subscription do not overlap: they are replayed synchronously
+	 * on the subscribing thread.
+	 */
+	@Nonnull private final Map<String, CatalogBuildStatistics> catalogBuildStatistics = createConcurrentHashMap(20);
 
-	public RestManager(@Nonnull Evita evita, @Nonnull HeaderOptions headerOptions, @Nonnull RestOptions restOptions) {
+	/**
+	 * Creates this manager, subscribes to catalog changes and publishes the system API.
+	 *
+	 * @param evita engine serving the API
+	 * @param headerOptions HTTP header configuration
+	 * @param restOptions endpoint configuration
+	 * @param taskStatusWatcher server-wide bridge pushing status changes of server tasks
+	 */
+	public RestManager(
+		@Nonnull Evita evita,
+		@Nonnull HeaderOptions headerOptions,
+		@Nonnull RestOptions restOptions,
+		@Nonnull TaskStatusWatcher taskStatusWatcher
+	) {
 		this.evita = evita;
+		this.taskStatusWatcher = taskStatusWatcher;
 		this.headerOptions = headerOptions;
 		this.restOptions = restOptions;
 
 		final ObjectMapper objectMapper = new ObjectMapper();
-		this.restRouter = new RestRouter(objectMapper, headerOptions, restOptions);
+		this.restRouter = new RestRouter(objectMapper, headerOptions);
 
 		// listen to any evita catalog changes — explicitly opt into BOTH areas:
 		// `ENGINE` carries durable WAL-replicated engine mutations (catalog schema create /
@@ -131,6 +177,13 @@ public class RestManager {
 				.build()
 		)
 			.subscribe(new SystemRestRefreshingObserver(this));
+
+		// Already active catalogs can have published their live-tail event before this subscription was installed.
+		for (final CatalogContract catalog : this.evita.getCatalogs()) {
+			if (catalog.getCatalogState().isActive()) {
+				this.catalogsNotOwed.add(catalog.getName());
+			}
+		}
 
 		// register initial endpoints
 		registerSystemApi();
@@ -158,12 +211,55 @@ public class RestManager {
 	}
 
 	/**
+	 * Reports whether this manager has settled the catalog's routing obligation.
+	 *
+	 * @param catalogName name whose routing is being checked
+	 * @return true if the route is registered, publication failed, this manager owes no publication, or the catalog
+	 *         event subscription has terminated
+	 */
+	public boolean isCatalogRoutingSettled(@Nonnull String catalogName) {
+		return this.catalogRoutingSubscriptionAbandoned || this.catalogsNotOwed.contains(catalogName) ||
+			this.failedCatalogs.contains(catalogName) || this.registeredCatalogs.contains(catalogName);
+	}
+
+	/**
+	 * Records termination of the catalog routing subscription.
+	 *
+	 * @param failure error that terminated the subscription, or null for normal completion
+	 */
+	public void catalogRoutingSubscriptionTerminated(@Nullable Throwable failure) {
+		this.catalogRoutingSubscriptionAbandoned = true;
+		if (failure != null) {
+			final List<String> unpublishedCatalogs = this.evita.getCatalogs().stream()
+				.filter(catalog -> catalog.getCatalogState().isActive())
+				.map(CatalogContract::getName)
+				.filter(name -> !this.registeredCatalogs.contains(name))
+				.sorted()
+				.toList();
+			log.error("REST catalog routing subscription failed. Active catalogs REST has not activated: {}",
+				unpublishedCatalogs, failure);
+		}
+	}
+
+	/**
 	 * Returns whether the given catalog already has REST endpoints registered with this manager.
 	 * Used by the system CDC observer to decide between a first-time `registerCatalog` and a
 	 * subsequent `refreshCatalog` when handling a `CatalogInstalledIntoLiveView` host event.
 	 */
 	public boolean isCatalogRegistered(@Nonnull String catalogName) {
 		return this.registeredCatalogs.contains(catalogName);
+	}
+
+	/**
+	 * Returns the current engine state under a catalog name, which may be ahead of a queued host event.
+	 * The system observer uses this to preserve endpoints of a later active catalog incarnation.
+	 *
+	 * @param catalogName name whose current binding is inspected
+	 * @return current catalog state, or empty when the name no longer exists
+	 */
+	@Nonnull
+	public Optional<CatalogState> getCatalogState(@Nonnull String catalogName) {
+		return this.evita.getCatalogState(catalogName);
 	}
 
 	@Nonnull
@@ -180,7 +276,8 @@ public class RestManager {
 		final SystemRestBuilder systemRestBuilder = new SystemRestBuilder(
 			this.restOptions,
 			this.headerOptions,
-			this.evita
+			this.evita,
+			this.taskStatusWatcher
 		);
 		final long schemaBuildStartTime = System.currentTimeMillis();
 		final Rest api = systemRestBuilder.build();
@@ -199,7 +296,16 @@ public class RestManager {
 	}
 
 	/**
-	 * Register REST endpoints for new catalog.
+	 * Builds and publishes the REST endpoints for a catalog. An unusable catalog is skipped and stays owed. A failed
+	 * build marks the catalog's publication failed, which settles its routing until a later registration or refresh
+	 * succeeds: an internal error is logged and the partial registration cleaned up, any other failure propagates.
+	 * A {@link CatalogGoingLiveException} propagates without the mark and leaves the catalog owed; the host event that
+	 * announces the live catalog triggers its publication.
+	 *
+	 * @param catalogName name of the catalog to publish
+	 * @return true when published, false when skipped or publication failed with an internal error
+	 * @throws RestInternalError when the catalog is already registered
+	 * @throws CatalogGoingLiveException when access is interrupted by the catalog going live
 	 */
 	public boolean registerCatalog(@Nonnull String catalogName) {
 		final CatalogContract catalog = this.evita.getCatalogInstanceOrThrowException(catalogName);
@@ -220,8 +326,8 @@ public class RestManager {
 			final Rest api = catalogRestBuilder.build();
 			final long schemaBuildDuration = System.currentTimeMillis() - schemaBuildStartTime;
 
-			this.registeredCatalogs.add(catalogName);
 			this.restRouter.registerCatalogApi(catalogName, api);
+			this.registeredCatalogs.add(catalogName);
 			final long instanceBuildDuration = System.currentTimeMillis() - instanceBuildStartTime;
 
 			// build metrics
@@ -236,15 +342,23 @@ public class RestManager {
 				api.openApi().getPaths().size()
 			);
 			this.catalogBuildStatistics.put(catalogName, buildStatistics);
+			this.failedCatalogs.remove(catalogName);
 			return true;
+		} catch (CatalogGoingLiveException ex) {
+			throw ex;
 		} catch (EvitaInternalError ex) {
+			this.failedCatalogs.add(catalogName);
 			// log and skip the catalog entirely
 			log.error("Catalog `" + catalogName + "` is corrupted and will not accessible by REST API.", ex);
 
-			// cleanup corrupted paths
+			// cleanup corrupted paths and registration bookkeeping
+			this.registeredCatalogs.remove(catalogName);
 			this.restRouter.unregisterCatalogApi(catalogName);
 			this.catalogBuildStatistics.remove(catalogName);
 			return false;
+		} catch (Throwable ex) {
+			this.failedCatalogs.add(catalogName);
+			throw ex;
 		}
 	}
 
@@ -260,7 +374,15 @@ public class RestManager {
 	}
 
 	/**
-	 * Update REST endpoints and OpenAPI schema of catalog.
+	 * Update REST endpoints and OpenAPI schema of catalog. The new endpoints replace the old ones in one step once they
+	 * are built, so a build failure propagates and leaves the previous endpoints serving. Any failure other than a
+	 * {@link CatalogGoingLiveException} also marks the catalog's publication failed, which settles its routing even if
+	 * the caller then withdraws the endpoints; a successful rebuild clears the mark. A catalog that is not registered
+	 * yet is registered by {@link #registerCatalog(String)} instead.
+	 *
+	 * @param catalogName name of the catalog to refresh or register
+	 * @return true when the catalog's endpoints are published afterwards, false only when the fallback registration
+	 *         skipped the catalog or failed with an internal error
 	 */
 	public boolean refreshCatalog(@Nonnull String catalogName) {
 		if (!this.registeredCatalogs.contains(catalogName)) {
@@ -270,6 +392,25 @@ public class RestManager {
 			return registerCatalog(catalogName);
 		}
 
+		try {
+			this.rebuildCatalogApi(catalogName);
+			this.failedCatalogs.remove(catalogName);
+			return true;
+		} catch (CatalogGoingLiveException ex) {
+			throw ex;
+		} catch (Throwable ex) {
+			this.failedCatalogs.add(catalogName);
+			throw ex;
+		}
+	}
+
+	/**
+	 * Rebuilds the REST API of a registered catalog, swaps it in behind its existing endpoints and refreshes its
+	 * build statistics.
+	 *
+	 * @param catalogName name of the registered catalog
+	 */
+	private void rebuildCatalogApi(@Nonnull String catalogName) {
 		final long instanceBuildStartTime = System.currentTimeMillis();
 
 		final CatalogContract catalog = this.evita.getCatalogInstanceOrThrowException(catalogName);
@@ -278,8 +419,7 @@ public class RestManager {
 		final Rest newApi = catalogRestBuilder.build();
 		final long schemaBuildDuration = System.currentTimeMillis() - schemaBuildStartTime;
 
-		this.restRouter.unregisterCatalogApi(catalogName);
-		this.restRouter.registerCatalogApi(catalogName, newApi);
+		this.restRouter.refreshCatalogApi(catalogName, newApi);
 		final long instanceBuildDuration = System.currentTimeMillis() - instanceBuildStartTime;
 
 		// build metrics
@@ -294,8 +434,6 @@ public class RestManager {
 			countOpenApiSchemaLines(newApi.openApi()),
 			newApi.openApi().getPaths().size()
 		);
-
-		return true;
 	}
 
 	/**
@@ -320,7 +458,10 @@ public class RestManager {
 			this.systemBuildStatistics.markAsReported();
 		}
 
-		this.catalogBuildStatistics.keySet().forEach(this::emitObservabilityEvents);
+		// iterate the entries rather than looking each key up: a catalog may be removed concurrently, see the field
+		for (final Map.Entry<String, CatalogBuildStatistics> entry : this.catalogBuildStatistics.entrySet()) {
+			emitCatalogBuiltEvent(entry.getKey(), entry.getValue());
+		}
 	}
 
 	/**
@@ -333,7 +474,19 @@ public class RestManager {
 			buildStatistics != null,
 			() -> new RestInternalError("No build statistics found for catalog `" + catalogName + "`.")
 		);
+		emitCatalogBuiltEvent(catalogName, buildStatistics);
+	}
 
+	/**
+	 * Emits the build event of a catalog's REST API from its build statistics.
+	 *
+	 * @param catalogName     name of the catalog the statistics belong to
+	 * @param buildStatistics statistics of the catalog's latest build
+	 */
+	private static void emitCatalogBuiltEvent(
+		@Nonnull String catalogName,
+		@Nonnull CatalogBuildStatistics buildStatistics
+	) {
 		new BuiltEvent(
 			catalogName,
 			RestInstanceType.CATALOG,

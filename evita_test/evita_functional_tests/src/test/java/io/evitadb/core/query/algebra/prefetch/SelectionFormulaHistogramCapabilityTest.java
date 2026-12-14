@@ -60,6 +60,7 @@ import static io.evitadb.test.TestTags.PRICE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -179,7 +180,7 @@ class SelectionFormulaHistogramCapabilityTest {
 		/**
 		 * Empty-merge branch: when every inner accessor exposes empty per-inner-record records, the
 		 * merged array has length 0 and `SelectionFormula.getFilteredPriceRecordsForHistogram` returns
-		 * the shared {@link FilteredPriceRecords#EMPTY} singleton. Two flag-on LPs sharing the same
+		 * the shared {@link ResolvedFilteredPriceRecords#EMPTY} singleton. Two flag-on LPs sharing the same
 		 * empty input drive the size>=2 branch through the empty-result path.
 		 */
 		@Test
@@ -200,7 +201,7 @@ class SelectionFormulaHistogramCapabilityTest {
 			// size>=2 branch — merged.length == 0 short-circuits to the shared empty singleton instead
 			// of allocating a fresh ResolvedFilteredPriceRecords; this is the only legitimate use of the
 			// EMPTY singleton on the histogram path
-			assertSame(FilteredPriceRecords.EMPTY, actual);
+			assertSame(ResolvedFilteredPriceRecords.EMPTY, actual);
 		}
 
 		/**
@@ -227,7 +228,7 @@ class SelectionFormulaHistogramCapabilityTest {
 
 			// must produce a non-null FilteredPriceRecords instance — either the EMPTY singleton (when
 			// merged.length == 0) or a freshly allocated ResolvedFilteredPriceRecords carrying the merge
-			final boolean validShape = actual == FilteredPriceRecords.EMPTY
+			final boolean validShape = actual == ResolvedFilteredPriceRecords.EMPTY
 				|| actual instanceof ResolvedFilteredPriceRecords;
 			assertTrue(validShape, "merge must return EMPTY singleton or ResolvedFilteredPriceRecords");
 		}
@@ -344,11 +345,10 @@ class SelectionFormulaHistogramCapabilityTest {
 	}
 
 	/**
-	 * Wraps the supplied {@link SelectionFormula} in a minimal {@link QueryExecutionContext} so its
-	 * `getFilteredPriceRecords(...)` fallback branch can run in unit tests without spinning up the full
-	 * engine. The context is non-prefetch (so the fallback follows the delegate path) and uses a Mockito
-	 * mock for the {@link QueryPlanningContext} pointer because the only thing the formula reads is the
-	 * `getPrefetchedEntities()` accessor on the execution context itself.
+	 * Initializes the formula with a real, non-prefetch {@link QueryExecutionContext}, so that it follows its
+	 * delegate path. A mocked execution would not do: it hands out an empty list of prefetched entities instead
+	 * of `null` and silently routes the formula to its prefetch branch. The planning context is a mock because
+	 * the formula never reads it.
 	 *
 	 * @param formula the {@link SelectionFormula} to initialise before exercising its fallback branches
 	 */
@@ -359,8 +359,11 @@ class SelectionFormulaHistogramCapabilityTest {
 			null,
 			(aClass, sealedEntity) -> {
 				throw new UnsupportedOperationException();
-			}
-		);
+			},
+			false
+		) {};
+		// the formula takes its delegate path exactly when no entities were prefetched
+		assertNull(context.getPrefetchedEntities(), "A non-prefetch execution has no prefetched entities!");
 		formula.initialize(context);
 	}
 

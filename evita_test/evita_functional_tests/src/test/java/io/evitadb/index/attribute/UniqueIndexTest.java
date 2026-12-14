@@ -25,7 +25,7 @@ package io.evitadb.index.attribute;
 
 import io.evitadb.api.exception.UniqueValueViolationException;
 import io.evitadb.core.buffer.TrappedChanges;
-import io.evitadb.core.query.algebra.Formula;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.spi.store.catalog.persistence.storageParts.StoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.UniqueIndexStoragePart;
@@ -36,8 +36,14 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import javax.annotation.Nonnull;
 import java.io.Serial;
 import java.io.Serializable;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static io.evitadb.utils.AssertionUtils.assertStateAfterCommit;
@@ -54,7 +60,7 @@ import static io.evitadb.test.TestTags.ATTRIBUTE;
 @Tag(INDEXING)
 @Tag(ATTRIBUTE)
 class UniqueIndexTest {
-	private final UniqueIndex tested = new OwnerUniqueIndex(Entities.PRODUCT, new AttributeIndexKey(null, "whatever", null), String.class);
+	private final UniqueIndex tested = new OwnerUniqueIndex(Entities.PRODUCT, new AttributeIndexKey(null, "whatever", null), String.class, 0);
 
 	@Test
 	void shouldRegisterUniqueValueAndRetrieveItBack() {
@@ -67,6 +73,19 @@ class UniqueIndexTest {
 	void shouldFailToRegisterDuplicateValues() {
 		this.tested.registerUniqueKey("A", 1);
 		assertThrows(UniqueValueViolationException.class, () -> this.tested.registerUniqueKey("A", 2));
+	}
+
+	@Test
+	void shouldFailToRegisterValueTheSameRecordAlreadyOwns() {
+		// the key carries no locale, so a record's repeat arrives from another locale - a second occurrence of the
+		// value; tolerating it left one entry for two registrations, and unregistering either lost the other
+		this.tested.registerUniqueKey("A", 1);
+		assertThrows(UniqueValueViolationException.class, () -> this.tested.registerUniqueKey("A", 1));
+		// the refusal left the single entry alone rather than recording a second registration
+		assertEquals(1, this.tested.size());
+		assertEquals(1, this.tested.getDistinctValueCount());
+		assertEquals(1, this.tested.unregisterUniqueKey("A", 1));
+		assertNull(this.tested.getRecordIdByUniqueValue("A"));
 	}
 
 	@Test
@@ -108,12 +127,12 @@ class UniqueIndexTest {
 				Entities.PRODUCT,
 				new AttributeIndexKey(null, "code", null),
 				String.class
-			);
+			, 0);
 			final UniqueIndex second = new OwnerUniqueIndex(
 				Entities.PRODUCT,
 				new AttributeIndexKey(null, "code", null),
 				String.class
-			);
+			, 0);
 
 			// stable — same value on repeated calls
 			assertEquals(first.getId(), first.getId());
@@ -128,7 +147,7 @@ class UniqueIndexTest {
 				Entities.PRODUCT,
 				new AttributeIndexKey(null, "code", null),
 				String.class
-			);
+			, 0);
 			index.registerUniqueKey("pre-existing", 100);
 
 			assertStateAfterCommit(
@@ -158,7 +177,7 @@ class UniqueIndexTest {
 				Entities.PRODUCT,
 				new AttributeIndexKey(null, "code", null),
 				String.class
-			);
+			, 0);
 			index.registerUniqueKey("A", 1);
 
 			// rollback implicitly calls removeLayer on nested producers
@@ -185,7 +204,7 @@ class UniqueIndexTest {
 				Entities.PRODUCT,
 				new AttributeIndexKey(null, "code", null),
 				String.class
-			);
+			, 0);
 
 			assertStateAfterCommit(
 				index,
@@ -194,12 +213,12 @@ class UniqueIndexTest {
 					original.registerUniqueKey("Y", 20);
 				},
 				(original, committed) -> {
-					// committed must carry map, bitmap, and dirty state
+					// committed must carry the value tree and the dirty state
 					assertEquals(10, committed.getRecordIdByUniqueValue("X"));
 					assertEquals(20, committed.getRecordIdByUniqueValue("Y"));
 					assertArrayEquals(
 						new int[]{10, 20},
-						committed.getRecordIds().getArray()
+						UniqueIndexTestSupport.ownerRecordIds(committed)
 					);
 					assertEquals(2, committed.size());
 				}
@@ -213,7 +232,7 @@ class UniqueIndexTest {
 				Entities.PRODUCT,
 				new AttributeIndexKey(null, "code", null),
 				String.class
-			);
+			, 0);
 
 			assertStateAfterCommit(
 				index,
@@ -229,7 +248,7 @@ class UniqueIndexTest {
 				Entities.PRODUCT,
 				new AttributeIndexKey(null, "code", null),
 				String.class
-			);
+			, 0);
 
 			assertStateAfterCommit(
 				index,
@@ -247,7 +266,7 @@ class UniqueIndexTest {
 				Entities.PRODUCT,
 				new AttributeIndexKey(null, "code", null),
 				String.class
-			);
+			, 0);
 
 			final AtomicReference<UniqueIndex> committedRef = new AtomicReference<>();
 
@@ -280,7 +299,7 @@ class UniqueIndexTest {
 				Entities.PRODUCT,
 				new AttributeIndexKey(null, "code", null),
 				String.class
-			);
+			, 0);
 			index.registerUniqueKey("X", 10);
 			index.registerUniqueKey("Y", 20);
 
@@ -302,7 +321,7 @@ class UniqueIndexTest {
 					assertEquals(2, original.size());
 					assertArrayEquals(
 						new int[]{10, 20},
-						original.getRecordIds().getArray()
+						UniqueIndexTestSupport.ownerRecordIds(original)
 					);
 				}
 			);
@@ -310,89 +329,171 @@ class UniqueIndexTest {
 	}
 
 	/**
-	 * Tests for formula memoization and cache invalidation in {@link UniqueIndex}.
+	 * Tests for the record count the index statistics read through {@link UniqueIndex#size()}.
 	 */
 	@Nested
-	@DisplayName("Formula and memoization")
-	class FormulaAndMemoizationTest {
+	@DisplayName("Record count")
+	class RecordCountTest {
 
 		@Test
-		@DisplayName("getRecordIdsFormula() hands out a fresh formula that tracks mutations (T8)")
-		void shouldReturnFreshFormulaTrackingMutations() {
+		@DisplayName("a record owning several values is counted once")
+		void shouldCountRecordOwningSeveralValuesOnce() {
 			final UniqueIndex index = new OwnerUniqueIndex(
 				Entities.PRODUCT,
 				new AttributeIndexKey(null, "code", null),
 				String.class
-			);
-			index.registerUniqueKey("A", 1);
+			, 0);
+			// the key carries no locale, so record 1 owns its english and its german value in this one index
+			index.registerUniqueKey("en-A", 1);
+			index.registerUniqueKey("de-A", 1);
+			index.registerUniqueKey("en-B", 2);
 
-			// a formula node carries per-query state once a plan initializes it, so an index-lifetime structure
-			// must never hand out the same instance twice - see OwnerUniqueIndex#getRecordIdsFormula
-			final Formula first = index.getRecordIdsFormula();
-			final Formula second = index.getRecordIdsFormula();
-			assertNotSame(first, second);
-			assertArrayEquals(new int[]{1}, second.compute().getArray());
-
-			// a mutation is picked up by the next formula handed out
-			index.registerUniqueKey("B", 2);
-			final Formula afterMutation = index.getRecordIdsFormula();
-			assertNotSame(first, afterMutation);
-			assertArrayEquals(new int[]{1, 2}, afterMutation.compute().getArray());
+			assertEquals(3, index.getDistinctValueCount());
+			assertEquals(2, index.size());
 		}
 
 		@Test
-		@DisplayName("getRecordIdsFormula() reflects an unregister in the next formula handed out")
-		void shouldReflectUnregisterInNextFormula() {
+		@DisplayName("a record stays counted while it holds any value")
+		void shouldKeepCountingRecordAfterOneOfItsValuesIsRemoved() {
 			final UniqueIndex index = new OwnerUniqueIndex(
 				Entities.PRODUCT,
 				new AttributeIndexKey(null, "code", null),
 				String.class
-			);
-			index.registerUniqueKey("A", 1);
-			index.registerUniqueKey("B", 2);
+			, 0);
+			// the same shape as a type-level index, whose record is a partition several owners' values map to
+			index.registerUniqueKey("en-A", 1);
+			index.registerUniqueKey("de-A", 1);
+			index.registerUniqueKey("en-B", 2);
 
-			final Formula before = index.getRecordIdsFormula();
-			assertArrayEquals(new int[]{1, 2}, before.compute().getArray());
+			index.unregisterUniqueKey("en-A", 1);
 
-			index.unregisterUniqueKey("A", 1);
-			final Formula after = index.getRecordIdsFormula();
-			assertNotSame(before, after);
-			assertArrayEquals(new int[]{2}, after.compute().getArray());
+			assertEquals(2, index.getDistinctValueCount());
+			assertEquals(2, index.size(), "record 1 still owns `de-A` and must still be counted");
+
+			index.unregisterUniqueKey("de-A", 1);
+			assertEquals(1, index.size(), "record 1 owns nothing any more");
 		}
 
 		@Test
-		@DisplayName("getRecordIdsFormula() during open transaction with dirty flag returns fresh formula")
-		void shouldReturnFreshFormulaInDirtyTransaction() {
+		@DisplayName("the committed index counts a record holding a value after one of its values is removed")
+		void shouldCountExactlyAfterCommit() {
 			final UniqueIndex index = new OwnerUniqueIndex(
 				Entities.PRODUCT,
 				new AttributeIndexKey(null, "code", null),
 				String.class
-			);
-			index.registerUniqueKey("A", 1);
+			, 0);
+			index.registerUniqueKey("en-A", 1);
+			index.registerUniqueKey("de-A", 1);
 
-			// cache formula before transaction
-			final Formula cachedBefore = index.getRecordIdsFormula();
+			assertStateAfterCommit(
+				index,
+				original -> original.unregisterUniqueKey("en-A", 1),
+				(original, committed) -> {
+					assertEquals(1, committed.size());
+					assertArrayEquals(new int[]{1}, UniqueIndexTestSupport.ownerRecordIds(committed));
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("a transaction's changes are counted inside it and leave the baseline count untouched")
+		void shouldCountTransactionalChangesOnlyInsideTheTransaction() {
+			final UniqueIndex index = createIndexWithRecordOwningTwoValues();
 
 			assertStateAfterCommit(
 				index,
 				original -> {
-					original.registerUniqueKey("B", 2);
-					// inside a dirty transaction, formula should reflect changes
-					final Formula inTx = original.getRecordIdsFormula();
-					assertArrayEquals(
-						new int[]{1, 2},
-						inTx.compute().getArray()
-					);
+					original.unregisterUniqueKey("en-A", 1);
+					original.registerUniqueKey("en-C", 3);
+					// record 1 still owns `de-A`, and record 3 joins records 1 and 2
+					assertEquals(3, original.size());
 				},
 				(original, committed) -> {
-					// committed index should provide a formula with both records
-					final Formula committedFormula = committed.getRecordIdsFormula();
-					assertArrayEquals(
-						new int[]{1, 2},
-						committedFormula.compute().getArray()
-					);
+					assertEquals(3, committed.size());
+					assertEquals(2, original.size(), "the baseline must not see the transaction's changes");
 				}
 			);
+		}
+
+		@Test
+		@DisplayName("a rolled back transaction leaves the count as it was")
+		void shouldRestoreRecordCountOnRollback() {
+			final UniqueIndex index = createIndexWithRecordOwningTwoValues();
+
+			assertStateAfterRollback(
+				index,
+				original -> {
+					original.unregisterUniqueKey("en-A", 1);
+					original.unregisterUniqueKey("de-A", 1);
+					assertEquals(1, original.size(), "record 1 owns nothing inside the transaction");
+				},
+				(original, committed) -> {
+					assertNull(committed);
+					assertEquals(2, original.size());
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("record ids across the whole int range are counted and read back")
+		void shouldCountExtremeRecordIds() {
+			final UniqueIndex index = new OwnerUniqueIndex(
+				Entities.PRODUCT,
+				new AttributeIndexKey(null, "code", null),
+				String.class
+			, 0);
+			// an owner index also serves type-level indexes whose record is not an entity primary key, so every int is
+			// a legitimate record id
+			index.registerUniqueKey("min", Integer.MIN_VALUE);
+			index.registerUniqueKey("minus-one", -1);
+			index.registerUniqueKey("minus-one-again", -1);
+			index.registerUniqueKey("zero", 0);
+			index.registerUniqueKey("max", Integer.MAX_VALUE);
+
+			assertEquals(5, index.getDistinctValueCount());
+			assertEquals(4, index.size());
+			assertArrayEquals(
+				new int[]{Integer.MIN_VALUE, -1, 0, Integer.MAX_VALUE},
+				UniqueIndexTestSupport.ownerRecordIds(index)
+			);
+		}
+
+		@Test
+		@DisplayName("a record whose every value is removed is no longer counted")
+		void shouldCountNoRecordsOnceEveryValueIsRemoved() {
+			final UniqueIndex index = new OwnerUniqueIndex(
+				Entities.PRODUCT,
+				new AttributeIndexKey(null, "code", null),
+				String.class
+			, 0);
+			index.registerUniqueKey("en-A", 1);
+			index.registerUniqueKey("de-A", 1);
+
+			index.unregisterUniqueKey("en-A", 1);
+			index.unregisterUniqueKey("de-A", 1);
+
+			assertEquals(0, index.size());
+			assertTrue(index.isEmpty());
+		}
+
+		/**
+		 * Creates the baseline the transactional count tests start from: record 1 owns `en-A` and `de-A`, record 2 owns
+		 * `en-B`, so the index holds three values of two records.
+		 *
+		 * @return the prepared index
+		 */
+		@Nonnull
+		private UniqueIndex createIndexWithRecordOwningTwoValues() {
+			final UniqueIndex index = new OwnerUniqueIndex(
+				Entities.PRODUCT,
+				new AttributeIndexKey(null, "code", null),
+				String.class
+			, 0);
+			index.registerUniqueKey("en-A", 1);
+			index.registerUniqueKey("de-A", 1);
+			index.registerUniqueKey("en-B", 2);
+			assertEquals(2, index.size());
+			return index;
 		}
 	}
 
@@ -411,7 +512,7 @@ class UniqueIndexTest {
 				Entities.PRODUCT,
 				new AttributeIndexKey(null, "code", null),
 				String.class
-			);
+			, 0);
 
 			assertTrue(index.isEmpty());
 			assertEquals(0, index.size());
@@ -424,7 +525,7 @@ class UniqueIndexTest {
 				Entities.PRODUCT,
 				new AttributeIndexKey(null, "code", null),
 				String.class
-			);
+			, 0);
 
 			final TrappedChanges sink = new TrappedChanges();
 			index.appendStorageParts(1, sink);
@@ -438,7 +539,7 @@ class UniqueIndexTest {
 				Entities.PRODUCT,
 				new AttributeIndexKey(null, "code", null),
 				String.class
-			);
+			, 0);
 			index.registerUniqueKey("A", 1);
 
 			final TrappedChanges sink = new TrappedChanges();
@@ -464,7 +565,7 @@ class UniqueIndexTest {
 				Entities.PRODUCT,
 				new AttributeIndexKey(null, "code", null),
 				String.class
-			);
+			, 0);
 			index.registerUniqueKey("A", 1);
 
 			// dirty — a part is emitted
@@ -488,7 +589,7 @@ class UniqueIndexTest {
 				Entities.PRODUCT,
 				new AttributeIndexKey(null, "code", null),
 				String.class
-			);
+			, 0);
 			// register "B" owned by record 99
 			index.registerUniqueKey("B", 99);
 
@@ -506,13 +607,37 @@ class UniqueIndexTest {
 		}
 
 		@Test
+		@DisplayName("array value registration: a value the same record already owns throws before any mutation")
+		void shouldThrowOnArrayRepeatingValueTheSameRecordOwnsBeforeMutation() {
+			final UniqueIndex index = new OwnerUniqueIndex(
+				Entities.PRODUCT,
+				new AttributeIndexKey(null, "code", null),
+				String.class
+			, 0);
+			index.registerUniqueKey("B", 1);
+
+			// the same record claiming "B" a second time is a second occurrence of the value, exactly as another
+			// record's claim would be
+			assertThrows(
+				UniqueValueViolationException.class,
+				() -> index.registerUniqueKey(new String[]{"A", "B", "C"}, 1)
+			);
+
+			assertNull(index.getRecordIdByUniqueValue("A"));
+			assertNull(index.getRecordIdByUniqueValue("C"));
+			assertEquals(1, index.getRecordIdByUniqueValue("B"));
+			assertEquals(1, index.size());
+			assertEquals(1, index.getDistinctValueCount());
+		}
+
+		@Test
 		@DisplayName("inlineSnapshot() exposes the registered (value, recordId) columns")
 		void shouldReturnUnmodifiableMap() {
 			final UniqueIndex index = new OwnerUniqueIndex(
 				Entities.PRODUCT,
 				new AttributeIndexKey(null, "code", null),
 				String.class
-			);
+			, 0);
 			index.registerUniqueKey("A", 1);
 
 			final UniqueIndex.InlineSnapshot snapshot = index.inlineSnapshot();
@@ -522,14 +647,14 @@ class UniqueIndexTest {
 
 		@Test
 		@DisplayName("constructor with pre-populated value/record columns")
-		void shouldConstructFromPrePopulatedMapAndBitmap() {
+		void shouldConstructFromPrePopulatedColumns() {
 			final Serializable[] values = {"X", "Y"};
 			final int[] recordIds = {10, 20};
 
 			final UniqueIndex index = new OwnerUniqueIndex(
 				Entities.PRODUCT,
 				new AttributeIndexKey(null, "code", null),
-				String.class,
+				String.class, 0,
 				values,
 				recordIds
 			);
@@ -540,7 +665,7 @@ class UniqueIndexTest {
 			assertEquals(20, index.getRecordIdByUniqueValue("Y"));
 			assertArrayEquals(
 				new int[]{10, 20},
-				index.getRecordIds().getArray()
+				UniqueIndexTestSupport.ownerRecordIds(index)
 			);
 		}
 
@@ -551,7 +676,7 @@ class UniqueIndexTest {
 				Entities.PRODUCT,
 				new AttributeIndexKey(null, "code", null),
 				String.class
-			);
+			, 0);
 			index.registerUniqueKey(new String[]{"A", "B"}, 1);
 
 			// try to unregister with wrong owner — should throw before any removal
@@ -589,15 +714,248 @@ class UniqueIndexTest {
 				() -> UniqueIndex.verifyValue(notComparable)
 			);
 		}
+	}
+
+
+	/**
+	 * A unique index over a temporal attribute. The index keys an `OffsetDateTime` / `LocalDateTime` value by its
+	 * millisecond `Instant` (a `LocalDateTime` anchored at UTC) and a `LocalTime` by its millisecond-truncated self -
+	 * the filter normalizer's key space - so the same instant written at any offset is one unique value, and the keys
+	 * ride in the single-`long` leaf column rather than as boxed objects. Every entry point normalizes: register,
+	 * unregister, lookup and the restore constructors.
+	 */
+	@Nested
+	@DisplayName("Temporal unique attributes")
+	class TemporalValueTest {
+		/**
+		 * Two moments a millisecond apart, both carrying sub-second digits so nothing here can accidentally pass by
+		 * comparing two whole seconds.
+		 */
+		private static final OffsetDateTime NOON =
+			OffsetDateTime.of(2026, 5, 20, 12, 19, 26, 123_000_000, ZoneOffset.UTC);
+		private static final OffsetDateTime NOON_PLUS_ONE_MILLI =
+			OffsetDateTime.of(2026, 5, 20, 12, 19, 26, 124_000_000, ZoneOffset.UTC);
+		/**
+		 * The very same instant as {@link #NOON}, written at a different offset. `OffsetDateTime.compareTo` breaks
+		 * the instant tie on the local date-time, so only an index keyed by the instant treats the two as one value.
+		 */
+		private static final OffsetDateTime NOON_AT_PLUS_TWO =
+			OffsetDateTime.of(2026, 5, 20, 14, 19, 26, 123_000_000, ZoneOffset.ofHours(2));
+
+		/**
+		 * Creates an empty unique index over an attribute declared with the passed temporal type.
+		 *
+		 * @param attributeType the declared attribute type
+		 * @return the fresh empty index
+		 */
+		@Nonnull
+		private UniqueIndex temporalIndex(@Nonnull Class<? extends Serializable> attributeType) {
+			return new OwnerUniqueIndex(
+				Entities.PRODUCT, new AttributeIndexKey(null, "validFrom", null), attributeType
+			, 0);
+		}
 
 		@Test
-		@DisplayName("verifyValueArray rejects array of non-Serializable components")
-		void shouldRejectNonSerializableArrayValue() {
-			final Object[] notSerializableArray = new Object[]{"A", "B"};
+		@DisplayName("an OffsetDateTime value is registered and retrieved back")
+		void shouldRegisterAndRetrieveAnOffsetDateTimeValue() {
+			final UniqueIndex index = temporalIndex(OffsetDateTime.class);
+			index.registerUniqueKey(NOON, 1);
+			index.registerUniqueKey(NOON_PLUS_ONE_MILLI, 2);
+
+			assertEquals(1, index.getRecordIdByUniqueValue(NOON));
+			assertEquals(2, index.getRecordIdByUniqueValue(NOON_PLUS_ONE_MILLI));
+			assertNull(index.getRecordIdByUniqueValue(NOON.plusSeconds(1)));
+			assertEquals(2, index.size());
+		}
+
+		@Test
+		@DisplayName("a duplicate OffsetDateTime value is refused")
+		void shouldRefuseADuplicateOffsetDateTimeValue() {
+			final UniqueIndex index = temporalIndex(OffsetDateTime.class);
+			index.registerUniqueKey(NOON, 1);
+
 			assertThrows(
-				IllegalArgumentException.class,
-				() -> UniqueIndex.verifyValueArray(notSerializableArray)
+				UniqueValueViolationException.class,
+				() -> index.registerUniqueKey(NOON, 2)
 			);
+			// the refusal must not have disturbed the value already there
+			assertEquals(1, index.getRecordIdByUniqueValue(NOON));
+			assertEquals(1, index.size());
+		}
+
+		@Test
+		@DisplayName("two offsets naming the same instant are one unique value")
+		void shouldTreatTwoOffsetsOfOneInstantAsOneValue() {
+			// the discriminating case: NOON and NOON_AT_PLUS_TWO are the SAME epoch-millisecond, yet distinct under
+			// OffsetDateTime.compareTo - only an index keyed by the instant refuses the second one
+			assertEquals(NOON.toInstant(), NOON_AT_PLUS_TWO.toInstant());
+			assertNotEquals(0, NOON.compareTo(NOON_AT_PLUS_TWO));
+
+			final UniqueIndex index = temporalIndex(OffsetDateTime.class);
+			index.registerUniqueKey(NOON, 1);
+
+			assertThrows(UniqueValueViolationException.class, () -> index.registerUniqueKey(NOON_AT_PLUS_TWO, 2));
+			assertEquals(1, index.getDistinctValueCount());
+			assertEquals(1, index.getRecordIdByUniqueValue(NOON));
+			assertEquals(1, index.getRecordIdByUniqueValue(NOON_AT_PLUS_TWO));
+		}
+
+		@Test
+		@DisplayName("a value is unregistered by the same instant written at another offset")
+		void shouldUnregisterByAnotherOffsetOfTheInstant() {
+			final UniqueIndex index = temporalIndex(OffsetDateTime.class);
+			index.registerUniqueKey(NOON_AT_PLUS_TWO, 1);
+
+			assertEquals(1, index.unregisterUniqueKey(NOON, 1));
+			assertTrue(index.isEmpty());
+			// the instant is free again, for any offset
+			index.registerUniqueKey(NOON_AT_PLUS_TWO, 2);
+			assertEquals(2, index.getRecordIdByUniqueValue(NOON));
+		}
+
+		@Test
+		@DisplayName("sub-millisecond digits are cut off at the index boundary")
+		void shouldTruncateSubMillisecondDigits() {
+			final UniqueIndex index = temporalIndex(OffsetDateTime.class);
+			index.registerUniqueKey(NOON.plusNanos(456_789), 1);
+
+			assertEquals(1, index.getRecordIdByUniqueValue(NOON));
+			assertEquals(1, index.getRecordIdByUniqueValue(NOON.plusNanos(1)));
+			assertNull(index.getRecordIdByUniqueValue(NOON_PLUS_ONE_MILLI));
+		}
+
+		@Test
+		@DisplayName("a LocalTime value is keyed by its millisecond")
+		void shouldKeyALocalTimeByItsMillisecond() {
+			final UniqueIndex index = temporalIndex(LocalTime.class);
+			final LocalTime time = LocalTime.of(12, 19, 26, 123_000_000);
+			index.registerUniqueKey(time.plusNanos(456_789), 1);
+
+			assertEquals(1, index.getRecordIdByUniqueValue(time));
+			assertThrows(UniqueValueViolationException.class, () -> index.registerUniqueKey(time, 2));
+		}
+
+		@Test
+		@DisplayName("an array repeating one instant at two offsets occupies one key")
+		void shouldFoldAnArrayRepeatingOneInstantAtTwoOffsets() {
+			final UniqueIndex index = temporalIndex(OffsetDateTime[].class);
+			index.registerUniqueKey(new OffsetDateTime[]{NOON, NOON_AT_PLUS_TWO, NOON_PLUS_ONE_MILLI}, 1);
+
+			assertEquals(2, index.getDistinctValueCount());
+			assertEquals(1, index.getRecordIdByUniqueValue(NOON_AT_PLUS_TWO));
+
+			index.unregisterUniqueKey(new OffsetDateTime[]{NOON_AT_PLUS_TWO, NOON, NOON_PLUS_ONE_MILLI}, 1);
+			assertTrue(index.isEmpty());
+		}
+
+		@Test
+		@DisplayName("the keys are held as compactly as Long keys")
+		void shouldHoldTemporalKeysAsCompactlyAsLongKeys() {
+			// a temporal key rides in the same single-`long` leaf column a `Long` key does, so two indexes holding the
+			// same number of values must occupy exactly the same heap; a boxed column would charge every
+			// OffsetDateTime with its own object graph
+			final UniqueIndex temporal = temporalIndex(OffsetDateTime.class);
+			final UniqueIndex longs = temporalIndex(Long.class);
+			for (int i = 0; i < 300; i++) {
+				temporal.registerUniqueKey(NOON.plusSeconds(i), i + 1);
+				longs.registerUniqueKey((long) i, i + 1);
+			}
+
+			assertEquals(longs.getHeapSizeInBytes(), temporal.getHeapSizeInBytes());
+		}
+
+		@Test
+		@DisplayName("values are persisted in the declared type at UTC and found by any offset after a reload")
+		void shouldPersistTheDeclaredTypeAtUtcAndReloadIt() {
+			final UniqueIndex index = temporalIndex(OffsetDateTime.class);
+			index.registerUniqueKey(NOON_AT_PLUS_TWO, 1);
+
+			final TrappedChanges sink = new TrappedChanges();
+			index.appendStorageParts(1, sink);
+			final UniqueIndexStoragePart part = (UniqueIndexStoragePart) sink.getTrappedChangesIterator().next();
+			final Serializable[] values = Objects.requireNonNull(part.getValues());
+			// the serializer reads the value back as the declared type, so the part must not carry the Instant key
+			assertArrayEquals(new Serializable[]{NOON}, values);
+			assertEquals(ZoneOffset.UTC, ((OffsetDateTime) values[0]).getOffset());
+
+			final UniqueIndex reloaded = new OwnerUniqueIndex(
+				Entities.PRODUCT, part.getAttributeIndexKey(), part.getType(), 0, values,
+				Objects.requireNonNull(part.getRecordIds())
+			);
+			assertEquals(1, reloaded.getRecordIdByUniqueValue(NOON_AT_PLUS_TWO));
+		}
+
+		@Test
+		@DisplayName("a value persisted at another offset is found after a reload")
+		void shouldFindAValuePersistedAtAnotherOffset() {
+			// a part written before the index keyed by instant holds the value exactly as it was written
+			final UniqueIndex reloaded = new OwnerUniqueIndex(
+				Entities.PRODUCT, new AttributeIndexKey(null, "validFrom", null), OffsetDateTime.class, 0,
+				new Serializable[]{NOON_AT_PLUS_TWO, NOON_PLUS_ONE_MILLI}, new int[]{1, 2}
+			);
+
+			assertEquals(1, reloaded.getRecordIdByUniqueValue(NOON));
+			assertEquals(2, reloaded.getRecordIdByUniqueValue(NOON_PLUS_ONE_MILLI));
+		}
+
+		@Test
+		@DisplayName("a persisted pair naming one instant refuses to load, naming the attribute and both records")
+		void shouldRefuseToLoadTwoPersistedValuesOfOneInstant() {
+			// only a part written before the index keyed by instant can hold such a pair; it must fail the load
+			// loudly rather than leave two records in one bucket
+			final GenericEvitaInternalError ex = assertThrows(
+				GenericEvitaInternalError.class,
+				() -> new OwnerUniqueIndex(
+					Entities.PRODUCT, new AttributeIndexKey(null, "validFrom", null), OffsetDateTime.class, 0,
+					new Serializable[]{NOON, NOON_AT_PLUS_TWO}, new int[]{1, 2}
+				)
+			);
+			assertTrue(ex.getMessage().contains("`validFrom`"), ex.getMessage());
+			assertTrue(ex.getMessage().contains("`1`") && ex.getMessage().contains("`2`"), ex.getMessage());
+		}
+
+		@Test
+		@DisplayName("an OffsetDateTime value is unregistered again")
+		void shouldUnregisterAnOffsetDateTimeValue() {
+			final UniqueIndex index = temporalIndex(OffsetDateTime.class);
+			index.registerUniqueKey(NOON, 1);
+			index.registerUniqueKey(NOON_PLUS_ONE_MILLI, 2);
+
+			assertEquals(1, index.unregisterUniqueKey(NOON, 1));
+			assertNull(index.getRecordIdByUniqueValue(NOON));
+			assertEquals(2, index.getRecordIdByUniqueValue(NOON_PLUS_ONE_MILLI));
+			assertEquals(1, index.size());
+		}
+
+		@Test
+		@DisplayName("a LocalDateTime attribute behaves the same way")
+		void shouldRegisterRetrieveAndRefuseALocalDateTimeValue() {
+			final UniqueIndex index = temporalIndex(LocalDateTime.class);
+			final LocalDateTime first = LocalDateTime.of(2026, 5, 20, 12, 19, 26, 123_000_000);
+			final LocalDateTime second = LocalDateTime.of(2026, 5, 20, 12, 19, 26, 124_000_000);
+			index.registerUniqueKey(first, 1);
+			index.registerUniqueKey(second, 2);
+
+			assertEquals(1, index.getRecordIdByUniqueValue(first));
+			assertEquals(2, index.getRecordIdByUniqueValue(second));
+			assertThrows(
+				UniqueValueViolationException.class,
+				() -> index.registerUniqueKey(first, 3)
+			);
+			assertEquals(2, index.size());
+		}
+
+		@Test
+		@DisplayName("an array of OffsetDateTime values registers every element")
+		void shouldRegisterEveryElementOfAnOffsetDateTimeArray() {
+			final UniqueIndex index = temporalIndex(OffsetDateTime[].class);
+			index.registerUniqueKey(new OffsetDateTime[]{NOON, NOON_PLUS_ONE_MILLI}, 1);
+
+			assertEquals(1, index.getRecordIdByUniqueValue(NOON));
+			assertEquals(1, index.getRecordIdByUniqueValue(NOON_PLUS_ONE_MILLI));
+			// one record owning two values: `size()` counts records, `getDistinctValueCount()` counts keys
+			assertEquals(1, index.size());
+			assertEquals(2, index.getDistinctValueCount());
 		}
 	}
 

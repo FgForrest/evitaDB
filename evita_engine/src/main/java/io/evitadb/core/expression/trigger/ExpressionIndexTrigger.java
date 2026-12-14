@@ -186,8 +186,8 @@ public interface ExpressionIndexTrigger {
 	 * - {@link DependencyType#REFERENCED_ENTITY_ATTRIBUTE}: adds
 	 *   `entityHaving(entityPrimaryKeyInSet(mutatedPK))` within the `referenceHaving` clause
 	 *
-	 * A referenced entity the condition does not read is pinned only when the condition reads the reference's
-	 * own attributes - see `ReevaluateExpressionExecutor#parameterize`.
+	 * The per-contribution evaluation pins an axis the condition does not read only when it needs the axis to
+	 * tell reference rows apart - see `ReevaluateExpressionExecutor#parameterizeForContribution`.
 	 *
 	 * For local-only triggers ({@link #getDependencyType()} returns `null`), this method throws
 	 * {@link UnsupportedOperationException} — local-only expressions are evaluated exclusively via

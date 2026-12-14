@@ -26,11 +26,16 @@ package io.evitadb.index.attribute;
 import io.evitadb.api.requestResponse.data.structure.RepresentativeReferenceKey;
 import io.evitadb.core.query.sort.SortedRecordsSupplierFactory.SortedComparableForwardSeeker;
 import io.evitadb.core.transaction.memory.Snapshotable;
+import io.evitadb.core.transaction.memory.WarmUpSavepoint;
+import io.evitadb.core.transaction.memory.WarmUpTouchStamped;
 import io.evitadb.index.array.TransactionalUnorderedIntArray;
 import io.evitadb.index.array.UnorderedLookup;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.utils.ArrayUtils;
+import io.evitadb.utils.VMLayout;
+import lombok.Getter;
+import lombok.Setter;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -61,9 +66,16 @@ import static io.evitadb.index.attribute.SortIndex.invert;
  */
 @NotThreadSafe
 public class ChainIndexChanges
-	implements Serializable, Snapshotable<ChainIndexChanges.ChainIndexChangesMemento> {
+	implements Serializable, WarmUpTouchStamped, Snapshotable<ChainIndexChanges.ChainIndexChangesMemento> {
 
 	@Serial private static final long serialVersionUID = -1108329020855413122L;
+	/**
+	 * This structure's first-touch mark for the warm-up savepoint mechanism: the stamp of the
+	 * {@link WarmUpSavepoint} that most recently captured its pre-image. {@link WarmUpTouchStamped}
+	 * carries the requirements the field has to meet, and why breaking one of them corrupts a
+	 * rollback rather than merely slowing it down.
+	 */
+	@Getter @Setter private transient long warmUpTouchStamp;
 	/**
 	 * Default implementation of {@link SortedComparableForwardSeeker} for chainable types. It makes no sense to
 	 * attempt to compare two chainable types, so this implementation throws an exception.
@@ -96,8 +108,65 @@ public class ChainIndexChanges
 	 * Resets the internally cached data.
 	 */
 	public void reset() {
+		recordWarmUpSavepointTouch();
 		this.unorderedLookup = null;
 		this.recordIds = null;
+	}
+
+	/**
+	 * Registers this helper with the warm-up savepoint bracketing the current root entity mutation, if one is open, so
+	 * that a rolled-back mutation restores the memoized derived caches to what they held before it (see
+	 * {@link WarmUpSavepoint}).
+	 *
+	 * Outside a transaction this instance is not a diff layer but the owning {@link ChainIndex}'s own long-lived
+	 * scratch helper (see `ChainIndex#getOrCreateChainIndexChanges`), so nothing discards it when a warm-up mutation
+	 * fails. {@link #reset()} already drops the caches on the forward path; what the journal entry covers is a chain
+	 * read performed LATER inside the same root entity mutation, which would repopulate them from the half-mutated
+	 * chain and leave them stale once the elements underneath are rewound.
+	 *
+	 * The existing {@link Snapshotable} contract is reused verbatim rather than hand-rolling an inverse: both cached
+	 * values are reference-reassigned on every rebuild and never mutated in place, so the captured references stay a
+	 * faithful pre-savepoint image and restoring them is an absolute restore (see {@link #snapshot()}).
+	 *
+	 * Recorded once per savepoint. Outside a savepoint it costs one {@link ThreadLocal} read returning `null`.
+	 */
+	private void recordWarmUpSavepointTouch() {
+		final WarmUpSavepoint savepoint = WarmUpSavepoint.getIfOpen();
+		if (savepoint != null) {
+			savepoint.recordFirstTouch(this);
+		}
+	}
+
+	/**
+	 * Returns the heap this layer occupies, in bytes — its own object and whichever of its two derived caches have
+	 * been materialized.
+	 *
+	 * {@link #chainIndex} contributes its **slot alone**: it is a back-reference to the index that owns this layer,
+	 * so following it would charge that index's whole graph again and recurse.
+	 *
+	 * Both caches are charged in full and neither shares with the other: the bitmap is built through
+	 * {@code new BaseBitmap(int...)}, which constructs a roaring bitmap from the ids rather than retaining the array
+	 * it was handed. Both stay `null` for a {@link ChainIndex#isConsistent() consistent} index, whose tree-backed
+	 * supplier never populates them — so this term appears only once a chain has gone inconsistent and been read.
+	 *
+	 * @return the owned heap footprint in bytes, including alignment padding
+	 */
+	public long getHeapSizeInBytes() {
+		final VMLayout layout = VMLayout.current();
+		// warmUpTouchStamp + the chainIndex back-reference plus the two cache slots
+		long size = layout.sizeOfObject(Long.BYTES + 3L * layout.referenceSize());
+		// each cache read ONCE: outside a transaction this is the index's own long-lived layer, which every warm-up
+		// chain write `reset()`s in place, while this walk runs on a management thread with no happens-before edge
+		// to that writer - a second read could find `null` where the check found a cache
+		final UnorderedLookup theUnorderedLookup = this.unorderedLookup;
+		if (theUnorderedLookup != null) {
+			size += theUnorderedLookup.getHeapSizeInBytes();
+		}
+		final Bitmap theRecordIds = this.recordIds;
+		if (theRecordIds != null) {
+			size += theRecordIds.getHeapSizeInBytes();
+		}
+		return size;
 	}
 
 	/**

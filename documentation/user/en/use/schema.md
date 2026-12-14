@@ -110,13 +110,13 @@ for a complete listing.
 
 Top-level mutations:
 
-- **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/catalog/CreateCatalogSchemaMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Catalogs/CreateCatalogSchemaMutation.cs</SourceClass></LS>**
-- **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/catalog/RemoveCatalogSchemaMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Catalogs/RemoveCatalogSchemaMutation.cs</SourceClass></LS>**
-- **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/catalog/ModifyCatalogSchemaMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Catalogs/ModifyCatalogSchemaMutation.cs</SourceClass></LS>**
+- **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/engine/CreateCatalogSchemaMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Catalogs/CreateCatalogSchemaMutation.cs</SourceClass></LS>**
+- **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/engine/RemoveCatalogSchemaMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Catalogs/RemoveCatalogSchemaMutation.cs</SourceClass></LS>**
+- **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/engine/ModifyCatalogSchemaMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Catalogs/ModifyCatalogSchemaMutation.cs</SourceClass></LS>**
+- **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/engine/ModifyCatalogSchemaNameMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Catalogs/ModifyCatalogSchemaNameMutation.cs</SourceClass></LS>**
 
 Within `ModifyCatalogSchemaMutation` you can use mutations:
 
-- **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/catalog/ModifyCatalogSchemaNameMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Catalogs/ModifyCatalogSchemaNameMutation.cs</SourceClass></LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/catalog/ModifyCatalogSchemaDescriptionMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Catalogs/ModifyCatalogSchemaDescriptionMutation.cs</SourceClass></LS>**
 
 And [entity top-level mutations](#entity).
@@ -327,10 +327,17 @@ level is limited.
 
 Enabling hierarchy placement implies the creation of a new
 <SourceClass>evita_engine/src/main/java/io/evitadb/index/hierarchy/HierarchyIndex.java</SourceClass> for the involved
-entity type. When another entity references a hierarchy entity and the reference is marked as *indexed*, the special
-<SourceClass>evita_engine/src/main/java/io/evitadb/index/ReducedEntityIndex.java</SourceClass> is created for each hierarchical entity. This index will
-hold reduced attribute and price indices of the referencing entity, allowing quick evaluation of
-[`withinHierarchy`](../query/filtering/hierarchy.md) filter conditions.
+entity type. When another entity references a hierarchy entity and the reference is marked as *indexed*, the entities
+referencing each hierarchical entity are indexed separately, allowing quick evaluation of
+[`withinHierarchy`](../query/filtering/hierarchy.md) filter conditions. With the `FOR_FILTERING_AND_PARTITIONING`
+[indexing level](#reference-indexing), every referenced hierarchical entity gets its own
+<SourceClass>evita_engine/src/main/java/io/evitadb/index/ReducedEntityIndex.java</SourceClass>, which also holds
+reduced attribute and price indices of the referencing entities. With the `FOR_FILTERING` level, a hierarchical entity
+referenced by several entities gets its own
+<SourceClass>evita_engine/src/main/java/io/evitadb/index/ReducedEntityIndex.java</SourceClass> too, while one
+referenced by a single entity is kept as a row of the
+<SourceClass>evita_engine/src/main/java/io/evitadb/index/VirtualReferencePartitionIndex.java</SourceClass> of the
+reference.
 
 ##### Orphan hierarchy nodes
 
@@ -393,6 +400,8 @@ sortable attribute and <SourceClass>evita_engine/src/main/java/io/evitadb/index/
 or <SourceClass>evita_engine/src/main/java/io/evitadb/index/attribute/GlobalUniqueIndex.java</SourceClass> for each
 unique attribute. Attributes that are neither `filterable` / `sortable` / `unique` don't consume operating memory.
 
+An attribute carrying a filter index may additionally opt in to a [filter accelerator](#filter-accelerators), which buys faster answers to certain constraints for extra memory and extra write-path work.
+
 <LS to="j,e,r,g">
 
 Attribute schema can be marked as `localized`, meaning that it only makes sense in a specific
@@ -418,6 +427,7 @@ Within `ModifyEntitySchemaMutation` you can use mutation:
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/attribute/ModifyAttributeSchemaDefaultValueMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Attributes/ModifyAttributeSchemaDefaultValueMutation.cs</SourceClass></LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/attribute/ModifyAttributeSchemaDeprecationNoticeMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Attributes/ModifyAttributeSchemaDeprecationNoticeMutation.cs</SourceClass></LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/attribute/ModifyAttributeSchemaTypeMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Attributes/ModifyAttributeSchemaTypeMutation.cs</SourceClass></LS>**
+- **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/attribute/SetAttributeSchemaAcceleratedMutation.java</SourceClass></LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/attribute/SetAttributeSchemaFilterableMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Attributes/SetAttributeSchemaFilterableMutation.cs</SourceClass></LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/attribute/SetAttributeSchemaLocalizedMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Attributes/SetAttributeSchemaLocalizedMutation.cs</SourceClass></LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/attribute/SetAttributeSchemaNullableMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Attributes/SetAttributeSchemaNullableMutation.cs</SourceClass></LS>**
@@ -433,6 +443,32 @@ The attribute schema is described by:
 
 </Note>
 
+<Note type="warning">
+
+<NoteTitle toggles="false">
+
+##### Renaming an attribute does not move the data you already have
+</NoteTitle>
+
+`ModifyAttributeSchemaNameMutation` moves the attribute to its new name in the schema - of the catalog, the entity or
+the reference - and a global attribute is renamed in every entity that uses it. The values of the entities that are
+already stored, and the indexes built from them, stay under the old name; moving them along with the schema is tracked
+in [issue #409](https://github.com/FgForrest/evitaDB/issues/409). When the collection contains entities, the rename is
+accepted and the server logs a warning, but filtering and sorting by the new name find only the entities written after
+the rename. An attribute that declares a [filter accelerator](#filter-accelerators) cannot be renamed on a collection
+that contains entities at all: the accelerator's index can only be started for a name with no values indexed yet, and
+because a rename moves no data, the new name may still hold the values of an attribute that was renamed away from it
+or removed. Starting the index over them would make every write of the attribute and the next load of the catalog
+fail, so such a rename is refused until issue #409 moves the stored data along with it.
+
+Rename an attribute before the first entity is inserted. For a catalog that already holds the data, the route is the
+same as for [filter accelerators](#you-cannot-switch-this-accelerator-on-for-data-you-already-have): create a new
+catalog with the renamed attribute, load the data into it, and replace the original catalog with it. Versions before
+2026.3 kept the attribute under the old name next to the renamed one; such a leftover can be removed with
+`RemoveAttributeSchemaMutation`.
+
+</Note>
+
 #### Default value
 
 An attribute may have a default value defined. The value is used when a new entity is created and no value has been
@@ -440,15 +476,191 @@ assigned to a particular attribute. There is no other situation where the defaul
 
 #### Allowed decimal places
 
-The allowed decimal places setting is an optimization that allows rich numeric types (such
+The allowed decimal places setting (`indexedDecimalPlaces` in the attribute schema) is an optimization that allows rich
+numeric types (such
 as <LS to="j,e,r,g">[BigDecimal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/math/BigDecimal.html)</LS><LS to="c">[decimal](https://learn.microsoft.com/en-us/dotnet/api/system.decimal)</LS> for precise
 number representation) to be converted to the primitive <LS to="j,e,r,g">[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)</LS><LS to="c">[int](https://learn.microsoft.com/en-us/dotnet/api/system.int32)</LS> type, which is much more
 compact and can be used for fast binary searches in array/bitset representation. The original rich format is still
 present in an attribute container, but internally the database uses the primitive form when an attribute is part of
 filter or sort conditions.
 
-If a number cannot be converted to a compact form (for example, it has more digits in the fractional part than expected),
-an exception is thrown and the entity update is refused.
+To get the primitive form, the number is multiplied by ten to the power of the allowed decimal places and rounded to the
+nearest whole number, a tie away from zero: with two allowed decimal places, `1.234` is indexed as `123` and `1.235` as
+`124`. Digits beyond the allowed decimal places are not refused - the entity keeps the number exactly as it was written
+and returns it unchanged, only the indexes don't see those digits. Two numbers that round to the same whole number -
+with two allowed decimal places, `1.2251` and `1.2349` are both indexed as `123` - are therefore one value for
+filtering, sorting and uniqueness: they match the same filter constraints, a unique attribute accepts only one of them,
+and sorting by the attribute treats them as equal and orders them by primary key. A number in a filter constraint is
+rounded the same way before it is compared. A [sortable attribute compound](#sortable-attribute-compounds) is the
+exception - it orders by the exact number.
+
+The default is zero allowed decimal places, so an attribute that doesn't set them is filtered and sorted by whole
+numbers. An average rating needs at least one: with zero, `4.5` and `4.8` are both indexed as `5`, and sorting by the
+rating cannot tell them apart.
+
+The rounding keeps the index small: an attribute may hold large whole numbers in some entities and many decimal places
+in others, and every one of them must fit into the primitive form. Choose the allowed decimal places so that each
+number multiplied by ten to their power still fits the int range. A number that doesn't fit cannot be indexed - writing
+it into a filterable, sortable or unique attribute fails with an exception, and a query that filters entities by such
+a number is refused.
+
+Set the allowed decimal places before the first entity is inserted. evitaDB doesn't re-encode the values that are
+already indexed when the setting changes. For a catalog that already holds the data, create a new catalog with the
+changed setting, load the data into it, and replace the original catalog with it. Re-indexing the stored data on a
+schema change is tracked in [issue #409](https://github.com/FgForrest/evitaDB/issues/409).
+
+#### Filter accelerators
+
+Marking an attribute `filterable` or `unique` builds an index that finds entities by an exact value, or by a range of
+values, without looking at the others. Not every query can use such an index, though. A *substring* query - "give me
+the products whose code contains `epix` somewhere" - cannot, because an index sorted by whole values says nothing
+about what sits in the middle of them. evitaDB therefore answers it by examining every distinct value of that
+attribute one by one. On a collection with a few thousand distinct values that is perfectly fast; on one with hundreds
+of thousands it is the slowest part of the query.
+
+A **filter accelerator** is an additional index that evitaDB maintains next to the ordinary one so that such a query
+can be answered directly instead. Accelerators are never switched on for you: each one occupies memory for as long as
+the data is loaded, and makes every insert and update of that attribute a little more expensive. You declare the ones
+your queries actually need, on the attributes that actually need them, and pay nothing for the rest.
+
+The accelerators that exist are the constants of
+<SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/AttributeFilterAccelerator.java</SourceClass>.
+Each constant names *the capability the index gains*, never the data structure that provides it - the structure is an
+internal detail and may change between versions.
+
+##### Declaring an accelerator
+
+An accelerator is declared on the attribute, alongside `filterable` / `unique` / `sortable` but independently of them.
+
+<LS to="j">
+
+```java
+entitySchemaBuilder
+	.withAttribute(
+		"code", String.class,
+		whichIs -> whichIs
+			.unique()
+			.acceleratedFor(AttributeFilterAccelerator.SUBSTRING_SEARCH)
+	);
+```
+
+</LS>
+
+Four methods are available on the attribute schema builder:
+
+<dl>
+    <dt>`acceleratedFor(accelerators...)`</dt>
+    <dd>declares the listed accelerators in the default scope - that is, for entities that are alive rather than
+    archived</dd>
+    <dt>`acceleratedForInScope(scope, accelerators...)`</dt>
+    <dd>declares them for one particular [scope](#scopes), so you can accelerate live data without paying for the
+    same index over archived data</dd>
+    <dt>`nonAcceleratedFor(accelerators...)`</dt>
+    <dd>withdraws the listed accelerators from every scope</dd>
+    <dt>`nonAcceleratedForInScope(scope, accelerators...)`</dt>
+    <dd>withdraws them from one scope only</dd>
+</dl>
+
+An accelerator makes an **existing** index faster, so there has to be one to accelerate: the scope you declare it in
+must also be `filterable` or `unique`, and the declaration is refused otherwise. Either flag is enough - a `unique`
+attribute is indexed in the same structure a `filterable` one is - so there is no need to declare both just to reach
+an accelerator.
+
+##### Substring search
+
+`SUBSTRING_SEARCH` is currently the only accelerator. It speeds up
+[`attributeContains`](../query/filtering/string.md#attribute-contains) and
+[`attributeEndsWith`](../query/filtering/string.md#attribute-ends-with). It never changes *which* entities those
+constraints return - the results are identical with and without it - only how quickly they are found.
+
+**How it works.** Every trade-off further down follows directly from this, so it is worth a paragraph. When the
+accelerator is enabled, evitaDB splits every value of the attribute into overlapping three-character sequences: `garmin` becomes
+`gar`, `arm`, `rmi`, `min`. For each such sequence it remembers which values contain it. A search pattern is split
+the same way, and only a value containing *all* of the pattern's sequences can possibly match - so evitaDB intersects
+those few lists, and then verifies the handful of surviving candidates exactly. Instead of examining every distinct
+value, it examines only the ones that already look plausible.
+
+<Note type="question">
+
+<NoteTitle toggles="true">
+
+##### Why is `attributeStartsWith` not accelerated as well?
+
+</NoteTitle>
+
+Because it is already fast, and the accelerator would slow it down. Values are held in sorted order, so everything
+beginning with the same prefix sits together: evitaDB jumps straight to the first such value and reads forward until
+the prefix stops matching, never touching the rest. Routing that through the accelerator would mean intersecting
+sequence lists and then verifying candidates - more work to reach the same answer.
+
+</Note>
+
+**Where it can be declared.** Each of the following is checked when the schema is changed, and the change is rejected
+if it does not hold:
+
+<dl>
+    <dt>the attribute type is `String` or `String[]`</dt>
+    <dd>only text can be split into substrings; no other data type can</dd>
+    <dt>it is an attribute of the entity, not of a reference</dt>
+    <dd>attributes shared across the whole catalog qualify too, but attributes attached to a
+    [reference](#reference) do not. The index is kept per entity collection and never sees values stored on
+    references. The plan is to lift this restriction in a future version</dd>
+    <dt>the entity collection does not contain any entities yet</dt>
+    <dd>the index is filled as entities are inserted, and evitaDB has no way to rebuild it for data that is already
+    there - so the accelerator has to be declared before the first entity is inserted. Accepting it later would not
+    merely leave the stored entities out: the index numbers the distinct values of the attribute from the very first
+    one, and values already stored cannot be numbered afterwards, so the next write of the attribute and the next
+    load of the catalog would fail</dd>
+</dl>
+
+<Note type="warning">
+
+<NoteTitle toggles="false">
+
+##### You cannot switch this accelerator on for data you already have
+</NoteTitle>
+
+Because the declaration is rejected on a collection that already contains entities, there is no way to enable the
+accelerator on an existing, populated catalog in place.
+
+The route today is to create a new catalog, declare the accelerator on it before inserting anything, load the data
+into it, and then replace the original catalog with the new one. Plan for this when you size a migration - it is a
+full re-import, not a schema tweak. Schema changes that rebuild the indexes of data already stored are tracked in
+[issue #409](https://github.com/FgForrest/evitaDB/issues/409).
+
+</Note>
+
+**Deciding which attributes to accelerate.** The memory cost is paid per attribute, and it is substantial, so this
+decision deserves more thought than the plain `filterable` / `sortable` / `unique` flags do:
+
+- **Short values drawn from many different characters benefit most** - product codes, catalogue numbers, names.
+  The more varied the characters, the rarer each three-character sequence is, and the fewer candidates a search has
+  to verify.
+- **Long values drawn from few different characters benefit least.** A long, purely numeric identifier is the worst
+  case measured: with only ten digits to build from, some three-digit sequences occur in a third of all the values,
+  so the intersection barely narrows anything down and the verification step does most of the work anyway.
+- **Values shorter than three characters cannot be indexed at all**, and neither can search patterns shorter than
+  three characters - those queries silently fall back to examining every value. An attribute that is only ever
+  queried with one- or two-character patterns gains nothing from the accelerator while still paying for it in full.
+- **Think twice about hashes, URLs and long free text.** These are the most expensive attributes to accelerate,
+  because almost every value is distinct and long. On a content catalog of roughly a million articles, one long-text
+  attribute alone cost about 159 MB of heap, whereas an attribute whose values repeated often cost about 21 MB.
+  Accelerating the handful of attributes that were genuinely searched by substring cost about 184 MB in total;
+  accelerating every text attribute in the same catalog would have cost 743 MB, most of it spent on hashes,
+  identifiers and URLs that nobody ever searched inside.
+
+**evitaDB will not always use the accelerator, by design.** Before using it, the engine estimates how many values the
+pattern can rule out. If the pattern is so common that it would match a large share of the values anyway, going
+through the accelerator is slower than a plain scan, and the plain scan is used instead. This estimate is
+deliberately cautious, so occasionally a query is scanned that the accelerator would in fact have answered faster.
+The results are the same either way.
+
+**Queries issued from inside a read-write session are always scanned.** The accelerator answers from the
+last published version of the data, so it cannot see the changes an open transaction has made but not yet committed.
+Rather than return an answer that ignores them, evitaDB falls back to the scan for the whole of such a query. This
+matters for an import or synchronization job that reads with `attributeContains` from the same session it writes with:
+the results are correct, but they arrive at scan speed. Read with a separate read-only session
+(`evita.queryCatalog(...)`) to get the accelerated path.
 
 ### Sortable attribute compounds
 
@@ -457,8 +669,9 @@ used for sorting. evitaDB requires a previously prepared sort index to be able t
 much faster than ad-hoc sorting by attribute value. Also, the sorting mechanism of evitaDB is somewhat different from
 what you might be used to. If you sort entities by two attributes in an `orderBy` clause of the query, evitaDB sorts
 them first by the first attribute (if present) and then by the second (but only those where the first attribute is
-missing). If two entities have the same value of the first attribute, they are not sorted by the second attribute, but
-by the primary key (in ascending order). If we want to use fast "pre-sorted" indexes, there is no other way to do it,
+missing). When the first ordering compares values of a sortable attribute or tuples of a sortable compound, primary
+keys break ties in that ordering's direction. `Predecessor` and `ReferencedEntityPredecessor` attributes follow their
+chain order. If we want to use fast "pre-sorted" indexes, there is no other way to do it,
 because the secondary order would not be known until a query time.
 
 This default sorting behavior by multiple attributes is not always desirable, so evitaDB allows you to define a sortable
@@ -467,6 +680,7 @@ you to specify the order of the "pre-sorting" behavior (ascending/descending) fo
 the behavior for NULL values (first/last) if the attribute is completely missing in the entity. The sortable attribute
 compound is then used in the `orderBy` clause of the query instead of specifying the multiple individual attributes to
 achieve the expected sorting behavior while maintaining the speed of the "pre-sorted" indexes.
+Attributes of type `Predecessor` or `ReferencedEntityPredecessor` cannot be compound elements.
 
 A sortable attribute compound is only created if at least one of its attributes is present in the entity. This fact is 
 crucial for the standard sorting mechanism of evitaDB, where such entities are passed to the next sorter defined in 
@@ -488,7 +702,7 @@ Within `ModifyEntitySchemaMutation` you can use mutation:
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/sortableAttributeCompound/ModifySortableAttributeCompoundSchemaNameMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/SortableAttributeCompounds/ModifySortableAttributeCompoundSchemaNameMutation.cs</SourceClass></LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/sortableAttributeCompound/ModifySortableAttributeCompoundSchemaDescriptionMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/SortableAttributeCompounds/ModifySortableAttributeCompoundSchemaDescriptionMutation.cs</SourceClass></LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/sortableAttributeCompound/ModifySortableAttributeCompoundSchemaDeprecationNoticeMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/SortableAttributeCompounds/ModifySortableAttributeCompoundSchemaDeprecationNoticeMutation.cs</SourceClass></LS>**
-- **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/sortableAttributeCompound/SetSortableAttributeCompoundIndexedMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/SortableAttributeCompounds/SetSortableAttributeCompoundIndexedMutation.cs</SourceClass></LS>**
+- **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/sortableAttributeCompound/SetSortableAttributeCompoundSchemaIndexedMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/SortableAttributeCompounds/SetSortableAttributeCompoundIndexedMutation.cs</SourceClass></LS>**
 
 The sortable attribute compound schema is described by:
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/SortableAttributeCompoundSchemaContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/ISortableAttributeCompoundSchema.cs</SourceClass></LS>
@@ -594,6 +808,15 @@ erDiagram
     }
 ```
 
+A reflected reference must inherit every attribute used by its inherited sortable attribute compounds; otherwise
+schema validation refuses the schema when the session closes or the catalog goes live.
+Inherit the missing attributes too, or exclude the compound by name in the same inheritance filter, for example
+`withAttributesInheritedExcept("label", "validityLabel")`. A reflected reference that inherits only the attributes
+it lists (`withAttributesInherited(...)`) leaves the compound out of that list instead.
+A compound declared on the reflected reference itself is refused the same way when it uses an attribute the reflected
+reference no longer inherits, and since no inheritance filter removes it, inherit its attributes again or remove it
+with `withoutSortableAttributeCompound(...)`.
+
 Reflected references are automatically created, updated, and removed when the original reference is manipulated. It also works the other way around - when the reflected reference is manipulated, the original reference is updated.
 
 <Note type="warning">
@@ -607,7 +830,7 @@ If the reference contains an attribute that is not defined on the other side, an
 
 #### Reference indexing
 
-You need to select the indexing level for each of the references defined in the entity schema. There are three levels of <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/dto/ReferenceIndexType.java</SourceClass> available:
+You need to select the indexing level for each of the references defined in the entity schema. There are three levels of <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/ReferenceIndexType.java</SourceClass> available:
 
 <dl>
     <dt>NONE</dt>
@@ -620,6 +843,35 @@ You need to select the indexing level for each of the references defined in the 
 
 Partitioning indexes are represented by <SourceClass>evita_engine/src/main/java/io/evitadb/index/ReducedEntityIndex.java</SourceClass> and such an index is created for each reference used in any entity in the schema, and will contain a subset of the attribute, price and other indexes reduced only to entities with the given reference. Let's describe it with an example - let's say we have entity type `Product` that has reference `categories` to entity type `Category`, which is indexed `FOR_FILTERING_AND_PARTITIONING`. Let's imagine that we need to find all products classified in a specific category that also meet ten other conditions (they are published, currently valid, have an available price in the user's price list and in EUR, etc.). We can evaluate such a query over one large index, where this information is available for all known products in the database, or (if we use partitioning) we can use a much smaller index, in which we can find all the necessary information only for products that have a valid link to the category for which we are evaluating this query. Logically, the response to the query will be significantly faster because the amount of data searched is significantly smaller. The downside of this approach is that it requires a relatively large amount of memory space.
 
+##### Indexed components
+
+The indexing level decides how much is indexed for a reference, the indexed components decide which index families
+are built at all. Each scope a reference is indexed in carries a set of
+<SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/ReferenceIndexedComponents.java</SourceClass>:
+
+<dl>
+    <dt>REFERENCED_ENTITY</dt>
+    <dd>Builds the indexes keyed by the referenced entity. Every query over the reference reads them:
+    [`referenceHaving`](../query/filtering/references.md#reference-having) with all its inner constraints,
+    [`hierarchyWithin`](../query/filtering/hierarchy.md) over the reference, [`facetHaving`](../query/filtering/references.md#facet-having),
+    ordering by [`referenceProperty`](../query/ordering/reference.md), filtering and ordering inside
+    [`referenceContent`](../query/requirements/fetching.md#reference-content), the hierarchy and histograms of the
+    reference in the extra results. It is the default, and **every scope a reference is indexed in must contain it** -
+    a schema that leaves it out of an indexed scope is refused when the session that changed the schema closes.</dd>
+    <dt>REFERENCED_GROUP_ENTITY</dt>
+    <dd>Additionally builds indexes keyed by the group entity of the reference, which
+    [`groupHaving`](../query/filtering/references.md#group-having) reads. It applies to references with a group type,
+    and a grouped reference with [histograms](#reference-histograms) needs it in every scope it is bucketed in.</dd>
+</dl>
+
+The group indexes cannot stand in for the entity ones: a reference without a group is present in no group index, and
+a group index merges all the references of one entity sharing the group, so conditions on a single reference cannot
+be told apart in it.
+
+A [reflected reference](#reference-directionality) inherits the indexed components of the reference it reflects,
+unless it declares its own. When it declares them, every scope it is indexed in that the declaration does not name
+gets `REFERENCED_ENTITY`.
+
 ##### Reference facets
 
 If the reference is marked as *faceted*, the special <SourceClass>evita_engine/src/main/java/io/evitadb/index/facet/FacetReferenceIndex.java</SourceClass> is created for the entity type. This index contains optimized data structures for [reference summary](../query/requirements/reference.md#reference-summary) computation — the counts and statistics that power checkbox-style filtering in e-commerce UIs (e.g., "Brand: Nike (42), Adidas (31), Puma (18)").
@@ -627,6 +879,29 @@ If the reference is marked as *faceted*, the special <SourceClass>evita_engine/s
 When a reference is marked as faceted, all its instances are inserted into the facet reference index. References can (but don't have to) be organized into facet groups that refer to a *managed* or *non-managed* entity type. The facet index is built at **indexing time** — when entities are created or updated — so that the [reference summary](../query/requirements/reference.md#reference-summary) computation at query time reads the pre-built index directly and runs at full speed.
 
 By default, **every** instance of a faceted reference participates in the facet index. The [conditional indexing](#conditional-indexing-with-expressions) option described below lets you narrow this down using an expression.
+
+<Note type="warning">
+
+<NoteTitle toggles="false">
+
+##### Making a reference indexed or faceted later does not index the data you already have
+</NoteTitle>
+
+The reference and facet indexes are filled as entities are inserted and updated, and evitaDB has no way to build them
+for entities that are already stored. When a stored reference becomes indexed or faceted in a scope, or gains an
+[indexed component](#indexed-components) there, while the collection contains entities, the schema change is accepted
+and the server logs a warning, but filtering by the reference -
+[`referenceHaving`](../query/filtering/references.md#reference-having),
+[`groupHaving`](../query/filtering/references.md#group-having),
+[`facetHaving`](../query/filtering/references.md#facet-having) - finds only the entities written after the change, and
+the [reference summary](../query/requirements/reference.md#reference-summary) counts only them.
+
+Declare the indexing and faceting of a reference before the first entity is inserted. For a catalog that already holds
+the data, the route is the same as for
+[filter accelerators](#you-cannot-switch-this-accelerator-on-for-data-you-already-have): create a new catalog that
+declares the setting, load the data into it, and replace the original catalog with it.
+
+</Note>
 
 ##### Reference histograms
 
@@ -652,6 +927,8 @@ Both treatments coexist on a single reference definition. The [conditional expre
 </Note>
 
 When defining a histogram, you provide a **value expression** — an [EvitaEL expression](../query/expression-language.md) that identifies which attribute value to store as the histogram bucket value for each reference instance. For example, `$reference.referencedEntity.attributes['basicUnitValue']` extracts the `basicUnitValue` attribute from the referenced entity. Each reference can define multiple **named histogram indexes** in each scope — the histogram name identifies the index slot, and different scopes may use different value expressions for the same name.
+
+The value expression is a single attribute read in one of four forms — `$reference.attributes['x']`, `$reference.localizedAttributes['x']`, `$reference.referencedEntity.attributes['x']` or `$reference.referencedEntity.localizedAttributes['x']` (`?.` may be used for null-safe navigation) — optionally followed by a numeric default, as in `$reference.attributes['x'] ?? 0`. Anything else — an operator, a function, parentheses around the expression, an index after the attribute, a second attribute or a default that is not a number — is rejected at schema definition time.
 
 The value expression may resolve either to a **scalar numeric** attribute (`Byte`, `Short`, `Integer`, `Long`, `BigDecimal`) or to a **numeric range** attribute (`ByteNumberRange`, `ShortNumberRange`, `IntegerNumberRange`, `LongNumberRange`, `BigDecimalNumberRange`). Any other type — including `DateTimeRange` and non-numeric scalars — is rejected at schema definition time. Like facets, all histogram data is built at **indexing time** — the value expression is evaluated when entities are created or updated, and the query engine reads the pre-built index directly without any expression evaluation.
 
@@ -679,22 +956,53 @@ Both expressions use the same [EvitaEL expression](../query/expression-language.
 
 **Available data paths in the expression:**
 
-The expression receives two context variables — `$entity` (the owner entity) and `$reference` (the specific reference being evaluated). Through these, you can access data on the owner entity, the reference itself, and — up to one entity hop — on the referenced entity, group entity, or parent entity. The paths are listed below from most commonly used to least:
+The expression receives two context variables — `$entity` (the owner entity) and `$reference` (the specific reference being evaluated). Through these, you can access data on the owner entity, the reference itself, and — up to one entity hop — on the referenced entity, group entity, or parent entity.
+
+Histogram conditions and facet conditions differ in what they may read. evitaDB keeps a histogram current by withdrawing a reference's contribution before anything its expressions read changes and adding it again afterwards, so a histogram condition may read only data whose changes evitaDB tracks. A facet condition is not limited this way.
+
+A **histogram condition** (`bucketedPartially` and `assignedWhen`) may read:
 
 - `$reference.referencedEntity.attributes['x']` — attributes of the referenced entity (e.g., check the referenced category's `status`)
 - `$reference.groupEntity?.attributes['x']` — attributes of the group entity (use `?.` for null-safe navigation since group may be absent)
 - `$reference.attributes['x']` — reference-level attributes (attributes on the link itself)
+- `$reference.referencedPrimaryKey` — the referenced entity's primary key (integer)
 - `$entity.attributes['x']` — owner entity attributes
+- `$entity.associatedData['x']` — owner entity associated data
+- `$entity.primaryKey` — owner entity primary key (integer)
 - `$entity.parentEntity.attributes['x']` — attributes of the owner entity's hierarchical parent (the parent is the same entity type — this is a cross-entity path)
 - `$entity.parentEntity != null` — check whether the owner entity has a parent at all
-- `$entity.parent` — owner entity parent primary key (integer)
-- `$reference.referencedPrimaryKey` — the referenced entity's primary key (integer)
 
-You can also navigate into a referenced, group, or parent entity's own references and their attributes. For example, `$reference.referencedEntity.references['tag'].any(($.attributes['weight'] ?? 0) > 5)` checks whether any `tag` reference on the referenced entity has a `weight` attribute greater than 5.
+A localized attribute or associated data is read for one locale: `$entity.localizedAttributes['x']['en']`, `$entity.localizedAssociatedData['x']['en']`, or `$reference.referencedEntity.localizedAttributes['x']['en']`. The expression may compute with these values — comparisons, boolean and arithmetic operators, `??`, `?.`, the math functions, and on a list value `size()`, `any(...)`, `all(...)`, `none(...)` or a spread, whose predicate or mapping reads the element as `$`. The name of an attribute or associated data must be a string literal. A locale or an array index may be computed, but may not read `$entity` or `$reference`; inside a predicate or a spread mapping it may read the element `$`, as in `$entity.associatedData['rows'].any($[$.size() - 1] > 0)`.
+
+A histogram condition **cannot** read:
+
+- the owner's other references (`$entity.references['x']`), nor the references, associated data, locales or parent of the referenced, group or parent entity
+- anything that depends on which locales the entity has: `$entity.locales`, `$entity.allLocales`, or a localized value as a whole (without a locale, such as `$entity.localizedAttributes['x'].size()`)
+- `$entity.scope`
+- `$reference.localizedAttributes` — a histogram *value* may read it, a condition may not
+- the referenced, group or parent entity itself, its primary key or its scope — only its attributes can be read; `$entity.parentEntity != null` is the exception
+- `$entity` or `$reference` data inside a predicate, a spread mapping or a key — for example `$entity.attributes['tags'].any($ == $entity.attributes['code'])`
+- a property, or an element at a fixed index or key, of the result of `??` or `*?` outside a predicate, a spread mapping or a key — for example `($entity.attributes['tags'] ?? $entity.attributes['fallbackTags'])[0]`; apply the step to each operand of `??` instead
+
+A **facet condition** (`facetedPartially`) may read all of the above and more, including the owner's other references and a referenced, group, or parent entity's own references and their attributes. For example, `$reference.referencedEntity.references['tag'].any(($.attributes['weight'] ?? 0) > 5)` checks whether any `tag` reference on the referenced entity has a `weight` attribute greater than 5.
+
+No indexing expression may read:
+
+- `version` or `dropped` — evitaDB maintains these values itself, not through your mutations
+- prices, or properties that do not exist (such as `$entity.parent` or `$reference.group`)
+- data named by anything other than a string literal written directly in the brackets, such as `$entity.attributes['a' + 'b']` or `$entity.attributes[('status')]`
+- an attribute, associated data or reference named on the result of `??` or `*?`, even by a string literal, such as `($entity.attributes ?? null)['status']` — name it on the container itself, as in `$entity.attributes['status']`
+- the result of `random()`, or a variable other than `$entity`, `$reference` and the `$` of a predicate or a spread mapping
+- the referenced or group entity of a reference reached through `$entity.references[...]` or through another entity's references — it is always `null` at indexing time
+- the locales of an entity by their position: their order is not stable, so `$entity.locales[0]`, `.entries[0]` of a localized value, or comparing a list of locales with anything but `null` are rejected — use `size()`, `any(...)`, `all(...)` or `none(...)` instead
+
+evitaDB checks these rules when the schema is defined and rejects a change that breaks them with a message naming the expression, the data it may not read and the reason. It checks them again when a catalog is loaded: a catalog whose stored schema holds an expression these rules reject cannot be loaded.
+
+A few of these checks need the schema of another entity type, or the compiled form of the expression, and run when the expression is compiled at the end of the schema change: whether the referenced entity type has the attribute a histogram value reads, whether a numeric default fits the attribute's type, and whether a condition that reads the referenced, group or parent entity can be translated. Because the compilation happens at the end of each schema change, the attribute a histogram value reads must be defined in the same schema change as the histogram or in an earlier one. In the [bulk indexing phase](../deep-dive/bulk-vs-incremental-indexing.md#failures-that-cannot-be-reverted) such a rejection cannot be undone: the catalog is deactivated, and activating it again loads the last state it published.
 
 <Note type="info">
 
-Expressions can reach at most **one entity deep** from the owner entity. You can navigate to the referenced entity, group entity, or parent entity and read its properties — including its own references and their attributes — but you cannot follow those references further to reach a third entity. This limitation keeps the dependency graph between entities predictable and ensures that changes can be tracked and re-evaluated efficiently.
+Expressions can reach at most **one entity deep** from the owner entity. You can navigate to the referenced entity, group entity, or parent entity and read its attributes — and, in a facet condition, its own references and their attributes — but you cannot follow those references further to reach a third entity. This limitation keeps the dependency graph between entities predictable and ensures that changes can be tracked and re-evaluated efficiently.
 
 </Note>
 
@@ -716,7 +1024,7 @@ evitaDB analyzes each expression at schema definition time to determine which da
 ###### Non-translatable expressions
 </NoteTitle>
 
-Not all expressions are supported. Each expression must be translatable into an evitaDB `FilterBy` constraint at schema definition time. Expressions with dynamic attribute paths (where the attribute name is not a string literal) or unsupported operators are rejected immediately with a clear error message.
+A condition that reads the referenced, group, or parent entity must, in addition to the rules above, be translatable into an evitaDB `FilterBy` constraint at schema definition time, because evitaDB uses that constraint to find the owners to re-evaluate when that entity changes. Such a condition compares data paths with literals and combines the comparisons with boolean operators; function calls, arithmetic, and reads of that entity other than its attributes (except `$entity.parentEntity != null`) cannot be translated and are rejected. A condition reading only the owner entity and the reference itself is not translated, so it may also use arithmetic and the math functions.
 
 </Note>
 
@@ -736,9 +1044,27 @@ Histogram definitions (`bucketedInScope`, `bucketedPartiallyInScope`, including 
 
 Each reference schema has a certain cardinality. The cardinality describes the expected number of relations of this type. In evitaDB we define only one-way relations from the perspective of the entity. We follow the ERD modeling [standards](https://www.gleek.io/blog/crows-foot-notation.html). Cardinality affects the design of the Web API schemas (returning only single references or arrays) and also helps us to protect the consistency of the data so that it conforms to the creator's mental model.
 
-When you allow definition of *duplicate* references using one of the cardinality types: `ZERO_OR_MORE_WITH_DUPLICATES` or `ONE_OR_MORE_WITH_DUPLICATES`, you'll be able to define two references to the same target entity within a single entity instance. In such a case you need to select at least one reference attribute that would make the two references distinguishable and set it as `representative`. The representative attribute would then be used to identify the specific reference when querying or manipulating the entity. If no representative attribute is defined, an exception is thrown when you try to create duplicate references.
+When you allow definition of *duplicate* references using one of the cardinality types: `ZERO_OR_MORE_WITH_DUPLICATES` or `ONE_OR_MORE_WITH_DUPLICATES`, you'll be able to define two references to the same target entity within a single entity instance. In such a case you need to select at least one reference attribute that would make the two references distinguishable and set it as `representative`. The representative attribute would then be used to identify the specific reference when querying or manipulating the entity. If no representative attribute is defined, an exception is thrown when you try to create duplicate references. Two references to the same target entity must therefore differ in the value of at least one of their representative attributes.
 
 There are situations when duplicate references come in handy. Imagine you have an entity type `Product` that has a reference `medias` to an entity of type `Media`. You want to be able to link multiple media items to a single product, and you also want to be able to distinguish between them based on their role (e.g., "thumbnail", "gallery", "video", etc.). In such a case you can define reference attribute `role` as `representative`, and then you'll be able to create multiple references to the same `Media` entity with different `role` values.
+
+<Note type="info">
+
+<NoteTitle toggles="false">
+
+##### Representative attributes should have low cardinality
+</NoteTitle>
+
+Representative attributes are expected to have a small, closed set of values that usually mirrors an enumeration in
+your application, such as the media role or the type of relation between two products. evitaDB keeps the distinct
+combinations of representative values of a reference in a shared dictionary, which stays small and cheap to maintain
+as long as the values repeat across many references. Do not use a value that is unique to each reference (an
+identifier, a timestamp or free text) as a representative attribute: the dictionary would then grow with every
+reference created, and each new value would make writes more expensive.
+
+</Note>
+
+A [reflected reference](#reference-directionality) allows duplicates exactly when the original reference it reflects does. It inherits the cardinality of the original reference by default; when it declares its own cardinality, both cardinalities must either allow duplicates or disallow them, and a reflected reference allowing duplicates must also inherit all representative attributes of the original reference. A schema whose two references disagree - whether the mismatch is declared directly or arises later by changing the cardinality of either reference - is refused with an `InvalidSchemaMutationException` when the session that changed the schema closes.
 
 ## Scopes
 

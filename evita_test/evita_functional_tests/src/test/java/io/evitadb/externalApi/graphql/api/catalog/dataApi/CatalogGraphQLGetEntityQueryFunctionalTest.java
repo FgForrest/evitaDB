@@ -971,7 +971,7 @@ public class CatalogGraphQLGetEntityQueryFunctionalTest extends CatalogGraphQLDa
 	                    }
 	                }
 					""",
-				(String)entity.getAttribute(ATTRIBUTE_CODE, String.class)
+				entity.getAttribute(ATTRIBUTE_CODE, String.class)
 			)
 			.executeAndThen()
 			.statusCode(200)
@@ -1596,7 +1596,7 @@ public class CatalogGraphQLGetEntityQueryFunctionalTest extends CatalogGraphQLDa
 			SealedEntity.class
 		);
 
-		final Map<String, Object> expectedBody = Optional.of(exampleResponse.getRecordData().get(0))
+		final Map<String, Object> expectedBody = Optional.of(exampleResponse.getRecordData().getFirst())
 			.map(this::createEntityDtoWithAccompanyingPricesForSinglePriceForSale)
 			.orElseThrow();
 
@@ -1669,7 +1669,7 @@ public class CatalogGraphQLGetEntityQueryFunctionalTest extends CatalogGraphQLDa
 			SealedEntity.class
 		);
 
-		final Map<String, Object> expectedBody = Optional.of(exampleResponse.getRecordData().get(0))
+		final Map<String, Object> expectedBody = Optional.of(exampleResponse.getRecordData().getFirst())
 			.map(this::createEntityDtoWithAccompanyingPricesForSinglePriceForSale)
 			.orElseThrow();
 
@@ -1736,7 +1736,7 @@ public class CatalogGraphQLGetEntityQueryFunctionalTest extends CatalogGraphQLDa
 			SealedEntity.class
 		);
 
-		final Map<String, Object> expectedBody = Optional.of(exampleResponse.getRecordData().get(0))
+		final Map<String, Object> expectedBody = Optional.of(exampleResponse.getRecordData().getFirst())
 			.map(this::createEntityDtoWithAccompanyingPricesForAllPricesForSale)
 			.orElseThrow();
 
@@ -1803,7 +1803,7 @@ public class CatalogGraphQLGetEntityQueryFunctionalTest extends CatalogGraphQLDa
 			SealedEntity.class
 		);
 
-		final Map<String, Object> expectedBody = Optional.of(exampleResponse.getRecordData().get(0))
+		final Map<String, Object> expectedBody = Optional.of(exampleResponse.getRecordData().getFirst())
 			.map(this::createEntityDtoWithAccompanyingPricesForAllPricesForSale)
 			.orElseThrow();
 
@@ -1866,6 +1866,57 @@ public class CatalogGraphQLGetEntityQueryFunctionalTest extends CatalogGraphQLDa
 							priceWithTax
 							accompanyingPrice {
 								__typename
+								priceWithTax
+							}
+						}
+					}
+				}
+				""",
+				desiredEntity)
+			.executeAndExpectErrorsAndThen();
+	}
+
+	@Test
+	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
+	@DisplayName("Should return error for one accompanying price name with two different price list sequences")
+	void shouldReturnErrorForOneAccompanyingPriceNameWithTwoPriceListSequences(
+		@Nonnull GraphQLTester tester,
+		@Nonnull List<SealedEntity> originalProductEntities
+	) {
+		final Integer desiredEntity = originalProductEntities.stream()
+			.filter(entity ->
+				entity.getPrices(CURRENCY_CZK).stream()
+					.anyMatch(price -> price.priceList().equals(PRICE_LIST_BASIC)) &&
+					entity.getPrices(CURRENCY_CZK).stream()
+						.anyMatch(price -> price.priceList().equals(PRICE_LIST_REFERENCE)) &&
+					entity.getPrices(CURRENCY_CZK).stream()
+						.anyMatch(price -> price.priceList().equals(PRICE_LIST_VIP)))
+			.map(entity -> entity.getPrimaryKey())
+			.findFirst()
+			.orElseThrow();
+
+		// both selections are unaliased, so both name the accompanying price `accompanyingPrice` - one name cannot be
+		// calculated from two different price list sequences, and silently serving the first one to both fields would
+		// answer `priceForSaleMin` with a price the query never asked for
+		tester.test(TEST_CATALOG)
+			.document("""
+				query {
+					getProduct(
+						primaryKey: %s,
+						priceInPriceLists: "basic",
+						priceInCurrency: CZK
+					) {
+						primaryKey
+						type
+						priceForSale {
+							priceWithTax
+							accompanyingPrice(priceLists: "reference") {
+								priceWithTax
+							}
+						}
+						priceForSaleMin {
+							priceWithTax
+							accompanyingPrice(priceLists: "vip") {
 								priceWithTax
 							}
 						}

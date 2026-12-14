@@ -1,0 +1,69 @@
+/*
+ *
+ *                         _ _        ____  ____
+ *               _____   _(_) |_ __ _|  _ \| __ )
+ *              / _ \ \ / / | __/ _` | | | |  _ \
+ *             |  __/\ V /| | || (_| | |_| | |_) |
+ *              \___| \_/ |_|\__\__,_|____/|____/
+ *
+ *   Copyright (c) 2026
+ *
+ *   Licensed under the Business Source License, Version 1.1 (the "License");
+ *   you may not use this file except in compliance with the License.
+ *   You may obtain a copy of the License at
+ *
+ *   https://github.com/FgForrest/evitaDB/blob/master/LICENSE
+ *
+ *   Unless required by applicable law or agreed to in writing, software
+ *   distributed under the License is distributed on an "AS IS" BASIS,
+ *   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *   See the License for the specific language governing permissions and
+ *   limitations under the License.
+ */
+
+package io.evitadb.externalApi.rest.api.system.resolver.endpoint;
+
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.evitadb.api.file.FileForFetch;
+import io.evitadb.dataType.PaginatedList;
+import io.evitadb.externalApi.rest.api.system.model.ListFilesEndpointHeaderDescriptor;
+
+import javax.annotation.Nonnull;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Returns a page of files of the export storage (`GET /files`), optionally filtered by origin.
+ *
+ * @author Lukáš Hornych, FG Forrest a.s. (c) 2026
+ */
+public class ListFilesHandler extends ManagementPageHandler<FileForFetch> {
+
+	/**
+	 * Creates the instance.
+	 */
+	public ListFilesHandler(@Nonnull SystemRestHandlingContext restHandlingContext) {
+		super(restHandlingContext);
+	}
+
+	@Nonnull
+	@Override
+	protected PaginatedList<FileForFetch> fetchPage(
+		@Nonnull Map<String, Object> parameters,
+		int pageNumber,
+		int pageSize
+	) {
+		final String[] origins = (String[]) parameters.get(ListFilesEndpointHeaderDescriptor.ORIGIN.name());
+		return getEvita().management().listFilesToFetch(
+			pageNumber, pageSize, origins == null ? Set.of() : new HashSet<>(Arrays.asList(origins))
+		);
+	}
+
+	@Nonnull
+	@Override
+	protected ObjectNode serializeRecord(@Nonnull FileForFetch record) {
+		return this.serializer.serialize(record);
+	}
+}

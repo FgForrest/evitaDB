@@ -23,7 +23,10 @@
 
 package io.evitadb.externalApi.graphql.api.dataType.coercing;
 
+import graphql.GraphQLContext;
+import graphql.execution.CoercedVariables;
 import graphql.language.StringValue;
+import graphql.language.Value;
 import graphql.schema.Coercing;
 import graphql.schema.CoercingParseLiteralException;
 import graphql.schema.CoercingParseValueException;
@@ -48,12 +51,16 @@ import java.util.Objects;
 public class LocaleCoercing implements Coercing<Locale, String> {
 
     @Override
-    public String serialize(@Nonnull Object dataFetcherResult) throws CoercingSerializeException {
-        if (!(dataFetcherResult instanceof Locale)) {
+    public String serialize(
+        @Nonnull Object dataFetcherResult,
+        @Nonnull GraphQLContext graphQLContext,
+        @Nonnull Locale locale
+    ) throws CoercingSerializeException {
+        if (!(dataFetcherResult instanceof Locale localeValue)) {
             throw new CoercingSerializeException("Locale data fetcher result is not a Locale.");
         }
         try {
-            return ((Locale) dataFetcherResult).toLanguageTag();
+            return localeValue.toLanguageTag();
         } catch (DateTimeException ex) {
             throw new CoercingSerializeException(ex.getMessage(), ex);
         }
@@ -61,12 +68,16 @@ public class LocaleCoercing implements Coercing<Locale, String> {
 
     @Nonnull
     @Override
-    public Locale parseValue(@Nonnull Object input) throws CoercingParseValueException {
-        if (!(input instanceof String)) {
+    public Locale parseValue(
+        @Nonnull Object input,
+        @Nonnull GraphQLContext graphQLContext,
+        @Nonnull Locale locale
+    ) throws CoercingParseValueException {
+        if (!(input instanceof String stringInput)) {
             throw new CoercingParseValueException("Locale input is not a string.");
         }
         try {
-            return Objects.requireNonNull(EvitaDataTypes.toTargetType((String) input, Locale.class));
+            return Objects.requireNonNull(EvitaDataTypes.toTargetType(stringInput, Locale.class));
         } catch (UnsupportedDataTypeException | InconvertibleDataTypeException ex) {
             throw new CoercingParseValueException(ex.getMessage(), ex);
         }
@@ -74,12 +85,17 @@ public class LocaleCoercing implements Coercing<Locale, String> {
 
     @Nonnull
     @Override
-    public Locale parseLiteral(@Nonnull Object input) throws CoercingParseLiteralException {
-        if (!(input instanceof StringValue)) {
+    public Locale parseLiteral(
+        @Nonnull Value<?> input,
+        @Nonnull CoercedVariables variables,
+        @Nonnull GraphQLContext graphQLContext,
+        @Nonnull Locale locale
+    ) throws CoercingParseLiteralException {
+        if (!(input instanceof StringValue stringValue)) {
             throw new CoercingParseValueException("Locale input is not a StringValue.");
         }
         try {
-            return Objects.requireNonNull(EvitaDataTypes.toTargetType(((StringValue) input).getValue(), Locale.class));
+            return Objects.requireNonNull(EvitaDataTypes.toTargetType(stringValue.getValue(), Locale.class));
         } catch (UnsupportedDataTypeException | InconvertibleDataTypeException ex) {
             throw new CoercingParseLiteralException(ex.getMessage(), ex);
         }

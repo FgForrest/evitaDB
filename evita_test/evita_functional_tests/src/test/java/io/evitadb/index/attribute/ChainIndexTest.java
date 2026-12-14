@@ -33,7 +33,6 @@ import io.evitadb.dataType.ConsistencySensitiveDataStructure.ConsistencyState;
 import io.evitadb.dataType.Predecessor;
 import io.evitadb.dataType.ReferencedEntityPredecessor;
 import io.evitadb.exception.EvitaInvalidUsageException;
-import io.evitadb.index.array.TransactionalUnorderedIntArray;
 import io.evitadb.index.array.UnorderedLookupTree;
 import io.evitadb.index.attribute.ChainIndex.ChainDescriptor;
 import io.evitadb.index.attribute.ChainIndex.ChainElementState;
@@ -74,6 +73,7 @@ import static io.evitadb.utils.AssertionUtils.assertStateAfterCommit;
 import static io.evitadb.utils.AssertionUtils.assertStateAfterRollback;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static io.evitadb.index.attribute.ChainIndexAssertions.assertHeadMarksMatchChains;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -299,44 +299,6 @@ class ChainIndexTest {
 			ConsistencyState.BROKEN, report.state(),
 			() -> "Index reported BROKEN internal state:\n" + report.report()
 		);
-	}
-
-	/**
-	 * Cross-checks the element array's internal chain-head bitmask against the authoritative head set
-	 * ({@link ChainIndex#chains} keys): every chain head must be marked at its own position and no other position may
-	 * be marked. This is the one invariant the index's read paths cannot see - getUnorderedLookup and
-	 * getConsistencyReport resolve heads by {@code indexOf} and never consult the bitmask - so a missing or stray
-	 * {@code markAsHead}/{@code unmarkAsHead} at any mutation site would stay invisible until a later {@code findRun}
-	 * trips over it. Asserting it directly pins a head-mark desync to the operation that caused it. A single `O(N·log N)`
-	 * walk catches both directions: a missing mark makes {@code findHeadCovering} return an earlier head; a stray mark
-	 * makes it return the stray position.
-	 */
-	private static void assertHeadMarksMatchChains(@Nonnull ChainIndex index) {
-		final int length = index.elements.getLength();
-		if (length == 0) {
-			assertEquals(0, index.chains.size(), "Empty element array must carry no chain descriptors.");
-			return;
-		}
-		final boolean[] expectedHead = new boolean[length];
-		for (final Integer headPk : index.chains.keySet()) {
-			expectedHead[index.elements.indexOf(headPk)] = true;
-		}
-		assertTrue(expectedHead[0], "Logical position 0 must be a chain head.");
-		int expectedCovering = -1;
-		for (int p = 0; p < length; p++) {
-			if (expectedHead[p]) {
-				expectedCovering = p;
-			}
-			final TransactionalUnorderedIntArray.HeadLocation head = index.elements.findHeadCovering(p);
-			assertEquals(
-				expectedCovering, head.headPosition(),
-				"Head-mark bitmask disagrees with chains.keySet() at position " + p
-			);
-			assertEquals(
-				index.elements.get(expectedCovering), head.recordId(),
-				"Covering-head record id mismatch at position " + p
-			);
-		}
 	}
 
 	/**
@@ -1470,7 +1432,7 @@ class ChainIndexTest {
 			populateStandardChain();
 
 			final SortedRecordsSupplier asc =
-				(SortedRecordsSupplier) ChainIndexTest.this.index
+				ChainIndexTest.this.index
 					.getAscendingOrderRecordsSupplier();
 
 			assertArrayEquals(
@@ -1485,7 +1447,7 @@ class ChainIndexTest {
 			populateStandardChain();
 
 			final SortedRecordsSupplier desc =
-				(SortedRecordsSupplier) ChainIndexTest.this.index
+				ChainIndexTest.this.index
 					.getDescendingOrderRecordsSupplier();
 
 			assertArrayEquals(
@@ -1508,7 +1470,7 @@ class ChainIndexTest {
 			idx.upsertPredecessor(new Predecessor(10), 20);
 
 			final SortedRecordsSupplier asc =
-				(SortedRecordsSupplier) idx.getAscendingOrderRecordsSupplier();
+				idx.getAscendingOrderRecordsSupplier();
 
 			assertInstanceOf(ReferenceSortedRecordsProvider.class, asc);
 			assertArrayEquals(new int[]{10, 20}, asc.getSortedRecordIds());
@@ -1520,10 +1482,10 @@ class ChainIndexTest {
 			populateStandardChain();
 
 			final SortedRecordsSupplier first =
-				(SortedRecordsSupplier) ChainIndexTest.this.index
+				ChainIndexTest.this.index
 					.getAscendingOrderRecordsSupplier();
 			final SortedRecordsSupplier second =
-				(SortedRecordsSupplier) ChainIndexTest.this.index
+				ChainIndexTest.this.index
 					.getAscendingOrderRecordsSupplier();
 
 			// a consistent chain is served straight from the live element tree, so each call builds a fresh
@@ -1539,9 +1501,9 @@ class ChainIndexTest {
 			populateStandardChain();
 
 			final SortedRecordsSupplier asc =
-				(SortedRecordsSupplier) ChainIndexTest.this.index.getAscendingOrderRecordsSupplier();
+				ChainIndexTest.this.index.getAscendingOrderRecordsSupplier();
 			final SortedRecordsSupplier desc =
-				(SortedRecordsSupplier) ChainIndexTest.this.index.getDescendingOrderRecordsSupplier();
+				ChainIndexTest.this.index.getDescendingOrderRecordsSupplier();
 
 			// both directions expose the same direction-independent record-id set, each read from the element tree
 			assertArrayEquals(
@@ -1560,9 +1522,9 @@ class ChainIndexTest {
 			ChainIndexTest.this.index.upsertPredecessor(new Predecessor(5), 6);
 
 			final SortedRecordsSupplier ascAfter =
-				(SortedRecordsSupplier) ChainIndexTest.this.index.getAscendingOrderRecordsSupplier();
+				ChainIndexTest.this.index.getAscendingOrderRecordsSupplier();
 			final SortedRecordsSupplier descAfter =
-				(SortedRecordsSupplier) ChainIndexTest.this.index.getDescendingOrderRecordsSupplier();
+				ChainIndexTest.this.index.getDescendingOrderRecordsSupplier();
 
 			assertArrayEquals(new int[]{1, 2, 3, 4, 5, 6}, ascAfter.getSortedRecordIds());
 			assertArrayEquals(new int[]{6, 5, 4, 3, 2, 1}, descAfter.getSortedRecordIds());
@@ -1575,9 +1537,9 @@ class ChainIndexTest {
 
 			// request the descending supplier FIRST so any request-order dependency would surface
 			final SortedRecordsSupplier desc =
-				(SortedRecordsSupplier) ChainIndexTest.this.index.getDescendingOrderRecordsSupplier();
+				ChainIndexTest.this.index.getDescendingOrderRecordsSupplier();
 			final SortedRecordsSupplier asc =
-				(SortedRecordsSupplier) ChainIndexTest.this.index.getAscendingOrderRecordsSupplier();
+				ChainIndexTest.this.index.getAscendingOrderRecordsSupplier();
 
 			// both directions expose the same record-id set regardless of which was requested first
 			assertArrayEquals(
@@ -1601,7 +1563,7 @@ class ChainIndexTest {
 			// read the committed supplier order before the transaction
 			assertArrayEquals(
 				EXPECTED_CHAIN,
-				((SortedRecordsSupplier) ChainIndexTest.this.index.getAscendingOrderRecordsSupplier())
+				ChainIndexTest.this.index.getAscendingOrderRecordsSupplier()
 					.getSortedRecordIds()
 			);
 
@@ -1610,9 +1572,9 @@ class ChainIndexTest {
 				original -> original.upsertPredecessor(new Predecessor(5), 6),
 				(original, committed) -> {
 					final SortedRecordsSupplier asc =
-						(SortedRecordsSupplier) committed.getAscendingOrderRecordsSupplier();
+						committed.getAscendingOrderRecordsSupplier();
 					final SortedRecordsSupplier desc =
-						(SortedRecordsSupplier) committed.getDescendingOrderRecordsSupplier();
+						committed.getDescendingOrderRecordsSupplier();
 					assertArrayEquals(new int[]{1, 2, 3, 4, 5, 6}, asc.getSortedRecordIds());
 					assertArrayEquals(new int[]{6, 5, 4, 3, 2, 1}, desc.getSortedRecordIds());
 					// both directions expose the same record-id set on the merged copy
@@ -1628,7 +1590,7 @@ class ChainIndexTest {
 			// pre-warm the committed supplier caches so the memoized lookup/bitmap fields are live before the transaction
 			assertArrayEquals(
 				EXPECTED_CHAIN,
-				((SortedRecordsSupplier) ChainIndexTest.this.index.getAscendingOrderRecordsSupplier())
+				ChainIndexTest.this.index.getAscendingOrderRecordsSupplier()
 					.getSortedRecordIds()
 			);
 
@@ -1639,7 +1601,7 @@ class ChainIndexTest {
 					assertNull(committed);
 					assertArrayEquals(
 						EXPECTED_CHAIN,
-						((SortedRecordsSupplier) original.getAscendingOrderRecordsSupplier()).getSortedRecordIds()
+						original.getAscendingOrderRecordsSupplier().getSortedRecordIds()
 					);
 				}
 			);
@@ -2199,7 +2161,7 @@ class ChainIndexTest {
 	 * Exercises the two non-adjacent {@link ChainIndex} run-merge relocate branches (the adjacent branch is the
 	 * ubiquitous default covered everywhere). A relocate (remove + re-insert) resets a moved run's head to non-head, so
 	 * these tests pin that {@code mergeRunAfter}'s idempotent {@code markAsHead(target)} / {@code unmarkAsHead(follower)}
-	 * restores the exact head-mark set - asserted directly via {@link #assertHeadMarksMatchChains}.
+	 * restores the exact head-mark set - asserted directly via {@link ChainIndexAssertions#assertHeadMarksMatchChains}.
 	 */
 	@Nested
 	@DisplayName("Run merge relocation")
@@ -2393,6 +2355,9 @@ class ChainIndexTest {
 			assertReloadIdentical(idx, harvestPages(idx), "circular chain", true);
 		}
 
+		/**
+		 * Checks that reloading an empty page stream leaves no elements, chain state, or dirty leaves.
+		 */
 		@Test
 		@DisplayName("an empty index reloads to an empty index emitting no pages")
 		void shouldReloadEmptyIndex() {
@@ -2405,7 +2370,17 @@ class ChainIndexTest {
 			assertEquals(0, reconstructed.elements.getLength());
 			assertEquals(0, reconstructed.chains.size());
 			assertEquals(0, reconstructed.predecessors.size());
-			assertTrue(reconstructed.elements.collectChangedPages().isEmpty(), "Empty reload must emit no pages.");
+			assertTrue(hasNoDirtyLeaves(reconstructed), "Empty reload must emit no pages.");
+		}
+
+		/**
+		 * Checks the dirty flags on the element array's live page handles.
+		 *
+		 * @param index the chain index to inspect
+		 * @return true when none of the element leaves is dirty
+		 */
+		private static boolean hasNoDirtyLeaves(@Nonnull ChainIndex index) {
+			return index.elements.leafPageHandles().stream().noneMatch(UnorderedLookupTree.LeafPageHandle::isDirty);
 		}
 
 		/**
@@ -2467,6 +2442,11 @@ class ChainIndexTest {
 		 * predecessors, same successor inverse, not BROKEN, head marks coherent, and a first flush emits no pages. When
 		 * `deterministicLookupOrder` the semi-consistent {@code getUnorderedLookup} order is compared exactly; otherwise
 		 * (equal (state, length) ties make that order map-iteration-dependent) only the element multiset is compared.
+		 *
+		 * @param original the index before reload
+		 * @param pages the harvested leaf pages to reload
+		 * @param label the scenario label for assertion messages
+		 * @param deterministicLookupOrder whether to compare the exact lookup order
 		 */
 		private static void assertReloadIdentical(
 			@Nonnull ChainIndex original,
@@ -2536,7 +2516,7 @@ class ChainIndexTest {
 
 			// zero-emission proxy: the freshly reloaded index re-emits no pages on a first flush
 			assertTrue(
-				reconstructed.elements.collectChangedPages().isEmpty(),
+				hasNoDirtyLeaves(reconstructed),
 				label + ": a freshly reloaded index must emit no pages"
 			);
 		}
@@ -2865,6 +2845,76 @@ class ChainIndexTest {
 				}
 				return new ChainIndex(refKey, attrKey, rootPart.getChains(), rootPart.getElementStates());
 			}
+		}
+	}
+
+	@Nested
+	@DisplayName("Content-sized footprint")
+	class ContentSizedFootprintTest {
+
+		/**
+		 * The heap gate for a one-record chain index. The engine's own accounting measured **1,336 B** after the two
+		 * trees behind the chain's `elements` were content-sized, against **6,136 B** before it. A chain index's
+		 * position-tree leaves are PAGE sized (1024 records) rather than block sized, so a single leaf used to carry
+		 * an `int[1025]` — 4,120 B — no matter how few records the chain held; that one array is 4,088 B of the
+		 * 4,800 B difference, the remaining 712 B being the value index's two leaf arrays.
+		 */
+		private static final long ONE_RECORD_CHAIN_INDEX_GATE = 1_500L;
+
+		/**
+		 * The heap gate for an EMPTY chain index — measured **696 B** after, against **1,496 B** before. An empty
+		 * chain has no position-tree leaf at all, so the whole 800 B is the value index's eagerly allocated root leaf.
+		 * Every figure here moved up by the `warmUpTouchStamp` long that per-entity warm-up rollback put on
+		 * each participating object. The gate moved with it. A genuine sizing regression is not this shape:
+		 * the smallest one is a single column back at its leaf block, which is 280 B on its own.
+		 */
+		private static final long EMPTY_CHAIN_INDEX_GATE = 800L;
+
+		@Test
+		@DisplayName("a one-record chain index stays under the content-sized gate")
+		void shouldKeepAOneRecordChainIndexUnderTheGate() {
+			final ChainIndex chainIndex = new ChainIndex(new AttributeIndexKey(null, "a", null));
+			chainIndex.upsertPredecessor(Predecessor.HEAD, 1);
+
+			final long heap = chainIndex.getHeapSizeInBytes();
+			assertTrue(
+				heap <= ONE_RECORD_CHAIN_INDEX_GATE,
+				"a one-record chain index must stay under " + ONE_RECORD_CHAIN_INDEX_GATE
+					+ " B (measured 1336 B after content sizing, 6136 B before it), was " + heap
+			);
+		}
+
+		@Test
+		@DisplayName("an empty chain index no longer pays for a full value-index leaf block")
+		void shouldKeepAnEmptyChainIndexUnderTheGate() {
+			final ChainIndex chainIndex = new ChainIndex(new AttributeIndexKey(null, "a", null));
+
+			final long heap = chainIndex.getHeapSizeInBytes();
+			assertTrue(
+				heap <= EMPTY_CHAIN_INDEX_GATE,
+				"an empty chain index must stay under " + EMPTY_CHAIN_INDEX_GATE
+					+ " B (measured 752 B after content sizing and the warm-up touch stamps, 1496 B before it), was " + heap
+			);
+		}
+
+		@Test
+		@DisplayName("the footprint still grows with the records the chain actually holds")
+		void shouldStillGrowWithTheRecordCount() {
+			final ChainIndex small = new ChainIndex(new AttributeIndexKey(null, "a", null));
+			small.upsertPredecessor(Predecessor.HEAD, 1);
+			final ChainIndex large = new ChainIndex(new AttributeIndexKey(null, "a", null));
+			large.upsertPredecessor(Predecessor.HEAD, 1);
+			for (int recordId = 2; recordId <= 500; recordId++) {
+				large.upsertPredecessor(new Predecessor(recordId - 1), recordId);
+			}
+
+			// content sizing must not have turned the accounting into a constant - a 500-record chain still costs
+			// more than a one-record one, which is what proves the arrays follow the content in both directions
+			assertTrue(
+				large.getHeapSizeInBytes() > small.getHeapSizeInBytes() * 10,
+				"a 500-record chain must still cost far more than a one-record one, was "
+					+ large.getHeapSizeInBytes() + " vs " + small.getHeapSizeInBytes()
+			);
 		}
 	}
 

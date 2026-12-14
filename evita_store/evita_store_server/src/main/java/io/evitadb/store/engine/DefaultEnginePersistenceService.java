@@ -33,12 +33,19 @@ import io.evitadb.api.requestResponse.mutation.Mutation;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.core.executor.Scheduler;
 import io.evitadb.core.metric.event.storage.FileType;
+import io.evitadb.dataType.ClassifierType;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.exception.UnexpectedIOException;
 import io.evitadb.function.Functions;
+import io.evitadb.spi.store.catalog.persistence.CatalogStorageFootprint;
 import io.evitadb.spi.store.catalog.shared.model.TransactionMutationWithWalReference;
+import io.evitadb.spi.store.catalog.wal.VersionSource;
 import io.evitadb.spi.store.engine.EnginePersistenceService;
+import io.evitadb.spi.store.engine.model.AdoptableCatalogFolder;
+import io.evitadb.spi.store.engine.model.CatalogFolderId;
 import io.evitadb.spi.store.engine.model.CatalogInventoryDivergence;
 import io.evitadb.spi.store.engine.model.EngineState;
+import io.evitadb.spi.store.engine.model.RetiredFolder;
 import io.evitadb.spi.store.engine.model.UnprocessedTransactionRecord;
 import io.evitadb.store.kryo.ObservableOutputKeeper;
 import io.evitadb.store.model.reference.LogFileRecordReference;
@@ -47,6 +54,7 @@ import io.evitadb.store.offsetIndex.io.OffHeapMemoryManager;
 import io.evitadb.store.offsetIndex.io.ReadOnlyFileHandle;
 import io.evitadb.store.offsetIndex.io.WriteOnlyFileHandle;
 import io.evitadb.store.offsetIndex.io.WriteOnlyOffHeapWithFileBackupHandle;
+import io.evitadb.store.catalog.CatalogStorageFootprintMeasurer;
 import io.evitadb.store.catalog.Migration_2026_1;
 import io.evitadb.spi.store.engine.exception.WriteAheadLogCorruptedException;
 import io.evitadb.store.offsetIndex.model.StorageRecord;
@@ -56,6 +64,8 @@ import io.evitadb.store.wal.EngineMutationLog;
 import io.evitadb.store.wal.WalKryoConfigurer;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.ClassifierUtils;
+import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.FileUtils;
 import io.evitadb.utils.FolderLock;
 import io.evitadb.utils.IOUtils;
@@ -70,14 +80,16 @@ import java.io.RandomAccessFile;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Iterator;
-import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
 import java.util.stream.Stream;
 
 import static io.evitadb.store.offsetIndex.model.StorageRecord.read;
@@ -96,6 +108,14 @@ import static io.evitadb.store.offsetIndex.model.StorageRecord.read;
  */
 @Slf4j
 public class DefaultEnginePersistenceService implements EnginePersistenceService<LogFileRecordReference> {
+	/**
+	 * First storage protocol that guarantees the cumulative-checksum framing of the engine WAL. The framing itself
+	 * predates it, so an engine state stored below it may hold either WAL format and goes through the legacy
+	 * converter (`Migration_2026_1`), which tells the two apart. From this protocol on the normal WAL reader validates
+	 * and recovers the files itself.
+	 */
+	private static final int CHECKSUMMED_WAL_STORAGE_PROTOCOL_VERSION = 5;
+
 	/**
 	 * Storage configuration options.
 	 */
@@ -184,6 +204,12 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 	/**
 	 * Creates a new instance of DefaultEnginePersistenceService.
 	 *
+	 * An engine state stored by an older storage protocol is stamped with the current one. Below
+	 * `CHECKSUMMED_WAL_STORAGE_PROTOCOL_VERSION` the legacy converter runs over the WAL first and the stamped state is
+	 * published at once, so a later start does not run the converter again. From that protocol on the stamp stays in
+	 * memory until the next bootstrap write - normally the first committed engine mutation - publishes it, so a
+	 * catalog upgrade refused during this start leaves the released engine bootstrap on disk.
+	 *
 	 * @param storageOptions     configuration options for storage
 	 * @param transactionOptions configuration options for transactions
 	 * @param scheduler          scheduler for asynchronous operations
@@ -205,7 +231,6 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 
 		// Create output keeper for observing and managing outputs
 		this.observableOutputKeeper = new ObservableOutputKeeper(
-			this.storageSettings.outputBufferSize(),
 			this.storageSettings.lockTimeoutSeconds(),
 			this.storageSettings.waitOnCloseSeconds(),
 			scheduler
@@ -223,39 +248,37 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 		if (bootstrapFileExists) {
 			this.engineState = readEngineState();
 			this.created = false;
-			// Migrate WAL files if needed (version 4 -> 5)
-			if (this.engineState.storageProtocolVersion() < STORAGE_PROTOCOL_VERSION) {
-				final LogFileRecordReference correctedWalRef = Migration_2026_1.upgradeEngineWalFiles(
-					this.storageSettings.storageDirectory(),
-					this.engineState.walReference(),
-					this.storageSettings
-				);
-				// Update engine state with new storage protocol version and corrected WAL reference.
-				// Storage protocol version is orthogonal to the logical version counter — a migration
-				// is not a WAL-backed mutation, so the version counter must not advance here.
-				final EngineState<LogFileRecordReference> newEngineState = new EngineState<>(
-					STORAGE_PROTOCOL_VERSION,
-					this.engineState.version(),
-					this.engineState.introducedAt(),
-					correctedWalRef != null ? correctedWalRef : this.engineState.walReference(),
-					this.engineState.activeCatalogs(),
-					this.engineState.inactiveCatalogs(),
-					this.engineState.readOnlyCatalogs()
-				);
-				rewriteEngineStateInPlace(newEngineState);
+			final int storageProtocolVersion = this.engineState.storageProtocolVersion();
+			if (storageProtocolVersion < STORAGE_PROTOCOL_VERSION) {
+				// Keep the logical version and the other fields, including the catalog-to-folder bindings.
+				final EngineState.Builder<LogFileRecordReference> upgradedState = EngineState.builder(this.engineState)
+					.storageProtocolVersion(STORAGE_PROTOCOL_VERSION);
+				if (storageProtocolVersion < CHECKSUMMED_WAL_STORAGE_PROTOCOL_VERSION) {
+					final LogFileRecordReference correctedWalRef = Migration_2026_1.upgradeEngineWalFiles(
+						this.storageSettings.storageDirectory(),
+						this.engineState.walReference(),
+						this.storageSettings
+					);
+					if (correctedWalRef != null) {
+						upgradedState.walFileReference(correctedWalRef);
+					}
+					// Publish immediately so a later start does not run the legacy converter again.
+					rewriteEngineStateInPlace(upgradedState.build());
+				} else {
+					// Protocol 5 and later guarantee checksum framing. Let the normal WAL reader handle recovery.
+					// Defer the bootstrap stamp to the next engine write.
+					this.engineState = upgradedState.build();
+				}
 			}
 		} else {
 			this.engineState = createNewEngineState(this.storageSettings);
 			this.created = true;
 		}
 
-		final LogFileRecordReference logFileRecordReference = this.engineState.walReference() == null ?
-			new LogFileRecordReference(EnginePersistenceService::getWalFileName) : this.engineState.walReference();
-
 		// Initialize the write-ahead log if there are any WAL files present
 		this.mutationLog = createWalIfAnyWalFilePresent(
 			this.engineState.version(),
-			logFileRecordReference,
+			getPublishedWalReference(),
 			this.storageSettings,
 			scheduler,
 			this.walKryoPool
@@ -285,9 +308,10 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 		// Any other combination still throws — those indicate actual corruption or tampering and require operator
 		// intervention.
 		//
-		// This check runs BEFORE `syncEngineStateByFolderContents` so a drifted state cannot be
-		// silently "healed" by the reconciliation (which rewrites the bootstrap file in place).
-		// Preserving the drift on disk is critical for post-mortem diagnosis.
+		// This check runs BEFORE the classify/drain/divergence block below so a drifted state cannot be
+		// silently "healed" on the way past. That block is a pure value computation and rewrites no bootstrap,
+		// but the drain it runs first does delete folders — and preserving the drift on disk untouched is
+		// critical for post-mortem diagnosis.
 		final long walVersion = this.mutationLog == null ? 0L : this.mutationLog.getLastWrittenVersion();
 		final long stateVersion = this.engineState.version();
 		Assert.isPremiseValid(
@@ -308,7 +332,17 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 		// divergence as proper WAL-backed engine mutations once `EngineTransactionManager` exists,
 		// preserving the WAL-first invariant and making the boot-time reconciliation observable through CDC.
 		if (!this.created) {
-			this.pendingCatalogInventoryDivergence = computeCatalogInventoryDivergence(this.storageSettings, this.engineState);
+			// Classify once and use the verdicts twice: removing abandoned folders is a side effect and has to
+			// stay out of the divergence computation, which must remain a pure value.
+			final List<CatalogFolderClassification> classifications = CatalogFolderClassifier.classify(
+				this.storageSettings.storageDirectory(), this.engineState
+			);
+			final List<String> removedFolders = CatalogFolderCleaner.drain(
+				this.storageSettings.storageDirectory(), classifications
+			);
+			this.pendingCatalogInventoryDivergence = computeCatalogInventoryDivergence(
+				classifications, removedFolders, this.engineState
+			);
 		}
 	}
 
@@ -363,6 +397,49 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 		return this.pendingCatalogInventoryDivergence;
 	}
 
+	@Nonnull
+	@Override
+	public List<CatalogFolderId> drainRetiredFolders() {
+		// `this.engineState` is the post-replay snapshot: `rewriteEngineStateAtNextVersion` swaps the field as part
+		// of writing the bootstrap, so the tombstone the replay staged is visible here without being passed in.
+		final RetiredFolder[] retiredFolders = this.engineState.retiredFolders();
+		if (retiredFolders.length == 0) {
+			return List.of();
+		}
+
+		final List<CatalogFolderClassification> classifications = CatalogFolderClassifier.classify(
+			this.storageSettings.storageDirectory(), this.engineState
+		);
+		// Narrowed to the tombstoned folders rather than draining everything the classifier calls expendable. The
+		// construction-time pass already covered the rest against the on-disk shape the crash left, and re-deriving
+		// it from a healed state would widen what this deletes on the strength of a state change it never saw the
+		// disk for. Which folders are RETIRED is still the classifier's answer, so a tombstone naming a folder that
+		// is bound again is ignored here exactly as it is there.
+		final List<CatalogFolderClassification> retired = new ArrayList<>(retiredFolders.length);
+		final Set<String> foldersOnDisk = CollectionUtils.createHashSet(classifications.size());
+		for (final CatalogFolderClassification classification : classifications) {
+			foldersOnDisk.add(classification.folderName());
+			if (classification.state() == CatalogFolderState.RETIRED) {
+				retired.add(classification);
+			}
+		}
+
+		final Set<String> removedFolderNames = Set.copyOf(
+			CatalogFolderCleaner.drain(this.storageSettings.storageDirectory(), retired)
+		);
+		// Same two terms as `computeCatalogInventoryDivergence`, and for the same reason: a folder removed a moment
+		// ago and one that was already absent are equally provably gone, and only the second covers a deletion that
+		// succeeded on an earlier run without a commit following it.
+		final List<CatalogFolderId> drainedFolders = new ArrayList<>(retiredFolders.length);
+		for (final RetiredFolder retiredFolder : retiredFolders) {
+			final String folderName = retiredFolder.folderId().id();
+			if (removedFolderNames.contains(folderName) || !foldersOnDisk.contains(folderName)) {
+				drainedFolders.add(retiredFolder.folderId());
+			}
+		}
+		return drainedFolders;
+	}
+
 	@Override
 	public void storeEngineState(@Nonnull EngineState<LogFileRecordReference> engineState) {
 		this.created = false;
@@ -383,10 +460,11 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 	/**
 	 * Rewrites the bootstrap file in place without advancing the engine version counter.
 	 *
-	 * This is used for non-mutation reconciliation paths where only storage-layer metadata changes (e.g. storage
-	 * protocol upgrade, catalog list reconciliation against on-disk contents). Such changes are **not** backed by
-	 * WAL entries, so bumping the version counter here would drift the engine state version ahead of the WAL and
-	 * permanently wedge the engine.
+	 * Its one caller is the constructor, which publishes the current protocol stamp right after the legacy WAL
+	 * converter ran on an engine state stored below `CHECKSUMMED_WAL_STORAGE_PROTOCOL_VERSION`; a newer stored
+	 * protocol keeps its stamp in memory until the next engine mutation publishes it. Only storage-layer metadata
+	 * changes here and the change is **not** backed by a WAL entry, so bumping the version counter would drift the
+	 * engine state version ahead of the WAL and permanently wedge the engine.
 	 *
 	 * @param engineState the reconciled engine state to persist; must have the
 	 *                    same version as the current in-memory state
@@ -451,14 +529,16 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 	}
 
 	/**
-	 * Serializes the given engine state into the bootstrap file via a tmp-rename
-	 * swap and updates the in-memory reference. The caller is responsible for
-	 * enforcing the version-counter invariant appropriate for the call site.
+	 * Stages the engine state next to the bootstrap file, atomically replaces it, and updates the in-memory
+	 * state. When write syncing is enabled, syncs the staged contents before the rename and the directory
+	 * afterwards. A directory sync failure after publication is logged, so callers can finish bookkeeping.
+	 *
+	 * @param engineState the state to publish, after the caller has enforced its version invariant
+	 * @throws UnexpectedIOException when the staged file cannot be written or atomically moved into place
 	 */
 	private void writeBootstrapFile(@Nonnull EngineState<LogFileRecordReference> engineState) {
-		// Initialize handle for writing engine state data to file
-		final Path tmpFile = this.bootstrapFilePath.getParent().resolve(
-			this.bootstrapFilePath.getName(this.bootstrapFilePath.getNameCount() - 1) + ".tmp");
+		final Path bootstrapDirectory = this.bootstrapFilePath.getParent();
+		final Path tmpFile = bootstrapDirectory.resolve(this.bootstrapFilePath.getFileName() + ".tmp");
 		FileUtils.deleteFileIfExists(tmpFile);
 		try (
 			final WriteOnlyFileHandle writeHandle = new WriteOnlyFileHandle(
@@ -473,14 +553,14 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 			)
 		) {
 			// Write the engine state to persistent storage
-			writeHandle.checkAndExecute(
+			writeHandle.checkAndExecuteAndSync(
 				"write engine state",
 				Functions.noOpRunnable(),
 				observableOutput -> {
 					final Kryo writeKryo = this.dataKryoPool.obtain();
 					try {
 						// Create a storage record with the engine state
-						return new StorageRecord<>(
+						new StorageRecord<>(
 							writeKryo,
 							observableOutput,
 							engineState.version(),
@@ -495,11 +575,45 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 			);
 		}
 
-		// rename the temporary file to the actual bootstrap file with overwrite existing file
-		FileUtils.renameOrReplaceFile(tmpFile, this.bootstrapFilePath);
+		FileUtils.rewriteTargetFileAtomically(tmpFile, this.bootstrapFilePath);
+		if (this.storageSettings.syncWrites()) {
+			try {
+				FileUtils.syncDirectory(bootstrapDirectory);
+			} catch (UnexpectedIOException e) {
+				// The new state is already visible. Throwing here would make the caller roll back its WAL append.
+				log.error(
+					"Could not sync engine bootstrap directory `{}` after publishing version {}. " +
+						"The replacement may be lost on power failure.",
+					bootstrapDirectory, engineState.version(), e
+				);
+			}
+		}
 
 		// Update the current engine state
 		this.engineState = engineState;
+
+		// replay starts after the version this record publishes, so the log files holding nothing newer are no
+		// longer needed by recovery - without this the log keeps the version it was opened at, and the rotated
+		// files queued for removal stay on disk until a restart opens it at a later one
+		final EngineMutationLog theMutationLog = this.mutationLog;
+		if (theMutationLog != null) {
+			try {
+				theMutationLog.walProcessedUntil(engineState.version());
+			} catch (RuntimeException ex) {
+				// The record above is already published, so nothing after it may fail the write - a caller rolling
+				// back on failure would remove WAL bytes the published record references. A closed log only records
+				// the version without throwing; the refusal this catch exists for is a scheduler rejecting the
+				// removal because it has been shut down. The rejection is terminal for this remover: it stays planned
+				// with nothing scheduled behind it, so no later publish in this process schedules it again. The log's
+				// own final removal pass at close can still delete the files that are due by then; the others wait
+				// for a rotation after the next start, which lists the folder and queues the files beyond the kept
+				// count again.
+				log.warn(
+					"Failed to schedule the removal of WAL files processed up to engine version {}.",
+					engineState.version(), ex
+				);
+			}
+		}
 	}
 
 	/**
@@ -537,8 +651,8 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 	 * On success both `getLastVersionInMutationStream()` and `getEngineState().version()` equal `version` by
 	 * construction.
 	 *
-	 * Failure semantics (all-or-nothing): if `stateFactory` throws, the WAL append is rolled back (WAL file
-	 * truncated to the pre-append position and the in-memory mutation log reset), then the throwable is rethrown.
+	 * Failure semantics (all-or-nothing): if `stateFactory` throws, the WAL append is rolled back (the WAL restored
+	 * to its pre-append bytes and the mutation log re-opened over it), then the throwable is rethrown.
 	 */
 	@Nonnull
 	@Override
@@ -590,10 +704,14 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 				// directly. This keeps the WAL append + bootstrap write as a
 				// single fused critical section.
 				this.created = false;
+				// the publish - nothing that can fail may follow it in this block, because the catch below would
+				// roll back the WAL append the published record already references
 				writeBootstrapFile(newEngineState);
 				return txRef;
 			} catch (Throwable t) {
-				rollbackWalAppend(preAppendWalFilePath, preAppendWalFileSize, preAppendWalReference);
+				rollbackWalAppend(
+					preAppendWalFilePath, preAppendWalFileSize, preAppendWalReference, txRef.walReference(), t
+				);
 				throw t;
 			}
 		} finally {
@@ -613,7 +731,7 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 		if (this.mutationLog == null) {
 			this.mutationLog = new EngineMutationLog(
 				getVersion(),
-				new LogFileRecordReference(EnginePersistenceService::getWalFileName),
+				getPublishedWalReference(),
 				this.storageSettings.storageDirectory(),
 				this.walKryoPool,
 				this.storageSettings,
@@ -621,6 +739,21 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 			);
 		}
 		return this.mutationLog;
+	}
+
+	/**
+	 * Returns the reference the engine WAL is opened at - the one the published engine state carries, or the start
+	 * of the first WAL file while that state has processed no transaction yet. Opening the log at the first file
+	 * whenever a reference exists fails once the retention has removed that file, which it does as soon as the
+	 * versions in it are published.
+	 *
+	 * @return the reference the log continues after
+	 */
+	@Nonnull
+	private LogFileRecordReference getPublishedWalReference() {
+		final LogFileRecordReference walReference = this.engineState.walReference();
+		return walReference == null ?
+			new LogFileRecordReference(EnginePersistenceService::getWalFileName) : walReference;
 	}
 
 	/**
@@ -695,36 +828,89 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 	/**
 	 * Rolls the most recent WAL append back to the captured pre-append position.
 	 *
-	 * The rollback implements Option A all-or-nothing semantics of
-	 * `appendWalAndStoreState`: on a failure after a successful WAL append the
-	 * WAL file is truncated back to `preAppendFileSize` (or deleted when the
-	 * file was freshly created by the failing call) and the in-memory
-	 * `mutationLog` is closed so that the next append reopens it and
-	 * re-derives its state from the truncated file.
+	 * The rollback implements the all-or-nothing semantics of `appendWalAndStoreState`: on a failure after a
+	 * successful WAL append the WAL is restored byte for byte to what it was before the call, and the mutation log
+	 * is re-opened over it.
 	 *
-	 * This is called under `walWriteLock` so no concurrent append can observe
-	 * the intermediate state.
+	 * - An append that rotated the WAL landed in a file of its own, created by that very rotation and holding nothing
+	 *   but the transaction being rolled back. That file is deleted first, which makes the pre-append file the newest
+	 *   one again.
+	 * - The file the log appended to before the call is then cut back to the size it had before the call, which
+	 *   removes the rolled-back transaction - or the trailer the rotation finalized the file with. The size is used
+	 *   rather than the published engine state's WAL reference, because after a crash between rotation and the
+	 *   first append the reference points into the finalized file before the one the append landed in, and that
+	 *   file has nothing to give back. When no transaction preceded the call the file was created by it and is
+	 *   deleted instead.
+	 * - Finally the mutation log is re-opened from the published reference, the way startup opens it, so its
+	 *   in-memory last written version and cumulative checksum match the disk. Leaving it closed until the next
+	 *   append would hide a WAL that is on disk from every reader in the meantime - the system change capture
+	 *   catching a lagging subscriber up would read nothing. A failure to re-open is attached to `cause` rather than
+	 *   thrown over it; the next append then opens the log itself.
+	 *
+	 * None of the bytes removed were ever published - the bootstrap write is what failed or never ran - so the
+	 * deletions are not the kind `.claude/rules/durability-model.md` forbids.
+	 *
+	 * This is called under `walWriteLock` so no concurrent append can observe the intermediate state.
+	 *
+	 * @param preAppendWalFilePath  the WAL file the log appended to before the call
+	 * @param preAppendWalFileSize  the size of that file before the call
+	 * @param preAppendWalReference the WAL reference of the engine state before the call
+	 * @param appendedWalReference  the reference of the record the rolled-back append wrote
+	 * @param cause                 the failure being rolled back, which collects a failure to re-open the log
 	 */
 	private void rollbackWalAppend(
 		@Nonnull Path preAppendWalFilePath,
 		long preAppendWalFileSize,
-		@Nullable LogFileRecordReference preAppendWalReference
+		@Nullable LogFileRecordReference preAppendWalReference,
+		@Nonnull LogFileRecordReference appendedWalReference,
+		@Nonnull Throwable cause
 	) {
-		// Close the current mutation log so the next legitimate append rebuilds
-		// it from the truncated file — this guarantees the in-memory
-		// lastWrittenVersion and cumulative checksum are consistent with disk.
+		// the log holds the file open and caches its last written version and checksum - close it before the files
+		// change underneath it
 		if (this.mutationLog != null) {
 			IOUtils.closeQuietly(this.mutationLog::close);
 			this.mutationLog = null;
 		}
-		if (preAppendWalFileSize > 0L && preAppendWalReference != null && preAppendWalReference.fileLocation() != null) {
-			// A prior WAL record existed — truncate back to its end position using
-			// the public helper that already implements this operation.
-			truncateWriteAheadLog(preAppendWalReference);
+		final Path appendedWalFilePath = appendedWalReference.toFilePath(this.storageSettings.storageDirectory());
+		if (!appendedWalFilePath.equals(preAppendWalFilePath)) {
+			// the append rotated: the file it landed in was created for it and holds only the rolled-back transaction
+			FileUtils.deleteFileIfExists(appendedWalFilePath);
+		}
+		if (
+			preAppendWalFileSize > 0L && preAppendWalReference != null && preAppendWalReference.fileLocation() != null
+		) {
+			// a prior WAL record existed - restore the file the append went to, not the file the reference points into
+			truncateWalFile(preAppendWalFilePath, preAppendWalFileSize);
 		} else {
 			// The WAL file was freshly created by the failing call; deleting it
 			// leaves the service in the same shape as before the call.
 			FileUtils.deleteFileIfExists(preAppendWalFilePath);
+		}
+		try {
+			this.mutationLog = createWalIfAnyWalFilePresent(
+				getVersion(), getPublishedWalReference(), this.storageSettings, this.scheduler, this.walKryoPool
+			);
+		} catch (RuntimeException ex) {
+			cause.addSuppressed(ex);
+		}
+	}
+
+	/**
+	 * Cuts an engine WAL file down to the given length.
+	 *
+	 * @param walFilePath the WAL file to truncate
+	 * @param length      the length the file is cut down to
+	 * @throws UnexpectedIOException when the file cannot be truncated
+	 */
+	private static void truncateWalFile(@Nonnull Path walFilePath, long length) {
+		try (RandomAccessFile randomAccessFile = new RandomAccessFile(walFilePath.toFile(), "rw")) {
+			randomAccessFile.setLength(length);
+		} catch (IOException ex) {
+			throw new UnexpectedIOException(
+				"Failed to truncate an engine log file: " + walFilePath,
+				"Failed to truncate an engine log file!",
+				ex
+			);
 		}
 	}
 
@@ -750,6 +936,19 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 		} else {
 			// Get stream of committed mutations from the WAL
 			return this.mutationLog.getCommittedMutationStream(version);
+		}
+	}
+
+	@Nonnull
+	@Override
+	public Stream<EngineMutation<?>> getCommittedLiveMutationStream(
+		long startVersion, long requestedVersion, @Nonnull VersionSource versionSource
+	) {
+		if (this.mutationLog == null) {
+			// If WAL is not initialized, there are no mutations
+			return Stream.empty();
+		} else {
+			return this.mutationLog.getCommittedLiveMutationStream(startVersion, requestedVersion, versionSource);
 		}
 	}
 
@@ -821,20 +1020,23 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 	public void truncateWriteAheadLog(@Nonnull LogFileRecordReference walReference) {
 		if (walReference.fileLocation() != null) {
 			final Path filePath = walReference.toFilePath(this.storageSettings.storageDirectory());
+			// Only the newest WAL file can carry the unfinished tail this method discards. A file the WAL rotated away
+			// from ends with the trailer rotation finalized it with, and the reference stops short of exactly that
+			// whenever the last transaction it covers is the last one of the file - which is what a crash between
+			// rotation and the first append into the next file leaves behind. Cutting the trailer off would make
+			// the next startup read the tail of a transaction as the file's version range and refuse to boot.
+			final Path nextFilePath = new LogFileRecordReference(
+				walReference.walFileNameProvider(), walReference.fileIndex() + 1, null, 0L
+			).toFilePath(this.storageSettings.storageDirectory());
+			if (nextFilePath.toFile().exists()) {
+				return;
+			}
 			if (filePath.toFile().length() > walReference.fileLocation().endPosition()) {
-				try (RandomAccessFile randomAccessFile = new RandomAccessFile(filePath.toFile(), "rw")) {
-					log.info(
-						"Engine log file contains more data than expected, truncating it to {} bytes: {}",
-						walReference.fileLocation().endPosition(), filePath
-					);
-					randomAccessFile.setLength(walReference.fileLocation().endPosition());
-				} catch (IOException ex) {
-					throw new UnexpectedIOException(
-						"Failed to truncate an engine log file: " + filePath,
-						"Failed to truncate an engine log file!",
-						ex
-					);
-				}
+				log.info(
+					"Engine log file contains more data than expected, truncating it to {} bytes: {}",
+					walReference.fileLocation().endPosition(), filePath
+				);
+				truncateWalFile(filePath, walReference.fileLocation().endPosition());
 			}
 		}
 	}
@@ -845,8 +1047,19 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 			// If WAL is not initialized, return 0 as the last version
 			return 0L;
 		} else {
-			// Get the last written version from the WAL
+			// Get the last written version from the WAL - the whole log, not its active file, which holds nothing
+			// right after a rotation
 			return this.mutationLog.getLastWrittenVersion();
+		}
+	}
+
+	@Override
+	public long getFirstReplayableVersion() {
+		if (this.mutationLog == null) {
+			// If WAL is not initialized, nothing was ever removed from it
+			return -1L;
+		} else {
+			return this.mutationLog.getFirstReplayableVersion();
 		}
 	}
 
@@ -865,6 +1078,8 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 			// Close all resources quietly (without throwing exceptions)
 			IOUtils.closeQuietly(
 				this.offHeapMemoryManager::close,
+				// Close cached file streams before releasing the lock on their directory.
+				this.observableOutputKeeper::close,
 				this.folderLock::close
 			);
 		}
@@ -918,42 +1133,75 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 	 *
 	 * - Catalogs registered as active or inactive whose folder is no longer present → `becomeMissing`.
 	 * - Catalogs that previously sat in the `missingCatalogs` bucket whose folder has reappeared → `reappeared`.
-	 * - Folders on disk that are unknown to the engine state → `autoDiscovered`.
+	 * - Folders on disk that are unknown to the engine state **and offered for adoption** → `autoDiscovered`.
+	 *
+	 * A registered catalog is looked up through its **binding**, never by assuming its folder is named after it —
+	 * that assumption is exactly what this line of work removes. An unreferenced folder is put through
+	 * {@link CatalogFolderClassifier}, and only a {@link CatalogFolderState#FOREIGN} one is adoptable; everything
+	 * else is reported and left where it is. Before this, *every* unknown directory was registered as a catalog,
+	 * which turned an operator's stray folder into a catalog the engine claimed to own.
 	 *
 	 * Each list is sorted alphabetically so the resulting WAL trail is deterministic across reboots over the same
 	 * on-disk shape. The persistence service does not rewrite the bootstrap here — `Evita` drains the divergence
 	 * after `EngineTransactionManager` is wired by emitting one engine mutation per entry, which preserves the
 	 * WAL-first invariant and makes the reconciliation observable through CDC.
 	 *
-	 * @param storageSettings configuration options for persistent storage, including the storage directory
+	 * A fourth category is reported rather than detected: the tombstoned folders that are provably gone, either
+	 * because the drain that ran just before this removed them or because they were already absent. They produce
+	 * no mutation — the engine simply needs to know, so that the next engine-state commit stops carrying their
+	 * tombstones.
+	 *
+	 * @param classifications verdicts {@link CatalogFolderClassifier} reached for the storage directory
+	 * @param removedFolders  folders the drain removed, in the order it processed them
 	 * @param engineState the current engine state to compare against the on-disk folder contents
 	 * @return divergence record; never null, possibly {@link CatalogInventoryDivergence#EMPTY}
 	 */
 	@Nonnull
 	private static CatalogInventoryDivergence computeCatalogInventoryDivergence(
-		@Nonnull StorageSettings storageSettings,
+		@Nonnull List<CatalogFolderClassification> classifications,
+		@Nonnull List<String> removedFolders,
 		@Nonnull EngineState<LogFileRecordReference> engineState
 	) {
-		final Path[] directories = FileUtils.listDirectories(storageSettings.storageDirectory());
-		final LinkedHashSet<String> catalogsOnDisk = new LinkedHashSet<>(directories.length << 1);
-		for (final Path dir : directories) {
-			catalogsOnDisk.add(dir.getName(dir.getNameCount() - 1).toString());
+		final Set<String> foldersOnDisk = CollectionUtils.createHashSet(classifications.size());
+		for (final CatalogFolderClassification classification : classifications) {
+			foldersOnDisk.add(classification.folderName());
+		}
+		final Set<String> removedFolderNames = Set.copyOf(removedFolders);
+		// every name the engine already knows, in any bucket - a folder whose bare name collides with one
+		// of these cannot be adopted under that name, whatever folder the catalog itself lives in
+		final Set<String> registeredCatalogNames = CollectionUtils.createHashSet(
+			engineState.activeCatalogs().length + engineState.inactiveCatalogs().length +
+				engineState.missingCatalogs().length
+		);
+		Collections.addAll(registeredCatalogNames, engineState.activeCatalogs());
+		Collections.addAll(registeredCatalogNames, engineState.inactiveCatalogs());
+		Collections.addAll(registeredCatalogNames, engineState.missingCatalogs());
+
+		// Tombstones whose folder is provably gone. Both terms are needed and neither subsumes the other: the
+		// drain covers a folder removed a moment ago, while the absence check covers one whose removal succeeded
+		// on an earlier run that never got to record the fact - a crash between the delete and the next commit.
+		final List<CatalogFolderId> drainedFolders = new ArrayList<>(engineState.retiredFolders().length);
+		for (final RetiredFolder retiredFolder : engineState.retiredFolders()) {
+			final String folderName = retiredFolder.folderId().id();
+			if (removedFolderNames.contains(folderName) || !foldersOnDisk.contains(folderName)) {
+				drainedFolders.add(retiredFolder.folderId());
+			}
 		}
 
 		final ArrayList<String> becomeMissing = new ArrayList<>(16);
 		final ArrayList<String> reappeared = new ArrayList<>(16);
-		final ArrayList<String> autoDiscovered = new ArrayList<>(16);
+		final ArrayList<AdoptableCatalogFolder> autoDiscovered = new ArrayList<>(16);
 
-		// Active / inactive catalogs whose folder vanished while the engine was down.
+		// Active / inactive catalogs whose bound folder vanished while the engine was down.
 		for (final String catalog : engineState.activeCatalogs()) {
-			if (catalogsOnDisk.remove(catalog)) {
+			if (boundFolderPresent(engineState, foldersOnDisk, catalog)) {
 				continue;
 			}
 			log.warn("Registered active catalog `{}` is missing on disk — staging MISSING transition.", catalog);
 			becomeMissing.add(catalog);
 		}
 		for (final String catalog : engineState.inactiveCatalogs()) {
-			if (catalogsOnDisk.remove(catalog)) {
+			if (boundFolderPresent(engineState, foldersOnDisk, catalog)) {
 				continue;
 			}
 			log.warn("Registered inactive catalog `{}` is missing on disk — staging MISSING transition.", catalog);
@@ -962,27 +1210,138 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 
 		// Previously-missing catalogs whose folder reappeared — they will be demoted back to INACTIVE.
 		for (final String catalog : engineState.missingCatalogs()) {
-			if (catalogsOnDisk.remove(catalog)) {
+			if (boundFolderPresent(engineState, foldersOnDisk, catalog)) {
 				log.info("Previously missing catalog `{}` has reappeared on disk — staging INACTIVE restoration.", catalog);
 				reappeared.add(catalog);
 			}
 		}
 
-		// Whatever folders remain on disk are unknown to the engine — auto-discovered.
-		for (final String catalogName : catalogsOnDisk) {
-			log.info("Discovered previously unknown catalog on disk — staging INACTIVE registration: {}", catalogName);
-			autoDiscovered.add(catalogName);
+		// Everything the engine state does not reference, sorted into what may be adopted and what may not.
+		for (final CatalogFolderClassification classification : classifications) {
+			final String folderName = classification.folderName();
+			switch (classification.state()) {
+				case REFERENCED -> {
+					// already accounted for above, through the binding rather than through the folder name
+				}
+				case FOREIGN -> {
+					// Checked *before* the folder is touched. Adoption renames the folder into the shape the
+					// engine allocates and only then dispatches a registration mutation, which validates the
+					// name - so a folder whose name is not a usable catalog name would be moved first and
+					// rejected second, failing boot reconciliation outright and leaving the operator's import
+					// renamed. A folder we cannot adopt must be left exactly as it was found.
+					if (!isAdoptableCatalogName(folderName, registeredCatalogNames)) {
+						continue;
+					}
+					log.info("Discovered previously unknown catalog on disk — staging INACTIVE registration: {}",
+						folderName);
+					// the folder name doubles as the catalog name here, and only here: a FOREIGN folder is
+					// suffix-free by definition, so the two are the same string. Reading the name from the
+					// catalog's own header instead — which is what would let a folder/header mismatch be
+					// *detected* rather than silently accepted — needs an open offset index, and boot
+					// classification has no persistence service to get one from. Recorded as a known gap.
+					autoDiscovered.add(new AdoptableCatalogFolder(folderName, new CatalogFolderId(folderName)));
+				}
+				case UNCLAIMED -> log.warn(
+					"Storage folder `{}` is shaped like one evitaDB allocated but no catalog claims it — leaving " +
+						"it untouched. Rename it to a name without the `_<number>` suffix to have it adopted.",
+					folderName
+				);
+				case JUNK -> log.warn(
+					"Storage folder `{}` holds no catalog bootstrap file and is not referenced — leaving it " +
+						"untouched.", folderName
+				);
+				case PROVISIONAL -> {
+					// already removed by the drain that ran before this, or left in place for the next boot
+					// because the removal failed - either way it is not part of the divergence
+				}
+				case RETIRED -> {
+					// removed by the drain that ran before this, or left in place for the next boot because the
+					// removal failed - a removed one is reported through `drainedFolders`, a surviving one keeps
+					// its tombstone so the next boot tries again
+				}
+				// an arrow-form switch *statement* is not exhaustiveness-checked, so a seventh state would
+				// otherwise be dropped on the floor here - in the one place that decides what happens to a
+				// folder nobody claims
+				default -> throw new GenericEvitaInternalError(
+					"Unhandled catalog folder state `" + classification.state() + "` for folder `" +
+						folderName + "`!"
+				);
+			}
 		}
 
-		if (becomeMissing.isEmpty() && reappeared.isEmpty() && autoDiscovered.isEmpty()) {
+		if (becomeMissing.isEmpty() && reappeared.isEmpty() && autoDiscovered.isEmpty() && drainedFolders.isEmpty()) {
 			return CatalogInventoryDivergence.EMPTY;
 		}
 
 		// Sort each bucket so the WAL trail is deterministic across reboots over the same on-disk shape.
 		Collections.sort(becomeMissing);
 		Collections.sort(reappeared);
-		Collections.sort(autoDiscovered);
-		return new CatalogInventoryDivergence(becomeMissing, reappeared, autoDiscovered);
+		autoDiscovered.sort(Comparator.comparing(AdoptableCatalogFolder::catalogName));
+		return new CatalogInventoryDivergence(becomeMissing, reappeared, autoDiscovered, drainedFolders);
+	}
+
+	/**
+	 * Tells whether a discovered folder may be adopted under its own name.
+	 *
+	 * Two ways it may not. The name may not be a legal catalog name at all — a directory in the storage root is
+	 * whatever an operator called it, while a catalog name has to satisfy the classifier format. Or the name may
+	 * already belong to a registered catalog, which lives in a folder of its own; adopting would then be a second
+	 * catalog claiming a taken name.
+	 *
+	 * Both are reported and the folder is left untouched, because both are situations only a human can resolve —
+	 * and because the alternative is worse than doing nothing: adoption renames the folder before the mutation
+	 * that would reject it ever runs, so the failure would arrive after the import had already been moved.
+	 *
+	 * @param folderName              name of the discovered folder, which doubles as the candidate catalog name
+	 * @param registeredCatalogNames  every catalog name the engine state already knows, in any bucket
+	 * @return true when the folder can be offered for adoption
+	 */
+	private static boolean isAdoptableCatalogName(
+		@Nonnull String folderName,
+		@Nonnull Set<String> registeredCatalogNames
+	) {
+		if (registeredCatalogNames.contains(folderName)) {
+			log.warn(
+				"Storage folder `{}` looks like a catalog placed here by hand, but a catalog of that name is " +
+					"already registered and lives elsewhere — leaving the folder untouched. Rename it to a free " +
+					"catalog name to have it adopted.",
+				folderName
+			);
+			return false;
+		}
+		try {
+			ClassifierUtils.validateClassifierFormat(ClassifierType.CATALOG, folderName);
+			return true;
+		} catch (RuntimeException ex) {
+			log.warn(
+				"Storage folder `{}` looks like a catalog placed here by hand, but its name cannot be a catalog " +
+					"name ({}) — leaving the folder untouched. Rename it to a valid catalog name to have it " +
+					"adopted.",
+				folderName, ex.getMessage()
+			);
+			return false;
+		}
+	}
+
+	/**
+	 * Tells whether the folder a catalog is bound to is actually present on disk.
+	 *
+	 * The lookup goes through the binding rather than assuming the folder carries the catalog's name. Once a
+	 * folder outlives a rename the two differ, and matching by name would report a perfectly healthy catalog as
+	 * missing — which stages a MISSING transition and takes it out of service.
+	 *
+	 * @param engineState   state carrying the name-to-folder bindings
+	 * @param foldersOnDisk names of every directory found under the storage root
+	 * @param catalogName   catalog whose folder is being looked for
+	 * @return true when the catalog is bound to a folder that exists
+	 */
+	private static boolean boundFolderPresent(
+		@Nonnull EngineState<LogFileRecordReference> engineState,
+		@Nonnull Set<String> foldersOnDisk,
+		@Nonnull String catalogName
+	) {
+		final CatalogFolderId folderId = engineState.boundFolderIdFor(catalogName);
+		return folderId != null && foldersOnDisk.contains(folderId.id());
 	}
 
 	/**
@@ -993,8 +1352,40 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 	 */
 	@Nonnull
 	private EngineState<LogFileRecordReference> createNewEngineState(@Nonnull StorageSettings storageSettings) {
-		// Get all directories in the storage directory to identify active catalogs
-		final Path[] directories = FileUtils.listDirectories(storageSettings.storageDirectory());
+		// A directory name is NOT a catalog name. This path runs whenever the engine bootstrap is absent - a
+		// storage root copied to another host, restored from a filesystem backup, or one whose bootstrap was
+		// corrupted and removed - which is exactly the disaster-recovery situation, and it is the one boot path
+		// that has no engine state to consult. Taking every directory name as a catalog name was correct only
+		// while a folder was named after its catalog. Now that folders carry a generation, it would register
+		// catalog `products_1` for a folder holding catalog `products`, and the load would then *adapt the
+		// stored name to match* - permanently renaming the catalog after its own directory, silently, with no
+		// way back short of restoring a backup.
+		//
+		// So the same classification the normal boot path uses decides here too, against an empty state: a
+		// suffix-free folder holding a bootstrap is foreign and adoptable, which registers a legacy installation
+		// exactly as before, while anything carrying a generation suffix is unclaimed - reported, left alone,
+		// and recovered by renaming it suffix-free. Reading the catalog's real name out of the folder's
+		// `.catalogname` marker would recover more of these automatically and is the natural next step; it is
+		// not needed for correctness, and it must not be taken before the ambiguity of two folders claiming one
+		// name is resolved.
+		final List<CatalogFolderClassification> classifications = CatalogFolderClassifier.classify(
+			storageSettings.storageDirectory(),
+			EngineState.<LogFileRecordReference>builder().version(1L).build()
+		);
+		final List<String> adoptableCatalogs = new ArrayList<>(classifications.size());
+		for (final CatalogFolderClassification classification : classifications) {
+			if (classification.state() == CatalogFolderState.FOREIGN) {
+				adoptableCatalogs.add(classification.folderName());
+			} else {
+				log.warn(
+					"Storage folder `{}` was found without any engine state to explain it and cannot be claimed " +
+						"({}) — leaving it untouched. Rename it to a name with no `_<number>` suffix to have it " +
+						"registered.",
+					classification.folderName(), classification.state()
+				);
+			}
+		}
+		Collections.sort(adoptableCatalogs);
 
 		// Create new engine state with initial values
 		final EngineState<LogFileRecordReference> newEngineState = new EngineState<>(
@@ -1002,11 +1393,7 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 			1L,  // Initial version
 			OffsetDateTime.now(),
 			null,  // No WAL file reference initially
-			// Extract directory names as active catalogs
-			Arrays.stream(directories)
-			      .map(it -> it.getName(it.getNameCount() - 1).toString())
-			      .sorted()
-			      .toArray(String[]::new),
+			adoptableCatalogs.toArray(String[]::new),
 			ArrayUtils.EMPTY_STRING_ARRAY,  // No inactive catalogs initially
 			ArrayUtils.EMPTY_STRING_ARRAY   // No read-only catalogs initially
 		);
@@ -1014,6 +1401,94 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 		// Store the newly created engine state
 		storeEngineState(newEngineState);
 		return newEngineState;
+	}
+
+	/**
+	 * Joins a catalog folder token onto the configured storage root.
+	 *
+	 * This is the only place the join is performed for whole-folder operations, and it is deliberately private
+	 * — the engine hands down opaque tokens and must never learn the join rule. {@link CatalogFolderId}
+	 * validates at construction that a token is a single path segment, so the result cannot escape the root.
+	 *
+	 * @param folderId token identifying the catalog folder
+	 * @return directory the token denotes, which is not guaranteed to exist
+	 */
+	@Nonnull
+	private Path pathOf(@Nonnull CatalogFolderId folderId) {
+		return this.storageSettings.storageDirectory().resolve(folderId.id());
+	}
+
+	@Override
+	public boolean catalogFolderExists(@Nonnull CatalogFolderId folderId) {
+		return pathOf(folderId).toFile().exists();
+	}
+
+	@Override
+	public void dropCatalogFolder(@Nonnull CatalogFolderId folderId) {
+		// No existence pre-check. `exists` answers false both for "absent" and for "cannot be determined" - it
+		// reports an AccessDeniedException as absence - so a guard here would turn a folder the operating system
+		// merely refuses to talk about into a reported success, and the caller would discharge its tombstone
+		// against data that is still on disk. `deleteDirectory` already returns quietly on a folder that is
+		// genuinely gone, so the guard bought nothing and cost that.
+		FileUtils.deleteDirectory(pathOf(folderId));
+	}
+
+	@Override
+	public long catalogFolderSize(@Nonnull CatalogFolderId folderId) {
+		final Path folder = pathOf(folderId);
+		return folder.toFile().exists() ? FileUtils.getDirectorySize(folder) : 0L;
+	}
+
+	@Nonnull
+	@Override
+	public CatalogStorageFootprint catalogFolderFootprint(
+		@Nonnull CatalogFolderId folderId,
+		@Nonnull String catalogName
+	) {
+		// a folder that is not there lists as `null`, which the measurement already reports as an all-zero
+		// footprint - so the missing-folder case needs no branch of its own here.
+		// The name is passed as the *fallback* prefix only: this catalog would not open, so there is no
+		// `storagePrefix` to hand over, and the measurement reads the real one off the folder's bootstrap file. That
+		// matters here more than anywhere else - a renamed catalog is a renamed catalog whether or not it loads
+		return CatalogStorageFootprintMeasurer.measure(catalogName, pathOf(folderId), null);
+	}
+
+	@Nonnull
+	@Override
+	public CatalogFolderId allocateCatalogFolder(
+		@Nonnull String catalogName,
+		@Nonnull LongSupplier generationSupplier
+	) {
+		return CatalogFolderAllocator.allocate(
+			this.storageSettings.storageDirectory(), catalogName, generationSupplier
+		);
+	}
+
+	@Nonnull
+	@Override
+	public CatalogFolderId adoptCatalogFolder(
+		@Nonnull CatalogFolderId folderId,
+		@Nonnull String catalogName,
+		@Nonnull LongSupplier generationSupplier
+	) {
+		return CatalogFolderAllocator.adopt(
+			this.storageSettings.storageDirectory(), folderId, catalogName, generationSupplier
+		);
+	}
+
+	@Override
+	public void recordCatalogNameInFolder(@Nonnull CatalogFolderId folderId, @Nonnull String catalogName) {
+		CatalogFolderAllocator.writeCatalogNameMarker(pathOf(folderId), catalogName);
+	}
+
+	@Override
+	public long observedFolderGenerationPeak() {
+		return CatalogFolderAllocator.observedPeak(this.storageSettings.storageDirectory(), this.engineState);
+	}
+
+	@Override
+	public void clearProvisionalCatalogFolderMarker(@Nonnull CatalogFolderId folderId) {
+		CatalogFolderAllocator.clearProvisionalMarker(pathOf(folderId));
 	}
 
 }

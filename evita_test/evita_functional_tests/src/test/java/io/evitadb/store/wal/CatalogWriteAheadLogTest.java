@@ -27,12 +27,16 @@ import com.esotericsoftware.kryo.Kryo;
 import com.esotericsoftware.kryo.util.Pool;
 import io.evitadb.api.configuration.StorageOptions;
 import io.evitadb.api.configuration.TransactionOptions;
+import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.requestResponse.mutation.CatalogBoundMutation;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.core.executor.Scheduler;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService;
+import io.evitadb.spi.store.catalog.wal.VersionSource;
 import io.evitadb.spi.store.engine.exception.WriteAheadLogCorruptedException;
+import io.evitadb.spi.store.engine.exception.WriteAheadLogCorruptedException.WalKind;
 import io.evitadb.store.checksum.Checksum;
 import io.evitadb.store.checksum.Crc32CChecksumFactory;
 import io.evitadb.store.kryo.ObservableOutputKeeper;
@@ -64,6 +68,15 @@ import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongConsumer;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Tag;
 
@@ -96,6 +109,19 @@ import static io.evitadb.test.TestTags.WAL;
 @Tag(STORAGE)
 @Tag(WAL)
 class CatalogWriteAheadLogTest implements EvitaTestSupport {
+	/**
+	 * History horizon advancer that records nothing. `updateFirstVersionKept` dereferences the advancer
+	 * unconditionally and throws when it is missing, so a test WAL that may rotate has to supply one even when the
+	 * advance itself is of no interest to it.
+	 */
+	private static final LongConsumer NO_HISTORY_HORIZON_ADVANCE = catalogVersion -> {
+	};
+	/**
+	 * Name of the file that keeps the directory {@link #blockWalFileDeletion(Path)} puts at a WAL file's path
+	 * non-empty, so deleting that path fails.
+	 */
+	private static final String DELETION_BLOCKER_FILE_NAME = "keep";
+
 	private final Path walDirectory = getTestDirectory().resolve(getClass().getSimpleName());
 	private final Pool<Kryo> catalogKryoPool = new Pool<>(false, false, 1) {
 		@Override
@@ -199,8 +225,7 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 				TransactionOptions.builder().build()
 			),
 			Mockito.mock(Scheduler.class),
-			offsetDateTime -> {},
-			AbstractMutationLog.WalPurgeCallback.NO_OP
+			NO_HISTORY_HORIZON_ADVANCE
 		);
 	}
 
@@ -217,7 +242,7 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 			new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)),
 			walFileSizeBytes,
 			10,
-			AbstractMutationLog.WalPurgeCallback.NO_OP
+			NO_HISTORY_HORIZON_ADVANCE
 		);
 	}
 
@@ -230,9 +255,10 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 	 * @param logFileRecordReference the reference the log is opened against
 	 * @param walFileSizeBytes       the maximum size of each WAL file in bytes
 	 * @param walFileCountKept       how many WAL files rotation leaves unqueued for removal
-	 * @param onWalPurgeCallback     invoked when a purge actually removes files; `removeWalFiles` dereferences it
-	 *                               unconditionally, so a test that never purges still passes
-	 *                               {@link AbstractMutationLog.WalPurgeCallback#NO_OP} rather than `null`
+	 * @param historyHorizonAdvancer invoked with the first version rotation leaves reachable; `updateFirstVersionKept`
+	 *                               dereferences it unconditionally and throws when it is missing, so a test that
+	 *                               never inspects the advance still passes {@link #NO_HISTORY_HORIZON_ADVANCE}
+	 *                               rather than `null`
 	 * @return a configured CatalogWriteAheadLog instance
 	 */
 	@Nonnull
@@ -241,13 +267,68 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 		@Nonnull LogFileRecordReference logFileRecordReference,
 		long walFileSizeBytes,
 		int walFileCountKept,
-		@Nonnull AbstractMutationLog.WalPurgeCallback onWalPurgeCallback
+		@Nonnull LongConsumer historyHorizonAdvancer
+	) {
+		return createTestWal(
+			this.walDirectory, catalogVersion, logFileRecordReference, walFileSizeBytes, walFileCountKept,
+			historyHorizonAdvancer
+		);
+	}
+
+	/**
+	 * Creates a test WAL in a separate storage folder so it can rotate independently of the default fixture.
+	 *
+	 * @param storageFolder          the folder the log writes its WAL files to
+	 * @param catalogVersion         the catalog version the log resumes from
+	 * @param logFileRecordReference the reference the log is opened against
+	 * @param walFileSizeBytes       the maximum size of each WAL file in bytes
+	 * @param walFileCountKept       how many WAL files rotation leaves unqueued for removal
+	 * @param historyHorizonAdvancer invoked with the first version rotation leaves reachable; pass
+	 *                               {@link #NO_HISTORY_HORIZON_ADVANCE} rather than `null`
+	 * @return a configured CatalogWriteAheadLog instance, which the caller closes
+	 */
+	@Nonnull
+	private CatalogWriteAheadLog createTestWal(
+		@Nonnull Path storageFolder,
+		long catalogVersion,
+		@Nonnull LogFileRecordReference logFileRecordReference,
+		long walFileSizeBytes,
+		int walFileCountKept,
+		@Nonnull LongConsumer historyHorizonAdvancer
+	) {
+		return createTestWal(
+			storageFolder, catalogVersion, logFileRecordReference, walFileSizeBytes, walFileCountKept,
+			historyHorizonAdvancer, Mockito.mock(Scheduler.class)
+		);
+	}
+
+	/**
+	 * Creates a test WAL in a separate storage folder with a caller-supplied scheduler for its background tasks.
+	 *
+	 * @param storageFolder          the folder the log writes its WAL files to
+	 * @param catalogVersion         the catalog version the log resumes from
+	 * @param logFileRecordReference the reference the log is opened against
+	 * @param walFileSizeBytes       the maximum size of each WAL file in bytes
+	 * @param walFileCountKept       how many WAL files rotation leaves unqueued for removal
+	 * @param historyHorizonAdvancer callback for the first retained version
+	 * @param scheduler              scheduler for WAL background tasks, owned by the caller
+	 * @return a configured CatalogWriteAheadLog instance, which the caller closes
+	 */
+	@Nonnull
+	private CatalogWriteAheadLog createTestWal(
+		@Nonnull Path storageFolder,
+		long catalogVersion,
+		@Nonnull LogFileRecordReference logFileRecordReference,
+		long walFileSizeBytes,
+		int walFileCountKept,
+		@Nonnull LongConsumer historyHorizonAdvancer,
+		@Nonnull Scheduler scheduler
 	) {
 		return new CatalogWriteAheadLog(
 			catalogVersion,
 			TEST_CATALOG,
 			logFileRecordReference,
-			this.walDirectory,
+			storageFolder,
 			this.catalogKryoPool,
 			new StorageSettings(
 				StorageOptions.builder()
@@ -258,10 +339,126 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 					.walFileCountKept(walFileCountKept)
 					.build()
 			),
-			Mockito.mock(Scheduler.class),
-			offsetDateTime -> {},
-			onWalPurgeCallback
+			scheduler,
+			historyHorizonAdvancer
 		);
+	}
+
+	/**
+	 * Parks a scheduled command inside its future so cancelling the future cannot prevent the command from running.
+	 */
+	private static final class GatedScheduledExecutor extends ScheduledThreadPoolExecutor {
+		/**
+		 * Counted down when a gated run begins, before it waits on {@link #gate}.
+		 */
+		private final CountDownLatch started = new CountDownLatch(1);
+		/**
+		 * Released by the test to let the parked run go on to its command.
+		 */
+		private final CountDownLatch gate = new CountDownLatch(1);
+		/**
+		 * Counted down when the gated run ends, whether its command completed, threw, or never ran.
+		 */
+		private final CountDownLatch finished = new CountDownLatch(1);
+		/**
+		 * Set when the gated command returned normally.
+		 */
+		private final AtomicBoolean commandCompleted = new AtomicBoolean();
+		/**
+		 * Holds what a gated run threw, including the timeout of waiting on {@link #gate}.
+		 */
+		private final AtomicReference<Throwable> commandFailure = new AtomicReference<>();
+		/**
+		 * Switches {@link #schedule(Runnable, long, TimeUnit)} from zero-delay setup runs to gated runs. Volatile
+		 * because the test thread sets it while the worker may schedule the follow-up of a finishing run.
+		 */
+		private volatile boolean armed;
+
+		/**
+		 * Creates a single daemon worker so an immediate submission can drain earlier remover runs.
+		 */
+		private GatedScheduledExecutor() {
+			super(1, runnable -> {
+				final Thread thread = new Thread(runnable, "test-wal-remover");
+				thread.setDaemon(true);
+				return thread;
+			});
+		}
+
+		/**
+		 * Runs setup submissions without delay and wraps submissions made after the test arms the gate.
+		 *
+		 * @param command the scheduled command
+		 * @param delay   the delay before the future starts
+		 * @param unit    the unit of the delay
+		 * @return the future which runs the command, including the gate when armed
+		 */
+		@Nonnull
+		@Override
+		public ScheduledFuture<?> schedule(@Nonnull Runnable command, long delay, @Nonnull TimeUnit unit) {
+			if (!this.armed) {
+				return super.schedule(command, 0, unit);
+			}
+			return super.schedule(() -> {
+				try {
+					this.started.countDown();
+					if (!this.gate.await(30, TimeUnit.SECONDS)) {
+						throw new TimeoutException("The test did not release the WAL remover");
+					}
+					command.run();
+					this.commandCompleted.set(true);
+				} catch (Throwable ex) {
+					this.commandFailure.set(ex);
+					if (ex instanceof InterruptedException) {
+						Thread.currentThread().interrupt();
+					}
+				} finally {
+					this.finished.countDown();
+				}
+			}, delay, unit);
+		}
+	}
+
+	/**
+	 * Makes deleting a WAL file fail: the file moves aside and a non-empty directory takes its path. A directory is
+	 * used rather than file permissions, which a test running on Windows or as root cannot rely on.
+	 * {@link #restoreBlockedWalFile(Path)} undoes it.
+	 *
+	 * @param walFile the WAL file whose deletion must fail
+	 * @throws IOException if the file cannot be moved aside or the directory cannot be created
+	 */
+	private static void blockWalFileDeletion(@Nonnull Path walFile) throws IOException {
+		Files.move(walFile, getMovedAsidePath(walFile));
+		Files.createDirectory(walFile);
+		Files.createFile(walFile.resolve(DELETION_BLOCKER_FILE_NAME));
+	}
+
+	/**
+	 * Undoes {@link #blockWalFileDeletion(Path)}: removes the directory and moves the WAL file back. Does nothing when
+	 * the file was never moved aside, so a `finally` block may call it whether or not the block was reached.
+	 *
+	 * @param walFile the WAL file whose deletion was blocked
+	 * @throws IOException if the directory cannot be removed or the file cannot be moved back
+	 */
+	private static void restoreBlockedWalFile(@Nonnull Path walFile) throws IOException {
+		final Path movedWalFile = getMovedAsidePath(walFile);
+		if (Files.exists(movedWalFile)) {
+			Files.deleteIfExists(walFile.resolve(DELETION_BLOCKER_FILE_NAME));
+			Files.deleteIfExists(walFile);
+			Files.move(movedWalFile, walFile);
+		}
+	}
+
+	/**
+	 * Returns where {@link #blockWalFileDeletion(Path)} keeps a WAL file. Both index discovery and rotation list only
+	 * names ending in the WAL suffix, so the log does not see the moved file.
+	 *
+	 * @param walFile the WAL file to move aside
+	 * @return the sibling path the file is moved to
+	 */
+	@Nonnull
+	private static Path getMovedAsidePath(@Nonnull Path walFile) {
+		return walFile.resolveSibling(walFile.getFileName() + ".aside");
 	}
 
 	/**
@@ -580,6 +777,49 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 				"Exception message should identify the offending file: " + exception.getMessage()
 			);
 		}
+
+		/**
+		 * Verifies that the open file supplies the tail position when the path length is overstated by
+		 * eight bytes on the first lookup and zero on later lookups.
+		 */
+		@Test
+		@DisplayName("should take the tail position from the open WAL file when the path length changes")
+		void shouldTakeTailPositionFromOpenFileWhenPathLengthChanges() throws IOException {
+			final Path walDirectory = Files.createDirectory(
+				CatalogWriteAheadLogTest.this.walDirectory.resolve("tail-position")
+			);
+
+			try (final CatalogWriteAheadLog wal = createTestWal(
+				walDirectory, 0L, new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)),
+				4_096L, 10, NO_HISTORY_HORIZON_ADVANCE
+			)) {
+				appendUntilWalFileAppears(wal, walDirectory.resolve(getWalFileName(TEST_CATALOG, 1)), 3L);
+
+				final File firstWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 0)).toFile();
+				final AbstractMutationLog.FirstAndLastVersionsInWalFile expected =
+					AbstractMutationLog.getFirstAndLastVersionsFromWalFile(firstWalFile, WalKind.CATALOG);
+				final File disappearingPath = new File(firstWalFile.getPath()) {
+					private boolean lengthRead;
+
+					/**
+					 * Reports the real length plus eight bytes on the first lookup and zero on later lookups.
+					 */
+					@Override
+					public long length() {
+						if (this.lengthRead) {
+							return 0L;
+						}
+						this.lengthRead = true;
+						return super.length() + 8L;
+					}
+				};
+
+				assertEquals(
+					expected,
+					AbstractMutationLog.getFirstAndLastVersionsFromWalFile(disappearingPath, WalKind.CATALOG)
+				);
+			}
+		}
 	}
 
 	/**
@@ -647,16 +887,146 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 			this.observableOutputKeeper.close();
 		}
 
+		/**
+		 * A named version whose trailing cumulative checksum is missing must be refused, and refused **loudly**.
+		 *
+		 * This test used to assert the opposite - that such a record was delivered - on the theory that a caller
+		 * naming a version had promised it was durable, so only the reader's file-length view could be lagging
+		 * behind the trailing checksum. That theory does not survive reading the writer:
+		 * `AbstractMutationLog#doAppend` writes the trailing checksum *before* the force that makes the
+		 * transaction durable, and `appendDeferringSync` defers only the force, never the bytes. The interval in
+		 * which content is on disk and checksum is not therefore belongs to an append that has not returned, so
+		 * the version it carries has not been handed to anybody and nobody is in a position to name it. The file
+		 * shape this test builds is reachable only by a crash mid-append or by deliberate truncation - in both
+		 * cases genuine damage, not a visibility lag.
+		 *
+		 * Going **dry** is the one answer that is not acceptable, whichever way the delivery question is settled:
+		 * a caller holding a version it believes is written cannot tell an empty stream apart from "nothing left
+		 * to process", which is how the trunk-incorporation stage came to spin forever. That is what the
+		 * assertion below actually pins.
+		 */
 		@Test
-		@DisplayName("getCommittedMutationStreamAvoidingPartiallyWrittenBuffer(N,N) must not go dry for a " +
-			"version whose content is on disk but whose trailing checksum has not landed yet")
-		void shouldNotReturnDryStreamForLastAppendedVersionMissingOnlyTrailingChecksum() throws IOException {
+		@DisplayName("getCommittedLiveMutationStream(N,N) must refuse a version whose trailing checksum is " +
+			"missing, and say so rather than going dry")
+		void shouldRaiseRatherThanGoDryForLastAppendedVersionMissingOnlyTrailingChecksum() throws IOException {
 			// version = 1 + transactionIndex in setUp(), so the last transaction appended is at this version
 			final long lastAppendedVersion = CatalogWriteAheadLogTest.this.txSizes.length;
 
-			// strip only the trailing 8-byte cumulative checksum of the last transaction - its header
-			// and content are fully durable on disk, exactly mirroring the moment append() has written
-			// everything except the final checksum write
+			// strip only the trailing 8-byte cumulative checksum of the last transaction - its header and
+			// content remain wholly on disk, which is what a crash between the content write and the checksum
+			// write leaves behind
+			modifyWalFile(raf -> {
+				raf.setLength(raf.length() - AbstractMutationLog.CUMULATIVE_CRC32_SIZE);
+				return null;
+			});
+
+			final WriteAheadLogCorruptedException corrupted = assertThrows(
+				WriteAheadLogCorruptedException.class,
+				() -> {
+					try (
+						final Stream<CatalogBoundMutation> stream = CatalogWriteAheadLogTest.this.tested
+							.getCommittedLiveMutationStream(
+								lastAppendedVersion, lastAppendedVersion, VersionSource.INTERNAL
+							)
+					) {
+						stream.toList();
+					}
+				},
+				"A read bounded by version " + lastAppendedVersion + " - a bound the ENGINE chose, so one it " +
+					"had already observed to be durable - found that version's record short of its trailing " +
+					"cumulative checksum. That is damage, and it has to be reported as damage. Returning an " +
+					"empty stream instead leaves the caller unable to distinguish \"your version is gone\" from " +
+					"\"nothing left to process\", which is exactly how trunk incorporation came to spin forever."
+			);
+			assertTrue(
+				corrupted.getMessage().contains(String.valueOf(lastAppendedVersion)),
+				"The exception must name the version that could not be read, otherwise an operator cannot tell " +
+					"which transaction is missing. Message was: " + corrupted.getMessage()
+			);
+		}
+
+		/**
+		 * The same on-disk damage, reached through a bound the **client** supplied, must not be reported as
+		 * damage at all.
+		 *
+		 * Nobody promised a client-supplied version exists, so its absence is a bad argument rather than a fault:
+		 * it is an {@link EvitaInvalidUsageException}, which - unlike
+		 * {@link io.evitadb.exception.EvitaInternalError} - the observability layer does not count. That
+		 * distinction is the whole point of {@link VersionSource}, and it has to be made before the exception is
+		 * constructed, because constructing an `EvitaInternalError` is itself what moves the error counter.
+		 *
+		 * Pairing this with the test above is what makes either of them meaningful: the on-disk state is
+		 * identical and only the declared source differs, so a change that collapsed the two arms would fail one
+		 * of them.
+		 */
+		@Test
+		@DisplayName("the same missing checksum reported to a CLIENT-supplied bound is invalid usage, " +
+			"never an internal error")
+		void shouldReportAClientSuppliedBoundAsInvalidUsageRatherThanCorruption() throws IOException {
+			final long lastAppendedVersion = CatalogWriteAheadLogTest.this.txSizes.length;
+
+			modifyWalFile(raf -> {
+				raf.setLength(raf.length() - AbstractMutationLog.CUMULATIVE_CRC32_SIZE);
+				return null;
+			});
+
+			final EvitaInvalidUsageException invalidUsage = assertThrows(
+				EvitaInvalidUsageException.class,
+				() -> {
+					try (
+						final Stream<CatalogBoundMutation> stream = CatalogWriteAheadLogTest.this.tested
+							.getCommittedLiveMutationStream(
+								lastAppendedVersion, lastAppendedVersion, VersionSource.CLIENT
+							)
+					) {
+						stream.toList();
+					}
+				},
+				"A bound that arrived from a client must not be able to raise an internal error, however the " +
+					"log looks. A subscriber asking for a version that has been rotated out of retention is " +
+					"not a fault an operator can clear, and counting it in io_evitadb_errors_total is what " +
+					"made a recoverable condition set the health probe in production."
+			);
+			// that this cannot be an EvitaInternalError is settled by the type system - EvitaInvalidUsageException
+			// extends IllegalArgumentException, and a compiler rejects the instanceof outright - so asserting it
+			// here would prove nothing the signature does not already guarantee. What is NOT guaranteed is that
+			// the message a client ends up seeing stays free of internal detail, so pin that instead.
+			assertFalse(
+				invalidUsage.getPublicMessage().contains(CatalogWriteAheadLogTest.this.walDirectory.toString()),
+				"The client-facing message leaks the server's WAL directory. Private diagnostics belong in " +
+					"getMessage(); getPublicMessage() is what crosses the API boundary. Was: " +
+					invalidUsage.getPublicMessage()
+			);
+		}
+
+		/**
+		 * The greedy counterpart of the two tests above, on exactly the same on-disk state.
+		 *
+		 * A record whose trailing cumulative checksum is not on disk is not there yet, and that is now true of
+		 * **every** read - naming a version buys a louder failure, never a lower bar. So this test no longer
+		 * documents a difference in what is delivered; it pins the other half of the contract, that a greedy
+		 * read stays *silent* about it. Recovery, replay and change-data-capture promise nothing about where the
+		 * log ends, so for them a torn tail is simply the end of the data and must not raise.
+		 *
+		 * The two reads below take two different entry points into that silence:
+		 *
+		 * - **from version 1** the reader walks into the torn transaction through {@link MutationSupplier#get()},
+		 *   where `readAndRecordTransactionMutation`'s full-record length check declines it and `get()`'s
+		 *   `mayEndGracefully` arm - true because no version was named - turns that into a clean end of stream;
+		 * - **from the torn version itself** the reader never reaches `get()` at all: the supplier's constructor
+		 *   scans forward, `AbstractMutationSupplier#requiredEndPosition` declines the record, and the
+		 *   constructor's `requestedVersion != null` guard does **not** fire, so it ends empty instead of
+		 *   throwing. That guard's greedy arm is pinned by this read and by nothing else in the repository -
+		 *   break it and a greedy CDC tail starts raising on every torn tail it meets, which is precisely the
+		 *   production symptom this line of work removed.
+		 */
+		@Test
+		@DisplayName("getCommittedMutationStream(N) must NOT deliver a version whose trailing checksum is missing")
+		void shouldNotDeliverTheLastAppendedVersionToAGreedyReadWhenItsTrailingChecksumIsMissing() throws IOException {
+			final long lastAppendedVersion = CatalogWriteAheadLogTest.this.txSizes.length;
+
+			// same surgery as the sibling test: only the last transaction's trailing cumulative checksum is
+			// removed, so its header and content are wholly present
 			modifyWalFile(raf -> {
 				raf.setLength(raf.length() - AbstractMutationLog.CUMULATIVE_CRC32_SIZE);
 				return null;
@@ -665,21 +1035,59 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 			final List<CatalogBoundMutation> mutations;
 			try (
 				final Stream<CatalogBoundMutation> stream = CatalogWriteAheadLogTest.this.tested
-					.getCommittedMutationStreamAvoidingPartiallyWrittenBuffer(lastAppendedVersion, lastAppendedVersion)
+					.getCommittedMutationStream(1L)
 			) {
 				mutations = stream.toList();
 			}
 
+			final List<Long> delivered = deliveredVersions(mutations);
 			assertFalse(
-				mutations.isEmpty(),
-				"getCommittedMutationStreamAvoidingPartiallyWrittenBuffer(" + lastAppendedVersion + ", " +
-					lastAppendedVersion + ") returned a DRY stream even though transaction " +
-					lastAppendedVersion + "'s header and content are durably on disk (only its trailing " +
-					"checksum is momentarily missing). A caller that already believes this version is " +
-					"written (as a production catalog-version tracker would) has no way to distinguish " +
-					"this from \"nothing left to process\" and will silently drop the transaction instead " +
-					"of retrying."
+				delivered.contains(lastAppendedVersion),
+				"A greedy read delivered transaction " + lastAppendedVersion + " even though its trailing " +
+					"cumulative checksum is not on disk. Nobody promised this greedy reader that the " +
+					"transaction was written, so a record whose tail is still missing must be treated as not " +
+					"there yet - delivering it hands a recovery a transaction it cannot verify. Delivered: " +
+					delivered
 			);
+			assertFalse(
+				delivered.isEmpty(),
+				"A greedy read delivered nothing at all - the earlier transactions are intact and must still " +
+					"come through. Delivered: " + delivered
+			);
+
+			// Starting AT the torn version takes the other entry point: the supplier's constructor scans forward
+			// to it and never reaches get(), so this is the only read that exercises the greedy required-end
+			// position and required-record-length arms.
+			final List<CatalogBoundMutation> mutationsFromTornVersion;
+			try (
+				final Stream<CatalogBoundMutation> stream = CatalogWriteAheadLogTest.this.tested
+					.getCommittedMutationStream(lastAppendedVersion)
+			) {
+				mutationsFromTornVersion = stream.toList();
+			}
+
+			assertTrue(
+				mutationsFromTornVersion.isEmpty(),
+				"A greedy read positioned directly at transaction " + lastAppendedVersion + " delivered it even " +
+					"though its trailing cumulative checksum is not on disk. The supplier's forward scan is the " +
+					"only thing that can decline it here, and declining a record whose tail has not landed is " +
+					"exactly what separates a greedy read from one whose caller has promised the version is " +
+					"durable. Delivered: " + deliveredVersions(mutationsFromTornVersion)
+			);
+		}
+
+		/**
+		 * Extracts the catalog versions of the transaction headers in a delivered mutation list.
+		 *
+		 * @param mutations the mutations the stream delivered
+		 * @return the versions of the transactions among them, in delivery order
+		 */
+		@Nonnull
+		private List<Long> deliveredVersions(@Nonnull List<CatalogBoundMutation> mutations) {
+			return mutations.stream()
+				.filter(TransactionMutation.class::isInstance)
+				.map(it -> ((TransactionMutation) it).getVersion())
+				.toList();
 		}
 	}
 
@@ -971,7 +1379,7 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 			// reopening runs `checkAndTruncate`, which verifies every transaction's cumulative checksum in turn
 			try (CatalogWriteAheadLog ignored = createTestWal(
 				0L, new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)), 1_048_576L, 10,
-				AbstractMutationLog.WalPurgeCallback.NO_OP
+				NO_HISTORY_HORIZON_ADVANCE
 			)) {
 				// nothing to do - construction is what scans the file
 			}
@@ -1123,7 +1531,7 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 			long lastVersionInFirstFile = -1L;
 			try (CatalogWriteAheadLog wal = createTestWal(
 				0L, new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)), walFileSizeLimit, 10,
-				AbstractMutationLog.WalPurgeCallback.NO_OP
+				NO_HISTORY_HORIZON_ADVANCE
 			)) {
 				for (int version = 1; version <= 8; version++) {
 					final TransactionWithData txData = createTestTransaction(version - 1, 200);
@@ -1144,7 +1552,7 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 			// remainder lives in file 1. Replay must cross that boundary rather than read into the finalized tail
 			try (CatalogWriteAheadLog reopened = createTestWal(
 				lastVersionInFirstFile, processedReference, walFileSizeLimit, 10,
-				AbstractMutationLog.WalPurgeCallback.NO_OP
+				NO_HISTORY_HORIZON_ADVANCE
 			)) {
 				assertEquals(
 					lastVersionInFirstFile + 1,
@@ -1174,7 +1582,7 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 			LogFileRecordReference afterFourth = null;
 			try (CatalogWriteAheadLog wal = createTestWal(
 				0L, new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)), walFileSizeLimit, 10,
-				AbstractMutationLog.WalPurgeCallback.NO_OP
+				NO_HISTORY_HORIZON_ADVANCE
 			)) {
 				for (int version = 1; version <= 4; version++) {
 					final TransactionWithData txData = createTestTransaction(version - 1, 200);
@@ -1192,7 +1600,7 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 			// the restart resumes from transaction 2; transactions 3 and 4 are the tail replay consumes
 			final LogFileRecordReference postRestartReference;
 			try (CatalogWriteAheadLog reopened = createTestWal(
-				2L, processedReference, walFileSizeLimit, 10, AbstractMutationLog.WalPurgeCallback.NO_OP
+				2L, processedReference, walFileSizeLimit, 10, NO_HISTORY_HORIZON_ADVANCE
 			)) {
 				assertEquals(
 					3L,
@@ -1214,7 +1622,7 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 			// reopen path where `checkAndTruncate` mints a corrected reference and the constructor adopts it,
 			// which no other test in this class exercises.
 			try (CatalogWriteAheadLog reopenedAgain = createTestWal(
-				5L, postRestartReference, walFileSizeLimit, 10, AbstractMutationLog.WalPurgeCallback.NO_OP
+				5L, postRestartReference, walFileSizeLimit, 10, NO_HISTORY_HORIZON_ADVANCE
 			)) {
 				assertEquals(
 					5L,
@@ -1252,7 +1660,7 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 			// version-gated, and version 4 (still unprocessed) lives in file 0
 			final CatalogWriteAheadLog wal = createTestWal(
 				0L, new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)), 4_096L, 2,
-				AbstractMutationLog.WalPurgeCallback.NO_OP
+				NO_HISTORY_HORIZON_ADVANCE
 			);
 			try {
 				appendUntilWalFileAppears(wal, fourthWalFile, 3L);
@@ -1297,7 +1705,7 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 			// just as happily if the purge never ran at all.
 			final CatalogWriteAheadLog wal = createTestWal(
 				0L, new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)), 4_096L, 2,
-				AbstractMutationLog.WalPurgeCallback.NO_OP
+				NO_HISTORY_HORIZON_ADVANCE
 			);
 			try {
 				appendUntilWalFileAppears(wal, fourthWalFile, 3L);
@@ -1313,6 +1721,299 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 			cleanTestSubDirectory(CatalogWriteAheadLogTest.class.getSimpleName());
 			CatalogWriteAheadLogTest.this.walDirectory.toFile().mkdirs();
 			CatalogWriteAheadLogTest.this.tested = createTestWal();
+		}
+
+		/**
+		 * Verifies that a processed version reported after the log closed is accepted, deletes no file inline and
+		 * submits no removal to the scheduler. Files 0 and 1 are queued but not yet due when the log closes, so they
+		 * survive its final removal pass and stay queued. The version that makes them due arrives only afterwards, the
+		 * way a catalog publication still in flight while the catalog closes reports it. The scheduler is a mock that
+		 * runs nothing, so the existence checks catch only a deletion made inside the call itself; the check that the
+		 * call left the scheduler untouched catches a removal submitted to run later.
+		 *
+		 * @throws IOException if fixture setup or closing the log fails
+		 */
+		@Test
+		@DisplayName("should accept a processed version after close without deleting or submitting a removal")
+		void shouldDeleteNoWalFileWhenProcessedVersionArrivesAfterClose() throws IOException {
+			final Path walDirectory = Files.createDirectory(
+				CatalogWriteAheadLogTest.this.walDirectory.resolve("processed-after-close")
+			);
+			final Path firstWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 0));
+			final Path secondWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 1));
+			final Path fourthWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 3));
+			final Scheduler scheduler = Mockito.mock(Scheduler.class);
+			final CatalogWriteAheadLog wal = createTestWal(
+				walDirectory, 0L, new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)),
+				4_096L, 2, NO_HISTORY_HORIZON_ADVANCE, scheduler
+			);
+			final long firstVersionOfThirdFile;
+			// the processed version is still 0 at close, so the final removal pass finds neither queued file due
+			try (wal) {
+				appendUntilWalFileAppears(wal, fourthWalFile, 3L);
+				// each removal is due at its file's last version plus one, so this version makes files 0 and 1 due
+				firstVersionOfThirdFile = wal.getFirstVersionOf(2);
+			}
+			assertTrue(Files.exists(firstWalFile), "test setup: file 0 must survive close while it is not due");
+			assertTrue(Files.exists(secondWalFile), "test setup: file 1 must survive close while it is not due");
+			// rotation submitted the remover through this mock, so it is the scheduler the log submits to
+			Mockito.verify(scheduler, Mockito.atLeastOnce())
+				.schedule(Mockito.any(Runnable.class), Mockito.anyLong(), Mockito.any(TimeUnit.class));
+			Mockito.clearInvocations(scheduler);
+
+			assertDoesNotThrow(
+				() -> wal.walProcessedUntil(firstVersionOfThirdFile),
+				"A processed version reported after close must be accepted"
+			);
+			assertAll(
+				() -> assertTrue(Files.exists(firstWalFile), "A closed log deleted file 0"),
+				() -> assertTrue(Files.exists(secondWalFile), "A closed log deleted file 1"),
+				() -> Mockito.verifyNoInteractions(scheduler)
+			);
+		}
+
+		/**
+		 * Verifies that a closed log refuses to open a committed-mutation stream in either direction with
+		 * {@link InstanceTerminatedException}, which is what a change-capture catch-up that passed its activity check
+		 * before the catalog closed must receive. The refusal must also come before the stream acquires anything: the
+		 * caller gets no stream to close, so a Kryo taken before the refusal never returns to the pool.
+		 *
+		 * @throws IOException if fixture setup or closing the log fails
+		 */
+		@Test
+		@DisplayName("should refuse to open a committed-mutation stream once the log is closed")
+		void shouldRefuseCommittedMutationStreamWhenLogIsClosed() throws IOException {
+			final Path walDirectory = Files.createDirectory(
+				CatalogWriteAheadLogTest.this.walDirectory.resolve("stream-after-close")
+			);
+			final Path fourthWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 3));
+			final CatalogWriteAheadLog wal = createTestWal(
+				walDirectory, 0L, new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)),
+				4_096L, 2, NO_HISTORY_HORIZON_ADVANCE
+			);
+			final RotatedWal rotated;
+			try (wal) {
+				rotated = appendUntilWalFileAppears(wal, fourthWalFile, 3L);
+			}
+			// prime the pool so a leaked Kryo shows as one free instance fewer, which a zero baseline cannot show
+			final Pool<Kryo> pool = CatalogWriteAheadLogTest.this.catalogKryoPool;
+			pool.free(pool.obtain());
+			final int freeKryoBeforeRefusal = pool.getFree();
+			assertTrue(freeKryoBeforeRefusal > 0, "test setup: the pool must hold a free Kryo for a leak to show");
+
+			assertAll(
+				() -> assertThrows(
+					InstanceTerminatedException.class,
+					() -> wal.getCommittedMutationStream(1L),
+					"A closed log must refuse a forward stream"
+				),
+				() -> assertThrows(
+					InstanceTerminatedException.class,
+					() -> wal.getCommittedLiveMutationStream(1L, 3L, VersionSource.INTERNAL),
+					"A closed log must refuse a live forward stream"
+				),
+				() -> assertThrows(
+					InstanceTerminatedException.class,
+					() -> wal.getCommittedReversedMutationStream(rotated.lastVersion()),
+					"A closed log must refuse a reverse stream"
+				)
+			);
+			assertEquals(
+				freeKryoBeforeRefusal, pool.getFree(),
+				"A refused read kept a Kryo from the pool: the refusal must come before the stream acquires one"
+			);
+		}
+
+		/**
+		 * Verifies that later rotations leave a queued file to the version-gated remover.
+		 */
+		@Test
+		@DisplayName("should keep a queued WAL file until its transactions are processed even after another rotation")
+		void shouldKeepQueuedWalFileWhenLogRotatesAgain() throws IOException {
+			final Path walDirectory = Files.createDirectory(
+				CatalogWriteAheadLogTest.this.walDirectory.resolve("queued-removal")
+			);
+			final Path firstWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 0));
+			final Path thirdWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 2));
+			final Path fourthWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 3));
+
+			try (final CatalogWriteAheadLog wal = createTestWal(
+				walDirectory, 0L, new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)),
+				4_096L, 2, NO_HISTORY_HORIZON_ADVANCE
+			)) {
+				final RotatedWal rotated = appendUntilWalFileAppears(wal, thirdWalFile, 3L);
+				final long firstVersionInSecondFile = wal.getFirstVersionOf(1);
+				// File 0 is queued. Make a repeated tail read see a stub and take the orphan deletion path.
+				Files.write(firstWalFile, new byte[8]);
+
+				for (long version = rotated.lastVersion() + 1; version <= rotated.lastVersion() + 500; version++) {
+					final TransactionWithData txData = createTestTransaction((int) (version - 1), 200);
+					wal.append(txData.mutation(), txData.data());
+					if (Files.exists(fourthWalFile)) {
+						break;
+					}
+				}
+				assertTrue(Files.exists(fourthWalFile), "The log must rotate again after file 0 is queued");
+				assertTrue(Files.exists(firstWalFile), "File 0 must stay on disk until its transactions are processed");
+
+				wal.walProcessedUntil(firstVersionInSecondFile);
+			}
+
+			assertFalse(Files.exists(firstWalFile), "The queued removal must purge file 0 once it is fully processed");
+		}
+
+		/**
+		 * Verifies that the WAL can reopen when both removal passes fail to delete the oldest file.
+		 *
+		 * @throws IOException if fixture setup or cleanup fails
+		 */
+		@Test
+		@DisplayName("should reopen the log after the removal of its oldest rotated file failed")
+		void shouldReopenWalWhenRemovalOfOldestRotatedFileFails() throws IOException {
+			final Path walDirectory = Files.createDirectory(
+				CatalogWriteAheadLogTest.this.walDirectory.resolve("failed-oldest-removal")
+			);
+			final Path firstWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 0));
+			final Path secondWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 1));
+			final Path fourthWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 3));
+			final RotatedWal rotated;
+			try (final CatalogWriteAheadLog wal = createTestWal(
+				walDirectory, 0L, new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)),
+				4_096L, 2, NO_HISTORY_HORIZON_ADVANCE
+			)) {
+				rotated = appendUntilWalFileAppears(wal, fourthWalFile, 3L);
+				// The first version of file 2 makes files 0 and 1 due.
+				wal.walProcessedUntil(wal.getFirstVersionOf(2));
+				blockWalFileDeletion(firstWalFile);
+				wal.removeWalFiles();
+				// Closing the log runs a second pass while file 0's deletion is still blocked.
+			} finally {
+				restoreBlockedWalFile(firstWalFile);
+			}
+
+			assertAll(
+				() -> assertDoesNotThrow(() -> {
+					try (final CatalogWriteAheadLog reopened = createTestWal(
+						walDirectory, 3L, rotated.capturedReference(), 4_096L, 2, NO_HISTORY_HORIZON_ADVANCE
+					)) {
+						assertNotNull(reopened);
+					}
+				}, "The log must reopen after the removal of its oldest rotated file failed"),
+				() -> assertTrue(Files.exists(secondWalFile), "File 1 must survive both removal passes")
+			);
+		}
+
+		/**
+		 * Verifies that a remover already running when the WAL closes cannot delete files or advance the history
+		 * horizon after close returns. Files 0 and 1 are due, and a non-empty directory at file 1's path makes the
+		 * final synchronous pass delete file 0 and fail at file 1. The test restores file 1 before releasing the
+		 * parked remover.
+		 *
+		 * @throws Exception if fixture setup or a bounded wait fails
+		 */
+		@Test
+		@DisplayName("should leave WAL files and the history horizon alone after the log closes")
+		void shouldLeaveWalFilesAndHistoryHorizonAloneWhenRemoverResumesAfterClose() throws Exception {
+			final Path walDirectory = Files.createDirectory(
+				CatalogWriteAheadLogTest.this.walDirectory.resolve("removal-after-close")
+			);
+			final Path firstWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 0));
+			final Path secondWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 1));
+			final Path fourthWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 3));
+			final AtomicInteger historyHorizonAdvances = new AtomicInteger();
+			final GatedScheduledExecutor executor = new GatedScheduledExecutor();
+			try {
+				try {
+					try (final CatalogWriteAheadLog wal = createTestWal(
+						walDirectory, 0L, new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)),
+						4_096L, 2, ignored -> historyHorizonAdvances.incrementAndGet(), new Scheduler(executor)
+					)) {
+						appendUntilWalFileAppears(wal, fourthWalFile, 3L);
+						// With setup delays disabled, a barrier on the single worker drains rotation's remover runs.
+						// A run still executing when rotation last scheduled the remover enqueues one more behind
+						// the barrier, so the barrier repeats until the worker finds the queue empty while running it.
+						boolean drained = false;
+						for (int attempt = 0; attempt < 10 && !drained; attempt++) {
+							drained = executor.submit(() -> executor.getQueue().isEmpty()).get(30, TimeUnit.SECONDS);
+						}
+						assertTrue(drained, "Earlier remover runs must be drained before arming");
+						executor.armed = true;
+						// Each removal is due at its file's last version plus one, so the first version of file 2
+						// makes files 0 and 1 due.
+						wal.walProcessedUntil(wal.getFirstVersionOf(2));
+						assertTrue(executor.started.await(30, TimeUnit.SECONDS), "The due WAL remover must start");
+						assertTrue(Files.exists(firstWalFile), "File 0 must be queued and still exist before close");
+						assertTrue(Files.exists(secondWalFile), "File 1 must be queued and still exist before close");
+						// Close's own removal pass must fail at file 1.
+						blockWalFileDeletion(secondWalFile);
+					}
+					assertFalse(Files.exists(firstWalFile), "Close's final removal pass must delete file 0");
+					assertTrue(Files.isDirectory(secondWalFile), "Close must fail to delete the directory at file 1");
+				} finally {
+					restoreBlockedWalFile(secondWalFile);
+				}
+
+				final int advancesAtClose = historyHorizonAdvances.get();
+				executor.gate.countDown();
+				assertTrue(executor.finished.await(30, TimeUnit.SECONDS), "The late WAL remover wrapper must finish");
+				assertNull(executor.commandFailure.get(), "The late WAL remover must not throw");
+				assertTrue(executor.commandCompleted.get(), "The late WAL remover command must complete");
+				assertAll(
+					() -> assertTrue(Files.exists(secondWalFile), "File 1 was deleted after close returned"),
+					() -> assertEquals(
+						advancesAtClose, historyHorizonAdvances.get(),
+						"The history horizon advanced after close returned"
+					)
+				);
+			} finally {
+				executor.shutdownNow();
+				assertTrue(executor.awaitTermination(30, TimeUnit.SECONDS), "The WAL remover executor must stop");
+			}
+		}
+
+		/**
+		 * Verifies that closing the WAL a second time runs no removal pass: a due file the first close failed to
+		 * delete survives the second close, and the history horizon does not move again.
+		 *
+		 * @throws IOException if fixture setup or closing the log fails
+		 */
+		@Test
+		@DisplayName("should run no removal pass when the log is closed a second time")
+		void shouldNotRunRemovalPassWhenLogIsClosedTwice() throws IOException {
+			final Path walDirectory = Files.createDirectory(
+				CatalogWriteAheadLogTest.this.walDirectory.resolve("repeated-close")
+			);
+			final Path firstWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 0));
+			final Path secondWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 1));
+			final Path fourthWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 3));
+			final AtomicInteger historyHorizonAdvances = new AtomicInteger();
+			final int advancesAtFirstClose;
+			try (final CatalogWriteAheadLog wal = createTestWal(
+				walDirectory, 0L, new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)),
+				4_096L, 2, ignored -> historyHorizonAdvances.incrementAndGet()
+			)) {
+				appendUntilWalFileAppears(wal, fourthWalFile, 3L);
+				// Files 0 and 1 are queued, and the first version of file 2 makes both due.
+				wal.walProcessedUntil(wal.getFirstVersionOf(2));
+				try {
+					blockWalFileDeletion(secondWalFile);
+					wal.close();
+					assertFalse(Files.exists(firstWalFile), "The first close's removal pass must delete file 0");
+					assertTrue(Files.isDirectory(secondWalFile), "The first close must fail to delete file 1");
+				} finally {
+					restoreBlockedWalFile(secondWalFile);
+				}
+				advancesAtFirstClose = historyHorizonAdvances.get();
+				// Leaving the block closes the log a second time, with file 1 deletable again.
+			}
+
+			assertAll(
+				() -> assertTrue(Files.exists(secondWalFile), "The second close deleted file 1"),
+				() -> assertEquals(
+					advancesAtFirstClose, historyHorizonAdvances.get(),
+					"The second close advanced the history horizon"
+				)
+			);
 		}
 
 		@Test
@@ -1342,7 +2043,7 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 			// this is what a restart does: open against the reference the last checkpoint left behind
 			final LogFileRecordReference postRestartReference;
 			try (CatalogWriteAheadLog reopened = createTestWal(
-				3L, checkpointedReference, 4_096L, 10, AbstractMutationLog.WalPurgeCallback.NO_OP
+				3L, checkpointedReference, 4_096L, 10, NO_HISTORY_HORIZON_ADVANCE
 			)) {
 				assertEquals(
 					4L,
@@ -1372,7 +2073,7 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 			// match. A restart that continued the reference's chain instead of the active file's would write a
 			// transaction whose checksum is wrong, and this is the open that finds it.
 			try (CatalogWriteAheadLog reopenedAgain = createTestWal(
-				lastWrittenVersion + 1, postRestartReference, 4_096L, 10, AbstractMutationLog.WalPurgeCallback.NO_OP
+				lastWrittenVersion + 1, postRestartReference, 4_096L, 10, NO_HISTORY_HORIZON_ADVANCE
 			)) {
 				assertTrue(
 					reopenedAgain.getFirstNonProcessedTransaction(postRestartReference).isEmpty(),

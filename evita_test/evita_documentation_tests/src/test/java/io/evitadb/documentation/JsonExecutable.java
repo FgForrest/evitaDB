@@ -32,10 +32,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.datatype.jdk8.Jdk8Module;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import io.evitadb.api.requestResponse.data.EntityClassifier;
 import io.evitadb.api.requestResponse.data.EntityClassifierWithParent;
 import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.extraResult.AttributeHistogram;
+import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
 import io.evitadb.api.requestResponse.extraResult.Hierarchy;
 import io.evitadb.api.requestResponse.extraResult.Histogram;
 import io.evitadb.api.requestResponse.extraResult.HistogramContract.Bucket;
@@ -77,10 +79,15 @@ public abstract class JsonExecutable {
                         allow(PriceHistogram.class),
                         allow(Bucket.class),
                         allow(StripList.class),
-                        allow(QueryTelemetry.class)
+                        allow(QueryTelemetry.class),
+                        allow(FormulaPlan.class)
                 )
         );
         OBJECT_MAPPER.registerModule(new Jdk8Module());
+        // `QueryTelemetry#startedAt` is an `OffsetDateTime`, which Jackson refuses to serialize without the module;
+        // it is rendered in ISO-8601, the same form the GraphQL and REST examples show
+        OBJECT_MAPPER.registerModule(new JavaTimeModule());
+        OBJECT_MAPPER.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
         OBJECT_MAPPER.registerModule(
                 new SimpleModule()
                         .addSerializer(EntityContract.class, new EntityDocumentationJsonSerializer()));

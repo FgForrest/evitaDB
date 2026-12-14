@@ -1,6 +1,4 @@
-# Pinned rather than 17-latest: 17.0.21.1 is the first Zulu 17 build fixing CVE-2026-114938 (heap overflow in the
-# AVX-512 Base64 decode intrinsic), and a pin guarantees no image is ever built on an older, affected JDK.
-FROM index.docker.io/azul/zulu-openjdk:17.0.21.1
+FROM index.docker.io/azul/zulu-openjdk:21-latest
 
 ## input arguments for the build
 ARG EVITA_JAR_NAME
@@ -38,6 +36,8 @@ LABEL vendor="FG Forrest, a.s." \
       io.evitadb.version="${VERSION}" \
       io.evitadb.release-date="${RELEASE_DATE}"
 
+# The start period shares the five-minute default of
+# api.endpoints.observability.readinessCatalogActivationTimeoutInMillis.
 HEALTHCHECK --start-period=5m --interval=10s --timeout=2s --retries=3 \
     CMD curl -f http://localhost:$SYSTEM_API_PORT/system/liveness || exit 1
 

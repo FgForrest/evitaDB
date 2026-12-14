@@ -34,6 +34,9 @@ server:                                           # [see Server configuration](#
   dropCollationKeysAfterSecondsOfInactivity: 300
   readOnly: false
   quiet: false
+  usageStatisticsTracking: true
+  engineMutationProgressRetentionInSeconds: 300
+  engineMutationProgressRetentionLimit: 100
   trafficRecording:
     enabled: false
     sourceQueryTracking: false
@@ -49,13 +52,14 @@ storage:                                          # [see Storage configuration](
   lockTimeoutSeconds: 60
   waitOnCloseSeconds: 60
   outputBufferSize: 4MB
-  maxOpenedReadHandles: 12
+  maxOpenedReadHandles: 80
   syncWrites: true
   computeCRC32C: true
   compress: false
   minimalActiveRecordShare: 0.5
   fileSizeCompactionThresholdBytes: 100MB
   timeTravelEnabled: false
+  timeTravelSizeLimitBytes: 1GB
   minCompactionIntervalMilliseconds: 1m
   maxWasteActiveShare: 0.1
 
@@ -77,7 +81,7 @@ export:                                           # [see Export configuration](#
     requestTimeoutInMillis: 30s
 
 transaction:                                      # [see Transaction configuration](#transaction-configuration)
-  transactionWorkDirectory: /tmp/evitaDB/transaction
+  transactionWorkDirectory: /tmp/evita/transaction
   transactionMemoryBufferLimitSizeBytes: 16MB
   transactionMemoryRegionCount: 256
   walFileSizeBytes: 16MB
@@ -85,6 +89,7 @@ transaction:                                      # [see Transaction configurati
   waitForTransactionAcceptanceInMillis: 20s
   flushFrequencyInMillis: 10s
   checkpointIntervalInMillis: 1s
+  conflictRingBufferSize: 65536
   conflictPolicy: ENTITY
 
 cache:                                            # [see Cache configuration](#cache-configuration)
@@ -141,6 +146,9 @@ api:                                              # [see API configuration](#api
       tlsMode: null
       keepAlive: null
       parallelize: true
+      documentCacheSizeInBytes: 16MB
+      maxQueryDepth: 100
+      maxQueryFieldsCount: 100000
       mTLS:
         enabled: null
         allowedClientCertificatePaths: null
@@ -180,7 +188,7 @@ api:                                              # [see API configuration](#api
       enabled: null
       host: null
       exposeOn: null
-      tlsMode: null
+      tlsMode: FORCE_NO_TLS
       keepAlive: null
       tracing:
         serviceName: evitaDB
@@ -188,6 +196,7 @@ api:                                              # [see API configuration](#api
         protocol: grpc
       allowedEvents: null
       exportedQueryLabels: null
+      readinessCatalogActivationTimeoutInMillis: 300K
       errorOriginLogging: INTERNAL
       mTLS:
         enabled: null
@@ -339,9 +348,9 @@ file on the classpath.
 
 Any configuration property can be overridden by setting an environment variable with a specially crafted name. The name
 of the variable can be calculated from the variable used in the default config file, which is always constructed from 
-the path to the property in the configuration file. The calculation consists of capitalizing the variable name and 
-replacing all dots with underscores. For example, the `server.coreThreadCount` property can be overridden by setting
-the `SERVER_CORETHREADCOUNT` environment variable.
+the path to the property in the configuration file. The calculation consists of capitalizing the variable name, 
+replacing all dots with underscores, and prepending `EVITADB_`. For example, the `server.requestThreadPool.minThreadCount`
+property can be overridden by setting the `EVITADB_SERVER_REQUESTTHREADPOOL_MINTHREADCOUNT` environment variable.
 
 ### Command Line Arguments
 
@@ -488,12 +497,48 @@ This section contains general settings for the evitaDB server. It allows configu
             not thread-safe.            
         </Note>
     </dd>
+    <dt>usageStatisticsTracking</dt>
+    <dd>
+        <p>**Default:** `true`</p>
+        <p>Controls whether the engine counts how often each index and each schema capability flag is *queried* against
+           how often it is *maintained*. These are the readings behind the `BrowseIndexes` and `ListSchemaCapabilityUsage`
+           management calls, and they are what tells you that a `filterable()` flag is being paid for on every write and
+           never used by a single query.</p>
+        <p>Switching it off gives up that diagnosis and reclaims its cost, which is mostly a footprint rather than a
+           throughput one: no activity holder is allocated per index (five longs each, and a large catalog runs to
+           hundreds of thousands of indexes), the query path stops resolving a capability holder per candidate plan, and
+           the write path stops resolving one per touched element.</p>
+        <p>Both management calls keep working with it off, and still list every index and every declared capability -
+           what changes is that each row reports itself as **not measured** instead of reporting zeros. Treat that
+           distinction as load-bearing: a zero request count against a live observation window reads as *"nothing uses
+           this flag, drop it"*, which is a destructive conclusion to draw when the truth is that nobody was counting.</p>
+    </dd>
+    <dt>engineMutationProgressRetentionInSeconds</dt>
+    <dd>
+        <p>**Default:** `300` (5 minutes); `0` forgets the outcome immediately</p>
+        <p>Every engine-level operation (creating, renaming, replacing, duplicating, activating, deactivating, deleting
+           a catalog, switching it alive or changing its mutability) is tracked under a progress id. The GraphQL and
+           REST system APIs hand the id to the client of a `...WithProgress` / asynchronous call, and the client
+           subscribes to the progress of the operation with it. This setting specifies how long, counted from its
+           completion, the outcome of a finished operation stays available, so that a client which subscribes after
+           the operation has finished still learns how it ended. Running operations are never forgotten.</p>
+        <p>The outcomes are kept in memory only: after a server restart, or on another node of a cluster, the id is
+           unknown and the client has to read the state of the catalog instead.</p>
+    </dd>
+    <dt>engineMutationProgressRetentionLimit</dt>
+    <dd>
+        <p>**Default:** `100`; `0` retains no outcome</p>
+        <p>Maximum number of finished operation outcomes retained at once (see
+           `engineMutationProgressRetentionInSeconds`). Running operations never count towards the limit. The limit is
+           shared by all clients and all APIs (including gRPC and the Java API), so a burst of engine operations issued by
+           other clients may evict an outcome before a slow client subscribes to it.</p>
+    </dd>
 </dl>
 
 ### Thread pool configuration
 
 <dl>
-    <dt>coreThreadCount</dt>
+    <dt>minThreadCount</dt>
     <dd>
         <p>**Default:** `4`</p>
         <p>It defines the minimum number of threads in the evitaDB main thread pool, threads are used for query processing, 
@@ -504,7 +549,7 @@ This section contains general settings for the evitaDB server. It allows configu
     <dd>
         <p>**Default:** `16`</p>
         <p>It defines the maximum number of threads in the evitaDB main thread pool. The value should be a multiple of the 
-        `coreThreadCount` value.</p>
+        `minThreadCount` value.</p>
     </dd>
     <dt>threadPriority</dt>
     <dd>
@@ -610,12 +655,16 @@ This section contains configuration options for the storage layer of the databas
     <dt>outputBufferSize</dt>
     <dd>
         <p>**Default:** `4MB`</p>
-        <p>The output buffer size determines how large a buffer is kept in memory for output purposes. The size of the 
-        buffer limits the maximum size of an individual record in the key/value data store.</p>
+        <p>Records are serialized into an in-memory buffer of this size before they are appended to the data files.
+        A record that does not fit is split into several chained frames, so this value does not limit record size.
+        It limits the size of one frame and of any single string or binary value inside a record. A buffer of this size
+        exists only for each frame being written at that moment, plus at most two idle buffers per CPU core across all configured sizes in a
+        JVM-wide pool. Every buffer keeps its exact configured size. Compression borrows an additional buffer while
+        finishing a frame; the idle limit accommodates both arrays even on a single CPU.</p>
     </dd>
     <dt>maxOpenedReadHandles</dt>
     <dd>
-        <p>**Default:** `12`</p>
+        <p>**Default:** `number of CPUs * 20`</p>
         <p>It defines the maximum number of simultaneously opened file read handles.</p>
         <Note type="warning">
             This setting should be set in sync with file handle settings in operating system. 
@@ -683,6 +732,34 @@ This section contains configuration options for the storage layer of the databas
         as there is history available in the WAL log. This allows a snapshot of the database to be taken at any point
         in the history covered by the WAL log. From the snapshot, the database can be restored to the exact point in
         time with all the data available at that time.</p>
+        <p>How much disk that history may consume is bounded by `timeTravelSizeLimitBytes`.</p>
+    </dd>
+    <dt>timeTravelSizeLimitBytes</dt>
+    <dd>
+        <p>**Default:** `1GB`</p>
+        <p>Upper bound on the disk space the retained history may occupy **on top of the active data set**, per
+            catalog. The setting is inert unless `timeTravelEnabled` is `true`, because otherwise no historical data
+            file is kept at all.</p>
+        <p>The cost of time travel is not per transaction - it is one full data file copy per compaction, because
+            with time travel enabled the compacted-away file is kept instead of deleted. Compaction fires on a single
+            file's waste and size, while write-ahead log rotation fires on appended bytes, so the write-ahead log
+            retention settings (`walFileSizeBytes` × `walFileCountKept`) bound WAL bytes but say nothing about disk
+            bytes. This limit is what actually bounds them: whenever retained history exceeds it, the oldest
+            generations are given up until it fits again.</p>
+        <p>Two properties follow from how compaction works and cannot be configured away:</p>
+        <p>- The limit **cannot bound peak usage below one generation**. A compaction writes the full new copy before
+            the old file may be dropped, so the transient peak is roughly *active + old file* regardless of the value
+            set here.</p>
+        <p>- If the limit **cannot hold even a single generation**, the retained history is effectively zero and time
+            travel stops working. That is the correct reading of the instruction rather than an error, so it is
+            reported through a warning in the log instead of being overridden - a minimum-retention floor able to
+            exceed the byte limit would break the contract this setting states.</p>
+        <p>A negative value means *no limit* and restores the pre-2026.2 behavior, where retention was bounded only by
+            the write-ahead log - which is the unbounded-growth characteristic this limit exists to remove. A value of
+            `0` keeps no history at all.</p>
+        <p>Switching the limit off does **not** switch off housekeeping: data files that no retained point in time can
+            reach any more are reclaimed regardless of the value set here. Those files are not history - nothing can
+            travel to them - so no budget, however generous, is a reason to keep them.</p>
     </dd>
     <dt>minCompactionIntervalMilliseconds</dt>
     <dd>
@@ -728,8 +805,12 @@ Configuration for local file system export backend. This is the default backend 
     <dt>sizeLimitBytes</dt>
     <dd>
         <p>**Default:** `1G`</p>
-        <p>Specifies the maximum total size of all exported files stored by this backend. If the total size
-        exceeds this limit, the oldest files are removed until the total size drops below the limit.</p>
+        <p>Specifies the maximum total size of all exported files stored by this backend, including the metadata
+        file kept beside each of them. If the total size exceeds this limit, the oldest files are removed until the
+        total size drops below the limit.</p>
+        <p>A single backup, JFR recording or traffic recording has to fit into this limit as well. One that would
+        exceed it stops as soon as it crosses the limit, keeps nothing, and its task fails with an error naming this
+        setting. To keep a larger file, raise the limit and restart the server.</p>
     </dd>
     <dt>historyExpirationSeconds</dt>
     <dd>
@@ -762,6 +843,9 @@ Configuration for S3-compatible storage export backend. Requires the `evita_expo
         <p>**Default:** `1G`</p>
         <p>Specifies the maximum total size of all exported files stored by this backend. If the total size
         exceeds this limit, the oldest files are removed until the total size drops below the limit.</p>
+        <p>A single backup, JFR recording or traffic recording has to fit into this limit as well. One that would
+        exceed it stops as soon as it crosses the limit, keeps nothing, and its task fails with an error naming this
+        setting. To keep a larger file, raise the limit and restart the server.</p>
     </dd>
     <dt>historyExpirationSeconds</dt>
     <dd>
@@ -799,10 +883,10 @@ Configuration for S3-compatible storage export backend. Requires the `evita_expo
     <dt>requestTimeoutInMillis</dt>
     <dd>
         <p>**Default:** `30s`</p>
-        <p>Specifies the timeout applied to all external S3 operations performed by the export service.
-        The timeout is used when waiting for completion of asynchronous MinIO client calls, such as
-        bucket creation, object upload, download, deletion and metadata reads. Increase this value if
-        your S3 provider or network exhibits higher latencies.</p>
+        <p>Specifies the timeout for establishing connections and individual socket writes and reads.
+        An upload may take longer in total while its connection keeps making progress. The same value
+        bounds waits for bucket operations, downloads, deletions and metadata reads. Increase this value
+        if your S3 provider or network exhibits higher latencies.</p>
     </dd>
 </dl>
 
@@ -813,7 +897,7 @@ This section contains configuration options for the storage layer of the databas
 <dl>
     <dt>transactionWorkDirectory</dt>
     <dd>
-        <p>**Default:** `/tmp/evitaDB/transaction`</p>
+        <p>**Default:** `/tmp/evita/transaction`</p>
         <p>Directory on local disk where Evita creates temporary folders and files for transactional transaction. 
             By default, temporary directory is used - but it is a good idea to set your own directory to avoid problems 
             with disk space.</p>
@@ -825,6 +909,10 @@ This section contains configuration options for the storage layer of the databas
             store temporary (isolated) transactional data before they are committed to the database.
             If the buffer is full, the transaction data are immediately written to the disk and the transaction 
             processing gets slower.</p>
+        <p>Each catalog allocates its own buffer when it runs its first transaction, and the engine one more for its
+            own changes, such as creating a catalog. A catalog's buffer is freed once the catalog is closed and no
+            transaction uses the buffer any more - on a JDK that does not allow freeing it explicitly, when the
+            garbage collector reclaims it.</p>
     </dd>
     <dt>transactionMemoryRegionCount</dt>
     <dd>
@@ -879,6 +967,15 @@ This section contains configuration options for the storage layer of the databas
             dominated by other work.</p>
         <p>The setting has no effect when `storage.syncWrites` is `false`, since there is then no device flush to
             defer in the first place.</p>
+    </dd>
+    <dt>conflictRingBufferSize</dt>
+    <dd>
+        <p>**Default:** `65536`</p>
+        <p>The capacity of each catalog's in-memory ring buffer, measured in versioned conflict keys.
+            It must be at least 2 because eviction needs a separate slot for the new oldest entry.
+            When the buffer fills, new keys displace the oldest ones. If the buffer no longer covers
+            the committing session's snapshot, the engine reconstructs the missing conflict keys from the write-ahead
+            log. See [conflict resolution](../deep-dive/transactions.md#1-conflict-resolution).</p>
     </dd>
     <dt>conflictPolicy</dt>
     <dd>
@@ -1009,10 +1106,9 @@ When selecting conflict policies for your application, consider:
 
 ### Last Writer Wins Mode
 
-If you specify an empty array `[]` for the `conflictPolicy` configuration, no conflict detection is performed. This
-means that the last transaction to commit will overwrite any previous changes without any conflict checking. This mode
-provides maximum concurrency but should only be used when you're certain that concurrent conflicting writes cannot
-occur in your application.
+Set `conflictPolicy` to `{ policy: NONE }` or use the shorthand `conflictPolicy: NONE` to disable write conflict
+detection where this policy applies. Concurrent writes to the same data can both commit, and the later write can
+overwrite the earlier one.
 
 ## Cache configuration
 
@@ -1233,7 +1329,15 @@ provide an unsecured connection for security reasons.
 ### Default endpoint configuration
 
 Default endpoint settings are used as the basis for all endpoints unless overridden in the specific endpoint.
-This allows you to set common settings for all endpoints in one place.
+This allows you to set common settings for all endpoints in one place. The server merges user configuration over
+its bundled configuration, then fills every missing or `null` endpoint key from `api.endpointDefaults`. An unquoted
+empty YAML value (for example, `tlsMode:`) is also `null` and follows this rule. Setting only
+`api.endpoints.system.tlsMode: null` therefore inherits the shared `FORCE_TLS` value; use `FORCE_NO_TLS` to keep
+that endpoint on plain HTTP.
+
+When both the shared and endpoint `tlsMode` are `null`, the options use the endpoint's own default: `FORCE_TLS`
+for GraphQL, REST, gRPC and evitaLab, and `FORCE_NO_TLS` for system and observability. These defaults also apply
+when constructing endpoint options programmatically without a TLS mode.
 
 <dl>
     <dt>enabled</dt>
@@ -1257,7 +1361,7 @@ This allows you to set common settings for all endpoints in one place.
         <p>When evitaDB is running in a Docker container and the ports are exposed on the host systems 
            the internally resolved local host name and port usually don't match the host name and port 
            evitaDB is available on that host system.</p> 
-        <p>The `exposedHost` property allows you to override not only the external hostname, scheme, but also to specify 
+        <p>The `exposeOn` property allows you to override not only the external hostname, scheme, but also to specify 
         an external port, but the minimum configuration is the hostname. If you don't specify scheme / port, exposed 
         host will assume that the default scheme / port configured for a web API should be used.</p>
     </dd>
@@ -1270,6 +1374,12 @@ This allows you to set common settings for all endpoints in one place.
             <li>`FORCE_NO_TLS`: Only unencrypted (non-TLS) communication is allowed.</li>
             <li>`RELAXED`: Both variants will be available, depending on the client's choice.</li>
         </ol>
+        <p>Names are case-sensitive and must exactly match `FORCE_TLS`, `FORCE_NO_TLS` or `RELAXED`.
+        Any other non-null value an endpoint ends up with, whether set on the endpoint or inherited from
+        `api.endpointDefaults`, fails server startup with a configuration error identifying the invalid value and
+        accepted names. This includes a quoted empty string (`""`). A shared value that no endpoint inherits, because
+        every endpoint sets its own, is never used and therefore not checked. A `null` value follows the inheritance
+        rule above.</p>
     </dd>
     <dt>keepAlive</dt>
     <dd>
@@ -1301,7 +1411,7 @@ This allows you to set common settings for all endpoints in one place.
         <p>**Default:** `:5555`</p>
         <p>See [default endpoint configuration](#default-endpoint-configuration)</p>
     </dd>
-    <dt>exposedHost</dt>
+    <dt>exposeOn</dt>
     <dd>
         <p>**Default:** `localhost:5555`</p>
         <p>See [default endpoint configuration](#default-endpoint-configuration)</p>
@@ -1309,12 +1419,50 @@ This allows you to set common settings for all endpoints in one place.
     <dt>tlsMode</dt>
     <dd>
         <p>**Default:** `FORCE_TLS`</p>
+        <p>Accepted values: `FORCE_TLS`, `FORCE_NO_TLS`, `RELAXED`; unknown names fail startup.</p>
         <p>See [default endpoint configuration](#default-endpoint-configuration)</p>
     </dd>
     <dt>parallelize</dt>
     <dd>
         <p>**Default:** `true`</p>
-        <p>Controls whether queries that fetch data from evitaDB engine will be executed in parallel.</p>
+        <p>Controls whether GraphQL queries and mutations are executed asynchronously on the evitaDB engine thread
+        pools - queries on the `requestThreadPool`, mutations on the `transactionThreadPool` (see
+        [server configuration](#server-configuration)) - which lets the top-level fields of a single query be fetched
+        concurrently. When `false`, they run on the thread that processes the request. Subscriptions are not
+        affected.</p>
+    </dd>
+    <dt>documentCacheSizeInBytes</dt>
+    <dd>
+        <p>**Default:** `16MB`</p>
+        <p>Approximate memory budget of the cache of parsed and validated GraphQL documents. When the same query text
+        is sent repeatedly (typically a front store sending static queries with values passed as variables), it is
+        lexed, parsed and validated only once and the cached document is reused by subsequent requests. Only
+        successfully validated documents are cached, invalid queries are processed on every request.</p>
+        <p>The budget applies to **each GraphQL instance separately** - i.e. to the data API and the schema API of
+        every catalog and to the system API - so the total memory used may be a multiple of this value. The size of
+        a cached document is estimated as 1 KB plus 8 times the length of its query text (measured on real
+        e-commerce queries, a parsed document retains roughly 6.3-7.4 times the size of its text, tiny documents
+        are dominated by a fixed cost of several hundred bytes). The cache of a catalog is
+        discarded whenever its GraphQL schema is rebuilt (e.g. after a catalog schema change).</p>
+        <p>Set to `0` to disable the cache. Negative values are rejected.</p>
+    </dd>
+    <dt>maxQueryDepth</dt>
+    <dd>
+        <p>**Default:** `100`</p>
+        <p>Maximum depth of field selections in a GraphQL query, with fragments expanded. A deeper query is rejected
+        with a validation error before it is executed. The limit is checked on the query document sent by the
+        client, so it does not depend on the size of the catalog schema or of the result.</p>
+        <p>Introspection queries are additionally capped by graphql-java to a depth of 20 and 500 fields, whatever
+        the configured limits are.</p>
+        <p>The value must be positive.</p>
+    </dd>
+    <dt>maxQueryFieldsCount</dt>
+    <dd>
+        <p>**Default:** `100000`</p>
+        <p>Maximum number of fields in a GraphQL query, counted with every fragment spread expanded. A query with more
+        fields is rejected with a validation error before it is executed. Like `maxQueryDepth`, the limit protects
+        the server against needlessly expensive documents and applies to the query document, not to the result.</p>
+        <p>The value must be positive.</p>
     </dd>
     <dt>mTls.enabled</dt>
     <dd>
@@ -1341,7 +1489,7 @@ This allows you to set common settings for all endpoints in one place.
         <p>**Default:** `:5555`</p>
         <p>See [default endpoint configuration](#default-endpoint-configuration)</p>
     </dd>
-    <dt>exposedHost</dt>
+    <dt>exposeOn</dt>
     <dd>
         <p>**Default:** `localhost:5555`</p>
         <p>See [default endpoint configuration](#default-endpoint-configuration)</p>
@@ -1349,6 +1497,7 @@ This allows you to set common settings for all endpoints in one place.
     <dt>tlsMode</dt>
     <dd>
         <p>**Default:** `FORCE_TLS`</p>
+        <p>Accepted values: `FORCE_TLS`, `FORCE_NO_TLS`, `RELAXED`; unknown names fail startup.</p>
         <p>See [default endpoint configuration](#default-endpoint-configuration)</p>
     </dd>
     <dt>mTls.enabled</dt>
@@ -1376,7 +1525,7 @@ This allows you to set common settings for all endpoints in one place.
         <p>**Default:** `:5555`</p>
         <p>See [default endpoint configuration](#default-endpoint-configuration)</p>
     </dd>
-    <dt>exposedHost</dt>
+    <dt>exposeOn</dt>
     <dd>
         <p>**Default:** `localhost:5555`</p>
         <p>See [default endpoint configuration](#default-endpoint-configuration)</p>
@@ -1384,6 +1533,7 @@ This allows you to set common settings for all endpoints in one place.
     <dt>tlsMode</dt>
     <dd>
         <p>**Default:** `FORCE_TLS`</p>
+        <p>Accepted values: `FORCE_TLS`, `FORCE_NO_TLS`, `RELAXED`; unknown names fail startup.</p>
         <p>See [default endpoint configuration](#default-endpoint-configuration)</p>
     </dd>
     <dt>exposeDocsService</dt>
@@ -1422,13 +1572,17 @@ This allows you to set common settings for all endpoints in one place.
 
 ### System API configuration
 
-There is a special `api.endpoints.system` endpoint that allows access over the unsecured HTTP protocol. Since it's the
-only exposed endpoint on the unsecured http protocol, it must run on a separate port. The endpoint allows anyone to
-download the public part of the server certificate.
+There is a special `api.endpoints.system` endpoint that allows access over the unsecured HTTP protocol (its `tlsMode`
+defaults to `FORCE_NO_TLS`). It shares the port with the other APIs by default. The endpoint allows anyone to
+download the public part of the server certificate at `/system/server.crt` whenever at least one endpoint requires
+TLS. This URL is printed at start-up in both generated and custom certificate modes. When
+`api.certificate.generateAndUseSelfSigned` is `false`, it serves `api.certificate.custom.certificate`.
+Before trusting a certificate downloaded over plain HTTP, verify it against the server's
+[start-up fingerprint](tls.md#default-mtls-behaviour-not-secure).
 
 It also allows downloading the default client private/public key pair if `api.certificate.generateAndUseSelfSigned` and
 any of `api.*.mTLS` are both set to `true`. See [default unsecure mTLS behaviour](tls.md#default-mtls-behaviour-not-secure) for
-more information.
+more information. Client certificates and private keys are not distributed in custom mode.
 
 <dl>
     <dt>enabled</dt>
@@ -1441,7 +1595,7 @@ more information.
         <p>**Default:** `:5555`</p>
         <p>See [default endpoint configuration](#default-endpoint-configuration)</p>
     </dd>
-    <dt>exposedHost</dt>
+    <dt>exposeOn</dt>
     <dd>
         <p>**Default:** `localhost:5555`</p>
         <p>See [default endpoint configuration](#default-endpoint-configuration)</p>
@@ -1449,6 +1603,7 @@ more information.
     <dt>tlsMode</dt>
     <dd>
         <p>**Default:** `FORCE_NO_TLS`</p>
+        <p>Accepted values: `FORCE_TLS`, `FORCE_NO_TLS`, `RELAXED`; unknown names fail startup.</p>
         <p>See [default endpoint configuration](#default-endpoint-configuration)</p>
     </dd>
     <dt>mTls.enabled</dt>
@@ -1481,7 +1636,7 @@ of other APIs.
         <p>**Default:** `:5555`</p>
         <p>See [default endpoint configuration](#default-endpoint-configuration)</p>
     </dd>
-    <dt>exposedHost</dt>
+    <dt>exposeOn</dt>
     <dd>
         <p>**Default:** `localhost:5555`</p>
         <p>See [default endpoint configuration](#default-endpoint-configuration)</p>
@@ -1489,6 +1644,7 @@ of other APIs.
     <dt>tlsMode</dt>
     <dd>
         <p>**Default:** `FORCE_TLS`</p>
+        <p>Accepted values: `FORCE_TLS`, `FORCE_NO_TLS`, `RELAXED`; unknown names fail startup.</p>
         <p>See [default endpoint configuration](#default-endpoint-configuration)</p>
     </dd>
     <dt>gui</dt>
@@ -1529,7 +1685,7 @@ This configuration controls how the actual evitaLab web client will be served th
 ### Observability configuration
 
 The configuration controls all observability facilities exposed to the external systems. Currently, it's the endpoint
-pro scraping Prometheus metrics, OTEL trace exporter and Java Flight Recorder events recording facilities.
+for scraping Prometheus metrics, OTEL trace exporter and Java Flight Recorder events recording facilities.
 
 <dl>
     <dt>enabled</dt>
@@ -1542,7 +1698,7 @@ pro scraping Prometheus metrics, OTEL trace exporter and Java Flight Recorder ev
         <p>**Default:** `:5555`</p>
         <p>See [default endpoint configuration](#default-endpoint-configuration)</p>
     </dd>
-    <dt>exposedHost</dt>
+    <dt>exposeOn</dt>
     <dd>
         <p>**Default:** `localhost:5555`</p>
         <p>See [default endpoint configuration](#default-endpoint-configuration)</p>
@@ -1550,6 +1706,7 @@ pro scraping Prometheus metrics, OTEL trace exporter and Java Flight Recorder ev
     <dt>tlsMode</dt>
     <dd>
         <p>**Default:** `FORCE_NO_TLS`</p>
+        <p>Accepted values: `FORCE_TLS`, `FORCE_NO_TLS`, `RELAXED`; unknown names fail startup.</p>
         <p>See [default endpoint configuration](#default-endpoint-configuration)</p>
     </dd>
     <dt>tracing.serviceName</dt>
@@ -1579,6 +1736,18 @@ pro scraping Prometheus metrics, OTEL trace exporter and Java Flight Recorder ev
         *nothing* is exported, not everything - see the [label cardinality safety notes](../query/header/label.md#label-cardinality-and-prometheus-export)
         for why this default is inverted. Inherently high-cardinality labels (`trace-id`, `client-id`, `ip-address`,
         `uri`) are reserved and rejected at startup.</p>
+    </dd>
+    <dt>readinessCatalogActivationTimeoutInMillis</dt>
+    <dd>
+        <p>**Default:** `300K` (five minutes)</p>
+        <p>How long, in milliseconds, the [readiness probe](observe.md#readiness-probe) waits for GraphQL and REST to
+        finish activating a catalog once it has been loaded from disk - that is, to build the catalog's APIs. An API
+        that fails to activate the catalog, or does not finish within this time, is logged as an error and no longer
+        holds the probe back, so the server always becomes ready. The time is measured for each catalog separately,
+        from the moment it finishes loading, so with several catalogs the limits do not add up: the catalogs hold the
+        probe back at most this long after the last of them finishes loading. Loading itself is not limited - a catalog
+        keeps the probe waiting for as long as it loads. The value must be greater than zero. The setting applies even
+        when the observability endpoint itself is disabled.</p>
     </dd>
     <dt>errorOriginLogging</dt>
     <dd>

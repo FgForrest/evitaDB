@@ -214,7 +214,6 @@ public final class EntitySchema implements EntitySchemaContract {
 	 * the calculation is expensive, it is memoized.
 	 */
 	private volatile Boolean memoizedLocalized;
-
 	/**
 	 * Method generates name variant index used for quickly looking up for schemas by name in specific name convention.
 	 */
@@ -358,6 +357,48 @@ public final class EntitySchema implements EntitySchemaContract {
 	}
 
 	/**
+	 * This method is for internal purposes only. It returns a copy of the entity schema with the given attributes
+	 * and version, and everything else taken over from the source schema - the single place that copies an entity
+	 * schema for a change of its attributes, so that a property added to the schema cannot be forgotten in one of
+	 * the copies.
+	 *
+	 * Do not use this method from in the client code!
+	 *
+	 * @param entitySchema the schema to copy
+	 * @param version      the version of the copy
+	 * @param attributes   the attributes of the copy, in the order the copy keeps them
+	 * @return the copy of the schema with the given attributes
+	 */
+	@Nonnull
+	public static EntitySchema _internalBuildWithAttributes(
+		@Nonnull EntitySchemaContract entitySchema,
+		int version,
+		@Nonnull Map<String, EntityAttributeSchemaContract> attributes
+	) {
+		return _internalBuild(
+			version,
+			entitySchema.getName(),
+			entitySchema.getNameVariants(),
+			entitySchema.getDescription(),
+			entitySchema.getDeprecationNotice(),
+			entitySchema.getConflictResolution().orElse(null),
+			entitySchema.isWithGeneratedPrimaryKey(),
+			entitySchema.isWithHierarchy(),
+			entitySchema.getHierarchyIndexedInScopes(),
+			entitySchema.isWithPrice(),
+			entitySchema.getPriceIndexedInScopes(),
+			entitySchema.getIndexedPricePlaces(),
+			entitySchema.getLocales(),
+			entitySchema.getCurrencies(),
+			attributes,
+			entitySchema.getAssociatedData(),
+			entitySchema.getReferences(),
+			entitySchema.getEvolutionMode(),
+			entitySchema.getSortableAttributeCompounds()
+		);
+	}
+
+	/**
 	 * This method is for internal purposes only. It could be used for reconstruction of original Entity from different
 	 * package than current, but still internal code of the Evita ecosystems.
 	 *
@@ -474,6 +515,7 @@ public final class EntitySchema implements EntitySchemaContract {
 				Arrays.stream(Scope.values())
 					.filter(attributeSchemaContract::isFilterableInScope)
 					.toArray(Scope[]::new),
+				AttributeSchema.toAcceleratorsArray(attributeSchemaContract.getAcceleratorsInScopes()),
 				Arrays.stream(Scope.values())
 					.filter(attributeSchemaContract::isSortableInScope)
 					.toArray(Scope[]::new),
@@ -510,6 +552,7 @@ public final class EntitySchema implements EntitySchemaContract {
 				Arrays.stream(Scope.values())
 					.filter(attributeSchemaContract::isFilterableInScope)
 					.toArray(Scope[]::new),
+				AttributeSchema.toAcceleratorsArray(attributeSchemaContract.getAcceleratorsInScopes()),
 				Arrays.stream(Scope.values())
 					.filter(attributeSchemaContract::isSortableInScope)
 					.toArray(Scope[]::new),
@@ -579,11 +622,13 @@ public final class EntitySchema implements EntitySchemaContract {
 				referenceSchemaContract.getDescription(),
 				referenceSchemaContract.getDeprecationNotice(),
 				referenceSchemaContract.getReferencedEntityType(),
-				referenceSchemaContract.getEntityTypeNameVariants(entityType -> null),
+				referenceSchemaContract.isReferencedEntityTypeManaged() ?
+					Collections.emptyMap() : referenceSchemaContract.getEntityTypeNameVariants(s -> null),
 				referenceSchemaContract.isReferencedEntityTypeManaged(),
 				referenceSchemaContract.getCardinality(),
 				referenceSchemaContract.getReferencedGroupType(),
-				referenceSchemaContract.getGroupTypeNameVariants(entityType -> null),
+				referenceSchemaContract.isReferencedGroupTypeManaged() ?
+					Collections.emptyMap() : referenceSchemaContract.getGroupTypeNameVariants(s -> null),
 				referenceSchemaContract.isReferencedGroupTypeManaged(),
 				referenceSchemaContract.getReferenceIndexTypeInScopes()
 					.entrySet()
@@ -960,20 +1005,27 @@ public final class EntitySchema implements EntitySchemaContract {
 
 	@Override
 	public void validate(@Nonnull CatalogSchemaContract catalogSchema) throws SchemaAlteringException {
+		Stream<String> attributeErrors = Stream.empty();
 		for (EntityAttributeSchemaContract attribute : this.attributes.values()) {
 			assertNotReferencedEntityPredecessor(attribute.getName(), attribute.getType());
+			// accumulated rather than thrown, so that a schema with several broken attributes reports all of them
+			// in one exception alongside the reference errors gathered below
+			attributeErrors = Stream.concat(attributeErrors, attribute.validate());
 		}
-		final List<String> errors = getReferences()
-			.values()
-			.stream()
-			.flatMap(ref -> {
-				try {
-					ref.validate(catalogSchema, this);
-					return Stream.empty();
-				} catch (SchemaAlteringException e) {
-					return Stream.of(e.getMessage());
-				}
-			})
+		final List<String> errors = Stream.concat(
+				attributeErrors,
+				getReferences()
+					.values()
+					.stream()
+					.flatMap(ref -> {
+						try {
+							ref.validate(catalogSchema, this);
+							return Stream.empty();
+						} catch (SchemaAlteringException e) {
+							return Stream.of(e.getMessage());
+						}
+					})
+			)
 			.map(it -> "\t" + it)
 			.toList();
 		if (!errors.isEmpty()) {
@@ -1098,6 +1150,39 @@ public final class EntitySchema implements EntitySchemaContract {
 	@Nonnull
 	public Optional<ReflectedReferenceSchema> getReflectedReferenceFor(@Nonnull String entityType, @Nonnull String referenceName) {
 		return ofNullable(this.reflectedReferences.get(new EntityTypeReference(entityType, referenceName)));
+	}
+
+	/**
+	 * Checks, without changing anything, whether the reflected references of this schema can be retargeted from entity
+	 * type `oldEntityType` to `newEntityType`. Only managed reflections of `oldEntityType` follow such a change;
+	 * reflections of other entity types and unmanaged ones are ignored. A reflection that would follow is refused when
+	 * this schema already holds a reflection of the same source reference of `newEntityType`, because an entity schema
+	 * can hold only one reflection per source reference. The catalog asks this before a collection rename or
+	 * replacement changes anything.
+	 *
+	 * @param oldEntityType the entity type the managed reflections reference now
+	 * @param newEntityType the entity type they would reference afterwards
+	 * @throws InvalidSchemaMutationException if a retargeted reflection would collide with an existing one
+	 */
+	public void assertReflectionsCanBeRetargeted(@Nonnull String oldEntityType, @Nonnull String newEntityType) {
+		if (oldEntityType.equals(newEntityType)) {
+			// retargeting to the entity type the reflections already reference changes nothing
+			return;
+		}
+		for (final ReferenceSchema reference : this.references.values()) {
+			if (reference instanceof ReflectedReferenceSchema reflection &&
+				reflection.isReferencedEntityTypeManaged() &&
+				oldEntityType.equals(reflection.getReferencedEntityType())) {
+				final String sourceReferenceName = reflection.getReflectedReferenceName();
+				getReflectedReferenceFor(newEntityType, sourceReferenceName).ifPresent(existing -> {
+					throw new InvalidSchemaMutationException(
+						"Reflected reference `" + reflection.getName() + "` cannot be retargeted because `" +
+							existing.getName() + "` already reflects `" + newEntityType + "." + sourceReferenceName +
+							"`."
+					);
+				});
+			}
+		}
 	}
 
 	/**

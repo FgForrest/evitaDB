@@ -27,9 +27,7 @@ import io.evitadb.core.buffer.DataStoreChanges.DataStoreChangesMemento;
 import io.evitadb.core.buffer.DataStoreChanges.RemovedStoragePart;
 import io.evitadb.index.EntityIndex;
 import io.evitadb.index.EntityIndexKey;
-import io.evitadb.index.EntityIndexType;
-import io.evitadb.spi.store.catalog.persistence.StorageDescriptor;
-import io.evitadb.spi.store.catalog.persistence.StoragePartPersistenceService;
+import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.spi.store.catalog.persistence.storageParts.StoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexStoragePart;
 import org.junit.jupiter.api.DisplayName;
@@ -53,8 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
  * Verifies the {@link DataStoreChanges} savepoint contract ({@code snapshot()} / {@code restore(...)}) around the
  * dirty-index maps, with a focus on the interplay between the by-key map ({@code dirtyEntityIndexes}) and the by-pk
  * map ({@code dirtyEntityIndexesByPk}). The two maps must be rewound to exactly the snapshot-time state as a
- * consistent PAIR — {@code removeIndex} drops only the by-key entry (never the by-pk one), so a by-pk entry may
- * legitimately exist without its by-key twin, and a restore must preserve that exact asymmetry.
+ * consistent PAIR — {@code removeIndex} drops the index from both, and a restore must reinstate both or neither.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
@@ -69,24 +66,19 @@ class DataStoreChangesSnapshotTest {
 	 */
 	private static final StoragePart FOOTPRINT_REMOVAL = new RemovedStoragePart(EntityIndexStoragePart.class, 42L);
 
-	private final DataStoreChanges changes = new DataStoreChanges(mockPersistenceService());
+	private final DataStoreChanges changes = new DataStoreChanges(new InMemoryStoragePartPersistenceService());
 	private final EntityIndexKey indexKey = new EntityIndexKey(EntityIndexType.GLOBAL);
-
-	/**
-	 * Creates a throwaway persistence-service stub — none of its methods are exercised by the dirty-index paths under
-	 * test.
-	 *
-	 * @return a Mockito stub of the persistence service
-	 */
-	@Nonnull
-	@SuppressWarnings("unchecked")
-	private static StoragePartPersistenceService<StorageDescriptor> mockPersistenceService() {
-		return Mockito.mock(StoragePartPersistenceService.class);
-	}
 
 	/**
 	 * Creates a layer-less {@link EntityIndex} stub with the given primary key — the dirty-index maps store it purely
 	 * by reference, so no real index behavior is needed.
+	 *
+	 * **This one stays a mock deliberately**, unlike the persistence service beside it. The hooks the flush calls on a
+	 * dirty index — {@code getModifiedStorageParts}, {@code emitFootprintRemovals}, {@code notifyFlushed} — are
+	 * declared `final` on {@link EntityIndex}, so a hand-written subclass cannot neutralise them or make
+	 * {@code emitFootprintRemovals} stage {@link #FOOTPRINT_REMOVAL} on demand. It would instead run the real
+	 * implementations over a real (empty) index and emit storage parts of its own, which is exactly the state these
+	 * assertions are counting. The mock is load-bearing here, not a stateful fake in disguise.
 	 *
 	 * @param primaryKey the primary key the stub reports
 	 * @return an {@link EntityIndex} stub
@@ -118,17 +110,16 @@ class DataStoreChangesSnapshotTest {
 	}
 
 	@Test
-	@DisplayName("a by-pk entry that predates the snapshot survives a rollback of an in-window re-creation")
-	void shouldKeepPreSnapshotByPkEntryWhenIndexIsRecreatedInsideSavepointWindow() {
+	@DisplayName("a drop before the snapshot stays in effect in both maps when an in-window re-creation is rolled back")
+	void shouldKeepPreSnapshotDropWhenIndexIsRecreatedInsideSavepointWindow() {
 		final EntityIndex index = entityIndexStub(INDEX_PRIMARY_KEY);
 
-		// pre-snapshot: create the dirty index, then remove it by key — removeIndex deliberately leaves the by-pk
-		// entry in place, so the snapshot-time state is: by-key ABSENT, by-pk PRESENT
+		// pre-snapshot: create the dirty index, then drop it - the snapshot-time state is: by-key ABSENT, by-pk ABSENT
 		this.changes.getOrCreateIndexForModification(this.indexKey, key -> index);
 		this.changes.removeIndex(0L, this.indexKey, key -> null);
-		assertSame(
-			index, this.changes.getIndexIfExists(INDEX_PRIMARY_KEY, pk -> null),
-			"self-check: removeIndex must leave the by-pk entry in place"
+		assertNull(
+			this.changes.getIndexIfExists(INDEX_PRIMARY_KEY, pk -> null),
+			"self-check: removeIndex must drop the by-pk entry too"
 		);
 
 		final DataStoreChangesMemento memento = this.changes.snapshot();
@@ -140,9 +131,9 @@ class DataStoreChangesSnapshotTest {
 			this.changes.getIndexIfExists(this.indexKey, key -> null),
 			"the by-key entry re-created inside the savepoint window must be dropped on restore"
 		);
-		assertSame(
-			index, this.changes.getIndexIfExists(INDEX_PRIMARY_KEY, pk -> null),
-			"the by-pk entry that already existed at snapshot time must survive the restore"
+		assertNull(
+			this.changes.getIndexIfExists(INDEX_PRIMARY_KEY, pk -> null),
+			"the by-pk entry re-created inside the savepoint window must be dropped on restore"
 		);
 	}
 

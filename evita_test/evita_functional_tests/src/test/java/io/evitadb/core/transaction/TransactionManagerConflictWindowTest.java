@@ -48,6 +48,7 @@ import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.executor.ObservableExecutorService;
 import io.evitadb.core.executor.Scheduler;
 import io.evitadb.dataType.IntegerNumberRange;
+import io.evitadb.spi.store.catalog.wal.VersionSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -130,6 +131,17 @@ class TransactionManagerConflictWindowTest {
 
 	@BeforeEach
 	void setUp() {
+		this.transactionManager = createTransactionManager(TransactionOptions.DEFAULT_CONFLICT_RING_BUFFER_SIZE);
+	}
+
+	/**
+	 * Builds a real transaction manager whose living catalog stays pinned at {@link #INITIAL_VERSION}.
+	 *
+	 * @param conflictRingBufferSize the number of conflict keys the manager's conflict ring buffer holds
+	 * @return the transaction manager
+	 */
+	@Nonnull
+	private static TransactionManager createTransactionManager(int conflictRingBufferSize) {
 		final SealedCatalogSchema catalogSchema = mock(SealedCatalogSchema.class);
 		when(catalogSchema.version()).thenReturn(1);
 		when(catalogSchema.getConflictResolution()).thenReturn(Optional.empty());
@@ -157,6 +169,7 @@ class TransactionManagerConflictWindowTest {
 					.changeDataCapture(ChangeDataCaptureOptions.builder().enabled(false).build())
 					.build()
 			)
+			.transaction(TransactionOptions.builder().conflictRingBufferSize(conflictRingBufferSize).build())
 			.build();
 		final Evita evita = mock(Evita.class);
 		when(evita.getConfiguration()).thenReturn(configuration);
@@ -167,7 +180,7 @@ class TransactionManagerConflictWindowTest {
 			return null;
 		}).when(synchronousExecutor).execute(any(Runnable.class));
 
-		this.transactionManager = new TransactionManager(
+		return new TransactionManager(
 			catalog,
 			evita,
 			mock(Scheduler.class),
@@ -347,12 +360,81 @@ class TransactionManagerConflictWindowTest {
 	}
 
 	/**
+	 * Releasing the conflict keys below the oldest snapshot still writing must keep the keys committed after it,
+	 * also when the release empties the end of the conflict ring buffer's array the buffer wrapped away from. A
+	 * three-slot buffer takes the commits of versions 11 to 15, one key each: versions 14 and 15 wrap to the start
+	 * of the array while version 13 stays at its end. Releasing every key below version 14 empties that end. A
+	 * transaction from snapshot 14 writing the entity version 15 wrote is concurrent with it and must be rejected -
+	 * the buffer still claims to cover version 15, so a scan that finds nothing there never turns to the WAL.
+	 */
+	@Test
+	@DisplayName("release emptying the wrapped end of the ring buffer must keep the conflict keys committed after it")
+	void shouldDetectConflictCommittedAfterOldestSnapshotWhenReleaseEmptiesWrappedTail() {
+		this.transactionManager = createTransactionManager(3);
+		acceptTransaction(INITIAL_VERSION, new EntityConflictKey(ENTITY_TYPE, 1));
+		acceptTransaction(11L, new EntityConflictKey(ENTITY_TYPE, 2));
+		acceptTransaction(12L, new EntityConflictKey(ENTITY_TYPE, 3));
+		acceptTransaction(13L, new EntityConflictKey(ENTITY_TYPE, 4));
+		final long concurrentCommitVersion = acceptTransaction(14L, new EntityConflictKey(ENTITY_TYPE, 42));
+		assertEquals(15L, concurrentCommitVersion);
+
+		// the oldest snapshot still writing is version 14, so every key registered below it is released
+		this.transactionManager.releaseConflictKeys(14L);
+
+		// snapshot 14 < commit 15 → concurrent → the overlapping write must be rejected
+		final ConflictingCatalogMutationException conflict = assertThrows(
+			ConflictingCatalogMutationException.class,
+			() -> this.transactionManager.identifyConflicts(
+				14L, 16L, OffsetDateTime.now(), keys(new EntityConflictKey(ENTITY_TYPE, 42))
+			)
+		);
+		assertEquals(concurrentCommitVersion, conflict.getCatalogVersion());
+	}
+
+	/**
+	 * A transaction rejected after registering some of its conflict keys must leave none of them behind, also when
+	 * the rollback empties the start of the conflict ring buffer's array the buffer wrapped to. A two-slot buffer takes
+	 * the commits of versions 11 and 12. The transaction reserving version 13 registers its write of entity #42 into
+	 * the first slot - the buffer wraps - and is then rejected for its out-of-range delta, so the stage rolls version
+	 * 13 back. Version 13 goes to a transaction producing no conflict keys. A transaction from snapshot 11 writing
+	 * entity #42 is concurrent with versions 12 and 13, neither of which wrote #42, so it must be accepted.
+	 */
+	@Test
+	@DisplayName("rollback emptying the wrapped start of the ring buffer must leave no rejected write conflicting")
+	void shouldNotConflictWithRolledBackKeyWhenRollbackEmptiesWrappedHead() {
+		this.transactionManager = createTransactionManager(2);
+		acceptTransaction(INITIAL_VERSION, new EntityConflictKey(ENTITY_TYPE, 1));
+		acceptTransaction(11L, new EntityConflictKey(ENTITY_TYPE, 2));
+
+		// the key of #42 is registered under version 13 before the delta overflows `[0, 100]` and rejects the commit,
+		// which the stage answers by rolling back every key registered under the reserved version
+		assertThrows(
+			ConflictingCatalogCommutativeMutationException.class,
+			() -> this.transactionManager.identifyConflicts(
+				12L, 13L, OffsetDateTime.now(),
+				keys(new EntityConflictKey(ENTITY_TYPE, 42), quantityDelta(200))
+			)
+		);
+		this.transactionManager.rollbackConflictKeys(13L);
+
+		// the released version 13 is taken by a commit that produced no conflict keys
+		assertEquals(13L, acceptTransaction(12L));
+
+		// snapshot 11 < commits 12 and 13, but neither of them wrote #42 → the write must pass the check
+		assertDoesNotThrow(
+			() -> this.transactionManager.identifyConflicts(
+				11L, 14L, OffsetDateTime.now(), keys(new EntityConflictKey(ENTITY_TYPE, 42))
+			)
+		);
+	}
+
+	/**
 	 * Drives {@link TransactionManager#identifyConflicts} through the historical recompute path
 	 * ({@code identifyConflictsInOldCommittedTransactions}) rather than the conflict ring buffer: the
 	 * committing transaction's snapshot version is older than the ring buffer's effective start (seeded
 	 * from the living catalog's version at construction time), so the very first scan throws the ring
 	 * buffer's {@code OutsideScopeException} and the manager falls back to recomputing conflict keys from
-	 * {@link Catalog#getCommittedLiveMutationStream(long, long)}. This is the same code path a real,
+	 * {@link Catalog#getCommittedLiveMutationStream(long, long, VersionSource)}. This is the same code path a real,
 	 * genuinely aged-out ring-buffer entry would take; forcing it via the snapshot/effective-start gap
 	 * avoids depending on the ring buffer's internal eviction/capacity bookkeeping.
 	 *
@@ -384,7 +466,7 @@ class TransactionManagerConflictWindowTest {
 			when(catalog.getLastCatalogVersionInMutationStream()).thenReturn(RECOMPUTE_LIVING_VERSION);
 			when(catalog.getFirstCatalogVersionInMutationStream()).thenReturn(RECOMPUTE_LIVING_VERSION);
 			when(catalog.getEntitySchema(anyString())).thenReturn(Optional.empty());
-			when(catalog.getCommittedLiveMutationStream(anyLong(), anyLong()))
+			when(catalog.getCommittedLiveMutationStream(anyLong(), anyLong(), any()))
 				.thenReturn(Stream.of(committedMutation));
 
 			final EvitaConfiguration configuration = EvitaConfiguration.builder()

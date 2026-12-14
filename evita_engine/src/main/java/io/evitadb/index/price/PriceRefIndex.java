@@ -43,6 +43,7 @@ import io.evitadb.index.price.model.PriceIndexKey;
 import io.evitadb.index.price.model.entityPrices.EntityPrices;
 import io.evitadb.index.price.model.priceRecord.PriceRecord;
 import io.evitadb.index.price.model.priceRecord.PriceRecordContract;
+import io.evitadb.utils.VMLayout;
 import lombok.Getter;
 
 import javax.annotation.Nonnull;
@@ -50,6 +51,7 @@ import javax.annotation.Nullable;
 import java.io.Serial;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.PrimitiveIterator.OfInt;
 import java.util.function.Function;
 
 import static java.util.Optional.ofNullable;
@@ -116,6 +118,31 @@ public class PriceRefIndex extends AbstractPriceIndex<PriceListAndCurrencyPriceR
 		}
 	}
 
+	/**
+	 * Returns the heap this index occupies, in bytes — its map of per-combination reference indexes and the tree
+	 * spines those own, but **no** price record bodies.
+	 *
+	 * Every record a reference index reaches belongs to the {@link PriceListAndCurrencyPriceSuperIndex} of the same
+	 * combination, which charges it. That is what keeps this figure proportional to the number of prices a scope
+	 * references rather than to the size of the price payload itself, however many reduced indexes point at it.
+	 *
+	 * {@link #scope} is an enum constant and contributes its slot alone.
+	 *
+	 * Walking every sub-index makes this `O(price ids)` rather than `O(1)`, so it belongs to the index detail call and
+	 * must never be called from a query path.
+	 *
+	 * @return the owned heap footprint in bytes, including alignment padding
+	 */
+	public long getHeapSizeInBytes() {
+		final VMLayout layout = VMLayout.current();
+		// the inherited id, then the scope and priceIndexes slots
+		return layout.sizeOfObject(Long.BYTES + 2L * layout.referenceSize())
+			+ this.priceIndexes.getHeapSizeInBytes(
+				PRICE_INDEX_KEY_SIZER,
+				PriceListAndCurrencyPriceRefIndex::getHeapSizeInBytes
+			);
+	}
+
 	/*
 		Transactional memory implementation
 	 */
@@ -123,6 +150,20 @@ public class PriceRefIndex extends AbstractPriceIndex<PriceListAndCurrencyPriceR
 	@Override
 	public PriceIndexChanges createLayer() {
 		return new PriceIndexChanges();
+	}
+
+	/**
+	 * {@link PriceIndexChanges} is pure in-transaction bookkeeping — it records which contained price-list indexes a
+	 * commit-merge has to visit — and the delegate branch writes nothing of its own (every call site is
+	 * `ofNullable(layer).ifPresent(...)`). The price data a mutation touches lives in the contained
+	 * {@link io.evitadb.index.price.PriceListAndCurrencyPriceRefIndex} instances, which journal their own warm-up
+	 * writes.
+	 *
+	 * @return always `true` — see above
+	 */
+	@Override
+	public boolean supportsWarmUpRollback() {
+		return true;
 	}
 
 	@Nonnull
@@ -248,6 +289,10 @@ public class PriceRefIndex extends AbstractPriceIndex<PriceListAndCurrencyPriceR
 	 * unwarranted. Only reachable from the ambiguous shape, which the price-tagged functional suite exercises once
 	 * across a thousand tests, so the linear probe costs nothing in practice.
 	 *
+	 * The probe walks the id bitmap directly instead of asking for an array of it - it needs each id exactly once, in
+	 * ascending order, and materializing the whole id set to read it that way would allocate an array as large as the
+	 * index for a check that usually stops on its first element.
+	 *
 	 * @param superIndex     the live GLOBAL combination index the reduced index is checked against
 	 * @param priceListIndex the reduced combination index that is about to be discarded
 	 * @param internalPriceId the internal id of the price whose removal triggered the check
@@ -261,7 +306,9 @@ public class PriceRefIndex extends AbstractPriceIndex<PriceListAndCurrencyPriceR
 			// a terminated index holds nothing anyone can still reach
 			return;
 		}
-		for (final int indexedPriceId : priceListIndex.getIndexedPriceIds()) {
+		final OfInt indexedPriceIdIterator = priceListIndex.getIndexedPriceIds().iterator();
+		while (indexedPriceIdIterator.hasNext()) {
+			final int indexedPriceId = indexedPriceIdIterator.nextInt();
 			if (indexedPriceId != internalPriceId && superIndex.getPriceRecordIfPresent(indexedPriceId) != null) {
 				throw new GenericEvitaInternalError(
 					"Reduced price index " + priceListIndex.getPriceIndexKey() + " would be discarded because " +

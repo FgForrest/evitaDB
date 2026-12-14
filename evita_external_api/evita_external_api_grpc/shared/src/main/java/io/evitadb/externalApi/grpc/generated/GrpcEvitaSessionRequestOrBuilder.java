@@ -53,25 +53,34 @@ public interface GrpcEvitaSessionRequestOrBuilder extends
 
   /**
    * <pre>
-   * Default commit behaviour applied when the session is closed implicitly via `close()` - determines how far a
-   * transaction must be durably persisted before the close is considered complete. Can be overridden per call by
-   * closing the session explicitly with a specific behaviour instead. See `GrpcCommitBehavior` for the available
-   * durability/performance trade-offs.
+   * Commit behaviour applied when the session is closed implicitly via `close()`. An explicit value, including
+   * `WAIT_FOR_CONFLICT_RESOLUTION`, is honoured; if absent, the server uses its default (`WAIT_FOR_CHANGES_VISIBLE`).
+   * Closing the session explicitly with a specific behaviour overrides this setting for that call.
    * </pre>
    *
-   * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
+   * @return Whether the commitBehavior field is set.
+   */
+  boolean hasCommitBehavior();
+  /**
+   * <pre>
+   * Commit behaviour applied when the session is closed implicitly via `close()`. An explicit value, including
+   * `WAIT_FOR_CONFLICT_RESOLUTION`, is honoured; if absent, the server uses its default (`WAIT_FOR_CHANGES_VISIBLE`).
+   * Closing the session explicitly with a specific behaviour overrides this setting for that call.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
    * @return The enum numeric value on the wire for commitBehavior.
    */
   int getCommitBehaviorValue();
   /**
    * <pre>
-   * Default commit behaviour applied when the session is closed implicitly via `close()` - determines how far a
-   * transaction must be durably persisted before the close is considered complete. Can be overridden per call by
-   * closing the session explicitly with a specific behaviour instead. See `GrpcCommitBehavior` for the available
-   * durability/performance trade-offs.
+   * Commit behaviour applied when the session is closed implicitly via `close()`. An explicit value, including
+   * `WAIT_FOR_CONFLICT_RESOLUTION`, is honoured; if absent, the server uses its default (`WAIT_FOR_CHANGES_VISIBLE`).
+   * Closing the session explicitly with a specific behaviour overrides this setting for that call.
    * </pre>
    *
-   * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
    * @return The commitBehavior.
    */
   io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior getCommitBehavior();

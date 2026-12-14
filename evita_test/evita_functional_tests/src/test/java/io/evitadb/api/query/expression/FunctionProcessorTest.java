@@ -38,6 +38,7 @@ import io.evitadb.api.query.expression.function.processor.RoundFunctionProcessor
 import io.evitadb.api.query.expression.function.processor.SqrtFunctionProcessor;
 import io.evitadb.api.query.expression.operand.ConstantOperand;
 import io.evitadb.dataType.BigDecimalNumberRange;
+import io.evitadb.dataType.exception.InconvertibleDataTypeException;
 import io.evitadb.dataType.expression.ExpressionEvaluationContext;
 import io.evitadb.dataType.expression.ExpressionNode;
 import io.evitadb.exception.ExpressionEvaluationException;
@@ -56,6 +57,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Tag;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -365,6 +367,24 @@ class FunctionProcessorTest {
 			assertTrue(result >= 0 && result < 5);
 		}
 
+		/**
+		 * A bound beyond the `long` range passes the number check, but its conversion to `Long` fails.
+		 */
+		@Test
+		@DisplayName("should retain the cause when the bound exceeds the long range")
+		void shouldThrowWhenBoundExceedsLongRange() {
+			final RandomFunctionProcessor processor =
+				new RandomFunctionProcessor();
+
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class,
+				() -> processor.process(List.of(new BigDecimal("1E+30")))
+			);
+
+			assertEquals(InconvertibleDataTypeException.class, exception.getCause().getClass());
+			assertEquals("The expression operand cannot be converted to Long.", exception.getPublicMessage());
+		}
+
 		@Test
 		@DisplayName(
 			"should generate unbounded random when called with 0 args"
@@ -455,6 +475,24 @@ class FunctionProcessorTest {
 				ExpressionEvaluationException.class,
 				() -> processor.process(List.of())
 			);
+		}
+
+		/**
+		 * An infinite double passes the number check, but it has no decimal form, so its conversion fails.
+		 */
+		@Test
+		@DisplayName("should retain the cause when an infinite argument cannot be converted")
+		void shouldThrowWhenArgumentIsInfinite() {
+			final SqrtFunctionProcessor processor =
+				new SqrtFunctionProcessor();
+
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class,
+				() -> processor.process(List.of(Double.POSITIVE_INFINITY))
+			);
+
+			assertEquals(NumberFormatException.class, exception.getCause().getClass());
+			assertEquals("The expression operand cannot be converted to BigDecimal.", exception.getPublicMessage());
 		}
 	}
 
@@ -562,6 +600,38 @@ class FunctionProcessorTest {
 
 			assertNotNull(children);
 			assertEquals(2, children.length);
+		}
+
+		@Test
+		@DisplayName("should equal an operator of the same function over equal arguments")
+		void shouldEqualOperatorOfSameFunctionOverEqualArguments() {
+			// separate processor instances, as after deserialization - the function name identifies the function
+			final FunctionOperator op = new FunctionOperator(new MaxFunctionProcessor(), List.of(num(4), num(8)));
+			final FunctionOperator sameOp = new FunctionOperator(new MaxFunctionProcessor(), List.of(num(4), num(8)));
+
+			assertEquals(op, sameOp);
+			assertEquals(op.hashCode(), sameOp.hashCode());
+		}
+
+		@Test
+		@DisplayName("should not equal an operator of another function or over other arguments")
+		void shouldNotEqualOperatorOfAnotherFunctionOrOverOtherArguments() {
+			final FunctionOperator op = new FunctionOperator(new MaxFunctionProcessor(), List.of(num(4), num(8)));
+
+			assertNotEquals(op, new FunctionOperator(new MinFunctionProcessor(), List.of(num(4), num(8))));
+			assertNotEquals(op, new FunctionOperator(new MaxFunctionProcessor(), List.of(num(4), num(9))));
+			assertNotEquals(op, new FunctionOperator(new MaxFunctionProcessor(), List.of(num(8), num(4))));
+		}
+
+		@Test
+		@DisplayName("should make an expression with a function call equal its re-parse")
+		void shouldMakeParsedFunctionExpressionsEqual() {
+			final String expression = "max($reference.attributes['size'] ?? 0, 1) > 2";
+
+			assertEquals(ExpressionFactory.parse(expression), ExpressionFactory.parse(expression));
+			assertEquals(
+				ExpressionFactory.parse(expression).hashCode(), ExpressionFactory.parse(expression).hashCode()
+			);
 		}
 	}
 }

@@ -105,6 +105,7 @@ import io.evitadb.externalApi.grpc.generated.GrpcEvitaSessionRequest;
 import io.evitadb.externalApi.grpc.generated.GrpcEvitaSessionResponse;
 import io.evitadb.externalApi.grpc.generated.GrpcGetCatalogStateRequest;
 import io.evitadb.externalApi.grpc.generated.GrpcGetCatalogStateResponse;
+import io.evitadb.externalApi.grpc.requestResponse.ErrorInfoConverter;
 import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
 import io.evitadb.externalApi.grpc.requestResponse.cdc.ChangeCaptureConverter;
 import io.evitadb.externalApi.grpc.requestResponse.schema.mutation.DelegatingEngineMutationConverter;
@@ -585,6 +586,10 @@ public class EvitaClient implements EvitaContract {
 	 * The status name is therefore only prepended on the fallback path, where the description carries no code and the
 	 * name is the sole classification available.
 	 *
+	 * An `INVALID_ARGUMENT` status whose error details describe one of the exceptions {@link ErrorInfoConverter} can
+	 * rebuild is turned into that exception rather than into a generic {@link EvitaInvalidUsageException}; any other
+	 * status is transformed as described above.
+	 *
 	 * Package-private rather than private so `EvitaClientErrorTransformationTest` can drive it directly; it needs no
 	 * server, and standing up one to assert on a regex would only obscure what is being tested.
 	 *
@@ -607,6 +612,13 @@ public class EvitaClient implements EvitaContract {
 			onUnauthenticated.run();
 			return new InstanceTerminatedException("session");
 		} else if (statusCode == Code.INVALID_ARGUMENT || statusCode == Code.PERMISSION_DENIED) {
+			// a recognised exception whose fields the server sent along is rebuilt as itself - a consumer reacting
+			// to it (a refused change capture resume position, history out of retention) needs its type and
+			// fields, not just the error code and message
+			final EvitaInvalidUsageException typedException = ErrorInfoConverter.toTypedException(statusRuntimeException);
+			if (typedException != null) {
+				return typedException;
+			}
 			return codeRecovered ?
 				EvitaInvalidUsageException.createExceptionWithErrorCode(
 					expectedFormat.group(2), expectedFormat.group(1)
@@ -749,11 +761,16 @@ public class EvitaClient implements EvitaContract {
 		// keepAliveOnPing = true makes acknowledged keep-alive pings count as connection activity, so a healthy
 		// connection is never reaped by the idle timeout — set explicitly rather than riding Armeria's global
 		// Flags.defaultClientKeepAliveOnPing (false by default, and flippable by a system property).
+		//
+		// The connect timeout bounds the TLS handshake and the HTTP/2 negotiation of a new connection as well as the TCP
+		// connect, so it is set explicitly rather than left at Armeria's 3200 ms default, which a loaded client host
+		// can exceed - the call then fails before it ever reaches the server.
 		ClientFactoryBuilder clientFactoryBuilder = ClientFactory
 			.builder()
 			.workerGroup(workerGroup, true)
 			.idleTimeoutMillis(idleTimeoutMillis, true)
-			.pingIntervalMillis(pingIntervalMillis);
+			.pingIntervalMillis(pingIntervalMillis)
+			.connectTimeoutMillis(configuration.connection().connectTimeoutMillis());
 
 		final String uriScheme;
 		final ClientTlsOptions tlsOptions = configuration.tls();
@@ -957,6 +974,16 @@ public class EvitaClient implements EvitaContract {
 		return this.active.get();
 	}
 
+	/**
+	 * Creates a session on the server. A read-write session sends the commit behaviour of its traits and keeps it
+	 * locally, so its implicit `close()` waits for that phase even when the server echoes its default - as an older
+	 * server does, and as any server does for a warming-up catalog. Traits without a commit behaviour, and every
+	 * read-only session, adopt the behaviour the server reports; a read-only session commits nothing.
+	 *
+	 * @param traits the catalog and options for the session
+	 * @return the new gRPC client session
+	 * @throws InstanceTerminatedException if the client is closed
+	 */
 	@Nonnull
 	@Override
 	public EvitaClientSession createSession(@Nonnull SessionTraits traits) {
@@ -969,38 +996,27 @@ public class EvitaClient implements EvitaContract {
 				traits.catalogName())
 			.setDryRun(traits.isDryRun());
 
+		final CommitBehavior requestedCommitBehaviour = traits.isReadWrite() ? traits.commitBehaviour() : null;
 		if (traits.isReadWrite()) {
-			if (traits.commitBehaviour() != null) {
-				sessionBuilder.setCommitBehavior(EvitaEnumConverter.toGrpcCommitBehavior(traits.commitBehaviour()));
+			if (requestedCommitBehaviour != null) {
+				sessionBuilder.setCommitBehavior(EvitaEnumConverter.toGrpcCommitBehavior(requestedCommitBehaviour));
 			}
-			if (traits.isBinary()) {
-				grpcResponse = executeWithEvitaFutureService(
-					evitaService -> evitaService.createBinaryReadWriteSession(
-						sessionBuilder.build()
-					)
-				);
-			} else {
-				grpcResponse = executeWithEvitaFutureService(
-					evitaService -> evitaService.createReadWriteSession(
-						sessionBuilder.build()
-					)
-				);
-			}
+			grpcResponse = executeWithEvitaFutureService(
+				evitaService -> evitaService.createReadWriteSession(
+					sessionBuilder.build()
+				)
+			);
 		} else {
-			if (traits.isBinary()) {
-				grpcResponse = executeWithEvitaFutureService(
-					evitaService -> evitaService.createBinaryReadOnlySession(
-						sessionBuilder.build()
-					)
-				);
-			} else {
-				grpcResponse = executeWithEvitaFutureService(
-					evitaService -> evitaService.createReadOnlySession(
-						sessionBuilder.build()
-					)
-				);
-			}
+			grpcResponse = executeWithEvitaFutureService(
+				evitaService -> evitaService.createReadOnlySession(
+					sessionBuilder.build()
+				)
+			);
 		}
+		// Read-write sessions use their traits for the local progress wait, including with servers that echo
+		// their default. Read-only sessions use the server's reported behaviour.
+		final CommitBehavior commitBehaviour = requestedCommitBehaviour == null ?
+			EvitaEnumConverter.toCommitBehavior(grpcResponse.getCommitBehaviour()) : requestedCommitBehaviour;
 		final EvitaClientSession evitaClientSession = new EvitaClientSession(
 			this,
 			this.management,
@@ -1018,7 +1034,7 @@ public class EvitaClient implements EvitaContract {
 				.map(UUIDUtil::uuid)
 				.orElseGet(UUIDUtil::randomUUID),
 			UUIDUtil.uuid(grpcResponse.getSessionId()),
-			EvitaEnumConverter.toCommitBehavior(grpcResponse.getCommitBehaviour()),
+			commitBehaviour,
 			traits,
 			evitaSession -> {
 				this.activeSessions.remove(evitaSession.getId());

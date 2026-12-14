@@ -34,18 +34,24 @@ import io.evitadb.api.query.expression.numeric.PositiveOperator;
 import io.evitadb.api.query.expression.numeric.SubtractionOperator;
 import io.evitadb.api.query.expression.operand.ConstantOperand;
 import io.evitadb.dataType.BigDecimalNumberRange;
+import io.evitadb.dataType.exception.InconvertibleDataTypeException;
 import io.evitadb.dataType.expression.ExpressionEvaluationContext;
 import io.evitadb.dataType.expression.ExpressionNode;
+import io.evitadb.exception.ExpressionEvaluationException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static io.evitadb.test.TestTags.CONTRACT;
@@ -64,6 +70,15 @@ class NumericOperatorTest {
 
 	private static final ExpressionEvaluationContext CONTEXT =
 		new MultiVariableEvaluationContext(42, Map.of());
+	private static final ExpressionEvaluationContext DECIMAL_LIMITS_CONTEXT =
+		new MultiVariableEvaluationContext(
+			Map.of(
+				"value", Map.of(
+					"large", new BigDecimal(BigInteger.ONE, Integer.MIN_VALUE),
+					"small", new BigDecimal(BigInteger.ONE, Integer.MAX_VALUE)
+				)
+			)
+		);
 
 	/**
 	 * Creates a {@link ConstantOperand} wrapping the given integer as
@@ -87,6 +102,32 @@ class NumericOperatorTest {
 	@DisplayName("Addition")
 	class AdditionOperatorTests {
 
+		/**
+		 * Addition fails when the scales of its operands cannot be aligned.
+		 */
+		@Test
+		@DisplayName("should retain the arithmetic cause when addition exceeds decimal limits")
+		void shouldThrowWhenAdditionExceedsDecimalLimits() {
+			final ExpressionNode expression = ExpressionFactory.parse("$value['large'] + $value['small']");
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class, () -> expression.compute(DECIMAL_LIMITS_CONTEXT)
+			);
+			assertInstanceOf(ArithmeticException.class, exception.getCause());
+		}
+
+		/**
+		 * An inconvertible numeric operand retains the converter's exception.
+		 */
+		@Test
+		@DisplayName("should retain the cause when an operand cannot be converted to a number")
+		void shouldThrowWhenOperandCannotBeConverted() {
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class,
+				() -> ExpressionFactory.parse("1 + 'text'").compute(CONTEXT)
+			);
+			assertInstanceOf(InconvertibleDataTypeException.class, exception.getCause());
+		}
+
 		@Test
 		@DisplayName("should add two integers")
 		void shouldAddTwoIntegers() {
@@ -94,7 +135,7 @@ class NumericOperatorTest {
 				new AdditionOperator(num(3), num(5));
 
 			final BigDecimal result =
-				(BigDecimal) op.compute(CONTEXT);
+				op.compute(CONTEXT);
 
 			assertEquals(new BigDecimal("8"), result);
 		}
@@ -106,7 +147,7 @@ class NumericOperatorTest {
 				new AdditionOperator(num("1.1"), num("2.2"));
 
 			final BigDecimal result =
-				(BigDecimal) op.compute(CONTEXT);
+				op.compute(CONTEXT);
 
 			assertEquals(new BigDecimal("3.3"), result);
 		}
@@ -143,6 +184,19 @@ class NumericOperatorTest {
 	@DisplayName("Subtraction")
 	class SubtractionOperatorTests {
 
+		/**
+		 * Subtraction fails when the scales of its operands cannot be aligned.
+		 */
+		@Test
+		@DisplayName("should retain the arithmetic cause when subtraction exceeds decimal limits")
+		void shouldThrowWhenSubtractionExceedsDecimalLimits() {
+			final ExpressionNode expression = ExpressionFactory.parse("$value['large'] - $value['small']");
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class, () -> expression.compute(DECIMAL_LIMITS_CONTEXT)
+			);
+			assertInstanceOf(ArithmeticException.class, exception.getCause());
+		}
+
 		@Test
 		@DisplayName("should subtract two integers")
 		void shouldSubtractTwoIntegers() {
@@ -150,7 +204,7 @@ class NumericOperatorTest {
 				new SubtractionOperator(num(10), num(3));
 
 			final BigDecimal result =
-				(BigDecimal) op.compute(CONTEXT);
+				op.compute(CONTEXT);
 
 			assertEquals(new BigDecimal("7"), result);
 		}
@@ -187,6 +241,19 @@ class NumericOperatorTest {
 	@DisplayName("Multiplication")
 	class MultiplicationOperatorTests {
 
+		/**
+		 * Multiplication fails when the scale of its result exceeds the decimal limits.
+		 */
+		@Test
+		@DisplayName("should retain the arithmetic cause when multiplication exceeds decimal limits")
+		void shouldThrowWhenMultiplicationExceedsDecimalLimits() {
+			final ExpressionNode expression = ExpressionFactory.parse("$value['large'] * $value['large']");
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class, () -> expression.compute(DECIMAL_LIMITS_CONTEXT)
+			);
+			assertInstanceOf(ArithmeticException.class, exception.getCause());
+		}
+
 		@Test
 		@DisplayName("should multiply two integers")
 		void shouldMultiplyTwoIntegers() {
@@ -194,7 +261,7 @@ class NumericOperatorTest {
 				new MultiplicationOperator(num(4), num(5));
 
 			final BigDecimal result =
-				(BigDecimal) op.compute(CONTEXT);
+				op.compute(CONTEXT);
 
 			assertEquals(new BigDecimal("20"), result);
 		}
@@ -231,6 +298,25 @@ class NumericOperatorTest {
 	@DisplayName("Division")
 	class DivisionOperatorTests {
 
+		/**
+		 * An extreme scale difference causes decimal division to fail with an arithmetic error.
+		 */
+		@Test
+		@DisplayName("should retain the arithmetic cause when division exceeds decimal limits")
+		void shouldThrowWhenDivisionExceedsDecimalLimits() {
+			final ExpressionEvaluationContext context = new MultiVariableEvaluationContext(
+				Map.of(
+					"large", new BigDecimal(BigInteger.ONE, Integer.MIN_VALUE),
+					"small", new BigDecimal(BigInteger.ONE, Integer.MAX_VALUE)
+				)
+			);
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class,
+				() -> ExpressionFactory.parse("$large / $small").compute(context)
+			);
+			assertInstanceOf(ArithmeticException.class, exception.getCause());
+		}
+
 		@Test
 		@DisplayName("should divide two integers")
 		void shouldDivideTwoIntegers() {
@@ -238,7 +324,7 @@ class NumericOperatorTest {
 				new DivisionOperator(num(10), num(2));
 
 			final BigDecimal result =
-				(BigDecimal) op.compute(CONTEXT);
+				op.compute(CONTEXT);
 
 			assertEquals(
 				0,
@@ -246,18 +332,20 @@ class NumericOperatorTest {
 			);
 		}
 
-		@Test
-		@DisplayName(
-			"should throw ArithmeticException for division by zero"
-		)
-		void shouldThrowWhenDivisionByZero() {
-			final DivisionOperator op =
-				new DivisionOperator(num(10), num(0));
-
-			assertThrows(
-				ArithmeticException.class,
-				() -> op.compute(CONTEXT)
+		/**
+		 * Integer and scaled decimal zero divisors are reported during evaluation.
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = {"10 / 0", "10.5 / 0.00"})
+		@DisplayName("should report division by integer and decimal zero")
+		void shouldThrowWhenDivisionByZero(@Nonnull String expression) {
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class,
+				() -> ExpressionFactory.parse(expression).compute(CONTEXT)
 			);
+			assertEquals("Division by zero.", exception.getPublicMessage());
+			final ArithmeticException cause = assertInstanceOf(ArithmeticException.class, exception.getCause());
+			assertEquals(cause.getMessage(), exception.getMessage());
 		}
 
 		@Test
@@ -281,23 +369,25 @@ class NumericOperatorTest {
 				new ModuloOperator(num(10), num(3));
 
 			final BigDecimal result =
-				(BigDecimal) op.compute(CONTEXT);
+				op.compute(CONTEXT);
 
 			assertEquals(new BigDecimal("1"), result);
 		}
 
-		@Test
-		@DisplayName(
-			"should throw ArithmeticException for modulo by zero"
-		)
-		void shouldThrowWhenModuloByZero() {
-			final ModuloOperator op =
-				new ModuloOperator(num(10), num(0));
-
-			assertThrows(
-				ArithmeticException.class,
-				() -> op.compute(CONTEXT)
+		/**
+		 * Integer and scaled decimal zero divisors are reported during evaluation.
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = {"10 % 0", "10.5 % 0.00"})
+		@DisplayName("should report modulo by integer and decimal zero")
+		void shouldThrowWhenModuloByZero(@Nonnull String expression) {
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class,
+				() -> ExpressionFactory.parse(expression).compute(CONTEXT)
 			);
+			assertEquals("Modulo by zero.", exception.getPublicMessage());
+			final ArithmeticException cause = assertInstanceOf(ArithmeticException.class, exception.getCause());
+			assertEquals(cause.getMessage(), exception.getMessage());
 		}
 
 		@Test
@@ -376,7 +466,7 @@ class NumericOperatorTest {
 			final NegativeOperator op = new NegativeOperator(num(5));
 
 			final BigDecimal result =
-				(BigDecimal) op.compute(CONTEXT);
+				op.compute(CONTEXT);
 
 			assertEquals(new BigDecimal("-5"), result);
 		}
@@ -388,7 +478,7 @@ class NumericOperatorTest {
 				new NegativeOperator(num("-5"));
 
 			final BigDecimal result =
-				(BigDecimal) op.compute(CONTEXT);
+				op.compute(CONTEXT);
 
 			assertEquals(new BigDecimal("5"), result);
 		}

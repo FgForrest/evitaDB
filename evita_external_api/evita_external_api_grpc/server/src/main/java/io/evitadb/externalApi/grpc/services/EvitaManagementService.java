@@ -27,7 +27,8 @@ import com.google.protobuf.ByteString;
 import com.google.protobuf.Empty;
 import com.google.protobuf.StringValue;
 import com.linecorp.armeria.server.ServiceRequestContext;
-import io.evitadb.api.CatalogStatistics;
+import io.evitadb.api.CatalogContract;
+import io.evitadb.api.EntityCollectionContract;
 import io.evitadb.api.EvitaManagementContract;
 import io.evitadb.api.exception.FileForFetchNotFoundException;
 import io.evitadb.api.exception.ReadOnlyException;
@@ -35,7 +36,16 @@ import io.evitadb.api.file.FileForFetch;
 import io.evitadb.api.observability.ReadinessState;
 import io.evitadb.api.requestResponse.system.EngineSettings;
 import io.evitadb.api.requestResponse.system.SystemStatus;
-import io.evitadb.api.task.ServerTask;
+import io.evitadb.api.statistics.CatalogStatistics;
+import io.evitadb.api.statistics.CatalogStatisticsComponent;
+import io.evitadb.api.statistics.CollectionsInfo;
+import io.evitadb.api.statistics.CollectionsInfo.CollectionInfo;
+import io.evitadb.api.statistics.BrowsedIndex;
+import io.evitadb.api.statistics.IndexDetail;
+import io.evitadb.api.statistics.EntityCollectionStatistics;
+import io.evitadb.api.statistics.IndexBrowseCriteria;
+import io.evitadb.api.statistics.IndexBrowseResult;
+import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics;
 import io.evitadb.api.task.Task;
 import io.evitadb.api.task.TaskStatus;
 import io.evitadb.api.task.TaskStatus.TaskSimplifiedState;
@@ -45,25 +55,29 @@ import io.evitadb.core.management.FileManagementService;
 import io.evitadb.dataType.ClassifierType;
 import io.evitadb.dataType.PaginatedList;
 import io.evitadb.exception.UnexpectedIOException;
+import io.evitadb.externalApi.api.system.ProbesProvider;
 import io.evitadb.externalApi.api.system.ProbesProvider.ApiState;
+import io.evitadb.externalApi.api.system.ProbesProvider.CatalogRoutingSettlement;
 import io.evitadb.externalApi.api.system.ProbesProvider.Readiness;
+import io.evitadb.externalApi.api.system.management.RestoreUploadService;
+import io.evitadb.externalApi.api.system.management.RestoreUploadService.RestoreUploadChunk;
+import io.evitadb.externalApi.api.system.management.RestoreUploadService.RestoreUploadResult;
 import io.evitadb.externalApi.configuration.AbstractApiOptions;
 import io.evitadb.externalApi.configuration.HeaderOptions;
 import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
 import io.evitadb.externalApi.grpc.generated.*;
 import io.evitadb.externalApi.grpc.generated.GrpcTaskStatusesResponse.Builder;
+import io.evitadb.externalApi.grpc.requestResponse.CatalogStatisticsConverter;
 import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
 import io.evitadb.externalApi.grpc.utils.GrpcOutboundGate;
-import io.evitadb.externalApi.grpc.utils.GrpcTimeoutUtil;
+import io.evitadb.externalApi.utils.RequestTimeoutUtil;
 import io.evitadb.externalApi.http.ExternalApiProvider;
 import io.evitadb.externalApi.http.ExternalApiServer;
 import io.evitadb.externalApi.trace.ExternalApiTracingContextProvider;
 import io.evitadb.externalApi.utils.ExternalApiTracingContext;
-import io.evitadb.spi.store.catalog.persistence.CatalogPersistenceServiceFactory.FileIdCarrier;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.ClassifierUtils;
 import io.evitadb.utils.ClassifierUtils.Keyword;
-import io.evitadb.utils.UUIDUtil;
 import io.grpc.Metadata;
 import io.grpc.stub.ServerCallStreamObserver;
 import io.grpc.stub.StreamObserver;
@@ -79,6 +93,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.List;
 import java.util.Map.Entry;
 import java.util.Optional;
 import java.util.Set;
@@ -88,7 +106,6 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import static io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter.toGrpcOffsetDateTime;
@@ -109,6 +126,30 @@ import static java.util.Optional.ofNullable;
  */
 @Slf4j
 public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaManagementServiceImplBase {
+	/**
+	 * Components the deprecated flat catalog statistics message is assembled from - the catalog-level numbers it
+	 * carries, plus the collection inventory it needs to address each collection in turn.
+	 */
+	private static final Set<CatalogStatisticsComponent> CATALOG_STATISTICS_COMPONENTS = EnumSet.of(
+		CatalogStatisticsComponent.IDENTITY,
+		CatalogStatisticsComponent.RECORD_COUNTS,
+		CatalogStatisticsComponent.INDEX_SUMMARY,
+		CatalogStatisticsComponent.STORAGE_SIZE,
+		CatalogStatisticsComponent.COLLECTIONS
+	);
+	/**
+	 * Components the per-collection rows of that message are assembled from.
+	 */
+	private static final Set<CatalogStatisticsComponent> COLLECTION_STATISTICS_COMPONENTS = EnumSet.of(
+		CatalogStatisticsComponent.RECORD_COUNTS,
+		CatalogStatisticsComponent.INDEX_SUMMARY,
+		CatalogStatisticsComponent.STORAGE_SIZE
+	);
+	/**
+	 * Returned for a catalog that could not report its collection inventory - an unusable one, in practice.
+	 */
+	private static final CollectionInfo[] EMPTY_COLLECTION_INVENTORY = new CollectionInfo[0];
+
 	/**
 	 * Size of a single chunk streamed by {@link #fetchFile(GrpcFetchFileRequest, StreamObserver)}.
 	 *
@@ -143,6 +184,10 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 	 * Direct reference to {@link EvitaManagement} instance.
 	 */
 	@Nonnull private final EvitaManagement management;
+	/**
+	 * Shared implementation of the chunked restore upload.
+	 */
+	@Nonnull private final RestoreUploadService restoreUploadService;
 
 	/**
 	 * Deletes temporary file if it exists.
@@ -157,18 +202,6 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 				log.error("Failed to delete temporary " + purpose + " file: {}", backupFilePath, e);
 			}
 		}
-	}
-
-	/**
-	 * Creates a predicate to find a restore task based on a specific file ID.
-	 *
-	 * @param theFileId the UUID of the file to match against the file ID carrier within the server task.
-	 * @return a predicate that evaluates true if the server task's file ID matches the provided file ID.
-	 */
-	@Nonnull
-	private static Predicate<ServerTask<?, ?>> createRestoreTaskFindPredicate(@Nonnull UUID theFileId) {
-		return serverTask -> serverTask.getStatus().settings() instanceof FileIdCarrier fileIdCarrier &&
-			fileIdCarrier.fileId().equals(theFileId);
 	}
 
 	/**
@@ -188,11 +221,12 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 		this.evita = evita;
 		this.externalApiServer = externalApiServer;
 		this.management = evita.management();
+		this.restoreUploadService = new RestoreUploadService(evita);
 		this.context = ExternalApiTracingContextProvider.getContext(Metadata.class, headers);
 	}
 
 	/**
-	 * Retrieves the server status.
+	 * Retrieves server status, including readiness of the startup catalog routes.
 	 *
 	 * @param request          the request for server status
 	 * @param responseObserver the observer for receiving the server status response
@@ -204,9 +238,16 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 				final SystemStatus systemStatus = this.management.getSystemStatus();
 
 				final String[] enabledApiEndpoints = this.externalApiServer.getApiOptions().getEnabledApiEndpoints();
-				final Optional<Readiness> readiness = this.externalApiServer.getProbeProviders().stream()
-					.findFirst()
+				final Optional<ProbesProvider> readinessProbe = this.externalApiServer.getProbeProviders()
+					.stream().findFirst();
+				final Optional<Readiness> readiness = readinessProbe
 					.map(it -> it.getReadiness(this.evita, this.externalApiServer, enabledApiEndpoints));
+				final ReadinessState reportedReadiness = readiness.map(Readiness::state).orElse(ReadinessState.UNKNOWN);
+				final boolean routingSettled = readinessProbe
+					.map(it -> it.getCatalogRoutingSettlement(this.evita, this.externalApiServer).settled())
+					.orElse(true);
+				final ReadinessState readinessState =
+					CatalogRoutingSettlement.resolveReadinessState(reportedReadiness, routingSettled);
 
 				final GrpcEvitaServerStatusResponse.Builder responseBuilder = GrpcEvitaServerStatusResponse
 					.newBuilder()
@@ -220,7 +261,7 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 					.setCatalogsOk(systemStatus.catalogsActive())
 					.setCatalogsActive(systemStatus.catalogsActive())
 					.setCatalogsInactive(systemStatus.catalogsInactive())
-					.setReadiness(toGrpcReadinessState(readiness.map(Readiness::state).orElse(ReadinessState.UNKNOWN)))
+					.setReadiness(toGrpcReadinessState(readinessState))
 					.setReadOnly(this.evita.getConfiguration().server().readOnly());
 
 				this.externalApiServer.getProbeProviders().stream()
@@ -345,20 +386,61 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 	/**
 	 * Retrieves catalog statistics from the server.
 	 *
+	 * Assembles the deprecated flat message from the component model. The per-collection loop is what makes this
+	 * response grow with the number of collections - the very cost the component model exists to remove - and it is
+	 * deliberately confined to this one deprecated RPC rather than pushed back into the engine.
+	 *
 	 * @param request          the request for catalog statistics
 	 * @param responseObserver the observer for receiving the catalog statistics response
+	 * @deprecated superseded by the component-selected catalog and entity collection statistics procedures; kept with
+	 * its exact semantics for clients that still call it. See the `GetCatalogStatistics` comment in
+	 * `GrpcEvitaManagementAPI.proto` for what the flat shape cannot express.
 	 */
+	@Deprecated(since = "2026.2", forRemoval = true)
 	@Override
 	public void getCatalogStatistics(Empty request, StreamObserver<GrpcEvitaCatalogStatisticsResponse> responseObserver) {
 		executeWithClientContext(
 			() -> {
-				final CatalogStatistics[] catalogStatistics = this.management.getCatalogStatistics();
+				final List<GrpcCatalogStatistics> catalogStatistics = this.evita.getCatalogs()
+					.stream()
+					.sorted(Comparator.comparing(CatalogContract::getName))
+					.map(EvitaManagementService::getCatalogStatisticsSafely)
+					.toList();
 				responseObserver.onNext(
 					GrpcEvitaCatalogStatisticsResponse.newBuilder()
-						.addAllCatalogStatistics(
-							Arrays.stream(catalogStatistics)
-								.map(EvitaDataTypesConverter::toGrpcCatalogStatistics)
-								.toList()
+						.addAllCatalogStatistics(catalogStatistics)
+						.build()
+				);
+				responseObserver.onCompleted();
+			},
+			this.evita.getRequestExecutor(),
+			responseObserver,
+			this.context
+		);
+	}
+
+	/**
+	 * Returns a component-selected statistics snapshot of one named catalog.
+	 *
+	 * @param request          names the catalog and the components to compute
+	 * @param responseObserver the observer for receiving the snapshot
+	 * @see EvitaManagementContract#getCatalogStatistics(String, Set)
+	 */
+	@Override
+	public void getCatalogStatisticsSnapshot(
+		GrpcCatalogStatisticsSnapshotRequest request,
+		StreamObserver<GrpcCatalogStatisticsSnapshotResponse> responseObserver
+	) {
+		executeWithClientContext(
+			() -> {
+				final CatalogStatistics statistics = this.management.getCatalogStatistics(
+					request.getCatalogName(),
+					CatalogStatisticsConverter.toComponents(request.getComponentsList())
+				);
+				responseObserver.onNext(
+					GrpcCatalogStatisticsSnapshotResponse.newBuilder()
+						.setCatalogStatistics(
+							CatalogStatisticsConverter.toGrpcCatalogStatisticsSnapshot(statistics)
 						)
 						.build()
 				);
@@ -368,6 +450,256 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 			responseObserver,
 			this.context
 		);
+	}
+
+	/**
+	 * Returns a component-selected statistics snapshot of every catalog known to the server, ordered by catalog name.
+	 *
+	 * @param request          names the components to compute for each catalog
+	 * @param responseObserver the observer for receiving the snapshots
+	 * @see EvitaManagementContract#getAllCatalogStatistics(Set)
+	 */
+	@Override
+	public void getAllCatalogStatisticsSnapshots(
+		GrpcAllCatalogStatisticsSnapshotRequest request,
+		StreamObserver<GrpcAllCatalogStatisticsSnapshotResponse> responseObserver
+	) {
+		executeWithClientContext(
+			() -> {
+				final Collection<CatalogStatistics> statistics = this.management.getAllCatalogStatistics(
+					CatalogStatisticsConverter.toComponents(request.getComponentsList())
+				);
+				final GrpcAllCatalogStatisticsSnapshotResponse.Builder builder =
+					GrpcAllCatalogStatisticsSnapshotResponse.newBuilder();
+				for (final CatalogStatistics catalogStatistics : statistics) {
+					builder.addCatalogStatistics(
+						CatalogStatisticsConverter.toGrpcCatalogStatisticsSnapshot(catalogStatistics)
+					);
+				}
+				responseObserver.onNext(builder.build());
+				responseObserver.onCompleted();
+			},
+			this.evita.getRequestExecutor(),
+			responseObserver,
+			this.context
+		);
+	}
+
+	/**
+	 * Returns a component-selected statistics snapshot of one entity collection.
+	 *
+	 * @param request          names the catalog, the entity collection and the components to compute
+	 * @param responseObserver the observer for receiving the snapshot
+	 * @see EvitaManagementContract#getEntityCollectionStatistics(String, String, Set)
+	 */
+	@Override
+	public void getEntityCollectionStatisticsSnapshot(
+		GrpcEntityCollectionStatisticsSnapshotRequest request,
+		StreamObserver<GrpcEntityCollectionStatisticsSnapshotResponse> responseObserver
+	) {
+		executeWithClientContext(
+			() -> {
+				final EntityCollectionStatistics statistics = this.management.getEntityCollectionStatistics(
+					request.getCatalogName(),
+					request.getEntityType(),
+					CatalogStatisticsConverter.toComponents(request.getComponentsList())
+				);
+				responseObserver.onNext(
+					GrpcEntityCollectionStatisticsSnapshotResponse.newBuilder()
+						.setEntityCollectionStatistics(
+							CatalogStatisticsConverter.toGrpcEntityCollectionStatisticsSnapshot(statistics)
+						)
+						.build()
+				);
+				responseObserver.onCompleted();
+			},
+			this.evita.getRequestExecutor(),
+			responseObserver,
+			this.context
+		);
+	}
+
+	/**
+	 * Returns one page of the entity indexes held by one collection.
+	 *
+	 * @param request          names the catalog and collection, and carries the selection, ordering and paging
+	 * @param responseObserver the observer for receiving the page
+	 * @see EvitaManagementContract#browseIndexes(String, String, IndexBrowseCriteria)
+	 */
+	@Override
+	public void browseIndexes(
+		GrpcIndexBrowseRequest request,
+		StreamObserver<GrpcIndexBrowseResponse> responseObserver
+	) {
+		executeWithClientContext(
+			() -> {
+				final IndexBrowseResult result = this.management.browseIndexes(
+					request.getCatalogName(),
+					// unset selects the catalog's own indexes rather than a collection's; the wrapper is what keeps that
+					// apart from a client that genuinely sent an empty collection name
+					request.hasEntityType() ? request.getEntityType().getValue() : null,
+					CatalogStatisticsConverter.toIndexBrowseCriteria(request)
+				);
+				final GrpcIndexBrowseResponse.Builder builder =
+					GrpcIndexBrowseResponse.newBuilder()
+						.setCatalogVersion(result.catalogVersion())
+						.setPageNumber(result.pageNumber())
+						.setPageSize(result.pageSize())
+						.setTotalRecordCount(result.totalRecordCount());
+				for (final BrowsedIndex index : result.indexes()) {
+					builder.addIndexes(CatalogStatisticsConverter.toGrpcBrowsedIndex(index));
+				}
+				responseObserver.onNext(builder.build());
+				responseObserver.onCompleted();
+			},
+			this.evita.getRequestExecutor(),
+			responseObserver,
+			this.context
+		);
+	}
+
+	/**
+	 * Describes one entity index in full - what it occupies on the heap, and how well it discriminates.
+	 *
+	 * @param request          names the catalog, the collection and the index to describe
+	 * @param responseObserver the observer for receiving the description
+	 * @see EvitaManagementContract#getIndexDetail(String, String, int)
+	 */
+	@Override
+	public void getIndexDetail(
+		GrpcIndexDetailRequest request,
+		StreamObserver<GrpcIndexDetailResponse> responseObserver
+	) {
+		executeWithClientContext(
+			() -> {
+				final IndexDetail detail = this.management.getIndexDetail(
+					request.getCatalogName(),
+					// see `browseIndexes` above - unset addresses the catalog's own index of that handle
+					request.hasEntityType() ? request.getEntityType().getValue() : null,
+					request.getIndexPrimaryKey()
+				);
+				responseObserver.onNext(
+					GrpcIndexDetailResponse.newBuilder()
+						.setIndexDetail(CatalogStatisticsConverter.toGrpcIndexDetail(detail))
+						.build()
+				);
+				responseObserver.onCompleted();
+			},
+			this.evita.getRequestExecutor(),
+			responseObserver,
+			this.context
+		);
+	}
+
+	/**
+	 * Reports how often each schema capability of one owner was asked for by queries, against how often mutations had
+	 * to maintain it.
+	 *
+	 * @param request          names the catalog and the owner whose capabilities to report
+	 * @param responseObserver the observer for receiving the rows
+	 * @see EvitaManagementContract#listCapabilityUsage(String, String)
+	 */
+	@Override
+	public void listSchemaCapabilityUsage(
+		GrpcSchemaCapabilityUsageRequest request,
+		StreamObserver<GrpcSchemaCapabilityUsageResponse> responseObserver
+	) {
+		executeWithClientContext(
+			() -> {
+				final List<SchemaCapabilityUsageStatistics> usages = this.management.listCapabilityUsage(
+					request.getCatalogName(),
+					// see `browseIndexes` above - unset selects what the catalog schema declares itself
+					request.hasEntityType() ? request.getEntityType().getValue() : null
+				);
+				final GrpcSchemaCapabilityUsageResponse.Builder builder =
+					GrpcSchemaCapabilityUsageResponse.newBuilder();
+				for (int i = 0; i < usages.size(); i++) {
+					builder.addCapabilities(
+						CatalogStatisticsConverter.toGrpcSchemaCapabilityUsage(usages.get(i))
+					);
+				}
+				responseObserver.onNext(builder.build());
+				responseObserver.onCompleted();
+			},
+			this.evita.getRequestExecutor(),
+			responseObserver,
+			this.context
+		);
+	}
+
+	/**
+	 * Collects statistics of a single catalog, degrading to a minimal placeholder when the catalog fails to provide
+	 * them.
+	 *
+	 * Statistics of all catalogs are aggregated into a single response, so an exception raised by one catalog would
+	 * otherwise abort the entire listing and hide every healthy catalog from the client as well. A catalog that cannot
+	 * report its statistics is still a catalog the client needs to see - it is reported as `unusable` with unknown
+	 * (`-1`) figures instead of taking the whole response down with it.
+	 *
+	 * @param catalog the catalog to collect the statistics for
+	 * @return statistics of the catalog, or an `unusable` placeholder when they cannot be collected
+	 * @deprecated part of the deprecated `GetCatalogStatistics` procedure and removed with it
+	 */
+	@Deprecated(since = "2026.2", forRemoval = true)
+	@Nonnull
+	private static GrpcCatalogStatistics getCatalogStatisticsSafely(@Nonnull CatalogContract catalog) {
+		try {
+			final CatalogStatistics statistics = catalog.getStatistics(CATALOG_STATISTICS_COMPONENTS);
+			return EvitaDataTypesConverter.toGrpcCatalogStatistics(
+				statistics, collectCollectionStatistics(catalog, statistics)
+			);
+		} catch (RuntimeException ex) {
+			log.error(
+				"Failed to collect statistics of catalog `{}` - reporting it as unusable.",
+				catalog.getName(), ex
+			);
+			return GrpcCatalogStatistics.newBuilder()
+				.setCatalogName(catalog.getName())
+				.setCorrupted(true)
+				.setUnusable(true)
+				.setReadOnly(false)
+				.setCatalogState(EvitaEnumConverter.toGrpcCatalogState(catalog.getCatalogState()))
+				.setCatalogVersion(-1L)
+				.setTotalRecords(-1L)
+				.setIndexCount(-1L)
+				.setSizeOnDiskInBytes(-1L)
+				.build();
+		}
+	}
+
+	/**
+	 * Collects the statistics of every collection the catalog reported in its inventory.
+	 *
+	 * A collection dropped between the inventory snapshot and its lookup is skipped rather than allowed to throw: the
+	 * caller would otherwise degrade the whole catalog to `unusable` with `-1` figures over one missing collection.
+	 * Reporting whatever exists at the moment of the read is the semantics this RPC has always had.
+	 *
+	 * @param catalog    the catalog whose collections should be described
+	 * @param statistics the catalog-level statistics carrying the collection inventory
+	 * @return statistics of the collections, in inventory order
+	 * @deprecated part of the deprecated `GetCatalogStatistics` procedure and removed with it
+	 */
+	@Deprecated(since = "2026.2", forRemoval = true)
+	@Nonnull
+	private static EntityCollectionStatistics[] collectCollectionStatistics(
+		@Nonnull CatalogContract catalog,
+		@Nonnull CatalogStatistics statistics
+	) {
+		final CollectionInfo[] inventory = statistics.collectionsIfPresent()
+			.map(CollectionsInfo::collections)
+			.orElse(EMPTY_COLLECTION_INVENTORY);
+		final EntityCollectionStatistics[] collectionStatistics = new EntityCollectionStatistics[inventory.length];
+		int collectionCount = 0;
+		for (final CollectionInfo collection : inventory) {
+			final Optional<EntityCollectionContract> entityCollection =
+				catalog.getCollectionForEntity(collection.entityType());
+			if (entityCollection.isPresent()) {
+				collectionStatistics[collectionCount++] =
+					entityCollection.get().getStatistics(COLLECTION_STATISTICS_COMPONENTS);
+			}
+		}
+		return collectionCount == collectionStatistics.length ?
+			collectionStatistics : Arrays.copyOf(collectionStatistics, collectionCount);
 	}
 
 	/**
@@ -413,102 +745,34 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 	public void restoreCatalogUnary(GrpcRestoreCatalogUnaryRequest request, StreamObserver<GrpcRestoreCatalogUnaryResponse> responseObserver) {
 		executeWithClientContext(
 			() -> {
-				UUID fileId = request.hasFileId() ? toUuid(request.getFileId()) : null;
-				final long totalSizeInBytes = request.getTotalSizeInBytes();
-
-				try {
-					final Path workDirectory = this.evita.getConfiguration().transaction().transactionWorkDirectory();
-					final String catalogNameToRestore = request.getCatalogName();
-					Assert.isPremiseValid(catalogNameToRestore != null, "Catalog name to restore must be provided.");
-
-					final ServerTask<?, ?> restorationTask;
-					final Path backupFilePath;
-					if (fileId == null) {
-						if (!workDirectory.toFile().exists()) {
-							Assert.isTrue(workDirectory.toFile().mkdirs(), "Failed to create work directory for catalog restore.");
+				final ByteString backupFile = request.getBackupFile();
+				final RestoreUploadResult result = this.restoreUploadService.acceptChunk(
+					request.getCatalogName(),
+					request.getTotalSizeInBytes(),
+					request.hasFileId() ? toUuid(request.getFileId()) : null,
+					request.hasOffset() ? request.getOffset().getValue() : null,
+					new RestoreUploadChunk() {
+						@Override
+						public long length() {
+							return backupFile.size();
 						}
 
-						fileId = UUIDUtil.randomUUID();
-						backupFilePath = this.management.fileManagementService().createTempFile(fileId + ".zip");
-						restorationTask = this.management.createRestorationTask(
-							catalogNameToRestore,
-							fileId,
-							backupFilePath,
-							request.getTotalSizeInBytes(),
-							true
-						);
-						// The archive assembled here has no other owner. `createTempFile` deliberately does
-						// not reserve the file (that is `createManagedTempFile`), nothing sweeps the work
-						// directory, and the restore step - which deletes it once it runs, because
-						// `deleteAfterRestore` is set - only runs for an upload that actually completed. An
-						// upload that stops half way would therefore leave an archive the size of a catalog
-						// behind for the lifetime of the process.
-						//
-						// A chunked upload has no half-close to hang that cleanup on, so the task's future
-						// carries it: it completes on every terminal outcome, including the scheduler's purge
-						// of tasks left waiting for a precondition for longer than ten minutes
-						// (`Scheduler#purgeFinishedAndLongWaitingTasks`). That purge is what catches the cases
-						// no protocol-level signal ever reaches us for - a client that was killed, crashed, or
-						// simply lost the network mid-upload.
-						final Path uploadedFilePath = backupFilePath;
-						restorationTask.getFutureResult().whenComplete(
-							(result, exception) -> {
-								if (exception != null) {
-									deleteFileIfExists(uploadedFilePath, "restore");
-								}
-							}
-						);
-						this.management.registerWaitingTask(restorationTask);
-					} else {
-						backupFilePath = this.management.fileManagementService().getTempFile(fileId + ".zip");
-						restorationTask = this.management.getWaitingTask(createRestoreTaskFindPredicate(fileId))
-							.orElseThrow(() -> new UnexpectedIOException("Task not found for file: " + backupFilePath, "Task not found for file id!"));
+						@Override
+						public void writeTo(@Nonnull OutputStream outputStream) throws IOException {
+							backupFile.writeTo(outputStream);
+						}
 					}
-
-					try (final OutputStream outputStream = Files.newOutputStream(backupFilePath, StandardOpenOption.APPEND)) {
-						final ByteString backupFile = request.getBackupFile();
-						backupFile.writeTo(outputStream);
-					}
-
-					final long actualSize = Files.size(backupFilePath);
-
-					// An over-long upload has to be rejected *before* the client is told the chunk was
-					// accepted. Reporting success first and throwing afterwards left the error being written
-					// into an already-completed observer - so the client saw the upload succeed - while the
-					// archive was deleted underneath a task that stayed registered, making the next chunk fail
-					// on `getTempFile`'s existence check instead of on the size that was actually wrong.
-					//
-					// Cancelling the task is what discards the archive: its completion hook owns that file.
-					if (actualSize > totalSizeInBytes) {
-						this.management.cancelTask(restorationTask.getStatus().taskId());
-						throw new UnexpectedIOException(
-							"Backup file size exceeds the expected size.",
-							"Backup file size exceeds the expected size (expected " + totalSizeInBytes +
-								", actual " + actualSize + " Bytes)."
-						);
-					}
-
-					// we've reached the expected size of the file
-					if (actualSize == totalSizeInBytes) {
-						this.management.submitWaitingTask(createRestoreTaskFindPredicate(fileId));
-					}
-
-					responseObserver.onNext(
-						GrpcRestoreCatalogUnaryResponse.newBuilder()
-							.setTask(toGrpcTaskStatus(restorationTask.getStatus()))
-							.setRead(actualSize)
-							.setFileId(toGrpcUuid(fileId))
-							.build()
-					);
-					responseObserver.onCompleted();
-				} catch (IOException e) {
-					throw new UnexpectedIOException(
-						"Failed to store data to the designated file: " + e.getMessage(),
-						"Failed to store data to the designated file.",
-						e
-					);
-				}
+				);
+				responseObserver.onNext(
+					GrpcRestoreCatalogUnaryResponse.newBuilder()
+						.setTask(toGrpcTaskStatus(result.task()))
+						.setRead(result.read())
+						.setFileId(toGrpcUuid(result.fileId()))
+						.build()
+				);
+				responseObserver.onCompleted();
 			},
+			// deliberately not the request executor: a chunk write must not be interrupted by request cancellation
 			this.evita.getTransactionExecutor(),
 			responseObserver,
 			this.context
@@ -530,6 +794,43 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 				);
 				responseObserver.onNext(
 					GrpcRestoreCatalogResponse.newBuilder()
+						.setTask(toGrpcTaskStatus(restorationTask.getStatus()))
+						.build()
+				);
+				responseObserver.onCompleted();
+			},
+			this.evita.getRequestExecutor(),
+			responseObserver,
+			this.context
+		);
+	}
+
+	/**
+	 * Puts a catalog back to the state it was in at an earlier version, replacing the catalog currently served
+	 * under the target name with it.
+	 *
+	 * Nothing is uploaded here - the server produces the backup of the requested version itself and restores it in
+	 * the same operation, which is what distinguishes this from the three `restoreCatalog*` procedures.
+	 *
+	 * @param request          naming the catalog, the version or moment to go back to, and where the result lands
+	 * @param responseObserver observer on which errors might be thrown and result returned
+	 */
+	@Override
+	public void restoreCatalogToVersion(
+		GrpcRestoreCatalogToVersionRequest request,
+		StreamObserver<GrpcRestoreCatalogToVersionResponse> responseObserver
+	) {
+		executeWithClientContext(
+			() -> {
+				final Task<?, Void> restorationTask = this.management.restoreCatalogToVersion(
+					request.getCatalogName(),
+					request.hasPastMoment() ?
+						EvitaDataTypesConverter.toOffsetDateTime(request.getPastMoment()) : null,
+					request.hasCatalogVersion() ? request.getCatalogVersion().getValue() : null,
+					request.hasTargetCatalogName() ? request.getTargetCatalogName().getValue() : null
+				);
+				responseObserver.onNext(
+					GrpcRestoreCatalogToVersionResponse.newBuilder()
 						.setTask(toGrpcTaskStatus(restorationTask.getStatus()))
 						.build()
 				);
@@ -895,7 +1196,7 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 		 * The call's configured request timeout, captured once at construction - i.e. before the first
 		 * chunk, and therefore before any re-arm has rewritten the stored budget. Re-reading it from the
 		 * context per chunk instead would compound it; see
-		 * {@link GrpcTimeoutUtil#captureRequestTimeoutMillis(ServiceRequestContext)}.
+		 * {@link RequestTimeoutUtil#captureRequestTimeoutMillis(ServiceRequestContext)}.
 		 */
 		private final long configuredRequestTimeoutMillis;
 		private final AtomicLong bytesRead = new AtomicLong(0);
@@ -930,7 +1231,7 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 			this.workDirectory = workDirectory;
 			this.management = management;
 			this.uploadExecutor = uploadExecutor;
-			this.configuredRequestTimeoutMillis = GrpcTimeoutUtil.resolveStreamingBudgetMillis(
+			this.configuredRequestTimeoutMillis = RequestTimeoutUtil.resolveStreamingBudgetMillis(
 				serviceContext, streamingRequestTimeoutInMillis
 			);
 		}
@@ -944,7 +1245,7 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 					openBackupFileIfNeeded();
 					backupFile.writeTo(this.outputStream);
 					this.bytesRead.addAndGet(backupFile.size());
-					GrpcTimeoutUtil.reArmRequestTimeoutIfEnabled(
+					RequestTimeoutUtil.reArmRequestTimeoutIfEnabled(
 						this.serviceContext, this.configuredRequestTimeoutMillis
 					);
 					// Only now may the client send the next chunk - raising demand from inside the

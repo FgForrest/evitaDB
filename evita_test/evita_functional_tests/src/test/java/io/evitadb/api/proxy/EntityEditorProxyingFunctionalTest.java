@@ -26,11 +26,13 @@ package io.evitadb.api.proxy;
 import io.evitadb.api.AbstractEntityProxyingFunctionalTest;
 import io.evitadb.api.EvitaContract;
 import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.exception.AmbiguousPriceException;
 import io.evitadb.api.exception.MandatoryAttributesNotProvidedException;
 import io.evitadb.api.exception.ReferenceCardinalityViolatedException;
 import io.evitadb.api.proxy.mock.*;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.api.requestResponse.data.PriceContract;
+import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation;
@@ -494,6 +496,28 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 		);
 	}
 
+	/**
+	 * Sets a basic price valid at every moment in the price list and currency of price 1 of the new product, which has
+	 * no validity either, and verifies that the setter accepts the collision, that producing the mutation refuses it,
+	 * and that the price can be removed again.
+	 *
+	 * @param newProduct the editor of the new product holding price 1 in the reference price list in CZK
+	 */
+	private static void assertCollidingPriceRefusedWithMutationOnly(@Nonnull ProductInterfaceEditor newProduct) {
+		newProduct.setBasicPrice(
+			new Price(
+				5, "reference", CURRENCY_CZK, null,
+				BigDecimal.ONE, BigDecimal.TEN, new BigDecimal("1.1"), null, true
+			)
+		);
+		assertThrows(
+			AmbiguousPriceException.class,
+			newProduct::toMutation,
+			"Should refuse to build a mutation with two ambiguous prices."
+		);
+		assertTrue(newProduct.removePriceByIdAndReturnTrueIfRemoved(5, "reference", CURRENCY_CZK));
+	}
+
 	private static void shouldAddDuplicatedReferenceWhenMissingInternal(
 		@Nonnull EvitaSessionContract evitaSession,
 		int mainProductIndex,
@@ -539,7 +563,7 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 			relatedProduct.getPrimaryKey()
 		);
 		assertEquals(1, referenceList.size());
-		final ReferenceContract ref = referenceList.get(0);
+		final ReferenceContract ref = referenceList.getFirst();
 		assertEquals(relationType, ref.getAttribute(ATTRIBUTE_RELATION_TYPE, String.class));
 		assertEquals(
 			"Recommended",
@@ -681,7 +705,7 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 		assertEquals(1, survivingForRelated.size(),
 			"Exactly one reference must remain for the targeted related entity after the removal");
 		assertEquals(CATEGORY_SIMILAR,
-			survivingForRelated.get(0).getAttribute(ATTRIBUTE_RELATION_TYPE, String.class),
+			survivingForRelated.getFirst().getAttribute(ATTRIBUTE_RELATION_TYPE, String.class),
 			"The 'accessory' reference must have been removed and the CATEGORY_SIMILAR one must survive");
 
 		editor2.upsertVia(evitaSession);
@@ -697,7 +721,7 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 			Entities.PRODUCT, related.getPrimaryKey());
 		assertEquals(1, survivingPersistedForRelated.size());
 		assertEquals(CATEGORY_SIMILAR,
-			survivingPersistedForRelated.get(0).getAttribute(ATTRIBUTE_RELATION_TYPE, String.class));
+			survivingPersistedForRelated.getFirst().getAttribute(ATTRIBUTE_RELATION_TYPE, String.class));
 	}
 
 	/**
@@ -1075,6 +1099,7 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 					.setMarketsAttribute(
 						new String[]{"market-1", "market-2"})
 					.setMarkets(new String[]{"market-3", "market-4"})
+					.setPriceInnerRecordHandling(PriceInnerRecordHandling.LOWEST_PRICE)
 					.setPrice(
 						new Price(
 							1, "reference", CURRENCY_CZK, null,
@@ -1131,16 +1156,7 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 					.addStore(2)
 					.addStore(3);
 
-				assertThrows(
-					EvitaInvalidUsageException.class,
-					() -> newProduct.setBasicPrice(
-						new Price(
-							5, "reference", CURRENCY_CZK, null,
-							BigDecimal.ONE, BigDecimal.TEN, new BigDecimal("1.1"), null, true
-						)
-					),
-					"Should refuse to set different price via basic price setter."
-				);
+				assertCollidingPriceRefusedWithMutationOnly(newProduct);
 
 				newProduct.setLabels(new Labels(), CZECH_LOCALE);
 				newProduct.setReferencedFileSet(new ReferencedFileSet());
@@ -1189,6 +1205,7 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 						Arrays.asList("market-1", "market-2"))
 					.setMarketsAsList(
 						Arrays.asList("market-3", "market-4"))
+					.setPriceInnerRecordHandling(PriceInnerRecordHandling.LOWEST_PRICE)
 					.setAllPricesAsList(
 						Arrays.asList(
 							new Price(
@@ -1256,16 +1273,7 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 							entityFetchAllContent()
 						).orElseThrow()));
 
-				assertThrows(
-					EvitaInvalidUsageException.class,
-					() -> newProduct.setBasicPrice(
-						new Price(
-							5, "reference", CURRENCY_CZK, null,
-							BigDecimal.ONE, BigDecimal.TEN, new BigDecimal("1.1"), null, true
-						)
-					),
-					"Should refuse to set different price via basic price setter."
-				);
+				assertCollidingPriceRefusedWithMutationOnly(newProduct);
 
 				newProduct.setLabels(new Labels(), CZECH_LOCALE);
 				newProduct.setReferencedFileSet(new ReferencedFileSet());
@@ -1314,6 +1322,7 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 					.setMarketsAttributeAsVarArg(
 						"market-1", "market-2")
 					.setMarketsAsVarArg("market-3", "market-4")
+					.setPriceInnerRecordHandling(PriceInnerRecordHandling.LOWEST_PRICE)
 					.setAllPricesAsArray(
 						new Price(
 							1, "reference", CURRENCY_CZK, null,
@@ -1378,16 +1387,7 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 							entityFetchAllContent()
 						).orElseThrow());
 
-				assertThrows(
-					EvitaInvalidUsageException.class,
-					() -> newProduct.setBasicPrice(
-						new Price(
-							5, "reference", CURRENCY_CZK, null,
-							BigDecimal.ONE, BigDecimal.TEN, new BigDecimal("1.1"), null, true
-						)
-					),
-					"Should refuse to set different price via basic price setter."
-				);
+				assertCollidingPriceRefusedWithMutationOnly(newProduct);
 
 				newProduct.setLabels(new Labels(), CZECH_LOCALE);
 				newProduct.setReferencedFileSet(new ReferencedFileSet());
@@ -1705,6 +1705,7 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 					.setMarketsAttributeAsVarArg(
 						"market-1", "market-2")
 					.setMarketsAsVarArg("market-3", "market-4")
+					.setPriceInnerRecordHandling(PriceInnerRecordHandling.LOWEST_PRICE)
 					.setAllPricesAsArray(
 						new Price(
 							1, "reference", CURRENCY_CZK, null,
@@ -3565,11 +3566,11 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 					}
 				);
 				assertEquals(1, product1.getProductCategoriesAsList().size());
-				assertEquals(3, product1.getProductCategoriesAsList().get(0).getPrimaryKey());
+				assertEquals(3, product1.getProductCategoriesAsList().getFirst().getPrimaryKey());
 
 				final List<Integer> removedCategories = product1.removeAllProductCategoriesAndReturnTheirIds();
 				assertEquals(1, removedCategories.size());
-				assertEquals(3, removedCategories.get(0).intValue());
+				assertEquals(3, removedCategories.getFirst().intValue());
 				product1.addProductCategory(
 					4, catEd -> {
 						catEd.setLabel(CZECH_LOCALE, "a");
@@ -3577,7 +3578,7 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 					}
 				);
 				assertEquals(1, product1.getProductCategoriesAsList().size());
-				assertEquals(4, product1.getProductCategoriesAsList().get(0).getPrimaryKey());
+				assertEquals(4, product1.getProductCategoriesAsList().getFirst().getPrimaryKey());
 
 				evitaSession.upsertEntity(product1);
 
@@ -3586,7 +3587,7 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 				).orElseThrow();
 
 				assertEquals(1, product1Again.getProductCategoriesAsList().size());
-				assertEquals(4, product1Again.getProductCategoriesAsList().get(0).getPrimaryKey());
+				assertEquals(4, product1Again.getProductCategoriesAsList().getFirst().getPrimaryKey());
 			}
 		);
 	}
@@ -3903,7 +3904,7 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 		assertEquals(1, remaining.size(),
 			"After remove(category=SIMILAR, id=X) exactly one duplicate (the 'different' one) must remain");
 		assertEquals(CATEGORY_DIFFERENT,
-			remaining.get(0).getAttribute(ATTRIBUTE_RELATION_TYPE, String.class),
+			remaining.getFirst().getAttribute(ATTRIBUTE_RELATION_TYPE, String.class),
 			"The surviving duplicate must be the 'different' one - id+category remove must NOT touch it");
 
 		editor.upsertVia(evitaSession);
@@ -3916,7 +3917,7 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 		assertEquals(1, reloaded.size(),
 			"After persist+reload only one duplicate must remain");
 		assertEquals(CATEGORY_DIFFERENT,
-			reloaded.get(0).getAttribute(ATTRIBUTE_RELATION_TYPE, String.class));
+			reloaded.getFirst().getAttribute(ATTRIBUTE_RELATION_TYPE, String.class));
 	}
 
 	@DisplayName("Should treat @AttributeRef parameter as attribute predicate, not referenced id")
@@ -3968,7 +3969,7 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 			.stream().toList();
 		assertEquals(1, remainingInBuilder.size(),
 			"Exactly one category reference must remain - the matching-priority one was removed");
-		assertEquals(categoryBPk, remainingInBuilder.get(0).getReferencedPrimaryKey(),
+		assertEquals(categoryBPk, remainingInBuilder.getFirst().getReferencedPrimaryKey(),
 			"The surviving reference must point to category B (priorityToKeep)");
 
 		// persisted
@@ -3979,7 +3980,7 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 		final List<ReferenceContract> remainingPersisted = reloaded.getReferences(Entities.CATEGORY)
 			.stream().toList();
 		assertEquals(1, remainingPersisted.size());
-		assertEquals(categoryBPk, remainingPersisted.get(0).getReferencedPrimaryKey());
+		assertEquals(categoryBPk, remainingPersisted.getFirst().getReferencedPrimaryKey());
 	}
 
 	@DisplayName("Should throw EvitaInvalidUsageException naming reference on null id")
@@ -4063,11 +4064,11 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 			"addOrUpdate must FIND the existing persisted reference and update it - not create a duplicate");
 		assertEquals(
 			"Updated",
-			afterUpdate.get(0).getAttribute(ATTRIBUTE_PRODUCT_LABEL, Locale.ENGLISH, String.class),
+			afterUpdate.getFirst().getAttribute(ATTRIBUTE_PRODUCT_LABEL, Locale.ENGLISH, String.class),
 			"The new English label must be applied to the existing reference");
 		assertEquals(
 			"Počáteční",
-			afterUpdate.get(0).getAttribute(ATTRIBUTE_PRODUCT_LABEL, CZECH_LOCALE, String.class),
+			afterUpdate.getFirst().getAttribute(ATTRIBUTE_PRODUCT_LABEL, CZECH_LOCALE, String.class),
 			"Czech label from phase 1 must be preserved - if it is null, " +
 				"the reference was recreated rather than updated");
 
@@ -4083,10 +4084,10 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 			"After persistence there must still be exactly one reference for (refId, relationType)");
 		assertEquals(
 			"Updated",
-			reloadedRefs.get(0).getAttribute(ATTRIBUTE_PRODUCT_LABEL, Locale.ENGLISH, String.class));
+			reloadedRefs.getFirst().getAttribute(ATTRIBUTE_PRODUCT_LABEL, Locale.ENGLISH, String.class));
 		assertEquals(
 			"Počáteční",
-			reloadedRefs.get(0).getAttribute(ATTRIBUTE_PRODUCT_LABEL, CZECH_LOCALE, String.class));
+			reloadedRefs.getFirst().getAttribute(ATTRIBUTE_PRODUCT_LABEL, CZECH_LOCALE, String.class));
 	}
 
 	@DisplayName("Should update duplicated reference when predicate matches")

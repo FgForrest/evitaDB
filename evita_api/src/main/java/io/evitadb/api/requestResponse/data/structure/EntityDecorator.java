@@ -34,6 +34,7 @@ import io.evitadb.api.query.require.HierarchyContent;
 import io.evitadb.api.query.require.PriceContentMode;
 import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.requestResponse.EvitaRequest;
+import io.evitadb.api.requestResponse.data.Droppable;
 import io.evitadb.api.requestResponse.data.EntityClassifierWithParent;
 import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.PriceContract;
@@ -86,7 +87,6 @@ import static io.evitadb.utils.CollectionUtils.createHashMap;
 import static io.evitadb.utils.CollectionUtils.createHashSet;
 import static io.evitadb.utils.CollectionUtils.createLinkedHashMap;
 import static java.util.Optional.empty;
-import static java.util.Optional.of;
 import static java.util.Optional.ofNullable;
 
 /**
@@ -140,8 +140,11 @@ public class EntityDecorator implements SealedEntity {
 	 */
 	private final PriceContractSerializablePredicate pricePredicate;
 	/**
-	 * Contains body of the parent entity. The body is accessible only when the input request (query) contains
-	 * requirements for fetching entity (i.e. {@link EntityFetch}) in the {@link HierarchyContent} requirement.
+	 * Carries the outcome of resolving this entity's parent. The slot distinguishes four situations, enumerated in
+	 * a single table by {@link ParentChainEnd}.
+	 *
+	 * The one thing local to this class: the slot can only hold a {@link SealedEntity} when the input request (query)
+	 * carries an {@link EntityFetch} inside its {@link HierarchyContent} requirement.
 	 */
 	private final EntityClassifierWithParent parentEntity;
 	/**
@@ -209,77 +212,45 @@ public class EntityDecorator implements SealedEntity {
 	private List<PriceContract> filteredPrices;
 
 	/**
-	 * Sorts and filters the supplied `references` slice in place using `referenceFilter` and
-	 * `referenceComparator`, operating only within `[start, end)`. Filtering runs first (matching
-	 * elements move to the front of the slice, filtered-out ones are pushed to the tail); sorting
-	 * then walks the `referenceComparator` chain over the surviving prefix, recursing into the
-	 * unsorted tail at each link — see the inline notes for the cumulative-counter invariant.
+	 * Filters the reference rows, then orders the surviving prefix for the owner.
 	 *
-	 * @param entityPrimaryKey    primary key of the source entity owning the references; forwarded
-	 *                            to every {@link ReferenceComparator.EntityPrimaryKeyAwareComparator}
-	 *                            link in the chain so it can scope its lookups
-	 * @param references          array containing the references; the `[start, end)` slice is mutated
-	 *                            in place (filtered + sorted)
-	 * @param referencePredicate  predicate identifying references the caller actually requested
-	 * @param referenceFilter     optional additional filter; {@code null} means "accept everything"
-	 * @param referenceComparator head of the comparator chain; {@code null} skips sorting entirely
-	 * @param start               inclusive lower bound of the slice to process
-	 * @param end                 exclusive upper bound of the slice to process
-	 * @return number of references filtered out of the slice (pushed to the tail of `[start, end)`)
+	 * @param entityPrimaryKey primary key of the owner
+	 * @param ownerScope scope of the owner
+	 * @param references array containing the rows to filter and sort in place
+	 * @param referencePredicate predicate identifying the requested references
+	 * @param referenceFilter additional filter, or `null` to admit all requested references
+	 * @param referenceComparator head of the ordering chain, or `null` to keep the input order
+	 * @param start inclusive lower bound of the window
+	 * @param end exclusive upper bound of the window
+	 * @param originalReferences unfiltered rows of the owner
+	 * @param originalStart inclusive start of this reference name in the unfiltered rows
+	 * @param originalEnd exclusive end of this reference name in the unfiltered rows
+	 * @return the number of rows removed from the window
 	 */
 	protected static int sortAndFilterSubList(
 		int entityPrimaryKey,
+		@Nonnull Scope ownerScope,
 		@Nonnull ReferenceDecorator[] references,
 		@Nonnull ReferenceContractSerializablePredicate referencePredicate,
 		@Nullable BiPredicate<Integer, ReferenceContract> referenceFilter,
 		@Nullable ReferenceComparator referenceComparator,
 		int start,
-		int end
+		int end,
+		@Nonnull ReferenceContract[] originalReferences,
+		int originalStart,
+		int originalEnd
 	) {
-		// when filter is not provided, make it always return true
-		final BiPredicate<Integer, ReferenceContract> theReferenceFilter = referenceFilter == null ?
-			(pk, ref) -> true : referenceFilter;
-		if (referenceComparator == null) {
-			// In‑place filtering when no comparator is provided
-			return filterOutReferences(
-				entityPrimaryKey, references, referencePredicate, theReferenceFilter, start, end
+		final int filteredOut = filterOutReferences(
+			entityPrimaryKey, references, referencePredicate,
+			referenceFilter == null ? (pk, ref) -> true : referenceFilter, start, end
+		);
+		if (referenceComparator != null && start < end - filteredOut) {
+			ReferenceComparator.sort(
+				referenceComparator, entityPrimaryKey, ownerScope, references, start, end - filteredOut,
+				Arrays.asList(originalReferences).subList(originalStart, originalEnd)
 			);
-		} else {
-			final int filteredOutCount = filterOutReferences(
-				entityPrimaryKey, references, referencePredicate,
-				theReferenceFilter,
-				start, end
-			);
-			final int sortEnd = end - filteredOutCount;
-			// Walk the comparator chain; at each link sort the still-unsorted window and recurse on
-			// whatever the comparator could not rank. Two invariants drive the math (and mirror
-			// `BitmapSlicer#sortReferencesByComparatorChain` so pre-fetch and post-fetch agree):
-			//   1. `setEntityPrimaryKey` must fire on EVERY EPK-aware link, not just the head — the
-			//      EPK-aware link can sit anywhere in the chain (e.g. a `ReferencePredecessorComparator`
-			//      behind a plain attribute comparator) and a missing scope yields NPE or a wrong sort.
-			//   2. `getNonSortedReferenceCount()` is a cumulative cross-entity accumulator on some
-			//      concrete comparators (notably `EntityNestedQueryComparator`) — it never resets
-			//      between source-entity passes. Snapshot before/after each `Arrays.sort` and clamp
-			//      the per-pass delta to `[0, sortEnd - start]` so a stale or oversized cumulative
-			//      reading cannot drive `start` past `sortEnd` and trip the next sort with a
-			//      backwards range.
-			while (referenceComparator != null && start < sortEnd) {
-				if (referenceComparator instanceof ReferenceComparator.EntityPrimaryKeyAwareComparator epkAware) {
-					epkAware.setEntityPrimaryKey(entityPrimaryKey);
-				}
-				final int nonSortedBefore = referenceComparator.getNonSortedReferenceCount();
-				Arrays.sort(references, start, sortEnd, referenceComparator);
-				final int nonSortedAfter = referenceComparator.getNonSortedReferenceCount();
-				final int delta = Math.max(0, Math.min(nonSortedAfter - nonSortedBefore, sortEnd - start));
-				if (delta == 0) {
-					break;
-				}
-				start = Math.max(sortEnd - delta, start);
-				referenceComparator = referenceComparator.getNextComparator();
-			}
-
-			return filteredOutCount;
 		}
+		return filteredOut;
 	}
 
 	/**
@@ -381,7 +352,7 @@ public class EntityDecorator implements SealedEntity {
 			new HierarchySerializablePredicate(evitaRequest),
 			new AttributeValueSerializablePredicate(evitaRequest),
 			new AssociatedDataValueSerializablePredicate(evitaRequest),
-			new ReferenceContractSerializablePredicate(evitaRequest),
+			new ReferenceContractSerializablePredicate(evitaRequest, entitySchema),
 			new PriceContractSerializablePredicate(evitaRequest, (Boolean) null),
 			evitaRequest.getAlignedNow()
 		);
@@ -452,9 +423,10 @@ public class EntityDecorator implements SealedEntity {
 		@Nonnull OffsetDateTime alignedNow
 	) {
 		this.delegate = decorator.getDelegate();
-		this.parentEntity = ofNullable(parentEntity)
-			.or(() -> of(this.delegate).filter(Entity::parentAvailable).flatMap(Entity::getParentEntity))
-			.orElse(null);
+		// the slot is inherited from the re-wrapped decorator, never re-derived from the delegate - the delegate is
+		// where a cut ancestor still lives, and reading it back would undo every cut the parent fetch made
+		this.parentEntity = parentEntity == null ?
+			decorator.getParentEntityWithoutCheckingPredicate().orElse(null) : parentEntity;
 		this.entitySchema = decorator.getSchema();
 		this.localePredicate = localePredicate;
 		this.hierarchyPredicate = hierarchyPredicate;
@@ -483,6 +455,7 @@ public class EntityDecorator implements SealedEntity {
 	 * @param parentEntity     object of the parentEntity
 	 * @param referenceFetcher fetcher that can be used for fetching, filtering and ordering referenced
 	 *                         entities / groups
+	 * @param evitaRequest     request defining the reference views
 	 */
 	public EntityDecorator(
 		@Nonnull EntityDecorator entity,
@@ -500,7 +473,7 @@ public class EntityDecorator implements SealedEntity {
 			entity.associatedDataPredicate,
 			referenceFetcher == ReferenceFetcher.NO_IMPLEMENTATION ?
 				entity.referencePredicate :
-				entity.referencePredicate.createRicherCopyWith(referenceFetcher.getEnvelopingEntityRequest()),
+				entity.createReferencePredicateRicherCopyWith(referenceFetcher.getEnvelopingEntityRequest()),
 			entity.pricePredicate,
 			entity.alignedNow,
 			referenceFetcher,
@@ -561,18 +534,13 @@ public class EntityDecorator implements SealedEntity {
 			evitaRequest
 		);
 
-		// the names the predicate lets through are the names chunks are built for - read through the predicate's own
-		// accessor rather than from `referenceSet`, which describes only the unnamed requirements and stays populated
-		// from an earlier, narrower fetch even after a later `referenceContent()` widened the entity to everything
-		final Set<String> visibleReferenceNames = referencePredicate.getVisibleReferenceNames();
 		indexFilteredSortedAndFetchedReferences(
 			entity,
 			entitySchema,
-			visibleReferenceNames == null ?
-				// client requests all references
-				entitySchema.getReferences().keySet() :
-				// client requests references with specific names
-				visibleReferenceNames,
+			// which references the client asked for is the predicate's rule to state - naming them from its
+			// reference set alone would skip the ones a catch-all requirement covers, and a reference missing from
+			// the index below reads as "no such references" rather than "none matched"
+			referencePredicate.getRequestedReferenceNames(entitySchema),
 			referenceFetcher,
 			outputReferences,
 			filteredOutReferences
@@ -589,6 +557,8 @@ public class EntityDecorator implements SealedEntity {
 	 * @param referenceFetcher   The fetcher utility responsible for retrieving additional data for references or their related entities.
 	 * @param inputReferences      Collection of all references of the entity to be processed.
 	 * @param outputReferences   An array of reference decorators to be filled with processed references; outputs filtered and sorted references.
+	 * @param evitaRequest       The request the entity is decorated for, or `null`; this implementation ignores it, a
+	 *                           server-side override builds the predicates of the named reference sets from it.
 	 * @return The count of references filtered out during the operation.
 	 */
 	protected int fillFilteredSortedAndFetchedReferences(
@@ -616,8 +586,9 @@ public class EntityDecorator implements SealedEntity {
 		final Integer boxedEntityPrimaryKey = entityPrimaryKey;
 		// `inputReferences` is grouped by reference name, so a run of one name is a contiguous window - `runStart`
 		// marks where the current run begins in the output and `writeIndex` the next free slot. Both count only the
-		// references that were kept, so the input index and the output index part ways at the first discard
+		// references that were kept. `inputRunStart` marks the start of the unfiltered run.
 		int runStart = 0;
+		int inputRunStart = 0;
 		int writeIndex = 0;
 		for (int i = 0; i < inputReferences.length; i++) {
 			final ReferenceContract referenceContract = inputReferences[i];
@@ -627,15 +598,18 @@ public class EntityDecorator implements SealedEntity {
 					writeIndex -= closeReferenceNameRun(
 						entityPrimaryKey, referencePredicate, referenceFetcher, referenceSchema,
 						entityGroupFetcher, entityFilter, fetchedReferenceComparator,
-						outputReferences, runStart, writeIndex
+						outputReferences, runStart, writeIndex, inputReferences, inputRunStart, i
 					);
 				}
 				runStart = writeIndex;
+				inputRunStart = i;
 				referenceSchema = entitySchema
 					.getReference(thisReferenceName)
 				    .orElseThrow(() -> new GenericEvitaInternalError("Sanity check!"));
 				entityFetcher = referenceFetcher.getEntityFetcher(referenceSchema);
-				entityGroupFetcher = referenceFetcher.getEntityGroupFetcher(referenceSchema);
+				// a fetcher that can only answer NULL is swapped for the no-op one, which `fetchReference` skips
+				entityGroupFetcher = referenceFetcher.mayCarryGroupBodies(referenceSchema) ?
+					referenceFetcher.getEntityGroupFetcher(referenceSchema) : Functions.noOpFunction();
 				entityFilter = referenceFetcher.getEntityFilter(referenceSchema);
 				fetchedReferenceComparator = referenceFetcher.getEntityComparator(referenceSchema);
 				// both are decided by the reference *name*, and the loop body runs once per reference contract -
@@ -674,7 +648,7 @@ public class EntityDecorator implements SealedEntity {
 			writeIndex -= closeReferenceNameRun(
 				entityPrimaryKey, referencePredicate, referenceFetcher, referenceSchema,
 				entityGroupFetcher, entityFilter, fetchedReferenceComparator,
-				outputReferences, runStart, writeIndex
+				outputReferences, runStart, writeIndex, inputReferences, inputRunStart, inputReferences.length
 			);
 		}
 		// the caller reads this back as `outputReferences.length - filteredOutReferences`, so it is counted off the
@@ -721,6 +695,9 @@ public class EntityDecorator implements SealedEntity {
 	 * @param outputReferences    the reference array being built
 	 * @param from                index of the first reference of this reference name
 	 * @param toExclusive         index just past the last reference of this reference name
+	 * @param inputReferences     all undecorated reference rows of the entity
+	 * @param inputStart          first original row of this reference name
+	 * @param inputEnd            exclusive end of the original rows of this reference name
 	 * @return the number of references the filtering pass removed from the window
 	 */
 	private int closeReferenceNameRun(
@@ -733,15 +710,19 @@ public class EntityDecorator implements SealedEntity {
 		@Nullable ReferenceComparator referenceComparator,
 		@Nonnull ReferenceDecorator[] outputReferences,
 		int from,
-		int toExclusive
+		int toExclusive,
+		@Nonnull ReferenceContract[] inputReferences,
+		int inputStart,
+		int inputEnd
 	) {
 		final int removedHere = sortAndFilterSubList(
 			entityPrimaryKey,
+			this.getScope(),
 			outputReferences,
 			referencePredicate,
 			entityFilter,
 			referenceComparator,
-			from, toExclusive
+			from, toExclusive, inputReferences, inputStart, inputEnd
 		);
 		noteUnexposedGroups(
 			referenceFetcher, referenceSchema, entityGroupFetcher,
@@ -914,11 +895,8 @@ public class EntityDecorator implements SealedEntity {
 		}
 		for (int i = from; i < toExclusive; i++) {
 			final ReferenceDecorator reference = references[i];
-			if (reference.getReferencedEntity().isPresent()) {
-				// the group is already exposed beside its referenced entity, so the walk will find it. This test
-				// stands in for "does this reference already expose its group", which holds only while
-				// `fetchReference` attaches a group solely beside a referenced entity - should that ever change,
-				// this has to become `getGroupEntity().isPresent()` or the exposed group is noted a second time
+			if (reference.getGroupEntity().isPresent()) {
+				// the group is already exposed on the reference, so the walk will find it
 				continue;
 			}
 			// deliberately not `getGroup().map(...).orElse(null)`: that allocates an Optional and a capturing
@@ -1084,13 +1062,31 @@ public class EntityDecorator implements SealedEntity {
 	}
 
 	/**
-	 * Returns {@link ReferenceContractSerializablePredicate} that is enriched enough to satisfy passed `evitaRequest`.
+	 * Returns a reference predicate that covers the existing and requested data.
+	 *
+	 * @param evitaRequest the new fetch requirements
+	 * @return enriched reference predicate
 	 */
 	@Nonnull
 	public ReferenceContractSerializablePredicate createReferencePredicateRicherCopyWith(
 		@Nonnull EvitaRequest evitaRequest
 	) {
-		return this.referencePredicate.createRicherCopyWith(evitaRequest);
+		return this.referencePredicate.createRicherCopyWith(this.entitySchema, evitaRequest);
+	}
+
+	/**
+	 * Returns a reference predicate using the decode narrowing resolved by the collection for the fetch.
+	 *
+	 * @param evitaRequest the new fetch requirements
+	 * @param requestNarrowing decode narrowing resolved for the new fetch requirements
+	 * @return enriched reference predicate
+	 */
+	@Nonnull
+	public ReferenceContractSerializablePredicate createReferencePredicateRicherCopyWith(
+		@Nonnull EvitaRequest evitaRequest,
+		@Nonnull Map<String, int[]> requestNarrowing
+	) {
+		return this.referencePredicate.createRicherCopyWith(evitaRequest, requestNarrowing);
 	}
 
 	/**
@@ -1127,6 +1123,14 @@ public class EntityDecorator implements SealedEntity {
 		return this.delegate.getPrimaryKey();
 	}
 
+	/**
+	 * Answers whether parent information is reachable at all - the entity is hierarchical and the query asked for its
+	 * hierarchy. It deliberately does not consult {@link #parentEntity}: a resolved chain that ends at this entity is
+	 * still available parent information, it merely happens to be empty, exactly as it is for a hierarchy root.
+	 *
+	 * @return TRUE when parent information may be read, even for an entity whose chain ends here and therefore
+	 *         reports no ancestor
+	 */
 	@Override
 	public boolean parentAvailable() {
 		return this.delegate.parentAvailable() && this.hierarchyPredicate.wasFetched();
@@ -1141,7 +1145,12 @@ public class EntityDecorator implements SealedEntity {
 			() -> new EntityIsNotHierarchicalException(getSchema().getName())
 		);
 		if (parentAvailable()) {
-			return this.parentEntity == CONCEALED_ENTITY ? empty() :
+			// a resolved chain that ends here conceals whatever the delegate still knows about - it is the only
+			// signal that separates "there is nothing above" from "nobody looked", which is what the fallback needs.
+			// The delegate fallback below is unreachable for anything the parent prefetch produced: every chain
+			// ReferencedEntityFetcher#prefetchParents writes is terminated rather than left NULL, so the fallback
+			// serves only decorators built outside that path
+			return ParentChainEnd.isChainEnd(this.parentEntity) ? empty() :
 				ofNullable(this.parentEntity).or(this.delegate::getParentEntity);
 		} else {
 			return empty();
@@ -1275,8 +1284,13 @@ public class EntityDecorator implements SealedEntity {
 	}
 
 	/**
-	 * Returns parent entity without checking the predicate.
+	 * Returns the raw contents of the parent slot without checking the predicate and without interpreting them - the
+	 * result may therefore be {@link ParentChainEnd#INSTANCE}, which is not an entity and must not be dereferenced.
+	 * Callers are expected to narrow the result to the shape they can use, typically a {@link SealedEntity}.
 	 * Part of the PRIVATE API.
+	 *
+	 * @return the slot exactly as it is stored - empty only when the parent was never resolved, and otherwise
+	 *         possibly {@link ParentChainEnd#INSTANCE}, which must be recognized before its contents are read
 	 */
 	@Nonnull
 	public Optional<EntityClassifierWithParent> getParentEntityWithoutCheckingPredicate() {
@@ -1753,6 +1767,16 @@ public class EntityDecorator implements SealedEntity {
 		return this.pricePredicate.getPriceForSaleContext();
 	}
 
+	/**
+	 * Returns the price mode of the query the entity was fetched by. The price predicate carries it even when the
+	 * query has no price constraint and so no price for sale context exists.
+	 */
+	@Nonnull
+	@Override
+	public QueryPriceMode getQueryPriceMode() {
+		return this.pricePredicate.getQueryPriceMode();
+	}
+
 	@Nonnull
 	@Override
 	public Optional<PriceContract> getPriceForSale() throws ContextMissingException {
@@ -1958,6 +1982,16 @@ public class EntityDecorator implements SealedEntity {
 		return this.delegate.getPriceInnerRecordHandling();
 	}
 
+	/**
+	 * Selects the selling price in the entity context at full stored precision.
+	 *
+	 * @param predicate condition the price for sale must satisfy
+	 * @return the selected selling price, or empty when no price qualifies
+	 * @throws ContextMissingException when the selling-price context or prices are unavailable
+	 * @deprecated Use {@link PricesContract#computePriceForSale(Collection, PriceInnerRecordHandling, Currency,
+	 * OffsetDateTime, String[], Predicate, QueryPriceMode)} to compute the selling price from the entity's prices.
+	 */
+	@Deprecated(since = "2026.3", forRemoval = true)
 	@Nonnull
 	public Optional<PriceContract> getPriceForSale(
 		@Nonnull Predicate<PriceContract> predicate
@@ -1972,7 +2006,8 @@ public class EntityDecorator implements SealedEntity {
 				this.pricePredicate.getCurrency(),
 				this.pricePredicate.getValidIn(),
 				this.pricePredicate.getPriceLists(),
-				predicate
+				predicate,
+				this.pricePredicate.getQueryPriceMode()
 			);
 		} else {
 			throw new ContextMissingException();
@@ -2256,9 +2291,17 @@ public class EntityDecorator implements SealedEntity {
 			referenceSchema.isReferencedEntityTypeManaged() && referenceEntityFetcher != Functions.<Integer, SealedEntity>noOpFunction() ?
 				referenceEntityFetcher.apply(reference.getReferenceKey().primaryKey()) : null;
 
-		final SealedEntity referencedGroupEntity = referenceSchema.isReferencedGroupTypeManaged() && referencedEntity != null ?
-			reference.getGroup().map(group -> referenceGroupEntityFetcher.apply(group.primaryKey())).orElse(null) :
-			null;
+		// the group body does not depend on the referenced entity body - `entityGroupFetch` may be requested without
+		// `entityFetch`; the no-op check spares the boxed key of a lookup that can only answer NULL. A dropped group is
+		// no group - `ReferenceDecorator#getGroup` hides it - so it gets no body either
+		final SealedEntity referencedGroupEntity =
+			referenceSchema.isReferencedGroupTypeManaged() &&
+				referenceGroupEntityFetcher != Functions.<Integer, SealedEntity>noOpFunction() ?
+				reference.getGroup()
+					.filter(Droppable::exists)
+					.map(group -> referenceGroupEntityFetcher.apply(group.primaryKey()))
+					.orElse(null) :
+				null;
 		// this is the only place a referenced or group body is ever put onto a reference, so it is the only place
 		// that can say whether this entity carries any - see #referenceBodiesAttached
 		this.referenceBodiesAttached |= referencedEntity != null || referencedGroupEntity != null;

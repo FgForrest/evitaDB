@@ -122,8 +122,7 @@ private static final long serialVersionUID = 0L;
   private int sessionType_ = 0;
   /**
    * <pre>
-   * Type of the created session - read-only vs. read-write, and whether fetched entities are returned in binary
-   * form for the Java driver (`BINARY_*` variants). See `GrpcSessionType`.
+   * Type of the created session - read-only vs. read-write. See `GrpcSessionType`.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcSessionType sessionType = 2;</code>
@@ -134,8 +133,7 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Type of the created session - read-only vs. read-write, and whether fetched entities are returned in binary
-   * form for the Java driver (`BINARY_*` variants). See `GrpcSessionType`.
+   * Type of the created session - read-only vs. read-write. See `GrpcSessionType`.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcSessionType sessionType = 2;</code>
@@ -150,8 +148,10 @@ private static final long serialVersionUID = 0L;
   private int commitBehaviour_ = 0;
   /**
    * <pre>
-   * Effective commit behaviour of the created session, applied when the session is closed implicitly via
-   * `close()`. See `GrpcCommitBehavior` for the available durability/performance trade-offs.
+   * Commit behaviour the client should use when it closes the session implicitly via `close()`. It is the applied
+   * behaviour, except for a session of a warming-up catalog, which is always answered with `WAIT_FOR_CHANGES_VISIBLE`
+   * so that released clients adopting it can finish their close after go-live. See `GrpcCommitBehavior` for the
+   * available durability/performance trade-offs.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehaviour = 3;</code>
@@ -162,8 +162,10 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Effective commit behaviour of the created session, applied when the session is closed implicitly via
-   * `close()`. See `GrpcCommitBehavior` for the available durability/performance trade-offs.
+   * Commit behaviour the client should use when it closes the session implicitly via `close()`. It is the applied
+   * behaviour, except for a session of a warming-up catalog, which is always answered with `WAIT_FOR_CHANGES_VISIBLE`
+   * so that released clients adopting it can finish their close after go-live. See `GrpcCommitBehavior` for the
+   * available durability/performance trade-offs.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehaviour = 3;</code>
@@ -762,8 +764,7 @@ private static final long serialVersionUID = 0L;
     private int sessionType_ = 0;
     /**
      * <pre>
-     * Type of the created session - read-only vs. read-write, and whether fetched entities are returned in binary
-     * form for the Java driver (`BINARY_*` variants). See `GrpcSessionType`.
+     * Type of the created session - read-only vs. read-write. See `GrpcSessionType`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSessionType sessionType = 2;</code>
@@ -774,8 +775,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Type of the created session - read-only vs. read-write, and whether fetched entities are returned in binary
-     * form for the Java driver (`BINARY_*` variants). See `GrpcSessionType`.
+     * Type of the created session - read-only vs. read-write. See `GrpcSessionType`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSessionType sessionType = 2;</code>
@@ -790,8 +790,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Type of the created session - read-only vs. read-write, and whether fetched entities are returned in binary
-     * form for the Java driver (`BINARY_*` variants). See `GrpcSessionType`.
+     * Type of the created session - read-only vs. read-write. See `GrpcSessionType`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSessionType sessionType = 2;</code>
@@ -804,8 +803,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Type of the created session - read-only vs. read-write, and whether fetched entities are returned in binary
-     * form for the Java driver (`BINARY_*` variants). See `GrpcSessionType`.
+     * Type of the created session - read-only vs. read-write. See `GrpcSessionType`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSessionType sessionType = 2;</code>
@@ -823,8 +821,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Type of the created session - read-only vs. read-write, and whether fetched entities are returned in binary
-     * form for the Java driver (`BINARY_*` variants). See `GrpcSessionType`.
+     * Type of the created session - read-only vs. read-write. See `GrpcSessionType`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSessionType sessionType = 2;</code>
@@ -840,8 +837,10 @@ private static final long serialVersionUID = 0L;
     private int commitBehaviour_ = 0;
     /**
      * <pre>
-     * Effective commit behaviour of the created session, applied when the session is closed implicitly via
-     * `close()`. See `GrpcCommitBehavior` for the available durability/performance trade-offs.
+     * Commit behaviour the client should use when it closes the session implicitly via `close()`. It is the applied
+     * behaviour, except for a session of a warming-up catalog, which is always answered with `WAIT_FOR_CHANGES_VISIBLE`
+     * so that released clients adopting it can finish their close after go-live. See `GrpcCommitBehavior` for the
+     * available durability/performance trade-offs.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehaviour = 3;</code>
@@ -852,8 +851,10 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Effective commit behaviour of the created session, applied when the session is closed implicitly via
-     * `close()`. See `GrpcCommitBehavior` for the available durability/performance trade-offs.
+     * Commit behaviour the client should use when it closes the session implicitly via `close()`. It is the applied
+     * behaviour, except for a session of a warming-up catalog, which is always answered with `WAIT_FOR_CHANGES_VISIBLE`
+     * so that released clients adopting it can finish their close after go-live. See `GrpcCommitBehavior` for the
+     * available durability/performance trade-offs.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehaviour = 3;</code>
@@ -868,8 +869,10 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Effective commit behaviour of the created session, applied when the session is closed implicitly via
-     * `close()`. See `GrpcCommitBehavior` for the available durability/performance trade-offs.
+     * Commit behaviour the client should use when it closes the session implicitly via `close()`. It is the applied
+     * behaviour, except for a session of a warming-up catalog, which is always answered with `WAIT_FOR_CHANGES_VISIBLE`
+     * so that released clients adopting it can finish their close after go-live. See `GrpcCommitBehavior` for the
+     * available durability/performance trade-offs.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehaviour = 3;</code>
@@ -882,8 +885,10 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Effective commit behaviour of the created session, applied when the session is closed implicitly via
-     * `close()`. See `GrpcCommitBehavior` for the available durability/performance trade-offs.
+     * Commit behaviour the client should use when it closes the session implicitly via `close()`. It is the applied
+     * behaviour, except for a session of a warming-up catalog, which is always answered with `WAIT_FOR_CHANGES_VISIBLE`
+     * so that released clients adopting it can finish their close after go-live. See `GrpcCommitBehavior` for the
+     * available durability/performance trade-offs.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehaviour = 3;</code>
@@ -901,8 +906,10 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Effective commit behaviour of the created session, applied when the session is closed implicitly via
-     * `close()`. See `GrpcCommitBehavior` for the available durability/performance trade-offs.
+     * Commit behaviour the client should use when it closes the session implicitly via `close()`. It is the applied
+     * behaviour, except for a session of a warming-up catalog, which is always answered with `WAIT_FOR_CHANGES_VISIBLE`
+     * so that released clients adopting it can finish their close after go-live. See `GrpcCommitBehavior` for the
+     * available durability/performance trade-offs.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehaviour = 3;</code>

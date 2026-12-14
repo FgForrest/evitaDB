@@ -681,4 +681,58 @@ public interface GrpcAttributeSchemaOrBuilder extends
    * @return The conflictResolutionOverride.
    */
   io.evitadb.externalApi.grpc.generated.GrpcConflictResolutionOverride getConflictResolutionOverride();
+
+  /**
+   * <pre>
+   * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+   * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+   * server sends - means no acceleration anywhere.
+   * </pre>
+   *
+   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 22;</code>
+   */
+  java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators> 
+      getAcceleratedList();
+  /**
+   * <pre>
+   * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+   * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+   * server sends - means no acceleration anywhere.
+   * </pre>
+   *
+   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 22;</code>
+   */
+  io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators getAccelerated(int index);
+  /**
+   * <pre>
+   * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+   * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+   * server sends - means no acceleration anywhere.
+   * </pre>
+   *
+   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 22;</code>
+   */
+  int getAcceleratedCount();
+  /**
+   * <pre>
+   * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+   * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+   * server sends - means no acceleration anywhere.
+   * </pre>
+   *
+   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 22;</code>
+   */
+  java.util.List<? extends io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAcceleratorsOrBuilder> 
+      getAcceleratedOrBuilderList();
+  /**
+   * <pre>
+   * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+   * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+   * server sends - means no acceleration anywhere.
+   * </pre>
+   *
+   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 22;</code>
+   */
+  io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAcceleratorsOrBuilder getAcceleratedOrBuilder(
+      int index);
 }

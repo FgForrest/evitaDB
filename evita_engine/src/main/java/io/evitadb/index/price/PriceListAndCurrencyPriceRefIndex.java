@@ -40,6 +40,7 @@ import io.evitadb.index.range.RangeIndex;
 import io.evitadb.spi.store.catalog.persistence.storageParts.StoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.PriceListAndCurrencyRefIndexStoragePart;
 import io.evitadb.utils.StringUtils;
+import io.evitadb.utils.VMLayout;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -54,8 +55,18 @@ import java.util.Objects;
  *
  * RefIndex attempts to store minimal data set in order to save memory on heap. For memory expensive objects such as
  * {@link PriceRecord} and {@link EntityPrices} it relies on the {@link PriceListAndCurrencyPriceSuperIndex} of the same
- * combination, which the caller supplies per operation - this index keeps no pointer to it, so it carries no
- * catalog-version pin and can be forwarded across catalog versions by reference.
+ * combination, which the caller supplies per operation. This index keeps no pointer to *the super index object*, so it
+ * carries no catalog-version pin and can be forwarded across catalog versions by reference.
+ *
+ * **That is a statement about the super index, not about the records.** This index does hold the shared payload:
+ * {@link AbstractPriceListAndCurrencyPriceIndex#priceRecords} is its own tree, but its elements are the very same
+ * {@link PriceRecord} instances the super index owns - created once on the add-price path, carried forward by the copy
+ * constructor, and reconstructed onto those same instances by
+ * {@link #restorePriceRecordsFrom(PriceListAndCurrencyPriceSuperIndex)} after a disk-load attach. Reading "keeps no
+ * pointer" as "shares nothing" is the trap, and it is load-bearing for heap accounting: a reduced index owns its tree
+ * **spine** - the nodes and the reference slots - while the price bodies belong to the super index alone, so only the
+ * super index may ever charge them. Counting them here too would multiply the whole price payload by the number of
+ * reference-reduced indexes.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
@@ -125,7 +136,7 @@ public class PriceListAndCurrencyPriceRefIndex
 		assertNotTerminated();
 		if (this.priceRecords == null) {
 			final PriceRecordContract[] priceRecords = superIndex.getPriceRecords(this.indexedPriceIds);
-			this.priceRecords = newPriceRecordTree(priceRecords);
+			this.priceRecords = newPriceRecordTree(priceRecords, this.priceIndexKey);
 
 			final int[] entityIds = new int[priceRecords.length];
 			for (int i = 0; i < priceRecords.length; i++) {
@@ -170,7 +181,7 @@ public class PriceListAndCurrencyPriceRefIndex
 		// add price to the translation tree (keyed by internal price id)
 		this.priceRecords.insert(priceRecord);
 		// make index dirty
-		markDirtyAndInvalidateCache();
+		markDirty();
 
 		return priceRecord;
 	}
@@ -205,7 +216,7 @@ public class PriceListAndCurrencyPriceRefIndex
 		// remove validity
 		removeValidity(validity, priceRecord.internalPriceId());
 		// make index dirty
-		markDirtyAndInvalidateCache();
+		markDirty();
 
 		return priceRecord;
 	}
@@ -218,13 +229,17 @@ public class PriceListAndCurrencyPriceRefIndex
 	 * the entity's internal price ids rather than by materializing the tree and scanning it - the
 	 * latter is O(tree size) in both time and allocation on a path that runs once per removed price.
 	 *
+	 * The ids are read one at a time through {@link EntityPrices#getInternalPriceIdAt(int)} rather than through
+	 * {@link EntityPrices#getInternalPriceIds()}, because the single-price holder - the shape almost every entity
+	 * has - keeps its id as a plain field and would have to build a one-element array to answer the array form.
+	 *
 	 * @param entityPrices prices of the entity whose price is being removed
 	 * @return true when at least one price of the entity remains indexed here
 	 */
 	private boolean containsAnyPriceOf(@Nonnull EntityPrices entityPrices) {
-		final int[] internalPriceIds = entityPrices.getInternalPriceIds();
-		for (final int internalPriceId : internalPriceIds) {
-			if (this.priceRecords.search(internalPriceId) != null) {
+		final int priceCount = entityPrices.getSize();
+		for (int i = 0; i < priceCount; i++) {
+			if (this.priceRecords.search(entityPrices.getInternalPriceIdAt(i)) != null) {
 				return true;
 			}
 		}
@@ -250,6 +265,10 @@ public class PriceListAndCurrencyPriceRefIndex
 	 *
 	 * Reaching this method therefore means a caller obtained the lowest-price lookup from the reduced index rather
 	 * than from the super index that backs it - a programming error, not a state to work around.
+	 *
+	 * The streaming variant {@link #forEachLowestPriceRecordOfEntity(int, java.util.function.Consumer)} is deliberately
+	 * left at its interface default, which routes through the array form below and therefore rejects the caller with
+	 * exactly the same error.
 	 */
 	@Nullable
 	@Override
@@ -286,6 +305,28 @@ public class PriceListAndCurrencyPriceRefIndex
 	@Override
 	public String toString() {
 		return StringUtils.capitalize(this.scope.name().toLowerCase()) + " " + this.priceIndexKey.toString() + (isTerminated() ? " (TERMINATED)" : "");
+	}
+
+	/**
+	 * Returns the heap this index occupies, in bytes — its tree **spine only**, never the price record bodies.
+	 *
+	 * This is the canonical borrowed-structure case. A reference index is built by copying references out of the
+	 * {@link PriceListAndCurrencyPriceSuperIndex} for its price list and currency, so its `priceRecords` tree holds the
+	 * very same {@link io.evitadb.index.price.model.priceRecord.PriceRecordContract} instances the super index owns and
+	 * charges. Pricing them here as well would bill every price record once more for each scope and reduced index that
+	 * references it — a figure that would grow with the number of *views* of the data rather than with the data.
+	 *
+	 * {@link #scope} is an enum constant owned by the JVM for the lifetime of its class loader, so it contributes its
+	 * slot alone.
+	 *
+	 * Like every tree walk this is `O(nodes)` rather than `O(1)`, so it belongs to the index detail call and must never
+	 * be called from a query path.
+	 *
+	 * @return the owned heap footprint in bytes, including alignment padding
+	 */
+	public long getHeapSizeInBytes() {
+		// the scope slot, on top of the base's own fields
+		return getBaseHeapSizeInBytes(priceRecord -> 0L, VMLayout.current().referenceSize());
 	}
 
 	@Nonnull

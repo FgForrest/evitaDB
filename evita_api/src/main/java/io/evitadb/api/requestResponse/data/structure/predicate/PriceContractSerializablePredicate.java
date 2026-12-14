@@ -113,7 +113,9 @@ public class PriceContractSerializablePredicate implements SerializablePredicate
 	 */
 	@Getter @Nonnull private final Set<String> priceListsAsSet;
 	/**
-	 * Contains information about the type of price that should be used for sorting and filtering.
+	 * Contains information about the type of price that should be used for sorting and filtering. The same mode
+	 * decides the price for sale of the entity, its price range and its accompanying prices - the price for sale
+	 * context is created with it - and a limited view keeps the mode of the underlying predicate.
 	 */
 	@Getter @Nonnull private final QueryPriceMode queryPriceMode;
 	/**
@@ -192,6 +194,12 @@ public class PriceContractSerializablePredicate implements SerializablePredicate
 		this.queryPriceMode = evitaRequest.getQueryPriceMode();
 	}
 
+	/**
+	 * Seeds the entity context with full-precision selling and accompanying prices.
+	 *
+	 * @param evitaRequest request defining the price context
+	 * @param priceForSaleWithAccompanyingPrices precomputed selling and accompanying prices
+	 */
 	public PriceContractSerializablePredicate(
 		@Nonnull EvitaRequest evitaRequest,
 		@Nonnull PriceForSaleWithAccompanyingPrices priceForSaleWithAccompanyingPrices
@@ -202,6 +210,7 @@ public class PriceContractSerializablePredicate implements SerializablePredicate
 			evitaRequest.getRequiresCurrency(),
 			evitaRequest.getRequiresPriceValidIn(),
 			evitaRequest.getAccompanyingPrices(),
+			this.queryPriceMode,
 			priceForSaleWithAccompanyingPrices
 		);
 	}
@@ -239,7 +248,9 @@ public class PriceContractSerializablePredicate implements SerializablePredicate
 		}
 		this.underlyingPredicate = underlyingPredicate;
 		this.contextAvailable = this.currency != null && !ArrayUtils.isEmpty(this.priceLists);
-		this.queryPriceMode = evitaRequest.getQueryPriceMode();
+		// the price mode decides the price for sale like the price lists do, so the limited view keeps the one the
+		// entity was fetched with - the limiting request carries only content requirements and the default mode
+		this.queryPriceMode = underlyingPredicate.queryPriceMode;
 	}
 
 	PriceContractSerializablePredicate(
@@ -294,7 +305,7 @@ public class PriceContractSerializablePredicate implements SerializablePredicate
 		if (this.contextAvailable) {
 			if (this.priceForSaleContext == null) {
 				this.priceForSaleContext = new PriceForSaleContextWithCachedResult(
-					this.priceLists, this.currency, this.validIn, this.accompanyingPrices
+					this.priceLists, this.currency, this.validIn, this.accompanyingPrices, this.queryPriceMode
 				);
 			}
 			return Optional.of(this.priceForSaleContext);

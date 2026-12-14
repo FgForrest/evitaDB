@@ -28,22 +28,31 @@ import com.google.protobuf.ByteString;
 import com.linecorp.armeria.client.ClientRequestContext;
 import com.linecorp.armeria.common.util.TimeoutMode;
 import com.google.protobuf.Empty;
+import com.google.protobuf.Int64Value;
 import com.google.protobuf.StringValue;
-import io.evitadb.api.CatalogStatistics;
 import io.evitadb.driver.EvitaClientChannel.TimeoutTier;
 import io.evitadb.api.EvitaManagementContract;
 import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.exception.CatalogNotFoundException;
 import io.evitadb.api.exception.FileForFetchNotFoundException;
 import io.evitadb.api.exception.TemporalDataNotAvailableException;
 import io.evitadb.api.file.FileForFetch;
 import io.evitadb.api.requestResponse.system.EngineSettings;
 import io.evitadb.api.requestResponse.system.SystemStatus;
+import io.evitadb.api.statistics.CatalogStatistics;
+import io.evitadb.api.statistics.CatalogStatisticsComponent;
+import io.evitadb.api.statistics.IndexDetail;
+import io.evitadb.api.statistics.EntityCollectionStatistics;
+import io.evitadb.api.statistics.IndexBrowseCriteria;
+import io.evitadb.api.statistics.IndexBrowseResult;
+import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics;
 import io.evitadb.api.task.Task;
 import io.evitadb.api.task.TaskStatus;
 import io.evitadb.api.task.TaskStatus.TaskSimplifiedState;
 import io.evitadb.dataType.PaginatedList;
 import io.evitadb.driver.exception.EvitaClientServerCallException;
 import io.evitadb.driver.exception.EvitaClientTimedOutException;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.exception.UnexpectedIOException;
 import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
@@ -51,6 +60,7 @@ import io.evitadb.externalApi.grpc.generated.EvitaManagementServiceGrpc.EvitaMan
 import io.evitadb.externalApi.grpc.generated.EvitaManagementServiceGrpc.EvitaManagementServiceStub;
 import io.evitadb.externalApi.grpc.generated.*;
 import io.evitadb.externalApi.grpc.generated.GrpcSpecifiedTaskStatusesRequest.Builder;
+import io.evitadb.externalApi.grpc.requestResponse.CatalogStatisticsConverter;
 import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
 import io.evitadb.externalApi.grpc.requestResponse.schema.ConflictResolutionConverter;
 import io.evitadb.function.Functions;
@@ -71,6 +81,7 @@ import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -174,21 +185,6 @@ public class EvitaClientManagement implements EvitaManagementContract, Closeable
 		this.streamingStubTier = streamingChannel.timeoutTier();
 		this.unaryStubTier = unaryChannel.timeoutTier();
 		this.uploadStubTier = streamingChannel.timeoutTier();
-	}
-
-	@Nonnull
-	@Override
-	public CatalogStatistics[] getCatalogStatistics() {
-		this.evitaClient.assertActive();
-
-		final GrpcEvitaCatalogStatisticsResponse response = executeWithEvitaService(
-			evitaService -> evitaService.getCatalogStatistics(Empty.newBuilder().build())
-		);
-
-		return response.getCatalogStatisticsList()
-			.stream()
-			.map(EvitaDataTypesConverter::toCatalogStatistics)
-			.toArray(CatalogStatistics[]::new);
 	}
 
 	@Nonnull
@@ -339,6 +335,38 @@ public class EvitaClientManagement implements EvitaManagementContract, Closeable
 			.build();
 		final GrpcRestoreCatalogResponse response = executeWithEvitaService(
 			evitaService -> evitaService.restoreCatalogFromServerFile(request)
+		);
+
+		//noinspection unchecked
+		return (Task<?, Void>) this.clientTaskTracker.createTask(
+			EvitaDataTypesConverter.toTaskStatus(response.getTask())
+		);
+	}
+
+	@Nonnull
+	@Override
+	public Task<?, Void> restoreCatalogToVersion(
+		@Nonnull String catalogName,
+		@Nullable OffsetDateTime pastMoment,
+		@Nullable Long catalogVersion,
+		@Nullable String targetCatalogName
+	) throws TemporalDataNotAvailableException, CatalogNotFoundException, EvitaInvalidUsageException {
+		this.evitaClient.assertActive();
+
+		final GrpcRestoreCatalogToVersionRequest.Builder request = GrpcRestoreCatalogToVersionRequest.newBuilder()
+			.setCatalogName(catalogName);
+		if (pastMoment != null) {
+			request.setPastMoment(EvitaDataTypesConverter.toGrpcOffsetDateTime(pastMoment));
+		}
+		if (catalogVersion != null) {
+			request.setCatalogVersion(Int64Value.of(catalogVersion));
+		}
+		if (targetCatalogName != null) {
+			request.setTargetCatalogName(StringValue.of(targetCatalogName));
+		}
+
+		final GrpcRestoreCatalogToVersionResponse response = executeWithEvitaService(
+			evitaService -> evitaService.restoreCatalogToVersion(request.build())
 		);
 
 		//noinspection unchecked
@@ -647,6 +675,160 @@ public class EvitaClientManagement implements EvitaManagementContract, Closeable
 			response.getTrafficRecordingEnabled(),
 			response.getQueryCacheEnabled()
 		);
+	}
+
+	@Nonnull
+	@Override
+	public CatalogStatistics getCatalogStatistics(
+		@Nonnull String catalogName,
+		@Nonnull Set<CatalogStatisticsComponent> components
+	) {
+		this.evitaClient.assertActive();
+
+		final GrpcCatalogStatisticsSnapshotResponse response = executeWithEvitaService(
+			evitaService -> evitaService.getCatalogStatisticsSnapshot(
+				GrpcCatalogStatisticsSnapshotRequest.newBuilder()
+					.setCatalogName(catalogName)
+					.addAllComponents(CatalogStatisticsConverter.toGrpcComponents(components))
+					.build()
+			)
+		);
+
+		// an absent envelope is not an empty catalog. Unwrapping it would yield a statistics object with a blank name,
+		// version 0 and no component statuses at all - which reads as "everything you asked for, and it was all zero"
+		// rather than "the server sent nothing", and is precisely the silent success the component model exists to
+		// rule out at the level of the individual component
+		if (!response.hasCatalogStatistics()) {
+			throw new GenericEvitaInternalError(
+				"Server returned no catalog statistics for catalog `" + catalogName + "`."
+			);
+		}
+		return CatalogStatisticsConverter.toCatalogStatistics(response.getCatalogStatistics());
+	}
+
+	@Nonnull
+	@Override
+	public Collection<CatalogStatistics> getAllCatalogStatistics(
+		@Nonnull Set<CatalogStatisticsComponent> components
+	) {
+		this.evitaClient.assertActive();
+
+		final GrpcAllCatalogStatisticsSnapshotResponse response = executeWithEvitaService(
+			evitaService -> evitaService.getAllCatalogStatisticsSnapshots(
+				GrpcAllCatalogStatisticsSnapshotRequest.newBuilder()
+					.addAllComponents(CatalogStatisticsConverter.toGrpcComponents(components))
+					.build()
+			)
+		);
+
+		final List<GrpcCatalogStatisticsSnapshot> snapshots = response.getCatalogStatisticsList();
+		final List<CatalogStatistics> statistics = new ArrayList<>(snapshots.size());
+		for (final GrpcCatalogStatisticsSnapshot snapshot : snapshots) {
+			// the server already ordered them by catalog name - re-sorting here would only risk disagreeing with it
+			statistics.add(CatalogStatisticsConverter.toCatalogStatistics(snapshot));
+		}
+		return statistics;
+	}
+
+	@Nonnull
+	@Override
+	public EntityCollectionStatistics getEntityCollectionStatistics(
+		@Nonnull String catalogName,
+		@Nonnull String entityType,
+		@Nonnull Set<CatalogStatisticsComponent> components
+	) {
+		this.evitaClient.assertActive();
+
+		final GrpcEntityCollectionStatisticsSnapshotResponse response = executeWithEvitaService(
+			evitaService -> evitaService.getEntityCollectionStatisticsSnapshot(
+				GrpcEntityCollectionStatisticsSnapshotRequest.newBuilder()
+					.setCatalogName(catalogName)
+					.setEntityType(entityType)
+					.addAllComponents(CatalogStatisticsConverter.toGrpcComponents(components))
+					.build()
+			)
+		);
+
+		if (!response.hasEntityCollectionStatistics()) {
+			throw new GenericEvitaInternalError(
+				"Server returned no statistics for collection `" + entityType + "` of catalog `" + catalogName + "`."
+			);
+		}
+		return CatalogStatisticsConverter.toEntityCollectionStatistics(
+			response.getEntityCollectionStatistics()
+		);
+	}
+
+	@Nonnull
+	@Override
+	public IndexBrowseResult browseIndexes(
+		@Nonnull String catalogName,
+		@Nullable String entityType,
+		@Nonnull IndexBrowseCriteria criteria
+	) {
+		this.evitaClient.assertActive();
+
+		final GrpcIndexBrowseRequest request = CatalogStatisticsConverter.toGrpcIndexBrowseRequest(
+			catalogName, entityType, criteria
+		);
+		final GrpcIndexBrowseResponse response = executeWithEvitaService(
+			evitaService -> evitaService.browseIndexes(request)
+		);
+
+		return CatalogStatisticsConverter.toIndexBrowseResult(response);
+	}
+
+	@Nonnull
+	@Override
+	public IndexDetail getIndexDetail(
+		@Nonnull String catalogName,
+		@Nullable String entityType,
+		int indexPrimaryKey
+	) {
+		this.evitaClient.assertActive();
+
+		final GrpcIndexDetailRequest.Builder requestBuilder = GrpcIndexDetailRequest.newBuilder()
+			.setCatalogName(catalogName)
+			.setIndexPrimaryKey(indexPrimaryKey);
+		// unset addresses the catalog's own index of that handle; an empty string would name a collection that cannot
+		// exist, which is why absence travels as an unset wrapper rather than as a sentinel
+		if (entityType != null) {
+			requestBuilder.setEntityType(StringValue.of(entityType));
+		}
+		final GrpcIndexDetailRequest request = requestBuilder.build();
+		final GrpcIndexDetailResponse response = executeWithEvitaService(
+			evitaService -> evitaService.getIndexDetail(request)
+		);
+
+		if (!response.hasIndexDetail()) {
+			throw new GenericEvitaInternalError(
+				"Server returned no detail for index `" + indexPrimaryKey + "` of catalog `" + catalogName + "`."
+			);
+		}
+		return CatalogStatisticsConverter.toIndexDetail(response.getIndexDetail());
+	}
+
+	@Nonnull
+	@Override
+	public List<SchemaCapabilityUsageStatistics> listCapabilityUsage(
+		@Nonnull String catalogName,
+		@Nullable String entityType
+	) {
+		this.evitaClient.assertActive();
+
+		final GrpcSchemaCapabilityUsageRequest.Builder requestBuilder = GrpcSchemaCapabilityUsageRequest.newBuilder()
+			.setCatalogName(catalogName);
+		// unset reports what the catalog schema declares itself; an empty string would name a collection that cannot
+		// exist, which is why absence travels as an unset wrapper rather than as a sentinel
+		if (entityType != null) {
+			requestBuilder.setEntityType(StringValue.of(entityType));
+		}
+		final GrpcSchemaCapabilityUsageRequest request = requestBuilder.build();
+		final GrpcSchemaCapabilityUsageResponse response = executeWithEvitaService(
+			evitaService -> evitaService.listSchemaCapabilityUsage(request)
+		);
+
+		return CatalogStatisticsConverter.toSchemaCapabilityUsages(response);
 	}
 
 	@Override

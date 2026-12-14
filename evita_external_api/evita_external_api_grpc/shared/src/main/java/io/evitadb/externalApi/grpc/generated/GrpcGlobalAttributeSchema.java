@@ -66,6 +66,7 @@ private static final long serialVersionUID = 0L;
     sortableInScopes_ = java.util.Collections.emptyList();
     uniqueGloballyInScopes_ = java.util.Collections.emptyList();
     conflictResolutionOverride_ = 0;
+    accelerated_ = java.util.Collections.emptyList();
   }
 
   @java.lang.Override
@@ -916,6 +917,77 @@ private static final long serialVersionUID = 0L;
     return result == null ? io.evitadb.externalApi.grpc.generated.GrpcConflictResolutionOverride.UNRECOGNIZED : result;
   }
 
+  public static final int ACCELERATED_FIELD_NUMBER = 20;
+  @SuppressWarnings("serial")
+  private java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators> accelerated_;
+  /**
+   * <pre>
+   * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+   * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+   * server sends - means no acceleration anywhere.
+   * </pre>
+   *
+   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 20;</code>
+   */
+  @java.lang.Override
+  public java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators> getAcceleratedList() {
+    return accelerated_;
+  }
+  /**
+   * <pre>
+   * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+   * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+   * server sends - means no acceleration anywhere.
+   * </pre>
+   *
+   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 20;</code>
+   */
+  @java.lang.Override
+  public java.util.List<? extends io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAcceleratorsOrBuilder> 
+      getAcceleratedOrBuilderList() {
+    return accelerated_;
+  }
+  /**
+   * <pre>
+   * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+   * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+   * server sends - means no acceleration anywhere.
+   * </pre>
+   *
+   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 20;</code>
+   */
+  @java.lang.Override
+  public int getAcceleratedCount() {
+    return accelerated_.size();
+  }
+  /**
+   * <pre>
+   * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+   * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+   * server sends - means no acceleration anywhere.
+   * </pre>
+   *
+   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 20;</code>
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators getAccelerated(int index) {
+    return accelerated_.get(index);
+  }
+  /**
+   * <pre>
+   * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+   * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+   * server sends - means no acceleration anywhere.
+   * </pre>
+   *
+   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 20;</code>
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAcceleratorsOrBuilder getAcceleratedOrBuilder(
+      int index) {
+    return accelerated_.get(index);
+  }
+
   private byte memoizedIsInitialized = -1;
   @java.lang.Override
   public final boolean isInitialized() {
@@ -995,6 +1067,9 @@ private static final long serialVersionUID = 0L;
     }
     if (conflictResolutionOverride_ != io.evitadb.externalApi.grpc.generated.GrpcConflictResolutionOverride.CONFLICT_RESOLUTION_OVERRIDE_INHERITED.getNumber()) {
       output.writeEnum(19, conflictResolutionOverride_);
+    }
+    for (int i = 0; i < accelerated_.size(); i++) {
+      output.writeMessage(20, accelerated_.get(i));
     }
     getUnknownFields().writeTo(output);
   }
@@ -1096,6 +1171,10 @@ private static final long serialVersionUID = 0L;
       size += com.google.protobuf.CodedOutputStream
         .computeEnumSize(19, conflictResolutionOverride_);
     }
+    for (int i = 0; i < accelerated_.size(); i++) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeMessageSize(20, accelerated_.get(i));
+    }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
     return size;
@@ -1152,6 +1231,8 @@ private static final long serialVersionUID = 0L;
     if (!getUniqueGloballyInScopesList()
         .equals(other.getUniqueGloballyInScopesList())) return false;
     if (conflictResolutionOverride_ != other.conflictResolutionOverride_) return false;
+    if (!getAcceleratedList()
+        .equals(other.getAcceleratedList())) return false;
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
   }
@@ -1222,6 +1303,10 @@ private static final long serialVersionUID = 0L;
     }
     hash = (37 * hash) + CONFLICTRESOLUTIONOVERRIDE_FIELD_NUMBER;
     hash = (53 * hash) + conflictResolutionOverride_;
+    if (getAcceleratedCount() > 0) {
+      hash = (37 * hash) + ACCELERATED_FIELD_NUMBER;
+      hash = (53 * hash) + getAcceleratedList().hashCode();
+    }
     hash = (29 * hash) + getUnknownFields().hashCode();
     memoizedHashCode = hash;
     return hash;
@@ -1374,6 +1459,7 @@ private static final long serialVersionUID = 0L;
         getNameVariantFieldBuilder();
         getUniqueInScopesFieldBuilder();
         getUniqueGloballyInScopesFieldBuilder();
+        getAcceleratedFieldBuilder();
       }
     }
     @java.lang.Override
@@ -1431,6 +1517,13 @@ private static final long serialVersionUID = 0L;
       }
       bitField0_ = (bitField0_ & ~0x00020000);
       conflictResolutionOverride_ = 0;
+      if (acceleratedBuilder_ == null) {
+        accelerated_ = java.util.Collections.emptyList();
+      } else {
+        accelerated_ = null;
+        acceleratedBuilder_.clear();
+      }
+      bitField0_ = (bitField0_ & ~0x00080000);
       return this;
     }
 
@@ -1500,6 +1593,15 @@ private static final long serialVersionUID = 0L;
         result.uniqueGloballyInScopes_ = uniqueGloballyInScopes_;
       } else {
         result.uniqueGloballyInScopes_ = uniqueGloballyInScopesBuilder_.build();
+      }
+      if (acceleratedBuilder_ == null) {
+        if (((bitField0_ & 0x00080000) != 0)) {
+          accelerated_ = java.util.Collections.unmodifiableList(accelerated_);
+          bitField0_ = (bitField0_ & ~0x00080000);
+        }
+        result.accelerated_ = accelerated_;
+      } else {
+        result.accelerated_ = acceleratedBuilder_.build();
       }
     }
 
@@ -1746,6 +1848,32 @@ private static final long serialVersionUID = 0L;
       if (other.conflictResolutionOverride_ != 0) {
         setConflictResolutionOverrideValue(other.getConflictResolutionOverrideValue());
       }
+      if (acceleratedBuilder_ == null) {
+        if (!other.accelerated_.isEmpty()) {
+          if (accelerated_.isEmpty()) {
+            accelerated_ = other.accelerated_;
+            bitField0_ = (bitField0_ & ~0x00080000);
+          } else {
+            ensureAcceleratedIsMutable();
+            accelerated_.addAll(other.accelerated_);
+          }
+          onChanged();
+        }
+      } else {
+        if (!other.accelerated_.isEmpty()) {
+          if (acceleratedBuilder_.isEmpty()) {
+            acceleratedBuilder_.dispose();
+            acceleratedBuilder_ = null;
+            accelerated_ = other.accelerated_;
+            bitField0_ = (bitField0_ & ~0x00080000);
+            acceleratedBuilder_ = 
+              com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
+                 getAcceleratedFieldBuilder() : null;
+          } else {
+            acceleratedBuilder_.addAllMessages(other.accelerated_);
+          }
+        }
+      }
       this.mergeUnknownFields(other.getUnknownFields());
       onChanged();
       return this;
@@ -1921,6 +2049,19 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00040000;
               break;
             } // case 152
+            case 162: {
+              io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators m =
+                  input.readMessage(
+                      io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators.parser(),
+                      extensionRegistry);
+              if (acceleratedBuilder_ == null) {
+                ensureAcceleratedIsMutable();
+                accelerated_.add(m);
+              } else {
+                acceleratedBuilder_.addMessage(m);
+              }
+              break;
+            } // case 162
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -4752,6 +4893,354 @@ private static final long serialVersionUID = 0L;
       conflictResolutionOverride_ = 0;
       onChanged();
       return this;
+    }
+
+    private java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators> accelerated_ =
+      java.util.Collections.emptyList();
+    private void ensureAcceleratedIsMutable() {
+      if (!((bitField0_ & 0x00080000) != 0)) {
+        accelerated_ = new java.util.ArrayList<io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators>(accelerated_);
+        bitField0_ |= 0x00080000;
+       }
+    }
+
+    private com.google.protobuf.RepeatedFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators, io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators.Builder, io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAcceleratorsOrBuilder> acceleratedBuilder_;
+
+    /**
+     * <pre>
+     * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+     * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+     * server sends - means no acceleration anywhere.
+     * </pre>
+     *
+     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 20;</code>
+     */
+    public java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators> getAcceleratedList() {
+      if (acceleratedBuilder_ == null) {
+        return java.util.Collections.unmodifiableList(accelerated_);
+      } else {
+        return acceleratedBuilder_.getMessageList();
+      }
+    }
+    /**
+     * <pre>
+     * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+     * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+     * server sends - means no acceleration anywhere.
+     * </pre>
+     *
+     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 20;</code>
+     */
+    public int getAcceleratedCount() {
+      if (acceleratedBuilder_ == null) {
+        return accelerated_.size();
+      } else {
+        return acceleratedBuilder_.getCount();
+      }
+    }
+    /**
+     * <pre>
+     * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+     * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+     * server sends - means no acceleration anywhere.
+     * </pre>
+     *
+     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 20;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators getAccelerated(int index) {
+      if (acceleratedBuilder_ == null) {
+        return accelerated_.get(index);
+      } else {
+        return acceleratedBuilder_.getMessage(index);
+      }
+    }
+    /**
+     * <pre>
+     * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+     * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+     * server sends - means no acceleration anywhere.
+     * </pre>
+     *
+     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 20;</code>
+     */
+    public Builder setAccelerated(
+        int index, io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators value) {
+      if (acceleratedBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        ensureAcceleratedIsMutable();
+        accelerated_.set(index, value);
+        onChanged();
+      } else {
+        acceleratedBuilder_.setMessage(index, value);
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+     * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+     * server sends - means no acceleration anywhere.
+     * </pre>
+     *
+     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 20;</code>
+     */
+    public Builder setAccelerated(
+        int index, io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators.Builder builderForValue) {
+      if (acceleratedBuilder_ == null) {
+        ensureAcceleratedIsMutable();
+        accelerated_.set(index, builderForValue.build());
+        onChanged();
+      } else {
+        acceleratedBuilder_.setMessage(index, builderForValue.build());
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+     * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+     * server sends - means no acceleration anywhere.
+     * </pre>
+     *
+     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 20;</code>
+     */
+    public Builder addAccelerated(io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators value) {
+      if (acceleratedBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        ensureAcceleratedIsMutable();
+        accelerated_.add(value);
+        onChanged();
+      } else {
+        acceleratedBuilder_.addMessage(value);
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+     * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+     * server sends - means no acceleration anywhere.
+     * </pre>
+     *
+     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 20;</code>
+     */
+    public Builder addAccelerated(
+        int index, io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators value) {
+      if (acceleratedBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        ensureAcceleratedIsMutable();
+        accelerated_.add(index, value);
+        onChanged();
+      } else {
+        acceleratedBuilder_.addMessage(index, value);
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+     * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+     * server sends - means no acceleration anywhere.
+     * </pre>
+     *
+     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 20;</code>
+     */
+    public Builder addAccelerated(
+        io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators.Builder builderForValue) {
+      if (acceleratedBuilder_ == null) {
+        ensureAcceleratedIsMutable();
+        accelerated_.add(builderForValue.build());
+        onChanged();
+      } else {
+        acceleratedBuilder_.addMessage(builderForValue.build());
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+     * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+     * server sends - means no acceleration anywhere.
+     * </pre>
+     *
+     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 20;</code>
+     */
+    public Builder addAccelerated(
+        int index, io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators.Builder builderForValue) {
+      if (acceleratedBuilder_ == null) {
+        ensureAcceleratedIsMutable();
+        accelerated_.add(index, builderForValue.build());
+        onChanged();
+      } else {
+        acceleratedBuilder_.addMessage(index, builderForValue.build());
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+     * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+     * server sends - means no acceleration anywhere.
+     * </pre>
+     *
+     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 20;</code>
+     */
+    public Builder addAllAccelerated(
+        java.lang.Iterable<? extends io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators> values) {
+      if (acceleratedBuilder_ == null) {
+        ensureAcceleratedIsMutable();
+        com.google.protobuf.AbstractMessageLite.Builder.addAll(
+            values, accelerated_);
+        onChanged();
+      } else {
+        acceleratedBuilder_.addAllMessages(values);
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+     * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+     * server sends - means no acceleration anywhere.
+     * </pre>
+     *
+     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 20;</code>
+     */
+    public Builder clearAccelerated() {
+      if (acceleratedBuilder_ == null) {
+        accelerated_ = java.util.Collections.emptyList();
+        bitField0_ = (bitField0_ & ~0x00080000);
+        onChanged();
+      } else {
+        acceleratedBuilder_.clear();
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+     * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+     * server sends - means no acceleration anywhere.
+     * </pre>
+     *
+     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 20;</code>
+     */
+    public Builder removeAccelerated(int index) {
+      if (acceleratedBuilder_ == null) {
+        ensureAcceleratedIsMutable();
+        accelerated_.remove(index);
+        onChanged();
+      } else {
+        acceleratedBuilder_.remove(index);
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+     * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+     * server sends - means no acceleration anywhere.
+     * </pre>
+     *
+     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 20;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators.Builder getAcceleratedBuilder(
+        int index) {
+      return getAcceleratedFieldBuilder().getBuilder(index);
+    }
+    /**
+     * <pre>
+     * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+     * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+     * server sends - means no acceleration anywhere.
+     * </pre>
+     *
+     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 20;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAcceleratorsOrBuilder getAcceleratedOrBuilder(
+        int index) {
+      if (acceleratedBuilder_ == null) {
+        return accelerated_.get(index);  } else {
+        return acceleratedBuilder_.getMessageOrBuilder(index);
+      }
+    }
+    /**
+     * <pre>
+     * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+     * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+     * server sends - means no acceleration anywhere.
+     * </pre>
+     *
+     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 20;</code>
+     */
+    public java.util.List<? extends io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAcceleratorsOrBuilder> 
+         getAcceleratedOrBuilderList() {
+      if (acceleratedBuilder_ != null) {
+        return acceleratedBuilder_.getMessageOrBuilderList();
+      } else {
+        return java.util.Collections.unmodifiableList(accelerated_);
+      }
+    }
+    /**
+     * <pre>
+     * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+     * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+     * server sends - means no acceleration anywhere.
+     * </pre>
+     *
+     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 20;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators.Builder addAcceleratedBuilder() {
+      return getAcceleratedFieldBuilder().addBuilder(
+          io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators.getDefaultInstance());
+    }
+    /**
+     * <pre>
+     * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+     * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+     * server sends - means no acceleration anywhere.
+     * </pre>
+     *
+     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 20;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators.Builder addAcceleratedBuilder(
+        int index) {
+      return getAcceleratedFieldBuilder().addBuilder(
+          index, io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators.getDefaultInstance());
+    }
+    /**
+     * <pre>
+     * The optional accelerations the attribute's filter index maintains, per scope. Only scopes the attribute has a
+     * filter index in - i.e. is filterable or unique in - may appear here. An empty list - which is what an older
+     * server sends - means no acceleration anywhere.
+     * </pre>
+     *
+     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators accelerated = 20;</code>
+     */
+    public java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators.Builder> 
+         getAcceleratedBuilderList() {
+      return getAcceleratedFieldBuilder().getBuilderList();
+    }
+    private com.google.protobuf.RepeatedFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators, io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators.Builder, io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAcceleratorsOrBuilder> 
+        getAcceleratedFieldBuilder() {
+      if (acceleratedBuilder_ == null) {
+        acceleratedBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
+            io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators, io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators.Builder, io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAcceleratorsOrBuilder>(
+                accelerated_,
+                ((bitField0_ & 0x00080000) != 0),
+                getParentForChildren(),
+                isClean());
+        accelerated_ = null;
+      }
+      return acceleratedBuilder_;
     }
     @java.lang.Override
     public final Builder setUnknownFields(

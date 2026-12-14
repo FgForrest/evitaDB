@@ -23,12 +23,18 @@
 
 package io.evitadb.api.query.require;
 
+import io.evitadb.api.query.Constraint;
 import io.evitadb.api.query.GenericConstraint;
 import io.evitadb.api.query.RequireConstraint;
+import io.evitadb.api.query.descriptor.ConstraintDomain;
+import io.evitadb.api.query.descriptor.annotation.Child;
 import io.evitadb.api.query.descriptor.annotation.ConstraintDefinition;
 import io.evitadb.api.query.descriptor.annotation.Creator;
+import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.io.Serial;
 import java.io.Serializable;
 
@@ -38,49 +44,205 @@ import java.io.Serializable;
  * {@link io.evitadb.api.requestResponse.extraResult.QueryTelemetry} DTO with a hierarchical breakdown of all
  * operations performed during query processing, including:
  *
- * - the query phase (`operation`) — e.g. parsing, filtering, ordering, fetching
- * - the wall-clock start time in nanoseconds (`start`)
+ * - the query phase (`operation`) — e.g. planning, filtering, ordering, fetching
+ * - when the step began (`start`, nanoseconds) — **not** a wall-clock timestamp and never renderable as a date.
+ *   Embedded, it is a raw {@link System#nanoTime()} reading, i.e. a monotonic counter with no defined epoch; through
+ *   a remote client it is normalized to the offset from the root step, so the root always reports `0`
+ * - the wall-clock instant the query began (`startedAt`) — carried by the root step only, and the one value that
+ *   anchors the whole tree in time so a profile can be correlated with logs or traces
  * - sub-steps (`steps`) that recursively decompose each phase into its constituent operations
- * - phase-specific arguments (`arguments`) — for example, the constraint name being evaluated
- * - total wall time spent in each phase (`spentTime`, nanoseconds)
+ * - phase-specific arguments (`arguments`) — for example, which index was selected and at what estimated cost
+ * - total time spent in each phase (`spentTime`, nanoseconds), covering that phase and everything nested below it
  *
- * This information is invaluable for diagnosing slow queries: it reveals which phase dominates the execution time
- * and exposes the internal formula-tree evaluation hierarchy.
+ * This information is invaluable for diagnosing slow queries: it reveals which phase dominates the execution time.
+ * Note that a parent's `spentTime` is *not* the sum of its children's — the remote APIs additionally expose the
+ * difference as `selfTime`, which is how much of a phase is the phase itself rather than the phases inside it.
  *
- * The constraint takes no arguments and is never implicit — it must be explicitly included when telemetry is needed.
- * Because gathering telemetry adds measurable overhead (instrumentation at each formula evaluation), it should be
- * disabled in production hot paths and reserved for development, debugging, or profiling sessions.
+ * The phase set is not guaranteed: a query whose index selection short-circuits, or a dry run, legitimately yields
+ * a bare root with no steps at all. Clients must tolerate that.
+ *
+ * The constraint is never implicit — it must be explicitly included when telemetry is needed. Because gathering
+ * telemetry adds measurable overhead (a clock reading and a node per query *phase*), it should be disabled in
+ * production hot paths and reserved for development, debugging, or profiling sessions. Conversely, a query that does
+ * not ask for telemetry pays nothing at all for it — not even the strings describing the steps that would have been
+ * recorded.
+ *
+ * ## Additional parts of the profile
+ *
+ * A bare `queryTelemetry()` delivers the phase timings and the root metrics. Further parts of the profile are asked
+ * for by {@link QueryTelemetryRequireConstraint} children, in any order and each at most once:
+ *
+ * - {@link QueryTelemetryPlan} (`plan()`) additionally exposes the internal formula tree the planner built, as
+ *   {@link io.evitadb.api.requestResponse.extraResult.FormulaPlan} nodes attached to the phases that produced it —
+ *   including the alternatives the planner considered and rejected, with the costs it estimated for them. Where the
+ *   timings say *where* the query spent itself, the plan says *what it was doing*. It is opt-in because rendering
+ *   it costs something, and because doing so inside the measured query perturbs the very numbers being measured: a
+ *   run made with the plan is not directly comparable with one made without it.
+ *
+ * The parts are constraints rather than values of one enumerated level, so that a part can carry parameters of its
+ * own and parts combine freely. A container without children is still applicable - it asks for the timings, which
+ * every profile carries - so normalizing a query never drops a bare `queryTelemetry()`.
  *
  * **Example**
  *
  * ```evitaql
  * queryTelemetry()
+ * queryTelemetry(plan())
  * ```
  *
- * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/debug#query-telemetry)
+ * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/telemetry#query-telemetry)
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
 @ConstraintDefinition(
 	name = "queryTelemetry",
-	shortDescription = "The constraint triggers computation of query telemetry (explaining what operations were performed and how long they took) in extra results of the response.",
-	userDocsLink = "/documentation/query/requirements/debug#query-telemetry"
+	shortDescription = "The constraint triggers computation of query telemetry (explaining what operations were " +
+		"performed and how long they took) in extra results of the response; its children add further parts to " +
+		"the profile.",
+	userDocsLink = "/documentation/query/requirements/telemetry#query-telemetry"
 )
-public class QueryTelemetry extends AbstractRequireConstraintLeaf implements GenericConstraint<RequireConstraint> {
+public class QueryTelemetry extends AbstractRequireConstraintContainer implements GenericConstraint<RequireConstraint> {
 	@Serial private static final long serialVersionUID = -5121347556508500340L;
 
-	private QueryTelemetry(@Nonnull Serializable... arguments) {
-		super(arguments);
+	/**
+	 * Rebuilds the constraint from children produced by a generic rewrite of the constraint tree, see
+	 * {@link #getCopyWithNewChildren(RequireConstraint[], Constraint[])}. The children are validated exactly as
+	 * those passed to the public constructor are.
+	 *
+	 * @param children the parts of the profile to ask for
+	 */
+	private QueryTelemetry(@Nonnull RequireConstraint[] children) {
+		super(children);
+		assertValidChildren();
 	}
 
-	@Creator
+	/**
+	 * Creates the bare `queryTelemetry()` constraint asking for the phase timings and the root metrics only.
+	 */
 	public QueryTelemetry() {
 		super();
 	}
 
+	/**
+	 * Creates the `queryTelemetry(...)` constraint asking for the phase timings, the root metrics and the passed
+	 * additional parts of the profile.
+	 *
+	 * This is the constructor the constraint descriptor machinery reflects on - {@link Creator} marks it as *the*
+	 * way to instantiate the constraint, which is what lets the EvitaQL parser, the query builders and the external
+	 * API schemas derive the constraint's published signature from it. The children are optional: a missing array
+	 * is the same as an empty one, which is what a bare `queryTelemetry()` is, and null items are left out.
+	 *
+	 * @param requirements additional parts of the profile, each at most once; `null` or empty for none
+	 * @throws EvitaInvalidUsageException when one part is asked for more than once
+	 */
+	@Creator
+	public QueryTelemetry(
+		@Nullable @Child(uniqueChildren = true, domain = ConstraintDomain.QUERY_TELEMETRY)
+		QueryTelemetryRequireConstraint... requirements
+	) {
+		super(requirements == null ? new QueryTelemetryRequireConstraint[0] : requirements);
+		assertValidChildren();
+	}
+
+	/**
+	 * Returns the additional parts of the profile this constraint asks for, in the order they were passed.
+	 *
+	 * @return the parts of the profile, empty for a bare `queryTelemetry()`
+	 */
+	@Nonnull
+	public QueryTelemetryRequireConstraint[] getRequirements() {
+		final RequireConstraint[] children = getChildren();
+		final QueryTelemetryRequireConstraint[] requirements = new QueryTelemetryRequireConstraint[children.length];
+		for (int i = 0; i < children.length; i++) {
+			// the type of every child is verified on construction
+			requirements[i] = (QueryTelemetryRequireConstraint) children[i];
+		}
+		return requirements;
+	}
+
+	/**
+	 * Returns TRUE when the formula plan was requested via the {@link QueryTelemetryPlan} child.
+	 *
+	 * It is a dedicated accessor rather than a scan of the children at each call site because it is the single
+	 * guard that keeps plan rendering out of every query that did not ask for one, and a named predicate is what
+	 * makes that guard recognisable at the sites where it matters.
+	 *
+	 * @return TRUE when the formula plan should be rendered into the telemetry
+	 */
+	public boolean isPlanRequested() {
+		for (RequireConstraint child : getChildren()) {
+			if (child instanceof QueryTelemetryPlan) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * A bare `queryTelemetry()` is a complete request - for the timings every profile carries - so the container is
+	 * applicable even without children, and normalizing the query keeps it.
+	 *
+	 * @return always TRUE
+	 */
+	@Override
+	public boolean isApplicable() {
+		return true;
+	}
+
+	/**
+	 * Creates a copy of this constraint, as every constraint is required to. The constraint takes no arguments, so
+	 * the copy keeps the children of this one.
+	 *
+	 * @param newArguments the new arguments, which are ignored
+	 * @return a new `queryTelemetry` constraint instance with the same children
+	 */
 	@Nonnull
 	@Override
 	public RequireConstraint cloneWithArguments(@Nonnull Serializable[] newArguments) {
-		return new QueryTelemetry(newArguments);
+		return new QueryTelemetry(getChildren());
+	}
+
+	@Nonnull
+	@Override
+	public RequireConstraint getCopyWithNewChildren(
+		@Nonnull RequireConstraint[] children,
+		@Nonnull Constraint<?>[] additionalChildren
+	) {
+		Assert.isPremiseValid(
+			additionalChildren.length == 0,
+			"The `queryTelemetry` constraint takes no additional children."
+		);
+		return new QueryTelemetry(children);
+	}
+
+	/**
+	 * Verifies that every child is a part of the profile and that no part is asked for twice. The external APIs
+	 * cannot express a repeated part - their `queryTelemetry` object is keyed by the part's name - and a part that
+	 * carries parameters would leave it undecided which of its two occurrences applies, so a repetition is refused
+	 * rather than one of the occurrences silently winning.
+	 *
+	 * @throws EvitaInvalidUsageException when a child is not a {@link QueryTelemetryRequireConstraint} or a part is
+	 *                                    present more than once
+	 */
+	private void assertValidChildren() {
+		final RequireConstraint[] children = getChildren();
+		for (int i = 0; i < children.length; i++) {
+			final RequireConstraint child = children[i];
+			if (!(child instanceof QueryTelemetryRequireConstraint)) {
+				throw new EvitaInvalidUsageException(
+					"The `queryTelemetry` constraint accepts only the parts of the profile as its children, " +
+						"but `" + child + "` was passed."
+				);
+			}
+			for (int j = 0; j < i; j++) {
+				// a part is identified by its name - the key it has in the external APIs and the EvitaQL form
+				if (children[j].getName().equals(child.getName())) {
+					throw new EvitaInvalidUsageException(
+						"The `queryTelemetry` constraint accepts each part of the profile at most once, " +
+							"but `" + child.getName() + "` is present more than once."
+					);
+				}
+			}
+		}
 	}
 }

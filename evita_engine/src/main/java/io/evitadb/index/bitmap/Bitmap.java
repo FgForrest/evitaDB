@@ -41,7 +41,7 @@ import java.util.stream.StreamSupport;
  * Bitmaps always contain a sorted sequence of unique integer values - duplicates are never stored.
  *
  * Some implementations are immutable and throw {@link UnsupportedOperationException} on mutation methods
- * ({@link #add(int)}, {@link #addAll(int...)}, {@link #remove(int)}, {@link #removeAll(int...)}).
+ * ({@link #add(int)} and {@link #addAll(Bitmap)}).
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
@@ -72,37 +72,7 @@ public interface Bitmap extends Iterable<Integer>, Serializable {
 	 *
 	 * @throws UnsupportedOperationException if the bitmap is immutable
 	 */
-	void addAll(int... recordId);
-
-	/**
-	 * Adds multiple record ids to the bitmap. Duplicate ids are skipped silently.
-	 * The sorted order of the bitmap is maintained automatically.
-	 *
-	 * @throws UnsupportedOperationException if the bitmap is immutable
-	 */
 	void addAll(@Nonnull Bitmap recordIds);
-
-	/**
-	 * Removes single record from the bitmap. If the record doesn't exist, nothing happens.
-	 *
-	 * @return true if the record was removed, false if it was not present
-	 * @throws UnsupportedOperationException if the bitmap does not support removals
-	 */
-	boolean remove(int recordId);
-
-	/**
-	 * Removes multiple record ids from the bitmap. Non-existing record ids are skipped silently.
-	 *
-	 * @throws UnsupportedOperationException if the bitmap does not support removals
-	 */
-	void removeAll(int... recordId);
-
-	/**
-	 * Removes multiple record ids from the bitmap. Non-existing record ids are skipped silently.
-	 *
-	 * @throws UnsupportedOperationException if the bitmap does not support removals
-	 */
-	void removeAll(@Nonnull Bitmap recordIds);
 
 	/**
 	 * Returns true if bitmap contains record of this id.
@@ -118,14 +88,6 @@ public interface Bitmap extends Iterable<Integer>, Serializable {
 	 * @return zero-based index of the record id, or a negative value if not present
 	 */
 	int indexOf(int recordId);
-
-	/**
-	 * Returns record id on specified index of the bitmap (i.e. Nth record id in the bitmap).
-	 *
-	 * @return record id
-	 * @throws IndexOutOfBoundsException when index exceeds {@link #size()} -1
-	 */
-	int get(int index);
 
 	/**
 	 * Returns slice of records starting from `start` index (inclusive) and ending with `end` index (exclusive).
@@ -152,6 +114,37 @@ public interface Bitmap extends Iterable<Integer>, Serializable {
 	 * Produces (allocates) new sorted array of the records stored in the bitmap.
 	 */
 	int[] getArray();
+
+	/**
+	 * Returns the heap this bitmap occupies, in bytes — the figure reported through the statistics API's
+	 * memory-footprint component.
+	 *
+	 * # What is counted
+	 *
+	 * Everything the bitmap **owns**: its own object and whatever backing structure it allocated, measured
+	 * at that structure's *allocated capacity* rather than at {@link #size()}. The two differ without bound.
+	 * A roaring container never trims its backing array when records are removed, so a bitmap grown large
+	 * and then emptied keeps the whole allocation; pricing it by cardinality can under-report by more than
+	 * an order of magnitude, and an under-report is the one error a heap figure must never make.
+	 *
+	 * Structure aliased with a **previous version** of the same bitmap is counted in full. evitaDB's roaring
+	 * fork is copy-on-write and the commit path merges through operations that alias, so a freshly committed
+	 * bitmap shares almost everything with the version it replaced. That predecessor is collected shortly
+	 * afterwards, leaving this bitmap the sole owner, so excluding the aliased part would describe a state
+	 * lasting milliseconds and would report a near-empty figure for a mature index.
+	 *
+	 * # What is not counted
+	 *
+	 * Anything the bitmap merely borrows and does not own: a shared singleton such as
+	 * {@link EmptyBitmap#INSTANCE} costs its holder nothing beyond the reference slot, and a
+	 * {@link TransactionalBitmap}'s uncommitted diff belongs to the open transaction rather than to the
+	 * bitmap. This is what keeps per-index figures summing to a sensible total instead of exceeding the heap.
+	 *
+	 * Implementations must answer in `O(1)` or `O(chunks)` — never by walking the record ids.
+	 *
+	 * @return the owned heap footprint in bytes, including alignment padding
+	 */
+	long getHeapSizeInBytes();
 
 	/**
 	 * Returns hash of the record ids this bitmap holds, computed with the passed `hashFunction`.

@@ -30,9 +30,13 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
+
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.QUERY;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -154,15 +158,31 @@ class ConstantFormulaTest {
 		}
 
 		@Test
-		@DisplayName("should gather no transactional ids for a plain bitmap")
-		void shouldGatherNoTransactionalIdsForPlainBitmap() {
-			assertEquals(0, new ConstantFormula(new BaseBitmap(1, 3, 4, 5, 8)).gatherTransactionalIds().length);
+		@DisplayName("should gather one content-derived staleness token for a plain bitmap")
+		void shouldGatherOneStalenessTokenForPlainBitmap() {
+			// a plain bitmap carries no transactional id, but it must still contribute a staleness dependency:
+			// an empty set would make a cached answer that no write could ever invalidate, so the content hash
+			// stands in for an id. Pinning the count alone would be satisfied by a constant, which is the one
+			// value that would reintroduce exactly the defect the token exists to prevent - hence both directions
+			final long[] token = new ConstantFormula(new BaseBitmap(1, 3, 4, 5, 8)).gatherTransactionalIds();
+
+			assertEquals(1, token.length);
+			assertArrayEquals(
+				token,
+				new ConstantFormula(new BaseBitmap(1, 3, 4, 5, 8)).gatherTransactionalIds(),
+				"Equal contents must derive the same token - an unchanged bitmap must not invalidate its own answer."
+			);
+			assertFalse(
+				Arrays.equals(token, new ConstantFormula(new BaseBitmap(1, 3, 4, 5, 9)).gatherTransactionalIds()),
+				"Differing contents must derive differing tokens - otherwise no write could ever invalidate the answer."
+			);
 		}
 
 		@Test
 		@DisplayName("should hash equal contents alike and differing contents apart")
 		void shouldHashByDelegateContents() {
-			// a plain bitmap carries no transactional id, so its contents are the only cache discriminator
+			// a plain bitmap has no transactional id, so its contents are the only cache discriminator - the same
+			// token the staleness set above is built from
 			assertEquals(
 				new ConstantFormula(new BaseBitmap(1, 3, 4, 5, 8)).getHash(),
 				new ConstantFormula(new BaseBitmap(1, 3, 4, 5, 8)).getHash()

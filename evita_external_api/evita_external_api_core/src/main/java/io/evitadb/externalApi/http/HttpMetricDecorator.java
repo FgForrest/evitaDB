@@ -37,17 +37,72 @@ import com.linecorp.armeria.server.SimpleDecoratingHttpService;
 import io.evitadb.externalApi.event.RequestEvent;
 import io.evitadb.externalApi.event.RequestEvent.Result;
 import io.evitadb.utils.ExceptionUtils;
+import io.netty.util.AttributeKey;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
+import java.nio.channels.ClosedChannelException;
+import java.util.concurrent.CompletionException;
 
 /**
- * This decorator invokes {@link RequestEvent} when the request is completed tracking number of success and error responses.
- * It also tracks the request cancellation - e.g. timed out requests.
+ * This decorator begins a {@link RequestEvent} when a request is served and commits it once the request log
+ * completes, so the event's duration spans the whole asynchronous request. The event tracks the number of success
+ * and error responses as well as the request cancellation - e.g. timed out requests.
+ *
+ * An RPC response is classified by its failure, any other response by its HTTP status, except where the status does
+ * not tell what happened. A 408 is a timeout, unless one of the error handlers classified the failure as a client
+ * disconnect and rendered it as 408 (see `CLIENT_DISCONNECT_RESPONSE`). Such a 408, and a request log completed
+ * without a response status (`HttpStatus.UNKNOWN`, no response headers were logged), are classified by the recorded
+ * response failure instead: a closed stream or channel is a cancellation, a request timeout is a timeout, any other
+ * recorded failure is an error, and no recorded failure leaves the marked 408 a cancellation and the status-less log
+ * an error.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025
  */
 public class HttpMetricDecorator extends SimpleDecoratingHttpService implements WebSocketDecoratingHandler {
+	/**
+	 * Marks a 408 that `ExternalApiExceptionHandler` or `LoggingServerErrorHandler` rendered because they classified
+	 * the failure as a client disconnect. Any other 408 - a service's own or a rendered request timeout - stays a
+	 * timeout. The marker records the handler's classification only; the recorded response failure still decides.
+	 */
+	static final AttributeKey<Boolean> CLIENT_DISCONNECT_RESPONSE =
+		AttributeKey.valueOf(HttpMetricDecorator.class, "clientDisconnectResponse");
+
 	private final String apiCode;
+
+	/**
+	 * Classifies a response failure for which the HTTP status does not identify the outcome.
+	 *
+	 * @param ctx the request context
+	 * @param responseCause the first response failure recorded by Armeria, if present
+	 * @param fallback the result when Armeria recorded no response failure
+	 * @return the request outcome
+	 */
+	@Nonnull
+	private static Result classifyHttpFailure(
+		@Nonnull ServiceRequestContext ctx, @Nullable Throwable responseCause, @Nonnull Result fallback
+	) {
+		if (responseCause == null) {
+			return fallback;
+		}
+		final Throwable cancellationCause = CancellationSupport.getCancellationCauseForInterrupt(ctx, responseCause);
+		if (cancellationCause != null) {
+			return cancellationCause instanceof RequestTimeoutException ? Result.TIMED_OUT : Result.CANCELLED;
+		}
+		// only the recorded failure itself counts - a service failure that merely wraps a closed stream of some
+		// upstream call is still a service failure; completion wrappers carry no meaning of their own
+		Throwable recordedFailure = responseCause;
+		while (recordedFailure instanceof CompletionException && recordedFailure.getCause() != null) {
+			recordedFailure = recordedFailure.getCause();
+		}
+		if (recordedFailure instanceof ClosedStreamException || recordedFailure instanceof ClosedChannelException) {
+			return Result.CANCELLED;
+		}
+		if (recordedFailure instanceof RequestTimeoutException) {
+			return Result.TIMED_OUT;
+		}
+		return Result.ERROR;
+	}
 
 	/**
 	 * Creates a new instance that decorates the specified {@link HttpService}.
@@ -57,14 +112,19 @@ public class HttpMetricDecorator extends SimpleDecoratingHttpService implements 
 		this.apiCode = apiCode;
 	}
 
+	/**
+	 * Begins request timing before serving and publishes the completed request log as a JFR event.
+	 */
 	@Nonnull
 	@Override
 	public HttpResponse serve(@Nonnull ServiceRequestContext ctx, @Nonnull HttpRequest req) throws Exception {
+		final RequestEvent requestEvent = new RequestEvent(this.apiCode);
+		requestEvent.begin();
 		ctx.log()
 			.whenComplete()
 			.thenAccept(requestLog -> {
 				final Result result;
-				HttpStatus httpStatus = requestLog.responseStatus();
+				final HttpStatus httpStatus = requestLog.responseStatus();
 				if (requestLog.responseContent() instanceof CompletableRpcResponse crr) {
 					final Throwable error = crr.cause();
 					if (error == null) {
@@ -77,8 +137,12 @@ public class HttpMetricDecorator extends SimpleDecoratingHttpService implements 
 						result = Result.ERROR;
 					}
 				} else {
-					if (httpStatus.code() == HttpStatus.REQUEST_TIMEOUT.code()) {
-						result = Result.TIMED_OUT;
+					if (HttpStatus.UNKNOWN.equals(httpStatus)) {
+						result = classifyHttpFailure(ctx, requestLog.responseCause(), Result.ERROR);
+					} else if (httpStatus.code() == HttpStatus.REQUEST_TIMEOUT.code()) {
+						result = Boolean.TRUE.equals(ctx.attr(CLIENT_DISCONNECT_RESPONSE))
+							? classifyHttpFailure(ctx, requestLog.responseCause(), Result.CANCELLED)
+							: Result.TIMED_OUT;
 					} else if (httpStatus.isSuccess() || httpStatus.isRedirection() || httpStatus.isInformational()) {
 						result = Result.SUCCESS;
 					} else if (httpStatus.isClientError()) {
@@ -89,8 +153,7 @@ public class HttpMetricDecorator extends SimpleDecoratingHttpService implements 
 				}
 				// publish the event
 				final String serviceName = requestLog.serviceName();
-				new RequestEvent(
-					this.apiCode,
+				requestEvent.finish(
 					result,
 					httpStatus.code(),
 					serviceName != null ? serviceName : "",
@@ -101,7 +164,7 @@ public class HttpMetricDecorator extends SimpleDecoratingHttpService implements 
 					requestLog.responseDurationNanos(),
 					requestLog.requestLength(),
 					requestLog.responseLength()
-				).commit();
+				);
 			});
 		return this.unwrap().serve(ctx, req);
 	}

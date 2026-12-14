@@ -34,16 +34,16 @@ import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
+import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
 import net.openhft.hashing.LongHashFunction;
-import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
-import java.util.Arrays;
 import java.util.Optional;
 import java.util.function.BiFunction;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 /**
@@ -53,18 +53,24 @@ import java.util.function.UnaryOperator;
  * The formula is used when query evaluation needs to switch from the space of referenced entities
  * to the space of records stored in {@link ReferencedTypeEntityIndex}. The translation is performed
  * lazily during evaluation so that the potentially heavy computation of the inner formula is not
- * executed during query preparation. This behaviour mirrors
- * {@link ReferenceOwnerTranslatingFormula}, but the resulting bitmap contains primary keys of the
- * referenced-entity index, not owner entity primary keys.
+ * executed during query preparation.
  *
- * If the referenced entity type is managed, the translation is restricted by a precomputed superset of
- * referenced entities that exist in **any** scope. The scope of the query constrains the queried entities
- * only - the referenced entity may legitimately live in a different scope than the queried entity (e.g.
- * an archived product referencing a live category), so referenced-entity existence must be checked across
- * all scopes. Only ids present in that superset are considered.
+ * If the referenced entity type is managed, the translation is restricted to referenced entities that existed in
+ * **any** scope when the formula was constructed. The scope of the query constrains the queried entities only - the
+ * referenced entity may legitimately live in a different scope than the queried entity (e.g. an archived product
+ * referencing a live category), so referenced-entity existence must be checked across all scopes. Only ids present
+ * in that superset are considered.
  *
- * The final result is a bitmap of primary keys that identify rows inside
- * {@link ReferencedTypeEntityIndex}.
+ * The constructor captures the primary-key bitmap of every scope but combines them only when evaluation first needs
+ * the union. Deferring the union is safe because a formula is built and computed within one query, in one go, so no
+ * write can reach the captured bitmaps in between: in {@link io.evitadb.api.CatalogState#WARMING_UP} a single
+ * session exists and does no parallel work, and in {@link io.evitadb.api.CatalogState#ALIVE} every write lands in a
+ * transactional layer that leaves the captured bitmaps intact. The assumption carries real weight: outside a
+ * transaction a captured bitmap is the live bitmap of the {@link GlobalEntityIndex}, which a write changes in place,
+ * so a formula computed after such a write would see it.
+ *
+ * The result is a bitmap of the primary keys of rows inside {@link ReferencedTypeEntityIndex}: the candidate
+ * partitions for index discovery.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
@@ -88,13 +94,11 @@ public class ReferencedEntityIndexPrimaryKeyTranslatingFormula
 	 */
 	public static final String ERROR_SINGLE_FORMULA_EXPECTED = "Exactly one inner formula is expected!";
 	/**
-	 * Optional union bitmap of all referenced entity primary keys that are allowed to participate
-	 * in the translation. The bitmap is built from {@link GlobalEntityIndex#getAllPrimaryKeys()}
-	 * across all scopes (a reference may point to an entity living in a different scope than the
-	 * queried entity). When {@code null} the referenced type is not managed and no restriction
-	 * applies; for a managed type the superset is always present (possibly empty).
+	 * Supplies the union of the referenced entity primary-key bitmaps captured at construction. When two or more
+	 * scopes contribute, the union is built on first use and shared with clones; otherwise the supplier returns a
+	 * bitmap fixed at construction. The supplier is absent for an unmanaged target.
 	 */
-	private final Bitmap referencedEntitySuperSet;
+	@Nullable private final Supplier<Bitmap> referencedEntitySuperSet;
 	/**
 	 * Contains the transactional id of the {@link GlobalEntityIndex} of the referenced entity. Because we need to be
 	 * able to declare {@link #includeAdditionalHash(LongHashFunction)} before the {@link #computeInternal()} happens
@@ -126,26 +130,25 @@ public class ReferencedEntityIndexPrimaryKeyTranslatingFormula
 	private final UnaryOperator<Bitmap> expansionFunction;
 
 	/**
-	 * Internal constructor used by cloning and tests.
+	 * Creates a formula with the superset supplier and eager hash inputs of an existing formula.
 	 *
-	 * @param referencedEntitySuperSet                    optional superset of referenced entity primary keys to limit
-	 *                                                    the translation; may be {@code null}
-	 * @param referencedEntityTypeSuperSetTransactionalId transactional ids of contributing
-	 *                                                    {@link GlobalEntityIndex} instances used for cache-key hashing
-	 * @param referencedEntityTypeIndex                   target index for the translation
-	 * @param worstCardinality                            worst-case estimate of the result cardinality
-	 * @param innerFormula                                inner formula producing referenced entity primary keys
+	 * @param referencedEntitySuperSet supplier of the optional superset of referenced entity primary keys
+	 * @param referencedEntityTypeSuperSetTransactionalIds transactional ids and absent-index markers for hashing
+	 * @param referencedEntityTypeIndex target index for the translation
+	 * @param worstCardinality worst-case estimate of the result cardinality
+	 * @param expansionFunction function applied to the referenced entity primary keys before translation
+	 * @param innerFormula inner formula producing referenced entity primary keys
 	 */
 	ReferencedEntityIndexPrimaryKeyTranslatingFormula(
-		@Nullable Bitmap referencedEntitySuperSet,
-		@Nonnull long[] referencedEntityTypeSuperSetTransactionalId,
+		@Nullable Supplier<Bitmap> referencedEntitySuperSet,
+		@Nonnull long[] referencedEntityTypeSuperSetTransactionalIds,
 		@Nonnull ReferencedTypeEntityIndex referencedEntityTypeIndex,
 		int worstCardinality,
 		@Nonnull UnaryOperator<Bitmap> expansionFunction,
 		@Nonnull Formula innerFormula
 	) {
 		this.referencedEntitySuperSet = referencedEntitySuperSet;
-		this.referencedEntityTypeSuperSetTransactionalIds = referencedEntityTypeSuperSetTransactionalId;
+		this.referencedEntityTypeSuperSetTransactionalIds = referencedEntityTypeSuperSetTransactionalIds;
 		this.referencedEntityTypeIndex = referencedEntityTypeIndex;
 		this.worstCardinality = worstCardinality;
 		this.expansionFunction = expansionFunction;
@@ -156,68 +159,59 @@ public class ReferencedEntityIndexPrimaryKeyTranslatingFormula
 	 * Creates a translating formula that takes referenced entity primary keys produced by the
 	 * inner formula and lazily maps them to primary keys of the referenced-type entity index.
 	 *
-	 * When the target entity type is managed, this constructor also builds a superset of allowed
-	 * entity primary keys by querying {@link GlobalEntityIndex} for the target entity type in
-	 * **all** scopes. The scope of the query constrains only the queried entities - a reference may
-	 * point to an entity living in a different scope (e.g. an archived product referencing a live
-	 * category), so the existence check must not be limited to the scopes the query is evaluated in.
-	 * The union of these bitmaps is used to filter the inner result during evaluation. Transactional
-	 * ids of the contributing indices are captured so that {@link #includeAdditionalHash(LongHashFunction)}
-	 * can properly invalidate caches when any of them changes.
+	 * For a managed target, the constructor captures the global index transactional ids and primary-key bitmaps
+	 * from **all** scopes. The ids supply {@link #includeAdditionalHash(LongHashFunction)} during planning.
+	 * Evaluation combines the captured bitmaps when multiple scopes contribute and there are partitions to
+	 * translate. A reference can point to an entity in a different scope, so the union spans all scopes.
 	 *
 	 * @param referenceSchema schema of the processed reference
 	 * @param targetEntityType the entity type to resolve the superset for (referenced entity type
 	 *        for entity-having, referenced group type for group-having)
 	 * @param isTargetManaged whether the target entity type is managed by evitaDB
-	 * @param referencedEntitySuperSetSupplier supplier returning {@link GlobalEntityIndex} for a
-	 *        target entity type and a scope
+	 * @param globalIndexLookup lookup of a {@link GlobalEntityIndex} for a target entity type and scope
 	 * @param referencedTypeEntityIndex target referenced-type entity index
 	 * @param innerFormula inner formula producing referenced entity primary keys
+	 * @param expansionFunction optional function applied to the referenced entity primary keys before translation
 	 */
 	public ReferencedEntityIndexPrimaryKeyTranslatingFormula(
 		@Nonnull ReferenceSchemaContract referenceSchema,
 		@Nonnull String targetEntityType,
 		boolean isTargetManaged,
-		@Nonnull BiFunction<String, Scope, Optional<GlobalEntityIndex>> referencedEntitySuperSetSupplier,
+		@Nonnull BiFunction<String, Scope, Optional<GlobalEntityIndex>> globalIndexLookup,
 		@Nonnull ReferencedTypeEntityIndex referencedTypeEntityIndex,
 		@Nonnull Formula innerFormula,
 		@Nullable UnaryOperator<Bitmap> expansionFunction
 	) {
 		if (isTargetManaged) {
 			final Scope[] allScopes = Scope.values();
-			PersistentRoaringBitmap bitmap = null;
 			final long[] transactionalIds = new long[allScopes.length];
-			int transactionalIdIndex = 0;
-			for (Scope theScope : allScopes) {
-				// the scope of the query constrains only the queried entities - a reference may point to an entity
-				// living in a different scope (e.g. an archived product referencing a live category), so the
-				// existence check must span all scopes, not just the scopes the query is evaluated in
-				final Optional<GlobalEntityIndex> globalEntityIndex = referencedEntitySuperSetSupplier
-					.apply(targetEntityType, theScope);
-				if (globalEntityIndex.isEmpty()) {
-					// the GLOBAL index for this scope does not exist yet - record a deterministic placeholder so the
-					// cache-invalidation hash changes once the index is created later (otherwise a cached empty
-					// superset could be reused after the referenced entity appears)
-					transactionalIds[transactionalIdIndex++] = INDEX_ABSENT_TRANSACTIONAL_ID;
+			final PersistentRoaringBitmap[] contributions = new PersistentRoaringBitmap[allScopes.length];
+			int contributionCount = 0;
+			for (int i = 0; i < allScopes.length; i++) {
+				final GlobalEntityIndex globalIndex = globalIndexLookup
+					.apply(targetEntityType, allScopes[i])
+					.orElse(null);
+				if (globalIndex == null) {
+					transactionalIds[i] = INDEX_ABSENT_TRANSACTIONAL_ID;
 					continue;
 				}
-				final Bitmap allPrimaryKeys = globalEntityIndex.get().getAllPrimaryKeys();
-				transactionalIds[transactionalIdIndex++] = globalEntityIndex.get().getId();
-				if (allPrimaryKeys.isEmpty()) {
-					// an empty contribution would not change the union - skipping it keeps the common
-					// single-contributing-scope case zero-copy (no OR with an empty bitmap)
-					continue;
+				final Bitmap primaryKeys = globalIndex.getAllPrimaryKeys();
+				transactionalIds[i] = globalIndex.getId();
+				if (!primaryKeys.isEmpty()) {
+					// Unwrap the transactional view now. Inside a transaction later writes go to its layer and discard
+					// the cached merge rather than change it, so the captured keys stay intact; outside one this is
+					// the live bitmap - the class JavaDoc explains why no write reaches it before the union is built.
+					contributions[contributionCount++] = RoaringBitmapBackedBitmap.getRoaringBitmap(primaryKeys);
 				}
-				bitmap = bitmap == null ?
-					RoaringBitmapBackedBitmap.getRoaringBitmap(allPrimaryKeys) :
-					PersistentRoaringBitmap.or(bitmap, RoaringBitmapBackedBitmap.getRoaringBitmap(allPrimaryKeys));
 			}
-			// for a managed referenced type the superset always applies - when no scope contributed any primary
-			// keys the superset is empty (no referenced entity exists anywhere), never unrestricted
-			this.referencedEntitySuperSet = bitmap == null ? EmptyBitmap.INSTANCE : new BaseBitmap(bitmap);
-			this.referencedEntityTypeSuperSetTransactionalIds = transactionalIdIndex == transactionalIds.length
-				? transactionalIds
-				: Arrays.copyOfRange(transactionalIds, 0, transactionalIdIndex);
+			if (contributionCount > 1) {
+				this.referencedEntitySuperSet = new ReferencedEntitySuperSet(contributions, contributionCount);
+			} else {
+				final Bitmap superset = contributionCount == 0 ?
+					EmptyBitmap.INSTANCE : new BaseBitmap(contributions[0]);
+				this.referencedEntitySuperSet = () -> superset;
+			}
+			this.referencedEntityTypeSuperSetTransactionalIds = transactionalIds;
 		} else {
 			this.referencedEntitySuperSet = null;
 			this.referencedEntityTypeSuperSetTransactionalIds = ArrayUtils.EMPTY_LONG_ARRAY;
@@ -225,17 +219,14 @@ public class ReferencedEntityIndexPrimaryKeyTranslatingFormula
 
 		this.expansionFunction = expansionFunction != null ? expansionFunction : UnaryOperator.identity();
 		this.referencedEntityTypeIndex = referencedTypeEntityIndex;
-		// the records this index accommodates - reduced index primary keys, which is what a filter evaluated
-		// against it yields and therefore the right ceiling for this formula
 		this.worstCardinality = referencedTypeEntityIndex.size();
 		this.initFields(innerFormula);
 	}
 
 	/**
 	 * Includes a hash that ensures cache invalidation when any of the indices involved in the
-	 * translation changes. If no superset was constructed, the id of the target
-	 * {@link ReferencedTypeEntityIndex} is used. Otherwise, a combined hash of all transactional ids
-	 * of contributing {@link GlobalEntityIndex} instances and the target index id is used.
+	 * translation changes. The hash uses the target {@link ReferencedTypeEntityIndex} id. For a managed target
+	 * it also includes each scope's {@link GlobalEntityIndex} id or absent-index marker.
 	 */
 	@Override
 	protected long includeAdditionalHash(@Nonnull LongHashFunction hashFunction) {
@@ -270,12 +261,17 @@ public class ReferencedEntityIndexPrimaryKeyTranslatingFormula
 		return CLASS_ID;
 	}
 
+	/**
+	 * Translates the expanded inner result, building the superset only when there are primary keys to translate
+	 * and the target type index holds partitions.
+	 *
+	 * @return matching reduced-index primary keys
+	 */
 	@Nonnull
 	@Override
 	protected Bitmap computeInternal() {
 		final Bitmap referencedEntityIds = this.expansionFunction.apply(this.innerFormulas[0].compute());
-		final int cnt = referencedEntityIds.size();
-		if (cnt == 0) {
+		if (referencedEntityIds.isEmpty() || this.referencedEntityTypeIndex.size() == 0) {
 			return EmptyBitmap.INSTANCE;
 		} else if (this.referencedEntitySuperSet == null) {
 			return this.referencedEntityTypeIndex.getIndexPrimaryKeys(
@@ -284,7 +280,7 @@ public class ReferencedEntityIndexPrimaryKeyTranslatingFormula
 		} else {
 			final PersistentRoaringBitmap matchingReferencedEntityPks = PersistentRoaringBitmap.and(
 				RoaringBitmapBackedBitmap.getRoaringBitmap(referencedEntityIds),
-				RoaringBitmapBackedBitmap.getRoaringBitmap(this.referencedEntitySuperSet)
+				RoaringBitmapBackedBitmap.getRoaringBitmap(this.referencedEntitySuperSet.get())
 			);
 			return this.referencedEntityTypeIndex.getIndexPrimaryKeys(matchingReferencedEntityPks);
 		}
@@ -318,6 +314,56 @@ public class ReferencedEntityIndexPrimaryKeyTranslatingFormula
 	@Override
 	public String toString() {
 		return "TRANSLATE TO REFERENCED ENTITY INDEX PRIMARY KEYS";
+	}
+
+	/**
+	 * Memoizes the managed target's union for the formula and its clones within a query.
+	 */
+	private static final class ReferencedEntitySuperSet implements Supplier<Bitmap> {
+		/**
+		 * Non-empty primary-key bitmaps captured in scope order, followed by any unused slots.
+		 */
+		private final PersistentRoaringBitmap[] contributions;
+		/**
+		 * Number of non-empty bitmaps in {@link #contributions}.
+		 */
+		private final int contributionCount;
+		/**
+		 * The safely published union of the captured bitmaps after its first use.
+		 */
+		@Nullable private volatile Bitmap bitmap;
+
+		/**
+		 * Retains the captured primary-key bitmaps for a union on first use.
+		 *
+		 * @param contributions non-empty primary-key bitmaps, packed in scope order
+		 * @param contributionCount number of captured bitmaps, at least two
+		 */
+		private ReferencedEntitySuperSet(@Nonnull PersistentRoaringBitmap[] contributions, int contributionCount) {
+			this.contributions = contributions;
+			this.contributionCount = contributionCount;
+		}
+
+		/**
+		 * Builds the union on demand. Concurrent first readers may each combine the same captured bitmaps.
+		 *
+		 * @return referenced entity primary keys present in any scope
+		 */
+		@Nonnull
+		@Override
+		public Bitmap get() {
+			final Bitmap cachedUnion = this.bitmap;
+			if (cachedUnion != null) {
+				return cachedUnion;
+			}
+			PersistentRoaringBitmap union = this.contributions[0];
+			for (int i = 1; i < this.contributionCount; i++) {
+				union = PersistentRoaringBitmap.or(union, this.contributions[i]);
+			}
+			final Bitmap result = new BaseBitmap(union);
+			this.bitmap = result;
+			return result;
+		}
 	}
 
 }

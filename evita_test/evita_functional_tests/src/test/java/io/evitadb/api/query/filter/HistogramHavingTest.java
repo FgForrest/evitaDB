@@ -30,10 +30,12 @@ import io.evitadb.exception.GenericEvitaInternalError;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
 import javax.annotation.Nonnull;
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.util.List;
 import org.junit.jupiter.api.Tag;
 
 import static io.evitadb.api.query.QueryConstraints.attributeEquals;
@@ -84,6 +86,27 @@ class HistogramHavingTest {
 	@Nested
 	@DisplayName("Construction")
 	class ConstructionTest {
+
+		/** Checks both bound positions and every factory arity for non-finite floats and doubles. */
+		@Test
+		@DisplayName("Reject non-finite histogram bounds with a usage error naming the type")
+		void shouldRejectNonFiniteBounds() {
+			for (final Number bound : List.of(
+				Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY,
+				Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY
+			)) {
+				final List<Executable> queries = List.of(
+					() -> histogramHaving("parameterValues", bound, 5),
+					() -> histogramHaving("parameterValues", "value", 1, bound),
+					() -> histogramHaving("parameterValues", bound, 5, groupSelector("weight")),
+					() -> histogramHaving("parameterValues", "value", 1, bound, groupSelector("weight"))
+				);
+				assertAll(queries.stream().map(query -> () -> {
+					final EvitaInvalidUsageException error = assertThrows(EvitaInvalidUsageException.class, query);
+					assertTrue(error.getMessage().contains(bound.getClass().getTypeName()), error::getMessage);
+				}));
+			}
+		}
 
 		@Test
 		@DisplayName("should build via 3-arg factory with classifier and bounds only")
@@ -143,15 +166,29 @@ class HistogramHavingTest {
 			assertSame(selector, constraint.getGroupHaving());
 		}
 
+		/**
+		 * A reference name comes from the application, so every arity refuses a null one instead of dropping the
+		 * filter.
+		 */
 		@Test
-		@DisplayName("should return null when reference name is null across all factory arities")
-		void shouldReturnNullWhenReferenceNameIsNullAcrossAllFactoryArities() {
-			// factory null-guard is what lets call sites pass through conditional filter assembly;
-			// exercise all four arities with a concrete bound type so overload resolution is unambiguous
-			assertNull(histogramHaving(null, 50, 120));
-			assertNull(histogramHaving(null, "name", 50, 120));
-			assertNull(histogramHaving(null, 50, 120, groupSelector("height")));
-			assertNull(histogramHaving(null, "name", 50, 120, groupSelector("height")));
+		@DisplayName("should reject null reference names across all factory arities")
+		void shouldRejectNullReferenceNameAcrossAllFactoryArities() {
+			// Names are mandatory in all four arities, even when optional bounds or children are absent.
+			assertThrows(EvitaInvalidUsageException.class, () -> histogramHaving(null, 50, 120));
+			assertThrows(EvitaInvalidUsageException.class, () -> histogramHaving(null, "name", 50, 120));
+			assertThrows(EvitaInvalidUsageException.class,
+				() -> histogramHaving(null, 50, 120, groupSelector("height")));
+			assertThrows(EvitaInvalidUsageException.class, () -> histogramHaving(null, "name", 50, 120,
+				groupSelector("height")));
+		}
+
+		/**
+		 * A blank histogram name is an application bug that the factory refuses; only the constructor normalises it.
+		 */
+		@Test
+		@DisplayName("should reject an empty histogram name in the factory")
+		void shouldRejectBlankHistogramNameInFactory() {
+			assertThrows(EvitaInvalidUsageException.class, () -> histogramHaving("parameterValues", "", 50, 120));
 		}
 
 		@Test
@@ -165,7 +202,7 @@ class HistogramHavingTest {
 		@DisplayName("should return null from 4-arg factory with histogramName when both bounds are null")
 		void shouldReturnNullFrom4ArgFactoryWithHistogramNameWhenBothBoundsAreNull() {
 			// cast arg-3 to Integer — matches the (String,String,T,T) overload uniquely
-			assertNull(histogramHaving("price-range", "name", (Integer) null, (Integer) null));
+			assertNull(histogramHaving("price-range", "name", null, (Integer) null));
 		}
 
 		@Test
@@ -173,7 +210,7 @@ class HistogramHavingTest {
 		void shouldReturnNullFrom4ArgFactoryWithGroupSelectorWhenBothBoundsAreNull() {
 			// cast bound types to Integer — matches the (String,T,T,FilterConstraint) overload uniquely
 			assertNull(histogramHaving(
-				"price-range", (Integer) null, (Integer) null, groupSelector("height")
+				"price-range", null, (Integer) null, groupSelector("height")
 			));
 		}
 
@@ -182,7 +219,7 @@ class HistogramHavingTest {
 		void shouldReturnNullFrom5ArgFactoryWhenBothBoundsAreNull() {
 			// cast bound types to Integer — matches the full-arity (String,String,T,T,FilterConstraint)
 			assertNull(histogramHaving(
-				"price-range", "name", (Integer) null, (Integer) null, groupSelector("height")
+				"price-range", "name", null, (Integer) null, groupSelector("height")
 			));
 		}
 
@@ -228,12 +265,10 @@ class HistogramHavingTest {
 		@DisplayName("should normalise empty histogram name to null")
 		void shouldNormaliseEmptyHistogramNameToNull() {
 			// empty string must be normalised so downstream consumers only ever see null-or-populated
-			final HistogramHaving viaFactory = histogramHaving("parameterValues", "", 50, 120);
 			final HistogramHaving viaConstructor = new HistogramHaving(
 				"parameterValues", "", new BigDecimal("50"), new BigDecimal("120"), null
 			);
 
-			assertNull(viaFactory.getHistogramName());
 			assertNull(viaConstructor.getHistogramName());
 		}
 
@@ -329,7 +364,7 @@ class HistogramHavingTest {
 		void shouldBeApplicableWithHistogramNameAndOnlyOneBoundSet() {
 			// applicability depends on from/to only — supplying histogramName must not flip the flag;
 			// cast null to Integer to uniquely pick the (String,String,T,T) overload
-			assertTrue(histogramHaving("parameterValues", "basicUnitValue", 50, (Integer) null).isApplicable());
+			assertTrue(histogramHaving("parameterValues", "basicUnitValue", 50, null).isApplicable());
 			assertTrue(histogramHaving("parameterValues", "basicUnitValue", null, 120).isApplicable());
 		}
 
@@ -339,7 +374,7 @@ class HistogramHavingTest {
 			// applicability depends on from/to only — supplying groupSelector must not flip the flag;
 			// cast null to Integer to uniquely pick the (String,T,T,FilterConstraint) overload
 			assertTrue(histogramHaving("parameterValues", 50, null, groupSelector("height")).isApplicable());
-			assertTrue(histogramHaving("parameterValues", (Integer) null, 120, groupSelector("height")).isApplicable());
+			assertTrue(histogramHaving("parameterValues", null, 120, groupSelector("height")).isApplicable());
 		}
 
 		@Test

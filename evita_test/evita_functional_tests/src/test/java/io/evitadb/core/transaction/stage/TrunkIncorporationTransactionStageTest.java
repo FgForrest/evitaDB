@@ -27,14 +27,17 @@ import io.evitadb.api.CommitProgress.CommitVersions;
 import io.evitadb.api.CommitProgressRecord;
 import io.evitadb.api.TransactionContract.CommitBehavior;
 import io.evitadb.core.executor.ObservableExecutorService;
+import io.evitadb.core.transaction.PendingCommitProgressRegistry;
 import io.evitadb.core.transaction.TransactionManager;
 import io.evitadb.core.transaction.stage.TrunkIncorporationTransactionStage.TrunkIncorporationTransactionTask;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.Flow.Subscription;
 import org.junit.jupiter.api.Tag;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -44,6 +47,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -80,7 +84,7 @@ class TrunkIncorporationTransactionStageTest {
 		when(tm.getLastFinalizedCatalogVersion()).thenReturn(10L);
 		// processTransactions returns empty — our target version (20) is past the finalized one, but
 		// the mutation stream yielded nothing (a racing task drained it)
-		when(tm.processTransactions(anyLong(), anyLong(), anyBoolean(), anyBoolean(), any()))
+		when(tm.processTransactions(anyLong(), anyLong(), anyBoolean(), any()))
 			.thenReturn(Optional.empty());
 		final ObservableExecutorService synchronousExecutor = mock(ObservableExecutorService.class);
 		doAnswer(inv -> {
@@ -88,6 +92,7 @@ class TrunkIncorporationTransactionStageTest {
 			return null;
 		}).when(synchronousExecutor).execute(any(Runnable.class));
 		when(tm.getRequestExecutor()).thenReturn(synchronousExecutor);
+		when(tm.getPendingCommitProgressRegistry()).thenReturn(new PendingCommitProgressRegistry());
 
 		final TrunkIncorporationTransactionStage stage = new TrunkIncorporationTransactionStage(
 			tm, 1_000L, (task, ex) -> {}
@@ -121,8 +126,55 @@ class TrunkIncorporationTransactionStageTest {
 	}
 
 	/**
+	 * Trunk incorporation taking up a task is progress towards every record waiting for it. The dangling-commit
+	 * watchdog relies on it to tell a pipeline that is merely slow from one that has stopped, so it must be reported
+	 * before the task is handled.
+	 */
+	@Test
+	@DisplayName("should report pipeline progress when it takes up a task")
+	void shouldReportPipelineProgressWhenTakingUpATask() {
+		final TransactionManager tm = mock(TransactionManager.class);
+		when(tm.getCatalogName()).thenReturn(CATALOG_NAME);
+		when(tm.getLastFinalizedCatalogVersion()).thenReturn(10L);
+		when(tm.processTransactions(anyLong(), anyLong(), anyBoolean(), any()))
+			.thenReturn(Optional.empty());
+		final ObservableExecutorService synchronousExecutor = mock(ObservableExecutorService.class);
+		doAnswer(inv -> {
+			((Runnable) inv.getArgument(0)).run();
+			return null;
+		}).when(synchronousExecutor).execute(any(Runnable.class));
+		when(tm.getRequestExecutor()).thenReturn(synchronousExecutor);
+		when(tm.getPendingCommitProgressRegistry()).thenReturn(new PendingCommitProgressRegistry());
+
+		final TrunkIncorporationTransactionStage stage = new TrunkIncorporationTransactionStage(
+			tm, 1_000L, (task, ex) -> {}
+		);
+		stage.onSubscribe(
+			new Subscription() {
+				@Override
+				public void request(long n) {
+					// the test hands the task over directly
+				}
+
+				@Override
+				public void cancel() {
+					// nothing to cancel
+				}
+			}
+		);
+
+		stage.onNext(
+			new TrunkIncorporationTransactionTask(CATALOG_NAME, 20L, 1, UUID.randomUUID(), new CommitProgressRecord())
+		);
+
+		final InOrder inOrder = inOrder(tm);
+		inOrder.verify(tm).recordPipelineProgress();
+		inOrder.verify(tm).processTransactions(anyLong(), anyLong(), anyBoolean(), any());
+	}
+
+	/**
 	 * The configured `flushFrequencyInMillis` budget has to reach
-	 * {@link TransactionManager#processTransactions(long, long, boolean, boolean, java.util.function.LongConsumer)}
+	 * {@link TransactionManager#processTransactions(long, long, boolean, java.util.function.LongConsumer)}
 	 * in **milliseconds**, because that is the unit its `timeoutMs` argument is compared in (against a
 	 * `System.currentTimeMillis()` delta).
 	 *
@@ -136,7 +188,7 @@ class TrunkIncorporationTransactionStageTest {
 		final TransactionManager tm = mock(TransactionManager.class);
 		when(tm.getCatalogName()).thenReturn(CATALOG_NAME);
 		when(tm.getLastFinalizedCatalogVersion()).thenReturn(10L);
-		when(tm.processTransactions(anyLong(), anyLong(), anyBoolean(), anyBoolean(), any()))
+		when(tm.processTransactions(anyLong(), anyLong(), anyBoolean(), any()))
 			.thenReturn(Optional.empty());
 		final ObservableExecutorService synchronousExecutor = mock(ObservableExecutorService.class);
 		doAnswer(inv -> {
@@ -144,6 +196,7 @@ class TrunkIncorporationTransactionStageTest {
 			return null;
 		}).when(synchronousExecutor).execute(any(Runnable.class));
 		when(tm.getRequestExecutor()).thenReturn(synchronousExecutor);
+		when(tm.getPendingCommitProgressRegistry()).thenReturn(new PendingCommitProgressRegistry());
 
 		final long flushFrequencyInMillis = 1_000L;
 		final TrunkIncorporationTransactionStage stage = new TrunkIncorporationTransactionStage(
@@ -163,7 +216,7 @@ class TrunkIncorporationTransactionStageTest {
 
 		final ArgumentCaptor<Long> timeoutCaptor = ArgumentCaptor.forClass(Long.class);
 		verify(tm).processTransactions(
-			anyLong(), timeoutCaptor.capture(), anyBoolean(), anyBoolean(), any()
+			anyLong(), timeoutCaptor.capture(), anyBoolean(), any()
 		);
 		assertEquals(
 			flushFrequencyInMillis, timeoutCaptor.getValue(),

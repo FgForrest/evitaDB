@@ -23,10 +23,15 @@
 
 package io.evitadb.api.configuration;
 
+import io.evitadb.exception.EvitaInvalidUsageException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import javax.annotation.Nonnull;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static io.evitadb.test.TestTags.CONTRACT;
@@ -41,6 +46,71 @@ import static io.evitadb.test.TestTags.MANAGEMENT;
 @Tag(CONTRACT)
 @Tag(MANAGEMENT)
 class ChangeDataCaptureOptionsTest {
+
+	/**
+	 * Exercises the recent events cache limit through both construction paths.
+	 */
+	@Nested
+	@DisplayName("Recent events cache limit")
+	class CapacityValidationTest {
+
+		/**
+		 * Verifies that the canonical constructor rejects values below the minimum.
+		 *
+		 * @param capacity the rejected capacity
+		 */
+		@ParameterizedTest
+		@ValueSource(ints = {1, 0, -1})
+		@DisplayName("rejects an undersized value in the canonical constructor")
+		void shouldRejectUndersizedCapacityInConstructor(int capacity) {
+			final EvitaInvalidUsageException exception = assertThrows(
+				EvitaInvalidUsageException.class,
+				() -> optionsWithCapacity(capacity)
+			);
+			assertEquals("recentEventsCacheLimit must be at least 2, got " + capacity + ".", exception.getMessage());
+		}
+
+		/**
+		 * Verifies that the builder rejects values below the minimum.
+		 *
+		 * @param capacity the rejected capacity
+		 */
+		@ParameterizedTest
+		@ValueSource(ints = {1, 0, -1})
+		@DisplayName("rejects an undersized value when building")
+		void shouldRejectUndersizedCapacityWhenBuilding(int capacity) {
+			final EvitaInvalidUsageException exception = assertThrows(
+				EvitaInvalidUsageException.class,
+				() -> ChangeDataCaptureOptions.builder().recentEventsCacheLimit(capacity).build()
+			);
+			assertEquals("recentEventsCacheLimit must be at least 2, got " + capacity + ".", exception.getMessage());
+		}
+
+		/**
+		 * Verifies that both construction paths accept the minimum capacity.
+		 */
+		@Test
+		@DisplayName("accepts the minimum capacity in the constructor and builder")
+		void shouldAcceptMinimumCapacity() {
+			assertEquals(2, optionsWithCapacity(2).recentEventsCacheLimit());
+			final ChangeDataCaptureOptions builtOptions =
+				ChangeDataCaptureOptions.builder().recentEventsCacheLimit(2).build();
+			assertEquals(2, builtOptions.recentEventsCacheLimit());
+		}
+
+		/**
+		 * Creates options with the given capacity and default values for the other settings.
+		 *
+		 * @param capacity the capacity to pass to the canonical constructor
+		 * @return the configured options
+		 * @throws EvitaInvalidUsageException if the capacity is below the minimum
+		 */
+		@Nonnull
+		private ChangeDataCaptureOptions optionsWithCapacity(int capacity) {
+			final ChangeDataCaptureOptions defaults = new ChangeDataCaptureOptions();
+			return new ChangeDataCaptureOptions(defaults.enabled(), capacity, defaults.subscriberBufferSize());
+		}
+	}
 
 	@Nested
 	@DisplayName("Default constructor")

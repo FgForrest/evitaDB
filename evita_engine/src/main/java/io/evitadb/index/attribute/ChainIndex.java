@@ -59,6 +59,7 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.index.ChainIndexLea
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.ChainIndexStoragePart;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
+import io.evitadb.utils.VMLayout;
 import lombok.Getter;
 
 import javax.annotation.Nonnull;
@@ -71,6 +72,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.OptionalInt;
 import java.util.PrimitiveIterator.OfInt;
 import java.util.stream.Collectors;
 
@@ -345,8 +347,8 @@ public class ChainIndex implements
 	) {
 		// 0. a chain page is positional and carries no ordering invariant, so the stale leaf-page twin corruption
 		// manifests as duplicate record ids across pages; assert none exists before assembly (fails fast otherwise — the
-		// paged layout never shipped in a released version, so a duplicate is never a production catalog and is not
-		// silently repaired)
+		// paged layout shipped in the 2026.2 line, so a production catalog CAN carry a duplicate, and nothing persisted
+		// says which of the two pages is authoritative, so it is not silently repaired)
 		assertNoDuplicateChainRecords(pages, attributeIndexKey);
 		// 1. assemble the element array 1:1 from the pages (boundary-stable, one leaf per page, dirty=false)
 		final List<LeafPageInput> pageInputs = new ArrayList<>(pages.size());
@@ -432,10 +434,12 @@ public class ChainIndex implements
 	 * Asserts that no record id appears in more than one persisted chain-index leaf page. Unlike the key-ordered paged
 	 * indexes a chain page is positional and carries no ordering invariant to violate, so the stale leaf-page twin
 	 * corruption — a writer race persisting a frozen stale snapshot of a leaf page alongside the page that superseded it
-	 * — manifests instead as DUPLICATE record ids across pages. Because the paged persistence layout has never shipped
-	 * in a released version, no production catalog can carry such a twin; a duplicate is index corruption that is not
-	 * silently repaired but fails fast here with a {@link GenericEvitaInternalError} naming the record id, both
-	 * offending page sequences, the attribute identity and an operator remediation hint.
+	 * — manifests instead as DUPLICATE record ids across pages. The paged persistence layout **has** shipped, in the
+	 * 2026.2 release line, so a production catalog really can carry such a twin. A duplicate is nevertheless index
+	 * corruption that is not silently repaired: nothing in the persisted state says which of the two pages superseded
+	 * the other, and dropping the wrong copy would silently reorder the chain. It fails fast here with a
+	 * {@link GenericEvitaInternalError} naming the record id, both offending page sequences, the attribute identity
+	 * and an operator remediation hint.
 	 *
 	 * @param pages             the persisted leaf pages in ascending logical order
 	 * @param attributeIndexKey the attribute identity of this index (diagnostics)
@@ -693,6 +697,20 @@ public class ChainIndex implements
 		return this.predecessors.isEmpty();
 	}
 
+	/**
+	 * Returns the predecessor the element declares - the primary key it received through
+	 * {@link #upsertPredecessor(ChainableType, int)}, {@link ChainableType#HEAD_PK} for a head - regardless of where
+	 * the element currently sits in the materialized order.
+	 *
+	 * @param primaryKey the primary key of the element
+	 * @return the predecessor primary key the element declares, empty when the element is not part of this index
+	 */
+	@Nonnull
+	public OptionalInt getPredecessorPrimaryKey(int primaryKey) {
+		final Integer predecessor = this.predecessors.get(primaryKey);
+		return predecessor == null ? OptionalInt.empty() : OptionalInt.of(predecessor);
+	}
+
 	@Nonnull
 	@Override
 	public SortedRecordsSupplier getAscendingOrderRecordsSupplier() {
@@ -914,11 +932,11 @@ public class ChainIndex implements
 	 *
 	 * Publishing a staged set HERE — rather than only at the merge — is correct for every path, because of one
 	 * invariant: **a failed flush is never followed by another flush of the same data**. Note that this publish runs
-	 * at COLLECT time, before this flush has written anything (the baseline-capture pass re-enters this pipeline), so
+	 * at COLLECT time, before this flush has written anything, so
 	 * it cannot lean on the previous flush's bytes having landed by now. It does not need to: a flush that fails
 	 * during trunk incorporation SUSPENDS the catalog's transaction processing ({@code TransactionManager.suspend}),
-	 * and a flush that fails on the warm-up path POISONS the collection's buffer
-	 * ({@code WarmUpDataStoreMemoryBuffer.poison}), so every later collect of it refuses deterministically. Those two
+	 * and a flush that fails on the warm-up path makes the catalog UNPUBLISHABLE
+	 * ({@code Catalog.markUnpublishable}), so every later flush of it refuses deterministically. Those two
 	 * are the same invariant in different dresses: after a failed flush no later flush of that data ever runs, so
 	 * nothing can ever diff against the baselines it left behind. A flush that does NOT fail leaves `staged` holding
 	 * exactly the page set it wrote — the baseline the next flush must diff against — regardless of which path staged
@@ -1135,9 +1153,73 @@ public class ChainIndex implements
 		this.dirty.reset();
 	}
 
+	/**
+	 * Returns the heap this index occupies, in bytes — its own object, its dirty flag, the element order-statistic
+	 * array, all three chain maps and the derived-cache layer when one exists.
+	 *
+	 * # What is charged, and what is not
+	 *
+	 * Every boxed `Integer` key and value is charged **in full, at each holder**. A primary key appearing in
+	 * {@link #chains}, {@link #predecessors} and {@link #successorsByPredecessor} is therefore counted three times.
+	 * That is deliberate: whether the JVM hands back a cached box depends on `-XX:AutoBoxCacheMax`, so a figure that
+	 * deduplicated them would answer differently on two JVMs holding identical data.
+	 *
+	 * - {@link #chains} values are {@link ChainDescriptor} records — a length and an {@link ElementState}, whose enum
+	 *   constants are JVM-wide and contribute their slot alone.
+	 * - {@link #successorsByPredecessor} values are charged in full; every bucket is constructed here and dropped the
+	 *   moment it empties, so none is shared with another structure.
+	 * - {@link #chainIndexChanges} prices only its own fields — the back-reference to this index is never followed.
+	 * - {@link #referenceKey} and {@link #attributeIndexKey} contribute their slot: both belong to the enclosing
+	 *   {@code AttributeIndex}, which hands them to every sub-index under it.
+	 * - {@link #pageStreamRegistry} is excluded: single-writer flush bookkeeping carried by reference across commits,
+	 *   not index content.
+	 *
+	 * Like every walk over the element tree and the maps this is `O(elements)` rather than `O(1)`, so it belongs to
+	 * the index detail call and must never be called from a query path.
+	 *
+	 * @return the owned heap footprint in bytes, including alignment padding
+	 */
+	public long getHeapSizeInBytes() {
+		final VMLayout layout = VMLayout.current();
+		final long boxedInteger = layout.sizeOfObject(Integer.BYTES);
+		// a ChainDescriptor is a record holding a length and an ElementState slot; the enum constant behind it is the
+		// JVM's, one per value for the whole process
+		final long chainDescriptor = layout.sizeOfObject(Integer.BYTES + layout.referenceSize());
+		// id, then the elements / chains / predecessors / successorsByPredecessor / dirty / referenceKey /
+		// attributeIndexKey / chainIndexChanges / pageStreamRegistry slots
+		long size = layout.sizeOfObject(Long.BYTES + 9L * layout.referenceSize())
+			+ this.dirty.getHeapSizeInBytes()
+			+ this.elements.getHeapSizeInBytes()
+			+ this.chains.getHeapSizeInBytes(key -> boxedInteger, value -> chainDescriptor)
+			+ this.predecessors.getHeapSizeInBytes(key -> boxedInteger, value -> boxedInteger)
+			+ this.successorsByPredecessor.getHeapSizeInBytes(
+				key -> boxedInteger, TransactionalBitmap::getHeapSizeInBytes
+			);
+		// read once - a warm-up flush resets the changes under a management reader, so a second read may see `null`
+		final ChainIndexChanges theChainIndexChanges = this.chainIndexChanges;
+		if (theChainIndexChanges != null) {
+			size += theChainIndexChanges.getHeapSizeInBytes();
+		}
+		return size;
+	}
+
 	@Override
 	public ChainIndexChanges createLayer() {
 		return new ChainIndexChanges(this);
+	}
+
+	/**
+	 * The chain data this index writes lives in contained transactional structures that journal their own writes, and
+	 * the lazily created {@link #chainIndexChanges} helper the delegate branch installs journals its own memoized
+	 * caches through the {@link io.evitadb.core.transaction.memory.Snapshotable} contract it already implements.
+	 * Instantiating that helper inside a rolled-back mutation is harmless — it holds nothing but rebuildable caches,
+	 * so the installed instance is indistinguishable from the `null` slot it replaced.
+	 *
+	 * @return always `true` — see above
+	 */
+	@Override
+	public boolean supportsWarmUpRollback() {
+		return true;
 	}
 
 	@Override
@@ -1165,7 +1247,7 @@ public class ChainIndex implements
 		// publish point on the transactional path only; it is not the only one — a staged set that never reaches a merge
 		// (the warm-up path has no merge at all) is published by the next flush instead, see `publishPreviousFlush`. (No
 		// discard counterpart is needed: a pre-flush abort never stages, and a failed flush suspends this catalog's
-		// transaction processing — on the warm-up path it poisons the collection's buffer instead, the same invariant
+		// transaction processing — on the warm-up path it marks the catalog unpublishable instead, the same invariant
 		// in another dress — so no later flush ever diffs against the baseline a failed one left behind; restart
 		// rebuilds a clean registry from disk.)
 		this.pageStreamRegistry.publishStaged();
@@ -1543,7 +1625,11 @@ public class ChainIndex implements
 
 	/**
 	 * Reads the contiguous block `[startPos, startPos + length)` from {@link #elements} element-by-element. Used on the
-	 * hot relocation path to avoid {@link TransactionalUnorderedIntArray#getSubArray} flattening the entire array.
+	 * hot relocation path to read only the records being moved.
+	 *
+	 * @param startPos position of the first record
+	 * @param length number of records to read
+	 * @return the records in logical order
 	 */
 	@Nonnull
 	private int[] readBlock(int startPos, int length) {

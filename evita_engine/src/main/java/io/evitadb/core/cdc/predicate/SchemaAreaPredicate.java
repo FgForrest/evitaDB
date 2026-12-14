@@ -75,8 +75,7 @@ public final class SchemaAreaPredicate extends AreaPredicate {
 				schemaPredicate.and(classifierTypePredicate);
 		}
 		if (!ArrayUtils.isEmpty(schemaSite.containerName())) {
-			final MutationPredicate classifierNamePredicate = schemaSite.containerName().length == 1 ?
-				new SingleContainerNamePredicate(this.context, schemaSite.containerName()[0]) :
+			final MutationPredicate classifierNamePredicate =
 				new ContainerNamePredicate(this.context, schemaSite.containerName());
 			schemaPredicate = schemaPredicate == null ? classifierNamePredicate : schemaPredicate.and(classifierNamePredicate);
 		}

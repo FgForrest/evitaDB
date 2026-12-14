@@ -28,7 +28,10 @@ import com.esotericsoftware.kryo.Serializer;
 import com.esotericsoftware.kryo.io.Input;
 import com.esotericsoftware.kryo.io.Output;
 import io.evitadb.spi.store.engine.EnginePersistenceService;
+import io.evitadb.spi.store.engine.model.CatalogFolderBinding;
+import io.evitadb.spi.store.engine.model.CatalogFolderId;
 import io.evitadb.spi.store.engine.model.EngineState;
+import io.evitadb.spi.store.engine.model.RetiredFolder;
 import io.evitadb.store.model.reference.LogFileRecordReference;
 import io.evitadb.store.shared.model.FileLocation;
 import io.evitadb.utils.Assert;
@@ -45,13 +48,22 @@ import java.time.OffsetDateTime;
  * - Introduction timestamp
  * - WAL file reference
  * - Active, inactive, read-only, and missing catalogs
+ * - Catalog-to-folder bindings and retired folders awaiting deletion
+ * - A reserved section that is always written empty and skipped on read
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
 public class EngineStateSerializer extends Serializer<EngineState> {
 
+	/**
+	 * Persists the engine snapshot so boot can reopen the bound folders and drain retired ones.
+	 *
+	 * @param kryo        serializer for nested objects
+	 * @param output      output for the bootstrap payload
+	 * @param engineState engine snapshot to persist
+	 */
 	@Override
-	public void write(Kryo kryo, Output output, EngineState engineState) {
+	public void write(@Nonnull Kryo kryo, @Nonnull Output output, @Nonnull EngineState engineState) {
 		// Write basic engine state properties
 		output.writeVarInt(engineState.storageProtocolVersion(), true);
 		output.writeVarLong(engineState.version(), true);
@@ -100,11 +112,37 @@ public class EngineStateSerializer extends Serializer<EngineState> {
 		for (String catalogName : engineState.missingCatalogs()) {
 			output.writeString(catalogName);
 		}
+
+		// Write the name-to-folder bindings — the engine state's sole authority for where a catalog's data lives
+		output.writeVarInt(engineState.catalogFolders().length, true);
+		for (final CatalogFolderBinding binding : engineState.catalogFolders()) {
+			output.writeString(binding.catalogName());
+			output.writeString(binding.folderId().id());
+		}
+
+		// Write the tombstones — folders no catalog points at any more, awaiting deletion
+		output.writeVarInt(engineState.retiredFolders().length, true);
+		for (final RetiredFolder retiredFolder : engineState.retiredFolders()) {
+			output.writeString(retiredFolder.catalogName());
+			output.writeString(retiredFolder.folderId().id());
+		}
+
+		// Write the reserved section, always empty. Engine states written earlier under this serial version carry
+		// it and must stay readable, so it stays in the layout until the next serial version change drops it.
+		output.writeVarInt(0, true);
 	}
 
+	/**
+	 * Reconstructs the snapshot from the bootstrap payload, preserving the tokens needed on boot.
+	 *
+	 * @param kryo   serializer for nested objects
+	 * @param input  input carrying the bootstrap payload
+	 * @param aClass type supplied by Kryo
+	 * @return persisted engine snapshot
+	 */
 	@Nonnull
 	@Override
-	public EngineState read(Kryo kryo, Input input, Class<? extends EngineState> aClass) {
+	public EngineState read(@Nonnull Kryo kryo, @Nonnull Input input, @Nonnull Class<? extends EngineState> aClass) {
 		// Read basic engine state properties
 		final int storageProtocolVersion = input.readVarInt(true);
 		final long version = input.readVarLong(true);
@@ -151,13 +189,36 @@ public class EngineStateSerializer extends Serializer<EngineState> {
 			readOnlyCatalogs[i] = input.readString();
 		}
 
-		// Read missing catalogs. The backward-compatible serializer handles the legacy format where this section is
-		// absent — readers of this serializer always see the new tail present because the writer above always emits
-		// it.
+		// Read missing catalogs. The backward-compatible serializers handle the legacy formats where this section
+		// and the folder sections below are absent — readers of this serializer always see every tail present
+		// because the writer above always emits them.
 		final int missingCatalogsCount = input.readVarInt(true);
 		final String[] missingCatalogs = new String[missingCatalogsCount];
 		for (int i = 0; i < missingCatalogsCount; i++) {
 			missingCatalogs[i] = input.readString();
+		}
+
+		// Read the name-to-folder bindings
+		final int catalogFoldersCount = input.readVarInt(true);
+		final CatalogFolderBinding[] catalogFolders = new CatalogFolderBinding[catalogFoldersCount];
+		for (int i = 0; i < catalogFoldersCount; i++) {
+			final String catalogName = input.readString();
+			catalogFolders[i] = new CatalogFolderBinding(catalogName, new CatalogFolderId(input.readString()));
+		}
+
+		// Read the tombstones
+		final int retiredFoldersCount = input.readVarInt(true);
+		final RetiredFolder[] retiredFolders = new RetiredFolder[retiredFoldersCount];
+		for (int i = 0; i < retiredFoldersCount; i++) {
+			final String catalogName = input.readString();
+			retiredFolders[i] = new RetiredFolder(catalogName, new CatalogFolderId(input.readString()));
+		}
+
+		// Skip the reserved section (see write); each entry is a name followed by a number
+		final int reservedCount = input.readVarInt(true);
+		for (int i = 0; i < reservedCount; i++) {
+			input.readString();
+			input.readVarInt(true);
 		}
 
 		// Create and return a new EngineState with the read values
@@ -169,7 +230,9 @@ public class EngineStateSerializer extends Serializer<EngineState> {
 			activeCatalogs,
 			inactiveCatalogs,
 			readOnlyCatalogs,
-			missingCatalogs
+			missingCatalogs,
+			catalogFolders,
+			retiredFolders
 		);
 	}
 }

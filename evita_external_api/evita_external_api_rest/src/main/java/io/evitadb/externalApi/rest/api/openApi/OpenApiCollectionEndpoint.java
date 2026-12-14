@@ -28,6 +28,7 @@ import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.core.Evita;
 import io.evitadb.externalApi.configuration.HeaderOptions;
+import io.evitadb.externalApi.http.MimeTypes;
 import io.evitadb.externalApi.rest.api.catalog.dataApi.model.header.EndpointHeaderDescriptor;
 import io.evitadb.externalApi.rest.api.catalog.dataApi.resolver.endpoint.CollectionRestHandlingContext;
 import io.evitadb.externalApi.rest.api.openApi.OpenApiEndpointParameter.ParameterLocation;
@@ -90,7 +91,11 @@ public class OpenApiCollectionEndpoint extends OpenApiEndpoint<CollectionRestHan
 		@Nonnull OpenApiSimpleType successResponse,
 		@Nonnull Function<CollectionRestHandlingContext, RestEndpointHandler<CollectionRestHandlingContext>> handlerBuilder
 	) {
-		super(method, path, localized, operationId, description, deprecationNotice, parameters, requestBody, successResponse, handlerBuilder);
+		super(
+			method, path, localized, operationId, description, deprecationNotice, parameters, requestBody,
+			successResponse,
+			handlerBuilder, MimeTypes.APPLICATION_JSON, MimeTypes.APPLICATION_JSON
+		);
 		this.catalogSchema = catalogSchema;
 		this.entitySchema = entitySchema;
 	}

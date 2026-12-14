@@ -54,8 +54,12 @@ The visualization mirrors the structure of the summary itself:
 2. The calculation respects every filter constraint placed outside the
    [`userFilter`](../filtering/behavioral.md#user-filter) container.
 3. The default relation between options within a group is logical disjunction (logical OR), unless changed.
-4. The default relation between options in different groups / references is logical conjunction (logical AND),
-   unless changed.
+4. The default relation between options in different groups of the same reference is logical conjunction
+   (logical AND), unless changed.
+5. Options of different references are always combined by logical conjunction (logical AND), because the
+   [`userFilter`](../filtering/behavioral.md#user-filter) combines its constraints the way
+   [`and`](../filtering/logical.md#and) does. The relation between groups applies only between the groups of one
+   reference.
 
 <Note type="info">
 
@@ -63,7 +67,25 @@ You can change the default calculation relations with [`facetCalculationRules`](
 require part of the query. The historical `facet*` naming is kept on the four behaviour-altering constraints
 (`facetGroupsConjunction`, `facetGroupsDisjunction`, `facetGroupsNegation`, `facetGroupsExclusivity`,
 `facetCalculationRules`) for backwards compatibility — they apply to references regardless of the
-constraint's name.
+constraint's name. A `facetGroups*` constraint naming a reference that the queried entity type doesn't have makes
+the query fail.
+
+</Note>
+
+<Note type="question">
+
+<NoteTitle toggles="true">
+
+##### Can I combine options of different references by logical OR?
+</NoteTitle>
+
+Not yet. Neither [`facetCalculationRules`](#facet-calculation-rules) nor the `facetGroups*` constraints change the
+relation between references: selecting a brand and a parameter value always returns only the entities that have
+both, even when every group of both references is set to logical disjunction (logical OR).
+
+A new relation level that combines the options of a group with the selections of all other references by logical
+OR is proposed in [issue #1698](https://github.com/FgForrest/evitaDB/issues/1698). If your filter needs it, vote
+for the issue with a 👍 reaction and describe your use case there — it helps us prioritize it.
 
 </Note>
 
@@ -91,7 +113,9 @@ referenceSummary(
         <p>optional argument of type <LS to="j,e,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/FacetStatisticsDepth.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/FacetStatisticsDepth.cs</SourceClass></LS>
             controlling how deep the per-option statistics go:</p>
         <p>
-        - **COUNTS** *(default, implicit)*: each option carries only the number of returned entities that contain it
+        - **COUNTS** *(default, implicit)*: each option carries only the number of entities that contain it, out of
+            the entities the query returns without its [`userFilter`](../filtering/behavioral.md#user-filter) part
+            (the number of entities that don't contain it, in a [negated](#facet-groups-negation) group)
         - **IMPACT**: each non-selected option additionally carries an impact prediction (`matchCount`,
             `difference`, `hasSense`) showing what would happen if the user selected it; affected by
             [conjunction](#facet-groups-conjunction), [disjunction](#facet-groups-disjunction),
@@ -171,13 +195,16 @@ referenceSummary(
 <LS to="e,j,r,c">
 
 The <LS to="j,e,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/ReferenceSummary.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/ReferenceSummary.cs</SourceClass></LS>
-requirement triggers the calculation of the <LS to="j,e,r"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/extraResult/ReferenceSummary.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/ExtraResults/ReferenceSummary.cs</SourceClass></LS>
-extra result. The summary is **always computed as a side effect of the main entity query** and respects the same
+requirement triggers the calculation of the <LS to="j,e,r">
+<SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/extraResult/ReferenceSummary.java</SourceClass></LS>
+<LS to="c"><SourceClass>EvitaDB.Client/Models/ExtraResults/FacetSummary.cs</SourceClass></LS> extra result.
+The summary is **always computed as a side effect of the main entity query** and respects the same
 filtering scope as the main result (excluding the [`userFilter`](../filtering/behavioral.md#user-filter) part). It
 covers every reference whose schema marks it as `faceted`. Per-reference overrides — different fetch / filter /
 ordering settings or different histogram requirements — can be supplied with
 [`referenceSummaryOfReference`](#reference-summary-of-reference); the per-reference constraint **completely
-replaces** the matching configuration from a generic `referenceSummary` rather than merging with it.
+replaces** the generic `referenceSummary` for the reference it names rather than merging with it, so it has to
+define all of its own requirements. The generic constraint keeps governing every other faceted reference.
 
 </LS>
 
@@ -244,8 +271,9 @@ groups (the reference lacks group information), the summary contains a single gr
 #### 2nd tier: reference group
 
 A reference group lists every [reference option](#3rd-tier-reference-option) available for the given group /
-reference combination. It also carries a `count` of all entities in the current query result that match at least
-one option in the group / reference.
+reference combination. It also carries a `count` of all entities in the current query result, excluding the effect
+of the [`userFilter`](../filtering/behavioral.md#user-filter) part, that match at least one option in the group /
+reference.
 <LS to="e,j,c,r">
 Optionally, it includes the body of the group entity if the [`entityGroupFetch`](#entity-group-fetch) requirement
 is specified.
@@ -262,6 +290,13 @@ This group sits on the summary as a `nonGroupedStatistics` property.
 This group is returned as a single group inside the reference.
 </LS>
 
+The group belongs to the reference, not to the option: an option referenced under several groups — or under a group
+by some entities and without one by others — is listed in each of these groups. Each of these entries counts the
+entities referencing the option under its own group (in a negated group, the entities that don't reference it under
+that group), so the entries of one option may show different counts, and an entry whose count is zero is left out. Selecting the option selects it in all of its groups (see
+[facet groups belong to references](../filtering/references.md#facet-groups-belong-to-references)), so the impact of
+every entry predicts the same selection.
+
 #### 3rd tier: reference option
 
 A reference option contains the per-option statistics:
@@ -269,8 +304,13 @@ A reference option contains the per-option statistics:
 <dl>
   <dt>count</dt>
   <dd>
-    The number of entities in the current query result (including user-filter constraints) that have this option
-    (i.e. reference an entity with this primary key).
+    The number of entities in the current query result, excluding the effect of the
+    [`userFilter`](../filtering/behavioral.md#user-filter) part, that have this option (i.e. reference an entity
+    with this primary key).
+
+    In a group the query negates — by [`facetGroupsNegation`](#facet-groups-negation) at either level, or by
+    NEGATION set as the default in [`facetCalculationRules`](#facet-calculation-rules) — the count is the number of
+    those entities that **don't** have the option.
   </dd>
   <dt>requested</dt>
   <dd>
@@ -557,9 +597,8 @@ histogramStatistics(
     <dt>argument:int!</dt>
     <dd>
         mandatory `requestedBucketCount` — the desired number of histogram columns to compute. Pick a value that
-        matches the pixel width of the histogram widget in the UI; typical values are **10–50**. The actual bucket
-        count may be lower under `OPTIMIZED` (empty buckets dropped) and under `EQUALIZED` / `EQUALIZED_OPTIMIZED`
-        (a value held by many entities collapses several quantile intervals into one), but never higher.
+        matches the pixel width of the histogram widget in the UI. Typical values are **10–50**. The actual bucket
+        count can be lower than requested, depending on the behavior and the data.
     </dd>
     <dt>argument:enum(STANDARD|OPTIMIZED|EQUALIZED|EQUALIZED_OPTIMIZED)?</dt>
     <dd>
@@ -569,7 +608,8 @@ histogramStatistics(
         controlling how the bucket boundaries are placed and whether empty buckets are kept:</p>
 
         <p>
-        - **STANDARD**: exactly `requestedBucketCount` equal-width buckets, including empty ones
+        - **STANDARD** uses an equal-width grid with up to `requestedBucketCount` buckets, including empty ones.
+          A single-value span produces one bucket. A narrow span at the indexed precision can also reduce the count.
         - **OPTIMIZED**: same as `STANDARD`, but empty buckets are removed for a denser display (actual count ≤
             requested)
         - **EQUALIZED**: **frequency-equalised** boundaries (each bucket ends up with roughly the same number of
@@ -582,8 +622,17 @@ histogramStatistics(
     </dd>
     <dt>requireConstraint:entityFetch?</dt>
     <dd>
-        optional fetch describing how richly the **referenced (option) entities** that contributed to the histogram
-        should be loaded; mirrors the standard [`entityFetch`](fetching.md#entity-fetch)
+        optional fetch describing how richly the two **boundary entities** of the histogram - the referenced
+        (option) entities anchoring its minimum and its maximum - are loaded. Without it they carry only their
+        identity and standard metadata. Both are returned when an entity can be loaded for each bound, otherwise
+        neither is.
+        Each bound prefers a referenced entity at that value that one of the entities counted by the histogram
+        references; when there is none, it picks among all candidates at that value. If the preferred entity cannot
+        be loaded, the bound takes the pick among all candidates instead.
+        Candidates are ranked by the query's `scope(...)` order, with entities outside the searched scopes last, and
+        then by the summary's facet ordering, or by the lowest primary key when the summary orders none.
+        In EvitaQL, place [`entityFetch`](fetching.md#entity-fetch) before or after the index names.
+        When the fetch comes before the names, the optional behavior may appear on either side of the fetch.
     </dd>
     <dt>argument:string!+</dt>
     <dd>
@@ -600,14 +649,23 @@ require constraint can only appear as a child of [`referenceSummary`](#reference
 `parameterValues` and the bucketed index is `intervalParameterValues`, you get one histogram per parameter group
 (*height*, *weight*, *thickness*, …) inside the corresponding reference group of the summary.
 
+An unwrapped summary computes one histogram per group using the references of entities from all searched scopes.
+Wrap the summary in [`inScope`](behavioral.md#in-scope) to compute histograms from references of matching entities
+in the named scope. The [histogram baseline rules](../filtering/behavioral.md#how-userfilter-shapes-predictions) apply.
+Each named histogram of a reference can be requested for one scope set per query. Requests for the same named
+histogram with different scope sets are rejected. A histogram is computed only for a reference that defines it in
+every scope the histogram covers: a reference-specific summary rejects the query otherwise, and a generic summary
+skips such a reference and rejects a histogram name that no reference qualifies for. Wrap the summary in `inScope`
+to request a histogram defined in one scope only.
+
 The numeric value plotted in each bucket comes from the `valueExpression` declared on the reference schema's
 bucketed index (typically a numeric attribute on the reference or its referenced entity, such as `basicUnitValue`).
 The output histogram exposes:
 
-- the catalog-wide `[min, max]` span of the underlying value (the slider's outer handles)
+- the `[min, max]` span of the underlying value within the histogram's scopes (the slider's outer handles)
 - the bucket list with `threshold` (lower bound, inclusive), `occurrences` and `relativeFrequency`
-- a `requested` flag per bucket indicating whether it intersects an active
-  [`histogramHaving`](../filtering/references.md#histogram-having) range carrier
+- a `requested` flag that is true when the bucket's threshold is within the inclusive range set by an applicable
+  [`histogramHaving`](../filtering/references.md#histogram-having). With no applicable range, every bucket is requested.
 
 <Note type="info">
 
@@ -625,9 +683,10 @@ present different slices of the same underlying value.
 
 </Note>
 
-The `[min, max]` span is computed by **peeling out** every value-range carrier under `userFilter` — both
-`histogramHaving` and `attributeBetween` siblings — so moving a slider does not contract its own outer handles and
-sibling sliders in the same family also keep their catalog-wide spans. See
+The `[min, max]` span is computed by **peeling out** every value-range carrier under `userFilter` - both
+`histogramHaving` and `attributeBetween` siblings - so moving a slider does not contract its own outer handles, and
+sibling sliders in the same family keep their spans over the histogram's scopes. Everything else still narrows the
+span: the mandatory filter, the other `userFilter` constraints and the scopes the histogram covers. See
 [the peel-by-family rule in behavioral filtering](../filtering/behavioral.md#how-userfilter-shapes-predictions)
 for the full matrix.
 
@@ -724,10 +783,32 @@ referenceSummaryOfReference(
 
 The <LS to="e,j,r"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/ReferenceSummaryOfReference.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/ReferenceSummaryOfReference.cs</SourceClass></LS>
 requirement either stands alone (when only one reference needs a summary) or coexists with a generic
-[`referenceSummary`](#reference-summary) to **override its baseline for that single reference**. The override is
-total: every constraint on the per-reference variant replaces the matching constraint from the generic one — they
-are never merged. This pattern lets you keep a one-line generic baseline and customise only the references that
-need it.
+[`referenceSummary`](#reference-summary) to **override its baseline for that single reference**. The override
+covers everything except histograms: no setting written on the generic constraint reaches the reference the
+per-reference variant names, so that variant has to define all of its own requirements. The generic constraint keeps
+governing every reference that has no per-reference variant, which is what lets you keep a one-line generic baseline
+and customise only the references that need it.
+
+Histograms are the exception. A [`histogramStatistics`](#histogram-statistics) of the generic constraint is still
+computed for a reference that has a per-reference variant, if the reference defines that histogram. Every histogram
+of a reference - whether the generic constraint or the per-reference variant requests it - uses the per-reference
+variant's facet ordering, group filter and group fetch when the reference has one, and keeps its own scopes and its
+own boundary `entityFetch`.
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### What happens to a requirement I don't repeat on the per-reference variant?
+</NoteTitle>
+
+It is simply not computed for that reference. Nothing crosses over from the generic constraint — no `entityFetch`,
+no `entityGroupFetch`, no `filterBy` / `filterGroupBy` and no `orderBy` / `orderGroupBy` — so a
+`referenceSummaryOfReference` carrying no `entityFetch` returns bare entity references even when the generic
+`referenceSummary` beside it asks for attributes. The only exception is a `histogramStatistics` of the generic
+constraint, described above.
+
+</Note>
 
 Let's display the reference summary for products in the *e-readers* category, but compute it only for the `brand`
 and `parameterValues` references. Options inside `brand` should be ordered alphabetically by name; options inside
@@ -826,15 +907,28 @@ facetGroupsConjunction(
     <dd>
         <p>**Default: `WITH_DIFFERENT_FACETS_IN_GROUP`**</p>
         <p>Optional enumeration argument specifying whether the relationship type should be applied to options at
-        a particular level (within the same reference group, or to options in different reference groups /
-        references).</p>
+        a particular level (within the same reference group, or to options in different groups of the same
+        reference).</p>
     </dd>
     <dt>filterConstraint:filterBy</dt>
     <dd>
         Optional filter constraint that selects one or more reference groups whose options will be combined with
         logical AND instead of the default logical OR.
 
-        If the filter is not defined, the behaviour applies to all groups of a given reference in the summary.
+        If the filter is not defined, the behaviour applies to all groups of a given reference, including the
+        options that belong to no group.
+
+        A filter that cannot be evaluated makes the query fail: a filter on a reference that has no group type,
+        a filter on a group type not managed by evitaDB that targets anything other than the group primary keys
+        (the `entityPrimaryKey*` constraints, also inside `and`, `or` and `not`), or a filter on a group attribute
+        that is not filterable.
+
+        The groups are searched in the scopes of the query. A [`scope`](../filtering/constant.md#scope) constraint at
+        the root of the filter narrows them, as it does in [`groupHaving`](../filtering/references.md#group-having):
+        `filterBy(scope(LIVE), attributeEquals("op", "AND"))` selects only live groups, and the attribute needs
+        to be filterable in the live scope alone. An [`inScope`](../filtering/behavioral.md#in-scope) container
+        restricts only the groups of its scope and lets the groups of the other scope through, so inside this filter
+        it selects every group of the other scope.
     </dd>
 </dl>
 
@@ -919,10 +1013,16 @@ facetGroupsDisjunction(
     </dd>
     <dt>argument:enum(WITH_DIFFERENT_FACETS_IN_GROUP|WITH_DIFFERENT_GROUPS)</dt>
     <dd>
-        <p>**Default: `WITH_DIFFERENT_FACETS_IN_GROUP`**</p>
+        <p>**Default: `WITH_DIFFERENT_GROUPS`**</p>
         <p>Optional enumeration argument specifying whether the relationship type should be applied to options at
-        a particular level (within the same reference group, or to options in different reference groups /
-        references).</p>
+        a particular level (within the same reference group, or to options in different groups of the same
+        reference).</p>
+        <p>This is the one constraint of the four whose default is `WITH_DIFFERENT_GROUPS`, and it defaults there
+        for the same reason the others default to `WITH_DIFFERENT_FACETS_IN_GROUP`: a constraint defaults to the
+        level at which it changes something. Disjunction is already the
+        [system default](#default-reference-calculation-rules) *within* a group, so at that level the constraint
+        does nothing unless [`facetCalculationRules`](#facet-calculation-rules) has changed the within-group
+        default first — which is a legitimate use, just not the common one.</p>
     </dd>
     <dt>filterConstraint:filterBy</dt>
     <dd>
@@ -930,7 +1030,13 @@ facetGroupsDisjunction(
         logical disjunction (logical OR) with options from different groups instead of the default logical
         conjunction (logical AND).
 
-        If the filter is not defined, the behaviour applies to all groups of a given reference in the summary.
+        If the filter is not defined, the behaviour applies to all groups of a given reference, including the
+        options that belong to no group.
+
+        A filter that cannot be evaluated makes the query fail: a filter on a reference that has no group type,
+        a filter on a group type not managed by evitaDB that targets anything other than the group primary keys
+        (the `entityPrimaryKey*` constraints, also inside `and`, `or` and `not`), or a filter on a group attribute
+        that is not filterable.
     </dd>
 </dl>
 
@@ -1008,8 +1114,8 @@ facetGroupsNegation(
     <dd>
         <p>**Default: `WITH_DIFFERENT_FACETS_IN_GROUP`**</p>
         <p>Optional enumeration argument specifying whether the relationship type should be applied to options at
-        a particular level (within the same reference group, or to options in different reference groups /
-        references).</p>
+        a particular level (within the same reference group, or to options in different groups of the same
+        reference).</p>
     </dd>
     <dt>filterConstraint:filterBy</dt>
     <dd>
@@ -1017,7 +1123,13 @@ facetGroupsNegation(
         returning items that reference the entity in question, the result returns items that **do not** reference
         it.
 
-        If the filter is not defined, the behaviour applies to all groups of a given reference in the summary.
+        If the filter is not defined, the behaviour applies to all groups of a given reference, including the
+        options that belong to no group.
+
+        A filter that cannot be evaluated makes the query fail: a filter on a reference that has no group type,
+        a filter on a group type not managed by evitaDB that targets anything other than the group primary keys
+        (the `entityPrimaryKey*` constraints, also inside `and`, `or` and `not`), or a filter on a group attribute
+        that is not filterable.
     </dd>
 </dl>
 
@@ -1027,10 +1139,23 @@ reference the entity in question, the query returns items that don't.
 
 <Note type="info">
 
+<NoteTitle toggles="true">
+
+##### Does it matter which level I set the negation at?
+</NoteTitle>
+
 As long as the other argument stays at the system default, it doesn't matter whether you set NEGATION at the level
 within the same reference group or between different groups: by [De Morgan's
 laws](https://en.wikipedia.org/wiki/De_Morgan%27s_laws) the result is the same (`!a && !b` is equivalent to
 `!(a || b)`).
+
+Because the two are equivalent, evitaDB honours a `facetGroupsNegation` at **both** levels regardless of which one
+you wrote, so the level you pick cannot change the answer. When you write one `facetGroupsNegation` for each level,
+both of them apply: a group is negated when the filter of either of them selects it. This is the single exception to
+the rule that the two levels are orthogonal, and it exists only because negation is the one relation for which they
+provably are not.
+If [`facetCalculationRules`](#facet-calculation-rules) moves the other level away from its system default the
+equivalence no longer holds, and a query that changes the defaults should state the level it means.
 
 </Note>
 
@@ -1103,14 +1228,21 @@ facetGroupsExclusivity(
     <dd>
         <p>**Default: `WITH_DIFFERENT_FACETS_IN_GROUP`**</p>
         <p>Optional enumeration argument specifying whether the relationship type should be applied to options at
-        a particular level (within the same reference group, or to options in different reference groups /
-        references).</p>
+        a particular level (within the same reference group, or to options in different groups of the same
+        reference).</p>
     </dd>
     <dt>filterConstraint:filterBy</dt>
     <dd>
         Optional filter constraint that selects one or more reference groups whose options are mutually exclusive.
 
-        If the filter is not defined, the behaviour applies to all groups of a given reference in the summary.
+        If the filter is not defined, the behaviour applies to all groups of a given reference, including the
+        options that belong to no group. Either way, the relation changes only the reference summary, never the
+        query result.
+
+        A filter that cannot be evaluated makes the query fail, even though the relation does not affect the query
+        result: a filter on a reference that has no group type, a filter on a group type not managed by evitaDB that
+        targets anything other than the group primary keys (the `entityPrimaryKey*` constraints, also inside `and`,
+        `or` and `not`), or a filter on a group attribute that is not filterable.
     </dd>
 </dl>
 
@@ -1121,7 +1253,8 @@ more than one, the system falls back to the [system defaults](#default-reference
 within the same group, logical AND between different groups).
 
 The [impact statistics](#3rd-tier-reference-option) are calculated for the situation in which only this particular
-option is selected and no others in the same group / different groups are.
+option is selected and no others in the same group / different groups of the same reference are. The selected options
+of other references and the other constraints of the `userFilter` stay as they are.
 
 <Note type="info">
 
@@ -1190,15 +1323,19 @@ facetCalculationRules(
     </dd>
     <dt>argument:enum(DISJUNCTION|CONJUNCTION|NEGATION|EXCLUSIVITY)!</dt>
     <dd>
-        Mandatory argument specifying the default relationship behaviour for options between different reference
-        groups or references. You can change the default logical conjunction (logical AND) to a different value.
+        Mandatory argument specifying the default relationship behaviour for options between different groups of
+        the same reference. You can change the default logical conjunction (logical AND) to a different value.
+        Options of different references are always combined by logical conjunction (logical AND).
     </dd>
 </dl>
 
 The <LS to="j,e,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/FacetCalculationRules.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/FacetCalculationRules.cs</SourceClass></LS>
 requirement changes the [default behaviour](#default-reference-calculation-rules) of the reference summary
 calculation to the specified logical operators. The first argument sets the default relationship for options within
-the same reference group; the second sets it for options between different groups or references.
+the same reference group; the second sets it for options between different groups of the same reference. Options of
+different references are always combined by logical conjunction (logical AND), whatever the second argument is,
+because the [`userFilter`](../filtering/behavioral.md#user-filter) combines its constraints the way
+[`and`](../filtering/logical.md#and) does.
 
 **Supported logical operators:**
 
@@ -1235,6 +1372,11 @@ the same reference group; the second sets it for options between different group
         different groups: by [De Morgan's laws](https://en.wikipedia.org/wiki/De_Morgan%27s_laws) the result is the
         same (`!a && !b` is equivalent to `!(a || b)`).
 
+        NEGATION within the same reference group takes effect only together with CONJUNCTION or NEGATION between
+        different groups. The query fails when the second argument is DISJUNCTION or EXCLUSIVITY, because a group
+        is negated by its relation to the other groups, and with these operators between them no option could be
+        negated. Set NEGATION between the groups instead.
+
         Effect on [impact statistics](#3rd-tier-reference-option): logical AND NOT is likely to expand the number of
         results when entities tend to carry only a small fraction of all possible options on average.
     </dd>
@@ -1249,7 +1391,7 @@ the same reference group; the second sets it for options between different group
 
         Effect on [impact statistics](#3rd-tier-reference-option): the calculated match count and impact will be
         computed for the situation where only this particular option is selected and no others in the same group /
-        in different groups are.
+        in different groups of the same reference are. The selected options of other references stay.
 
         **Note**: because this operator doesn't affect the actual result-set output, it can only be used for the
         specific impact calculation if you want to see the impact of selecting only one option at a particular
@@ -1266,6 +1408,11 @@ relationship via dedicated requirements:
 - [Facet groups disjunction](#facet-groups-disjunction)
 - [Facet groups negation](#facet-groups-negation)
 - [Facet groups exclusivity](#facet-groups-exclusivity)
+
+A relationship one of these requirements sets for a group at a given level takes precedence over the defaults set by
+`facetCalculationRules`, which apply only to the groups none of them selects at that level. If several of them select
+the same group between different groups, negation takes precedence over disjunction, disjunction over exclusivity, and
+exclusivity over conjunction. The query result and the reference summary resolve the relationship the same way.
 
 </Note>
 

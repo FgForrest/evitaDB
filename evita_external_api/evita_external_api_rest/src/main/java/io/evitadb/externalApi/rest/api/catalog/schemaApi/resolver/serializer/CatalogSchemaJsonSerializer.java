@@ -72,7 +72,7 @@ public class CatalogSchemaJsonSerializer extends SchemaJsonSerializer {
 		rootNode.putIfAbsent(VersionedDescriptor.VERSION.name(), this.objectJsonSerializer.serializeObject(catalogSchema.version()));
 		rootNode.putIfAbsent(NamedSchemaDescriptor.NAME.name(), this.objectJsonSerializer.serializeObject(catalogSchema.getName()));
 		rootNode.set(NamedSchemaDescriptor.NAME_VARIANTS.name(), serializeNameVariants(catalogSchema.getNameVariants()));
-		rootNode.putIfAbsent(NamedSchemaDescriptor.DESCRIPTION.name(), catalogSchema.getDescription() != null ? this.objectJsonSerializer.serializeObject(catalogSchema.getDescription()) : null);
+		putOptionalText(rootNode, NamedSchemaDescriptor.DESCRIPTION.name(), catalogSchema.getDescription());
 
 		serializeConflictResolution(
 			rootNode,

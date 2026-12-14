@@ -100,11 +100,18 @@ message GrpcQueryParam {
     GrpcFacetRelationType facetRelationType = 25;
     // Binds a `GrpcFacetGroupRelationLevel` enum parameter into the query, used by facet summary
     // impact calculation to select whether the relation applies between facets in the same group or
-    // across different groups/references.
+    // across different groups of the same reference.
     GrpcFacetGroupRelationLevel facetGroupRelationLevel = 26;
     // Binds a `GrpcTraversalMode` enum parameter into the query, used by the
     // `traverseByEntityProperty` ordering constraint to select depth-first or breadth-first traversal.
     GrpcTraversalMode traversalMode = 27;
+    // Binds a `GrpcHierarchyParentsBehaviour` enum parameter into the query, used by the `hierarchyContent`
+    // requirement to select what happens to an ancestor whose requested body cannot be materialized - whether the
+    // parent chain is cut below it, or continues above it with that ancestor reported as a bodyless pointer.
+    //
+    // A query that leaves the argument out simply carries no placeholder for it, so no entry of this arm is sent at
+    // all and the requirement keeps its own default, `MATCHING`.
+    GrpcHierarchyParentsBehaviour hierarchyParentsBehaviour = 28;
 
     // Binds a list of string parameters into the query, e.g. used with `inSet`-style constraints such
     // as `attributeInSet` over string-typed attributes.
@@ -173,4 +180,12 @@ message GrpcQueryParam {
     // that accept multiple scopes (live, archived) at once.
     GrpcEntityScopeArray scopeArrayValue = 122;
   }
+
+  // 29 held `queryTelemetryContent`, the level of detail of the `queryTelemetry` requirement. It never shipped in a
+  // release: the requirement asks for the parts of its profile with child constraints instead - `plan()` for the
+  // formula plan - which travel inside the query text and need no parameter arm at all. Kept reserved rather than
+  // reused so a client built against a pre-release proto is refused rather than being quietly given a different
+  // parameter.
+  reserved 29;
+  reserved "queryTelemetryContent";
 }

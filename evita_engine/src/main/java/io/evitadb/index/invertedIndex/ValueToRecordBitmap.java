@@ -26,7 +26,6 @@ package io.evitadb.index.invertedIndex;
 import io.evitadb.core.transaction.memory.TransactionalCreatorMaintainer;
 import io.evitadb.core.transaction.memory.TransactionalLayerCreator;
 import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
-import io.evitadb.index.array.TransactionalObject;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
@@ -52,7 +51,6 @@ import java.util.PrimitiveIterator.OfInt;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2019
  */
 public class ValueToRecordBitmap implements ValueToRecord,
-	TransactionalObject<ValueToRecordBitmap>,
 	TransactionalCreatorMaintainer {
 	@Serial private static final long serialVersionUID = 8584161806399686698L;
 	/**
@@ -183,23 +181,6 @@ public class ValueToRecordBitmap implements ValueToRecord,
 		return true;
 	}
 
-	@Override
-	public int recordSetHashCode() {
-		// getRoaringBitmap() returns the transaction-aware (merged) bitmap, matching the view recordSetEquals compares
-		final PersistentRoaringBitmap roaringBitmap = this.recordIds.getRoaringBitmap();
-		if (roaringBitmap.getCardinality() == 1) {
-			// single-record case - the only cardinality at which a primitive can ever be equal, so it must hash
-			// identically to ValueToRecordPrimitive: result = 31 * 1 + id (the canonical single-record hash). A
-			// primitive has no PersistentRoaringBitmap to delegate to, so this exact value, not PersistentRoaringBitmap#hashCode, is shared.
-			return 31 + roaringBitmap.first();
-		}
-		// fast path for every other cardinality - delegate to PersistentRoaringBitmap's bulk hashCode, which folds the packed
-		// containers far cheaper than walking each id through the tx-aware iterator. No primitive is ever multi-record,
-		// so cross-representation consistency is irrelevant here; only bitmap-vs-bitmap equality matters and both sides
-		// hash via this same path.
-		return roaringBitmap.hashCode();
-	}
-
 	/**
 	 * Compares {@link #value} of this and passed bucket.
 	 */
@@ -240,10 +221,6 @@ public class ValueToRecordBitmap implements ValueToRecord,
 			'}';
 	}
 
-	/*
-		TransactionalObject implementation
-	 */
-
 	@Nonnull
 	@Override
 	public ValueToRecordBitmap createCopyWithMergedTransactionalMemory(
@@ -258,12 +235,6 @@ public class ValueToRecordBitmap implements ValueToRecord,
 	@Override
 	public void removeLayer(@Nonnull TransactionalLayerMaintainer transactionalLayer) {
 		this.recordIds.removeLayer(transactionalLayer);
-	}
-
-	@Nonnull
-	@Override
-	public ValueToRecordBitmap makeClone() {
-		return new ValueToRecordBitmap(this.value, new TransactionalBitmap(this.recordIds));
 	}
 
 	@Nonnull

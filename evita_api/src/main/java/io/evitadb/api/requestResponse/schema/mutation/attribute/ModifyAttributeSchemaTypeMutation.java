@@ -76,14 +76,24 @@ public class ModifyAttributeSchemaTypeMutation
 	@Nonnull @Getter private final Class<? extends Serializable> type;
 	@Getter private final int indexedDecimalPlaces;
 
+	/**
+	 * Creates a mutation that changes an attribute's type and indexed decimal places.
+	 *
+	 * @param name the attribute name
+	 * @param type the requested attribute type
+	 * @param indexedDecimalPlaces the number of decimal places to index
+	 * @throws InvalidSchemaMutationException when the requested type is unsupported
+	 */
 	public ModifyAttributeSchemaTypeMutation(
 		@Nonnull String name,
 		@Nonnull Class<? extends Serializable> type,
 		int indexedDecimalPlaces
 	) {
 		super(name);
-		if (!EvitaDataTypes.isSupportedTypeOrItsArray(type)) {
-			throw new InvalidSchemaMutationException("The type `" + type + "` is not allowed in attributes!");
+		if (!EvitaDataTypes.isSupportedAttributeType(type)) {
+			throw new InvalidSchemaMutationException(
+				"For attribute `" + name + "`, `" + type.getSimpleName() + "` is not a supported attribute type!"
+			);
 		}
 		this.type = type;
 		this.indexedDecimalPlaces = indexedDecimalPlaces;
@@ -138,6 +148,13 @@ public class ModifyAttributeSchemaTypeMutation
 		Assert.isPremiseValid(attributeSchema != null, "Attribute schema is mandatory!");
 		@SuppressWarnings("rawtypes")
 		final Class newType = EvitaDataTypes.toWrappedForm(this.type);
+		// the rebuild branches below carry the existing accelerators over verbatim, so the new type has to be checked
+		// against them here - otherwise changing a `String` attribute that declares SUBSTRING to `Integer` would
+		// silently produce a schema the accelerator's own contract forbids. The non-empty-collection refusal cannot
+		// catch this: it compares accelerator sets and sees nothing *added*.
+		verifyAcceleratorsApplicableToType(
+			this.name, newType, attributeSchema.getAcceleratorsInScopes()
+		);
 		if (newType.equals(attributeSchema.getType()) && this.indexedDecimalPlaces == attributeSchema.getIndexedDecimalPlaces()) {
 			return attributeSchema;
 		} else if (attributeSchema instanceof GlobalAttributeSchemaContract globalAttributeSchema) {
@@ -150,6 +167,7 @@ public class ModifyAttributeSchemaTypeMutation
 				globalAttributeSchema.getUniquenessTypeInScopes(),
 				globalAttributeSchema.getGlobalUniquenessTypeInScopes(),
 				globalAttributeSchema.getFilterableInScopes(),
+				globalAttributeSchema.getAcceleratorsInScopes(),
 				globalAttributeSchema.getSortableInScopes(),
 				globalAttributeSchema.isLocalized(),
 				globalAttributeSchema.isNullable(),
@@ -170,6 +188,7 @@ public class ModifyAttributeSchemaTypeMutation
 				entityAttributeSchema.getDeprecationNotice(),
 				entityAttributeSchema.getUniquenessTypeInScopes(),
 				entityAttributeSchema.getFilterableInScopes(),
+				entityAttributeSchema.getAcceleratorsInScopes(),
 				entityAttributeSchema.getSortableInScopes(),
 				entityAttributeSchema.isLocalized(),
 				entityAttributeSchema.isNullable(),
@@ -190,6 +209,7 @@ public class ModifyAttributeSchemaTypeMutation
 				attributeSchema.getDeprecationNotice(),
 				attributeSchema.getUniquenessTypeInScopes(),
 				attributeSchema.getFilterableInScopes(),
+				attributeSchema.getAcceleratorsInScopes(),
 				attributeSchema.getSortableInScopes(),
 				attributeSchema.isLocalized(),
 				attributeSchema.isNullable(),

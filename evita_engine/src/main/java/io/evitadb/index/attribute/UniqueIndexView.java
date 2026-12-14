@@ -24,14 +24,12 @@
 package io.evitadb.index.attribute;
 
 import io.evitadb.core.buffer.TrappedChanges;
-import io.evitadb.core.query.algebra.Formula;
-import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.bitmap.Bitmap;
-import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.UniqueIndexStoragePart;
+import io.evitadb.utils.VMLayout;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -122,30 +120,41 @@ public final class UniqueIndexView extends UniqueIndex {
 	}
 
 	@Override
-	public Formula getRecordIdsFormula() {
-		// wrap the filter view's already-memoized all-records bitmap over the same shared tree - the formula itself
-		// is built fresh per call, because an index-lifetime one would pin the calling query's execution context
-		final FilterIndex filterView = this.sharedFilterView;
-		return filterView == null ? EmptyFormula.INSTANCE : filterView.getAllRecordsFormula();
-	}
-
-	@Nonnull
-	@Override
-	public Bitmap getRecordIds() {
-		final FilterIndex filterView = this.sharedFilterView;
-		return filterView == null ? EmptyBitmap.INSTANCE : filterView.getAllRecords();
-	}
-
-	@Override
 	public int size() {
 		final FilterIndex filterView = this.sharedFilterView;
 		return filterView == null ? 0 : filterView.size();
+	}
+
+	/**
+	 * {@inheritDoc}
+	 *
+	 * A view that is not yet bound to a shared tree reports `0`, exactly as {@link #size()} does - it is a live
+	 * presence marker created before the tree exists, so it genuinely holds no values yet.
+	 */
+	@Override
+	public int getDistinctValueCount() {
+		final FilterIndex filterView = this.sharedFilterView;
+		return filterView == null ? 0 : filterView.getDistinctValueCount();
 	}
 
 	@Override
 	public boolean isEmpty() {
 		final FilterIndex filterView = this.sharedFilterView;
 		return filterView == null || filterView.isEmpty();
+	}
+
+	/**
+	 * {@inheritDoc}
+	 *
+	 * {@link #sharedFilterView} contributes its **slot alone**. The filter view — and the shared tree beneath it —
+	 * belongs to the enclosing {@code AttributeIndex}, which charges it once; a folded view holds no transactional
+	 * state of its own and is rebuilt fresh against the committed tree on every commit. Charging it here would report
+	 * the same values twice for every attribute that is both unique and filterable, which is all of them.
+	 */
+	@Override
+	public long getHeapSizeInBytes() {
+		// the sharedFilterView slot, on top of the base's own fields - and nothing beyond it
+		return getSharedHeapSizeInBytes(VMLayout.current().referenceSize());
 	}
 
 	@Override

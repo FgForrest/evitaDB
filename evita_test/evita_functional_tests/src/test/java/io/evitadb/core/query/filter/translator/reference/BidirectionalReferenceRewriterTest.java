@@ -36,9 +36,10 @@ import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.FilterByVisitor.ProcessingScope;
+import io.evitadb.core.query.indexSelection.TargetIndexes;
 import io.evitadb.dataType.Scope;
 import io.evitadb.index.EntityIndexKey;
-import io.evitadb.index.EntityIndexType;
+import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.index.GlobalEntityIndex;
 import io.evitadb.index.ReferencedTypeEntityIndex;
 import io.evitadb.index.bitmap.BaseBitmap;
@@ -47,17 +48,23 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.invocation.Invocation;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.Collection;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import static io.evitadb.api.query.QueryConstraints.attributeEquals;
+import static io.evitadb.api.query.QueryConstraints.entityHaving;
+import static io.evitadb.api.query.QueryConstraints.not;
 import static io.evitadb.api.query.QueryConstraints.referenceHaving;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.QUERY;
@@ -70,6 +77,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockingDetails;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -138,6 +146,15 @@ class BidirectionalReferenceRewriterTest {
 	 * baseline clears the cost gate with room to spare.
 	 */
 	private static final int BASELINE_OWNER_SIDE_BUCKETS = 100;
+
+	/**
+	 * The indexed-component sets that leave a scope without {@link ReferenceIndexedComponents#REFERENCED_ENTITY}: the
+	 * group-only declaration and the empty set the reflected-reference builder used to leave behind.
+	 */
+	@Nonnull
+	static Stream<Set<ReferenceIndexedComponents>> componentSetsWithoutTheEntityComponent() {
+		return Stream.of(Set.of(ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY), Set.of());
+	}
 
 	/**
 	 * Builds an ascending bitmap of `count` consecutive primary keys starting at `firstId`.
@@ -342,6 +359,77 @@ class BidirectionalReferenceRewriterTest {
 				this.queryContext, this.ownerEntitySchema, this.ownerReference, BASELINE_CONSTRAINT, requestedScopes
 			);
 		}
+
+		/**
+		 * Runs the applicability check against an explicitly passed constraint, so that a row can vary the body shape
+		 * rather than the wiring around it.
+		 */
+		boolean isApplicableFor(@Nonnull ReferenceHaving constraint) {
+			return BidirectionalReferenceRewriter.isApplicable(
+				this.queryContext, this.ownerEntitySchema, this.ownerReference, constraint, this.scopes
+			);
+		}
+	}
+
+	@Nested
+	@DisplayName("Body shapes")
+	class BodyShapes {
+
+		@Test
+		@DisplayName("should accept a negated reference attribute")
+		void shouldAcceptANegatedReferenceAttribute() {
+			final RewriteFixture fixture = RewriteFixture.baseline(EnumSet.of(Scope.LIVE));
+			assertTrue(
+				fixture.isApplicableFor(
+					referenceHaving(OWNER_REFERENCE_NAME, not(attributeEquals(ATTRIBUTE_NAME, 7L)))
+				),
+				"A negated reference attribute is reproducible - the counterpart's reduced indexes for one owner hold " +
+					"exactly that owner's rows, so the complement is taken inside a set the rewrite already builds."
+			);
+		}
+
+		@Test
+		@DisplayName("should decline a doubly negated reference attribute")
+		void shouldDeclineADoublyNegatedReferenceAttribute() {
+			final RewriteFixture fixture = RewriteFixture.baseline(EnumSet.of(Scope.LIVE));
+			assertFalse(
+				fixture.isApplicableFor(
+					referenceHaving(OWNER_REFERENCE_NAME, not(not(attributeEquals(ATTRIBUTE_NAME, 7L))))
+				),
+				"Only one negation, directly over a shape the positive path accepts - a nested `not` is not one of " +
+					"those shapes and must fall through."
+			);
+		}
+
+		@Test
+		@DisplayName("should decline a negated entityHaving")
+		void shouldDeclineANegatedEntityHaving() {
+			final RewriteFixture fixture = RewriteFixture.baseline(EnumSet.of(Scope.LIVE));
+			assertFalse(
+				fixture.isApplicableFor(
+					referenceHaving(OWNER_REFERENCE_NAME, not(entityHaving(attributeEquals(ATTRIBUTE_NAME, 7L))))
+				),
+				"Negating the nested query is a complement against the referenced collection rather than against one " +
+					"owner's rows - a different superset, deliberately still declined."
+			);
+		}
+
+		@Test
+		@DisplayName("should decline a negation standing next to a positive attribute sibling")
+		void shouldDeclineANegationBesideAPositiveSibling() {
+			final RewriteFixture fixture = RewriteFixture.baseline(EnumSet.of(Scope.LIVE));
+			assertFalse(
+				fixture.isApplicableFor(
+					referenceHaving(
+						OWNER_REFERENCE_NAME,
+						attributeEquals(ATTRIBUTE_NAME, 7L),
+						not(attributeEquals(UNRELATED_ATTRIBUTE_NAME, "x"))
+					)
+				),
+				"Two attribute siblings are an implicit conjunction, and a conjunction is not reproducible - the " +
+					"negation's inner constraint lands in the very same list, so the existing size check catches it."
+			);
+		}
 	}
 
 	@Nested
@@ -451,7 +539,7 @@ class BidirectionalReferenceRewriterTest {
 				fixture.isApplicable(),
 				"Duplicate rows per (owner, referenced) pair were declined only because the reduced indexes of that " +
 					"branch are addressed by index primary key, which used to be resolved against the queried " +
-					"collection. `QueryPlanningContext#getEntityIndexByPrimaryKey(String, int, Class)` now names the " +
+					"collection. `QueryPlanningContext#resolvePartitionsOfTarget` now names the " +
 					"collection, so there is nothing left to decline."
 			);
 		}
@@ -496,7 +584,7 @@ class BidirectionalReferenceRewriterTest {
 		 *                                   "another entity type" row flips
 		 */
 		@Nonnull
-		private Optional<ReferenceSchemaContract> findCounterpartByScanning(
+		private static Optional<ReferenceSchemaContract> findCounterpartByScanning(
 			@Nonnull String reflectionTargetEntityType,
 			@Nonnull ReflectedReferenceSchemaContract reflection
 		) {
@@ -853,45 +941,99 @@ class BidirectionalReferenceRewriterTest {
 	class WidenedScopeWithoutCounterpartIndex {
 
 		/**
-		 * Pins that adding a {@link ReferenceIndexedComponents#REFERENCED_ENTITY} check to `counterpartScopes` would
-		 * change nothing, so nobody adds one believing it closes a gap.
+		 * A widened scope whose counterpart type index is absent because the counterpart holds no rows there must be
+		 * skipped, not taken as a reason to abandon the rewrite - only a *requested* scope missing its index does that.
+		 * Declining here would disable the rewrite for every relation that merely could span scopes.
 		 *
-		 * `counterpartScopes` widens the scan beyond the requested scopes to every scope where **both** ends are
-		 * `isIndexedInScope` — deliberately mirroring `ContainerizedLocalMutationExecutor#isRelationMaintained`, which
-		 * tests exactly that and nothing more. It does *not* also require `REFERENCED_ENTITY` among the scope's indexed
-		 * components, while `referenceUsableInScopes` does. That asymmetry is real, and this row is what makes it safe
-		 * to leave: a scope is only ever *iterated* by `collectCandidateOwners`, and the first thing that loop does with
-		 * a scope whose `REFERENCED_ENTITY_TYPE` index is absent — which is precisely the scope a components check would
-		 * have excluded — is `continue`. Removing a scope from the set and skipping it inside the loop produce the
-		 * identical candidate union, the identical `crossScope` flag and the identical gate arithmetic.
-		 *
-		 * The requested scopes are not at risk either way: they are added to the set unconditionally, and
-		 * `referenceUsableInScopes` already rejects the whole rewrite at `BidirectionalReferenceRewriter:306` when
-		 * `REFERENCED_ENTITY` is missing from any of them.
-		 *
-		 * **What this row does not claim.** The `continue` rests on "no index there means no rows there", and that
-		 * premise is false — issue #1583 is a reflected reference on an archived owner whose rows exist with no type
-		 * index at all. A reference indexing only `REFERENCED_GROUP_ENTITY` in a scope is a second route to the same
-		 * false premise, since `isRelationMaintained` keeps the relation on `isIndexedInScope` alone. Both under-report
-		 * through the missing index itself, not through the scope set, so neither is addressed by changing this method.
+		 * This is the control for the two refusals below: the scope carries `REFERENCED_ENTITY`, so its missing index
+		 * genuinely means it holds no rows.
 		 */
 		@Test
-		@DisplayName("should ignore a widened scope that indexes only the group component")
-		void shouldIgnoreAWidenedScopeThatIndexesOnlyTheGroupComponent() {
+		@DisplayName("should skip a widened scope that indexes the entity component but holds no rows")
+		void shouldSkipAWidenedScopeThatHoldsNoRows() {
 			final RewriteFixture fixture = RewriteFixture.baseline(EnumSet.of(Scope.LIVE));
-			// both ends are indexed in ARCHIVED, so `counterpartScopes` widens into it ...
 			when(fixture.ownerReference.isIndexedInScope(Scope.ARCHIVED)).thenReturn(true);
 			when(fixture.counterpart.isIndexedInScope(Scope.ARCHIVED)).thenReturn(true);
-			// ... but the counterpart indexes only the group component there, so no REFERENCED_ENTITY_TYPE index exists
 			when(fixture.counterpart.getIndexedComponents(Scope.ARCHIVED))
-				.thenReturn(Set.of(ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY));
+				.thenReturn(Set.of(ReferenceIndexedComponents.REFERENCED_ENTITY));
 			fixture.stubCounterpartTypeIndex(Scope.ARCHIVED, null);
 
 			assertTrue(
 				fixture.isApplicable(),
-				"A widened scope whose counterpart type index is absent must be skipped, not treated as a reason to " +
-					"abandon the rewrite - only a *requested* scope missing its index does that. Declining here would " +
-					"disable the rewrite for every reflected counterpart, which is the case it exists for."
+				"A widened scope that holds no rows has no type index legitimately and must not abandon the rewrite"
+			);
+		}
+
+		/**
+		 * `counterpartScopes` widens the scan beyond the requested scopes to every scope where **both** ends are
+		 * `isIndexedInScope`, mirroring `ContainerizedLocalMutationExecutor#isRelationMaintained`, which keeps a
+		 * relation on that test alone. A counterpart indexed in such a scope without `REFERENCED_ENTITY` therefore holds
+		 * its rows there with no type index announcing them - the shape a catalog stored before the schema rule existed
+		 * can still carry. Skipping the scope like the one above would drop every owner reachable only through it, so
+		 * the rewrite must decline and leave the query to the owner-side path, which holds all of an owner's rows in the
+		 * owner's own scope.
+		 *
+		 * @param components the counterpart's indexed components in the widened scope
+		 */
+		@ParameterizedTest(name = "components {0}")
+		@MethodSource("io.evitadb.core.query.filter.translator.reference.BidirectionalReferenceRewriterTest#componentSetsWithoutTheEntityComponent")
+		@DisplayName("should decline when a widened scope is indexed without the entity component")
+		void shouldDeclineWhenAWidenedScopeIsIndexedWithoutTheEntityComponent(
+			@Nonnull Set<ReferenceIndexedComponents> components
+		) {
+			final RewriteFixture fixture = RewriteFixture.baseline(EnumSet.of(Scope.LIVE));
+			assertTrue(fixture.isApplicable(), "The baseline must be rewritable, or the refusal below proves nothing");
+
+			final RewriteFixture widened = RewriteFixture.baseline(EnumSet.of(Scope.LIVE));
+			when(widened.ownerReference.isIndexedInScope(Scope.ARCHIVED)).thenReturn(true);
+			when(widened.counterpart.isIndexedInScope(Scope.ARCHIVED)).thenReturn(true);
+			when(widened.counterpart.getIndexedComponents(Scope.ARCHIVED)).thenReturn(components);
+			widened.stubCounterpartTypeIndex(Scope.ARCHIVED, null);
+
+			assertFalse(
+				widened.isApplicable(),
+				"A widened scope indexed with " + components + " holds rows no index announces - reading around it " +
+					"under-reports the owners reachable only through it, so the rewrite must decline"
+			);
+		}
+	}
+
+	/**
+	 * Covers the precondition specific to check-only visitors.
+	 */
+	@Nested
+	@DisplayName("Check-only translation")
+	class CheckOnlyTranslation {
+
+		/**
+		 * Verifies that a check-only visitor declines an eligible rewrite before it reads any counterpart data.
+		 */
+		@Test
+		@DisplayName("Skips counterpart lookups for an otherwise eligible rewrite")
+		void shouldDeclineEligibleRewriteWhenOnlyCheckingConstraints() {
+			final RewriteFixture fixture = RewriteFixture.baseline(EnumSet.of(Scope.LIVE));
+			when(fixture.queryContext.getScopes()).thenReturn(fixture.scopes);
+			final ReferenceHaving constraint = referenceHaving(OWNER_REFERENCE_NAME);
+			final FilterByVisitor checkVisitor = FilterByVisitor.createConstraintCheckVisitor(fixture.queryContext);
+
+			clearInvocations(fixture.queryContext);
+			assertTrue(
+				BidirectionalReferenceRewriter.tryRewrite(
+					constraint, checkVisitor, fixture.ownerEntitySchema, fixture.ownerReference,
+					checkVisitor.getProcessingScope()
+				).isEmpty()
+			);
+			verifyNoInteractions(fixture.queryContext);
+
+			final FilterByVisitor dataVisitor = new FilterByVisitor(
+				fixture.queryContext, List.of(), TargetIndexes.EMPTY
+			);
+			assertTrue(
+				BidirectionalReferenceRewriter.tryRewrite(
+					constraint, dataVisitor, fixture.ownerEntitySchema, fixture.ownerReference,
+					dataVisitor.getProcessingScope()
+				).isPresent(),
+				"The same constraint must engage the rewrite during data planning"
 			);
 		}
 	}

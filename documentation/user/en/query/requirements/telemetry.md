@@ -15,8 +15,42 @@ preferredLang: 'evitaql'
 <LS to="e,j,r,c">
 
 ```evitaql-syntax
-queryTelemetry()
+queryTelemetry(
+    requireConstraint:plan?
+)
 ```
+
+<dl>
+	<dt>requireConstraint:plan?</dt>
+	<dd>
+		Optional additional parts of the profile, in any order and each at most once. Without any of them, the
+		profile carries the phase timings and the root metrics — that is what a bare `queryTelemetry()` asks for.
+		`plan()` additionally returns the formula plan the query engine built — see
+		<LS to="j,e,r">[the formula plan](#the-formula-plan)</LS><LS to="c">the formula plan</LS> below. The parts
+		are constraints of their own so that later parts can carry parameters and parts can be combined.
+	</dd>
+</dl>
+
+</LS>
+<LS to="g">
+
+The telemetry is requested by selecting the `queryTelemetry` field in the extra results of a query. The field takes
+an optional argument:
+
+<dl>
+	<dt>requirements</dt>
+	<dd>
+		Optional additional parts of the profile, as an object keyed by the name of the part. Without the argument —
+		or with an empty object — the profile carries the phase timings and the root metrics.
+		`requirements: { plan: true }` additionally returns the formula plan the query engine built — see the formula
+		plan below. The object has the same shape as the value of `queryTelemetry` in the other APIs, so later parts
+		that take parameters will appear in it as well.
+	</dd>
+</dl>
+
+The argument, not the selection set, decides what the engine computes: selecting the `plan` field without asking
+for it in `requirements` returns `null` on every step. The field can be selected several times under different
+aliases, but all of its occurrences in a query must ask for the same parts — a query computes a single profile.
 
 </LS>
 
@@ -37,26 +71,277 @@ the following data:
 	</dd>
 	<dt>start</dt>
 	<dd>
-		Date and time of the start of this step in nanoseconds.
+		When this step began, in nanoseconds. This is <strong>not</strong> a wall-clock timestamp and must never be
+		rendered as a date.
+		In embedded Java, it is a raw monotonic counter reading meaningful relative to another reading from the
+		same JVM. Through REST, GraphQL, or gRPC, it is the number of nanoseconds elapsed since the root step began,
+		so the root's offset is zero.
 	</dd>
+	<dt>startedAt</dt>
+	<dd>
+		The wall-clock instant at which the query began. Carried by the <strong>root</strong> step only — it is what
+		anchors the whole tree in time, so a profile can be correlated with logs, traces or another query.
+		<LS to="j,e,c,g">Every other node reports <code>null</code>.</LS>
+		<LS to="r">REST omits this field on every other node.</LS>
+		To find a child's wall-clock position, add its nanosecond offset to the root's <code>startedAt</code>.
+		In embedded Java, the offset is <code>child.start - root.start</code>. In REST, GraphQL, and gRPC,
+		the child's <code>start</code> is already the offset.
+		<LS to="r">Parse the child's <code>start</code> string as a 64-bit integer before adding it.</LS>
+	</dd>
+	<LS to="j,e,c,r">
 	<dt>steps</dt>
 	<dd>
 		Internal steps of this telemetry step (operation decomposition). Same structure as the parent telemetry object.
 	</dd>
+	</LS>
+	<LS to="g">
+	<dt>level</dt>
+	<dd>
+		Depth of this step in the profile, the root always being <code>1</code>. GraphQL returns the profile as a
+		<strong>flat list</strong> rather than a nested tree — see the note below — and this is the property that
+		carries the structure. The steps arrive in pre-order, so the parent of any step is the closest preceding
+		step with a lower <code>level</code>.
+	</dd>
+	<dt>stepsCount</dt>
+	<dd>
+		Number of direct sub-steps this step decomposed into, so a leaf is recognizable without looking ahead in
+		the list. Legitimately <code>0</code> on the root as well, for a query whose planning short-circuited.
+	</dd>
+	</LS>
 	<dt>arguments</dt>
 	<dd>
-		Arguments of the processing phase.
+		Arguments of the processing phase — for example, which index was selected and at what estimated cost.
 	</dd>
 	<dt>spentTime</dt>
 	<dd>
-		Duration in nanoseconds.
+		Duration in nanoseconds, covering this step and everything nested below it.
 	</dd>
+	<LS to="g,r">
+	<dt>selfTime</dt>
+	<dd>
+		Duration in nanoseconds this step spent on its own work. The engine subtracts the time accounted for by
+		its direct children from its <code>spentTime</code>. A parent's <code>spentTime</code> can differ from the
+		sum of its children's durations.
+	</dd>
+	<dt>formattedSpentTime, formattedSelfTime</dt>
+	<dd>
+		The same two durations rendered in a human-readable form (e.g. <code>16.6 ms</code>), so a client does not
+		have to format them itself.
+	</dd>
+	</LS>
+	<LS to="j,e,g,r">
+	<dt>plan</dt>
+	<dd>
+		Structure of the formula the engine built for this phase — see
+		<LS to="j,e,r">[the formula plan](#the-formula-plan)</LS><LS to="g">the formula plan</LS> below. Present
+		only when the query asked for it, and then only on the phases that own a formula.
+	</dd>
+	<dt>metrics</dt>
+	<dd>
+		Typed numeric measurements the engine computed while answering the query. Where the durations above say
+		<em>where</em> the time went, these say <em>why</em> — see the table below. Recorded on the <strong>root</strong>
+		step only. <LS to="g">Other nodes report <code>null</code>.</LS>
+		<LS to="r">REST omits this field on other nodes.</LS>
+	</dd>
+	</LS>
 </dl>
 
-<LS to="g">
-By default the number values of the telemetry object are returned in raw form. You can change that in the GraphQL by
-using argument `format` on the `queryTelemetry` field. This way human-readable values are returned.
+<LS to="j,e,g,r">
+
+The metrics themselves:
+
+| Metric | Meaning |
+|---|---|
+| `estimatedCardinality` | How many records the planner **expected** the filter to match |
+| `actualCardinality` | How many records the filter **really** matched, before paging |
+| `estimatedCost` | Cost the planner estimated for the formula it chose |
+| `actualCost` | Cost that formula really incurred once it ran |
+| `recordsReturned` | How many records were handed back, i.e. the size of the requested page |
+| `ioFetchCount` | How many times the storage was read while assembling the response |
+| `ioFetchedSizeBytes` | How many bytes were read from the storage |
+| `prefetched` | Whether the planner filtered over prefetched entity bodies instead of consulting indexes — read this before interpreting a plan, see below |
+
+The pair worth looking at first is `estimatedCardinality` against `actualCardinality`. An estimate that is off by
+orders of magnitude is *why* the engine chose the index it chose, and it is the usual explanation for a plan that
+looks wrong — no amount of timing data reveals it. `estimatedCost` and `actualCost` are the same comparison on the
+planner's own unitless scale: comparable between plans of the same query, meaningless in absolute terms.
+
+<Note type="warning">
+
+Every metric is **optional, and a missing one is not a zero**. A metric is recorded where the engine happens to
+compute the number, so its absence means "not measured for this phase" — which is deliberately different from a
+measured zero. A query answered entirely from indexes can have a measured zero `ioFetchCount` because it
+performed no storage reads. Defaulting an unmeasured count to zero reports a measurement the engine never made.
+
+</Note>
+
 </LS>
+
+<LS to="g">
+
+<Note type="info">
+
+**GraphQL returns the profile flattened.** The other APIs nest each step's sub-steps inside it; GraphQL returns a
+single list of steps in pre-order, each carrying its `level`. The reason is that in GraphQL the *client* decides how
+deep it selects, so a nested `steps` field would force you to write a selection set as deep as the deepest query you
+ever expect to profile — and would silently truncate anything deeper. A flat list has no depth limit, and it is
+already the shape a flame chart consumes. The `hierarchy` extra result makes the same trade for the same reason.
+
+Reconstruct the tree by walking the list and attaching each step to the closest preceding step with a lower `level`.
+The formula plan of a step is flattened the same way: it is a list of plan nodes in pre-order, and the parent of a
+node is the closest preceding node with a lower `level`.
+
+Note also that the nanosecond durations arrive as **strings**, not numbers: `Long` is a custom scalar in this API so
+that values beyond JavaScript's safe integer range survive intact.
+
+</Note>
+
+</LS>
+
+<LS to="r">
+
+<Note type="info">
+
+REST encodes every 64-bit integer as a decimal JSON string. In telemetry, this includes `start`, `spentTime`,
+`selfTime`, the plan's `hash`, `estimatedCost` and `actualCost`, and all numeric metrics. Parse these strings
+with an integer type that preserves all 64 bits before doing arithmetic. The plan's 32-bit `id`, `refTo`, and
+`resultCount` are JSON numbers.
+
+**The require shape.** `queryTelemetry` takes either the boolean form of a constraint without parameters, or an
+object keyed by the additional parts of the profile:
+
+```json
+"queryTelemetry": true              // timings only
+"queryTelemetry": { "plan": true }  // timings plus the formula plan
+```
+
+`true` is the form `queryTelemetry` was always written in and keeps working; `false` leaves the requirement out,
+exactly as it always did. An empty object `{}` is the same as `true`.
+
+</Note>
+
+</LS>
+
+<LS to="j,e,g,r">
+
+## The formula plan
+
+The timings say *where* the query spent itself; the plan says *what it was doing*. Ask for it with the `plan` part
+of the profile — <LS to="j,e">`queryTelemetry(plan())`</LS><LS to="r">`"queryTelemetry": { "plan": true }`</LS>
+<LS to="g">`queryTelemetry(requirements: { plan: true })`</LS> — and the steps that own a formula
+additionally carry the structure of that formula:
+
+- every **index-selection alternative** carries the candidate the planner costed, *including the ones that lost*
+- the **root** carries the plan that actually ran
+
+That first point is the one worth the trouble. Every engine will tell you what it did; very few will tell you what it
+considered and rejected, and at what estimated cost. That is the information that explains a plan which looks wrong.
+
+Each node of the plan reports:
+
+| Property | Meaning |
+|---|---|
+| `id` | Identity of the formula **instance**, stable across its occurrences in the plan |
+| `refTo` | Set only on a repeat occurrence, pointing back at the `id` that describes it |
+| `hash` | Structural hash — what the cache keys on |
+| `description` | What the formula is, in human-readable form |
+| `estimatedCost` | What the planner expected this part to cost |
+| `actualCost` | What it really cost, or **absent** if it never ran |
+| `resultCount` | How many records it produced, or **absent** if it never ran |
+
+<LS to="g">
+
+GraphQL returns the plan flattened, just like the steps, so each node additionally reports:
+
+| Property | Meaning |
+|---|---|
+| `level` | Depth of the node in the plan, the root always being `1` |
+| `childrenCount` | Number of direct children of the node, so a leaf is recognizable without looking ahead in the list |
+
+</LS>
+
+<Note type="info">
+
+**Why `refTo` exists.** The plan is a directed acyclic graph, not a tree: a formula's result is memoized per
+*instance*, so a sub-formula reachable by two paths is computed **once** and every later occurrence of it is free.
+Without the back-reference you would see the same expensive subtree twice and reasonably conclude it cost twice as
+much. A repeat occurrence has values for `id`, `hash`, and `estimatedCost`. Its `description`, `actualCost`, and
+`resultCount` have no value, and it has zero children. Follow `refTo` to the original occurrence with that `id`.
+
+</Note>
+
+<Note type="warning">
+
+**An absent `actualCost` is not a zero cost — it means the formula never ran.** The planner costs every candidate
+index but executes only the winner, so a rejected alternative legitimately reports no real cost at all, and so does a
+branch of the winning plan that was short-circuited past.
+
+There is a third case, and it is the one most often misread: when the planner decides it is cheaper to fetch a small
+number of entity bodies and filter over those, the node described `APPLY PREDICATE ON PREFETCHED ENTITIES IF POSSIBLE`
+answers the query from the fetched bodies and **never evaluates the index branch beneath it**. That whole sub-tree is
+therefore reported with no `actualCost` and no `resultCount`, inside a plan that really did run. The metric that tells
+you this is what happened is `prefetched` — check it before concluding that a large part of your plan was skipped for
+some other reason.
+
+This is deliberate and is the reason rendering the plan is safe: **the renderer never computes anything.** Were it to
+call `compute()` to fill those fields in, asking for a profile would execute the plans the engine had decided to
+skip — telemetry would stop observing the query and start changing it.
+
+Note also that asking for the plan **changes the profile's own numbers**, because the rendering happens inside the
+query being measured. A run made with the plan is not directly comparable with one made without it; re-running the
+query to get the deeper view is the expected workflow.
+
+</Note>
+
+The following query asks for the plan of a simple filter over a few primary keys and a single attribute, so that the
+whole plan fits on a screen:
+
+<SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
+
+[Example query to compute query telemetry with the formula plan](/documentation/user/en/query/requirements/examples/telemetry/queryTelemetryPlan.evitaql)
+</SourceCodeTabs>
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### Result query telemetry with the formula plan
+
+</NoteTitle>
+
+The result contains query telemetry with the formula plan on the root step and on the index-selection alternative,
+and some products (which we omitted here for brevity):
+
+<LS to="e,j">
+
+<MDInclude sourceVariable="extraResults.QueryTelemetry">[Result query telemetry with the formula plan](/documentation/user/en/query/requirements/examples/telemetry/queryTelemetryPlanResult.evitaql.json.md)</MDInclude>
+
+</LS>
+<LS to="g">
+
+<MDInclude sourceVariable="data.queryProduct.extraResults.queryTelemetry">[Result query telemetry with the formula plan](/documentation/user/en/query/requirements/examples/telemetry/queryTelemetryPlanResult.graphql.json.md)</MDInclude>
+
+</LS>
+<LS to="r">
+
+<MDInclude sourceVariable="extraResults.queryTelemetry">[Result query telemetry with the formula plan](/documentation/user/en/query/requirements/examples/telemetry/queryTelemetryPlanResult.rest.json.md)</MDInclude>
+
+</LS>
+
+</Note>
+
+</LS>
+
+<Note type="warning">
+
+The set of phases is **not** guaranteed. A query whose index selection short-circuits, or a dry run, legitimately
+returns a bare root step with no children at all — clients must tolerate that rather than assume a fixed tree shape.
+
+Note also that with telemetry enabled the absolute numbers are **not** production latency: instrumenting every phase
+costs something, and that cost is included in what you are reading. Use the profile to find where the time goes
+relative to the rest of the query, not to quote an absolute figure.
+
+</Note>
 
 
 To demonstrate the information the query telemetry is providing, we will use the following query that filters and sorts

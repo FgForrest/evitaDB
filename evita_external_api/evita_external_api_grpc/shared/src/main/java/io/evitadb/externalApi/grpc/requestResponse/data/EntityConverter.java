@@ -23,11 +23,12 @@
 
 package io.evitadb.externalApi.grpc.requestResponse.data;
 
-import com.google.protobuf.ByteString;
 import com.google.protobuf.Int32Value;
 import io.evitadb.api.EntityCollectionContract;
-import io.evitadb.api.SessionTraits.SessionFlags;
 import io.evitadb.api.query.QueryConstraints;
+import io.evitadb.api.query.QueryUtils;
+import io.evitadb.api.query.filter.EntityLocaleEquals;
+import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.require.AttributeContent;
 import io.evitadb.api.query.require.EntityContentRequire;
 import io.evitadb.api.query.require.HierarchyContent;
@@ -68,6 +69,7 @@ import io.evitadb.dataType.PaginatedList;
 import io.evitadb.dataType.StripList;
 import io.evitadb.dataType.map.LazyHashMap;
 import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.externalApi.grpc.dataType.ComplexDataObjectConverter;
 import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
 import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter.AssociatedDataForm;
@@ -98,10 +100,8 @@ import static io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter.toS
 import static java.util.Optional.ofNullable;
 
 /**
- * Class used for building suitable form of entity based on {@link SealedEntity}. The main methods here are
- * {@link #toGrpcSealedEntity(SealedEntity, SemVer)} and {@link #toGrpcBinaryEntity(BinaryEntity)}, which are used for building
- * {@link GrpcSealedEntity} and {@link GrpcBinaryEntity} respectively.
- * Decision factor of which is going to be used is whether {@link SessionFlags#BINARY} was passed when creating a session.
+ * Class used for building {@link GrpcSealedEntity} from {@link SealedEntity} via
+ * {@link #toGrpcSealedEntity(SealedEntity, SemVer)}.
  *
  * @author Tomáš Pozler, 2022
  */
@@ -128,6 +128,15 @@ public class EntityConverter {
 
 	/**
 	 * Method converts {@link GrpcSealedEntity} to the {@link SealedEntity} that can be used on the client side.
+	 *
+	 * @param entitySchemaFetcher fetches the schema of a transferred entity
+	 * @param evitaRequest query context for the converted entity
+	 * @param parent fallback parent when the response has no parent information
+	 * @param grpcEntity entity received over gRPC
+	 * @param expectedType requested client-side entity type
+	 * @param typeConverter converts the sealed entity to the requested type
+	 * @param <T> client-side entity type
+	 * @return the converted client-side entity or entity reference
 	 */
 	@Nonnull
 	public static <T> T toEntity(
@@ -141,24 +150,13 @@ public class EntityConverter {
 		final SealedEntitySchema entitySchema = entitySchemaFetcher.apply(grpcEntity);
 		final EntityClassifierWithParent parentEntity;
 		if (grpcEntity.hasParentEntity()) {
-			final HierarchyContent hierarchyContent = evitaRequest.getHierarchyContent();
-			final EvitaRequest parentRequest = ofNullable(hierarchyContent)
-				.flatMap(HierarchyContent::getEntityFetch)
-				.map(
-					it -> evitaRequest.deriveCopyWith(
-						entitySchema.getName(),
-						QueryConstraints.entityFetch(
-							ArrayUtils.mergeArrays(
-								it.getRequirements(),
-								new EntityContentRequire[]{QueryConstraints.hierarchyContent()}
-							)
-						)
-					)
-				)
-				.orElse(evitaRequest);
-			parentEntity = toEntity(entitySchemaFetcher, parentRequest, grpcEntity.getParentEntity(), SealedEntity.class, SEALED_ENTITY_TYPE_CONVERTER);
+			parentEntity = toAncestorEntity(
+				entitySchemaFetcher, evitaRequest, entitySchema.getName(), grpcEntity.getParentEntity()
+			);
 		} else if (grpcEntity.hasParentReference()) {
-			parentEntity = toEntityReferenceWithParent(grpcEntity.getParentReference());
+			parentEntity = toEntityReferenceWithParent(
+				grpcEntity.getParentReference(), entitySchemaFetcher, evitaRequest
+			);
 		} else {
 			parentEntity = parent;
 		}
@@ -185,6 +183,7 @@ public class EntityConverter {
 							Optional.empty()
 					);
 				}
+				// The wire result is the full-precision selling price reported by the entity.
 				pricePredicate = new PriceContractSerializablePredicate(
 					evitaRequest,
 					new PriceForSaleWithAccompanyingPrices(
@@ -366,14 +365,16 @@ public class EntityConverter {
 				.ifPresent(parent -> {
 					if (parent instanceof EntityReferenceWithParent entityReference) {
 						entityBuilder.setParentReference(
-							toGrpcEntityReferenceWithParent(entityReference)
+							toGrpcEntityReferenceWithParent(entityReference, clientVersion)
 						);
 					} else if (parent instanceof SealedEntity sealedEntity) {
 						entityBuilder.setParentEntity(
 							toGrpcSealedEntity(sealedEntity, clientVersion)
 						);
 					} else {
-						throw new EvitaInvalidUsageException("Unexpected parent type: " + parent.getClass());
+						throw new GenericEvitaInternalError(
+							"Unexpected ancestor type in a parent chain: " + parent.getClass()
+						);
 					}
 				});
 		}
@@ -561,42 +562,6 @@ public class EntityConverter {
 	}
 
 	/**
-	 * This method converts {@link BinaryEntity} to {@link GrpcBinaryEntity}.
-	 *
-	 * @param binaryEntity Evita's entity in with binary storage parts
-	 * @return built {@link GrpcBinaryEntity}
-	 */
-	@Nonnull
-	public static GrpcBinaryEntity toGrpcBinaryEntity(@Nonnull BinaryEntity binaryEntity) {
-		int attributeSize = binaryEntity.getAttributeStorageParts().length;
-		final List<ByteString> attributes = new ArrayList<>(attributeSize);
-		for (int i = 0; i < attributeSize; i++) {
-			attributes.add(ByteString.copyFrom(binaryEntity.getAttributeStorageParts()[i]));
-		}
-		int associatedDataSize = binaryEntity.getAssociatedDataStorageParts().length;
-		final List<ByteString> associatedData = new ArrayList<>(associatedDataSize);
-		for (int i = 0; i < associatedDataSize; i++) {
-			associatedData.add(ByteString.copyFrom(binaryEntity.getAssociatedDataStorageParts()[i]));
-		}
-		final GrpcBinaryEntity.Builder binaryEntityBuilder = GrpcBinaryEntity.newBuilder()
-			.setEntityType(binaryEntity.getType())
-			.setPrimaryKey(binaryEntity.getPrimaryKey())
-			.setSchemaVersion(binaryEntity.getSchema().version())
-			.setEntityStoragePart(ByteString.copyFrom(binaryEntity.getEntityStoragePart()))
-			.addAllAttributeStorageParts(attributes)
-			.addAllAssociatedDataStorageParts(associatedData);
-
-		if (binaryEntity.getPriceStoragePart() != null) {
-			binaryEntityBuilder.setPriceStoragePart(ByteString.copyFrom(binaryEntity.getPriceStoragePart()));
-		}
-		if (binaryEntity.getReferenceStoragePart() != null) {
-			binaryEntityBuilder.setReferenceStoragePart(ByteString.copyFrom(binaryEntity.getReferenceStoragePart()));
-		}
-
-		return binaryEntityBuilder.build();
-	}
-
-	/**
 	 * Converts {@link PriceContract} to {@link GrpcPrice}.
 	 *
 	 * @param price {@link PriceContract} to convert
@@ -651,15 +616,66 @@ public class EntityConverter {
 	}
 
 	/**
-	 * Converts {@link GrpcEntityReference} to the {@link EntityReference} that should be used
+	 * Converts {@link GrpcEntityReferenceWithParent} to the {@link EntityReferenceWithParent} that should be used
 	 * in the Java client.
+	 *
+	 * This overload reads the chain of ancestor primary keys only. A chain in which an ancestor carries a requested
+	 * body - the shape {@link io.evitadb.api.query.require.HierarchyParentsBehaviour#COMPLETE} produces - needs the
+	 * entity schema and the request that body was fetched under, so it has to go through
+	 * {@link #toEntityReferenceWithParent(GrpcEntityReferenceWithParent, Function, EvitaRequest)} instead. Such a
+	 * chain is refused here rather than silently reduced to its primary keys.
+	 *
+	 * @param entityReferenceWithParent the chain to convert
+	 * @return the converted chain
 	 */
 	@Nonnull
 	public static EntityReferenceWithParent toEntityReferenceWithParent(@Nonnull GrpcEntityReferenceWithParent entityReferenceWithParent) {
+		return toEntityReferenceWithParent(entityReferenceWithParent, null, null);
+	}
+
+	/**
+	 * Converts {@link GrpcEntityReferenceWithParent} to the {@link EntityReferenceWithParent} that should be used
+	 * in the Java client, materializing every ancestor that carries a requested body.
+	 *
+	 * Under {@link io.evitadb.api.query.require.HierarchyParentsBehaviour#COMPLETE} an ancestor whose body could
+	 * not be materialized stays in the chain as a bodyless pointer and the walk continues above it, so a body may
+	 * sit above a pointer. The server sends such an ancestor in both `parentEntity` (with its body) and `parent`
+	 * (reduced to primary keys, for clients that do not know the newer field), and the richer one wins here.
+	 *
+	 * @param entityReferenceWithParent the chain to convert
+	 * @param entitySchemaFetcher       resolver of the schema of an ancestor carrying a body, NULL when the caller
+	 *                                  knows the chain carries none
+	 * @param evitaRequest              the request the chain was fetched under, NULL together with the resolver
+	 * @return the converted chain
+	 */
+	@Nonnull
+	public static EntityReferenceWithParent toEntityReferenceWithParent(
+		@Nonnull GrpcEntityReferenceWithParent entityReferenceWithParent,
+		@Nullable Function<GrpcSealedEntity, SealedEntitySchema> entitySchemaFetcher,
+		@Nullable EvitaRequest evitaRequest
+	) {
+		final EntityClassifierWithParent ancestor;
+		if (entityReferenceWithParent.hasParentEntity()) {
+			Assert.isPremiseValid(
+				entitySchemaFetcher != null && evitaRequest != null,
+				() -> new GenericEvitaInternalError(
+					"Parent chain carries an ancestor body, which cannot be converted without the entity schema " +
+						"and the request it was fetched under."
+				)
+			);
+			ancestor = toAncestorEntity(
+				entitySchemaFetcher, evitaRequest,
+				entityReferenceWithParent.getEntityType(), entityReferenceWithParent.getParentEntity()
+			);
+		} else if (entityReferenceWithParent.hasParent()) {
+			ancestor = toEntityReferenceWithParent(
+				entityReferenceWithParent.getParent(), entitySchemaFetcher, evitaRequest
+			);
+		} else {
+			ancestor = null;
+		}
 		return new EntityReferenceWithParent(
-			entityReferenceWithParent.getEntityType(), entityReferenceWithParent.getPrimaryKey(),
-			entityReferenceWithParent.hasParent() ?
-				toEntityReferenceWithParent(entityReferenceWithParent.getParent()) : null
+			entityReferenceWithParent.getEntityType(), entityReferenceWithParent.getPrimaryKey(), ancestor
 		);
 	}
 
@@ -689,19 +705,61 @@ public class EntityConverter {
 			.toList();
 	}
 
+	/**
+	 * Materializes an ancestor that arrived with its body. The request the ancestor is read under keeps whatever
+	 * richness the caller asked for its ancestors and adds a bare `hierarchyContent()`, so that the chain above the
+	 * ancestor stays readable on the client.
+	 *
+	 * @param entitySchemaFetcher resolver of the ancestor's schema
+	 * @param evitaRequest        the request the chain was fetched under
+	 * @param entityType          the hierarchical collection the ancestor belongs to
+	 * @param grpcAncestor        the ancestor as it arrived over the wire
+	 * @return the materialized ancestor
+	 */
 	@Nonnull
-	public static <T> T parseBinaryEntity(@Nonnull GrpcBinaryEntity binaryEntity) {
-		/* TOBEDONE JNO https://github.com/FgForrest/evitaDB/issues/13 */
-		throw new UnsupportedOperationException(
-			"Parsing of binary entities is not yet supported in gRPC API! Please use the sealed entity form instead."
+	private static SealedEntity toAncestorEntity(
+		@Nonnull Function<GrpcSealedEntity, SealedEntitySchema> entitySchemaFetcher,
+		@Nonnull EvitaRequest evitaRequest,
+		@Nonnull String entityType,
+		@Nonnull GrpcSealedEntity grpcAncestor
+	) {
+		final EvitaRequest parentRequest = ofNullable(evitaRequest.getHierarchyContent())
+			.flatMap(HierarchyContent::getEntityFetch)
+			.map(
+				it -> evitaRequest.deriveCopyWith(
+					entityType,
+					QueryConstraints.entityFetch(
+						ArrayUtils.mergeArrays(
+							it.getRequirements(),
+							new EntityContentRequire[]{QueryConstraints.hierarchyContent()}
+						)
+					)
+				)
+			)
+			.orElse(evitaRequest);
+		return toEntity(
+			entitySchemaFetcher, parentRequest, grpcAncestor, SealedEntity.class, SEALED_ENTITY_TYPE_CONVERTER
 		);
 	}
 
 	/**
 	 * Builds an entity reference with parent in gRPC entity from {@link EntityReferenceWithParent} instance.
+	 *
+	 * The chain above the reference is not uniform: under
+	 * {@link io.evitadb.api.query.require.HierarchyParentsBehaviour#COMPLETE} an ancestor whose requested body could
+	 * not be materialized stays in the chain as a bodyless pointer and the walk continues above it, so a body may
+	 * sit above a pointer. An ancestor carrying a body is therefore written into `parentEntity` **and**, reduced to
+	 * its primary keys, into the legacy `parent` field, so that a client which does not know `parentEntity` still
+	 * receives the complete chain of ancestor primary keys.
+	 *
+	 * @param entityReference the chain to convert
+	 * @param clientVersion   version of the client the response is built for, NULL when it is unknown
+	 * @return the converted chain
 	 */
+	@Nonnull
 	private static GrpcEntityReferenceWithParent toGrpcEntityReferenceWithParent(
-		@Nonnull EntityReferenceWithParent entityReference
+		@Nonnull EntityReferenceWithParent entityReference,
+		@Nullable SemVer clientVersion
 	) {
 		final GrpcEntityReferenceWithParent.Builder builder = GrpcEntityReferenceWithParent.newBuilder()
 			.setEntityType(entityReference.getType())
@@ -709,10 +767,38 @@ public class EntityConverter {
 
 		entityReference.getParentEntity()
 			.ifPresent(
-				it -> builder.setParent(
-					toGrpcEntityReferenceWithParent((EntityReferenceWithParent) it)
-				)
+				it -> {
+					if (it instanceof EntityReferenceWithParent ancestorReference) {
+						builder.setParent(toGrpcEntityReferenceWithParent(ancestorReference, clientVersion));
+					} else if (it instanceof SealedEntity ancestorEntity) {
+						builder.setParentEntity(toGrpcSealedEntity(ancestorEntity, clientVersion));
+						builder.setParent(toGrpcPrimaryKeyChain(ancestorEntity));
+					} else {
+						throw new GenericEvitaInternalError(
+							"Unexpected ancestor type in a parent chain: " + it.getClass()
+						);
+					}
+				}
 			);
+
+		return builder.build();
+	}
+
+	/**
+	 * Reduces an ancestor and everything above it to a chain of primary keys, which is what a client that predates
+	 * the `parentEntity` field of `GrpcEntityReferenceWithParent` is able to read.
+	 *
+	 * @param ancestor the ancestor to reduce
+	 * @return the reduced chain
+	 */
+	@Nonnull
+	private static GrpcEntityReferenceWithParent toGrpcPrimaryKeyChain(@Nonnull EntityClassifierWithParent ancestor) {
+		final GrpcEntityReferenceWithParent.Builder builder = GrpcEntityReferenceWithParent.newBuilder()
+			.setEntityType(ancestor.getType())
+			.setPrimaryKey(ancestor.getPrimaryKeyOrThrowException());
+
+		ancestor.getParentEntity()
+			.ifPresent(it -> builder.setParent(toGrpcPrimaryKeyChain(it)));
 
 		return builder.build();
 	}
@@ -927,6 +1013,28 @@ public class EntityConverter {
 	) {
 	}
 
+	/**
+	 * Reconstructs a body's locale exactly at the reference level that requested it, so client predicates expose
+	 * the localized data the server fetched. Entity and group opinions are independent of each other.
+	 *
+	 * @param ownerRequest the request that fetched the owner
+	 * @param entityType the body's entity type
+	 * @param fetchContext the reference requirements
+	 * @param group whether this is a group body
+	 * @return the request used to decorate the received body
+	 */
+	@Nonnull
+	private static EvitaRequest deriveReferenceBodyRequest(
+		@Nonnull EvitaRequest ownerRequest, @Nonnull String entityType,
+		@Nonnull RequirementContext fetchContext, boolean group
+	) {
+		final Locale locale = QueryUtils.resolveReferenceBodyLocale(fetchContext.filterBy(), group, null);
+		return ownerRequest.deriveCopyWith(
+			entityType, locale == null ? null : new FilterBy(new EntityLocaleEquals(locale)), null,
+			group ? fetchContext.entityGroupFetch() : fetchContext.entityFetch()
+		);
+	}
+
 	private static class ClientReferenceFetcher implements ReferenceFetcher {
 		private final EntityClassifierWithParent parentEntity;
 		private final Map<EntityReference, SealedEntity> entityIndex;
@@ -942,6 +1050,9 @@ public class EntityConverter {
 			@Nonnull EvitaRequest evitaRequest
 		) {
 			this.parentEntity = parentEntity;
+			// the request decorating a body depends on its reference only, so the rows of one reference share it
+			final Map<String, EvitaRequest> entityRequests = new HashMap<>();
+			final Map<String, EvitaRequest> groupRequests = new HashMap<>();
 			this.entityIndex = grpcReference.stream()
 				.filter(GrpcReference::hasReferencedEntity)
 				.map(it -> {
@@ -954,7 +1065,12 @@ public class EntityConverter {
 						"Server returned referenced entity, but it's not requested in the request?!"
 					);
 					final GrpcSealedEntity referencedEntity = it.getReferencedEntity();
-					final EvitaRequest referenceRequest = evitaRequest.deriveCopyWith(referencedEntity.getEntityType(), fetchCtx.entityFetch());
+					final EvitaRequest referenceRequest = entityRequests.computeIfAbsent(
+						referenceName,
+						name -> deriveReferenceBodyRequest(
+							evitaRequest, referencedEntity.getEntityType(), fetchCtx, false
+						)
+					);
 					return toEntity(entitySchemaFetcher, referenceRequest, referencedEntity, SealedEntity.class, SEALED_ENTITY_TYPE_CONVERTER);
 				})
 				.collect(
@@ -975,7 +1091,12 @@ public class EntityConverter {
 						"Server returned referenced entity, but it's not requested in the request?!"
 					);
 					final GrpcSealedEntity referencedEntity = it.getGroupReferencedEntity();
-					final EvitaRequest referenceRequest = evitaRequest.deriveCopyWith(referencedEntity.getEntityType(), fetchCtx.entityGroupFetch());
+					final EvitaRequest referenceRequest = groupRequests.computeIfAbsent(
+						referenceName,
+						name -> deriveReferenceBodyRequest(
+							evitaRequest, referencedEntity.getEntityType(), fetchCtx, true
+						)
+					);
 					return toEntity(entitySchemaFetcher, referenceRequest, referencedEntity, SealedEntity.class, SEALED_ENTITY_TYPE_CONVERTER);
 				})
 				.collect(

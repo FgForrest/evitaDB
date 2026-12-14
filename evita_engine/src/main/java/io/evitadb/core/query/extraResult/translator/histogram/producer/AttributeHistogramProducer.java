@@ -30,6 +30,7 @@ import io.evitadb.api.requestResponse.extraResult.Histogram;
 import io.evitadb.api.requestResponse.extraResult.HistogramContract;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.core.query.QueryExecutionContext;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.attribute.AttributeFormula;
 import io.evitadb.core.query.algebra.base.AndFormula;
@@ -43,6 +44,7 @@ import io.evitadb.core.query.extraResult.translator.common.RangeCarrierGroup;
 import io.evitadb.core.query.extraResult.translator.common.UserFilterRelaxer;
 import io.evitadb.core.query.extraResult.translator.histogram.FilterFormulaAttributeOptimizeVisitor;
 import io.evitadb.core.query.extraResult.translator.histogram.cache.CacheableHistogramContract;
+import io.evitadb.dataType.Scope;
 import io.evitadb.dataType.array.CompositeObjectArray;
 import io.evitadb.index.attribute.FilterIndex;
 import io.evitadb.index.bitmap.BaseBitmap;
@@ -60,9 +62,12 @@ import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.math.BigDecimal;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Predicate;
@@ -78,25 +83,19 @@ import static java.util.Optional.ofNullable;
  */
 public class AttributeHistogramProducer implements ExtraResultProducer {
 	/**
-	 * Bucket count contains desired count of histogram columns=buckets. Output histogram bucket count must never exceed
-	 * this value, but might be optimized to lower count when there are big gaps between columns.
-	 */
-	private final int bucketCount;
-	/**
-	 * Contains behavior that was requested by the user in the query.
-	 *
-	 * @see HistogramBehavior
-	 */
-	@Nonnull private final HistogramBehavior behavior;
-	/**
-	 * Contains filtering formula tree that was used to produce results so that computed sub-results can be used for
-	 * sorting.
+	 * The query's filtering formula, from which the baseline of every requested histogram is derived by relaxing the
+	 * attribute ranges in the user filter. It is not restricted to the scopes of a request: an attribute histogram is
+	 * confined to its scopes by the filter indexes registered with the request.
 	 */
 	@Nonnull private final Formula filterFormula;
 	/**
 	 * Contains list of requests for attribute histograms. Requests contain all data necessary for histogram computation.
 	 */
 	private final Map<String, AttributeHistogramRequest> histogramRequests;
+	/**
+	 * Contains the processing scopes registered for each attribute, including attributes with no index data.
+	 */
+	private final Map<String, Set<Scope>> histogramRequestScopes;
 
 	/**
 	 * Method combines arrays of {@link ValueToRecord} (i.e. two-dimensional matrix) together so that in the output
@@ -314,35 +313,66 @@ public class AttributeHistogramProducer implements ExtraResultProducer {
 			.isEmpty();
 	}
 
-	public AttributeHistogramProducer(
-		int bucketCount,
-		@Nonnull HistogramBehavior behavior,
-		@Nonnull Formula filterFormula
-	) {
-		this.bucketCount = bucketCount;
-		this.behavior = behavior;
+	public AttributeHistogramProducer(@Nonnull Formula filterFormula) {
 		this.filterFormula = filterFormula;
 		this.histogramRequests = new HashMap<>();
+		this.histogramRequestScopes = new HashMap<>();
 	}
 
 	/**
 	 * Adds a request for histogram computation passing all data necessary for the computation.
 	 * Method doesn't compute the histogram - just registers the requirement to be resolved later
-	 * in the {@link ExtraResultProducer#fabricate(QueryExecutionContext)} )}  method.
+	 * in {@link ExtraResultProducer#fabricate(QueryExecutionContext)}.
+	 *
+	 * A single producer serves every attribute histogram in the query. Each attribute has its own bucket count,
+	 * behavior and processing scopes. Repeating an identical request leaves the registered request in place.
+	 *
+	 * @param attributeSchema  schema of the attribute the histogram is computed for
+	 * @param bucketCount      number of buckets requested for this attribute
+	 * @param behavior         histogram behaviour requested for this attribute
+	 * @param comparator       comparator for the attribute values
+	 * @param attributeIndexes filter indexes holding the values to compute the histogram from
+	 * @param scopes           processing scopes for this attribute
+	 * @throws EvitaInvalidUsageException when the attribute was already requested with different parameters or scopes
 	 */
 	public void addAttributeHistogramRequest(
 		@Nonnull AttributeSchemaContract attributeSchema,
+		int bucketCount,
+		@Nonnull HistogramBehavior behavior,
 		@SuppressWarnings("rawtypes") @Nonnull Comparator comparator,
-		@Nonnull List<FilterIndex> attributeIndexes
+		@Nonnull List<FilterIndex> attributeIndexes,
+		@Nonnull Set<Scope> scopes
 	) {
-		this.histogramRequests.put(
-			attributeSchema.getName(),
-			new AttributeHistogramRequest(
-				attributeSchema,
-				comparator,
-				attributeIndexes
-			)
-		);
+		final String attributeName = attributeSchema.getName();
+		final AttributeHistogramRequest alreadyRegistered = this.histogramRequests.get(attributeName);
+		if (alreadyRegistered == null) {
+			this.histogramRequests.put(
+				attributeName,
+				new AttributeHistogramRequest(
+					attributeSchema, bucketCount, behavior, comparator, attributeIndexes
+				)
+			);
+			// an enum set keeps the declaration order, so a refusal message names the scopes alike on every run
+			this.histogramRequestScopes.put(attributeName, Collections.unmodifiableSet(EnumSet.copyOf(scopes)));
+		} else {
+			final Set<Scope> registeredScopes = this.histogramRequestScopes.get(attributeName);
+			if (!registeredScopes.equals(scopes)) {
+				throw new EvitaInvalidUsageException(
+					"Attribute histogram for attribute `" + attributeName + "` was requested for different " +
+						"scope sets " + registeredScopes + " and " + scopes + "."
+				);
+			}
+			if (alreadyRegistered.bucketCount() != bucketCount || alreadyRegistered.behavior() != behavior) {
+				final String reason = "Attribute histogram for attribute `" + attributeName + "` was already " +
+					"requested with a different bucket count or behavior - there may be only a single histogram " +
+					"request for each attribute, even across different scopes";
+				throw new EvitaInvalidUsageException(
+					reason + ": " + alreadyRegistered.bucketCount() + "/" + alreadyRegistered.behavior() +
+						" and " + bucketCount + "/" + behavior + ".",
+					reason + "."
+				);
+			}
+		}
 	}
 
 	@Nullable
@@ -381,7 +411,8 @@ public class AttributeHistogramProducer implements ExtraResultProducer {
 					final AttributeHistogramRequest histogramRequest = entry.getValue();
 					final AttributeHistogramComputer computer = new AttributeHistogramComputer(
 						histogramRequest.getAttributeName(),
-						histogramBaselineFormula, this.bucketCount, this.behavior, histogramRequest
+						histogramBaselineFormula, histogramRequest.bucketCount(), histogramRequest.behavior(),
+						histogramRequest
 					);
 					final CacheableHistogramContract optimalHistogram = context.analyse(computer).compute();
 					if (optimalHistogram == CacheableHistogramContract.EMPTY) {
@@ -420,11 +451,15 @@ public class AttributeHistogramProducer implements ExtraResultProducer {
 	 * DTO that aggregates all data necessary for computing histogram for single attribute.
 	 *
 	 * @param attributeSchema  Refers to attribute schema.
+	 * @param bucketCount      Number of buckets requested for this particular attribute.
+	 * @param behavior         Histogram behaviour requested for this particular attribute.
 	 * @param comparator       Comparator to use for manipulation with {@link ValueToRecordBitmap#getValue()} values.
 	 * @param attributeIndexes Refers to all filter indexes that map entity primary keys and their associated values for this attribute.
 	 */
 	public record AttributeHistogramRequest(
 		@Nonnull AttributeSchemaContract attributeSchema,
+		int bucketCount,
+		@Nonnull HistogramBehavior behavior,
 		@SuppressWarnings("rawtypes") @Nonnull Comparator comparator,
 		@Nonnull List<FilterIndex> attributeIndexes
 	) {

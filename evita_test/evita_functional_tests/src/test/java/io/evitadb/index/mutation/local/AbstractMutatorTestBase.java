@@ -40,10 +40,12 @@ import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.session.EvitaSession;
 import io.evitadb.dataType.Scope;
 import io.evitadb.index.CatalogIndex;
+import io.evitadb.index.EntityIndex;
 import io.evitadb.index.EntityIndexKey;
-import io.evitadb.index.EntityIndexType;
+import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.index.EntityTypeClassifierResolver;
 import io.evitadb.index.GlobalEntityIndex;
+import io.evitadb.index.usage.SchemaCapabilityUsageRegistry;
 import io.evitadb.test.TestConstants;
 import io.evitadb.test.generator.DataGenerator;
 import io.evitadb.utils.NamingConvention;
@@ -76,8 +78,25 @@ abstract class AbstractMutatorTestBase {
 	@Nonnull protected final DataGenerator dataGenerator = new DataGenerator();
 	@Nonnull protected final EntityIndexLocalMutationExecutor executor;
 	@Nonnull protected final GlobalEntityIndex productIndex;
+	/**
+	 * The index maintainer handed to the executor. Exposed so a subclass can {@link MockEntityIndexCreator#register}
+	 * the indexes it builds itself under their real keys - production code that resolves an index by key and asserts
+	 * its type cannot be satisfied by the blanket answer the mock gives otherwise.
+	 */
+	@Nonnull protected final MockEntityIndexCreator<EntityIndexKey, EntityIndex> entityIndexCreator;
 	@Nonnull protected final EntitySchema productSchema;
 	@Nonnull protected final SealedCatalogSchema sealedCatalogSchema;
+	/**
+	 * The usage registry the executor accumulates touched schema capabilities into - handed to the executor below and
+	 * exposed so a test can read the counts back.
+	 */
+	@Nonnull protected final SchemaCapabilityUsageRegistry usageRegistry = new SchemaCapabilityUsageRegistry();
+	/**
+	 * The catalog's own registry, which is where the executor files the capabilities of a globally-unique attribute -
+	 * kept separate here for the same reason it is separate in the engine: a test asserting on one of them must not be
+	 * able to pass because the other was written to.
+	 */
+	@Nonnull protected final SchemaCapabilityUsageRegistry catalogUsageRegistry = new SchemaCapabilityUsageRegistry();
 
 	{
 		this.catalog = Mockito.mock(Catalog.class);
@@ -131,10 +150,11 @@ abstract class AbstractMutatorTestBase {
 			)
 		);
 		this.productIndex = new GlobalEntityIndex(1, this.productSchema.getName(), new EntityIndexKey(EntityIndexType.GLOBAL));
+		this.entityIndexCreator = new MockEntityIndexCreator<>(this.productIndex);
 		final AtomicInteger sequencer = new AtomicInteger(1);
 		this.executor = new EntityIndexLocalMutationExecutor(
 			this.containerAccessor, 1,
-			new MockEntityIndexCreator<>(this.productIndex),
+			this.entityIndexCreator,
 			new MockEntityIndexCreator<>(this.catalogIndex),
 			() -> this.productSchema,
 			sequencer::getAndIncrement,
@@ -144,7 +164,13 @@ abstract class AbstractMutatorTestBase {
 			null,
 			null,
 			null,
-			this.classifierResolver
+			this.classifierResolver,
+			this.usageRegistry,
+			this.catalogUsageRegistry,
+
+			true,
+			MissingHistogramValueBehavior.REFUSE,
+			new PartitionReservations()
 		);
 
 		final EntityCollection productCollection = Mockito.mock(EntityCollection.class);

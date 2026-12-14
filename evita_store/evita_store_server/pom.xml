@@ -31,7 +31,7 @@
 	<parent>
 		<groupId>io.evitadb</groupId>
 		<artifactId>evita_store</artifactId>
-		<version>2026.2-SNAPSHOT</version>
+		<version>2026.3-SNAPSHOT</version>
 	</parent>
 
 	<dependencies>
@@ -65,7 +65,7 @@
 			<plugin>
 				<groupId>net.bytebuddy</groupId>
 				<artifactId>byte-buddy-maven-plugin</artifactId>
-				<version>1.17.8</version>
+				<version>1.18.17</version>
 				<executions>
 					<execution>
 						<id>transform-classes</id>

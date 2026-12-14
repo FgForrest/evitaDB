@@ -46,6 +46,7 @@ import io.evitadb.externalApi.event.ReadinessEvent.Prospective;
 import io.evitadb.externalApi.event.ReadinessEvent.Result;
 import io.evitadb.externalApi.http.CorsEndpoint;
 import io.evitadb.externalApi.http.ExternalApiProviderRegistrar;
+import io.evitadb.externalApi.http.routing.PrefixRoutingService;
 import io.evitadb.externalApi.observability.agent.ErrorMonitor;
 import io.evitadb.externalApi.observability.agent.ErrorOriginLogger;
 import io.evitadb.externalApi.observability.configuration.ObservabilityOptions;
@@ -63,8 +64,8 @@ import io.evitadb.externalApi.observability.metric.PrometheusMetricsHttpService;
 import io.evitadb.externalApi.observability.task.JfrRecorderTask;
 import io.evitadb.externalApi.observability.task.JfrRecorderTask.RecordingSettings;
 import io.evitadb.externalApi.serialization.OffsetDateTimeSerializer;
-import io.evitadb.externalApi.utils.path.PathHandlingService;
 import io.evitadb.utils.Assert;
+import io.prometheus.metrics.model.registry.PrometheusRegistry;
 import jdk.jfr.FlightRecorder;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
@@ -176,7 +177,7 @@ public class ObservabilityManager {
 	/**
 	 * Router for observability endpoints.
 	 */
-	private final PathHandlingService observabilityRouter = new PathHandlingService();
+	private final PrefixRoutingService observabilityRouter = new PrefixRoutingService();
 	/**
 	 * Observability API config.
 	 */
@@ -242,6 +243,23 @@ public class ObservabilityManager {
 		@Nonnull ObservabilityOptions config,
 		@Nonnull Evita evita
 	) {
+		this(headers, config, evita, PrometheusRegistry.defaultRegistry);
+	}
+
+	/**
+	 * Initializes the observability routes and serves metrics from the supplied registry.
+	 *
+	 * @param headers the HTTP header configuration
+	 * @param config the observability configuration
+	 * @param evita the engine instance
+	 * @param prometheusRegistry the registry used by the Prometheus endpoint
+	 */
+	public ObservabilityManager(
+		@Nonnull HeaderOptions headers,
+		@Nonnull ObservabilityOptions config,
+		@Nonnull Evita evita,
+		@Nonnull PrometheusRegistry prometheusRegistry
+	) {
 		this.headers = headers;
 		this.config = config;
 		this.evita = evita;
@@ -249,7 +267,7 @@ public class ObservabilityManager {
 		// the error consumers are wired from this class's static initializer, long before any configuration is
 		// read, so the logger starts on its own default and is only narrowed or widened here
 		ErrorOriginLogger.configure(config.getErrorOriginLogging());
-		createAndRegisterPrometheusServlet();
+		createAndRegisterPrometheusServlet(prometheusRegistry);
 		registerJfrControlEndpoints();
 		registerRecordingFileResourceHandler();
 
@@ -337,6 +355,10 @@ public class ObservabilityManager {
 
 	/**
 	 * Starts JFR recording that logs all specified events.
+	 *
+	 * The recording is compressed and stored once it stops. The returned task or its future then fails with
+	 * {@link io.evitadb.api.exception.ExportFileTooLargeException} when the archive would not fit in export storage,
+	 * and nothing is kept. Raise the export storage size limit and restart the server to retry.
 	 */
 	@Nonnull
 	public ServerTask<RecordingSettings, FileForFetch> start(
@@ -366,6 +388,9 @@ public class ObservabilityManager {
 
 	/**
 	 * Stops currently running JFR recording and stores recorded content to a file.
+	 *
+	 * The task stores the file asynchronously, so the returned status may not yet say whether it fit in export
+	 * storage: see {@link #start(String[], Long, Long)}.
 	 */
 	@Nonnull
 	public TaskStatus<?, ?> stop() throws JfRException {
@@ -414,7 +439,7 @@ public class ObservabilityManager {
 	 * Gets {@link HttpService} for observability endpoints.
 	 */
 	@Nonnull
-	public PathHandlingService getObservabilityRouter() {
+	public PrefixRoutingService getObservabilityRouter() {
 		return this.observabilityRouter;
 	}
 
@@ -437,11 +462,13 @@ public class ObservabilityManager {
 
 	/**
 	 * Creates and registers Prometheus scraping servlet for metrics publishing.
+	 *
+	 * @param prometheusRegistry the registry to scrape when serving metrics
 	 */
-	private void createAndRegisterPrometheusServlet() {
+	private void createAndRegisterPrometheusServlet(@Nonnull PrometheusRegistry prometheusRegistry) {
 		this.observabilityRouter.addPrefixPath(
 			"/" + METRICS_SUFFIX,
-			new PrometheusMetricsHttpService(this.evita)
+			new PrometheusMetricsHttpService(this.evita, prometheusRegistry)
 		);
 	}
 

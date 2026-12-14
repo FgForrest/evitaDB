@@ -28,7 +28,13 @@ import io.evitadb.api.CommitProgressRecord;
 import io.evitadb.api.configuration.ChangeDataCaptureOptions;
 import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.configuration.ServerOptions;
+import io.evitadb.api.configuration.StorageOptions;
+import io.evitadb.api.requestResponse.data.mutation.EntityMutation.EntityExistence;
+import io.evitadb.api.requestResponse.data.mutation.EntityUpsertMutation;
+import io.evitadb.api.requestResponse.data.mutation.attribute.UpsertAttributeMutation;
 import io.evitadb.api.requestResponse.mutation.CatalogBoundMutation;
+import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
+import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
 import io.evitadb.api.requestResponse.schema.SealedCatalogSchema;
 import io.evitadb.api.requestResponse.transaction.TransactionMutation;
 import io.evitadb.core.Evita;
@@ -37,18 +43,32 @@ import io.evitadb.core.executor.ObservableExecutorService;
 import io.evitadb.core.executor.Scheduler;
 import io.evitadb.core.transaction.TransactionManager.CatalogSuspension;
 import io.evitadb.core.transaction.TransactionManager.ProcessResult;
+import io.evitadb.core.transaction.stage.ConflictResolutionAndWalAppendingTransactionStage;
+import io.evitadb.core.transaction.stage.ConflictResolutionAndWalAppendingTransactionStage.ConflictResolutionAndWalAppendingTransactionTask;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.exception.UnexpectedIOException;
+import io.evitadb.spi.store.catalog.shared.model.LogRecordReference;
 import io.evitadb.spi.store.catalog.wal.IsolatedWalPersistenceService;
+import io.evitadb.store.catalog.DefaultIsolatedWalService;
+import io.evitadb.store.checksum.ChecksumFactory;
+import io.evitadb.store.compression.CompressionFactory;
+import io.evitadb.store.kryo.ObservableOutputKeeper;
+import io.evitadb.store.offsetIndex.io.CatalogOffHeapMemoryManager;
+import io.evitadb.store.offsetIndex.io.WriteOnlyOffHeapWithFileBackupHandle;
+import io.evitadb.store.shared.kryo.KryoFactory;
+import io.evitadb.store.wal.WalKryoConfigurer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import javax.annotation.Nonnull;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
@@ -62,6 +82,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -116,7 +138,7 @@ class TransactionManagerSuspensionTest {
 		when(this.catalog.getEntitySchema(anyString())).thenReturn(Optional.empty());
 		// a fresh stream per call - a Stream is single-use, and what happens on the SECOND drain is the whole subject
 		// of these tests, so handing out an already-consumed one would fake the very result being asserted
-		when(this.catalog.getCommittedLiveMutationStream(anyLong(), anyLong()))
+		when(this.catalog.getCommittedLiveMutationStream(anyLong(), anyLong(), any()))
 			.thenAnswer(invocation -> Stream.of(transactionMutation()));
 
 		final EvitaConfiguration configuration = EvitaConfiguration.builder()
@@ -155,7 +177,7 @@ class TransactionManagerSuspensionTest {
 	@Nonnull
 	private Optional<ProcessResult> drain() {
 		return this.transactionManager.processTransactions(
-			FAILING_VERSION, 1_000L, true, false, version -> {
+			FAILING_VERSION, 1_000L, true, version -> {
 			}
 		);
 	}
@@ -173,7 +195,7 @@ class TransactionManagerSuspensionTest {
 			throw new UnexpectedIOException(
 				"no space left on device", "The catalog could not be written to disk."
 			);
-		}).when(this.catalog).flush(anyLong(), any());
+		}).when(this.catalog).flushCollections(anyLong());
 		return flushAttempts;
 	}
 
@@ -309,6 +331,78 @@ class TransactionManagerSuspensionTest {
 	}
 
 	@Test
+	@DisplayName("releases the isolated WAL of a commit it refuses once suspended")
+	void shouldReleaseTheIsolatedWalOfACommitRefusedOnceSuspended(@TempDir Path walDirectory) {
+		armFailingFlush();
+		assertThrows(UnexpectedIOException.class, this::drain);
+
+		// the refused commit is never appended to the shared WAL, so nothing else would release its off-heap region
+		// or temporary file
+		final UUID transactionId = UUID.randomUUID();
+		try (
+			final ObservableOutputKeeper outputKeeper = ObservableOutputKeeper._internalBuild(mock(Scheduler.class));
+			final CatalogOffHeapMemoryManager memoryManager = new CatalogOffHeapMemoryManager(
+				CATALOG_NAME, 512, 1, ChecksumFactory.NO_OP
+			)
+		) {
+			final DefaultIsolatedWalService walPersistenceService = new DefaultIsolatedWalService(
+				CATALOG_NAME,
+				transactionId,
+				new ConflictResolution(ConflictPolicy.NONE),
+				KryoFactory.createKryo(WalKryoConfigurer.INSTANCE),
+				new WriteOnlyOffHeapWithFileBackupHandle(
+					walDirectory.resolve(transactionId.toString()),
+					StorageOptions.DEFAULT_OUTPUT_BUFFER_SIZE,
+					false,
+					outputKeeper,
+					memoryManager,
+					ChecksumFactory.NO_OP,
+					CompressionFactory.NO_COMPRESSION
+				)
+			);
+			walPersistenceService.write(
+				INITIAL_VERSION,
+				new EntityUpsertMutation(
+					"product", 1, EntityExistence.MUST_EXIST, new UpsertAttributeMutation("name", "New name")
+				)
+			);
+			assertEquals(0, memoryManager.getFreeRegions(), "self-check: the isolated WAL must hold the only region");
+
+			this.transactionManager.commit(
+				INITIAL_VERSION,
+				transactionId,
+				0,
+				walPersistenceService,
+				new CommitProgressRecord()
+			);
+
+			assertEquals(1, memoryManager.getFreeRegions());
+		}
+	}
+
+	@Test
+	@DisplayName("releases the isolated WAL of a commit whose WAL reference cannot be prepared")
+	void shouldReleaseTheIsolatedWalOfACommitWhoseWalReferenceCannotBePrepared() throws IOException {
+		// preparing the reference flushes the isolated WAL, which may fail - the commit then never reaches the pipeline,
+		// so nothing else would release its off-heap region or temporary file
+		final IsolatedWalPersistenceService walPersistenceService = mock(IsolatedWalPersistenceService.class);
+		when(walPersistenceService.getWalReference()).thenThrow(new UnexpectedIOException("simulated sync failure"));
+
+		assertThrows(
+			UnexpectedIOException.class,
+			() -> this.transactionManager.commit(
+				INITIAL_VERSION,
+				UUID.randomUUID(),
+				0,
+				walPersistenceService,
+				new CommitProgressRecord()
+			)
+		);
+
+		verify(walPersistenceService).close();
+	}
+
+	@Test
 	@DisplayName("fails a commit already parked on the pipeline when the catalog suspends, so no client hangs")
 	void shouldFailACommitAlreadyParkedOnThePipelineWhenSuspended() {
 		// a commit accepted before the failure sits parked on the visibility stage, waiting for an incorporation the
@@ -328,6 +422,57 @@ class TransactionManagerSuspensionTest {
 			parked.onChangesVisible().toCompletableFuture().isCompletedExceptionally(),
 			"a commit parked on a pipeline that will never run again must be completed exceptionally in bounded time, " +
 				"never left waiting"
+		);
+	}
+
+	@Test
+	@DisplayName("reports a commit it appends after the suspension as written, never as failed")
+	void shouldReportACommitAsWrittenWhenItIsAppendedAfterSuspension() {
+		final ConflictResolutionAndWalAppendingTransactionStage conflictStage =
+			new ConflictResolutionAndWalAppendingTransactionStage(
+				Runnable::run, 16, this.transactionManager, (task, ex) -> {
+				}
+			);
+		conflictStage.handleNext(conflictResolutionTask(INITIAL_VERSION));
+		verify(this.catalog, times(1)).appendWalAndDiscardDeferringSync(any(), any());
+
+		// a commit that passed the suspension check of `commit` may still wait in the conflict stage's buffer when an
+		// incorporation fails - the stage then resolves it and appends it to the shared WAL, which a reload replays
+		this.transactionManager.suspend(new IOException("no space left on device"), false, FAILING_VERSION);
+		final ConflictResolutionAndWalAppendingTransactionTask lateTask = conflictResolutionTask(INITIAL_VERSION + 1);
+		conflictStage.handleNext(lateTask);
+
+		verify(this.catalog, times(2)).appendWalAndDiscardDeferringSync(any(), any());
+		assertFalse(
+			lateTask.commitProgress().onConflictResolved().toCompletableFuture().isCompletedExceptionally(),
+			"a commit the stage goes on to append must not be reported as failed - a reload replays it, so a client " +
+				"retrying it would write it twice"
+		);
+		assertFalse(
+			lateTask.commitProgress().onWalAppended().toCompletableFuture().isCompletedExceptionally(),
+			"the appended commit is in the WAL and must be reported so"
+		);
+		assertEquals(INITIAL_VERSION + 2, this.transactionManager.getLastWrittenCatalogVersion());
+	}
+
+	/**
+	 * Builds a conflict-free task of an empty transaction the conflict stage resolves and appends.
+	 *
+	 * @param sessionCatalogVersion the catalog version the committing session read
+	 * @return a task with a fresh commit progress record
+	 */
+	@Nonnull
+	private static ConflictResolutionAndWalAppendingTransactionTask conflictResolutionTask(long sessionCatalogVersion) {
+		return new ConflictResolutionAndWalAppendingTransactionTask(
+			CATALOG_NAME,
+			sessionCatalogVersion,
+			UUID.randomUUID(),
+			0,
+			0L,
+			0,
+			Set.of(),
+			mock(LogRecordReference.class),
+			new CommitProgressRecord()
 		);
 	}
 }

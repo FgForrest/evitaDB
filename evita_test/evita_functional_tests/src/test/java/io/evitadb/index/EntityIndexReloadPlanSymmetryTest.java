@@ -23,6 +23,7 @@
 
 package io.evitadb.index;
 
+import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.api.requestResponse.data.structure.RepresentativeReferenceKey;
 import io.evitadb.dataType.Scope;
 import io.evitadb.index.component.AttributeCardinalityIndexMapComponent;
@@ -31,7 +32,10 @@ import io.evitadb.index.component.GroupCardinalityComponent;
 import io.evitadb.index.component.HistogramIndexMapComponent;
 import io.evitadb.index.component.IndexComponent;
 import io.evitadb.index.component.PriceIndexComponent;
+import io.evitadb.index.component.ReducedIndexMembershipMapComponent;
 import io.evitadb.index.component.ReferenceTypeCardinalityComponent;
+import io.evitadb.index.component.TrigramIndexMapComponent;
+import io.evitadb.index.component.VirtualReferencePartitionComponent;
 import io.evitadb.index.component.loader.AttributeCardinalityIndexMapLoader;
 import io.evitadb.index.component.loader.AttributeIndexLoader;
 import io.evitadb.index.component.loader.ComponentLoader;
@@ -43,6 +47,7 @@ import io.evitadb.index.component.loader.IndexReloadPlan;
 import io.evitadb.index.component.loader.PriceRefIndexLoader;
 import io.evitadb.index.component.loader.PriceSuperIndexLoader;
 import io.evitadb.index.component.loader.ReferenceTypeCardinalityLoader;
+import io.evitadb.index.component.loader.VirtualReferencePartitionLoader;
 import io.evitadb.index.facet.FacetIndex;
 import io.evitadb.index.hierarchy.HierarchyIndex;
 import org.junit.jupiter.api.DisplayName;
@@ -58,6 +63,7 @@ import java.util.stream.Collectors;
 import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.STORAGE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -112,7 +118,8 @@ class EntityIndexReloadPlanSymmetryTest {
 			AttributeCardinalityIndexMapComponent.class, AttributeCardinalityIndexMapLoader.class,
 			HistogramIndexMapComponent.class, HistogramIndexMapLoader.class,
 			GroupCardinalityComponent.class, GroupCardinalityLoader.class,
-			ReferenceTypeCardinalityComponent.class, ReferenceTypeCardinalityLoader.class
+			ReferenceTypeCardinalityComponent.class, ReferenceTypeCardinalityLoader.class,
+			VirtualReferencePartitionComponent.class, VirtualReferencePartitionLoader.class
 		);
 
 	@Test
@@ -160,6 +167,18 @@ class EntityIndexReloadPlanSymmetryTest {
 	}
 
 	/**
+	 * Verifies that the store's reload plan has a loader for every component the store registers.
+	 */
+	@Test
+	@DisplayName("GroupHistogramEntityIndex.reloadPlan() covers every registered IndexComponent")
+	void shouldCoverEveryComponentOfGroupHistogramEntityIndex() {
+		final GroupHistogramEntityIndex index = new GroupHistogramEntityIndex(
+			INDEX_PK, ENTITY_TYPE, GroupHistogramEntityIndex.keyOf(REFERENCE_NAME, 1, Scope.LIVE), true
+		);
+		assertReloadPlanCovers(index, GroupHistogramEntityIndex.reloadPlan());
+	}
+
+	/**
 	 * Walks every registered {@link IndexComponent} on `index` and asserts that the matching
 	 * {@link ComponentLoader} is present in `plan.loaders()`.
 	 *
@@ -174,7 +193,7 @@ class EntityIndexReloadPlanSymmetryTest {
 			.map(ComponentLoader::getClass)
 			.collect(Collectors.toSet());
 		final List<IndexComponent> components = index.getRegisteredComponents();
-		assertTrue(!components.isEmpty(), "index has no components — fixture bug");
+		assertFalse(components.isEmpty(), "index has no components — fixture bug");
 		for (final IndexComponent component : components) {
 			final Class<? extends ComponentLoader> expectedLoader = expectedLoaderFor(component, index);
 			if (expectedLoader == null) {
@@ -216,6 +235,20 @@ class EntityIndexReloadPlanSymmetryTest {
 			// but has no on-disk footprint — the reload plan intentionally omits a price loader
 			return null;
 		}
+		if (component instanceof ReducedIndexMembershipMapComponent) {
+			// the reduced-index membership lookup is derived state: every entry is a function of the membership
+			// bitmaps of the collection's reduced indexes, which are persisted in their own right. It writes no
+			// storage part and announces no manifest key, so there is nothing on disk for a loader to read back -
+			// it is re-derived at load by EntityCollection#rebuildReducedIndexMembership. It registers here only
+			// for the transactional-layer half of the IndexComponent contract.
+			return null;
+		}
+		if (component instanceof TrigramIndexMapComponent) {
+			// a trigram index is derived state: it writes no storage part and announces no manifest key, and is
+			// re-derived from the reloaded shared value trees by the finalizer of GlobalEntityIndex.reloadPlan()
+			// rather than by a ComponentLoader of its own. There is nothing on disk for a loader to read back.
+			return null;
+		}
 		final Class<? extends ComponentLoader> loader = COMPONENT_TO_LOADER.get(component.getClass());
 		assertNotNull(loader,
 			"No entry in COMPONENT_TO_LOADER for " + component.getClass().getSimpleName() +
@@ -237,11 +270,22 @@ class EntityIndexReloadPlanSymmetryTest {
 			AttributeCardinalityIndexMapComponent.class,
 			HistogramIndexMapComponent.class,
 			GroupCardinalityComponent.class,
-			ReferenceTypeCardinalityComponent.class
+			ReferenceTypeCardinalityComponent.class,
+			VirtualReferencePartitionComponent.class,
+			TrigramIndexMapComponent.class,
+			ReducedIndexMembershipMapComponent.class
+		);
+		// the components that deliberately have no loader, each for a reason stated at its arm of
+		// `expectedLoaderFor`: price is subclass-dispatched and symmetry is asserted by the per-subclass tests,
+		// while the trigram map and the reduced-index membership map are derived state with no on-disk
+		// footprint at all
+		final Set<Class<? extends IndexComponent>> componentsWithoutLoader = Set.of(
+			PriceIndexComponent.class,
+			TrigramIndexMapComponent.class,
+			ReducedIndexMembershipMapComponent.class
 		);
 		for (final Class<? extends IndexComponent> componentClass : knownComponents) {
-			if (componentClass == PriceIndexComponent.class) {
-				// price is subclass-dispatched; symmetry is asserted by the per-subclass tests
+			if (componentsWithoutLoader.contains(componentClass)) {
 				continue;
 			}
 			assertTrue(
@@ -250,7 +294,7 @@ class EntityIndexReloadPlanSymmetryTest {
 			);
 		}
 		assertEquals(
-			knownComponents.size() - 1,
+			knownComponents.size() - componentsWithoutLoader.size(),
 			COMPONENT_TO_LOADER.size(),
 			"COMPONENT_TO_LOADER size diverged from knownComponents; new component without " +
 				"a matching loader, or extra entry without a corresponding component"

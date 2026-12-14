@@ -41,7 +41,7 @@ import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedReferenceI
 import io.evitadb.dataType.Scope;
 import io.evitadb.index.EntityIndex;
 import io.evitadb.index.EntityIndexKey;
-import io.evitadb.index.EntityIndexType;
+import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.index.GlobalEntityIndex;
 import io.evitadb.index.ReducedEntityIndex;
 import io.evitadb.index.ReferencedTypeEntityIndex;
@@ -57,7 +57,8 @@ import java.util.Map;
 import org.junit.jupiter.api.Tag;
 
 import static io.evitadb.index.mutation.local.ReferenceIndexMutator.attributeUpdate;
-import static io.evitadb.index.mutation.local.ReferenceIndexMutator.referenceInsert;
+import static io.evitadb.index.mutation.local.ReferenceIndexMutator.referenceInsertGlobal;
+import static io.evitadb.index.mutation.local.ReferenceIndexMutator.referenceInsertPerComponent;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static io.evitadb.test.TestTags.INDEXING;
@@ -92,6 +93,18 @@ class ReferenceIndexMutatorTest extends AbstractMutatorTestBase {
 			Entities.BRAND
 		)
 	);
+
+	{
+		// The mock maintainer answers every key with the product's global index unless told otherwise, and the
+		// reduced-index membership seeding resolves BOTH `REFERENCED_*_TYPE` families of the reference it writes -
+		// where a global index is a programming error, correctly. Telling it the truth about the two keys is what
+		// lets this test exercise the seeding instead of widening a production assertion around a test double.
+		this.entityIndexCreator.register(this.referenceTypesIndex.getIndexKey(), this.referenceTypesIndex);
+		this.entityIndexCreator.register(
+			new EntityIndexKey(EntityIndexType.REFERENCED_GROUP_ENTITY_TYPE, Scope.DEFAULT_SCOPE, Entities.BRAND),
+			null
+		);
+	}
 
 	@Override
 	protected void alterCatalogSchema(@Nonnull CatalogSchemaEditor.CatalogSchemaBuilder schema) {
@@ -128,10 +141,11 @@ class ReferenceIndexMutatorTest extends AbstractMutatorTestBase {
 			new EntityIndexKey(EntityIndexType.REFERENCED_ENTITY, Scope.DEFAULT_SCOPE, rrk)
 		);
 		final ReferenceSchema referenceSchema = this.productSchema.getReferenceOrThrowException(Entities.BRAND);
-		referenceInsert(
+		referenceInsertGlobal(1, referenceSchema, this.entityIndex, referenceKey, null, this.executor);
+		referenceInsertPerComponent(
 			1, this.productSchema, referenceSchema, this.executor,
-			this.entityIndex, this.referenceTypesIndex, referenceIndex,
-			referenceKey, null,
+			this.referenceTypesIndex, referenceIndex,
+			referenceKey, referenceKey.primaryKey(), null,
 			getEntityAttributeValueSupplierFactory(this.productSchema, 1)
 		);
 
@@ -160,10 +174,11 @@ class ReferenceIndexMutatorTest extends AbstractMutatorTestBase {
 		final ReferenceSchema referenceSchema =
 			this.productSchema.getReferenceOrThrowException(Entities.BRAND);
 
-		referenceInsert(
+		referenceInsertGlobal(1, referenceSchema, this.entityIndex, referenceKey, null, this.executor);
+		referenceInsertPerComponent(
 			1, this.productSchema, referenceSchema, this.executor,
-			this.entityIndex, this.referenceTypesIndex, referenceIndex,
-			referenceKey, null, entityAttributeValueSupplierFactory
+			this.referenceTypesIndex, referenceIndex,
+			referenceKey, referenceKey.primaryKey(), null, entityAttributeValueSupplierFactory
 		);
 		final ReferenceAttributeMutation referenceMutation = new ReferenceAttributeMutation(
 			referenceKey, new UpsertAttributeMutation(new AttributeKey(ATTRIBUTE_VARIANT_COUNT), 55)

@@ -39,7 +39,9 @@ import com.linecorp.armeria.server.encoding.EncodingService;
 import com.linecorp.armeria.server.logging.AccessLogWriter;
 import com.linecorp.armeria.server.logging.LoggingService;
 import io.evitadb.api.requestResponse.data.DevelopmentConstants;
+import io.evitadb.api.requestResponse.progress.ProgressingFuture;
 import io.evitadb.core.Evita;
+import io.evitadb.externalApi.api.system.management.TaskStatusWatcher;
 import io.evitadb.core.executor.Scheduler;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
@@ -59,8 +61,8 @@ import io.evitadb.externalApi.configuration.HostDefinition;
 import io.evitadb.externalApi.configuration.TlsMode;
 import io.evitadb.externalApi.http.ExternalApiProvider.HttpServiceDefinition;
 import io.evitadb.externalApi.http.ExternalApiProvider.PathHandlingMode;
+import io.evitadb.externalApi.http.routing.PrefixRoutingService;
 import io.evitadb.externalApi.trace.TracingDecorator;
-import io.evitadb.externalApi.utils.path.PathHandlingService;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CertificateUtils;
@@ -74,7 +76,10 @@ import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import io.netty.channel.EventLoopGroup;
 import io.netty.handler.ssl.ClientAuth;
 import io.netty.handler.ssl.util.InsecureTrustManagerFactory;
+import io.prometheus.metrics.model.registry.MultiCollector;
 import io.prometheus.metrics.model.registry.PrometheusRegistry;
+import io.prometheus.metrics.model.registry.PrometheusScrapeRequest;
+import io.prometheus.metrics.model.snapshots.MetricSnapshots;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 
@@ -98,6 +103,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -121,6 +127,7 @@ public class ExternalApiServer implements AutoCloseable {
 	@Getter private final ApiOptions apiOptions;
 	private final Map<String, ExternalApiProvider<?>> registeredApiProviders;
 	private final ProbesMaintainer probesMaintainer = new ProbesMaintainer();
+	private final PrometheusRegistry prometheusRegistry = createPrometheusRegistry();
 	/**
 	 * Engine reference retained so that {@link #start()} can drive the second phase of the boot
 	 * sequence by calling {@link Evita#scheduleInitialCatalogLoading()} once
@@ -129,8 +136,46 @@ public class ExternalApiServer implements AutoCloseable {
 	 * second invocation is a silent no-op.
 	 */
 	private final Evita evita;
+	/**
+	 * Pushes status changes of server tasks to the subscribers of all APIs this server hosts. One instance for the
+	 * whole server, closed with it.
+	 */
+	@Getter private final TaskStatusWatcher taskStatusWatcher;
+	/**
+	 * Registers this server's Armeria meters in its scrape registry.
+	 */
+	@Nullable
+	private PrometheusMeterRegistry meterRegistry;
 	private CertificateService certificateService;
 	private CompletableFuture<Void> stopFuture;
+
+	/**
+	 * Creates a registry for one HTTP server and includes the process-wide collectors at scrape time.
+	 * Micrometer registers the same Armeria metric families for each server in an embedded JVM.
+	 *
+	 * @return the new registry used to register server meters and serve Prometheus scrapes
+	 */
+	@Nonnull
+	private static PrometheusRegistry createPrometheusRegistry() {
+		final PrometheusRegistry registry = new PrometheusRegistry();
+		registry.register(new MultiCollector() {
+			@Override
+			public MetricSnapshots collect() {
+				return PrometheusRegistry.defaultRegistry.scrape();
+			}
+
+			@Override
+			public MetricSnapshots collect(PrometheusScrapeRequest request) {
+				return PrometheusRegistry.defaultRegistry.scrape(request);
+			}
+
+			@Override
+			public MetricSnapshots collect(Predicate<String> includedNames, @Nullable PrometheusScrapeRequest request) {
+				return PrometheusRegistry.defaultRegistry.scrape(includedNames, request);
+			}
+		});
+		return registry;
+	}
 
 	/**
 	 * Finds all implementations of {@link ExternalApiProviderRegistrar} using {@link ServiceLoader} from the classpath.
@@ -224,12 +269,9 @@ public class ExternalApiServer implements AutoCloseable {
 				}
 			}
 
-			getServerCertificateFingerPrint(serverCertificateManager)
-				.ifPresent(it -> {
-					ConsoleWriter.write(StringUtils.rightPad("Server certificate fingerprint: ", " ", PADDING_START_UP));
-					ConsoleWriter.write(it, ConsoleColor.BRIGHT_YELLOW);
-					ConsoleWriter.write("\n", ConsoleColor.WHITE);
-				});
+			printServerCertificateFingerprint(
+				serverCertificateManager.getCertificatePath(CertificateUtils.getServerCertName()).toFile()
+			);
 
 		} else {
 			if ((certificatePath.certificate() == null || !new File(certificatePath.certificate()).exists())
@@ -241,13 +283,28 @@ public class ExternalApiServer implements AutoCloseable {
 	}
 
 	/**
+	 * Prints the fingerprint of the server certificate to the console, if the certificate file exists. It is what a
+	 * client that downloaded the certificate over plain HTTP verifies the download against.
+	 *
+	 * @param rootCaFile the server certificate file
+	 */
+	private static void printServerCertificateFingerprint(@Nonnull File rootCaFile) {
+		getServerCertificateFingerPrint(rootCaFile)
+			.ifPresent(it -> {
+				ConsoleWriter.write(StringUtils.rightPad("Server certificate fingerprint: ", " ", PADDING_START_UP));
+				ConsoleWriter.write(it, ConsoleColor.BRIGHT_YELLOW);
+				ConsoleWriter.write("\n", ConsoleColor.WHITE);
+			});
+	}
+
+	/**
 	 * Reads server certificate from the file if exists and if so, return its fingerprint.
+	 *
+	 * @param rootCaFile the server certificate file
+	 * @return the fingerprint, or empty when the file does not exist
 	 */
 	@Nonnull
-	private static Optional<String> getServerCertificateFingerPrint(
-		@Nonnull ServerCertificateManager serverCertificateManager
-	) {
-		final File rootCaFile = serverCertificateManager.getCertificatePath(CertificateUtils.getServerCertName()).toFile();
+	private static Optional<String> getServerCertificateFingerPrint(@Nonnull File rootCaFile) {
 		if (rootCaFile.exists()) {
 			try (InputStream in = new FileInputStream(rootCaFile)) {
 				final CertificateFactory certificateFactory = CertificateFactory.getInstance("X.509");
@@ -300,7 +357,7 @@ public class ExternalApiServer implements AutoCloseable {
 			.filter(Objects::nonNull)
 			.collect(
 				Collectors.toMap(
-					it -> it.getCode().toLowerCase(),
+					it -> it.getCode().toLowerCase(Locale.ROOT),
 					Function.identity(),
 					(externalApiProvider, externalApiProvider2) -> {
 						throw new GenericEvitaInternalError(
@@ -380,6 +437,12 @@ public class ExternalApiServer implements AutoCloseable {
 	) {
 		this.evita = evita;
 		this.apiOptions = apiOptions;
+		this.taskStatusWatcher = new TaskStatusWatcher(
+			evita.management(),
+			evita.getServiceExecutor(),
+			ProgressingFuture.unrejectableExecutor(evita.getRequestExecutor()),
+			TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
+		);
 
 		final ServerBuilder serverBuilder = Server.builder();
 		this.registeredApiProviders = registerApiProviders(
@@ -392,41 +455,84 @@ public class ExternalApiServer implements AutoCloseable {
 		}
 
 		try {
-			final CertificateOptions certificateSettings = apiOptions.certificate();
-			final ServerCertificateManager serverCertificateManager = new ServerCertificateManager(certificateSettings);
-			final CertificatePath certificatePath = certificateSettings.generateAndUseSelfSigned() ?
-				initCertificate(apiOptions, serverCertificateManager) :
-				(
-					certificateSettings.custom() != null &&
-					certificateSettings.custom().certificate() != null && !certificateSettings.custom().certificate().isBlank() &&
-						certificateSettings.custom().privateKey() != null && !certificateSettings.custom().privateKey().isBlank() ?
-						new CertificatePath(
-							certificateSettings.custom().certificate(),
-							certificateSettings.custom().privateKey(),
-							certificateSettings.custom().privateKeyPassword()
-						) : null
+			try {
+				final CertificateOptions certificateSettings = apiOptions.certificate();
+				final ServerCertificateManager serverCertificateManager =
+					new ServerCertificateManager(certificateSettings);
+				final CertificatePath certificatePath = certificateSettings.generateAndUseSelfSigned() ?
+					initCertificate(apiOptions, serverCertificateManager) :
+					(
+						certificateSettings.custom() != null &&
+							certificateSettings.custom().certificate() != null &&
+							!certificateSettings.custom().certificate().isBlank() &&
+							certificateSettings.custom().privateKey() != null &&
+							!certificateSettings.custom().privateKey().isBlank() ?
+							new CertificatePath(
+								certificateSettings.custom().certificate(),
+								certificateSettings.custom().privateKey(),
+								certificateSettings.custom().privateKeyPassword()
+							) : null
+					);
+				// a custom certificate is downloadable over plain HTTP just like a generated one, so it needs the same
+				// start-up fingerprint to be verified against (generated mode prints it in `initCertificate`)
+				if (!certificateSettings.generateAndUseSelfSigned() && certificatePath != null &&
+					apiOptions.atLeastOneEndpointRequiresTls()) {
+					printServerCertificateFingerprint(new File(certificatePath.certificate()));
+				}
+				configureArmeria(evita, serverBuilder, certificatePath, apiOptions);
+			} catch (CertificateException | UnrecoverableKeyException | KeyStoreException | IOException |
+			         NoSuchAlgorithmException e) {
+				throw new GenericEvitaInternalError(
+					"Failed to configure Armeria server with provided certificate and private key: " + e.getMessage(),
+					"Failed to configure Armeria server with provided certificate and private key.",
+					e
 				);
-			configureArmeria(evita, serverBuilder, certificatePath, apiOptions);
-		} catch (CertificateException | UnrecoverableKeyException | KeyStoreException | IOException |
-		         NoSuchAlgorithmException e) {
-			throw new GenericEvitaInternalError(
-				"Failed to configure Armeria server with provided certificate and private key: " + e.getMessage(),
-				"Failed to configure Armeria server with provided certificate and private key.",
-				e
-			);
-		}
+			}
 
-		this.server = serverBuilder.build();
-		this.registeredApiProviders.values().forEach(ExternalApiProvider::afterAllInitialized);
+			this.server = serverBuilder.build();
+			this.registeredApiProviders.values().forEach(ExternalApiProvider::afterAllInitialized);
+		} catch (Throwable ex) {
+			// A server that fails to construct never goes through the normal shutdown path.
+			try {
+				this.taskStatusWatcher.close();
+				releaseMeterRegistry();
+			} catch (RuntimeException releaseFailure) {
+				ex.addSuppressed(releaseFailure);
+			}
+			throw ex;
+		}
+	}
+
+	/**
+	 * Returns the registry backing this server's Prometheus endpoint.
+	 *
+	 * @return this server's registry with access to the process-wide collectors
+	 */
+	@Nonnull
+	public PrometheusRegistry getPrometheusRegistry() {
+		return this.prometheusRegistry;
 	}
 
 	/**
 	 * Returns {@link ExternalApiProvider} by its {@link ExternalApiProvider#getCode()}.
+	 *
+	 * The code is matched case-insensitively with root-locale rules, the same way the providers are registered, so
+	 * the lookup never depends on the JVM default locale.
 	 */
 	@Nullable
 	public <T extends ExternalApiProvider<?>> T getExternalApiProviderByCode(@Nonnull String code) {
 		//noinspection unchecked
-		return (T) this.registeredApiProviders.get(code.toLowerCase());
+		return (T) this.registeredApiProviders.get(code.toLowerCase(Locale.ROOT));
+	}
+
+	/**
+	 * Returns the API providers registered on this server.
+	 *
+	 * @return an immutable list of registered providers
+	 */
+	@Nonnull
+	public List<ExternalApiProvider<?>> getRegisteredApiProviders() {
+		return List.copyOf(this.registeredApiProviders.values());
 	}
 
 	/**
@@ -440,11 +546,16 @@ public class ExternalApiServer implements AutoCloseable {
 	 * if the embedding application (e.g. `EvitaServer.run()`) also schedules loading explicitly,
 	 * the second invocation is a silent no-op.
 	 *
+	 * Between opening the ports and scheduling the load, after every provider's `afterStart` has run, each probe
+	 * provider is notified through {@link ProbesProvider#onServerStarted(Evita, ExternalApiServer)}.
+	 *
 	 * **Caveat:** if the `Evita` instance was constructed with the auto-scheduling default
 	 * ({@link Evita#Evita(io.evitadb.api.configuration.EvitaConfiguration)}), loading has already
 	 * begun before this server's providers attached their subscribers — host events for any
 	 * catalog that finished loading in that window were lost. To avoid that race, use
 	 * `new Evita(config, false)` when wiring `ExternalApiServer` manually.
+	 *
+	 * @throws RuntimeException if starting the HTTP server fails or is interrupted
 	 */
 	public void start() {
 		if (this.server == null) {
@@ -457,6 +568,7 @@ public class ExternalApiServer implements AutoCloseable {
 		try {
 			this.server.start().get();
 			this.registeredApiProviders.values().forEach(ExternalApiProvider::afterStart);
+			this.getProbeProviders().forEach(probe -> probe.onServerStarted(this.evita, this));
 			// every provider has subscribed in its constructor — kick off catalog loading now
 			this.evita.scheduleInitialCatalogLoading();
 		} catch (InterruptedException e) {
@@ -491,10 +603,16 @@ public class ExternalApiServer implements AutoCloseable {
 
 	/**
 	 * Stops this running HTTP server and its registered APIs.
+	 *
+	 * Once Armeria has stopped, its meters are removed from the server's Prometheus scrape registry.
+	 *
+	 * @return future completed when the server has stopped; repeated calls return the same future
 	 */
 	@Nonnull
 	public CompletableFuture<Void> closeAsynchronously() {
 		if (this.stopFuture == null) {
+			// open task status subscriptions end before the server stops, so their connections close cleanly
+			this.taskStatusWatcher.close();
 			if (this.server == null) {
 				this.stopFuture = CompletableFuture.completedFuture(null);
 			} else {
@@ -503,6 +621,7 @@ public class ExternalApiServer implements AutoCloseable {
 				this.stopFuture = this.server.stop()
 					.thenAccept(
 						unused -> {
+							releaseMeterRegistry();
 							ConsoleWriter.write(
 								"External APIs stopped in " + StringUtils.formatPreciseNano(System.nanoTime() - start) + ".\n");
 							this.probesMaintainer.closeProbes();
@@ -511,6 +630,16 @@ public class ExternalApiServer implements AutoCloseable {
 			}
 		}
 		return this.stopFuture;
+	}
+
+	/**
+	 * Closes the Micrometer registry and unregisters its collectors from this server's scrape registry.
+	 */
+	private void releaseMeterRegistry() {
+		if (this.meterRegistry != null) {
+			this.meterRegistry.close();
+			this.meterRegistry.clear();
+		}
 	}
 
 	/**
@@ -553,16 +682,14 @@ public class ExternalApiServer implements AutoCloseable {
 				.build();
 		}
 
-		// Create a shared meter registry backed by the default PrometheusRegistry
-		// (the same registry scraped by PrometheusScrapeHandler)
-		final PrometheusMeterRegistry meterRegistry = new PrometheusMeterRegistry(
-			PrometheusConfig.DEFAULT, PrometheusRegistry.defaultRegistry, Clock.SYSTEM
+		this.meterRegistry = new PrometheusMeterRegistry(
+			PrometheusConfig.DEFAULT, this.prometheusRegistry, Clock.SYSTEM
 		);
 
-		// Bind EventLoop metrics to the shared registry
+		// Bind EventLoop metrics to this server's registry.
 		MoreMeterBinders
 			.eventLoopMetrics(workerGroup, new MeterIdPrefix("armeria.netty.worker"))
-			.bindTo(meterRegistry);
+			.bindTo(this.meterRegistry);
 
 		// reports RST_STREAM floods and erroneous GOAWAY teardowns that would otherwise leave no trace on the server
 		final Http2ConnectionMonitor http2ConnectionMonitor = Http2ConnectionMonitor.fromSystemProperties();
@@ -616,7 +743,7 @@ public class ExternalApiServer implements AutoCloseable {
 			.serviceWorkerGroup(workerGroup, true)
 			.maxRequestLength(apiOptions.maxEntitySizeInBytes())
 			.workerGroup(workerGroup, true)
-			.meterRegistry(meterRegistry)
+			.meterRegistry(this.meterRegistry)
 			.unloggedExceptionsReportInterval(Duration.ofMillis(10));
 
 		if (apiOptions.accessLog()) {
@@ -631,7 +758,7 @@ public class ExternalApiServer implements AutoCloseable {
 
 		final List<FixedPathService> fixedPathHandlingServices = new LinkedList<>();
 		// objects lazily initialized on first use
-		PathHandlingService dynamicPathHandlingService = null;
+		PrefixRoutingService dynamicPathHandlingService = null;
 
 		// list of proxy provider configurations
 		final AbstractApiOptions[] proxyConfigs = this.registeredApiProviders.values()
@@ -713,7 +840,7 @@ public class ExternalApiServer implements AutoCloseable {
 						} else {
 							// else use path handling service to route requests to the service's own custom router
 							if (dynamicPathHandlingService == null) {
-								dynamicPathHandlingService = new PathHandlingService();
+								dynamicPathHandlingService = new PrefixRoutingService();
 							}
 							dynamicPathHandlingService.addPrefixPath(servicePath, service);
 
@@ -745,7 +872,7 @@ public class ExternalApiServer implements AutoCloseable {
 			// Bind certificate metrics (expiry, validity) to the shared registry
 			MoreMeterBinders
 				.certificateMetrics(new File(certificatePath.certificate()), new MeterIdPrefix("armeria.server.certificate"))
-				.bindTo(meterRegistry);
+				.bindTo(this.meterRegistry);
 		}
 
 		// we need to process APIs with PathHandlingMode.FIXED_PATH_HANDLING first,

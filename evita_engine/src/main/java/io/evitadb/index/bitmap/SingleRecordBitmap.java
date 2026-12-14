@@ -23,6 +23,8 @@
 
 package io.evitadb.index.bitmap;
 
+import io.evitadb.utils.VMLayout;
+
 import javax.annotation.Nonnull;
 import javax.annotation.concurrent.ThreadSafe;
 import java.io.Serial;
@@ -54,6 +56,17 @@ public class SingleRecordBitmap implements Bitmap {
 		this.recordId = recordId;
 	}
 
+	/**
+	 * Returns the lone record id this bitmap holds.
+	 *
+	 * Single-record folds can read the id directly and avoid the array allocation in {@link #getArray()}.
+	 *
+	 * @return the record id
+	 */
+	public int getRecordId() {
+		return this.recordId;
+	}
+
 	@Override
 	public boolean isEmpty() {
 		return false;
@@ -70,27 +83,7 @@ public class SingleRecordBitmap implements Bitmap {
 	}
 
 	@Override
-	public void addAll(int... recordId) {
-		throw new UnsupportedOperationException(ERROR_READ_ONLY);
-	}
-
-	@Override
 	public void addAll(@Nonnull Bitmap recordIds) {
-		throw new UnsupportedOperationException(ERROR_READ_ONLY);
-	}
-
-	@Override
-	public boolean remove(int recordId) {
-		throw new UnsupportedOperationException(ERROR_READ_ONLY);
-	}
-
-	@Override
-	public void removeAll(int... recordId) {
-		throw new UnsupportedOperationException(ERROR_READ_ONLY);
-	}
-
-	@Override
-	public void removeAll(@Nonnull Bitmap recordIds) {
 		throw new UnsupportedOperationException(ERROR_READ_ONLY);
 	}
 
@@ -106,14 +99,6 @@ public class SingleRecordBitmap implements Bitmap {
 			return 0;
 		}
 		return recordId < this.recordId ? -1 : -2;
-	}
-
-	@Override
-	public int get(int index) {
-		if (index != 0) {
-			throw new IndexOutOfBoundsException(Integer.toString(index));
-		}
-		return this.recordId;
 	}
 
 	@Override
@@ -137,6 +122,16 @@ public class SingleRecordBitmap implements Bitmap {
 	@Override
 	public int[] getArray() {
 		return new int[]{this.recordId};
+	}
+
+	/**
+	 * Just this object: one `int` field and no backing structure at all. That is the whole reason this
+	 * implementation exists — a roaring-backed bitmap holding the same single record costs an order of
+	 * magnitude more, almost all of it fixed overhead.
+	 */
+	@Override
+	public long getHeapSizeInBytes() {
+		return VMLayout.current().sizeOfObject(Integer.BYTES);
 	}
 
 	@Nonnull

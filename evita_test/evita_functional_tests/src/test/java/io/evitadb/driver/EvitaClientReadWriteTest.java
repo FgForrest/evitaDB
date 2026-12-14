@@ -42,6 +42,8 @@ import io.evitadb.api.proxy.mock.ProductInterface;
 import io.evitadb.api.proxy.mock.TestEntity;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.order.OrderDirection;
+import io.evitadb.api.query.require.HierarchyContent;
+import io.evitadb.api.query.require.HierarchyParentsBehaviour;
 import io.evitadb.api.requestResponse.cdc.CaptureArea;
 import io.evitadb.api.requestResponse.cdc.ChangeCaptureContent;
 import io.evitadb.api.requestResponse.cdc.ChangeCapturePublisher;
@@ -66,9 +68,11 @@ import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation.EntityExistence;
 import io.evitadb.api.requestResponse.data.mutation.EntityUpsertMutation;
+import io.evitadb.api.requestResponse.data.mutation.attribute.ApplyDeltaAttributeMutation;
 import io.evitadb.api.requestResponse.data.mutation.attribute.UpsertAttributeMutation;
 import io.evitadb.api.requestResponse.data.mutation.price.UpsertPriceMutation;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
+import io.evitadb.api.requestResponse.data.structure.EntityReferenceWithParent;
 import io.evitadb.api.requestResponse.data.structure.Price.PriceKey;
 import io.evitadb.api.requestResponse.progress.Progress;
 import io.evitadb.api.requestResponse.schema.*;
@@ -79,7 +83,10 @@ import io.evitadb.api.task.TaskStatus.TaskSimplifiedState;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.cdc.CatalogChangeObserver;
+import io.evitadb.core.transaction.stage.mutation.ServerEntityUpsertMutation;
+import io.evitadb.dataType.BigDecimalNumberRange;
 import io.evitadb.dataType.ContainerType;
+import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.PaginatedList;
 import io.evitadb.dataType.Predecessor;
 import io.evitadb.dataType.Scope;
@@ -100,6 +107,7 @@ import io.evitadb.externalApi.grpc.generated.GrpcRestoreCatalogUnaryResponse;
 import io.evitadb.externalApi.grpc.generated.GrpcTaskStatus;
 import io.evitadb.externalApi.grpc.generated.GrpcUuid;
 import io.evitadb.externalApi.system.SystemProvider;
+import io.evitadb.index.mutation.ConsistencyCheckingLocalMutationExecutor.ImplicitMutationBehavior;
 import io.evitadb.server.EvitaServer;
 import io.evitadb.test.Entities;
 import io.evitadb.test.EvitaTestSupport;
@@ -120,6 +128,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -131,6 +141,7 @@ import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -177,6 +188,8 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 	private static final String ATTRIBUTE_CATEGORY_OPEN = "open";
 	private static final String ATTRIBUTE_CATEGORY_MARKET_OPEN = "marketOpen";
 	private static final String ATTRIBUTE_CATEGORY_MARKET = "market";
+	private static final String ATTRIBUTE_DECIMAL_RANGE = "decimalRange";
+	private static final String ATTRIBUTE_STOCK = "stock";
 	private static final String PRICE_LIST_BASIC = "basic";
 	private static final Currency CURRENCY_CZK = Currency.getInstance("CZK");
 	private static final Currency CURRENCY_EUR = Currency.getInstance("EUR");
@@ -875,7 +888,10 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 		// subscriber requested 2 events, this is third one, so it should be ignored
 		evitaClient.defineCatalog("newCatalog6");
 
-		// subscriber received one requested event
+		// the captures arrive asynchronously, so all requested ones are awaited at once: the demand is
+		// 2 + 4 + 4 = 10 and each `defineCatalog` yields 2 captures (transaction and create catalog mutation)
+		assertEquals(10, subscriber.getReceived(30, TimeUnit.SECONDS, 10));
+		// subscriber received the requested events
 		assertEquals(1, subscriber.getCatalogCreated("newCatalog1"));
 		assertEquals(1, subscriber.getCatalogCreated("newCatalog2"));
 		assertEquals(1, subscriber.getCatalogCreated("newCatalog3"));
@@ -1115,15 +1131,16 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 
 		evitaClient.defineCatalog("newCatalog1");
 
+		// the captures arrive asynchronously, so the expected count is awaited
+		assertEquals(
+			2,
+			subscriber1.getReceived(30, TimeUnit.SECONDS, 2)
+		); // at least 2 events should be received (transaction and create catalog mutation)
 		assertEquals(
 			0,
 			subscriber1.getCatalogCreated("newCatalog1")
 		); // subscriber1 is subscribed to HEADER content, so it cannot recognize catalog name
-		assertEquals(
-			2,
-			subscriber1.getReceived()
-		); // at least 2 events should be received (transaction and create catalog mutation)
-		assertEquals(1, subscriber2.getCatalogCreated("newCatalog1", 10, TimeUnit.SECONDS, 1));
+		assertEquals(1, subscriber2.getCatalogCreated("newCatalog1", 30, TimeUnit.SECONDS, 1));
 
 		evitaClient.deleteCatalogIfExists("newCatalog1");
 	}
@@ -1456,7 +1473,7 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 		assertTrue(catalogNames.contains(newCatalog));
 		assertTrue(catalogNames.contains(TEST_CATALOG));
 		assertEquals(
-			Integer.valueOf(3),
+			Integer.valueOf(17),
 			evitaClient.queryCatalog(
 				TEST_CATALOG, evitaSessionContract -> {
 					return evitaSessionContract.getCatalogSchema().version();
@@ -1471,7 +1488,7 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 		assertTrue(catalogNamesAgain.contains(newCatalog));
 
 		assertEquals(
-			Integer.valueOf(4),
+			Integer.valueOf(18),
 			evitaClient.queryCatalog(
 				newCatalog, evitaSessionContract -> {
 					return evitaSessionContract.getCatalogSchema().version();
@@ -1489,7 +1506,7 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 		assertEquals(1, catalogNames.size());
 		assertTrue(catalogNames.contains(TEST_CATALOG));
 		assertEquals(
-			Integer.valueOf(3),
+			Integer.valueOf(17),
 			evitaClient.queryCatalog(
 				TEST_CATALOG, evitaSessionContract -> {
 					return evitaSessionContract.getCatalogSchema().version();
@@ -1504,7 +1521,7 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 		assertTrue(catalogNamesAgain.contains(newCatalog));
 
 		assertEquals(
-			Integer.valueOf(4),
+			Integer.valueOf(18),
 			evitaClient.queryCatalog(
 				newCatalog, evitaSessionContract -> {
 					return evitaSessionContract.getCatalogSchema().version();
@@ -1769,6 +1786,124 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 			Integer.valueOf(PRODUCT_COUNT),
 			evitaClient.queryCatalog(
 				restoredCatalogName, session -> {
+					return session.getEntityCollectionSize(Entities.PRODUCT);
+				}
+			)
+		);
+	}
+
+	/**
+	 * The combined backup-restore-swap, driven the way evitaLab drives it: one call, one task to watch, and a
+	 * catalog that is ready to serve when the task finishes - no separate activation step.
+	 *
+	 * The version is named explicitly even though it is the catalog's current one. That is deliberate: it puts the
+	 * `catalogVersion` wrapper on the wire and through the server's `hasCatalogVersion()` branch, which is what this
+	 * test is here to prove, without depending on retained history that the shared test server does not configure.
+	 * Which *past* version a restore lands on is settled by `CatalogRestoreToVersionTest`, where time travel is on.
+	 */
+	@Test
+	@UseDataSet(value = EVITA_CLIENT_DATA_SET, destroyAfterTest = true)
+	void shouldRestoreCatalogToVersionUnderANewNameViaDriver(
+		EvitaClient evitaClient
+	) throws ExecutionException, InterruptedException, TimeoutException {
+		final EvitaManagementContract management = evitaClient.management();
+		final String targetCatalogName = TEST_CATALOG + "Snapshot";
+		final Long currentVersion = evitaClient.queryCatalog(
+			TEST_CATALOG, session -> {
+				return session.getCatalogVersion();
+			}
+		);
+
+		final Task<?, Void> task = management.restoreCatalogToVersion(
+			TEST_CATALOG, null, currentVersion, targetCatalogName
+		);
+		assertTrue(
+			management.getTaskStatus(task.getStatus().taskId()).isPresent(),
+			"The task must be trackable by its id, which is how a monitoring client follows it!"
+		);
+
+		task.getFutureResult().get(3, TimeUnit.MINUTES);
+
+		final Set<String> catalogNames = evitaClient.getCatalogNames();
+		assertTrue(catalogNames.contains(TEST_CATALOG));
+		assertTrue(catalogNames.contains(targetCatalogName));
+
+		// no activateCatalog call here on purpose - unlike a plain restore, this operation leaves the catalog ready
+		assertEquals(
+			Integer.valueOf(PRODUCT_COUNT),
+			evitaClient.queryCatalog(
+				targetCatalogName, session -> {
+					return session.getEntityCollectionSize(Entities.PRODUCT);
+				}
+			)
+		);
+		assertEquals(
+			Integer.valueOf(PRODUCT_COUNT),
+			evitaClient.queryCatalog(
+				TEST_CATALOG, session -> {
+					return session.getEntityCollectionSize(Entities.PRODUCT);
+				}
+			)
+		);
+	}
+
+	/**
+	 * The in-place form, which is the one the `Restore to this version` button triggers: the catalog keeps its name
+	 * and the swap is the only thing a client could notice.
+	 */
+	@Test
+	@UseDataSet(value = EVITA_CLIENT_DATA_SET, destroyAfterTest = true)
+	void shouldRestoreCatalogToVersionInPlaceViaDriver(
+		EvitaClient evitaClient
+	) throws ExecutionException, InterruptedException, TimeoutException {
+		final EvitaManagementContract management = evitaClient.management();
+		final Set<String> catalogNamesBefore = evitaClient.getCatalogNames();
+
+		management.restoreCatalogToVersion(TEST_CATALOG, null, null, null)
+			.getFutureResult()
+			.get(3, TimeUnit.MINUTES);
+
+		assertEquals(
+			catalogNamesBefore, evitaClient.getCatalogNames(),
+			"An in-place restore must leave the catalog listing exactly as it found it - no temporary catalog " +
+				"may survive it!"
+		);
+		assertEquals(
+			Integer.valueOf(PRODUCT_COUNT),
+			evitaClient.queryCatalog(
+				TEST_CATALOG, session -> {
+					return session.getEntityCollectionSize(Entities.PRODUCT);
+				}
+			)
+		);
+	}
+
+	/**
+	 * The third and last shape the request can take on the wire: a moment rather than a version.
+	 *
+	 * `pastMoment` is its own optional field on the request, and it round-trips through the timestamp converter in
+	 * both directions - so it is the one branch of the server's three that the version-named tests above cannot
+	 * reach. The moment is `now` because the shared test server retains no history: which *past* moment maps to
+	 * which version is settled by `CatalogRestoreToVersionTest`, where time travel is configured on, so this test
+	 * deliberately asserts the outcome rather than a resolved version number.
+	 */
+	@Test
+	@UseDataSet(value = EVITA_CLIENT_DATA_SET, destroyAfterTest = true)
+	void shouldRestoreCatalogToVersionSelectedByMomentViaDriver(
+		EvitaClient evitaClient
+	) throws ExecutionException, InterruptedException, TimeoutException {
+		final EvitaManagementContract management = evitaClient.management();
+		final String targetCatalogName = TEST_CATALOG + "AtMoment";
+
+		management.restoreCatalogToVersion(TEST_CATALOG, OffsetDateTime.now(), null, targetCatalogName)
+			.getFutureResult()
+			.get(3, TimeUnit.MINUTES);
+
+		assertTrue(evitaClient.getCatalogNames().contains(targetCatalogName));
+		assertEquals(
+			Integer.valueOf(PRODUCT_COUNT),
+			evitaClient.queryCatalog(
+				targetCatalogName, session -> {
 					return session.getEntityCollectionSize(Entities.PRODUCT);
 				}
 			)
@@ -2828,6 +2963,171 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 		assertTrue(keywords.getKeywordsCount() > 20);
 	}
 
+	/**
+	 * Sends the `hierarchyContent` parents behaviour through the *safe* query path - the one that serializes
+	 * a {@link Query} into a parametrised EvitaQL string plus a list of positional parameters, which is what every
+	 * ordinary driver call uses. Until `GrpcQueryParam` gained an arm for the enum that path could not carry it at
+	 * all, and `COMPLETE` was reachable only through the unsafe, string-inlined endpoint.
+	 *
+	 * The fixture is a four-node chain whose second node holds Czech data only, so its body cannot be materialized
+	 * under the English query locale. `COMPLETE` therefore has to return that node as a bodyless pointer and keep
+	 * walking above it, which puts the body of the root above a pointer - the shape the mode exists for, and one
+	 * `MATCHING` never produces.
+	 *
+	 * All three ways of writing the requirement are exercised over that one fixture, because the `COMPLETE` leg on
+	 * its own would pass just as well if the parametrised path ignored the caller and sent `COMPLETE` unconditionally.
+	 * The explicit `MATCHING` leg is what makes the new arm's selectivity observable, and the leg that names no
+	 * behaviour at all pins the elision of the implicit default end to end.
+	 *
+	 * @param evitaClient the driver instance provided by the test extension
+	 */
+	@Test
+	@UseDataSet(value = EVITA_CLIENT_EMPTY_DATA_SET, destroyAfterTest = true)
+	void shouldQueryEitherParentChainThroughParametrisedQuery(EvitaClient evitaClient) {
+		final Locale czechLocale = new Locale("cs");
+		evitaClient.defineCatalog(TEST_CATALOG)
+		           .updateViaNewSession(evitaClient);
+
+		evitaClient.updateCatalog(
+			TEST_CATALOG,
+			session -> {
+				session.defineEntitySchema(Entities.CATEGORY)
+				       .withoutGeneratedPrimaryKey()
+				       .withHierarchy()
+				       .withLocale(czechLocale, Locale.ENGLISH)
+				       .withAttribute(ATTRIBUTE_CODE, String.class, AttributeSchemaEditor::nullable)
+				       .withAttribute(ATTRIBUTE_NAME, String.class, thatIs -> thatIs.localized().nullable())
+				       .updateVia(session);
+
+				session.createNewEntity(Entities.CATEGORY, 1)
+				       .setAttribute(ATTRIBUTE_CODE, "complete-chain-1")
+				       .setAttribute(ATTRIBUTE_NAME, Locale.ENGLISH, "complete chain root")
+				       .upsertVia(session);
+				// the only ancestor without English data - its body cannot materialize under the query locale
+				session.createNewEntity(Entities.CATEGORY, 2)
+				       .setParent(1)
+				       .setAttribute(ATTRIBUTE_CODE, "complete-chain-2")
+				       .setAttribute(ATTRIBUTE_NAME, czechLocale, "pouze cesky")
+				       .upsertVia(session);
+				session.createNewEntity(Entities.CATEGORY, 3)
+				       .setParent(2)
+				       .setAttribute(ATTRIBUTE_CODE, "complete-chain-3")
+				       .setAttribute(ATTRIBUTE_NAME, Locale.ENGLISH, "complete chain middle")
+				       .upsertVia(session);
+				session.createNewEntity(Entities.CATEGORY, 4)
+				       .setParent(3)
+				       .setAttribute(ATTRIBUTE_CODE, "complete-chain-4")
+				       .setAttribute(ATTRIBUTE_NAME, Locale.ENGLISH, "complete chain leaf")
+				       .upsertVia(session);
+			}
+		);
+
+		final SealedEntity leaf = evitaClient.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				return session.queryOneSealedEntity(
+					query(
+						collection(Entities.CATEGORY),
+						filterBy(
+							entityPrimaryKeyInSet(4),
+							entityLocaleEquals(Locale.ENGLISH)
+						),
+						require(
+							entityFetch(
+								attributeContentAll(),
+								hierarchyContent(
+									HierarchyParentsBehaviour.COMPLETE,
+									entityFetch(attributeContentAll())
+								)
+							)
+						)
+					)
+				).orElseThrow();
+			}
+		);
+
+		assertEquals(4, leaf.getPrimaryKey());
+
+		final SealedEntity bodyBelowThePointer = assertInstanceOf(
+			SealedEntity.class, leaf.getParentEntity().orElseThrow(),
+			"The immediate parent materializes and must arrive with its body."
+		);
+		assertEquals(3, bodyBelowThePointer.getPrimaryKey());
+		assertEquals("complete-chain-3", bodyBelowThePointer.getAttribute(ATTRIBUTE_CODE));
+
+		final EntityReferenceWithParent pointer = assertInstanceOf(
+			EntityReferenceWithParent.class, bodyBelowThePointer.getParentEntity().orElseThrow(),
+			"The ancestor above 3 holds no English data, so it can only be reported bodyless."
+		);
+		assertEquals(2, pointer.getPrimaryKey());
+
+		final SealedEntity bodyAboveThePointer = assertInstanceOf(
+			SealedEntity.class, pointer.getParentEntity().orElseThrow(),
+			"The body above the pointer is the shape this whole mode exists for."
+		);
+		assertEquals(1, bodyAboveThePointer.getPrimaryKey());
+		assertEquals("complete-chain-1", bodyAboveThePointer.getAttribute(ATTRIBUTE_CODE));
+		assertTrue(bodyAboveThePointer.getParentEntity().isEmpty(), "Nothing is reported above the root.");
+
+		// the very same query with the behaviour written out as `MATCHING`, and then with no behaviour argument at
+		// all, must both stop below the ancestor that could not be materialized - otherwise the parametrised path is
+		// not carrying what the caller asked for
+		assertMatchingParentChain(
+			evitaClient,
+			hierarchyContent(HierarchyParentsBehaviour.MATCHING, entityFetch(attributeContentAll()))
+		);
+		assertMatchingParentChain(
+			evitaClient,
+			hierarchyContent(entityFetch(attributeContentAll()))
+		);
+	}
+
+	/**
+	 * Runs the parent-chain query of {@link #shouldQueryEitherParentChainThroughParametrisedQuery(EvitaClient)} with
+	 * the given `hierarchyContent` requirement and asserts the shape
+	 * {@link HierarchyParentsBehaviour#MATCHING} produces over its fixture: the immediate parent arrives with its
+	 * body and the walk ends there, because the ancestor above it holds no data in the query locale.
+	 *
+	 * @param evitaClient      the driver instance to query through
+	 * @param hierarchyContent the requirement under test
+	 */
+	private static void assertMatchingParentChain(
+		@Nonnull EvitaClient evitaClient,
+		@Nonnull HierarchyContent hierarchyContent
+	) {
+		final SealedEntity leaf = evitaClient.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				return session.queryOneSealedEntity(
+					query(
+						collection(Entities.CATEGORY),
+						filterBy(
+							entityPrimaryKeyInSet(4),
+							entityLocaleEquals(Locale.ENGLISH)
+						),
+						require(
+							entityFetch(
+								attributeContentAll(),
+								hierarchyContent
+							)
+						)
+					)
+				).orElseThrow();
+			}
+		);
+
+		final SealedEntity parent = assertInstanceOf(
+			SealedEntity.class, leaf.getParentEntity().orElseThrow(),
+			"The immediate parent materializes and must arrive with its body."
+		);
+		assertEquals(3, parent.getPrimaryKey());
+		assertEquals("complete-chain-3", parent.getAttribute(ATTRIBUTE_CODE));
+		assertTrue(
+			parent.getParentEntity().isEmpty(),
+			"The ancestor above 3 holds no English data, so a matching chain has to end below it."
+		);
+	}
+
 	@Test
 	@UseDataSet(value = EVITA_CLIENT_EMPTY_DATA_SET, destroyAfterTest = true)
 	void shouldVerifyDifferentScopeSettingsForSchemaAndLookups(EvitaClient evitaClient) {
@@ -3793,6 +4093,116 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 		}
 	}
 
+	/**
+	 * A filtered client entity omits one price of a stored ambiguous pair. An amount change of that price leaves
+	 * the pair untouched, while adding a new conflicting price is refused when the server executes the mutation.
+	 */
+	@ParameterizedTest(name = "alive: {0}")
+	@ValueSource(booleans = {false, true})
+	@UseDataSet(EVITA_CLIENT_DATA_SET)
+	@Tag(PRICE)
+	@DisplayName("should defer ambiguity verification of partially fetched client prices to the server")
+	void shouldDeferAmbiguityVerificationOfPartiallyFetchedClientPricesToServer(
+		boolean alive, EvitaClient evitaClient, Evita evita
+	) {
+		final String catalog = "partialPriceClientCatalog";
+		final OffsetDateTime january = OffsetDateTime.parse("2020-01-01T00:00:00Z");
+		final DateTimeRange firstValidity = DateTimeRange.between(january, january.plusDays(9));
+		final DateTimeRange secondValidity = DateTimeRange.between(january.plusDays(4), january.plusDays(19));
+		try {
+			evitaClient.defineCatalog(catalog);
+			evitaClient.updateCatalog(
+				catalog,
+				session -> {
+					session.defineEntitySchema(Entities.PRODUCT).withoutGeneratedPrimaryKey().withPrice().updateVia(session);
+					session.upsertEntity(
+						session.createNewEntity(Entities.PRODUCT, 1)
+							.setPriceInnerRecordHandling(PriceInnerRecordHandling.LOWEST_PRICE)
+							.setPrice(
+								1, PRICE_LIST_BASIC, CURRENCY_CZK, 1,
+								BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ONE, firstValidity, true
+							)
+					);
+				}
+			);
+			// Reproduce a pair stored before ambiguity verification was enforced.
+			evita.updateCatalog(
+				catalog,
+				session -> {
+					session.upsertEntity(
+						new ServerEntityUpsertMutation(
+							Entities.PRODUCT, 1, EntityExistence.MUST_EXIST,
+							EnumSet.allOf(ImplicitMutationBehavior.class), true, false,
+							new UpsertPriceMutation(
+								2, PRICE_LIST_BASIC, CURRENCY_CZK, 1,
+								BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, secondValidity, true
+							)
+						)
+					);
+				}
+			);
+			if (alive) {
+				evitaClient.updateCatalog(catalog, EvitaSessionContract::goLiveAndClose);
+			}
+			final SealedEntity partial = evitaClient.queryCatalog(
+				catalog,
+				session -> {
+					return session.queryOne(
+						query(
+							collection(Entities.PRODUCT),
+							filterBy(
+								entityPrimaryKeyInSet(1), priceInCurrency(CURRENCY_CZK),
+								priceInPriceLists(PRICE_LIST_BASIC), priceValidIn(january.plusDays(14))
+							),
+							require(entityFetch(priceContentRespectingFilter()))
+						),
+						SealedEntity.class
+					).orElseThrow();
+				}
+			);
+			assertEquals(List.of(2), partial.getPrices().stream().map(PriceContract::priceId).toList());
+			final EntityBuilder amountChange = partial.openForWrite().setPrice(
+				1, PRICE_LIST_BASIC, CURRENCY_CZK, 1,
+				new BigDecimal("2.00"), BigDecimal.ZERO, new BigDecimal("2.00"), firstValidity, true
+			);
+			assertDoesNotThrow(
+				() -> evitaClient.updateCatalog(catalog, session -> { session.upsertEntity(amountChange); })
+			);
+			final SealedEntity updated = evitaClient.queryCatalog(
+				catalog,
+				session -> {
+					return session.getEntity(Entities.PRODUCT, 1, priceContentAll()).orElseThrow();
+				}
+			);
+			assertEquals(2, updated.getPrices().size());
+			assertEquals(
+				new BigDecimal("2.00"),
+				updated.getPrice(1, PRICE_LIST_BASIC, CURRENCY_CZK).orElseThrow().priceWithoutTax()
+			);
+			assertEquals(firstValidity, updated.getPrice(1, PRICE_LIST_BASIC, CURRENCY_CZK).orElseThrow().validity());
+
+			final EntityBuilder newPrice = partial.openForWrite().setPrice(
+				3, PRICE_LIST_BASIC, CURRENCY_CZK, 1,
+				BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ONE, secondValidity, true
+			);
+			final EntityMutation mutation = assertDoesNotThrow(() -> newPrice.toMutation().orElseThrow());
+			final EvitaInvalidUsageException exception = assertThrows(
+				EvitaInvalidUsageException.class,
+				() -> evitaClient.updateCatalog(catalog, session -> { session.upsertEntity(mutation); })
+			);
+			assertTrue(exception.getMessage().contains("validity spans overlap"), exception.getMessage());
+			final SealedEntity afterRefusal = evitaClient.queryCatalog(
+				catalog,
+				session -> {
+					return session.getEntity(Entities.PRODUCT, 1, priceContentAll()).orElseThrow();
+				}
+			);
+			assertEquals(Set.copyOf(updated.getPrices()), Set.copyOf(afterRefusal.getPrices()));
+		} finally {
+			evitaClient.deleteCatalogIfExists(catalog);
+		}
+	}
+
 	@Test
 	@UseDataSet(EVITA_CLIENT_DATA_SET)
 	@Tag(TRANSACTION)
@@ -4248,5 +4658,189 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 		);
 	}
 
+	/**
+	 * A decimal range created without explicit retained decimal places compares at the scale of its own bounds -
+	 * `[1.0,2.0]` as `10..20`. Stored through the client and read back through it, the range must still compare so,
+	 * otherwise the value the client reads differs from the value it wrote.
+	 *
+	 * @param evitaClient the driver instance provided by the test extension
+	 */
+	@Test
+	@Tag(ATTRIBUTE)
+	@DisplayName("should read back a decimal range attribute exactly as the client wrote it")
+	@UseDataSet(value = EVITA_CLIENT_EMPTY_DATA_SET, destroyAfterTest = true)
+	void shouldReadBackDecimalRangeAttributeAsWritten(EvitaClient evitaClient) {
+		final BigDecimalNumberRange written = BigDecimalNumberRange.between(
+			new BigDecimal("1.0"), new BigDecimal("2.0")
+		);
+		storeProductWithDecimalRange(evitaClient, written);
+
+		final BigDecimalNumberRange readBack = evitaClient.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				return session.getEntity(Entities.PRODUCT, 1, attributeContent(ATTRIBUTE_DECIMAL_RANGE))
+					.orElseThrow()
+					.getAttribute(ATTRIBUTE_DECIMAL_RANGE, BigDecimalNumberRange.class);
+			}
+		);
+
+		// `2.4` lies above `10..20`, yet rounds into `1..2`
+		final BigDecimal probe = new BigDecimal("2.4");
+		assertFalse(written.isWithin(probe), "the probe must lie outside the written range");
+		assertAll(
+			() -> assertEquals(
+				written.getEffectiveRetainedDecimalPlaces(), readBack.getEffectiveRetainedDecimalPlaces(),
+				"effective retained decimal places of " + written
+			),
+			() -> assertEquals(written.getFrom(), readBack.getFrom(), "encoded lower bound of " + written),
+			() -> assertEquals(written.getTo(), readBack.getTo(), "encoded upper bound of " + written),
+			() -> assertFalse(readBack.isWithin(probe), written + " isWithin " + probe),
+			() -> assertEquals(written.toString(), readBack.toString(), "rendering"),
+			() -> assertEquals(written, readBack, "equality of " + written)
+		);
+	}
+
+	/**
+	 * The filter index re-encodes a decimal range at the `indexedDecimalPlaces` of its schema, so a range stored
+	 * through the client is found by the values it holds at that scale and by no other.
+	 *
+	 * @param evitaClient the driver instance provided by the test extension
+	 */
+	@Test
+	@Tag(ATTRIBUTE)
+	@DisplayName("should filter by a decimal range attribute the client wrote")
+	@UseDataSet(value = EVITA_CLIENT_EMPTY_DATA_SET, destroyAfterTest = true)
+	void shouldFilterByDecimalRangeAttributeWrittenThroughClient(EvitaClient evitaClient) {
+		storeProductWithDecimalRange(
+			evitaClient, BigDecimalNumberRange.between(new BigDecimal("1.0"), new BigDecimal("2.0"))
+		);
+
+		final List<Integer> inside = queryProductsWithDecimalRangeHolding(evitaClient, new BigDecimal("1.5"));
+		final List<Integer> outside = queryProductsWithDecimalRangeHolding(evitaClient, new BigDecimal("2.4"));
+
+		assertEquals(List.of(1), inside, "`1.5` lies within `[1.0,2.0]`");
+		assertEquals(List.of(), outside, "`2.4` lies above `[1.0,2.0]`");
+	}
+
+	/**
+	 * A required range whose precision comes from its bounds guards a delta at that precision: `[0.0,1.0]` refuses
+	 * `1.4` even though `1.4` would round into it at zero decimal places. The guard is evaluated on the server, after
+	 * the range travelled there through gRPC.
+	 *
+	 * @param evitaClient the driver instance provided by the test extension
+	 */
+	@Test
+	@Tag(ATTRIBUTE)
+	@DisplayName("should refuse a delta result outside a required decimal range the client sent")
+	@UseDataSet(value = EVITA_CLIENT_EMPTY_DATA_SET, destroyAfterTest = true)
+	void shouldRefuseDeltaResultOutsideRequiredDecimalRange(EvitaClient evitaClient) {
+		evitaClient.defineCatalog(TEST_CATALOG)
+		           .updateViaNewSession(evitaClient);
+		evitaClient.updateCatalog(
+			TEST_CATALOG,
+			session -> {
+				session.defineEntitySchema(Entities.PRODUCT)
+				       .withoutGeneratedPrimaryKey()
+				       .withAttribute(ATTRIBUTE_STOCK, BigDecimal.class, thatIs -> thatIs.indexDecimalPlaces(1))
+				       .updateVia(session);
+				session.createNewEntity(Entities.PRODUCT, 1)
+				       .setAttribute(ATTRIBUTE_STOCK, new BigDecimal("1.0"))
+				       .upsertVia(session);
+			}
+		);
+
+		final BigDecimalNumberRange requiredRange = BigDecimalNumberRange.between(
+			new BigDecimal("0.0"), new BigDecimal("1.0")
+		);
+		assertFalse(requiredRange.isWithin(new BigDecimal("1.4")), "the result must lie outside the required range");
+		final EvitaInvalidUsageException exception = assertThrows(
+			EvitaInvalidUsageException.class,
+			() -> evitaClient.updateCatalog(
+				TEST_CATALOG,
+				session -> {
+					session.upsertEntity(
+						new EntityUpsertMutation(
+							Entities.PRODUCT, 1, EntityExistence.MUST_EXIST,
+							new ApplyDeltaAttributeMutation<>(ATTRIBUTE_STOCK, new BigDecimal("0.4"), requiredRange)
+						)
+					);
+				}
+			),
+			"the server must refuse `1.0 + 0.4` for the required range " + requiredRange
+		);
+
+		assertTrue(
+			exception.getMessage().contains("produced result 1.4 which is out of specified range " + requiredRange),
+			"Unexpected exception message: " + exception.getMessage()
+		);
+
+		final BigDecimal stock = evitaClient.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				return session.getEntity(Entities.PRODUCT, 1, attributeContent(ATTRIBUTE_STOCK))
+					.orElseThrow()
+					.getAttribute(ATTRIBUTE_STOCK, BigDecimal.class);
+			}
+		);
+		assertEquals(new BigDecimal("1.0"), stock, "the refused delta must leave the stock untouched");
+	}
+
+	/**
+	 * Creates the test catalog with a product collection holding one filterable decimal range attribute indexed at
+	 * one decimal place, and stores product `1` with the given range in it - all through the client.
+	 *
+	 * @param evitaClient the driver instance provided by the test extension
+	 * @param range       the range to store
+	 */
+	private static void storeProductWithDecimalRange(
+		@Nonnull EvitaClient evitaClient,
+		@Nonnull BigDecimalNumberRange range
+	) {
+		evitaClient.defineCatalog(TEST_CATALOG)
+		           .updateViaNewSession(evitaClient);
+		evitaClient.updateCatalog(
+			TEST_CATALOG,
+			session -> {
+				session.defineEntitySchema(Entities.PRODUCT)
+				       .withoutGeneratedPrimaryKey()
+				       .withAttribute(
+					       ATTRIBUTE_DECIMAL_RANGE, BigDecimalNumberRange.class,
+					       thatIs -> thatIs.filterable().indexDecimalPlaces(1)
+				       )
+				       .updateVia(session);
+				session.createNewEntity(Entities.PRODUCT, 1)
+				       .setAttribute(ATTRIBUTE_DECIMAL_RANGE, range)
+				       .upsertVia(session);
+			}
+		);
+	}
+
+	/**
+	 * Returns the primary keys of the products whose decimal range attribute holds the given value.
+	 *
+	 * @param evitaClient the driver instance provided by the test extension
+	 * @param value       the value the range must hold
+	 * @return the primary keys found
+	 */
+	@Nonnull
+	private static List<Integer> queryProductsWithDecimalRangeHolding(
+		@Nonnull EvitaClient evitaClient,
+		@Nonnull BigDecimal value
+	) {
+		return evitaClient.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				return session.queryListOfSealedEntities(
+						query(
+							collection(Entities.PRODUCT),
+							filterBy(attributeInRange(ATTRIBUTE_DECIMAL_RANGE, value))
+						)
+					)
+					.stream()
+					.map(SealedEntity::getPrimaryKey)
+					.toList();
+			}
+		);
+	}
 
 }

@@ -30,9 +30,13 @@ import io.evitadb.api.query.QueryUtils;
 import io.evitadb.api.query.filter.And;
 import io.evitadb.api.query.filter.EntityHaving;
 import io.evitadb.api.query.filter.EntityPrimaryKeyInSet;
+import io.evitadb.api.query.filter.FilterBy;
+import io.evitadb.api.query.filter.Not;
 import io.evitadb.api.query.filter.Or;
 import io.evitadb.api.query.filter.ReferenceHaving;
+import io.evitadb.api.query.order.ReferenceOrderingSpecification;
 import io.evitadb.api.query.order.ReferenceProperty;
+import io.evitadb.api.query.order.TraverseByEntityProperty;
 import io.evitadb.api.query.require.ReferenceContent;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
@@ -43,6 +47,7 @@ import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
 import io.evitadb.core.query.AttributeSchemaAccessor;
 import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.algebra.Formula;
+import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.query.algebra.deferred.DeferredFormula;
 import io.evitadb.core.query.algebra.deferred.FormulaWrapper;
@@ -50,25 +55,36 @@ import io.evitadb.core.query.algebra.reference.ReferencedOwnerExistenceFormula;
 import io.evitadb.core.query.algebra.utils.FormulaFactory;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.FilterByVisitor.ProcessingScope;
+import io.evitadb.core.query.filter.VirtualPartitionRows;
 import io.evitadb.core.query.filter.translator.reference.HavingTranslatorHelper.GlobalIndexAndFormula;
+import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.dataType.Scope;
 import io.evitadb.index.EntityIndexKey;
-import io.evitadb.index.EntityIndexType;
 import io.evitadb.index.GlobalEntityIndex;
 import io.evitadb.index.ReducedEntityIndex;
+import io.evitadb.index.ReferencePartition;
 import io.evitadb.index.ReferencedTypeEntityIndex;
+import io.evitadb.index.VirtualReferencePartition;
+import io.evitadb.index.bitmap.BaseBitmap;
+import io.evitadb.index.bitmap.Bitmap;
+import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
+import io.evitadb.roaringbitmap.RoaringBitmapWriter;
+import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
+import static io.evitadb.core.query.sort.reference.ReferenceOrderingHelper.resolveOrderingSpecification;
 import static java.util.Optional.empty;
 import static java.util.Optional.of;
 
@@ -105,6 +121,13 @@ public class BidirectionalReferenceRewriter {
 	 * Absolute ceiling on the number of per-owner formulas built at planning time, regardless of the ratio.
 	 */
 	private static final int MAX_CANDIDATE_OWNERS = 10_000;
+	/**
+	 * Orders counterpart partitions read virtually by their scope and then by their primary key, so the rows of one
+	 * referenced-type entity index form one ascending run.
+	 */
+	private static final Comparator<VirtualReferencePartition> BY_SCOPE_AND_PRIMARY_KEY = Comparator
+		.comparing((VirtualReferencePartition it) -> it.getIndexKey().scope())
+		.thenComparingInt(VirtualReferencePartition::primaryKey);
 
 	private BidirectionalReferenceRewriter() {
 		throw new UnsupportedOperationException("This class cannot be instantiated!");
@@ -157,8 +180,19 @@ public class BidirectionalReferenceRewriter {
 	/**
 	 * Attempts to answer the passed `referenceHaving` from the counterpart end of the reference pair.
 	 *
-	 * @return formula producing owner entity primary keys, or empty when any precondition fails and the standard
-	 *         owner-side evaluation must be used instead
+	 * A visitor that only checks the filter is declined before any counterpart index is read, so the check takes the
+	 * ordinary owner-side translation over empty indexes, which checks the whole body - nested references included -
+	 * without collecting candidates from data. When the rewrite applies but no candidate owner lives in the scopes
+	 * being processed, its `entityHaving` child is still checked against the target schema and the schema capabilities
+	 * it requests are handed to the enclosing query, so a refused constraint does not pass for lack of owners.
+	 *
+	 * @param referenceHaving   the constraint to answer
+	 * @param filterByVisitor   the visitor translating the constraint
+	 * @param ownerEntitySchema schema of the entity the query targets
+	 * @param ownerReference    reference the `referenceHaving` filters on
+	 * @param processingScope   the processing scope of the constraint
+	 * @return formula producing owner entity primary keys, or empty when the visitor only checks the filter or any
+	 *         precondition fails and the standard owner-side evaluation must be used instead
 	 */
 	@Nonnull
 	static Optional<Formula> tryRewrite(
@@ -168,6 +202,9 @@ public class BidirectionalReferenceRewriter {
 		@Nonnull ReferenceSchemaContract ownerReference,
 		@Nonnull ProcessingScope<?> processingScope
 	) {
+		if (filterByVisitor.isConstraintCheckOnly()) {
+			return empty();
+		}
 		final RewritePlan plan = preparePlan(
 			filterByVisitor.getQueryContext(), ownerEntitySchema, ownerReference, referenceHaving,
 			processingScope.getScopes()
@@ -175,7 +212,11 @@ public class BidirectionalReferenceRewriter {
 		if (plan == null) {
 			return empty();
 		}
+		checkAttributeConstraintsOnOwnerSide(
+			filterByVisitor, ownerEntitySchema, ownerReference, processingScope, plan.split().attributeConstraints()
+		);
 		if (plan.candidateOwners().length == 0) {
+			checkEntityHavingWithoutCandidateOwners(filterByVisitor, processingScope, plan, ownerReference);
 			return of(EmptyFormula.INSTANCE);
 		}
 
@@ -189,7 +230,8 @@ public class BidirectionalReferenceRewriter {
 		}
 		final Formula[] perOwnerFormulas = createPerOwnerFormulas(
 			filterByVisitor, filterByVisitor.getQueryContext(), plan.targetEntitySchema(), plan.counterpart(),
-			processingScope, plan.split().attributeConstraints(), plan.candidateOwners(), plan.counterpartScopes()
+			processingScope, plan.split().attributeConstraints(), plan.split().negatedAttribute(),
+			plan.candidateOwners(), plan.counterpartScopes()
 		);
 		return of(
 			new ReferencedOwnerExistenceFormula(
@@ -201,6 +243,88 @@ public class BidirectionalReferenceRewriter {
 					plan.counterpartScopes()
 				)
 			)
+		);
+	}
+
+	/**
+	 * Checks the `entityHaving` child of a rewrite that found no candidate owner against the target schema. Without
+	 * an owner no referenced-entity formula is planned, so the child would otherwise never meet the target schema and
+	 * a constraint the schema refuses would pass silently. The check runs over empty indexes in the scopes being
+	 * processed, or in those a nested `scope(...)` names, throws its formula away and hands the schema capabilities it
+	 * requests to the query context of the enclosing filter.
+	 *
+	 * @param filterByVisitor the visitor translating the constraint
+	 * @param processingScope the processing scope of the constraint
+	 * @param plan            the rewrite plan that found no candidate owner
+	 * @param ownerReference  reference the `referenceHaving` filters on
+	 */
+	private static void checkEntityHavingWithoutCandidateOwners(
+		@Nonnull FilterByVisitor filterByVisitor,
+		@Nonnull ProcessingScope<?> processingScope,
+		@Nonnull RewritePlan plan,
+		@Nonnull ReferenceSchemaContract ownerReference
+	) {
+		final FilterConstraint entityHavingChild = plan.split().entityHavingChild();
+		if (entityHavingChild != null) {
+			final FilterByVisitor checkVisitor = FilterByVisitor.createConstraintCheckVisitor(
+				filterByVisitor.getQueryContext()
+			);
+			checkVisitor.getProcessingScope().doWithScope(
+				processingScope.getScopes(),
+				() -> HavingTranslatorHelper.planNestedQuery(
+					plan.targetEntityType(), entityHavingChild, checkVisitor,
+					() -> "check nested filter of reference `" + ownerReference.getName() + "`"
+				)
+			);
+		}
+	}
+
+	/**
+	 * Translates the reference-attribute constraints the rewrite takes over on the **owner** side, over no index, only
+	 * for the schema capabilities they request there - and throws the formula away.
+	 *
+	 * The query names the attributes of the owner's reference, and the owner-side evaluation records them (and the
+	 * reference's `indexed()` they depend on) with the query. The rewrite evaluates them against the counterpart's
+	 * indexes instead, by an accessor that resolves them on the counterpart, and it is taken only when the counterpart
+	 * holds enough data to be worth it - so without this translation the query would count the attributes where the
+	 * owner side answers it, which includes every query over no data, and not where the rewrite does. Translating the
+	 * constraints exactly as the owner side does, over no index, records exactly what it records; the inherited
+	 * attributes the rewrite requires ({@link #attributesMirrored}) carry the same flags on both ends, so the
+	 * translation refuses nothing the rewrite accepts.
+	 *
+	 * @param filterByVisitor      the visitor translating the constraint
+	 * @param ownerEntitySchema    schema of the entity the query targets
+	 * @param ownerReference       reference the `referenceHaving` filters on
+	 * @param processingScope      the processing scope of the constraint
+	 * @param attributeConstraints the reference-attribute constraints the rewrite evaluates, empty when there are none
+	 */
+	private static void checkAttributeConstraintsOnOwnerSide(
+		@Nonnull FilterByVisitor filterByVisitor,
+		@Nonnull EntitySchemaContract ownerEntitySchema,
+		@Nonnull ReferenceSchemaContract ownerReference,
+		@Nonnull ProcessingScope<?> processingScope,
+		@Nonnull List<FilterConstraint> attributeConstraints
+	) {
+		if (attributeConstraints.isEmpty()) {
+			return;
+		}
+		final String referenceName = ownerReference.getName();
+		filterByVisitor.executeInContextAndIsolatedFormulaStack(
+			ReducedEntityIndex.class,
+			Collections::emptyList,
+			ReferenceContent.ALL_REFERENCES,
+			ownerEntitySchema,
+			ownerReference,
+			processingScope.withReferenceSchemaAccessor(referenceName),
+			(entityContract, attributeName, locale) -> entityContract.getReferences(referenceName)
+				.stream()
+				.map(it -> it.getAttributeValue(attributeName, locale)),
+			() -> {
+				for (final FilterConstraint attributeConstraint : attributeConstraints) {
+					attributeConstraint.accept(filterByVisitor);
+				}
+				return filterByVisitor.getCollectedFormulasOnCurrentLevel();
+			}
 		);
 	}
 
@@ -267,11 +391,10 @@ public class BidirectionalReferenceRewriter {
 		if (split == null) {
 			return null;
 		}
-		// `orderBy(referenceProperty(R, ...))` sorts owners by the position of their reference row among the reduced
-		// indexes index selection picked for R (`ReferencePropertyTranslator#selectReducedEntityIndexSet`). Taking the
-		// rewrite removes that entry, and the sorter silently falls back to *every* reduced index of R - which orders
-		// owners by their first reference row rather than their first *matching* one. Leave those queries alone.
-		if (orderedByTheSameReference(queryContext, ownerReference.getName())) {
+		// Traverse partitions depend only on the resolved hierarchy bound, which this reference-having rewrite
+		// does not change. Only implicit pick-first chains still read the candidate set removed by the rewrite,
+		// so the rewrite is skipped for non-traverse orderings of the same reference.
+		if (orderedByTheSameReference(queryContext, ownerReference)) {
 			return null;
 		}
 
@@ -293,7 +416,12 @@ public class BidirectionalReferenceRewriter {
 		// maintains such a relation only when both reference schemas are indexed in every scope it spans, so the
 		// scopes a counterpart row can possibly live in are exactly those where both ends are indexed.
 		final Set<Scope> counterpartScopes = counterpartScopes(ownerReference, counterpart, scopes);
-		if (!referenceUsableInScopes(ownerReference, scopes) || !referenceUsableInScopes(counterpart, scopes)) {
+		// the counterpart is read in every scope its rows can live in, not only in the requested ones - so it must
+		// maintain its reduced entity indexes in all of them. A widened scope indexed without REFERENCED_ENTITY (the
+		// shape a catalog stored before `ReferenceSchema#validate` refused it can still carry) holds rows there with no
+		// index announcing them, and reading around it would drop every owner reachable only through that scope. The
+		// owner-side path holds all of an owner's rows in the owner's own scope and answers it exactly.
+		if (!referenceUsableInScopes(ownerReference, scopes) || !referenceUsableInScopes(counterpart, counterpartScopes)) {
 			return null;
 		}
 		if (!attributesMirrored(ownerReference, counterpart, split.attributeNames(), scopes)) {
@@ -385,21 +513,11 @@ public class BidirectionalReferenceRewriter {
 	 * spans, which is precisely the set computed here.
 	 *
 	 * **The test is `isIndexedInScope` alone, deliberately**, and not the stricter
-	 * {@link #referenceUsableInScopes} that the *requested* scopes go through - this set must mirror
-	 * `isRelationMaintained`, which is the rule that decides whether the rows exist at all, and that rule looks at
-	 * nothing else. Adding a {@link ReferenceIndexedComponents#REFERENCED_ENTITY} check here would be inert rather than
-	 * safer: the scopes it would remove are exactly the ones {@link #collectCandidateOwners} already skips on a missing
-	 * type index, so the candidate union, the cross-scope flag and the gate arithmetic all come out the same. The two
-	 * other consumers agree for their own reasons - {@link #createPerOwnerFormulas} reaches those scopes through
-	 * indexes gated by the very same component flag, and the bare-`entityHaving` branch of
-	 * {@link #createReferencedEntityFormula} only ever *intersects* its wider union against per-owner results that can
-	 * never originate in such a scope.
-	 *
-	 * The one caller that is **not** literally indifferent is {@link #counterpartTypeIndexId}: it folds a rolling hash
-	 * over the scope set, so skipping a scope inside the loop still performs a round that removing it would not, and
-	 * the two produce different numbers. That value feeds only the cache key, never the candidate or filter
-	 * computation, so it can change a cache hit into a miss but never an answer. Pinned by
-	 * `BidirectionalReferenceRewriterTest.WidenedScopeWithoutCounterpartIndex`.
+	 * {@link #referenceUsableInScopes} - this set must mirror `isRelationMaintained`, which is the rule that decides
+	 * whether the rows exist at all, and that rule looks at nothing else. A widened scope in which the counterpart is
+	 * indexed without {@link ReferenceIndexedComponents#REFERENCED_ENTITY} therefore stays in the set: its rows exist
+	 * with no reduced entity index to find them by, and the caller declines the rewrite on it rather than read around
+	 * it. Pinned by `BidirectionalReferenceRewriterTest.WidenedScopeWithoutCounterpartIndex`.
 	 */
 	@Nonnull
 	private static Set<Scope> counterpartScopes(
@@ -432,6 +550,7 @@ public class BidirectionalReferenceRewriter {
 		FilterConstraint entityHavingChild = null;
 		final List<FilterConstraint> attributeConstraints = new ArrayList<>(children.size());
 		final List<String> attributeNames = new ArrayList<>(children.size());
+		boolean negatedAttribute = false;
 		for (final FilterConstraint child : children) {
 			if (child instanceof EntityHaving entityHaving) {
 				// more than one `entityHaving` would have to be conjuncted - not supported
@@ -447,27 +566,51 @@ public class BidirectionalReferenceRewriter {
 					entityHavingChildren[0] : new And(entityHavingChildren);
 			} else if (collectAttributeNames(child, attributeNames)) {
 				attributeConstraints.add(child);
+			} else if (child instanceof Not not) {
+				// A negated reference attribute is reproducible because the counterpart's reduced index for one owner
+				// holds exactly that owner's rows: `∃r ¬A(r)` is `rowsOf(o) \ matching(A) ≠ ∅`, a complement taken
+				// inside a set the rewrite already materialises. The POSITIVE form is collected here and
+				// `createPerOwnerFormulas` complements the result - nothing about the translation changes.
+				//
+				// Only one negation, only at the top of the body, and only over a shape `collectAttributeNames`
+				// already accepts. `not(not(...))`, `not(and(...))` and `not(entityHaving(...))` all fall through:
+				// the first two are shapes the positive path does not accept either, and the third negates the
+				// *nested query* rather than a row predicate, which is a different complement against a different
+				// superset - see the ADR.
+				final FilterConstraint[] notChildren = not.getChildren();
+				if (negatedAttribute || notChildren.length != 1 ||
+					!collectAttributeNames(notChildren[0], attributeNames)) {
+					return null;
+				}
+				negatedAttribute = true;
+				attributeConstraints.add(notChildren[0]);
 			} else {
 				// groupHaving, entityPrimaryKeyInSet, facet constraints, inScope containers, ... - fall through
 				return null;
 			}
 		}
-		// two attribute siblings are an implicit conjunction, and a conjunction is not reproducible - see above
+		// two attribute siblings are an implicit conjunction, and a conjunction is not reproducible - see above.
+		// This also rules out a negation standing next to a positive attribute sibling, because the negation's inner
+		// constraint was collected into the very same list.
 		if (attributeConstraints.size() > 1) {
 			return null;
 		}
-		return new SplitChildren(entityHavingChild, attributeConstraints, attributeNames);
+		return new SplitChildren(entityHavingChild, attributeConstraints, attributeNames, negatedAttribute);
 	}
 
 	/**
-	 * Tells whether the query sorts by a property of the very reference the rewrite would take over.
+	 * Tells whether a non-traverse ordering of the reference still requires the owner-side candidate set.
+	 * Traverse orderings, including the default for hierarchical targets, use the resolved hierarchy bound and
+	 * remain unchanged when the rewrite removes reference-having candidates. The guard is retained for other
+	 * reference orderings because implicit pick-first chains still consume those candidates at planning time.
 	 *
-	 * The sorter reads the reduced index set index selection registered for that reference name, so removing the entry
-	 * changes the ordering rather than merely the plan - see {@code ReferencePropertyTranslator:104-122}.
+	 * @param queryContext the context supplying the order and target schema
+	 * @param reference the reference the rewrite would answer from its counterpart
+	 * @return `true` when the rewrite must be skipped to preserve the owner-side candidates
 	 */
 	private static boolean orderedByTheSameReference(
 		@Nonnull QueryPlanningContext queryContext,
-		@Nonnull String referenceName
+		@Nonnull ReferenceSchemaContract reference
 	) {
 		final OrderConstraint orderBy = queryContext.getOrderBy();
 		if (orderBy == null) {
@@ -477,8 +620,13 @@ public class BidirectionalReferenceRewriter {
 			orderBy, ReferenceProperty.class
 		);
 		for (final ReferenceProperty referenceProperty : referenceProperties) {
-			if (referenceName.equals(referenceProperty.getReferenceName())) {
-				return true;
+			if (reference.getName().equals(referenceProperty.getReferenceName())) {
+				final ReferenceOrderingSpecification specification = resolveOrderingSpecification(
+					referenceProperty, reference, queryContext
+				);
+				if (!(specification instanceof TraverseByEntityProperty)) {
+					return true;
+				}
 			}
 		}
 		return false;
@@ -553,8 +701,9 @@ public class BidirectionalReferenceRewriter {
 	}
 
 	/**
-	 * Verifies the reference is indexed in every requested scope **and** maintains the per-referenced-entity index
-	 * family this rewrite walks.
+	 * Verifies the reference is indexed in every passed scope **and** maintains the per-referenced-entity index
+	 * family this rewrite walks there - the requested scopes for the owner end, every scope its rows can live in for
+	 * the counterpart.
 	 *
 	 * The second condition is {@link ReferenceIndexedComponents#REFERENCED_ENTITY}, which is an axis orthogonal to
 	 * {@code ReferenceIndexType}: a reference declared merely `indexedForFiltering` carries it just as one declared
@@ -676,19 +825,14 @@ public class BidirectionalReferenceRewriter {
 					return null;
 				}
 				// a scope the query did not ask for, scanned only because a relation *could* span into it. Skip it
-				// rather than abandoning the rewrite: a reflected reference whose owner is archived gets no type index
-				// at all, so insisting on one here declines every rewrite whose counterpart is the reflected end -
-				// the case this rewrite exists for.
+				// rather than abandoning the rewrite: a scope in which the counterpart holds no rows legitimately has
+				// no type index, and insisting on one here would decline every rewrite whose relation merely could
+				// span scopes.
 				//
-				// Note what this does NOT assume. "No index, therefore no rows" is false, and knowingly so: #1583 is
-				// exactly a schema declaring the reference indexed in a scope whose rows are present in the entity
-				// body with no type index built for them, and a reference declaring only REFERENCED_GROUP_ENTITY in
-				// a scope is a second route to it, since `isRelationMaintained` keeps the relation on
-				// `isIndexedInScope` alone. Owners whose only qualifying row lives behind such a missing index are
-				// under-reported here. That is the missing index, not this loop - narrowing `counterpartScopes` to
-				// scopes carrying REFERENCED_ENTITY would remove exactly the scopes this branch already skips and
-				// change no answer (it would shift the cache key, nothing more), which
-				// `BidirectionalReferenceRewriterTest.WidenedScopeWithoutCounterpartIndex` pins.
+				// "No index, therefore no rows" holds only because the caller has already demanded REFERENCED_ENTITY
+				// of the counterpart in every scope of `counterpartScopes`: a scope indexed without it builds no type
+				// index although its rows are present in the entity bodies, and skipping it here would under-report
+				// every owner reachable only through it.
 				continue;
 			}
 			// getAllPrimaryKeys() on a type-level index yields the *reduced index* primary keys - the owner entity
@@ -714,7 +858,11 @@ public class BidirectionalReferenceRewriter {
 			return null;
 		}
 		final int announced = candidates.getCardinality();
-		final int counterpartIndexCount = counterpartIndexes == null ? 0 : counterpartIndexes.getCardinality();
+		// `counterpartIndexes` is populated in the same block that populates `candidates`, and the check above has
+		// already returned when that block never ran - so a null here is a broken premise, not a missing count.
+		// Defaulting it to 0 would silently make `isWorthRewriting` unconditionally true.
+		Assert.isPremiseValid(counterpartIndexes != null, "Counterpart indexes must be resolved when candidates are!");
+		final int counterpartIndexCount = counterpartIndexes.getCardinality();
 
 		PersistentRoaringBitmap ownersInScope = null;
 		for (final Scope scope : scopes) {
@@ -840,16 +988,17 @@ public class BidirectionalReferenceRewriter {
 		// The nested plan belongs to the *target* collection's namespace, and more than thirty places in the engine
 		// walk a planned filter tree matching nodes by reference name, facet id or price accessor without any way to
 		// tell whose namespace a node came from. Exposing it as a visible child therefore leaks target-side facets,
-		// hierarchy constraints and price accessors into owner-side extra results. The ordinary owner-side path never
-		// exposes it either - `HavingTranslatorHelper` buries the identical plan behind a terminal `DeferredFormula`
-		// whose child array is empty and whose `getCloneWithInnerFormulas` throws - so this is not a new device, it is
-		// the same one, applied at the one place the rewrite had skipped it.
+		// hierarchy constraints and price accessors into owner-side extra results. A terminal `DeferredFormula` keeps
+		// this rewrite's nested plan out of those walks: its child array is empty and its
+		// `getCloneWithInnerFormulas` throws.
 		return new DeferredFormula(
 			new FormulaWrapper(
 				nestedFormula,
 				(executionContext, formula) -> {
 					try {
-						executionContext.pushStep(QueryPhase.EXECUTION_FILTER_NESTED_QUERY, nestedQueryDescription);
+						executionContext.pushStep(
+							QueryPhase.EXECUTION_FILTER_NESTED_QUERY, () -> nestedQueryDescription
+						);
 						return formula.compute();
 					} finally {
 						executionContext.popStep();
@@ -864,6 +1013,22 @@ public class BidirectionalReferenceRewriter {
 	 * satisfy the reference-attribute constraints. When there are no attribute constraints the index contents are used
 	 * verbatim and no constraint translation happens at all.
 	 *
+	 * When the body negated its attribute constraint, the positive form is translated exactly as it would be and the
+	 * result is then subtracted from that owner's own rows. That is sound because the counterpart's reduced indexes
+	 * for one owner hold **only** that owner's rows and exactly one row per referenced entity, so the difference is
+	 * the set of referenced entities the owner reaches through a row that fails the constraint - the row-scoped
+	 * reading, computed without leaving the owner. The superset is the same union the no-constraint branch uses.
+	 *
+	 * The counterpart partitions the registry of single-owner partitions holds a row for are read as
+	 * {@link VirtualReferencePartition}s. Their single row names the referenced entity - its only owner - outright, and
+	 * the attribute constraint is answered for the rows of **all** candidate owners at once, by one evaluation against
+	 * the counterpart's referenced-type entity index per requested scope
+	 * ({@link FilterByVisitor#getMatchingVirtualPartitions}), instead of once per owner. A row of a scope the query
+	 * does not request is never matched, exactly as the visitor never reads the index of such a partition. The rows of
+	 * an owner join its formula as a constant over the referenced entities they name, so the per-owner formula carries
+	 * its content, never an identity of the registry.
+	 *
+	 * @param negatedAttribute TRUE to complement the translated constraint against the owner's own rows
 	 * @return formulas positionally paired with `candidateOwners`
 	 */
 	@Nonnull
@@ -874,6 +1039,7 @@ public class BidirectionalReferenceRewriter {
 		@Nonnull ReferenceSchemaContract counterpart,
 		@Nonnull ProcessingScope<?> processingScope,
 		@Nonnull List<FilterConstraint> attributeConstraints,
+		boolean negatedAttribute,
 		@Nonnull int[] candidateOwners,
 		@Nonnull Set<Scope> counterpartScopes
 	) {
@@ -883,58 +1049,248 @@ public class BidirectionalReferenceRewriter {
 		).withReferenceSchemaAccessor(counterpartName);
 		// the split accepts at most one attribute child, so it is handed to the visitor exactly as it was written
 		final FilterConstraint attributeConstraint = attributeConstraints.isEmpty() ?
-			null : attributeConstraints.get(0);
-		final Formula[] result = new Formula[candidateOwners.length];
-		final List<ReducedEntityIndex> reusableIndexes = new ArrayList<>(counterpartScopes.size());
-		for (int i = 0; i < candidateOwners.length; i++) {
-			final int ownerPrimaryKey = candidateOwners[i];
-			reusableIndexes.clear();
+			null : attributeConstraints.getFirst();
+		// a negation is only ever recorded together with the constraint it negated
+		Assert.isPremiseValid(
+			!negatedAttribute || attributeConstraint != null,
+			"A negated reference attribute constraint must carry the constraint it negates!"
+		);
+		// the counterpart partitions of every owner are resolved first, so the rows read virtually can be answered for
+		// all owners in one evaluation
+		final List<List<ReducedEntityIndex>> materializedPerOwner = new ArrayList<>(candidateOwners.length);
+		final List<List<VirtualReferencePartition>> virtualPerOwner = new ArrayList<>(candidateOwners.length);
+		int virtualCount = 0;
+		for (final int ownerPrimaryKey : candidateOwners) {
+			List<ReducedEntityIndex> materialized = Collections.emptyList();
+			List<VirtualReferencePartition> virtual = Collections.emptyList();
 			// the counterpart's reduced index for an owner lives in the scope of the *target* rows it holds, which is
 			// not necessarily one of the requested scopes - see `counterpartScopes`
 			for (final Scope scope : counterpartScopes) {
-				queryContext.getReducedEntityIndexes(
-					scope, ownerPrimaryKey, targetEntitySchema, counterpart, (schema, indexKey) -> null
-				).forEach(reusableIndexes::add);
-			}
-			if (reusableIndexes.isEmpty()) {
-				// the owner was announced by the type-level index but carries no reduced index - treat as no match
-				result[i] = EmptyFormula.INSTANCE;
-				continue;
-			}
-			final List<ReducedEntityIndex> ownerIndexes = List.copyOf(reusableIndexes);
-			if (attributeConstraint == null) {
-				final Formula[] plainFormulas = new Formula[ownerIndexes.size()];
-				for (int j = 0; j < ownerIndexes.size(); j++) {
-					plainFormulas[j] = ownerIndexes.get(j).getAllPrimaryKeysFormula();
-				}
-				result[i] = FormulaFactory.or(plainFormulas);
-			} else {
-				result[i] = filterByVisitor.executeInContextAndIsolatedFormulaStack(
-					ReducedEntityIndex.class,
-					() -> ownerIndexes,
-					ReferenceContent.ALL_REFERENCES,
-					targetEntitySchema,
-					counterpart,
-					processingScope.getNestedQueryRestriction(),
-					null,
-					attributeSchemaAccessor,
-					(entityContract, attributeName, locale) -> entityContract.getReferences(counterpartName)
-						.stream()
-						.map(it -> it.getAttributeValue(attributeName, locale)),
-					() -> {
-						attributeConstraint.accept(filterByVisitor);
-						final Formula[] collectedFormulas = filterByVisitor.getCollectedFormulasOnCurrentLevel();
-						return switch (collectedFormulas.length) {
-							case 0 -> EmptyFormula.INSTANCE;
-							case 1 -> collectedFormulas[0];
-							default -> FormulaFactory.and(collectedFormulas);
-						};
-					},
-					EntityPrimaryKeyInSet.class
+				final ReferencePartition[] partitions = queryContext.resolvePartitionsOfTargetForRead(
+					targetEntitySchema, counterpart, scope, ownerPrimaryKey
 				);
+				for (final ReferencePartition partition : partitions) {
+					switch (partition) {
+						// the owner's rows are evaluated through the query body channel
+						case ReducedEntityIndex reducedEntityIndex -> {
+							if (materialized.isEmpty()) {
+								materialized = new ArrayList<>(counterpartScopes.size());
+							}
+							materialized.add(reducedEntityIndex);
+						}
+						case VirtualReferencePartition virtualPartition -> {
+							if (virtual.isEmpty()) {
+								virtual = new ArrayList<>(counterpartScopes.size());
+							}
+							virtual.add(virtualPartition);
+						}
+					}
+				}
+			}
+			materializedPerOwner.add(materialized);
+			virtualPerOwner.add(virtual);
+			virtualCount += virtual.size();
+		}
+		final Bitmap matchingVirtualPartitions;
+		if (virtualCount == 0) {
+			matchingVirtualPartitions = null;
+		} else {
+			matchingVirtualPartitions = attributeConstraint == null ?
+				null :
+				getMatchingVirtualPartitions(
+					filterByVisitor, targetEntitySchema, counterpart, processingScope, attributeConstraint,
+					attributeSchemaAccessor, virtualPerOwner, virtualCount
+				);
+		}
+
+		final Formula[] result = new Formula[candidateOwners.length];
+		for (int i = 0; i < candidateOwners.length; i++) {
+			final Formula materializedRows = createMaterializedRowsFormula(
+				filterByVisitor, targetEntitySchema, counterpart, attributeConstraint, negatedAttribute,
+				attributeSchemaAccessor, materializedPerOwner.get(i)
+			);
+			final Formula virtualRows = createVirtualRowsFormula(
+				virtualPerOwner.get(i), attributeConstraint == null, negatedAttribute, matchingVirtualPartitions
+			);
+			if (virtualRows instanceof EmptyFormula) {
+				result[i] = materializedRows;
+			} else if (materializedRows instanceof EmptyFormula) {
+				result[i] = virtualRows;
+			} else {
+				result[i] = FormulaFactory.or(materializedRows, virtualRows);
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * Builds the formula of one owner over the counterpart partitions read through their reduced entity indexes - the
+	 * referenced entities the owner reaches through a row satisfying the attribute constraint, or through any row when
+	 * there is none.
+	 *
+	 * @param filterByVisitor         the visitor translating the constraint
+	 * @param targetEntitySchema      the schema of the entity the owner reference points at
+	 * @param counterpart             the reference on the other end of the pair
+	 * @param attributeConstraint     the attribute constraint, `null` when there is none
+	 * @param negatedAttribute        TRUE to complement the translated constraint against the owner's own rows
+	 * @param attributeSchemaAccessor resolves the attributes of the counterpart
+	 * @param ownerIndexes            the counterpart reduced indexes of the owner
+	 * @return the formula, or {@link EmptyFormula#INSTANCE} when the owner has no such partition
+	 */
+	@Nonnull
+	private static Formula createMaterializedRowsFormula(
+		@Nonnull FilterByVisitor filterByVisitor,
+		@Nonnull EntitySchemaContract targetEntitySchema,
+		@Nonnull ReferenceSchemaContract counterpart,
+		@Nullable FilterConstraint attributeConstraint,
+		boolean negatedAttribute,
+		@Nonnull AttributeSchemaAccessor attributeSchemaAccessor,
+		@Nonnull List<ReducedEntityIndex> ownerIndexes
+	) {
+		if (ownerIndexes.isEmpty()) {
+			// the owner was announced by the type-level index but carries no reduced index - treat as no match
+			return EmptyFormula.INSTANCE;
+		}
+		if (attributeConstraint == null) {
+			return allRowsOf(ownerIndexes);
+		}
+		final String counterpartName = counterpart.getName();
+		final Formula matchingRows = filterByVisitor.executeInContextAndIsolatedFormulaStack(
+			ReducedEntityIndex.class,
+			() -> ownerIndexes,
+			ReferenceContent.ALL_REFERENCES,
+			targetEntitySchema,
+			counterpart,
+			attributeSchemaAccessor,
+			(entityContract, attributeName, locale) -> entityContract.getReferences(counterpartName)
+				.stream()
+				.map(it -> it.getAttributeValue(attributeName, locale)),
+			() -> {
+				attributeConstraint.accept(filterByVisitor);
+				final Formula[] collectedFormulas = filterByVisitor.getCollectedFormulasOnCurrentLevel();
+				return switch (collectedFormulas.length) {
+					case 0 -> EmptyFormula.INSTANCE;
+					case 1 -> collectedFormulas[0];
+					default -> FormulaFactory.and(collectedFormulas);
+				};
+			},
+			EntityPrimaryKeyInSet.class
+		);
+		return negatedAttribute ? FormulaFactory.not(matchingRows, allRowsOf(ownerIndexes)) : matchingRows;
+	}
+
+	/**
+	 * Answers the attribute constraint for the counterpart rows read virtually of every candidate owner at once: one
+	 * evaluation against the counterpart's referenced-type entity index per requested scope holding such rows. Rows of
+	 * the scopes the query does not request are left out, so they never match - the visitor never reads the reduced
+	 * entity index of such a partition either.
+	 *
+	 * @param filterByVisitor         the visitor translating the constraint
+	 * @param targetEntitySchema      the schema of the entity the owner reference points at
+	 * @param counterpart             the reference on the other end of the pair
+	 * @param processingScope         the processing scope the `referenceHaving` is translated in
+	 * @param attributeConstraint     the attribute constraint
+	 * @param attributeSchemaAccessor resolves the attributes of the counterpart
+	 * @param virtualPerOwner         the counterpart partitions read virtually, per owner
+	 * @param virtualCount            how many there are in total
+	 * @return the primary keys of the virtual partitions whose row satisfies the constraint
+	 */
+	@Nonnull
+	private static Bitmap getMatchingVirtualPartitions(
+		@Nonnull FilterByVisitor filterByVisitor,
+		@Nonnull EntitySchemaContract targetEntitySchema,
+		@Nonnull ReferenceSchemaContract counterpart,
+		@Nonnull ProcessingScope<?> processingScope,
+		@Nonnull FilterConstraint attributeConstraint,
+		@Nonnull AttributeSchemaAccessor attributeSchemaAccessor,
+		@Nonnull List<List<VirtualReferencePartition>> virtualPerOwner,
+		int virtualCount
+	) {
+		// group the rows by the type index holding them - one per scope - in ascending partition order
+		final List<VirtualReferencePartition> allVirtual = new ArrayList<>(virtualCount);
+		for (final List<VirtualReferencePartition> ownerVirtual : virtualPerOwner) {
+			allVirtual.addAll(ownerVirtual);
+		}
+		allVirtual.sort(BY_SCOPE_AND_PRIMARY_KEY);
+		final Set<Scope> requestedScopes = processingScope.getScopes();
+		final FilterBy body = new FilterBy(attributeConstraint);
+		PersistentRoaringBitmap result = null;
+		int from = 0;
+		while (from < allVirtual.size()) {
+			final ReferencedTypeEntityIndex typeIndex = allVirtual.get(from).typeIndex();
+			int to = from + 1;
+			while (to < allVirtual.size() && allVirtual.get(to).typeIndex() == typeIndex) {
+				to++;
+			}
+			if (requestedScopes.contains(typeIndex.getIndexKey().scope())) {
+				final Bitmap matching = filterByVisitor.getMatchingVirtualPartitions(
+					targetEntitySchema, counterpart, body,
+					VirtualPartitionRows.of(
+						typeIndex, allVirtual.subList(from, to).toArray(VirtualReferencePartition[]::new)
+					),
+					attributeSchemaAccessor
+				);
+				if (!matching.isEmpty()) {
+					final PersistentRoaringBitmap matchingBitmap = RoaringBitmapBackedBitmap.getRoaringBitmap(matching);
+					result = result == null ? matchingBitmap : PersistentRoaringBitmap.or(result, matchingBitmap);
+				}
+			}
+			from = to;
+		}
+		return result == null ? EmptyBitmap.INSTANCE : new BaseBitmap(result);
+	}
+
+	/**
+	 * Builds the formula of one owner over its counterpart partitions read virtually - a constant over the referenced
+	 * entities whose single row is selected: every row without an attribute constraint, the rows satisfying it, or -
+	 * when the body negated it - the rows that do not.
+	 *
+	 * @param ownerVirtual              the counterpart partitions of the owner read virtually
+	 * @param everyRow                  TRUE when there is no attribute constraint
+	 * @param negatedAttribute          TRUE when the body negated the attribute constraint
+	 * @param matchingVirtualPartitions the primary keys of the virtual partitions satisfying the attribute constraint,
+	 *                                  `null` when there is none
+	 * @return the constant, or {@link EmptyFormula#INSTANCE} when no row is selected
+	 */
+	@Nonnull
+	private static Formula createVirtualRowsFormula(
+		@Nonnull List<VirtualReferencePartition> ownerVirtual,
+		boolean everyRow,
+		boolean negatedAttribute,
+		@Nullable Bitmap matchingVirtualPartitions
+	) {
+		if (ownerVirtual.isEmpty()) {
+			return EmptyFormula.INSTANCE;
+		}
+		final RoaringBitmapWriter<PersistentRoaringBitmap> writer = RoaringBitmapBackedBitmap.buildWriter();
+		for (final VirtualReferencePartition partition : ownerVirtual) {
+			final boolean selected = everyRow ||
+				Objects.requireNonNull(matchingVirtualPartitions).contains(partition.primaryKey()) != negatedAttribute;
+			if (selected) {
+				// the only owner of the counterpart row is the entity the queried owner references
+				writer.add(partition.ownerPrimaryKey());
+			}
+		}
+		final PersistentRoaringBitmap referencedEntities = writer.get();
+		return referencedEntities.isEmpty() ?
+			EmptyFormula.INSTANCE : new ConstantFormula(new BaseBitmap(referencedEntities));
+	}
+
+	/**
+	 * Unions the contents of one owner's counterpart reduced indexes - every referenced entity that owner reaches,
+	 * with no constraint applied.
+	 *
+	 * This is both the no-constraint answer and the superset a negated constraint is complemented against. The two
+	 * have to be the same set: a complement taken against anything wider would admit referenced entities the owner
+	 * never referenced at all.
+	 */
+	@Nonnull
+	private static Formula allRowsOf(@Nonnull List<ReducedEntityIndex> ownerIndexes) {
+		final Formula[] plainFormulas = new Formula[ownerIndexes.size()];
+		for (int j = 0; j < ownerIndexes.size(); j++) {
+			plainFormulas[j] = ownerIndexes.get(j).getAllPrimaryKeysFormula();
+		}
+		return FormulaFactory.or(plainFormulas);
 	}
 
 	/**
@@ -963,13 +1319,18 @@ public class BidirectionalReferenceRewriter {
 	 * reference-attribute constraints, along with every attribute name those constraints touch.
 	 *
 	 * @param entityHavingChild    the single child of the `entityHaving` container, or NULL when absent
-	 * @param attributeConstraints the reference-attribute constraints, conjunctive between themselves
+	 * @param attributeConstraints the reference-attribute constraints, conjunctive between themselves. When
+	 *                             {@link #negatedAttribute()} is set this holds the constraint as written *inside*
+	 *                             the `not`, so it is translated positively and complemented afterwards
 	 * @param attributeNames       every attribute name the constraints name, used for the precondition check
+	 * @param negatedAttribute     TRUE when the body negated its reference-attribute constraint, so the per-owner
+	 *                             result has to be subtracted from that owner's rows
 	 */
 	private record SplitChildren(
 		@Nullable FilterConstraint entityHavingChild,
 		@Nonnull List<FilterConstraint> attributeConstraints,
-		@Nonnull List<String> attributeNames
+		@Nonnull List<String> attributeNames,
+		boolean negatedAttribute
 	) {
 	}
 

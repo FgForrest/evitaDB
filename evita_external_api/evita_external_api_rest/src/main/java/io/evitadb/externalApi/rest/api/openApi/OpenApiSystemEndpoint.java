@@ -26,6 +26,7 @@ package io.evitadb.externalApi.rest.api.openApi;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.evitadb.core.Evita;
 import io.evitadb.externalApi.configuration.HeaderOptions;
+import io.evitadb.externalApi.http.MimeTypes;
 import io.evitadb.externalApi.rest.api.system.resolver.endpoint.SystemRestHandlingContext;
 import io.evitadb.externalApi.rest.exception.OpenApiBuildingError;
 import io.evitadb.externalApi.rest.io.RestEndpointHandler;
@@ -74,9 +75,14 @@ public class OpenApiSystemEndpoint extends OpenApiEndpoint<SystemRestHandlingCon
 		@Nonnull List<OpenApiEndpointParameter> parameters,
 		@Nullable OpenApiSimpleType requestBody,
 		@Nullable OpenApiSimpleType successResponse,
-		@Nonnull Function<SystemRestHandlingContext, RestEndpointHandler<SystemRestHandlingContext>> handlerBuilder
+		@Nonnull Function<SystemRestHandlingContext, RestEndpointHandler<SystemRestHandlingContext>> handlerBuilder,
+		@Nonnull String requestBodyMediaType,
+		@Nonnull String successResponseMediaType
 	) {
-		super(method, path, false, operationId, description, deprecationNotice, parameters, requestBody, successResponse, handlerBuilder);
+		super(
+			method, path, false, operationId, description, deprecationNotice, parameters, requestBody, successResponse,
+			handlerBuilder, requestBodyMediaType, successResponseMediaType
+		);
 	}
 
 	@Nonnull
@@ -110,6 +116,8 @@ public class OpenApiSystemEndpoint extends OpenApiEndpoint<SystemRestHandlingCon
 		@Nullable private String deprecationNotice;
 		@Nullable private OpenApiSimpleType requestBody;
 		@Nullable private OpenApiSimpleType successResponse;
+		@Nonnull private String requestBodyMediaType = MimeTypes.APPLICATION_JSON;
+		@Nonnull private String successResponseMediaType = MimeTypes.APPLICATION_JSON;
 
 		@Nullable private Function<SystemRestHandlingContext, RestEndpointHandler<SystemRestHandlingContext>> handlerBuilder;
 
@@ -188,6 +196,37 @@ public class OpenApiSystemEndpoint extends OpenApiEndpoint<SystemRestHandlingCon
 		}
 
 		/**
+		 * Sets the media type of the request body, {@link MimeTypes#APPLICATION_JSON} by default.
+		 */
+		@Nonnull
+		public Builder requestBodyMediaType(@Nonnull String mediaType) {
+			this.requestBodyMediaType = mediaType;
+			return this;
+		}
+
+		/**
+		 * Sets the media type of the success response, {@link MimeTypes#APPLICATION_JSON} by default.
+		 */
+		@Nonnull
+		public Builder successResponseMediaType(@Nonnull String mediaType) {
+			this.successResponseMediaType = mediaType;
+			return this;
+		}
+
+		/**
+		 * Adds a query parameter.
+		 */
+		@Nonnull
+		public Builder queryParameter(@Nonnull OpenApiEndpointParameter queryParameter) {
+			Assert.isPremiseValid(
+				queryParameter.getLocation().equals(OpenApiEndpointParameter.ParameterLocation.QUERY),
+				() -> new OpenApiBuildingError("Only query parameters are supported here.")
+			);
+			this.parameters.add(queryParameter);
+			return this;
+		}
+
+		/**
 		 * Sets handler builder.
 		 */
 		@Nonnull
@@ -215,7 +254,8 @@ public class OpenApiSystemEndpoint extends OpenApiEndpoint<SystemRestHandlingCon
 				() -> new OpenApiBuildingError("Endpoint `" + this.path + "` is missing description.")
 			);
 
-			if (Set.of(POST, PUT, PATCH).contains(this.method)) {
+			// a `POST` may carry everything in its path - the catalog actions (`.../actions/duplicate/{newName}`) do
+			if (Set.of(PUT, PATCH).contains(this.method)) {
 				Assert.isPremiseValid(
 					this.requestBody != null,
 					() -> new OpenApiBuildingError("Endpoint `" + this.path + "` is missing request body.")
@@ -248,7 +288,9 @@ public class OpenApiSystemEndpoint extends OpenApiEndpoint<SystemRestHandlingCon
 				this.parameters,
 				this.requestBody,
 				this.successResponse,
-				this.handlerBuilder
+				this.handlerBuilder,
+				this.requestBodyMediaType,
+				this.successResponseMediaType
 			);
 		}
 	}

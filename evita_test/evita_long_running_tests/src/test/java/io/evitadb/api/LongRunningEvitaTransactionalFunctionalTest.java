@@ -117,6 +117,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
@@ -124,13 +125,16 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import java.util.zip.ZipFile;
 
 import static io.evitadb.api.query.QueryConstraints.attributeContentAll;
+import static io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService.WAL_FILE_SUFFIX;
 import static io.evitadb.api.query.QueryConstraints.dataInLocales;
+import static io.evitadb.test.EvitaTestSupport.catalogDirectory;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.QUERY;
-import static io.evitadb.test.TestTags.SLOW;
 import static io.evitadb.test.TestTags.TRANSACTION;
+import static io.evitadb.test.diagnostics.TaskHangDiagnostics.awaitTaskResult;
 import static io.evitadb.test.generator.DataGenerator.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -492,7 +496,6 @@ public class LongRunningEvitaTransactionalFunctionalTest implements EvitaTestSup
 
 	@DisplayName("Catalog history should be aggregated correctly.")
 	@UseDataSet(value = TRANSACTIONAL_DATA_SET, destroyAfterTest = true)
-	@Tag(SLOW)
 	@Test
 	void shouldBuildCorrectHistory(Evita evita) throws IOException {
 		// close evita first so that the processing pipeline is shut down
@@ -501,7 +504,9 @@ public class LongRunningEvitaTransactionalFunctionalTest implements EvitaTestSup
 		final EntitySchemaContract productSchema = catalogSchema.getEntitySchema(Entities.PRODUCT).orElseThrow();
 		evita.close();
 
-		final Path catalogDirectory = cfg.storage().storageDirectory().resolve(TEST_CATALOG);
+		// the engine allocates `<catalogName>_<generation>` folders, so the folder has to be found rather than
+		// derived from the name - see EvitaTestSupport#catalogDirectory
+		final Path catalogDirectory = catalogDirectory(cfg.storage().storageDirectory(), TEST_CATALOG);
 		try (
 			final CatalogWriteAheadLog wal = new CatalogWriteAheadLog(
 				0L,
@@ -514,8 +519,7 @@ public class LongRunningEvitaTransactionalFunctionalTest implements EvitaTestSup
 					TransactionOptions.builder().build()
 				),
 				Mockito.mock(Scheduler.class),
-				Functions.noOpLongConsumer(),
-				null
+				Functions.noOpLongConsumer()
 			)
 		) {
 
@@ -694,7 +698,6 @@ public class LongRunningEvitaTransactionalFunctionalTest implements EvitaTestSup
 
 	@DisplayName("Should handle large transaction.")
 	@UseDataSet(value = TRANSACTIONAL_DATA_SET, destroyAfterTest = true)
-	@Tag(SLOW)
 	@Test
 	void shouldHandleLargeTransaction(EvitaContract evita, SealedEntitySchema productSchema) {
 		final EvitaSessionContract session = evita.createSession(
@@ -722,7 +725,6 @@ public class LongRunningEvitaTransactionalFunctionalTest implements EvitaTestSup
 
 	@DisplayName("Should execute multiple updates of same entity in one large transaction.")
 	@UseDataSet(value = TRANSACTIONAL_DATA_SET, destroyAfterTest = true)
-	@Tag(SLOW)
 	@Test
 	void shouldExecuteMultipleUpdatesOfSameEntityInOneLargeTransaction(EvitaContract originalEvita) throws Exception {
 		final EvitaConfiguration originalConfiguration = ((Evita) originalEvita).getConfiguration();
@@ -747,7 +749,6 @@ public class LongRunningEvitaTransactionalFunctionalTest implements EvitaTestSup
 					ServerOptions.builder(originalConfiguration.server())
 						.transactionThreadPool(
 							ThreadPoolOptions.transactionThreadPoolBuilder()
-								.threadPriority(Thread.MAX_PRIORITY)
 								.queueSize(16_384)
 								.build()
 						)
@@ -844,7 +845,6 @@ public class LongRunningEvitaTransactionalFunctionalTest implements EvitaTestSup
 
 	@DisplayName("Verify code has no problems assigning new PK in concurrent environment")
 	@UseDataSet(value = TRANSACTIONAL_DATA_SET, destroyAfterTest = true)
-	@Tag(SLOW)
 	@Test
 	void shouldAutomaticallyGenerateEntitiesInParallel(
 		EvitaContract originalEvita, SealedEntitySchema productSchema) throws Exception {
@@ -865,7 +865,6 @@ public class LongRunningEvitaTransactionalFunctionalTest implements EvitaTestSup
 					ServerOptions.builder(originalConfiguration.server())
 						.transactionThreadPool(
 							ThreadPoolOptions.transactionThreadPoolBuilder()
-								.threadPriority(Thread.MAX_PRIORITY)
 								.queueSize(16_384)
 								.build()
 						)
@@ -885,7 +884,6 @@ public class LongRunningEvitaTransactionalFunctionalTest implements EvitaTestSup
 
 	@DisplayName("Verify code has no problems assigning new PK in concurrent environment and simultaneous backup & restore")
 	@UseDataSet(value = TRANSACTIONAL_DATA_SET, destroyAfterTest = true)
-	@Tag(SLOW)
 	@Test
 	void shouldBackupAndRestoreCatalogDuringHeavyParallelIndexing(
 		EvitaContract originalEvita, SealedEntitySchema productSchema) throws Exception {
@@ -906,7 +904,6 @@ public class LongRunningEvitaTransactionalFunctionalTest implements EvitaTestSup
 					ServerOptions.builder(originalConfiguration.server())
 						.transactionThreadPool(
 							ThreadPoolOptions.transactionThreadPoolBuilder()
-								.threadPriority(Thread.MAX_PRIORITY)
 								.queueSize(16_384)
 								.build()
 						)
@@ -931,9 +928,12 @@ public class LongRunningEvitaTransactionalFunctionalTest implements EvitaTestSup
 			assertTrue(backupFilePath.toFile().exists(), "Backup file does not exist!");
 
 			final String restoredCatalogName = TEST_CATALOG + "_restored";
-			evita.management().restoreCatalog(
-					restoredCatalogName, Files.size(backupFilePath), Files.newInputStream(backupFilePath))
-				.getFutureResult().get(5, TimeUnit.MINUTES);
+			awaitTaskResult(
+				evita.management().restoreCatalog(
+						restoredCatalogName, Files.size(backupFilePath), Files.newInputStream(backupFilePath))
+					.getFutureResult(),
+				5, TimeUnit.MINUTES, evita.management(), null, "RestoreTask", null
+			);
 			evita.activateCatalog(restoredCatalogName);
 
 			final long originalCatalogVersion = evita.queryCatalog(
@@ -988,7 +988,6 @@ public class LongRunningEvitaTransactionalFunctionalTest implements EvitaTestSup
 
 	@DisplayName("Verify code has no problems assigning new PK in concurrent environment and simultaneous backup & restore including WAL")
 	@UseDataSet(value = TRANSACTIONAL_DATA_SET, destroyAfterTest = true)
-	@Tag(SLOW)
 	@Test
 	void shouldBackupAndRestoreCatalogDuringHeavyParallelIndexingIncludingWal(
 		EvitaContract originalEvita, SealedEntitySchema productSchema) throws Exception {
@@ -1009,7 +1008,6 @@ public class LongRunningEvitaTransactionalFunctionalTest implements EvitaTestSup
 					ServerOptions.builder(originalConfiguration.server())
 						.transactionThreadPool(
 							ThreadPoolOptions.transactionThreadPoolBuilder()
-								.threadPriority(Thread.MAX_PRIORITY)
 								.queueSize(16_384)
 								.build()
 						)
@@ -1022,20 +1020,38 @@ public class LongRunningEvitaTransactionalFunctionalTest implements EvitaTestSup
 
 		try {
 			final AtomicReference<CompletableFuture<FileForFetch>> lastBackupProcess = new AtomicReference<>();
+			// the version visible right before the backup is requested - the backup captures the version published
+			// when it starts, which can only be this one or a later one
+			final AtomicLong versionBeforeBackup = new AtomicLong(-1L);
 			final Set<PkWithCatalogVersion> insertedPrimaryKeysAndAssociatedTxs = automaticallyGenerateEntitiesInParallel(
 				evita, productSchema,
-				theEvita -> lastBackupProcess.set(theEvita.management().backupCatalog(TEST_CATALOG, null, null, false))
+				theEvita -> {
+					versionBeforeBackup.set(
+						theEvita.queryCatalog(TEST_CATALOG, EvitaSessionContract::getCatalogVersion)
+					);
+					lastBackupProcess.set(theEvita.management().backupCatalog(TEST_CATALOG, null, null, true));
+				}
 			);
 
-			final Path backupFilePath = lastBackupProcess.get().get().path(
+			final CompletableFuture<FileForFetch> fileForFetchCompletableFuture = lastBackupProcess.get();
+			assertNotNull(fileForFetchCompletableFuture, "No backup process was started!");
+			final Path backupFilePath = fileForFetchCompletableFuture.get().path(
 				((FileSystemExportOptions) evita.getConfiguration().export()).getDirectory());
 			assertTrue(backupFilePath.toFile().exists(), "Backup file does not exist!");
+			// this is what makes the test the WAL-including variant: the archive must carry the write-ahead log, so the
+			// restore below replays the transactions committed while the data files were being copied
+			try (final ZipFile backupArchive = new ZipFile(backupFilePath.toFile())) {
+				assertTrue(
+					backupArchive.stream().anyMatch(entry -> entry.getName().endsWith(WAL_FILE_SUFFIX)),
+					"Backup including WAL must contain at least one write-ahead log file!"
+				);
+			}
 
 			final String restoredCatalogName = TEST_CATALOG + "_restored";
 			final CompletableFuture<Void> restoreFuture = evita.management().restoreCatalog(
 					restoredCatalogName, Files.size(backupFilePath), Files.newInputStream(backupFilePath))
 				.getFutureResult();
-			restoreFuture.get(5, TimeUnit.MINUTES);
+			awaitTaskResult(restoreFuture, 5, TimeUnit.MINUTES, evita.management(), null, "RestoreTask", null);
 			evita.activateCatalog(restoredCatalogName);
 
 			final long originalCatalogVersion = evita.queryCatalog(
@@ -1050,6 +1066,18 @@ public class LongRunningEvitaTransactionalFunctionalTest implements EvitaTestSup
 				session -> {
 					final long restoredCatalogVersion = session.getCatalogVersion();
 					log.info("Restored catalog is version: " + restoredCatalogVersion);
+
+					// the replayed WAL may move the restored catalog past the version the data files were copied at,
+					// but never behind the version that was already visible when the backup was requested
+					assertTrue(
+						restoredCatalogVersion >= versionBeforeBackup.get(),
+						"Restored catalog version `" + restoredCatalogVersion + "` must not be lower than the version `" +
+							versionBeforeBackup.get() + "` visible when the backup was requested!"
+					);
+					assertTrue(
+						restoredCatalogVersion <= originalCatalogVersion,
+						"Restored catalog version must not exceed the original one!"
+					);
 
 					final AtomicInteger productCount = new AtomicInteger();
 					insertedPrimaryKeysAndAssociatedTxs
@@ -1083,7 +1111,6 @@ public class LongRunningEvitaTransactionalFunctionalTest implements EvitaTestSup
 		}
 	}
 
-	@Tag(SLOW)
 	@ParameterizedTest(name = "This test verifies, that all data files are correctly rotated and compacted.")
 	@ArgumentsSource(TimeArgumentProvider.class)
 	void shouldCorrectlyRotateAllFiles(GenerationalTestInput input) throws Exception {
@@ -1215,7 +1242,7 @@ public class LongRunningEvitaTransactionalFunctionalTest implements EvitaTestSup
 						}
 					}
 
-				} while (Duration.between(initialStart, LocalDateTime.now()).toMinutes() < input.intervalInMinutes());
+				} while (Duration.between(initialStart, LocalDateTime.now()).toSeconds() < input.intervalInSeconds());
 
 				// check there is a first record
 				final TriConsumer<EvitaContract, Long, String> catalogChecker = (theEvita, expectedCatalogVersion, catalogName) -> theEvita.queryCatalog(
@@ -1303,6 +1330,7 @@ public class LongRunningEvitaTransactionalFunctionalTest implements EvitaTestSup
 					try (
 						final Stream<CatalogBootstrap> bootstrapStream = DefaultCatalogPersistenceService.getCatalogBootstrapRecordStream(
 							TEST_CATALOG,
+							catalogDirectory(restartedEvita.getConfiguration().storage().storageDirectory(), TEST_CATALOG),
 							// bootstrap records must never be compressed
 							new StorageSettings(
 								StorageOptions.builder(restartedEvita.getConfiguration().storage())
@@ -1318,17 +1346,22 @@ public class LongRunningEvitaTransactionalFunctionalTest implements EvitaTestSup
 								try {
 									log.info("Bootstrap record: " + record);
 									// create backup from each point in time
-									final Path backupPath = restartedEvita.management().backupCatalog(
-											TEST_CATALOG, null, record.catalogVersion(), false)
-										.get(2, TimeUnit.MINUTES).path(
+									final Path backupPath = awaitTaskResult(
+										restartedEvita.management().backupCatalog(
+											TEST_CATALOG, null, record.catalogVersion(), false),
+										2, TimeUnit.MINUTES, restartedEvita.management(), null, "BackupTask", TEST_CATALOG
+									).path(
 											((FileSystemExportOptions) evita.getConfiguration()
 												.export()).getDirectory());
 									// restore it to unique new catalog
 									final String restoredCatalogName = TEST_CATALOG + "_restored_" + record.catalogVersion();
 									try (final InputStream inputStream = Files.newInputStream(backupPath)) {
-										restartedEvita.management().restoreCatalog(
-												restoredCatalogName, Files.size(backupPath), inputStream)
-											.getFutureResult().get(2, TimeUnit.MINUTES);
+										awaitTaskResult(
+											restartedEvita.management().restoreCatalog(
+													restoredCatalogName, Files.size(backupPath), inputStream)
+												.getFutureResult(),
+											2, TimeUnit.MINUTES, restartedEvita.management(), null, "RestoreTask", null
+										);
 										restartedEvita.activateCatalog(restoredCatalogName);
 									}
 									// connect to it and check existence of the first record
@@ -1360,7 +1393,6 @@ public class LongRunningEvitaTransactionalFunctionalTest implements EvitaTestSup
 		}
 	}
 
-	@Tag(SLOW)
 	@ParameterizedTest(name = "This test verifies, that all data files are correctly rotated and compacted.")
 	@ArgumentsSource(TimeArgumentProvider.class)
 	void shouldCorrectlyRotateAllFilesManyItems(GenerationalTestInput input) throws Exception {
@@ -1472,7 +1504,7 @@ public class LongRunningEvitaTransactionalFunctionalTest implements EvitaTestSup
 						}
 					);
 
-				} while (Duration.between(initialStart, LocalDateTime.now()).toMinutes() < input.intervalInMinutes());
+				} while (Duration.between(initialStart, LocalDateTime.now()).toSeconds() < input.intervalInSeconds());
 
 				// check there is a first record
 				final TriConsumer<EvitaContract, Integer, String> catalogChecker = (theEvita, primaryKey, catalogName) -> theEvita.queryCatalog(

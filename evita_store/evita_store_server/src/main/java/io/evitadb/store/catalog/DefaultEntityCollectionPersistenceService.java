@@ -24,17 +24,12 @@
 package io.evitadb.store.catalog;
 
 import com.esotericsoftware.kryo.Kryo;
-import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.exception.EntityAlreadyRemovedException;
 import io.evitadb.api.exception.EntityMissingException;
-import io.evitadb.api.query.require.EntityFetch;
-import io.evitadb.api.query.require.EntityGroupFetch;
 import io.evitadb.api.query.require.PriceContentMode;
 import io.evitadb.api.requestResponse.EvitaRequest;
-import io.evitadb.api.requestResponse.EvitaRequest.RequirementContext;
 import io.evitadb.api.requestResponse.data.AssociatedDataContract.AssociatedDataKey;
-import io.evitadb.api.requestResponse.data.ReferenceContract;
-import io.evitadb.api.requestResponse.data.structure.BinaryEntity;
+import io.evitadb.api.requestResponse.data.structure.predicate.ReferenceDecodeCoverage;
 import io.evitadb.api.requestResponse.data.structure.EntityDecorator;
 import io.evitadb.api.requestResponse.data.structure.References.ChunkTransformerAccessor;
 import io.evitadb.api.requestResponse.data.structure.RepresentativeReferenceKey;
@@ -44,36 +39,39 @@ import io.evitadb.api.requestResponse.data.structure.predicate.HierarchySerializ
 import io.evitadb.api.requestResponse.data.structure.predicate.PriceContractSerializablePredicate;
 import io.evitadb.api.requestResponse.data.structure.predicate.ReferenceContractSerializablePredicate;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
-import io.evitadb.api.requestResponse.schema.dto.ReferenceSchema;
 import io.evitadb.core.buffer.DataStoreChanges.RemovedStoragePart;
 import io.evitadb.core.buffer.DataStoreReader;
-import io.evitadb.core.buffer.StorageAccessScope;
 import io.evitadb.core.buffer.TrappedChanges;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.catalog.CatalogConsumersListener;
-import io.evitadb.core.collection.EntityCollection;
+import io.evitadb.core.buffer.StorageAccessScope;
 import io.evitadb.core.metric.event.storage.DataFileCompactEvent;
 import io.evitadb.core.metric.event.storage.FileType;
 import io.evitadb.core.metric.event.storage.OffsetIndexHistoryKeptEvent;
 import io.evitadb.core.metric.event.storage.OffsetIndexNonFlushedEvent;
+import io.evitadb.core.query.response.ServerEntityDecorator;
 import io.evitadb.exception.UnexpectedIOException;
 import io.evitadb.index.EntityIndex;
 import io.evitadb.index.EntityIndexKey;
-import io.evitadb.index.EntityIndexType;
-import io.evitadb.index.GlobalEntityIndex;
-import io.evitadb.index.ReducedEntityIndex;
-import io.evitadb.index.ReducedGroupEntityIndex;
-import io.evitadb.index.ReferencedTypeEntityIndex;
+import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.index.bitmap.TransactionalBitmap;
+import io.evitadb.index.GlobalEntityIndex;
+import io.evitadb.index.GroupHistogramEntityIndex;
+import io.evitadb.index.ReducedEntityIndex;
+import io.evitadb.index.ReducedGroupEntityIndex;
+import io.evitadb.index.ReferencedTypeEntityIndex;
 import io.evitadb.index.component.loader.IndexReloadPlan;
 import io.evitadb.index.component.loader.LoadContext;
 import io.evitadb.spi.store.catalog.chunk.ServerChunkTransformerAccessor;
 import io.evitadb.spi.store.catalog.header.HeaderInfoSupplier;
+import io.evitadb.spi.store.catalog.persistence.CollectionStorageFootprint;
+import io.evitadb.spi.store.catalog.persistence.CompactionForecast;
 import io.evitadb.spi.store.catalog.persistence.EntityCollectionPersistenceService;
-import io.evitadb.api.requestResponse.data.structure.predicate.ReferenceDecodeCoverage;
 import io.evitadb.spi.store.catalog.persistence.ReferenceDecodeCoverageContext;
+import io.evitadb.spi.store.catalog.persistence.StoragePartFootprint;
+import io.evitadb.spi.store.catalog.persistence.VolatileDataFootprint;
 import io.evitadb.spi.store.catalog.persistence.storageParts.DeferredRemovalStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.StoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.entity.AssociatedDataStoragePart;
@@ -94,6 +92,7 @@ import io.evitadb.store.kryo.ObservableOutputKeeper;
 import io.evitadb.store.kryo.VersionedKryo;
 import io.evitadb.store.kryo.VersionedKryoKeyInputs;
 import io.evitadb.store.model.header.CollectionFileReference;
+import io.evitadb.store.shared.model.FileLocation;
 import io.evitadb.store.model.header.EntityCollectionFileHeader;
 import io.evitadb.store.offsetIndex.OffsetIndex;
 import io.evitadb.store.offsetIndex.OffsetIndex.NonFlushedBlock;
@@ -110,6 +109,7 @@ import io.evitadb.store.shared.kryo.VersionedKryoFactory;
 import io.evitadb.store.shared.model.PersistentStorageDescriptor;
 import io.evitadb.store.wal.TransactionalStoragePartPersistenceService;
 import io.evitadb.utils.Functions;
+import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.RequiredArgsConstructor;
@@ -125,18 +125,18 @@ import java.io.OutputStream;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.*;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import static io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService.getEntityCollectionDataStoreFileNamePattern;
 import static io.evitadb.utils.Assert.isPremiseValid;
 import static io.evitadb.utils.Assert.notNull;
+import static io.evitadb.utils.CollectionUtils.createHashSet;
 import static java.util.Optional.empty;
 import static java.util.Optional.of;
 import static java.util.Optional.ofNullable;
@@ -153,7 +153,6 @@ public class DefaultEntityCollectionPersistenceService
 	EntityCollectionPersistenceService<PersistentStorageDescriptor, EntityCollectionFileHeader>,
 	CatalogConsumersListener
 {
-	public static final byte[][] BYTE_TWO_DIMENSIONAL_ARRAY = new byte[0][];
 	/**
 	 * Buffer size for the {@link BufferedOutputStream} that wraps the raw compaction output file. The snapshot
 	 * copy emits three tiny writes per record (header, payload, tail); without buffering a multi-million-record
@@ -233,7 +232,25 @@ public class DefaultEntityCollectionPersistenceService
 	 */
 	@Getter
 	private final long lastCompactionAtMillis;
+	/**
+	 * The configured compaction thresholds. Retained - rather than only consumed by the constructor, as it was before
+	 * the compaction forecast existed - because {@link #measureCompactionForecast()} has to evaluate the very same
+	 * predicate the compaction trigger does, against the very same settings.
+	 */
+	@Nonnull
+	private final StorageSettings storageSettings;
 
+	/**
+	 * Loads an entity and the storage parts required by its fetch request.
+	 *
+	 * @param catalogVersion catalog version being read
+	 * @param entityPrimaryKey entity to load
+	 * @param storageParts parts already available for this entity
+	 * @param evitaRequest fetch requirements
+	 * @param entitySchema schema of the entity being fetched
+	 * @param dataStoreReader reader for parts not already available
+	 * @return loaded entity with read statistics, or empty when it does not exist
+	 */
 	@Nonnull
 	private static Optional<EntityWithFetchCount> toEntity(
 		long catalogVersion,
@@ -262,7 +279,7 @@ public class DefaultEntityCollectionPersistenceService
 			// load additional containers only when requested
 			final ReferencesStoragePart referencesStorageContainer = fetchReferences(
 				null,
-				new ReferenceContractSerializablePredicate(evitaRequest),
+				new ReferenceContractSerializablePredicate(evitaRequest, entitySchema),
 				new Supplier<>() {
 					@Nullable
 					@Override
@@ -419,10 +436,10 @@ public class DefaultEntityCollectionPersistenceService
 	 * Fetches prices container from OffsetIndex if it hasn't been already loaded before.
 	 */
 	@Nullable
-	private static <T> T fetchPrices(
+	private static PricesStoragePart fetchPrices(
 		@Nullable PriceContractSerializablePredicate previousPricePredicate,
 		@Nonnull PriceContractSerializablePredicate newPricePredicate,
-		@Nonnull Supplier<T> fetcher
+		@Nonnull Supplier<PricesStoragePart> fetcher
 	) {
 		if ((previousPricePredicate == null || previousPricePredicate.getPriceContentMode() == PriceContentMode.NONE) &&
 			newPricePredicate.getPriceContentMode() != PriceContentMode.NONE) {
@@ -436,14 +453,14 @@ public class DefaultEntityCollectionPersistenceService
 	 * Fetches attributes container from OffsetIndex if it hasn't been already loaded before.
 	 */
 	@Nonnull
-	private static <T> List<T> fetchAttributes(
+	private static List<AttributesStoragePart> fetchAttributes(
 		int entityPrimaryKey,
 		@Nullable AttributeValueSerializablePredicate previousAttributePredicate,
 		@Nonnull AttributeValueSerializablePredicate newAttributePredicate,
 		@Nonnull Set<Locale> allAvailableLocales,
-		@Nonnull Function<EntityAttributesSetKey, T> fetcher
+		@Nonnull Function<EntityAttributesSetKey, AttributesStoragePart> fetcher
 	) {
-		final List<T> attributesStorageContainers = new LinkedList<>();
+		final List<AttributesStoragePart> attributesStorageContainers = new LinkedList<>();
 		if (newAttributePredicate.isRequiresEntityAttributes()) {
 			// we need to load global attributes' container (i.e. attributes not linked to any locale)
 			final boolean firstRequest = previousAttributePredicate == null || !previousAttributePredicate.isRequiresEntityAttributes();
@@ -478,20 +495,23 @@ public class DefaultEntityCollectionPersistenceService
 	}
 
 	/**
-	 * Fetches associated data container(s) from OffsetIndex if it hasn't (they haven't) been already loaded before.
+	 * Fetches associated data containers not covered by the previous predicate.
+	 * Localized associated data are selected in the implicit and the explicitly requested locales together, as
+	 * attributes are. An empty explicit set includes every stored locale for each requested name; with neither an
+	 * implicit nor an explicit locale only global associated data are included.
 	 */
 	@Nonnull
-	private static <T> List<T> fetchAssociatedData(
+	private static List<AssociatedDataStoragePart> fetchAssociatedData(
 		int entityPrimaryKey,
 		@Nullable AssociatedDataValueSerializablePredicate previousAssociatedDataValuePredicate,
 		@Nonnull AssociatedDataValueSerializablePredicate newAssociatedDataValuePredicate,
 		@Nonnull Set<AssociatedDataKey> allAssociatedDataKeys,
-		@Nonnull Function<EntityAssociatedDataKey, T> fetcher
+		@Nonnull Function<EntityAssociatedDataKey, AssociatedDataStoragePart> fetcher
 	) {
 		// if there is single request for associated data
 		if (newAssociatedDataValuePredicate.isRequiresEntityAssociatedData()) {
-			final Set<AssociatedDataKey> missingAssociatedDataSet = new HashSet<>(allAssociatedDataKeys.size());
-			final Set<Locale> requestedLocales = newAssociatedDataValuePredicate.getLocales();
+			final Set<AssociatedDataKey> missingAssociatedDataSet = createHashSet(allAssociatedDataKeys.size());
+			final Set<Locale> requestedLocales = newAssociatedDataValuePredicate.getAllLocales();
 			final Set<String> requestedAssociatedDataSet = newAssociatedDataValuePredicate.getAssociatedDataSet();
 			final Predicate<AssociatedDataKey> wasNotFetched =
 				associatedDataKey -> previousAssociatedDataValuePredicate == null || !previousAssociatedDataValuePredicate.wasFetched(associatedDataKey);
@@ -509,7 +529,16 @@ public class DefaultEntityCollectionPersistenceService
 					if (allAssociatedDataKeys.contains(globalKey) && wasNotFetched.test(globalKey)) {
 						missingAssociatedDataSet.add(globalKey);
 					}
-					if (requestedLocales != null) {
+					// an empty set requests every locale, so the stored keys of the name are scanned - the per-locale
+					// lookup below would iterate no locale at all and load nothing
+					if (requestedLocales != null && requestedLocales.isEmpty()) {
+						for (AssociatedDataKey key : allAssociatedDataKeys) {
+							if (key.localized() && associatedDataName.equals(key.associatedDataName()) &&
+								wasNotFetched.test(key)) {
+								missingAssociatedDataSet.add(key);
+							}
+						}
+					} else if (requestedLocales != null) {
 						for (Locale requestedLocale : requestedLocales) {
 							final AssociatedDataKey localizedKey = new AssociatedDataKey(associatedDataName, requestedLocale);
 							if (allAssociatedDataKeys.contains(localizedKey) && wasNotFetched.test(localizedKey)) {
@@ -524,7 +553,7 @@ public class DefaultEntityCollectionPersistenceService
 				.stream()
 				.map(it -> {
 					// fetch missing associated data from underlying storage
-					final T associatedData = fetcher.apply(
+					final AssociatedDataStoragePart associatedData = fetcher.apply(
 						new EntityAssociatedDataKey(entityPrimaryKey, it.associatedDataName(), it.locale())
 					);
 					// since we know all available keys from the entity header there always should be looked up container
@@ -534,6 +563,39 @@ public class DefaultEntityCollectionPersistenceService
 				.collect(Collectors.toList());
 		}
 		return Collections.emptyList();
+	}
+
+	/**
+	 * Measures the collection data file the given header addresses, refusing one that cannot hold what the header
+	 * says is in it.
+	 *
+	 * {@link File#length()} answers zero both for an empty file and for one that is not there at all, and everything
+	 * downstream sees only that number - so a header naming a generation that compaction has already retired arrives
+	 * as a report of a zero-length file and reads as a truncated write. Naming the file, and saying which of the two
+	 * it actually is, is the difference between a five-minute diagnosis and an afternoon of them.
+	 *
+	 * A collection that has never been flushed carries no location yet and measures zero legitimately.
+	 *
+	 * @param entityCollectionFile the data file the header addresses
+	 * @param entityTypeHeader     header naming the record that file has to contain
+	 * @return length of the data file in bytes
+	 */
+	private static long measureDataFile(
+		@Nonnull Path entityCollectionFile,
+		@Nonnull EntityCollectionFileHeader entityTypeHeader
+	) {
+		final File dataFile = entityCollectionFile.toFile();
+		final long length = dataFile.length();
+		final FileLocation fileLocation = entityTypeHeader.fileLocation();
+		if (fileLocation.endPosition() > length) {
+			throw new UnexpectedIOException(
+				"Header of entity collection `" + entityTypeHeader.entityType() + "` addresses bytes up to position " +
+					fileLocation.endPosition() + " of `" + entityCollectionFile + "`, but that file " +
+					(dataFile.exists() ? "is only " + length + " bytes long" : "does not exist") + "!",
+				"Entity collection data file does not hold the record its header addresses."
+			);
+		}
+		return length;
 	}
 
 	/**
@@ -569,6 +631,7 @@ public class DefaultEntityCollectionPersistenceService
 		);
 		this.entityCollectionFile = this.entityCollectionFileReference.toFilePath(catalogStoragePath);
 		this.syncWrites = storageSettings.syncWrites();
+		this.storageSettings = storageSettings;
 		this.entityCollectionHeader = entityTypeHeader;
 		this.offsetIndexRecordTypeRegistry = offsetIndexRecordTypeRegistry;
 		this.observableOutputKeeper = observableOutputKeeper;
@@ -599,7 +662,7 @@ public class DefaultEntityCollectionPersistenceService
 						this.createTypeKryoInstance(),
 						// we don't know here yet - this will be recomputed on first flush
 						entityTypeHeader.activeRecordShare(),
-						this.entityCollectionFile.toFile().length()
+						measureDataFile(this.entityCollectionFile, entityTypeHeader)
 					),
 					storageSettings.outputBufferSize(),
 					storageSettings.maxOpenedReadHandlesOrDefault(),
@@ -729,32 +792,6 @@ public class DefaultEntityCollectionPersistenceService
 					"Entity cannot be completed from the passed data and data stored in storage."
 				)
 			);
-	}
-
-	@Nullable
-	@Override
-	public BinaryEntityWithFetchCount readBinaryEntity(
-		long catalogVersion,
-		int entityPrimaryKey,
-		@Nonnull EvitaRequest evitaRequest,
-		@Nonnull EntitySchema entitySchema,
-		@Nonnull EvitaSessionContract session,
-		@Nonnull Function<String, EntityCollection> entityCollectionFetcher,
-		@Nonnull DataStoreReader dataStoreReader
-	) {
-		// fetch the main entity container
-		final byte[] entityStorageContainer = dataStoreReader.fetchBinary(
-			catalogVersion, entityPrimaryKey, EntityBodyStoragePart.class
-		);
-		if (entityStorageContainer == null) {
-			// return null if not found
-			return null;
-		} else {
-			return toBinaryEntity(
-				catalogVersion, entityStorageContainer, evitaRequest, entitySchema,
-				session, entityCollectionFetcher, dataStoreReader
-			);
-		}
 	}
 
 	@Nonnull
@@ -898,22 +935,12 @@ public class DefaultEntityCollectionPersistenceService
 
 	@Nonnull
 	@Override
-	public BinaryEntityWithFetchCount enrichEntity(
+	public EntityIndex readEntityIndex(
 		long catalogVersion,
+		int entityIndexId,
 		@Nonnull EntitySchema entitySchema,
-		@Nonnull BinaryEntity entity,
-		@Nonnull EvitaRequest evitaRequest,
-		@Nonnull DataStoreReader dataStoreReader
-	) throws EntityAlreadyRemovedException {
-		/* TOBEDONE https://github.com/FgForrest/evitaDB/issues/13 */
-		return new BinaryEntityWithFetchCount(
-			entity, 0, 0
-		);
-	}
-
-	@Nonnull
-	@Override
-	public EntityIndex readEntityIndex(long catalogVersion, int entityIndexId, @Nonnull EntitySchema entitySchema) {
+		boolean usageStatisticsTracking
+	) {
 		final EntityIndexStoragePart manifest = this.storagePartPersistenceService.getStoragePart(
 			catalogVersion, entityIndexId, EntityIndexStoragePart.class
 		);
@@ -963,7 +990,7 @@ public class DefaultEntityCollectionPersistenceService
 		final LoadContext context = new LoadContext(
 			catalogVersion, entityIndexId, entitySchema, entityIndexKey, manifest,
 			effectiveVersion, entityIds, entityIdsByLanguage,
-			this.storagePartPersistenceService, referenceKey
+			this.storagePartPersistenceService, referenceKey, usageStatisticsTracking
 		);
 
 		return resolvePlanFor(entityIndexKey.type()).run(context);
@@ -972,8 +999,12 @@ public class DefaultEntityCollectionPersistenceService
 	/**
 	 * Picks the read-side reload plan for the given {@link EntityIndexType}: `GLOBAL` resolves
 	 * to `GlobalEntityIndex`, `REFERENCED_*_TYPE` to `ReferencedTypeEntityIndex`,
-	 * `REFERENCED_GROUP_ENTITY` to `ReducedGroupEntityIndex`, and `REFERENCED_ENTITY` (plus
-	 * `REFERENCED_HIERARCHY_NODE`, which lacks a dedicated subclass) to `ReducedEntityIndex`.
+	 * `REFERENCED_GROUP_ENTITY` to `ReducedGroupEntityIndex`, `REFERENCED_ENTITY` to
+	 * `ReducedEntityIndex`, and `REFERENCED_GROUP_HISTOGRAM` to `GroupHistogramEntityIndex`, whose
+	 * plan refuses the persisted membership {@link #readEntityIndex} resolved unless it is empty. A
+	 * manifest written before 2024.12 under the retired `REFERENCED_HIERARCHY_NODE` type arrives here
+	 * already folded into `REFERENCED_ENTITY` by `EntityIndexTypeSerializer`, which is the subclass it
+	 * had always been reloaded as.
 	 *
 	 * @param type the `EntityIndexType` of the manifest being reloaded
 	 * @return the immutable reload plan for the matching subclass
@@ -985,23 +1016,106 @@ public class DefaultEntityCollectionPersistenceService
 			case REFERENCED_ENTITY_TYPE, REFERENCED_GROUP_ENTITY_TYPE ->
 				ReferencedTypeEntityIndex.reloadPlan();
 			case REFERENCED_GROUP_ENTITY -> ReducedGroupEntityIndex.reloadPlan();
-			case REFERENCED_ENTITY, REFERENCED_HIERARCHY_NODE -> ReducedEntityIndex.reloadPlan();
+			case REFERENCED_ENTITY -> ReducedEntityIndex.reloadPlan();
+			case REFERENCED_GROUP_HISTOGRAM -> GroupHistogramEntityIndex.reloadPlan();
 		};
 	}
 
+	@Nonnull
 	@Override
-	public long getSizeOnDiskInBytes() {
+	public StoragePartFootprint[] measureStoragePartComposition() {
+		return getStoragePartPersistenceService().measureStoragePartComposition();
+	}
+
+	@Nonnull
+	@Override
+	public VolatileDataFootprint measureVolatileData() {
+		return getStoragePartPersistenceService().measureVolatileData();
+	}
+
+	@Override
+	public long getMaxRecordSizeBytes() {
+		return getStoragePartPersistenceService().getMaxRecordSizeBytes();
+	}
+
+	@Nonnull
+	@Override
+	public CompactionForecast measureCompactionForecast() {
+		// a collection asked about itself has no directory listing to share, so the store reads its own length
+		return measureCompactionForecast(DefaultCatalogPersistenceService.getNowEpochMillis(), null);
+	}
+
+	/**
+	 * Forecasts this data store's compaction against a clock reading, and optionally a file length, that the caller
+	 * supplies.
+	 *
+	 * The catalog-wide fold takes one clock reading and one directory listing and passes both to every store, so that
+	 * the stores' cadence gates and projections are all anchored at the same moment rather than at whatever instant
+	 * each was reached in the loop, and so that no store is re-`stat`ed for a length the listing already read.
+	 *
+	 * @param nowMillis        current wall-clock time in epoch milliseconds
+	 * @param measuredFileSize this store's file length as the caller's listing measured it, or `null` to read it here
+	 * @return this data store's compaction forecast as of that moment
+	 */
+	@Nonnull
+	CompactionForecast measureCompactionForecast(long nowMillis, @Nullable Long measuredFileSize) {
+		return DefaultCatalogPersistenceService.forecastCompaction(
+			getStoragePartPersistenceService().getOffsetIndex(),
+			measuredFileSize,
+			this.storageSettings,
+			this.lastCompactionAtMillis,
+			nowMillis
+		);
+	}
+
+	@Nonnull
+	@Override
+	public CollectionStorageFootprint measureStorageFootprint() {
 		final Pattern pattern = getEntityCollectionDataStoreFileNamePattern(
 			this.entityCollectionFileReference.entityType(),
 			this.entityCollectionFileReference.entityTypePrimaryKey()
 		);
-		return Arrays.stream(
-			Objects.requireNonNull(
-				this.entityCollectionFile.getParent().toFile().listFiles(
-					(dir, name) -> pattern.matcher(name).matches()
-				)
+		final File[] files = Objects.requireNonNull(
+			this.entityCollectionFile.getParent().toFile().listFiles(
+				(dir, name) -> pattern.matcher(name).matches()
 			)
-		).mapToLong(File::length).sum();
+		);
+		final int currentFileIndex = this.entityCollectionFileReference.fileIndex();
+		long totalBytes = 0L;
+		long currentFileBytes = 0L;
+		long awaitingDeletionBytes = 0L;
+		for (final File file : files) {
+			final long length = file.length();
+			totalBytes += length;
+			final Matcher matcher = pattern.matcher(file.getName());
+			// the same pattern already accepted this name in the listing filter above
+			isPremiseValid(
+				matcher.matches(),
+				"Entity collection file name `" + file.getName() + "` stopped matching its own pattern!"
+			);
+			final int fileIndex = Integer.parseInt(matcher.group(1));
+			if (fileIndex == currentFileIndex) {
+				currentFileBytes = length;
+			} else if (fileIndex < currentFileIndex) {
+				awaitingDeletionBytes += length;
+			}
+			// a *higher* index is compaction output whose header flip has not happened yet - reporting it as garbage
+			// would be the exact inverse of the truth, so it falls through to the unaccounted remainder below
+		}
+		// the clamp is load-bearing, not defensive: with compression enabled the active size is an estimate that can
+		// exceed the file it describes (see OffsetIndex#getTotalActiveSize), and an unclamped value would drive
+		// `unaccountedBytes` negative and make the record's total-equals-sum invariant false
+		final long liveBytes = Math.min(
+			getStoragePartPersistenceService().getOffsetIndex().getTotalActiveSize(),
+			currentFileBytes
+		);
+		return new CollectionStorageFootprint(
+			totalBytes,
+			liveBytes,
+			currentFileBytes - liveBytes,
+			awaitingDeletionBytes,
+			totalBytes - currentFileBytes - awaitingDeletionBytes
+		);
 	}
 
 	@Nonnull
@@ -1044,8 +1158,25 @@ public class DefaultEntityCollectionPersistenceService
 		return newDescriptor;
 	}
 
+	/**
+	 * Rewrites this collection's data store into a fresh generation holding only the records still reachable at the
+	 * given catalog version. The superseded file stays on disk until every reader of it has closed.
+	 *
+	 * @param catalogName        name of the catalog owning this collection
+	 * @param catalogVersion     catalog version the compacted snapshot is taken at
+	 * @param headerInfoSupplier supplier of the header counters recorded alongside the new file
+	 * @param previousFileSize   length of the data store file being replaced, as the caller's own flush already
+	 *                           measured it - handed in rather than re-read so the log line below costs no file
+	 *                           system access
+	 * @return the header addressing the newly written data store file
+	 */
 	@Nonnull
-	public EntityCollectionFileHeader compact(@Nonnull String catalogName, long catalogVersion, @Nonnull HeaderInfoSupplier headerInfoSupplier) {
+	public EntityCollectionFileHeader compact(
+		@Nonnull String catalogName,
+		long catalogVersion,
+		@Nonnull HeaderInfoSupplier headerInfoSupplier,
+		long previousFileSize
+	) {
 		final DataFileCompactEvent event = new DataFileCompactEvent(
 			catalogName,
 			FileType.ENTITY_COLLECTION,
@@ -1077,14 +1208,18 @@ public class DefaultEntityCollectionPersistenceService
 		final EntityCollectionFileHeader newCollectionHeader = createEntityCollectionHeader(catalogVersion, catalogStoragePath, offsetIndexDescriptor, headerInfoSupplier, newReference);
 		// emit event
 		event.finish().commit();
+		// this message used to close with the sum of every generation of this collection's files, which cost a
+		// directory listing on the write path for a log line. Both figures below were already computed by the flush
+		// and the compaction themselves, and what the total actually answers - how much the superseded generations
+		// still hold - is now `CollectionStorageSize#awaitingDeletionBytes`, measured only when a client asks for it
 		log.info(
-			"Compaction of catalog `{}` entity collection `{}` finished, current size is `{}` and active record share is `{}`%, " +
-				"entity collection files on disk consume `{}` bytes.",
+			"Compaction of catalog `{}` entity collection `{}` finished, its data store shrank from `{}` to `{}` " +
+				"bytes and its active record share is now `{}`%.",
 			catalogName,
 			this.entityCollectionFileReference.entityType(),
+			previousFileSize,
 			offsetIndexDescriptor.getFileSize(),
-			Math.round(offsetIndexDescriptor.getActiveRecordShare() * 100.0D),
-			this.getSizeOnDiskInBytes()
+			Math.round(offsetIndexDescriptor.getActiveRecordShare() * 100.0D)
 		);
 		return newCollectionHeader;
 	}
@@ -1101,8 +1236,16 @@ public class DefaultEntityCollectionPersistenceService
 	 * Flushes entire living data set to the target output stream. If the output stream represents a file, the file must
 	 * exist and must be prepared for re-writing. File must not be used by any other process.
 	 *
-	 * @param outputStream   output stream to write the data to
-	 * @param catalogVersion new catalog version
+	 * The counters of the produced header (last assigned primary keys, the entity indexes in use) are taken from the
+	 * live header of this service, so this overload is correct only when `catalogVersion` is the newest version of
+	 * the collection - a copy of an older version must use
+	 * {@link #copySnapshotTo(long, CollectionFileReference, EntityCollectionFileHeader, OutputStream, IntConsumer)}.
+	 *
+	 * @param catalogVersion   new catalog version
+	 * @param fileReference    reference to the file the copy is written as
+	 * @param outputStream     output stream to write the data to
+	 * @param progressConsumer consumer of the number of records copied so far, or null
+	 * @return the header addressing the copied data
 	 */
 	@Nonnull
 	public EntityCollectionFileHeader copySnapshotTo(
@@ -1111,14 +1254,43 @@ public class DefaultEntityCollectionPersistenceService
 		@Nonnull OutputStream outputStream,
 		@Nullable IntConsumer progressConsumer
 	) {
+		return copySnapshotTo(
+			catalogVersion, fileReference, getEntityCollectionHeader(), outputStream, progressConsumer
+		);
+	}
+
+	/**
+	 * Flushes the data set valid at `catalogVersion` to the target output stream and produces a header for it, taking
+	 * its counters from `headerAtVersion`. If the output stream represents a file, the file must exist and must be
+	 * prepared for re-writing. File must not be used by any other process.
+	 *
+	 * The live header of this service describes its newest version. A copy of an older version - a backup taken while
+	 * transactions keep committing - must carry the counters of that version instead: an entity index created after
+	 * it would otherwise be listed in the copied header without being present in the copied data, and the copy could
+	 * not be loaded.
+	 *
+	 * @param catalogVersion   catalog version whose data set is copied
+	 * @param fileReference    reference to the file the copy is written as
+	 * @param headerAtVersion  collection header valid at `catalogVersion`, the source of the copied counters
+	 * @param outputStream     output stream to write the data to
+	 * @param progressConsumer consumer of the number of records copied so far, or null
+	 * @return the header addressing the copied data
+	 */
+	@Nonnull
+	public EntityCollectionFileHeader copySnapshotTo(
+		long catalogVersion,
+		@Nonnull CollectionFileReference fileReference,
+		@Nonnull EntityCollectionFileHeader headerAtVersion,
+		@Nonnull OutputStream outputStream,
+		@Nullable IntConsumer progressConsumer
+	) {
 		final OffsetIndexDescriptor offsetIndexDescriptor = getStoragePartPersistenceService().copySnapshotTo(catalogVersion, outputStream, progressConsumer);
-		final EntityCollectionFileHeader currentHeader = getEntityCollectionHeader();
 		final Path catalogStoragePath = this.entityCollectionFile.getParent();
 		return createEntityCollectionHeader(
 			catalogVersion,
 			catalogStoragePath,
 			offsetIndexDescriptor,
-			new CopyingHeaderInfoSupplier(currentHeader),
+			new CopyingHeaderInfoSupplier(headerAtVersion),
 			new CollectionFileReference(
 				fileReference.entityType(),
 				fileReference.entityTypePrimaryKey(),
@@ -1171,6 +1343,10 @@ public class DefaultEntityCollectionPersistenceService
 	 * Method creates a function that allows to create new {@link EntityCollectionFileHeader} instance from
 	 * {@link PersistentStorageDescriptor} DTO. The catalog entity header contains additional information from this
 	 * entity collection instance we need to keep and propagate to next immutable catalog entity header object.
+	 *
+	 * This is the one place a header is built, and therefore the one place `lastModifiedMillis` is stamped. Both
+	 * callers - the flush that produced a new descriptor, and compaction - reach the collection through here, so the
+	 * stamp cannot drift out of step with the contents it describes.
 	 */
 	@Nonnull
 	private EntityCollectionFileHeader createEntityCollectionHeader(
@@ -1192,159 +1368,8 @@ public class DefaultEntityCollectionPersistenceService
 			newDescriptor,
 			headerInfoSupplier.getGlobalIndexPrimaryKey().isPresent() ?
 				headerInfoSupplier.getGlobalIndexPrimaryKey().getAsInt() : null,
-			headerInfoSupplier.getIndexPrimaryKeys()
-		);
-	}
-
-	/**
-	 * Converts the given entity and its associated data, attributes, prices, and references into a BinaryEntity object.
-	 *
-	 * @param entityStorageContainer  The entity storage container.
-	 * @param evitaRequest            The Evita request.
-	 * @param session                 The Evita session.
-	 * @param entityCollectionFetcher The function used to fetch entity collections.
-	 * @param dataStoreReader         The buffer for storing the storage containers.
-	 * @return The BinaryEntity object representing the converted entity.
-	 */
-	@Nonnull
-	private BinaryEntityWithFetchCount toBinaryEntity(
-		long catalogVersion,
-		@Nonnull byte[] entityStorageContainer,
-		@Nonnull EvitaRequest evitaRequest,
-		@Nonnull EntitySchema entitySchema,
-		@Nonnull EvitaSessionContract session,
-		@Nonnull Function<String, EntityCollection> entityCollectionFetcher,
-		@Nonnull DataStoreReader dataStoreReader
-	) {
-		final IoFetchStatistics ioFetchStatistics = new IoFetchStatistics();
-		// the caller read the body before it could know whose it was, and this is the first point that does - an
-		// entity asking for nothing else is made of that read alone, and would otherwise report costing nothing
-		ioFetchStatistics.record(entityStorageContainer);
-		final EntityBodyStoragePart deserializedEntityBody = this.storagePartPersistenceService.deserializeStoragePart(
-			entityStorageContainer, EntityBodyStoragePart.class
-		);
-
-		final int entityPrimaryKey = deserializedEntityBody.getPrimaryKey();
-		// load additional containers only when requested
-		final byte[] priceStorageContainer = fetchPrices(
-			null, new PriceContractSerializablePredicate(evitaRequest, (Boolean) null),
-			() -> ioFetchStatistics.record(
-				dataStoreReader.fetchBinary(
-					catalogVersion, entityPrimaryKey, PricesStoragePart.class
-				)
-			)
-		);
-
-		final List<byte[]> attributesStorageContainers = fetchAttributes(
-			entityPrimaryKey, null, new AttributeValueSerializablePredicate(evitaRequest),
-			deserializedEntityBody.getAttributeLocales(),
-			attributesSetKey -> ioFetchStatistics.record(
-				dataStoreReader.fetchBinary(
-					catalogVersion,
-					attributesSetKey,
-					AttributesStoragePart.class,
-					AttributesStoragePart::computeUniquePartId
-				)
-			)
-		);
-		final List<byte[]> associatedDataStorageContainers = fetchAssociatedData(
-			entityPrimaryKey, null, new AssociatedDataValueSerializablePredicate(evitaRequest),
-			deserializedEntityBody.getAssociatedDataKeys(),
-			associatedDataKey -> ioFetchStatistics.record(dataStoreReader.fetchBinary(
-					catalogVersion,
-					associatedDataKey,
-					AssociatedDataStoragePart.class,
-					AssociatedDataStoragePart::computeUniquePartId
-				)
-			)
-		);
-
-		final Map<String, RequirementContext> referenceEntityFetch = evitaRequest.getReferenceEntityFetch();
-		final AtomicReference<ReferencesStoragePart> referencesStoragePartRef = new AtomicReference<>();
-		// The container is re-serialized verbatim into the binary entity handed to the client, so it must carry
-		// every reference the entity has. The unrestricted coverage is BOUND here rather than assumed: it lives in
-		// a thread local that a read further up the stack may still own, and inheriting one would hand the client
-		// a silently incomplete entity - or, since both consumers below refuse a narrowed part, fail the request.
-		byte[] referencesStorageContainer = null;
-		if (shouldFetchReferences(null, new ReferenceContractSerializablePredicate(evitaRequest))) {
-			referencesStorageContainer = ReferenceDecodeCoverageContext.executeWithCoverage(
-				null,
-				() -> {
-					if (referenceEntityFetch.isEmpty()) {
-						return ioFetchStatistics.record(
-							dataStoreReader.fetchBinary(
-								catalogVersion, entityPrimaryKey, ReferencesStoragePart.class
-							)
-						);
-					} else {
-						final ReferencesStoragePart fetchedPart = ioFetchStatistics.record(
-							dataStoreReader.fetch(
-								catalogVersion, entityPrimaryKey, ReferencesStoragePart.class
-							)
-						);
-						if (fetchedPart != null) {
-							referencesStoragePartRef.set(fetchedPart);
-							return this.storagePartPersistenceService.serializeStoragePart(fetchedPart);
-						}
-						return null;
-					}
-				}
-			);
-		}
-
-		final BinaryEntity[] referencedEntities = referencesStoragePartRef.get() == null ?
-			new BinaryEntity[0] :
-			referenceEntityFetch
-				.entrySet()
-				.stream()
-				.flatMap(entry -> {
-					final String referenceName = entry.getKey();
-					final ReferenceSchema referenceSchema = entitySchema.getReferenceOrThrowException(referenceName);
-					final RequirementContext requirementTuple = entry.getValue();
-					final EntityFetch entityFetch = referenceSchema.isReferencedEntityTypeManaged() ?
-						requirementTuple.entityFetch() : null;
-					final EntityGroupFetch entityGroupFetch = referenceSchema.isReferencedGroupTypeManaged() && referenceSchema.getReferencedGroupType() != null ?
-						requirementTuple.entityGroupFetch() : null;
-					return Stream.concat(
-						ofNullable(entityFetch)
-							.map(
-								requirement -> Arrays.stream(referencesStoragePartRef.get().getDistinctReferencedIds(referenceName))
-									.mapToObj(
-										it -> entityCollectionFetcher.apply(referenceSchema.getReferencedEntityType())
-											.fetchBinaryEntity(it, evitaRequest.deriveCopyWith(referenceSchema.getReferencedEntityType(), entityFetch), session)
-											.orElse(null)
-									)
-							)
-							.orElse(Stream.empty()),
-						ofNullable(entityGroupFetch)
-							.map(
-								requirement -> Arrays.stream(referencesStoragePartRef.get().getDistinctReferencedGroupIds(referenceName))
-									.mapToObj(
-										it -> entityCollectionFetcher.apply(referenceSchema.getReferencedGroupType())
-											.fetchBinaryEntity(it, evitaRequest.deriveCopyWith(referenceSchema.getReferencedGroupType(), entityGroupFetch), session)
-											.orElse(null)
-									)
-							)
-							.orElse(Stream.empty())
-					);
-				})
-				.filter(Objects::nonNull)
-				.toArray(BinaryEntity[]::new);
-
-		// and build the entity
-		return new BinaryEntityWithFetchCount(
-			new BinaryEntity(
-				entitySchema,
-				entityPrimaryKey,
-				entityStorageContainer,
-				attributesStorageContainers.toArray(BYTE_TWO_DIMENSIONAL_ARRAY),
-				associatedDataStorageContainers.toArray(BYTE_TWO_DIMENSIONAL_ARRAY),
-				priceStorageContainer,
-				referencesStorageContainer,
-				referencedEntities
-			),
-			ioFetchStatistics.getIoFetchCount(),
-			ioFetchStatistics.getIoFetchedBytes()
+			headerInfoSupplier.getIndexPrimaryKeys(),
+			DefaultCatalogPersistenceService.getNowEpochMillis()
 		);
 	}
 
@@ -1363,9 +1388,8 @@ public class DefaultEntityCollectionPersistenceService
 		 */
 		private final List<ReadRecord> readRecords = new ArrayList<>(8);
 		/**
-		 * Source of keys for reads that carry none of their own. Binary reads hand back raw bytes rather than a
-		 * keyed storage part, so nothing identifies them; a descending sequence keeps each of them distinct from
-		 * every other record, which is the honest answer - two such reads are two reads.
+		 * Source of keys for storage parts that have not been assigned a key yet. A descending sequence keeps
+		 * each such read distinct from every other record.
 		 */
 		private long unkeyedReadSequence;
 
@@ -1431,29 +1455,6 @@ public class DefaultEntityCollectionPersistenceService
 			StorageAccessScope.noteRecordRead(
 				storagePart, StorageRecord.getOverheadSize() + 8 + storagePart.sizeInBytes().orElse(0)
 			);
-		}
-
-		/**
-		 * Records the I/O fetch with particular size in Bytes, on the same terms as {@link #record(EntityStoragePart)}.
-		 *
-		 * @param storagePart The storage part that was fetched.
-		 */
-		@Nullable
-		public byte[] record(@Nullable byte[] storagePart) {
-			if (storagePart == null) {
-				return null;
-			} else {
-				// we need to count the overhead size of the storage part and serialUUID header along with the storage part itself
-				final int sizeInBytes = StorageRecord.getOverheadSize() + 8 + storagePart.length;
-				StorageAccessScope.noteRecordRead(storagePart, sizeInBytes);
-				this.ioFetchCount++;
-				this.ioFetchedBytes += sizeInBytes;
-				// raw bytes carry no key, so this read de-duplicates against nothing - see #unkeyedReadSequence
-				this.readRecords.add(
-					new ReadRecord(byte[].class, --this.unkeyedReadSequence, sizeInBytes)
-				);
-				return storagePart;
-			}
 		}
 
 	}

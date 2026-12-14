@@ -114,6 +114,25 @@ attribute values actually reachable under the user's current facet and price pic
 example are covered in [Baseline relaxation](#baseline-relaxation--sliders-dont-contract-under-their-own-handles)
 below.
 
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### Can I ask for several histograms with different bucket counts?
+</NoteTitle>
+
+Yes. Several `attributeHistogram` requirements may be written side by side, and each one applies its own bucket
+count and behaviour to the attributes it names - a query asking for 20 buckets of one attribute and 3 of another
+gets exactly that.
+
+Each attribute has one histogram slot in the result. Repeating a request for the same attribute is allowed when the
+bucket count, behaviour, and scope set agree. The query rejects conflicting requests. An unwrapped requirement uses
+all searched scopes. Wrap the requirement in [`inScope`](behavioral.md#in-scope) to compute the histogram for entities
+in the named scope that the query matches, using the
+[histogram baseline rules](#baseline-relaxation--sliders-dont-contract-under-their-own-handles).
+
+</Note>
+
 To demonstrate the use of the histogram, we will use the following example:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
@@ -321,7 +340,7 @@ prices actually reachable under the user's current attribute range and facet pic
 The [`priceType`](price.md#price-type) requirement the source price property for the histogram computation. If no
 requirement, the histogram visualizes the price with tax.
 
-### Price histogram granularity and inner-record handling {#price-histogram-granularity}
+### Price histogram granularity and inner-record handling
 
 The histogram answers *"what prices are reachable in the candidate pool?"* The answer depends on how the collection
 handles inner records (`PriceInnerRecordHandling`), because that determines what constitutes one price data point:
@@ -709,8 +728,8 @@ other filter surfaces (facet buttons, the price slider, etc.).
 
 ### How evitaDB applies the relaxation
 
-evitaDB classifies every child of [`userFilter`](../filtering/behavioral.md#user-filter) into one of three
-mutually exclusive *filter surfaces*:
+Three families of filters inside [`userFilter`](../filtering/behavioral.md#user-filter) participate in baseline
+relaxation:
 
 1. **Attribute range sliders** — [`attributeBetween`](../filtering/comparable.md#attribute-between) and
    [`histogramHaving`](../filtering/references.md#histogram-having). These drive attribute histograms, both on
@@ -720,9 +739,8 @@ mutually exclusive *filter surfaces*:
 3. **Price range** — [`priceBetween`](../filtering/price.md#price-between). This drives the price histogram.
 
 When an extra-result projection (attribute histogram, facet summary impact, price histogram) is computed, evitaDB
-peels away **only the surface that projection belongs to** and leaves the other two applied. The main entity page
-returned by the query is still narrowed by **all three** surfaces — the relaxation applies strictly to the
-`[min, max]` spans and bucket distributions of the extra-result projections.
+peels away **only the filter family for that projection**. The other filters, including those outside the three
+families, stay in the baseline. All filters still apply to the main entity page.
 
 ### Worked example
 

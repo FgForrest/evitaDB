@@ -98,8 +98,8 @@ public class NumberUtils {
 	public static byte convertToByte(@Nonnull Number number) {
 		if (number instanceof Byte) {
 			return (byte) number;
-		} else if (number instanceof BigDecimal) {
-			return ((BigDecimal) number).byteValueExact();
+		} else if (number instanceof BigDecimal bigDecimal) {
+			return bigDecimal.byteValueExact();
 		} else {
 			final byte converted = (byte) number.longValue();
 			if (number.longValue() != converted) {
@@ -115,8 +115,8 @@ public class NumberUtils {
 	public static short convertToShort(@Nonnull Number number) {
 		if (number instanceof Short) {
 			return (short) number;
-		} else if (number instanceof BigDecimal) {
-			return ((BigDecimal) number).shortValueExact();
+		} else if (number instanceof BigDecimal bigDecimal) {
+			return bigDecimal.shortValueExact();
 		} else {
 			final short converted = (short) number.longValue();
 			if (number.longValue() != converted) {
@@ -136,8 +136,8 @@ public class NumberUtils {
 			return ((short) number);
 		} else if (number instanceof Integer) {
 			return (int) number;
-		} else if (number instanceof BigDecimal) {
-			return ((BigDecimal) number).intValueExact();
+		} else if (number instanceof BigDecimal bigDecimal) {
+			return bigDecimal.intValueExact();
 		} else if (number instanceof Float) {
 			throw new ArithmeticException("Cannot convert float to integer exactly!");
 		} else if (number instanceof Double) {
@@ -152,21 +152,41 @@ public class NumberUtils {
 	}
 
 	/**
-	 * Converts {@link BigDecimal} to {@link int} scaling it to the accepted decimal places. Precision loss is verified
-	 * during conversion process.
+	 * Converts {@link BigDecimal} to {@link int} scaling it to the accepted decimal places. Digits beyond the accepted
+	 * decimal places are rounded half up (see {@link #scaleToInteger(BigDecimal, int)}), never refused; only a scaled
+	 * number outside the `int` range fails the conversion.
+	 *
+	 * @param number              the number to convert
+	 * @param acceptDecimalPlaces the number of decimal places kept, the rest is rounded half up
+	 * @return the number scaled to the accepted decimal places as an `int`
+	 * @throws ArithmeticException when the scaled number does not fit the `int` range
 	 */
 	public static int convertToInt(@Nonnull BigDecimal number, int acceptDecimalPlaces) {
 		try {
-			return number.stripTrailingZeros()
-				.scaleByPowerOfTen(acceptDecimalPlaces)
-				.setScale(0, RoundingMode.HALF_UP)
-				.intValueExact();
+			return scaleToInteger(number, acceptDecimalPlaces).intValueExact();
 		} catch (ArithmeticException ex) {
 			throw new ArithmeticException(
 				"Cannot convert big decimal " + number +
 					" to exact integer by using " + acceptDecimalPlaces + " decimal places!"
 			);
 		}
+	}
+
+	/**
+	 * Scales {@link BigDecimal} to a whole number of units of its last accepted decimal place, rounding half up - the
+	 * value {@link #convertToInt(BigDecimal, int)} encodes, before it is narrowed to an `int`. Two numbers order and
+	 * equal one another the same way as their `int` encodings wherever those fit, and the result does not overflow
+	 * where they do not.
+	 *
+	 * @param number              the number to scale
+	 * @param acceptDecimalPlaces the number of decimal places kept, the rest is rounded half up
+	 * @return the scaled number, always with scale zero
+	 */
+	@Nonnull
+	public static BigDecimal scaleToInteger(@Nonnull BigDecimal number, int acceptDecimalPlaces) {
+		return number.stripTrailingZeros()
+			.scaleByPowerOfTen(acceptDecimalPlaces)
+			.setScale(0, RoundingMode.HALF_UP);
 	}
 
 	/**
@@ -189,8 +209,8 @@ public class NumberUtils {
 	 * Converts unknown number to {@link long}.
 	 */
 	public static long convertToLong(@Nonnull Number number) {
-		if (number instanceof BigDecimal) {
-			return ((BigDecimal) number).longValueExact();
+		if (number instanceof BigDecimal bigDecimal) {
+			return bigDecimal.longValueExact();
 		} else {
 			return number.longValue();
 		}
@@ -209,8 +229,8 @@ public class NumberUtils {
 			return new BigDecimal(number.toString());
 		} else if (number instanceof Long) {
 			return new BigDecimal(number.toString());
-		} else if (number instanceof BigDecimal) {
-			return ((BigDecimal) number);
+		} else if (number instanceof BigDecimal bigDecimal) {
+			return bigDecimal;
 		} else if (number instanceof Float) {
 			return new BigDecimal(number.toString());
 		} else if (number instanceof Double) {

@@ -1219,15 +1219,21 @@ indent_style = tab
 trim_trailing_whitespace = false
 max_line_length = off
 
-# Vendored Undertow routing code (JBoss/Red Hat, Apache-2.0) -- same reasoning as above.
-[evita_external_api/evita_external_api_core/src/main/java/io/evitadb/externalApi/utils/path/**]
-trim_trailing_whitespace = false
-max_line_length = off
-
 # Documentation examples are embedded verbatim into the docs and the documentation tests match on
 # their content, so their formatting is editorial rather than code style. These files also MUST NOT
 # carry the BSL licence header that every product source carries -- they are snippets shown to
 # users, not licensed product code. Any header-stamping tool pointed at this tree would be wrong.
 [documentation/**]
 trim_trailing_whitespace = false
+max_line_length = off
+
+# Skill definitions carry a YAML front matter block whose `description:` and `allowed-tools:` values
+# must each be ONE logical line -- that string is what the agent matches a task against, so wrapping
+# it is not a formatting choice, it changes the parsed value. Every SKILL.md in the tree already
+# exceeds 120 columns on those two lines; the limit is simply not expressible here.
+[{.agents,.claude}/skills/**/SKILL.md]
+max_line_length = off
+
+# Reference examples moved from SKILL.md retain their original presentation.
+[.claude/skills/**/references/**]
 max_line_length = off

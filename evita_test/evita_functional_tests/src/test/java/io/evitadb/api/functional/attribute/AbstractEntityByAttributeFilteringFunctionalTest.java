@@ -6,7 +6,7 @@
  *             |  __/\ V /| | || (_| | |_| | |_) |
  *              \___| \_/ |_|\__\__,_|____/|____/
  *
- *   Copyright (c) 2023-2025
+ *   Copyright (c) 2023-2026
  *
  *   Licensed under the Business Source License, Version 1.1 (the "License");
  *   you may not use this file except in compliance with the License.
@@ -28,6 +28,9 @@ import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.exception.AttributeNotFoundException;
 import io.evitadb.api.exception.EntityCollectionRequiredException;
 import io.evitadb.api.exception.EntityLocaleMissingException;
+import io.evitadb.api.query.RequireConstraint;
+import io.evitadb.api.query.filter.FilterBy;
+import io.evitadb.api.query.order.OrderBy;
 import io.evitadb.api.query.require.DebugMode;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeValue;
@@ -49,6 +52,7 @@ import io.evitadb.comparator.NullsLastComparatorWrapper;
 import io.evitadb.core.Evita;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.IntegerNumberRange;
+import io.evitadb.dataType.Scope;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.test.Entities;
 import io.evitadb.test.annotation.DataSet;
@@ -75,6 +79,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Tag;
 
@@ -722,6 +727,58 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 					0, Integer.MAX_VALUE
 				);
 
+				return null;
+			}
+		);
+	}
+
+	@DisplayName("Should order a segment of a query without a collection by a scoped ascending primary key")
+	@UseDataSet(HUNDRED_PRODUCTS)
+	@Test
+	void shouldOrderSegmentByScopedAscendingPrimaryKeyWithoutCollection(
+		Evita evita, List<SealedEntity> originalProductEntities
+	) {
+		final String codeAttribute1 = getRandomAttributeValue(originalProductEntities, ATTRIBUTE_CODE, 5);
+		final String codeAttribute2 = getRandomAttributeValue(originalProductEntities, ATTRIBUTE_CODE, 8);
+		final String codeAttribute3 = getRandomAttributeValue(originalProductEntities, ATTRIBUTE_CODE, 11);
+		evita.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				// every selected entity is live, so the live scope container must not change what the segment takes -
+				// the query has no collection, so no collection index tells which records the scope holds
+				final List<EntityReference> scoped = session.query(
+					query(
+						filterBy(attributeInSet(ATTRIBUTE_CODE, codeAttribute1, codeAttribute2, codeAttribute3)),
+						orderBy(
+							segments(
+								segment(orderBy(inScope(Scope.LIVE, entityPrimaryKeyNatural(ASC))), limit(1)),
+								segment(orderBy(entityPrimaryKeyNatural(DESC)))
+							)
+						),
+						require(page(1, Integer.MAX_VALUE))
+					),
+					EntityReference.class
+				).getRecordData();
+				final List<EntityReference> unscoped = session.query(
+					query(
+						filterBy(attributeInSet(ATTRIBUTE_CODE, codeAttribute1, codeAttribute2, codeAttribute3)),
+						orderBy(
+							segments(
+								segment(orderBy(entityPrimaryKeyNatural(ASC)), limit(1)),
+								segment(orderBy(entityPrimaryKeyNatural(DESC)))
+							)
+						),
+						require(page(1, Integer.MAX_VALUE))
+					),
+					EntityReference.class
+				).getRecordData();
+				// the first segment takes the product with the smallest primary key, the second orders the rest from
+				// the greatest one
+				final int[] primaryKeys = unscoped.stream().mapToInt(EntityReference::getPrimaryKey).sorted().toArray();
+				assertEquals(3, primaryKeys.length);
+				final int[] expected = {primaryKeys[0], primaryKeys[2], primaryKeys[1]};
+				assertArrayEquals(expected, unscoped.stream().mapToInt(EntityReference::getPrimaryKey).toArray());
+				assertArrayEquals(expected, scoped.stream().mapToInt(EntityReference::getPrimaryKey).toArray());
 				return null;
 			}
 		);
@@ -2524,6 +2581,63 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 		);
 	}
 
+	@DisplayName("Should return no entities by number attribute between (DateTimeRange) - inverted window")
+	@UseDataSet(HUNDRED_PRODUCTS)
+	@Test
+	void shouldReturnNoEntitiesByAttributeBetweenDateTimeRangeWithInvertedBounds(Evita evita, List<SealedEntity> originalProductEntities) {
+		final Random rnd = new Random(SEED);
+		OffsetDateTime one;
+		OffsetDateTime two;
+		do {
+			one = getRandomAttributeValue(originalProductEntities, ATTRIBUTE_CREATED, rnd.nextInt(originalProductEntities.size()));
+			two = getRandomAttributeValue(originalProductEntities, ATTRIBUTE_CREATED, rnd.nextInt(originalProductEntities.size()));
+		} while (Objects.equals(one, two));
+		final OffsetDateTime earlier = one.isBefore(two) ? one : two;
+		final OffsetDateTime later = one.isBefore(two) ? two : one;
+
+		evita.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				// calibration: the same two moments in the correct order select something, so the empty result below
+				// is caused by the inverted window and not by a window that was empty to begin with
+				final EvitaResponse<EntityReference> ordered = session.query(
+					query(
+						collection(Entities.PRODUCT),
+						filterBy(
+							attributeBetween(ATTRIBUTE_VALIDITY, earlier, later)
+						),
+						require(page(1, Integer.MAX_VALUE))
+					),
+					EntityReference.class
+				);
+				assertTrue(
+					ordered.getTotalRecordCount() > 0,
+					"The fixture proves nothing unless the correctly ordered window matches at least one entity"
+				);
+
+				// `attributeBetween` accepts its bounds in either order - neither the constraint's `isApplicable` nor
+				// `DateTimeRange.between` orders them - so this reaches the range index with a lower bound above its
+				// upper bound. An inverted window describes an empty set of moments, so nothing can overlap it.
+				//
+				// VERIFY_ALTERNATIVE_INDEX_RESULTS is deliberately NOT requested here: the non-indexed fallback
+				// answers this through `Range#overlaps`, which is not written for an inverted argument and does not
+				// agree with the indexed path on it.
+				final EvitaResponse<EntityReference> inverted = session.query(
+					query(
+						collection(Entities.PRODUCT),
+						filterBy(
+							attributeBetween(ATTRIBUTE_VALIDITY, later, earlier)
+						),
+						require(page(1, Integer.MAX_VALUE))
+					),
+					EntityReference.class
+				);
+				assertEquals(0, inverted.getTotalRecordCount());
+				return null;
+			}
+		);
+	}
+
 	@DisplayName("Should return entities by number attribute between (NumberRange) - overlap")
 	@UseDataSet(HUNDRED_PRODUCTS)
 	@Test
@@ -3419,11 +3533,11 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 				session -> {
 					final EvitaResponse<EntityReference> result = getByAttributeSize(session, 900);
 					assertEquals(1, result.getTotalRecordCount());
-					assertEquals(updatedProductId.get(), result.getRecordData().get(0).getPrimaryKeyOrThrowException());
+					assertEquals(updatedProductId.get(), result.getRecordData().getFirst().getPrimaryKeyOrThrowException());
 
 					final EvitaResponse<EntityReference> anotherResult = getByAttributeSize(session, 1400);
 					assertEquals(1, anotherResult.getTotalRecordCount());
-					assertEquals(updatedProductId.get(), anotherResult.getRecordData().get(0).getPrimaryKeyOrThrowException());
+					assertEquals(updatedProductId.get(), anotherResult.getRecordData().getFirst().getPrimaryKeyOrThrowException());
 					return null;
 				}
 			);
@@ -3434,7 +3548,7 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 			evita.updateCatalog(
 				TEST_CATALOG,
 				session -> {
-					final SealedEntity alteredProduct = originalProductEntities.get(0);
+					final SealedEntity alteredProduct = originalProductEntities.getFirst();
 					updatedProductId.set(alteredProduct.getPrimaryKeyOrThrowException());
 					session.upsertEntity(
 						alteredProduct.openForWrite().setAttribute(
@@ -3743,7 +3857,7 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 
 				assertEquals(
 					lookedUpProduct,
-					result.getRecordData().get(0)
+					result.getRecordData().getFirst()
 				);
 				return null;
 			}
@@ -3792,7 +3906,7 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 
 				assertEquals(
 					lookedUpProduct,
-					result.getRecordData().get(0)
+					result.getRecordData().getFirst()
 				);
 				return null;
 			}
@@ -3976,7 +4090,7 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 					SealedEntity.class
 				);
 				assertEquals(1, result.getRecordData().size());
-				final SealedEntity sealedEntity = result.getRecordData().get(0);
+				final SealedEntity sealedEntity = result.getRecordData().getFirst();
 				assertEquals(2, sealedEntity.getLocales().size());
 				assertTrue(sealedEntity.getLocales().contains(Locale.ENGLISH));
 				assertTrue(sealedEntity.getLocales().contains(CZECH_LOCALE));
@@ -4004,7 +4118,7 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 							)
 						)
 					)
-				).get(0);
+				).getFirst();
 			}
 		);
 		final String productUrl = product.getAttribute(ATTRIBUTE_URL, Locale.ENGLISH);
@@ -4023,7 +4137,7 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 							)
 						)
 					)
-				).get(0);
+				).getFirst();
 			}
 		);
 		final String categoryUrl = category.getAttribute(ATTRIBUTE_URL, Locale.ENGLISH);
@@ -4658,7 +4772,7 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 		evita.queryCatalog(
 			TEST_CATALOG,
 			session -> {
-				final Random random = new Random();
+				final Random random = new Random(SEED);
 				final String[] randomCodes = originalProductEntities
 					.stream()
 					.filter(it -> random.nextInt(10) == 1)
@@ -4704,7 +4818,7 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 		evita.queryCatalog(
 			TEST_CATALOG,
 			session -> {
-				final Random random = new Random();
+				final Random random = new Random(SEED);
 				final String[] randomCodes = originalProductEntities
 					.stream()
 					.filter(it -> random.nextInt(10) == 1)
@@ -4758,7 +4872,7 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 		evita.queryCatalog(
 			TEST_CATALOG,
 			session -> {
-				final Random random = new Random();
+				final Random random = new Random(SEED);
 				final AttributeTuple[] randomData = originalProductEntities
 					.stream()
 					.filter(it -> random.nextInt(10) == 1)
@@ -4814,7 +4928,7 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 		evita.queryCatalog(
 			TEST_CATALOG,
 			session -> {
-				final Random random = new Random();
+				final Random random = new Random(SEED);
 				final AttributeTuple[] randomData = originalProductEntities
 					.stream()
 					.filter(it -> random.nextInt(10) == 1)
@@ -4853,7 +4967,8 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 						require(
 							entityFetch(
 								attributeContent(ATTRIBUTE_CODE)
-							)
+							),
+							page(1, randomCodes.length)
 						)
 					)
 				);
@@ -4948,7 +5063,7 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 		evita.queryCatalog(
 			TEST_CATALOG,
 			session -> {
-				final Random random = new Random();
+				final Random random = new Random(SEED);
 				final AttributeTuple[] randomData = originalProductEntities
 					.stream()
 					.filter(it -> random.nextInt(10) == 1)
@@ -4994,7 +5109,8 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 						require(
 							entityFetch(
 								attributeContent(ATTRIBUTE_CODE)
-							)
+							),
+							page(1, randomCodes.length)
 						)
 					)
 				);
@@ -5006,6 +5122,153 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 					products.getRecordData().stream()
 						.map(EntityContract::getPrimaryKeyOrThrowException)
 						.toArray(Integer[]::new)
+				);
+				return null;
+			}
+		);
+	}
+
+	@DisplayName("Should return every page of products sorted by exact order of the attribute as a slice of the entire result")
+	@UseDataSet(HUNDRED_PRODUCTS)
+	@Test
+	void shouldReturnEveryPageOfProductsSortedByExactAttributeOrderAsSliceOfEntireResult(Evita evita, List<SealedEntity> originalProductEntities) {
+		final List<SealedEntity> productsStartingWithE = getProductsWithCodeStartingWithE(originalProductEntities);
+		final String[] exactCodeOrder = getEveryOtherCodeInReverseOrder(productsStartingWithE);
+		final int[] expectedOrder = composeExpectedOrderByExactCodes(productsStartingWithE, exactCodeOrder, Comparator.naturalOrder());
+
+		evita.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				assertEveryPageIsSliceOf(
+					expectedOrder,
+					(pageNumber, pageSize) -> queryProductPage(
+						session,
+						filterBy(attributeStartsWith(ATTRIBUTE_CODE, "E")),
+						orderBy(attributeSetExact(ATTRIBUTE_CODE, exactCodeOrder)),
+						page(pageNumber, pageSize)
+					)
+				);
+				return null;
+			}
+		);
+	}
+
+	@DisplayName("Should order products outside the exact order of the attribute by the next sorter on every page")
+	@UseDataSet(HUNDRED_PRODUCTS)
+	@Test
+	void shouldOrderProductsOutsideExactAttributeOrderByNextSorterOnEveryPage(Evita evita, List<SealedEntity> originalProductEntities) {
+		final List<SealedEntity> productsStartingWithE = getProductsWithCodeStartingWithE(originalProductEntities);
+		final String[] exactCodeOrder = getEveryOtherCodeInReverseOrder(productsStartingWithE);
+		final int[] expectedOrder = composeExpectedOrderByExactCodes(productsStartingWithE, exactCodeOrder, Comparator.reverseOrder());
+
+		evita.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				assertEveryPageIsSliceOf(
+					expectedOrder,
+					(pageNumber, pageSize) -> queryProductPage(
+						session,
+						filterBy(attributeStartsWith(ATTRIBUTE_CODE, "E")),
+						orderBy(
+							attributeSetExact(ATTRIBUTE_CODE, exactCodeOrder),
+							entityPrimaryKeyNatural(DESC)
+						),
+						page(pageNumber, pageSize)
+					)
+				);
+				return null;
+			}
+		);
+	}
+
+	@DisplayName("Should order prefetched products outside the exact order of the attribute by the next sorter on every page")
+	@UseDataSet(HUNDRED_PRODUCTS)
+	@Test
+	void shouldOrderPrefetchedProductsOutsideExactAttributeOrderByNextSorterOnEveryPage(Evita evita, List<SealedEntity> originalProductEntities) {
+		final List<SealedEntity> productsStartingWithE = getProductsWithCodeStartingWithE(originalProductEntities);
+		final String[] exactCodeOrder = getEveryOtherCodeInReverseOrder(productsStartingWithE);
+		final int[] expectedOrder = composeExpectedOrderByExactCodes(productsStartingWithE, exactCodeOrder, Comparator.reverseOrder());
+		final Integer[] productIds = productsStartingWithE.stream()
+			.map(EntityContract::getPrimaryKeyOrThrowException)
+			.toArray(Integer[]::new);
+
+		evita.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				assertEveryPageIsSliceOf(
+					expectedOrder,
+					(pageNumber, pageSize) -> queryProductPage(
+						session,
+						filterBy(entityPrimaryKeyInSet(productIds)),
+						orderBy(
+							attributeSetExact(ATTRIBUTE_CODE, exactCodeOrder),
+							entityPrimaryKeyNatural(DESC)
+						),
+						page(pageNumber, pageSize),
+						debug(DebugMode.PREFER_PREFETCHING)
+					)
+				);
+				return null;
+			}
+		);
+	}
+
+	@DisplayName("Should return every page of prefetched products sorted by exact order of the attribute as a slice of the entire result")
+	@UseDataSet(HUNDRED_PRODUCTS)
+	@Test
+	void shouldReturnEveryPageOfPrefetchedProductsSortedByExactAttributeOrderAsSliceOfEntireResult(Evita evita, List<SealedEntity> originalProductEntities) {
+		final List<SealedEntity> productsStartingWithE = getProductsWithCodeStartingWithE(originalProductEntities);
+		final String[] exactCodeOrder = getEveryOtherCodeInReverseOrder(productsStartingWithE);
+		final int[] expectedOrder = composeExpectedOrderByExactCodes(productsStartingWithE, exactCodeOrder, Comparator.naturalOrder());
+		final Integer[] productIds = productsStartingWithE.stream()
+			.map(EntityContract::getPrimaryKeyOrThrowException)
+			.toArray(Integer[]::new);
+
+		evita.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				assertEveryPageIsSliceOf(
+					expectedOrder,
+					(pageNumber, pageSize) -> queryProductPage(
+						session,
+						filterBy(entityPrimaryKeyInSet(productIds)),
+						orderBy(attributeSetExact(ATTRIBUTE_CODE, exactCodeOrder)),
+						page(pageNumber, pageSize),
+						debug(DebugMode.PREFER_PREFETCHING)
+					)
+				);
+				return null;
+			}
+		);
+	}
+
+	@DisplayName("Should return every page of entities found by global attribute without collection in primary key order")
+	@UseDataSet(HUNDRED_PRODUCTS)
+	@Test
+	void shouldReturnEveryPageOfEntitiesFoundByGlobalAttributeInPrimaryKeyOrder(Evita evita, List<SealedEntity> originalProductEntities) {
+		final List<SealedEntity> productsStartingWithE = getProductsWithCodeStartingWithE(originalProductEntities);
+		final String[] codes = productsStartingWithE.stream()
+			.map(it -> it.getAttribute(ATTRIBUTE_CODE, String.class))
+			.toArray(String[]::new);
+		final int[] expectedOrder = productsStartingWithE.stream()
+			.mapToInt(EntityContract::getPrimaryKeyOrThrowException)
+			.toArray();
+
+		evita.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				assertEveryPageIsSliceOf(
+					expectedOrder,
+					(pageNumber, pageSize) -> session.queryEntityReference(
+							query(
+								filterBy(attributeInSet(ATTRIBUTE_CODE, codes)),
+								require(page(pageNumber, pageSize))
+							)
+						)
+						.getRecordData()
+						.stream()
+						.mapToInt(EntityReferenceContract::getPrimaryKey)
+						.toArray()
 				);
 				return null;
 			}
@@ -5237,6 +5500,183 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 
 				assertHistogramIntegrity(result, filteredProducts, ATTRIBUTE_QUANTITY, null, null);
 				assertHistogramIntegrity(result, filteredProducts, ATTRIBUTE_PRIORITY, null, null);
+
+				return null;
+			}
+		);
+	}
+
+	@DisplayName("Should honour the bucket count of each attribute histogram requirement")
+	@UseDataSet(HUNDRED_PRODUCTS)
+	@Test
+	void shouldReturnAttributeHistogramsWithTheirOwnBucketCounts(Evita evita, List<SealedEntity> originalProductEntities) {
+		evita.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				final EvitaResponse<SealedEntity> result = session.query(
+					query(
+						collection(Entities.PRODUCT),
+						filterBy(
+							attributeIsNotNull(ATTRIBUTE_ALIAS)
+						),
+						require(
+							page(1, Integer.MAX_VALUE),
+							entityFetch(),
+							// two requirements carrying two different bucket counts - one producer serves them
+							// both, so the second must not inherit the first requirement's count
+							attributeHistogram(20, ATTRIBUTE_QUANTITY),
+							attributeHistogram(3, ATTRIBUTE_PRIORITY)
+						)
+					),
+					SealedEntity.class
+				);
+
+				final AttributeHistogram histogramPacket = result.getExtraResult(AttributeHistogram.class);
+				assertNotNull(histogramPacket);
+
+				final HistogramContract quantity = histogramPacket.getHistogram(ATTRIBUTE_QUANTITY);
+				final HistogramContract priority = histogramPacket.getHistogram(ATTRIBUTE_PRIORITY);
+				assertNotNull(quantity);
+				assertNotNull(priority);
+
+				assertTrue(
+					priority.getBuckets().length <= 3,
+					"Priority histogram asked for 3 buckets but got " + priority.getBuckets().length +
+						" - it inherited the bucket count of the other requirement."
+				);
+				assertTrue(
+					quantity.getBuckets().length > 3,
+					"Quantity histogram asked for 20 buckets but got only " + quantity.getBuckets().length +
+						" - the test cannot tell the two counts apart on this data set."
+				);
+				assertTrue(quantity.getBuckets().length <= 20);
+
+				return null;
+			}
+		);
+	}
+
+	@DisplayName("Should refuse one attribute histogram requested with two different bucket counts")
+	@UseDataSet(HUNDRED_PRODUCTS)
+	@Test
+	void shouldRefuseOneAttributeHistogramWithTwoBucketCounts(Evita evita) {
+		evita.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				// one attribute occupies one slot in the result, so the two requirements below have no answer that
+				// satisfies both - and silently serving one of them is what this refusal replaces
+				assertThrows(
+					EvitaInvalidUsageException.class,
+					() -> session.query(
+						query(
+							collection(Entities.PRODUCT),
+							filterBy(
+								attributeIsNotNull(ATTRIBUTE_ALIAS)
+							),
+							require(
+								page(1, Integer.MAX_VALUE),
+								entityFetch(),
+								attributeHistogram(20, ATTRIBUTE_QUANTITY),
+								attributeHistogram(3, ATTRIBUTE_QUANTITY)
+							)
+						),
+						SealedEntity.class
+					)
+				);
+				return null;
+			}
+		);
+	}
+
+	@DisplayName("Should accept two identical attribute histogram requirements")
+	@UseDataSet(HUNDRED_PRODUCTS)
+	@Test
+	void shouldAcceptTwoIdenticalAttributeHistogramRequirements(Evita evita) {
+		evita.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				// the two agree, so the repeat is redundant rather than contradictory - one producer serves both
+				final EvitaResponse<SealedEntity> result = session.query(
+					query(
+						collection(Entities.PRODUCT),
+						filterBy(
+							attributeIsNotNull(ATTRIBUTE_ALIAS)
+						),
+						require(
+							page(1, Integer.MAX_VALUE),
+							entityFetch(),
+							attributeHistogram(20, ATTRIBUTE_QUANTITY),
+							attributeHistogram(20, ATTRIBUTE_QUANTITY)
+						)
+					),
+					SealedEntity.class
+				);
+
+				final EvitaResponse<SealedEntity> reference = session.query(
+					query(
+						collection(Entities.PRODUCT),
+						filterBy(
+							attributeIsNotNull(ATTRIBUTE_ALIAS)
+						),
+						require(
+							page(1, Integer.MAX_VALUE),
+							entityFetch(),
+							attributeHistogram(20, ATTRIBUTE_QUANTITY)
+						)
+					),
+					SealedEntity.class
+				);
+
+				final AttributeHistogram histogramPacket = result.getExtraResult(AttributeHistogram.class);
+				assertNotNull(histogramPacket);
+				assertEquals(
+					1, histogramPacket.getHistograms().size(),
+					"The repeated requirement produced a second histogram instead of being folded into the first!"
+				);
+				assertEquals(
+					reference.getExtraResult(AttributeHistogram.class).getHistogram(ATTRIBUTE_QUANTITY),
+					histogramPacket.getHistogram(ATTRIBUTE_QUANTITY)
+				);
+
+				return null;
+			}
+		);
+	}
+
+	@DisplayName("Should widen the attribute set of an agreeing histogram requirement")
+	@UseDataSet(HUNDRED_PRODUCTS)
+	@Test
+	void shouldWidenTheAttributeSetOfAgreeingHistogramRequirements(Evita evita) {
+		evita.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				// the already registered attribute agrees on the bucket count, so the second requirement adds the
+				// attribute it names rather than replacing what the first one asked for
+				final EvitaResponse<SealedEntity> result = session.query(
+					query(
+						collection(Entities.PRODUCT),
+						filterBy(
+							attributeIsNotNull(ATTRIBUTE_ALIAS)
+						),
+						require(
+							page(1, Integer.MAX_VALUE),
+							entityFetch(),
+							attributeHistogram(20, ATTRIBUTE_QUANTITY),
+							attributeHistogram(20, ATTRIBUTE_QUANTITY, ATTRIBUTE_PRIORITY)
+						)
+					),
+					SealedEntity.class
+				);
+
+				final AttributeHistogram histogramPacket = result.getExtraResult(AttributeHistogram.class);
+				assertNotNull(histogramPacket);
+
+				final HistogramContract quantity = histogramPacket.getHistogram(ATTRIBUTE_QUANTITY);
+				final HistogramContract priority = histogramPacket.getHistogram(ATTRIBUTE_PRIORITY);
+				assertNotNull(quantity);
+				assertNotNull(priority);
+				assertTrue(quantity.getBuckets().length <= 20);
+				assertTrue(priority.getBuckets().length <= 20);
 
 				return null;
 			}
@@ -5544,7 +5984,7 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 					originalProductEntities,
 					sealedEntity -> {
 						final Boolean alias = sealedEntity.getAttribute(ATTRIBUTE_ALIAS);
-						final Long priority = (Long) sealedEntity.getAttribute(ATTRIBUTE_PRIORITY);
+						final Long priority = sealedEntity.getAttribute(ATTRIBUTE_PRIORITY);
 						return Boolean.TRUE.equals(alias) &&
 							priority != null &&
 							!(priority > priorityHigh) &&
@@ -5590,7 +6030,7 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 					originalProductEntities,
 					sealedEntity -> {
 						final Boolean alias = sealedEntity.getAttribute(ATTRIBUTE_ALIAS);
-						final Long priority = (Long) sealedEntity.getAttribute(ATTRIBUTE_PRIORITY);
+						final Long priority = sealedEntity.getAttribute(ATTRIBUTE_PRIORITY);
 						return Boolean.TRUE.equals(alias) &&
 							priority != null &&
 							(priority > priorityAttribute || !(priority < priorityAttribute));
@@ -5638,7 +6078,7 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 					originalProductEntities,
 					sealedEntity -> {
 						final Boolean alias = sealedEntity.getAttribute(ATTRIBUTE_ALIAS);
-						final Long priority = (Long) sealedEntity.getAttribute(ATTRIBUTE_PRIORITY);
+						final Long priority = sealedEntity.getAttribute(ATTRIBUTE_PRIORITY);
 						return Boolean.TRUE.equals(alias) &&
 							priority != null &&
 							(!(priority > priorityHigh) || !(priority < priorityLow));
@@ -5684,7 +6124,7 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 					originalProductEntities,
 					sealedEntity -> {
 						final Boolean alias = sealedEntity.getAttribute(ATTRIBUTE_ALIAS);
-						final Long priority = (Long) sealedEntity.getAttribute(ATTRIBUTE_PRIORITY);
+						final Long priority = sealedEntity.getAttribute(ATTRIBUTE_PRIORITY);
 						return Boolean.TRUE.equals(alias) &&
 							priority != null &&
 							!(priority > priorityHigh || priority < priorityLow);
@@ -5803,7 +6243,7 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 				assertResultIs(
 					originalProductEntities,
 					sealedEntity -> {
-						final Long priority = (Long) sealedEntity.getAttribute(ATTRIBUTE_PRIORITY);
+						final Long priority = sealedEntity.getAttribute(ATTRIBUTE_PRIORITY);
 						final boolean isSizeNull = ofNullable((IntegerNumberRange[]) sealedEntity.getAttributeArray(ATTRIBUTE_SIZE))
 							.map(it -> it.length == 0)
 							.orElse(true);
@@ -5850,7 +6290,7 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 					originalProductEntities,
 					sealedEntity -> {
 						final Boolean alias = sealedEntity.getAttribute(ATTRIBUTE_ALIAS);
-						final Long priority = (Long) sealedEntity.getAttribute(ATTRIBUTE_PRIORITY);
+						final Long priority = sealedEntity.getAttribute(ATTRIBUTE_PRIORITY);
 						final boolean isSizeNotNull = ofNullable((IntegerNumberRange[]) sealedEntity.getAttributeArray(ATTRIBUTE_SIZE))
 							.map(it -> it.length > 0)
 							.orElse(false);
@@ -6013,7 +6453,7 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 					originalProductEntities,
 					sealedEntity -> {
 						final Boolean alias = sealedEntity.getAttribute(ATTRIBUTE_ALIAS);
-						final Long priority = (Long) sealedEntity.getAttribute(ATTRIBUTE_PRIORITY);
+						final Long priority = sealedEntity.getAttribute(ATTRIBUTE_PRIORITY);
 						final Boolean visible = sealedEntity.getAttribute(ATTRIBUTE_VISIBLE);
 						return Boolean.TRUE.equals(alias) &&
 							((priority != null && priority > priorityAttribute) || !Boolean.TRUE.equals(visible));
@@ -6123,6 +6563,120 @@ public abstract class AbstractEntityByAttributeFilteringFunctionalTest {
 			.skip(10)
 			.findFirst()
 			.orElseThrow(() -> new IllegalStateException("Failed to localize `" + attributeName + "` attribute!"));
+	}
+
+	/**
+	 * Returns the products whose code starts with `E` ordered by their primary key.
+	 *
+	 * @param originalProductEntities all products in the dataset
+	 * @return products with code starting with `E` in ascending order of their primary keys
+	 */
+	@Nonnull
+	private static List<SealedEntity> getProductsWithCodeStartingWithE(@Nonnull List<SealedEntity> originalProductEntities) {
+		final List<SealedEntity> productsStartingWithE = originalProductEntities.stream()
+			.filter(it -> ofNullable(it.getAttribute(ATTRIBUTE_CODE, String.class)).map(code -> code.startsWith("E")).orElse(false))
+			.sorted(Comparator.comparing(EntityContract::getPrimaryKeyOrThrowException))
+			.toList();
+		Assert.isTrue(productsStartingWithE.size() >= 10, "Not enough products starting with E found");
+		return productsStartingWithE;
+	}
+
+	/**
+	 * Returns the codes of every other product (starting with the first one) in reverse order, so that the products
+	 * of the exact order interleave with the rest of the products in primary key order.
+	 *
+	 * @param products products to pick the codes from
+	 * @return codes of every other product in reverse order
+	 */
+	@Nonnull
+	private static String[] getEveryOtherCodeInReverseOrder(@Nonnull List<SealedEntity> products) {
+		final String[] codes = IntStream.range(0, 3)
+			.mapToObj(i -> products.get(i * 2).getAttribute(ATTRIBUTE_CODE, String.class))
+			.toArray(String[]::new);
+		ArrayUtils.reverse(codes);
+		return codes;
+	}
+
+	/**
+	 * Composes the expected order of the products - the products carrying the codes of the exact order first,
+	 * followed by the rest of the products ordered by their primary key using the given comparator.
+	 *
+	 * @param products       all products matching the filter
+	 * @param exactCodeOrder codes whose products must come first in this order
+	 * @param restComparator comparator of the primary keys of the products outside the exact order
+	 * @return the primary keys of all products in the expected order
+	 */
+	@Nonnull
+	private static int[] composeExpectedOrderByExactCodes(
+		@Nonnull List<SealedEntity> products,
+		@Nonnull String[] exactCodeOrder,
+		@Nonnull Comparator<Integer> restComparator
+	) {
+		final Map<String, Integer> productIdsByCode = products.stream()
+			.collect(Collectors.toMap(it -> it.getAttribute(ATTRIBUTE_CODE, String.class), EntityContract::getPrimaryKeyOrThrowException));
+		final Set<String> exactCodes = Set.of(exactCodeOrder);
+		return IntStream.concat(
+				Arrays.stream(exactCodeOrder).mapToInt(productIdsByCode::get),
+				products.stream()
+					.filter(it -> !exactCodes.contains(it.getAttribute(ATTRIBUTE_CODE, String.class)))
+					.map(EntityContract::getPrimaryKeyOrThrowException)
+					.sorted(restComparator)
+					.mapToInt(Integer::intValue)
+			)
+			.toArray();
+	}
+
+	/**
+	 * Queries a single page of products and returns their primary keys.
+	 *
+	 * @param session     the session to query
+	 * @param filterBy    the filter to apply
+	 * @param orderBy     the ordering to apply
+	 * @param requirement the requirements to apply (including the page)
+	 * @return primary keys of the products on the page in the order they were returned
+	 */
+	@Nonnull
+	private static int[] queryProductPage(
+		@Nonnull EvitaSessionContract session,
+		@Nonnull FilterBy filterBy,
+		@Nonnull OrderBy orderBy,
+		@Nonnull RequireConstraint... requirement
+	) {
+		return session.queryEntityReference(
+				query(
+					collection(Entities.PRODUCT),
+					filterBy,
+					orderBy,
+					require(requirement)
+				)
+			)
+			.getRecordData()
+			.stream()
+			.mapToInt(EntityReferenceContract::getPrimaryKey)
+			.toArray();
+	}
+
+	/**
+	 * Verifies that every page of several page sizes covering the exactly ordered records and the records just past
+	 * them equals the corresponding slice of the entire expected order.
+	 *
+	 * @param expectedOrder the primary keys of all records in the expected order
+	 * @param pageFetcher   function fetching the primary keys of a page by its number and size
+	 */
+	private static void assertEveryPageIsSliceOf(
+		@Nonnull int[] expectedOrder,
+		@Nonnull BiFunction<Integer, Integer, int[]> pageFetcher
+	) {
+		for (int pageSize : new int[]{1, 2, 3, 4, 7}) {
+			for (int pageNumber = 1; (pageNumber - 1) * pageSize < Math.min(15, expectedOrder.length); pageNumber++) {
+				final int offset = (pageNumber - 1) * pageSize;
+				assertArrayEquals(
+					Arrays.copyOfRange(expectedOrder, offset, Math.min(offset + pageSize, expectedOrder.length)),
+					pageFetcher.apply(pageNumber, pageSize),
+					"Page " + pageNumber + " of size " + pageSize + " differs from the slice of the entire result."
+				);
+			}
+		}
 	}
 
 	public record PredicateWithComparatorTuple(Predicate<SealedEntity> predicate, Comparator<SealedEntity> comparator) {

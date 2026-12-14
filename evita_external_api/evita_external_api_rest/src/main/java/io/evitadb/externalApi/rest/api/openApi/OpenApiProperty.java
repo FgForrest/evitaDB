@@ -88,7 +88,9 @@ public class OpenApiProperty {
 	}
 
 	/**
-	 * Converts type to OpenAPI schema equivalent.
+	 * Converts type to an OpenAPI schema. A typed schema carries its type twice: as the 3.0 `type`, which request
+	 * handling reads through `getType()`, and in the 3.1 type set, the only form the 3.1 writers serialize - without
+	 * it the served document omits the type.
 	 */
 	@Nonnull
 	private Schema<?> toSchema(@Nonnull OpenApiSimpleType type) {
@@ -104,6 +106,7 @@ public class OpenApiProperty {
 			}
 
 			if (scalarTypeSchema.getType() != null) {
+				// 3.0 type for request handling, 3.1 type set for the served document
 				schema.type(scalarTypeSchema.getType());
 				schema.addType(scalarTypeSchema.getType());
 			}
@@ -132,8 +135,11 @@ public class OpenApiProperty {
 			}
 		} else if (type instanceof OpenApiTypeReference referenceType) {
 			schema.$ref(referenceType.toSchema().get$ref());
-			// When using ref description and deprecated flag cannot be used because of OpenAPI limitations.
-			// There is way to do that using oneOf but that generates ugly clients.
+			// OpenAPI 3.1 allows schema annotations alongside a $ref.
+			schema.description(this.description);
+			if (this.deprecationNotice != null) {
+				schema.deprecated(true);
+			}
 		} else if (type instanceof OpenApiArray arrayType) {
 			final Schema<?> arrayTypeSchema = arrayType.toSchema();
 
@@ -142,13 +148,21 @@ public class OpenApiProperty {
 				schema.deprecated(true); // openapi doesn't support false here
 			}
 
+			// 3.0 type for request handling, 3.1 type set for the served document
 			schema.type(arrayTypeSchema.getType());
+			schema.addType(arrayTypeSchema.getType());
 			schema.items(arrayTypeSchema.getItems());
 
 			schema.minItems(arrayTypeSchema.getMinItems());
 			schema.maxItems(arrayTypeSchema.getMaxItems());
 		} else if (type instanceof OpenApiNonNull nonNullType) {
 			return toSchema(nonNullType.getWrappedType());
+		} else if (type instanceof OpenApiAnyOf anyOfType) {
+			schema.description(this.description);
+			if (this.deprecationNotice != null) {
+				schema.deprecated(true); // openapi doesn't support false here
+			}
+			schema.anyOf(anyOfType.toSchema().getAnyOf());
 		} else {
 			throw new OpenApiBuildingError("Unknown type `" + this.type.getClass().getName() + "`.");
 		}

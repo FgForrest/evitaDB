@@ -30,6 +30,7 @@ import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverri
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract.AttributeElement;
 import io.evitadb.api.requestResponse.schema.dto.*;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedAttributeUniquenessType;
+import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedAttributeFilterAccelerators;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedGlobalAttributeUniquenessType;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedHistogramIndexDefinition;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedBucketedPartially;
@@ -300,6 +301,11 @@ public class EntitySchemaConverter {
 					.filter(attributeSchema::isFilterableInScope)
 					.map(EvitaEnumConverter::toGrpcScope)
 					.toList()
+			)
+			.addAllAccelerated(
+				toGrpcScopedAttributeFilterAccelerators(
+					AttributeSchema.toAcceleratorsArray(attributeSchema.getAcceleratorsInScopes())
+				)
 			)
 			.setSortable(attributeSchema.isSortable())
 			.addAllSortableInScopes(
@@ -605,7 +611,8 @@ public class EntitySchemaConverter {
 			builder.setDeprecationNotice(StringValue.newBuilder().setValue(referenceSchema.getDeprecationNotice()).build());
 		}
 
-		final Predicate<String> inheritedPredicate;
+		final Predicate<String> inheritedAttributePredicate;
+		final Predicate<String> inheritedCompoundPredicate;
 		if (referenceSchema instanceof ReflectedReferenceSchema reflectedSchema) {
 			builder.setReflectedReferenceName(StringValue.of(reflectedSchema.getReflectedReferenceName()))
 				.setDescriptionInherited(reflectedSchema.isDescriptionInherited())
@@ -619,14 +626,22 @@ public class EntitySchemaConverter {
 				builder.addAttributeInheritanceFilter(attributeName);
 			}
 			final Set<String> declaredAttributes = reflectedSchema.getDeclaredAttributes().keySet();
-			inheritedPredicate = attributeName -> !declaredAttributes.contains(attributeName);
+			inheritedAttributePredicate = attributeName -> !declaredAttributes.contains(attributeName);
+			// tested against the declared attributes, every local compound would read as inherited
+			final Set<String> declaredCompounds = reflectedSchema.getDeclaredSortableAttributeCompounds().keySet();
+			inheritedCompoundPredicate = compoundName -> !declaredCompounds.contains(compoundName);
 		} else {
-			inheritedPredicate = Functions.alwaysFalse();
+			inheritedAttributePredicate = Functions.alwaysFalse();
+			inheritedCompoundPredicate = Functions.alwaysFalse();
 		}
 
 		builder
-			.putAllAttributes(toGrpcAttributeSchemas(referenceSchema.getAttributes(), includeNameVariants, inheritedPredicate))
-			.putAllSortableAttributeCompounds(toGrpcSortableAttributeCompoundSchemas(referenceSchema.getSortableAttributeCompounds(), includeNameVariants, inheritedPredicate));
+			.putAllAttributes(toGrpcAttributeSchemas(
+				referenceSchema.getAttributes(), includeNameVariants, inheritedAttributePredicate
+			))
+			.putAllSortableAttributeCompounds(toGrpcSortableAttributeCompoundSchemas(
+				referenceSchema.getSortableAttributeCompounds(), includeNameVariants, inheritedCompoundPredicate
+			));
 
 		if (includeNameVariants) {
 			referenceSchema.getNameVariants()
@@ -666,6 +681,9 @@ public class EntitySchemaConverter {
 		final ScopedAttributeUniquenessType[] uniqueInScopes = toScopedAttributeUniquenessTypes(attributeSchema.getUniqueInScopesList(), attributeSchema.getUnique());
 		final ScopedGlobalAttributeUniquenessType[] uniqueGloballyInScopes = toScopedGlobalAttributeUniquenessTypes(attributeSchema.getUniqueGloballyInScopesList(), attributeSchema.getUniqueGlobally());
 		final Scope[] filterableInScopes = toBooleanScopes(attributeSchema.getFilterableInScopesList(), attributeSchema.getFilterable());
+		// absent on the wire for an older server - proto3 renders that as an empty list, which converts to `null`
+		final ScopedAttributeFilterAccelerators[] acceleratorsInScopes =
+			toScopedAttributeFilterAccelerators(attributeSchema.getAcceleratedList());
 		final Scope[] sortableInScopes = toBooleanScopes(attributeSchema.getSortableInScopesList(), attributeSchema.getSortable());
 
 		if (attributeSchema.getSchemaType() == GrpcAttributeSchemaType.GLOBAL_SCHEMA) {
@@ -679,6 +697,7 @@ public class EntitySchemaConverter {
 					uniqueInScopes,
 					uniqueGloballyInScopes,
 					filterableInScopes,
+					acceleratorsInScopes,
 					sortableInScopes,
 					attributeSchema.getLocalized(),
 					attributeSchema.getNullable(),
@@ -701,6 +720,7 @@ public class EntitySchemaConverter {
 					attributeSchema.hasDeprecationNotice() ? attributeSchema.getDeprecationNotice().getValue() : null,
 					uniqueInScopes,
 					filterableInScopes,
+					acceleratorsInScopes,
 					sortableInScopes,
 					attributeSchema.getLocalized(),
 					attributeSchema.getNullable(),
@@ -723,6 +743,7 @@ public class EntitySchemaConverter {
 					attributeSchema.hasDeprecationNotice() ? attributeSchema.getDeprecationNotice().getValue() : null,
 					uniqueInScopes,
 					filterableInScopes,
+					acceleratorsInScopes,
 					sortableInScopes,
 					attributeSchema.getLocalized(),
 					attributeSchema.getNullable(),

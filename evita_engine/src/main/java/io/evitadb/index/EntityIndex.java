@@ -23,6 +23,8 @@
 
 package io.evitadb.index;
 
+import io.evitadb.api.configuration.ServerOptions;
+import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.api.requestResponse.data.Versioned;
 import io.evitadb.api.requestResponse.data.structure.RepresentativeReferenceKey;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
@@ -70,6 +72,7 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexSt
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.HistogramIndexStorageKey;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.StringUtils;
+import io.evitadb.utils.VMLayout;
 import lombok.Getter;
 import lombok.experimental.Delegate;
 
@@ -104,13 +107,21 @@ import static java.util.Optional.ofNullable;
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
-public abstract class EntityIndex implements
+public abstract non-sealed class EntityIndex implements
 	Index<EntityIndexKey>,
 	AttributeIndexEditorContract,
 	PriceIndexContract,
 	Versioned,
-	IndexDataStructure
+	IndexDataStructure,
+	IndexWriteTarget
 {
+	/**
+	 * Capacity the {@link #components} list is pre-sized to — chosen to hold the three intrinsic components plus
+	 * every extension a subclass registers without a single grow. Named because the heap estimate models the backing
+	 * array from it: an unread capacity would have to be guessed.
+	 */
+	private static final int INITIAL_COMPONENT_CAPACITY = 8;
+
 	@Getter private final long id = TransactionalObjectVersion.SEQUENCE.nextId();
 
 	/**
@@ -209,7 +220,19 @@ public abstract class EntityIndex implements
 	 * components (attribute, hierarchy, facet) and extended by subclass constructors via
 	 * {@link #addComponent(IndexComponent)} — order matters for deterministic flush sequencing.
 	 */
-	private final List<IndexComponent> components = new ArrayList<>(8);
+	private final List<IndexComponent> components = new ArrayList<>(INITIAL_COMPONENT_CAPACITY);
+	/**
+	 * Query / update counters and last-activity stamps of this index — see {@link IndexActivity}.
+	 *
+	 * Threaded **by reference** through the reconstruction constructor, so the commit-time merge copy keeps counting
+	 * into the very same holder while a reload from disk starts a fresh one. It is the one piece of state here that is
+	 * neither transactional nor persisted.
+	 *
+	 * **Null when `server.usageStatisticsTracking` is off**, in which case no holder is allocated for any index and
+	 * nothing on the query or the write path reaches for one — see {@link Index#getActivity()} for why the absence must
+	 * be reported as *not measured* rather than as zero counts.
+	 */
+	@Nullable private final IndexActivity activity;
 
 	/**
 	 * Read-only accessor exposed for `EntityIndexReloadPlanSymmetryTest`. Returns an unmodifiable
@@ -245,10 +268,33 @@ public abstract class EntityIndex implements
 		@Nonnull String entityType,
 		@Nonnull EntityIndexKey indexKey
 	) {
+		this(primaryKey, entityType, indexKey, ServerOptions.DEFAULT_USAGE_STATISTICS_TRACKING);
+	}
+
+	/**
+	 * Creates a brand-new, empty entity index at version 1, stating whether it counts its own usage — see
+	 * {@link #EntityIndex(int, String, EntityIndexKey)} for everything else this constructor does.
+	 *
+	 * @param primaryKey              the unique identifier of this index instance within the catalog
+	 * @param entityType              the entity type this index belongs to
+	 * @param indexKey                the key (type + discriminator) describing what slice of data this index covers
+	 * @param usageStatisticsTracking whether to allocate an {@link IndexActivity} holder for this index; false leaves
+	 *                                it null for the index's whole lifetime, because the decision is per server rather
+	 *                                than per index and cannot change under a running catalog
+	 */
+	protected EntityIndex(
+		int primaryKey,
+		@Nonnull String entityType,
+		@Nonnull EntityIndexKey indexKey,
+		boolean usageStatisticsTracking
+	) {
 		this.primaryKey = primaryKey;
 		this.version = 1;
 		this.dirty = new TransactionalBoolean();
 		this.indexKey = indexKey;
+		// a brand-new index has been neither queried nor updated yet - and is not counting at all when the server
+		// runs with usage statistics switched off
+		this.activity = usageStatisticsTracking ? new IndexActivity() : null;
 		this.entityIds = new TransactionalBitmap();
 		// a fresh index has no persisted bitmaps yet
 		this.previouslyPersisted = false;
@@ -289,6 +335,12 @@ public abstract class EntityIndex implements
 	 * @param attributeIndex      the attribute sub-index reconstructed from persisted parts
 	 * @param hierarchyIndex      the hierarchy sub-index reconstructed from persisted parts
 	 * @param facetIndex          the facet sub-index reconstructed from persisted parts
+	 * @param activity            the activity holder this index continues counting into — the **same instance** the
+	 *                            copied index held when the caller is the commit-time merge copy, and a fresh one when
+	 *                            the index is being loaded from disk. It is a required parameter precisely so that a
+	 *                            future copy site has to state which of the two it is; see {@link IndexActivity}.
+	 *                            Null when the server does not track usage statistics — a merge copy of an untracked
+	 *                            index passes the null straight through, exactly as it passes a holder through
 	 */
 	protected EntityIndex(
 		int primaryKey,
@@ -298,12 +350,14 @@ public abstract class EntityIndex implements
 		@Nonnull Map<Locale, TransactionalBitmap> entityIdsByLanguage,
 		@Nonnull AttributeIndex attributeIndex,
 		@Nonnull HierarchyIndex hierarchyIndex,
-		@Nonnull FacetIndex facetIndex
+		@Nonnull FacetIndex facetIndex,
+		@Nullable IndexActivity activity
 	) {
 		this.primaryKey = primaryKey;
 		this.indexKey = indexKey;
 		this.version = version;
 		this.dirty = new TransactionalBoolean();
+		this.activity = activity;
 		this.entityIds = new TransactionalBitmap(entityIds);
 		// reloaded / transactionally-copied indexes already carry persisted bitmaps when non-empty;
 		// this self-heals across the commit copy, which is built from the committed (non-empty) bitmap
@@ -796,6 +850,117 @@ public abstract class EntityIndex implements
 	}
 
 	/**
+	 * {@inheritDoc}
+	 *
+	 * Deliberately `final`: the throwing stubs produced by {@link GlobalEntityIndex#createThrowingStub} and
+	 * {@link ReferencedTypeEntityIndex#createThrowingStub} are ByteBuddy proxies whose catch-all classification throws
+	 * for every method they can override, and a final method is not one of them. A stub therefore answers with the
+	 * (never-read) holder its real super instance allocated rather than raising - the same treatment `getIndexKey` gets
+	 * through an explicit pass-through classification.
+	 */
+	@Nullable
+	@Override
+	public final IndexActivity getActivity() {
+		return this.activity;
+	}
+
+	/**
+	 * Returns the heap this index occupies, in bytes — its entity-id bitmaps, every sub-index it owns, and the
+	 * persisted-baseline manifest it keeps between flushes.
+	 *
+	 * This is the figure `IndexDetail#heapSizeInBytes` reports, and the reason that call describes one
+	 * named index rather than a whole collection: it walks the whole index tree, so it is `O(contents)` and must never
+	 * be called from a query path.
+	 *
+	 * @return the owned heap footprint in bytes, including alignment padding
+	 */
+	public abstract long getHeapSizeInBytes();
+
+	/**
+	 * Returns the heap this base occupies, in bytes — everything an implementation inherits from it, so a subclass
+	 * adds only what it declares itself.
+	 *
+	 * # What is charged, and what is not
+	 *
+	 * {@link #indexKey} is **not** charged. The enclosing collection files this index in a map keyed by the very
+	 * instance handed to the constructor, so that map owns it and the index pays for its reference slot alone —
+	 * the same ruling {@link io.evitadb.index.price.AbstractPriceListAndCurrencyPriceIndex} makes for its own key.
+	 *
+	 * {@link #components} is the flush ordering, and its slots hold two different kinds of thing. `hierarchyIndex`
+	 * and `facetIndex` register **themselves**, so those slots point at structures charged above and following them
+	 * would bill the index tree twice. Every other slot holds a **dedicated wrapper** — an
+	 * {@link io.evitadb.index.component.AttributeIndexComponent} here, a
+	 * {@link io.evitadb.index.component.PriceIndexComponent} and the cardinality and histogram components in the
+	 * subclasses — which is an object of its own that nothing else holds, and which must be charged for its shell.
+	 * Charging it is not optional: they are small, but there is one per index and a catalog has hundreds of
+	 * thousands. Each is charged **by the class that constructs it**, so a component added tomorrow is priced
+	 * where it is registered rather than silently going free.
+	 *
+	 * The four `original*` baselines are charged for their sets and for the storage-key records the last flush
+	 * minted, but not for what those records point at: an {@link EntityIndexKey} is this index's own, an
+	 * {@link io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey} belongs to the attribute
+	 * index that minted it, and reference names, histogram names and locales all belong to the schema. A fresh index
+	 * parks all four on {@link Collections#emptySet()} and is charged nothing for them.
+	 *
+	 * {@link #entityIdsByLanguage} is keyed by {@link Locale}, which the schema shares with every index it touches,
+	 * so only the entry slots are charged for the keys.
+	 *
+	 * {@link #activity} is charged **here, in full**, even though the holder is shared with the superseded versions of
+	 * this same logical index: only one version of an index is ever walked, and the predecessor is garbage-in-waiting,
+	 * so reporting the five longs as shared would show them belonging to nobody (accounting rule 2). A server that does
+	 * not track usage statistics holds no such object and is charged nothing for it, which is the footprint that switch
+	 * exists to reclaim.
+	 *
+	 * @param ownFieldBytes the field bytes the concrete subclass adds to the base's own
+	 * @return the owned heap footprint of the inherited state, in bytes, including alignment padding
+	 */
+	protected final long getBaseHeapSizeInBytes(long ownFieldBytes) {
+		final VMLayout layout = VMLayout.current();
+		// id, primaryKey, version and the two booleans, then the attributeIndex / dirty / entityIds
+		// / entityIdsByLanguage / indexKey / facetIndex / hierarchyIndex / originalAttributeIndexes
+		// / originalPriceIndexes / originalFacetIndexes / originalHistogramKeys / components / activity slots, plus
+		// whatever the concrete subclass declares - the instance carries ONE header, so the whole hierarchy's fields
+		// are sized in a single call
+		long size = layout.sizeOfObject(
+			Long.BYTES + 2L * Integer.BYTES + 2L + 13L * layout.referenceSize() + ownFieldBytes
+		);
+		// the activity holder: five longs and nothing else, since its CAS updaters are static - and nothing at all when
+		// usage statistics are not tracked, because then there is no holder to charge for
+		if (this.activity != null) {
+			size += layout.sizeOfObject(5L * Long.BYTES);
+		}
+		size += this.dirty.getHeapSizeInBytes();
+		size += this.entityIds.getHeapSizeInBytes();
+		size += this.entityIdsByLanguage.getHeapSizeInBytes(
+			locale -> 0L, TransactionalBitmap::getHeapSizeInBytes
+		);
+		size += this.attributeIndex.getHeapSizeInBytes();
+		size += this.facetIndex.getHeapSizeInBytes();
+		size += this.hierarchyIndex.getHeapSizeInBytes();
+		// the flush ordering: spine and slots, since two of the slots hold the sub-indexes charged above
+		size += layout.sizeOfObject(2L * Integer.BYTES + layout.referenceSize())
+			+ layout.sizeOfArray(Math.max(INITIAL_COMPONENT_CAPACITY, this.components.size()), layout.referenceSize());
+		// the one wrapper this base registers itself, holding the attribute index and the index key
+		size += layout.sizeOfObject(2L * layout.referenceSize());
+		size += IndexHeapSize.immutableSetSizeInBytes(
+			this.originalAttributeIndexes,
+			key -> layout.sizeOfObject(3L * layout.referenceSize())
+		);
+		size += IndexHeapSize.immutableSetSizeInBytes(
+			// the price list name and the currency are the schema's, the record handling an enum constant
+			this.originalPriceIndexes,
+			key -> layout.sizeOfObject(3L * layout.referenceSize() + Integer.BYTES)
+		);
+		// reference names, owned by the schema that named them
+		size += IndexHeapSize.immutableSetSizeInBytes(this.originalFacetIndexes, referenceName -> 0L);
+		size += IndexHeapSize.immutableSetSizeInBytes(
+			this.originalHistogramKeys,
+			key -> layout.sizeOfObject(3L * layout.referenceSize())
+		);
+		return size;
+	}
+
+	/**
 	 * Method returns collection of all modified parts of this index that were modified and needs to be stored.
 	 *
 	 * The flush walks the registered {@link IndexComponent} list in order: each component emits its own
@@ -968,6 +1133,14 @@ public abstract class EntityIndex implements
 	 * already refresh the baseline through the merge-copy constructor (which calls
 	 * {@link #captureOriginalsFromComponents()}); routing the refresh through this flush hook closes the same
 	 * gap on the warm-up -> transactional hand-off where the instance is reused rather than copied.
+	 *
+	 * The refresh asks the components to announce their keys again rather than reusing the manifest the collect
+	 * just built: nothing mutates the index between the two calls, and every component's collect announces through
+	 * the very same {@link IndexComponent#announceKeys(EntityIndexManifest)}, so the two manifests are equal by
+	 * construction while {@link #getModifiedStorageParts(TrappedChanges)} keeps no state between calls. The refresh
+	 * does not collect again either: the collect that just ran has already advanced every emitter's own bookkeeping
+	 * (leaf page sequences, staged page lists, the value-id high-water mark), and a staged page list is published by
+	 * the commit-time merge or by the next collect of its emitter, exactly as it is for any other flush.
 	 */
 	@Override
 	public final void notifyFlushed() {
@@ -1010,10 +1183,21 @@ public abstract class EntityIndex implements
 
 	/**
 	 * Rebuilds the change-detection baseline (`originalAttributeIndexes`, `originalPriceIndexes`,
-	 * `originalFacetIndexes`, `originalHistogramKeys`, `originalHierarchyIndexEmpty`) by running every
-	 * registered {@link IndexComponent} once against a discardable {@link EntityIndexManifest}. The
+	 * `originalFacetIndexes`, `originalHistogramKeys`, `originalHierarchyIndexEmpty`) by letting every
+	 * registered {@link IndexComponent} announce its keys into a fresh {@link EntityIndexManifest}. The
 	 * resulting snapshot is the "what was on disk" reference against which
 	 * {@link #getModifiedStorageParts(TrappedChanges)} diffs current state.
+	 *
+	 * **The capture only announces keys, it never collects storage parts** - see
+	 * {@link IndexComponent#announceKeys(EntityIndexManifest)}. Collecting is a persistence step: an emitter stamps
+	 * page sequences onto its leaves, clears their dirty flags and stages its next page list as it collects, so a
+	 * collect whose output is thrown away consumes the pending changes of every component that is dirty at that
+	 * point. A component is dirty here more often than it looks - a load-time repair (the sub-millisecond bucket
+	 * collapse and the second-granularity range re-sort in
+	 * {@link io.evitadb.index.invertedIndex.InvertedIndex#fromPersistedPages}) leaves the shared filter tree dirty with
+	 * the pages it changed released, and a tree the commit-time merge carried across by reference keeps whatever
+	 * dirtiness it had. Those changes must survive until the next flush that writes this index, which is the
+	 * {@link #getModifiedStorageParts(TrappedChanges)} call on the flush path - and nothing else.
 	 *
 	 * The base {@link EntityIndex} constructors initialize all `original*` fields to empty placeholders
 	 * and do not capture any baseline themselves — the component list is only partially populated at
@@ -1025,11 +1209,8 @@ public abstract class EntityIndex implements
 	 */
 	protected final void captureOriginalsFromComponents() {
 		final EntityIndexManifest baseline = new EntityIndexManifest();
-		// the trapped-changes sink is intentionally discarded — only the manifest is captured;
-		// any storage parts a clean (just-loaded) component would emit are dropped on the floor
-		final TrappedChanges sink = new TrappedChanges();
 		for (IndexComponent component : this.components) {
-			component.collectModifiedStorageParts(this.primaryKey, baseline, sink);
+			component.announceKeys(baseline);
 		}
 		this.originalHierarchyIndexEmpty = !baseline.isHierarchyPresent();
 		this.originalAttributeIndexes = Set.copyOf(baseline.getAttributeKeys());

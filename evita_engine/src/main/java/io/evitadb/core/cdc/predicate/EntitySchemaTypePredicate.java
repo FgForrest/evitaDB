@@ -23,20 +23,19 @@
 
 package io.evitadb.core.cdc.predicate;
 
-import io.evitadb.api.requestResponse.data.mutation.LocalMutation;
 import io.evitadb.api.requestResponse.mutation.Mutation;
 import io.evitadb.api.requestResponse.mutation.MutationPredicate;
 import io.evitadb.api.requestResponse.mutation.MutationPredicateContext;
-import io.evitadb.api.requestResponse.schema.mutation.CatalogSchemaMutation;
-import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
-import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaNameMutation;
 
 import javax.annotation.Nonnull;
 
 /**
- * Predicate filters out only mutations that are related to schema mutation related to a particular entity type.
- * The predicate is optimized for matching also {@link LocalMutation} mutations that are related to the same entity
- * type by remembering the last entity type.
+ * Matches the collection scope that schema capture conversion establishes for the current mutation.
+ *
+ * The tested mutation itself is ignored: the predicate reads only the scope that
+ * {@link io.evitadb.api.requestResponse.schema.mutation.SchemaMutation#toChangeCatalogCapture} assigns to the shared
+ * context just before applying it, so it is meaningful only inside that conversion. A catalog-level edit outside any
+ * collection, such as a global attribute change, has no scope and never matches.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2024
  */
@@ -49,14 +48,7 @@ public class EntitySchemaTypePredicate extends MutationPredicate {
 	}
 
 	@Override
-	public boolean test(Mutation mutation) {
-		if (mutation instanceof ModifyEntitySchemaMutation schemaMutation) {
-			this.context.setEntityType(schemaMutation.getName());
-		} else if (mutation instanceof ModifyEntitySchemaNameMutation schemaMutation) {
-			this.context.setEntityType(schemaMutation.getName());
-		} else if (mutation instanceof CatalogSchemaMutation) {
-			this.context.resetEntityType();
-		}
+	public boolean test(@Nonnull Mutation mutation) {
 		return this.context.matchEntityType(this.entityType);
 	}
 

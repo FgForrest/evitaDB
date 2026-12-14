@@ -39,7 +39,15 @@ import lombok.extern.slf4j.Slf4j;
 import javax.annotation.Nonnull;
 
 /**
- * Generic error handler for Armeria server. Logs the error and returns 500 Internal Server Error response.
+ * Server-wide error handler registered with Armeria, called for a service failure the service did not turn into a
+ * response itself.
+ * A request timeout and a client disconnect are answered with a plain-text 408 and an
+ * {@link EvitaInvalidUsageException} with a 400, none of them logged; any other failure is logged at ERROR level and
+ * answered with a 500.
+ *
+ * The failure is classified by its root cause, except for an interrupt of a cancelled request: the interrupt says
+ * nothing about why the request was cancelled, so the request's cancellation cause decides instead — a timeout cause
+ * is answered as a timeout, any other cause as a client disconnect.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2024
  */
@@ -51,10 +59,12 @@ class LoggingServerErrorHandler implements ServerErrorHandler {
 	@Nullable
 	@Override
 	public HttpResponse onServiceException(@Nonnull ServiceRequestContext ctx, @Nonnull Throwable cause) {
+		final Throwable cancellationCause = CancellationSupport.getCancellationCauseForInterrupt(ctx, cause);
 		final Throwable rootCause = ExceptionUtils.getRootCause(cause);
-		if (rootCause instanceof RequestTimeoutException) {
+		if (cancellationCause instanceof RequestTimeoutException || rootCause instanceof RequestTimeoutException) {
 			return HttpResponse.of(HttpStatus.REQUEST_TIMEOUT, MediaType.PLAIN_TEXT, "Request timed out.");
-		} else if (rootCause instanceof ClosedStreamException) {
+		} else if (cancellationCause != null || rootCause instanceof ClosedStreamException) {
+			ctx.setAttr(HttpMetricDecorator.CLIENT_DISCONNECT_RESPONSE, true);
 			return HttpResponse.of(HttpStatus.REQUEST_TIMEOUT, MediaType.PLAIN_TEXT, "Client closed stream.");
 		} else if (rootCause instanceof EvitaInvalidUsageException) {
 			return HttpResponse.of(HttpStatus.BAD_REQUEST, MediaType.PLAIN_TEXT, "Bad request.");

@@ -27,15 +27,21 @@ import io.evitadb.core.transaction.Transaction;
 import io.evitadb.core.transaction.memory.Snapshotable;
 import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
 import io.evitadb.core.transaction.memory.TransactionalObjectVersion;
+import io.evitadb.core.transaction.memory.WarmUpSavepoint;
+import io.evitadb.core.transaction.memory.WarmUpTouchStamped;
 import io.evitadb.utils.ArrayUtils.InsertionPosition;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.VMLayout;
 import lombok.Getter;
+import lombok.Setter;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serial;
 import java.util.Arrays;
+import java.util.function.ToLongFunction;
 
+import static io.evitadb.core.transaction.memory.WarmUpSavepoint.writeLayer;
 import static io.evitadb.utils.ArrayUtils.computeInsertPositionOfIntInOrderedArray;
 import static io.evitadb.utils.ArrayUtils.insertIntIntoSameArrayOnIndex;
 import static io.evitadb.utils.ArrayUtils.insertRecordIntoSameArrayOnIndex;
@@ -73,6 +79,18 @@ abstract class AbstractIntKeyedInternalNode<SELF extends AbstractIntKeyedInterna
 	IntBoundaryKeyedNode,
 	Snapshotable<AbstractIntKeyedInternalNode.IntKeyedInternalNodeMemento> {
 	@Serial private static final long serialVersionUID = -6245889213004517882L;
+	/**
+	 * This node's first-touch mark for the warm-up savepoint mechanism: the stamp of the
+	 * {@link WarmUpSavepoint} that most recently captured this node's memento.
+	 * {@link WarmUpTouchStamped} carries the requirements the field has to meet, and why breaking
+	 * one of them corrupts a rollback rather than merely slowing it down.
+	 *
+	 * Deliberately NOT serialized, NOT carried into the memento, and NOT copied by
+	 * {@code createCopyWithMergedTransactionalMemory} — it describes one live instance's
+	 * relationship to one open savepoint, so a copy inheriting a live stamp would claim a capture
+	 * that never happened.
+	 */
+	@Getter @Setter private transient long warmUpTouchStamp;
 	@Getter private final long id = TransactionalObjectVersion.SEQUENCE.nextId();
 	/**
 	 * Indicates whether this instance is permitted to create and use transactional layers. The tree nodes use
@@ -216,11 +234,15 @@ abstract class AbstractIntKeyedInternalNode<SELF extends AbstractIntKeyedInterna
 		}
 	}
 
-	@Override
+	/**
+	 * Sets the index of the last occupied child slot. Lowering it clears the keys and children past the new peek.
+	 * Inside a transaction a committed node makes the change in its diff layer.
+	 * The layer copies only the live prefix of any shared array, leaving the new tail empty.
+	 *
+	 * @param peek the index of the new last occupied child slot
+	 */
 	public void setPeek(int peek) {
-		final SELF layer = this.transactionalLayer ?
-			Transaction.getOrCreateTransactionalMemoryLayer(this) :
-			null;
+		final SELF layer = writeLayer(this, this.transactionalLayer);
 		if (layer == null) {
 			final int originPeek = this.peek;
 			this.peek = peek;
@@ -238,19 +260,69 @@ abstract class AbstractIntKeyedInternalNode<SELF extends AbstractIntKeyedInterna
 				//noinspection ArrayEquality
 				if (layer.keys == this.keys) {
 					layer.keys = new int[this.keys.length];
-					System.arraycopy(this.keys, 0, layer.keys, 0, originPeek);
+					System.arraycopy(this.keys, 0, layer.keys, 0, Math.max(0, peek));
 				} else {
 					Arrays.fill(layer.keys, Math.max(0, peek), originPeek, 0);
 				}
 				//noinspection ArrayEquality
 				if (layer.children == this.children) {
 					layer.children = new BPlusTreeNode[this.children.length];
-					System.arraycopy(this.children, 0, layer.children, 0, originPeek + 1);
+					System.arraycopy(this.children, 0, layer.children, 0, peek + 1);
 				} else {
 					Arrays.fill(layer.children, peek + 1, originPeek + 1, null);
 				}
 			}
 		}
+	}
+
+	/**
+	 * Returns the heap this node and the whole subtree beneath it occupy, in bytes - see
+	 * {@link BPlusTreeNode#getHeapSizeInBytes(ToLongFunction)} for the accounting rules.
+	 *
+	 * **A child slot inside `[0, peek]` can read `null`, and the walk steps over it.** This walk is reached from
+	 * `EntityCollection#describeIndex`, which takes no snapshot and holds no transaction, on a management thread that
+	 * shares no happens-before edge with a warm-up writer mutating this node in place - the price index's
+	 * `priceRecords` tree and the value index of a sort or chain index's `TransactionalUnorderedIntArray` both reach
+	 * it. That writer grows the node by storing the new child before raising `peek`, and shrinks it by nulling the
+	 * vacated slot next to lowering `peek`, all as plain stores. A reader can therefore hold a `peek` whose last slot
+	 * reads `null`: it loaded `peek` before a concurrent removal nulled the slot, which is a plain interleaving, or it
+	 * sees the raised `peek` before the child store behind it, which needs the stores to become visible out of program
+	 * order. The bucket tree's weekly sweep met the latter on the macOS/AArch64 leg only. This reader cannot charge
+	 * such a slot, and a monitoring call must not fail on it, so the figure is advisory while a writer is at work:
+	 * after a removal the slot really is empty, but on a grow the child exists and only this reader cannot see it yet,
+	 * so its subtree is missing from the figure. The array itself is allocated once at `blockSize + 1` and never
+	 * resized, so a raised `peek` cannot run off it - only the slot contents can lag.
+	 *
+	 * On a consistent observer every slot in `[0, peek]` is populated, so the check never skips anything and the
+	 * figure is unchanged. `UnpublishedChildSlot` in both `TransactionalElementBPlusTreeTest` and
+	 * `TransactionalIntToLongBPlusTreeTest` pins both halves.
+	 *
+	 * @param elementSizer prices one stored element; passed through to the leaves
+	 * @return the owned heap footprint of this subtree in bytes
+	 */
+	@Override
+	public long getHeapSizeInBytes(@Nonnull ToLongFunction<Object> elementSizer) {
+		final VMLayout layout = VMLayout.current();
+		// id + warmUpTouchStamp + transactionalLayer + keys/children slots + peek
+		long size = layout.sizeOfObject(2L * Long.BYTES + 1L + 2L * layout.referenceSize() + Integer.BYTES);
+		size += layout.sizeOfArray(this.keys.length, Integer.BYTES);
+		size += layout.sizeOfArray(this.children.length, layout.referenceSize());
+		// separator keys are `int` values inside the array, so unlike a boxed-key tree there is nothing here for
+		// the sizer to price and no way for one key to be counted twice
+		// THIS instance's own count, deliberately not `keyCount()`: the accessor resolves the calling thread's
+		// transactional layer, and that layer is a separate node object with its OWN `children` array. Bounding the
+		// array measured above by another object's count walks slots this one never filled
+		// `peek` is the last occupied index, so the child count is peek+1 - and NOT clamped at zero: a node emptied
+		// by a merge carries peek == -1 with `children[0]` already nulled, and clamping would walk that slot
+		final int childCount = this.peek + 1;
+		for (int i = 0; i < childCount; i++) {
+			final BPlusTreeNode<?> child = this.children[i];
+			// a slot the count admits but whose child this reader cannot see - see the javadoc
+			if (child != null) {
+				size += child.getHeapSizeInBytes(elementSizer);
+			}
+		}
+		return size;
 	}
 
 	@Override
@@ -265,7 +337,12 @@ abstract class AbstractIntKeyedInternalNode<SELF extends AbstractIntKeyedInterna
 		}
 	}
 
-	@Override
+	/**
+	 * Checks whether the node holds its maximum number of children, reading its diff layer when the current transaction
+	 * has one.
+	 *
+	 * @return whether the node is full
+	 */
 	public boolean isFull() {
 		final SELF layer = this.transactionalLayer ?
 			Transaction.getTransactionalMemoryLayerIfExists(this) :
@@ -312,9 +389,7 @@ abstract class AbstractIntKeyedInternalNode<SELF extends AbstractIntKeyedInterna
 	public void stealFromLeft(int numberOfTailValues, @Nonnull SELF previousNode) {
 		Assert.isPremiseValid(numberOfTailValues > 0, "Number of tail values to steal must be positive!");
 
-		final SELF layer = this.transactionalLayer ?
-			Transaction.getOrCreateTransactionalMemoryLayer(this) :
-			null;
+		final SELF layer = writeLayer(this, this.transactionalLayer);
 		if (layer == null) {
 			// we preserve all the current node children
 			System.arraycopy(this.children, 0, this.children, numberOfTailValues, this.peek + 1);
@@ -364,9 +439,7 @@ abstract class AbstractIntKeyedInternalNode<SELF extends AbstractIntKeyedInterna
 	public void stealFromRight(int numberOfHeadValues, @Nonnull SELF nextNode) {
 		Assert.isPremiseValid(numberOfHeadValues > 0, "Number of head values to steal must be positive!");
 
-		final SELF layer = this.transactionalLayer ?
-			Transaction.getOrCreateTransactionalMemoryLayer(this) :
-			null;
+		final SELF layer = writeLayer(this, this.transactionalLayer);
 		if (layer == null) {
 			// the right sibling may be a committed (shared) node while `this` is a transaction-local node
 			// (transactionalLayer == false): steal-from-right SHIFTS the sibling's arrays in place, so it must
@@ -430,9 +503,7 @@ abstract class AbstractIntKeyedInternalNode<SELF extends AbstractIntKeyedInterna
 		);
 		final int mergePeek = previousNode.getPeek();
 
-		final SELF layer = this.transactionalLayer ?
-			Transaction.getOrCreateTransactionalMemoryLayer(this) :
-			null;
+		final SELF layer = writeLayer(this, this.transactionalLayer);
 		if (layer == null) {
 			System.arraycopy(this.keys, 0, this.keys, mergePeek + 1, this.peek);
 			this.keys[mergePeek] = leftBoundaryKeyOf(this.children[0]);
@@ -465,9 +536,7 @@ abstract class AbstractIntKeyedInternalNode<SELF extends AbstractIntKeyedInterna
 		);
 		final int mergePeek = nextNode.getPeek();
 
-		final SELF layer = this.transactionalLayer ?
-			Transaction.getOrCreateTransactionalMemoryLayer(this) :
-			null;
+		final SELF layer = writeLayer(this, this.transactionalLayer);
 		if (layer == null) {
 			System.arraycopy(nextNode.getChildren(), 0, this.children, this.peek + 1, mergePeek + 1);
 			this.keys[this.peek] = leftBoundaryKeyOf(nextNode.getChildren()[0]);
@@ -507,9 +576,7 @@ abstract class AbstractIntKeyedInternalNode<SELF extends AbstractIntKeyedInterna
 	 */
 	@Nonnull
 	public int[] getKeysForUpdate() {
-		final SELF layer = this.transactionalLayer ?
-			Transaction.getOrCreateTransactionalMemoryLayer(this) :
-			null;
+		final SELF layer = writeLayer(this, this.transactionalLayer);
 		if (layer == null) {
 			return this.keys;
 		} else {
@@ -548,9 +615,7 @@ abstract class AbstractIntKeyedInternalNode<SELF extends AbstractIntKeyedInterna
 	 */
 	@Nonnull
 	public BPlusTreeNode<?>[] getChildrenForUpdate() {
-		final SELF layer = this.transactionalLayer ?
-			Transaction.getOrCreateTransactionalMemoryLayer(this) :
-			null;
+		final SELF layer = writeLayer(this, this.transactionalLayer);
 		if (layer == null) {
 			return this.children;
 		} else {
@@ -586,9 +651,7 @@ abstract class AbstractIntKeyedInternalNode<SELF extends AbstractIntKeyedInterna
 			"Internal node must not be full to accommodate two leaf nodes after their split!"
 		);
 
-		final SELF layer = this.transactionalLayer ?
-			Transaction.getOrCreateTransactionalMemoryLayer(this) :
-			null;
+		final SELF layer = writeLayer(this, this.transactionalLayer);
 		if (layer == null) {
 			// the peek relates to children, which are one more than keys, that's why we don't use peek + 1, but mere peek
 			final InsertionPosition insertionPosition = computeInsertPositionOfIntInOrderedArray(
@@ -629,8 +692,7 @@ abstract class AbstractIntKeyedInternalNode<SELF extends AbstractIntKeyedInterna
 	}
 
 	/**
-	 * Searches for the child index that should contain the given key. This method avoids allocating a NodeWithIndex
-	 * record.
+	 * Searches for the child index that should contain the given key.
 	 *
 	 * Allocation-free: {@link Arrays#binarySearch(int[], int, int, int)} is folded directly into the child-index
 	 * mapping instead of routing through `ArrayUtils.computeInsertPositionOfIntInOrderedArray`, which allocates an
@@ -659,9 +721,7 @@ abstract class AbstractIntKeyedInternalNode<SELF extends AbstractIntKeyedInterna
 
 	@Override
 	public void removeChildOnIndex(int keyIndex, int childIndex) {
-		final SELF layer = this.transactionalLayer ?
-			Transaction.getOrCreateTransactionalMemoryLayer(this) :
-			null;
+		final SELF layer = writeLayer(this, this.transactionalLayer);
 		if (layer == null) {
 			removeIntFromSameArrayOnIndex(this.keys, keyIndex);
 			this.keys[this.peek - 1] = 0;
@@ -692,9 +752,7 @@ abstract class AbstractIntKeyedInternalNode<SELF extends AbstractIntKeyedInterna
 			"Leftmost child node does not have a key in the parent node!"
 		);
 
-		final SELF layer = this.transactionalLayer ?
-			Transaction.getOrCreateTransactionalMemoryLayer(this) :
-			null;
+		final SELF layer = writeLayer(this, this.transactionalLayer);
 		if (layer == null) {
 			Assert.isPremiseValid(
 				this.children[index] == node,
@@ -800,9 +858,8 @@ abstract class AbstractIntKeyedInternalNode<SELF extends AbstractIntKeyedInterna
 		} else if (layer != null) {
 			return createNode(theKeys, theChildren, thePeek, true);
 		} else if (!this.transactionalLayer) {
-			// nodes created during splits/merges are built with transactionalLayer=false so they do
-			// not allocate STM layers mid-transaction; on commit they must be rebuilt as participating
-			// (transactionalLayer=true) nodes so subsequent transactions can layer changes over them
+			// A non-participating layer copy must become a participating committed node so subsequent
+			// transactions and their savepoints can track its writes.
 			return createNode(theKeys, theChildren, thePeek, true);
 		} else {
 			return self();
@@ -841,9 +898,7 @@ abstract class AbstractIntKeyedInternalNode<SELF extends AbstractIntKeyedInterna
 	 * {@code SELF}) in addition to {@code this}.
 	 */
 	protected void decoupleTransactionalArrays() {
-		final SELF layer = this.transactionalLayer ?
-			Transaction.getOrCreateTransactionalMemoryLayer(this) :
-			null;
+		final SELF layer = writeLayer(this, this.transactionalLayer);
 		if (layer != null) {
 			//noinspection ArrayEquality
 			if (layer.keys == this.keys) {

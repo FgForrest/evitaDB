@@ -47,6 +47,7 @@ import io.evitadb.index.map.TransactionalMap;
 import io.evitadb.index.set.TransactionalSet;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.FacetIndexStoragePart;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.VMLayout;
 import lombok.Getter;
 
 import javax.annotation.Nonnull;
@@ -91,11 +92,11 @@ public class FacetIndex implements FacetIndexContract, TransactionalLayerProduce
 	 * All flags gets cleared on transaction commit - i.e. when {@link TransactionalLayerProducer#createCopyWithMergedTransactionalMemory(Object, TransactionalLayerMaintainer)}
 	 * is called.
 	 */
-	private final TransactionalSet<Serializable> dirtyIndexes;
+	private final TransactionalSet<String> dirtyIndexes;
 
 	public FacetIndex() {
 		this.facetingEntities = new TransactionalMap<>(new HashMap<>(), FacetReferenceIndex.class, Function.identity());
-		this.dirtyIndexes = new TransactionalSet<>(new HashSet<>());
+		this.dirtyIndexes = new TransactionalSet<>(new HashSet<>(), String.class);
 	}
 
 	public FacetIndex(@Nonnull Collection<FacetIndexStoragePart> facetIndexStorageParts) {
@@ -135,12 +136,12 @@ public class FacetIndex implements FacetIndexContract, TransactionalLayerProduce
 		}
 
 		this.facetingEntities = new TransactionalMap<>(baseIndex, FacetReferenceIndex.class, Function.identity());
-		this.dirtyIndexes = new TransactionalSet<>(new HashSet<>());
+		this.dirtyIndexes = new TransactionalSet<>(new HashSet<>(), String.class);
 	}
 
 	private FacetIndex(@Nonnull Map<String, FacetReferenceIndex> sourceFacetingEntities) {
 		this.facetingEntities = new TransactionalMap<>(sourceFacetingEntities, FacetReferenceIndex.class, Function.identity());
-		this.dirtyIndexes = new TransactionalSet<>(new HashSet<>());
+		this.dirtyIndexes = new TransactionalSet<>(new HashSet<>(), String.class);
 	}
 
 	@Override
@@ -239,20 +240,24 @@ public class FacetIndex implements FacetIndexContract, TransactionalLayerProduce
 	/**
 	 * Returns collection of {@link FacetIndexStoragePart} that were modified and need persistence to the persistent
 	 * storage.
+	 *
+	 * Walks with `forEach` rather than `entrySet()`: a {@link java.util.HashMap} keeps the view object it hands out,
+	 * so an accessor asked for on this path would stay on {@link #facetingEntities} for the lifetime of the owning
+	 * index - see {@link io.evitadb.index.map.TransactionalMap#forEach}.
 	 */
 	public void getModifiedStorageParts(int entityIndexPK, @Nonnull TrappedChanges trappedChanges) {
-		this.facetingEntities.entrySet()
-			.stream()
-			.filter(it -> this.dirtyIndexes.contains(it.getKey()))
-			.map(
-				it -> new FacetIndexStoragePart(
-					entityIndexPK,
-					it.getKey(),
-					it.getValue().getNotGroupedFacetsAsMap().orElse(null),
-					it.getValue().getGroupsAsMap()
-				)
-			)
-			.forEach(trappedChanges::addChangeToStore);
+		this.facetingEntities.forEach((referenceName, facetReferenceIndex) -> {
+			if (this.dirtyIndexes.contains(referenceName)) {
+				trappedChanges.addChangeToStore(
+					new FacetIndexStoragePart(
+						entityIndexPK,
+						referenceName,
+						facetReferenceIndex.getNotGroupedFacetsAsMap().orElse(null),
+						facetReferenceIndex.getGroupsAsMap()
+					)
+				);
+			}
+		});
 	}
 
 	/**
@@ -272,9 +277,21 @@ public class FacetIndex implements FacetIndexContract, TransactionalLayerProduce
 		@Nonnull TrappedChanges trappedChanges
 	) {
 		getModifiedStorageParts(entityIndexPrimaryKey, trappedChanges);
-		for (final String referencedEntityType : this.facetingEntities.keySet()) {
-			manifest.addFacetReferencedEntity(referencedEntityType);
-		}
+		announceKeys(manifest);
+	}
+
+	/**
+	 * Component-loop entry point that announces every referenced entity type currently tracked into the manifest,
+	 * without emitting anything.
+	 *
+	 * @param manifest the shared manifest gathered by the parent entity index
+	 */
+	@Override
+	public void announceKeys(@Nonnull EntityIndexManifest manifest) {
+		// `forEach` rather than `keySet()`, for the reason given on `getModifiedStorageParts` above
+		this.facetingEntities.forEach(
+			(referencedEntityType, facetReferenceIndex) -> manifest.addFacetReferencedEntity(referencedEntityType)
+		);
 	}
 
 	/**
@@ -284,6 +301,30 @@ public class FacetIndex implements FacetIndexContract, TransactionalLayerProduce
 	 */
 	public boolean isEmpty() {
 		return this.facetingEntities.isEmpty();
+	}
+
+	/**
+	 * Returns the heap every facet index of this entity index occupies, in bytes.
+	 *
+	 * The map's keys contribute their **slot alone**: each is a reference name owned by the entity schema and handed
+	 * to this index, the same instance every {@link FacetReferenceIndex} beneath carries as its own name.
+	 *
+	 * {@link #dirtyIndexes} is excluded on the same standing as the per-index flush bookkeeping: it is filled only by
+	 * mutation, cleared at every commit and thrown away by the merge-copy, so it is empty for the whole lifetime of a
+	 * read-only catalog — which is when a footprint reading is taken.
+	 *
+	 * This walks every facet and its entity bitmap, so it is `O(facet relations)` — it belongs to the index detail
+	 * call and must never be called from a query path.
+	 *
+	 * @return the owned heap footprint in bytes, including alignment padding
+	 */
+	public long getHeapSizeInBytes() {
+		final VMLayout layout = VMLayout.current();
+		// id, then the facetingEntities / dirtyIndexes slots
+		return layout.sizeOfObject(Long.BYTES + 2L * layout.referenceSize())
+			+ this.facetingEntities.getHeapSizeInBytes(
+				referenceName -> 0L, FacetReferenceIndex::getHeapSizeInBytes
+			);
 	}
 
 	@Override
@@ -323,6 +364,19 @@ public class FacetIndex implements FacetIndexContract, TransactionalLayerProduce
 		return new FacetIndexChanges();
 	}
 
+	/**
+	 * {@link FacetIndexChanges} is pure in-transaction bookkeeping — it records which contained reference indexes a
+	 * commit-merge has to visit — and the delegate branch is an explicit `if (txLayer != null)` that writes nothing.
+	 * The facet data a mutation touches lives in the contained {@link FacetReferenceIndex} instances and the
+	 * transactional map holding them, which journal their own warm-up writes.
+	 *
+	 * @return always `true` — see above
+	 */
+	@Override
+	public boolean supportsWarmUpRollback() {
+		return true;
+	}
+
 	@Nonnull
 	@SuppressWarnings({"unchecked", "rawtypes"})
 	@Override
@@ -331,13 +385,13 @@ public class FacetIndex implements FacetIndexContract, TransactionalLayerProduce
 		@Nonnull TransactionalLayerMaintainer transactionalLayer
 	) {
 		// we can safely throw away dirty flag now
-		final Set<Serializable> setOfDirtyIndexes = transactionalLayer.getStateCopyWithCommittedChanges(this.dirtyIndexes);
+		final Set<String> setOfDirtyIndexes = transactionalLayer.getStateCopyWithCommittedChanges(this.dirtyIndexes);
 		if (setOfDirtyIndexes.isEmpty()) {
 			return this;
 		} else {
 			final FacetIndex facetIndex = new FacetIndex(
 				// this is a HACK - facetingEntities id indexes produce NonTransactionalCopy instead of type than generics would suggest
-				(Map) transactionalLayer.getStateCopyWithCommittedChanges(this.facetingEntities)
+				transactionalLayer.getStateCopyWithCommittedChanges(this.facetingEntities)
 			);
 			ofNullable(layer).ifPresent(it -> it.clean(transactionalLayer));
 			return facetIndex;

@@ -1,7 +1,7 @@
 ---
 title: Answer a referenceHaving from whichever end of a bidirectional reference is cheaper, and stop emitting provably-empty null subtractions
 date: 2026-09-15
-updated: 2026-09-15 15:10
+updated: 2026-12-12 09:00
 status: accepted
 kind: optimization
 issues: [1547, 1583, 1584, 1585]
@@ -9,7 +9,18 @@ prs: [1548, 1568]
 areas: [evita_engine/src/main/java/io/evitadb/core/query/filter/translator/reference, evita_engine/src/main/java/io/evitadb/core/query/algebra/reference, evita_engine/src/main/java/io/evitadb/core/query/indexSelection, evita_engine/src/main/java/io/evitadb/core/query/filter/translator/attribute, evita_engine/src/main/java/io/evitadb/core/query/QueryPlanningContext.java]
 supersedes: []
 superseded-by: []
-relates: [2026-09-11-reference-name-narrowing, 2026-09-12-committed-snapshot-provenance-for-enrichment, 2026-09-13-per-entity-io-statistics-attribution, 2026-09-15-non-collapsible-formula-marker]
+relates:
+  - 2026-09-11-reference-name-narrowing
+  - 2026-09-12-committed-snapshot-provenance-for-enrichment
+  - 2026-09-13-per-entity-io-statistics-attribution
+  - 2026-09-15-non-collapsible-formula-marker
+  - 2026-09-17-row-scoped-reference-having-body
+  - 2026-09-23-pick-first-reference-ordering-from-selection
+  - 2026-09-25-attribute-is-null-in-reference-having
+  - 2026-09-28-indexed-reference-scope-requires-entity-component
+  - 2026-10-08-scope-faithful-planning-and-facet-summary-parity
+  - 2026-10-29-traverse-ordering-route-parity
+  - 2026-12-14-empty-query-check-reads-no-data
 ---
 
 # Answer a `referenceHaving` from whichever end of a bidirectional reference is cheaper
@@ -21,6 +32,10 @@ partitions the very same rows the other way round — one reduced index per *own
 question can be answered by visiting one index per candidate owner instead. The planner now compares
 the two fan-outs on bitmap cardinalities — one type-index union and one intersection, no reduced
 index materialized — and takes the cheaper end when the constraint shape permits it. On the large e-commerce catalogue this replaces **44 390 index visits with 588**.
+
+The [traverse route-parity decision](2026-10-29-traverse-ordering-route-parity.md) narrows guard 4 below:
+traversal no longer depends on reference-filter candidates. The counterpart rewrite and null-subtraction decisions
+stand as recorded.
 
 The same investigation found a second, independent planning-time cost on the same path: an
 `attributeIs(NULL)` inside that constraint emitted 44 390 `NotFormula` nodes whose difference was
@@ -237,8 +252,8 @@ non-empty scope set; a counterpart exists and is available;
 both ends are `isIndexedInScope` with `REFERENCED_ENTITY` among their indexed components in *every*
 requested scope; every attribute the constraint names is inherited by the reflected end and is
 filterable or unique on the counterpart; the constraint shape is at most one non-empty `entityHaving`
-plus at most one attribute child that is a leaf or a pure `Or` of leaves; and the query does not sort
-by `referenceProperty` on the same reference.
+plus at most one attribute child that is a leaf or a pure `Or` of leaves; and any `referenceProperty` ordering
+on the same reference uses traverse. The last condition was narrowed by #1670; non-traverse orderings still decline.
 
 **Four traps, each of which produces a plausible wrong answer rather than a failure.**
 
@@ -261,10 +276,15 @@ by `referenceProperty` on the same reference.
    a conjunction widens the result instead of emptying it. `ReferencedOwnerExistenceFormula` therefore
    does not implement the marker interface, and its clone returns a real instance wrapping an empty
    inner formula — it is the absorbing element of its parent, never the identity one.
-4. `orderBy(referenceProperty(R, ...))` changes result *order* when the reference's `TargetIndexes`
-   entry is gone: `ReferencePropertyTranslator#selectReducedEntityIndexSet:104-122` falls back to
+4. Originally, `orderBy(referenceProperty(R, ...))` changed result *order* when the reference's `TargetIndexes`
+   entry was gone: `ReferencePropertyTranslator#selectReducedEntityIndexSet:104-122` fell back to
    every reduced index of `R`, ordering owners by their first reference row rather than their first
-   *matching* one. Such queries are declined.
+   *matching* one. Such queries were declined.
+   Since `2026-09-23-pick-first-reference-ordering-from-selection` a pick-first ordering by a comparable value
+   resolves its partitions from the selected owners and no longer reads the candidate set, so for that shape the
+   guard is conservative. Since [#1670](2026-10-29-traverse-ordering-route-parity.md), traverse also ignores that
+   candidate set and no longer triggers the guard. It remains for non-traverse orderings, including implicit
+   pick-first chains whose unbounded path still reads the candidates.
 
 **The per-owner formulas are internal state, not inner formulas.** They are positionally paired with
 the owner keys, and `FormulaCloner` is allowed to drop a child its mutator rejects — a dropped child
@@ -430,7 +450,10 @@ being deleted along with the failure:
 - **#1583 — a reflected reference on an archived owner gets no index at all**, although the schema
   declares it indexed in that scope and the entity body still carries the rows. Original references on
   the same archived entity do get one. This makes the *ordinary* path under-report on a two-scope query
-  and the *rewrite* under-report on a live-scope one — one defect, two signs.
+  and the *rewrite* under-report on a live-scope one — one defect, two signs. **Fixed** — the reflected-reference
+  builder left every scope its explicit components did not name indexed with no component:
+  `2026-09-28-indexed-reference-scope-requires-entity-component`, which also makes the rewrite decline on a widened
+  scope still carrying that shape in a stored catalog.
 - **#1584 — `attributeIsNull` on a reference attribute through reduced indexes returns empty.**
   `NOT_NULL` resolves correctly through the very same indexes (measured 76 and 230 where correct),
   `NULL` returns 0 where 154 is correct, so the two do not partition the owner set. One pre-existing
@@ -438,7 +461,9 @@ being deleted along with the failure:
 - **#1585 — `not(...)` nested inside `referenceHaving` is silently ignored.** Owners all of whose rows
   satisfy the negated constraint come back present; the constraint does not narrow at all. This is the
   measurement behind the third corrected JavaDoc claim below, and it is why a nested `not` is a hard
-  decline for the rewrite rather than a shape it reproduces.
+  decline for the rewrite rather than a shape it reproduces. **Fixed** — the body is now evaluated one
+  reference row at a time: `2026-09-17-row-scoped-reference-having-body`. The hard decline stands; extending
+  the rewriter to a nested `not` is an option that record prices and leaves open.
 
 ### One deliberate narrowing
 
@@ -557,6 +582,9 @@ one owner can hold two rows of the *same pair* carrying different values — and
 
 ## Related work
 
+- [Traverse ordering route parity](2026-10-29-traverse-ordering-route-parity.md) removes guard 4 for explicit and
+  default traverse orderings by resolving hierarchy bounds independently of reference index selection.
+
 - `2026-09-11-reference-name-narrowing` — same issue, same query. That change moved storage decode off
   the profile, which is *why* planning became 75 % of `q1` and this fan-out became the top cost.
 - `2026-09-13-per-entity-io-statistics-attribution` and
@@ -568,6 +596,13 @@ one owner can hold two rows of the *same pair* carrying different values — and
   its rejected alternative and the carrier inventory.
 - Issue #37 — the cache-invalidation invariant this change had to satisfy, and the gap between
   `CacheSupervisor`'s documented design and `CacheEden`'s implementation.
+- `2026-10-08-scope-faithful-planning-and-facet-summary-parity` — when the counterpart answers, the rewrite records the owner-side
+  capabilities (`BidirectionalReferenceRewriter#checkAttributeConstraintsOnOwnerSide`) the skipped owner-side
+  translation would have recorded, so schema-capability counts do not depend on whether the rewrite is taken.
+- `2026-12-14-empty-query-check-reads-no-data` — the check of a query proven empty skips the rewrite and checks the nested
+  filter against the target schema over empty stand-ins, because the rewrite's candidate collection read real
+  data. Its cost gate reads cardinalities, so which refusal comes first, when a query breaks several rules, is
+  not guaranteed.
 
 ## Timeline
 

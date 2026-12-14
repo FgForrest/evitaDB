@@ -23,9 +23,18 @@
 
 package io.evitadb.core.query.extraResult.translator.histogram.producer;
 
+import io.evitadb.api.query.require.HistogramBehavior;
+import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;
+import io.evitadb.api.requestResponse.schema.dto.AttributeSchema;
 import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.core.query.extraResult.translator.histogram.cache.CacheableHistogramContract.CacheableBucket;
+import io.evitadb.dataType.Scope;
+import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.index.attribute.FilterIndex;
+import io.evitadb.index.attribute.OwnerFilterIndex;
 import io.evitadb.index.bitmap.BaseBitmap;
+import io.evitadb.index.range.RangeIndex;
+import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey;
 import io.evitadb.index.invertedIndex.ValueToRecord;
 import io.evitadb.index.invertedIndex.ValueToRecordBitmap;
 import io.evitadb.index.invertedIndex.ValueToRecordPrimitive;
@@ -35,11 +44,17 @@ import org.junit.jupiter.api.Test;
 import javax.annotation.Nonnull;
 import java.math.BigDecimal;
 import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Set;
 import java.util.function.ToIntFunction;
 import org.junit.jupiter.api.Tag;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.test.TestTags.HISTOGRAM;
@@ -55,6 +70,7 @@ import static io.evitadb.test.TestTags.ATTRIBUTE;
 @Tag(HISTOGRAM)
 @Tag(ATTRIBUTE)
 class AttributeHistogramProducerTest {
+	private static final String ATTRIBUTE_NAME = "whatever";
 
 	@Test
 	void shouldReturnSimpleBuckets() {
@@ -264,6 +280,131 @@ class AttributeHistogramProducerTest {
 		// only the retained value-3 bucket survives; the value-2 primitive is filtered out entirely
 		assertEquals(1, output.length);
 		assertBucket(output[0], 3, 7);
+	}
+
+	@Test
+	@DisplayName("one attribute occupies one result slot, so two different bucket counts are refused")
+	void shouldRefuseOneAttributeRequestedWithTwoBucketCounts() {
+		final AttributeHistogramProducer producer = producer();
+		register(producer, 20, HistogramBehavior.STANDARD, filterIndex());
+
+		assertThrows(
+			EvitaInvalidUsageException.class,
+			() -> register(producer, 3, HistogramBehavior.STANDARD, filterIndex())
+		);
+	}
+
+	@Test
+	@DisplayName("one attribute requested twice with two behaviours is refused for the same reason")
+	void shouldRefuseOneAttributeRequestedWithTwoBehaviours() {
+		final AttributeHistogramProducer producer = producer();
+		register(producer, 20, HistogramBehavior.STANDARD, filterIndex());
+
+		assertThrows(
+			EvitaInvalidUsageException.class,
+			() -> register(producer, 20, HistogramBehavior.OPTIMIZED, filterIndex())
+		);
+	}
+
+	/**
+	 * Verifies that the scope set alone decides the refusal: both repeats ask for the same bucket count and behavior.
+	 */
+	@Test
+	@DisplayName("one attribute requested for two different scope sets is refused, even with equal parameters")
+	void shouldRefuseOneAttributeRequestedWithDifferentScopeSets() {
+		final AttributeHistogramProducer producer = producer();
+		register(producer, 20, HistogramBehavior.STANDARD, Set.of(Scope.LIVE), filterIndex());
+
+		final EvitaInvalidUsageException archived = assertThrows(
+			EvitaInvalidUsageException.class,
+			() -> register(producer, 20, HistogramBehavior.STANDARD, Set.of(Scope.ARCHIVED), filterIndex())
+		);
+		final EvitaInvalidUsageException both = assertThrows(
+			EvitaInvalidUsageException.class,
+			() -> register(producer, 20, HistogramBehavior.STANDARD, Set.of(Scope.values()), filterIndex())
+		);
+
+		assertTrue(archived.getMessage().contains(ATTRIBUTE_NAME), archived::getMessage);
+		assertTrue(archived.getMessage().contains("[LIVE]"), archived::getMessage);
+		assertTrue(archived.getMessage().contains("[ARCHIVED]"), archived::getMessage);
+		assertTrue(both.getMessage().contains("[LIVE]"), both::getMessage);
+	}
+
+	/**
+	 * Verifies that an identical repeat is accepted and that the scope sets compare by value, not by their type.
+	 */
+	@Test
+	@DisplayName("one attribute requested twice for an equal scope set and equal parameters is accepted")
+	void shouldAcceptOneAttributeRequestedTwiceWithEqualScopeSets() {
+		final AttributeHistogramProducer producer = producer();
+		register(producer, 20, HistogramBehavior.STANDARD, Set.of(Scope.LIVE, Scope.ARCHIVED), filterIndex());
+
+		assertDoesNotThrow(
+			() -> register(
+				producer, 20, HistogramBehavior.STANDARD, EnumSet.of(Scope.ARCHIVED, Scope.LIVE), filterIndex()
+			)
+		);
+	}
+
+	@Nonnull
+	private static AttributeHistogramProducer producer() {
+		return new AttributeHistogramProducer(new ConstantFormula(new BaseBitmap(1, 2, 3)));
+	}
+
+	@Nonnull
+	private static FilterIndex filterIndex() {
+		return new OwnerFilterIndex(
+			new AttributeIndexKey(null, ATTRIBUTE_NAME, null),
+			new ValueToRecordBitmap[]{new ValueToRecordBitmap(1, 1)},
+			new RangeIndex(),
+			Integer.class
+		);
+	}
+
+	/**
+	 * Registers a histogram request for the test attribute in the live scope.
+	 *
+	 * @param producer    the producer to register the request with
+	 * @param bucketCount the requested bucket count
+	 * @param behavior    the requested histogram behavior
+	 * @param indexes     the filter indexes holding the attribute values
+	 */
+	private static void register(
+		@Nonnull AttributeHistogramProducer producer,
+		int bucketCount,
+		@Nonnull HistogramBehavior behavior,
+		@Nonnull FilterIndex... indexes
+	) {
+		register(producer, bucketCount, behavior, Set.of(Scope.LIVE), indexes);
+	}
+
+	/**
+	 * Registers a histogram request for the test attribute in the given scopes.
+	 *
+	 * @param producer    the producer to register the request with
+	 * @param bucketCount the requested bucket count
+	 * @param behavior    the requested histogram behavior
+	 * @param scopes      the processing scopes of the request
+	 * @param indexes     the filter indexes holding the attribute values
+	 */
+	@SuppressWarnings("unchecked")
+	private static void register(
+		@Nonnull AttributeHistogramProducer producer,
+		int bucketCount,
+		@Nonnull HistogramBehavior behavior,
+		@Nonnull Set<Scope> scopes,
+		@Nonnull FilterIndex... indexes
+	) {
+		producer.addAttributeHistogramRequest(
+			AttributeSchema._internalBuild(
+				ATTRIBUTE_NAME, Integer.class, false, ConflictResolutionOverride.INHERITED
+			),
+			bucketCount,
+			behavior,
+			Comparator.naturalOrder(),
+			List.of(indexes),
+			scopes
+		);
 	}
 
 	/**

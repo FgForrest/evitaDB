@@ -68,12 +68,57 @@ The layout is the `io.evitadb.server.log.AppLogJsonLayout` layout to log app log
 </configuration>
 ```
 
+Each line the layout writes is a JSON object with these fields:
+
+| Field | Present when | Meaning |
+|---|---|---|
+| `timestamp` | always, unless `logTimestamp` is set to `false` | when the line was written |
+| `level` | always | log level |
+| `message` | always | the log message, with any stack trace appended and escaped |
+| `client_id` | a client identifier is known for the request | identifier the client sent with the request |
+| `trace_id` | tracing is enabled and a span is active | trace identifier, for correlation with distributed traces |
+| `duration_ms` | the line belongs to a request whose start is known | milliseconds since the request started |
+
+`duration_ms` is measured from the moment the request started to the moment the line was written. On the line the
+access log writes once a request finishes, that is the total duration of the request; on a line written while the
+request is still being processed, it is how far into the request the line was written. The two are told apart by
+which appender the line went to — the layout emits no logger name, so a log aggregator that merges the application
+log and the access log into one index cannot distinguish them by field alone.
+
+Lines that do not belong to a request — background maintenance, startup and shutdown — carry no `duration_ms`.
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### Writing a custom layout
+</NoteTitle>
+
+The layout above renders a deliberately small set of fields. If you need others, the request context is published to
+[SLF4J's MDC](https://www.slf4j.org/manual.html#mdc) and any layout of your own can read it. These keys are
+populated for the thread handling a request, and are carried over to the worker threads evitaDB processes the
+request on:
+
+| MDC key | Meaning |
+|---|---|
+| `clientId` | identifier the client sent with the request |
+| `traceId` | trace identifier of the active span |
+| `clientIp` | client IP address |
+| `clientUri` | request URI, taken from the configured forwarded-URI header |
+| `requestStart` | epoch milliseconds at which the request started |
+
+`requestStart` is textual and must be parsed; subtract it from the timestamp of the event being rendered to obtain
+the elapsed time, and clamp the result at zero, since both are wall-clock readings.
+
+</Note>
+
 ## Readiness and liveness probes
 
 The evitaDB server provides endpoints for Kubernetes [readiness and liveness probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/). The liveness probe is also 
-configured as [healthcheck](https://docs.docker.com/reference/dockerfile/#healthcheck) by default in our Docker image. By default the health check waits `30s` before it
-starts checking the server health, for larger databases you may need to increase this value using environment variable 
-`HEALTHCHECK_START_DELAY` so that they have enough time to be loaded into memory.
+configured as [healthcheck](https://docs.docker.com/reference/dockerfile/#healthcheck) by default in our Docker image.
+The health check has a start period of five minutes, during which failed checks are not counted. The start period is
+part of the image and cannot be changed by an environment variable - override it when you start the container, with
+`docker run --health-start-period=10m ...` or with `healthcheck.start_period` in Docker Compose.
 
 <Note type="warning">
 
@@ -99,6 +144,23 @@ curl -k "http://localhost:5555/system/readiness" \
 
 The probe will return `200 OK` if the server is ready to accept traffic, otherwise it will return `503 Service Unavailable`.
 Probe internally calls all enabled APIs via HTTP call on the server side to check if they are ready to serve traffic. 
+
+After the server starts, the probe also waits for the catalogs. A catalog stops holding the probe back when:
+
+- it is active and every enabled API that serves catalogs (GraphQL and REST) has finished activating it,
+- it failed to load - it becomes corrupted and the cause is written to the log,
+- it is inactive or missing, so it is not supposed to be loaded.
+
+Activating a catalog has two parts: loading it from disk, and building its GraphQL and REST APIs. Loading has no time
+limit - a large catalog keeps the probe at `503` for as long as it loads. Building the APIs is limited by the
+[`readinessCatalogActivationTimeoutInMillis`](configure.md#observability-configuration) setting (five minutes by
+default). The limit applies to each catalog separately, from the moment it finishes loading, so with several catalogs
+the limits do not add up: the catalogs hold the probe back at most this long after the last of them finishes loading.
+An API that fails to activate a catalog, or does not finish in time, is logged as an error and stops holding the probe
+back, so the server always becomes ready. The probe checks the catalogs only until none of them holds it back - after
+that, creating, activating, deactivating or renaming a catalog does not change the probe's result.
+The server status reported by the gRPC API follows the same rule.
+
 Example response:
 
 ```json
@@ -119,7 +181,7 @@ The overall status may be one of the following constants:
 
 <dl>
     <dt>STARTING</dt>
-    <dd>At least one API is not yet ready.</dd>
+    <dd>At least one API is not yet ready, or at least one catalog still holds the probe back.</dd>
     <dt>READY</dt>
     <dd>The server is ready to serve traffic.</dd>
     <dt>STALLING</dt>
@@ -129,7 +191,23 @@ The overall status may be one of the following constants:
 </dl>
 
 Each of the enabled APIs has its own status so that you can see which particular API is not ready in case of `STARTING` 
-or `STALLING` status.
+or `STALLING` status. While the probe waits for the catalogs, the response also carries `catalogsPending` - the number
+of catalogs that still hold it back:
+
+```json
+{
+  "status": "STARTING",
+  "catalogsPending": 2,
+  "apis": {
+	"gRPC": "ready",
+	"graphQL": "ready",
+	"lab": "ready",
+	"observability": "ready",
+	"rest": "ready",
+	"system": "ready"
+  }
+}
+```
 
 ### Liveness probe
 
@@ -139,6 +217,7 @@ curl -k "http://localhost:5555/system/liveness" \
 ```
 
 If the server is healthy, the probe will return `200 OK`. Otherwise, it will return `503 Service Unavailable`.
+Unlike the readiness probe, it does not wait for the catalogs to be activated.
 Example response:
 
 ```json
@@ -432,7 +511,11 @@ And you'll get similar response as when checking if the recording is running:
 ```
 
 The main difference is that the result of a JFR recording task includes a file that you can download from the server or 
-find directly in the server's export folder. The file is automatically removed after a configured period of time.
+find directly in the server's export folder. The file is automatically removed after a configured period of time. The 
+file has to fit into the export storage, whose total size is limited by the `sizeLimitBytes` setting of the 
+[file system](configure.md#file-system-export-configuration) or [S3](configure.md#s3-export-configuration) export 
+configuration. A recording that would exceed the limit stops as soon as it crosses it: it keeps nothing, and the task 
+fails with an error that names the setting to raise.
 
 <Note type="info">
 
@@ -592,7 +675,11 @@ in production. In production you'll probably want to set a sampling rate using `
 Besides having access to the `Active Traffic Recording` tab in evitaLab, where you can list through all sessions, 
 queries, mutations and entity fetches, you can also issue a traffic reporting task that will save the traffic data in 
 a ZIP file and make it available for download. This file can be used for further analysis or to replay the traffic on 
-different evitaDB instances.
+different evitaDB instances. The file has to fit into the export storage, whose total size is limited by the 
+`sizeLimitBytes` setting of the [file system](configure.md#file-system-export-configuration) or 
+[S3](configure.md#s3-export-configuration) export configuration. A recording that would exceed the limit stops as soon as
+it crosses it: it keeps nothing, and the task fails with an error that names the setting to raise. The same applies to 
+the on-demand export described below.
 
 The recorded traffic can be browsed and filtered in evitaLab and any query can be easily executed in the corresponding 
 query console on the current dataset. Records can also be filtered by custom [labels](../query/header/label.md#label), 

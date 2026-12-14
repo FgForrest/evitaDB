@@ -160,7 +160,7 @@ public final class RunContainer extends Container implements Cloneable {
 	 * `1,0 20,0 31,2` encodes `1,2,...,11 20 31,32,33`. Only the first `2 * nbrruns` entries are live;
 	 * the array may be longer (trailing scratch capacity) and is replaced on growth. Never null.
 	 */
-	@Nonnull private char[] valueslength;
+	@Nonnull char[] valueslength;
 
 	/**
 	 * Number of active runs. Always fits in 16 bits: a container spans at most 65536 values, so at
@@ -297,7 +297,7 @@ public final class RunContainer extends Container implements Cloneable {
 	 */
 	private RunContainer(final int nbrruns, @Nonnull final char[] valueslength) {
 		this.nbrruns = nbrruns;
-		this.valueslength = Arrays.copyOf(valueslength, valueslength.length);
+		this.valueslength = valueslength.clone();
 	}
 
 	/**
@@ -430,14 +430,14 @@ public final class RunContainer extends Container implements Cloneable {
 	}
 
 	/**
-	 * Validates the representation: at least one run, runs strictly ascending and non-adjacent, each
-	 * length non-negative, and the run form no larger (serialized) than the equivalent array or bitmap
-	 * container. Returns `false` if any check fails.
+	 * Validates that there is at least one run, runs are strictly ascending, non-overlapping and
+	 * non-adjacent, and no run extends past `0xFFFF`. Encoding size is not checked because the library's
+	 * own `remove()` and `limit()` can produce structurally valid, non-minimal run containers.
 	 */
 	@Nonnull
 	@Override
 	public Boolean validate() {
-		if (this.nbrruns == 0) {
+		if (this.nbrruns <= 0) {
 			return false;
 		}
 		int runEnd = -2;
@@ -447,19 +447,12 @@ public final class RunContainer extends Container implements Cloneable {
 				return false;
 			}
 			runEnd = runStart + (this.getLength(rlepos));
-			if (runStart > runEnd) {
+			if (runStart > runEnd || runEnd > 0xFFFF) {
 				return false;
 			}
 		}
 
-		int sizeAsRunContainer = RunContainer.serializedSizeInBytes(this.nbrruns);
-		int sizeAsBitmapContainer = BitmapContainer.serializedSizeInBytes(0);
-		int card = this.getCardinality();
-		int sizeAsArrayContainer = ArrayContainer.serializedSizeInBytes(card);
-		if (sizeAsRunContainer <= Math.min(sizeAsBitmapContainer, sizeAsArrayContainer)) {
-			return true;
-		}
-		return false;
+		return true;
 	}
 
 	/**
@@ -923,21 +916,41 @@ public final class RunContainer extends Container implements Cloneable {
 	}
 
 	/**
-	 * Tests membership of a single value by binary search over the run starts, `O(log nbrruns)`.
+	 * Tests membership of a single value by bisecting the run starts and scanning the last few runs
+	 * linearly, `O(log nbrruns)`.
 	 */
 	@Override
 	public boolean contains(final char x) {
-		int index = unsignedInterleavedBinarySearch(this.valueslength, 0, this.nbrruns, x);
-		if (index >= 0) {
-			return true;
+		return contains(this.valueslength, this.nbrruns, x);
+	}
+
+	/**
+	 * Checks whether runs stored as interleaved `(start, length)` pairs contain `x`. Finds the last run
+	 * starting at or before `x` (or run 0) by a branchless bisection down to 16 candidates and a linear
+	 * scan, then settles membership with a single unsigned range check.
+	 *
+	 * @param valueslength the runs: start of run `i` at `2i`, its length at `2i + 1`
+	 * @param nbrruns      number of runs
+	 * @param x            container-local value to look for
+	 * @return whether one of the runs contains `x`
+	 */
+	private static boolean contains(@Nonnull final char[] valueslength, final int nbrruns, final char x) {
+		if (nbrruns == 0) {
+			return false;
 		}
-		index = -index - 2; // points to preceding value, possibly -1
-		if (index != -1) { // possible match
-			int offset = x - getValue(index);
-			int le = getLength(index);
-			return offset <= le;
+		int base = 0;
+		int n = nbrruns;
+		while (n > 16) {
+			final int half = n >>> 1;
+			base = (valueslength[2 * (base + half)] <= x) ? base + half : base;
+			n -= half;
 		}
-		return false;
+		final int last = base + n - 1;
+		while (base < last && valueslength[2 * base + 2] <= x) {
+			base++;
+		}
+		// if x precedes the run, the difference is negative and fails the unsigned test
+		return Integer.compareUnsigned(x - valueslength[2 * base], valueslength[2 * base + 1]) <= 0;
 	}
 
 	/**
@@ -1313,6 +1326,17 @@ public final class RunContainer extends Container implements Cloneable {
 	}
 
 	/**
+	 * Heap footprint: this object (an `int` run count and one reference) plus the `valueslength` array
+	 * measured at its allocated length. Two chars per run, so the array holds `2 * nbrruns` used entries and
+	 * however many more it grew to.
+	 */
+	@Override
+	public long getHeapSizeInBytes(@Nonnull HeapLayout layout) {
+		return layout.sizeOfObject(Integer.BYTES + layout.referenceSize())
+			+ layout.sizeOfArray(this.valueslength.length, Character.BYTES);
+	}
+
+	/**
 	 * Gets the value of the first element of the run at the index.
 	 *
 	 * @param index the index of the run.
@@ -1325,15 +1349,53 @@ public final class RunContainer extends Container implements Cloneable {
 	}
 
 	/**
-	 * Hash derived from the live run pairs; consistent with {@link #equals(Object)} across types.
+	 * Hash of the value set, computed over the chunk's canonical word form — see {@link ContainerHash}, which
+	 * carries the reasoning and the three upstream defects this replaces.
+	 *
+	 * Each run paints the words it spans: the first and last word of a run get a partial mask, the words
+	 * wholly inside it are saturated. Runs are ascending and disjoint, so word indices never decrease and a
+	 * word is folded once — but two runs may share a word (one ending and the next starting inside it), which
+	 * is why the fold waits for the index to change rather than happening per run. The cost is one step per
+	 * word each run touches, so it is `nbrruns + 1023` at worst: neither term bounds it alone, because runs are
+	 * disjoint and ascending — one run covering the whole chunk crosses all 1,023 internal word boundaries, and
+	 * 32,768 single-value runs cross none. The number of *folds* stays at most 1,024, since a fold happens only
+	 * when the word index changes.
+	 *
+	 * **This diverges from upstream deliberately and must survive a re-sync.** Upstream folds the interleaved
+	 * `value, length` run pairs with `hash += 31 * hash + entry`, which hashes the *encoding* rather than the
+	 * set: the same values stored as an {@link ArrayContainer} produced a different number, even though
+	 * {@link #equals(Object)} reports the two equal. The `+=` additionally makes the base 32, annihilating
+	 * every entry before the last seven.
 	 */
 	@Override
 	// nbrruns and valueslength are mutable by design
 	@SuppressWarnings("NonFinalFieldReferencedInHashCode")
 	public int hashCode() {
-		int hash = 0;
-		for (int k = 0; k < this.nbrruns * 2; ++k) {
-			hash += 31 * hash + this.valueslength[k];
+		int hash = ContainerHash.seed();
+		int pendingWordIndex = -1;
+		long pendingWord = 0L;
+		for (int rlepos = 0; rlepos < this.nbrruns; ++rlepos) {
+			final int runStart = this.valueslength[2 * rlepos];
+			// the stored length is the run length minus one, so the run covers runStart .. runEnd inclusive
+			final int runEnd = runStart + this.valueslength[2 * rlepos + 1];
+			final int firstWord = runStart >>> 6;
+			final int lastWord = runEnd >>> 6;
+			for (int wordIndex = firstWord; wordIndex <= lastWord; ++wordIndex) {
+				final int lowestBit = wordIndex == firstWord ? runStart & 63 : 0;
+				final int highestBit = wordIndex == lastWord ? runEnd & 63 : 63;
+				final long mask = (-1L >>> (63 - (highestBit - lowestBit))) << lowestBit;
+				if (wordIndex != pendingWordIndex) {
+					if (pendingWordIndex >= 0) {
+						hash = ContainerHash.fold(hash, pendingWordIndex, pendingWord);
+					}
+					pendingWordIndex = wordIndex;
+					pendingWord = 0L;
+				}
+				pendingWord |= mask;
+			}
+		}
+		if (pendingWordIndex >= 0) {
+			hash = ContainerHash.fold(hash, pendingWordIndex, pendingWord);
 		}
 		return hash;
 	}
@@ -1873,6 +1935,9 @@ public final class RunContainer extends Container implements Cloneable {
 		if (isFull()) {
 			return this;
 		}
+		if (x == this) {
+			return this;
+		}
 
 		final int nbrruns = this.nbrruns;
 		final int xnbrruns = x.nbrruns;
@@ -2105,7 +2170,9 @@ public final class RunContainer extends Container implements Cloneable {
 	@Nonnull
 	private RunContainer lazyandNot(@Nonnull final ArrayContainer x) {
 		if (x.isEmpty()) {
-			return this;
+			// `andNot` is out of place and its caller owns and mutates the result, so the degenerate case
+			// must hand back a private container rather than this receiver
+			return (RunContainer) clone();
 		}
 		RunContainer answer = new RunContainer(new char[2 * (this.nbrruns + x.cardinality)], 0);
 		int rlepos = 0;
@@ -2233,11 +2300,13 @@ public final class RunContainer extends Container implements Cloneable {
 	 */
 	@Nonnull
 	private Container lazyxor(@Nonnull final ArrayContainer x) {
+		// both `xor` and `ixor` route here, and `xor` is out of place: its caller owns the result and
+		// mutates it, so a degenerate case must hand back a private container rather than an operand
 		if (x.isEmpty()) {
-			return this;
+			return clone();
 		}
 		if (this.nbrruns == 0) {
-			return x;
+			return x.clone();
 		}
 		RunContainer answer = new RunContainer(new char[2 * (this.nbrruns + x.getCardinality())], 0);
 		int rlepos = 0;
@@ -2273,11 +2342,24 @@ public final class RunContainer extends Container implements Cloneable {
 
 	/**
 	 * Returns a copy holding only the first `maxcardinality` values in ascending order (truncating the
-	 * run that straddles the limit). Returns a full clone when the limit is not below the cardinality.
+	 * run that straddles the limit). Returns a full clone when the limit is not below the cardinality,
+	 * and an empty container when the limit is zero or below.
+	 *
+	 * **The zero case is handled separately on purpose, and this diverges from upstream.** The truncation
+	 * below shortens the straddling run by `cardinality - maxcardinality`, which is at most that run's own
+	 * length only while at least one value survives. At a limit of zero the loop still stops on the first
+	 * run, the subtraction takes one more than that run holds, and the stored length — a `char` — underflows
+	 * to `65535`. The container then reports one run of 65,536 values: the whole chunk where the first run
+	 * starts at `0`, and a run reaching past `65535` where it starts anywhere else. The second shape is not
+	 * a container at all, and everything that indexes the chunk's 1,024-word form by a value — `hashCode()`
+	 * and {@link #toBitmapContainer()} among them — walks off the end of it.
 	 */
 	@Nonnull
 	@Override
 	public Container limit(final int maxcardinality) {
+		if (maxcardinality <= 0) {
+			return new RunContainer();
+		}
 		if (maxcardinality >= getCardinality()) {
 			return clone();
 		}
@@ -2453,10 +2535,15 @@ public final class RunContainer extends Container implements Cloneable {
 
 	/**
 	 * Number of present values less than or equal to `lowbits` (its 1-based rank). Scans runs in
-	 * order, in `O(nbrruns)`.
+	 * order, in `O(nbrruns)`. The rank of `Character.MAX_VALUE` is the whole cardinality, summed
+	 * without comparing any run against the bound.
 	 */
 	@Override
 	public int rank(final char lowbits) {
+		// rank(Character.MAX_VALUE) is the full cardinality (see Container.rank javadoc)
+		if (lowbits == Character.MAX_VALUE) {
+			return getCardinality();
+		}
 		int answer = 0;
 		for (int k = 0; k < this.nbrruns; ++k) {
 			int value = (getValue(k));
@@ -3038,8 +3125,11 @@ public final class RunContainer extends Container implements Cloneable {
 		for (int k = 0; k < this.nbrruns; ++k) {
 			int base = this.getValue(k) | high;
 			int le = this.getLength(k);
-			for (int l = base; l - le <= base; ++l) {
-				ic.accept(l);
+			// count over the run's length rather than compare values: a signed bound on the value
+			// skips a run whose base is negative and never ends one that reaches Integer.MAX_VALUE,
+			// while base + i wraps to the right value at both ends
+			for (int i = 0; i <= le; ++i) {
+				ic.accept(base + i);
 			}
 		}
 	}
@@ -3439,7 +3529,8 @@ class RunContainerCharIterator implements PeekableCharIterator {
 		if (this.base > (minval)) {
 			return;
 		}
-		this.le = (minval) - this.base;
+		// values of the current run may already be consumed past minval: never move back
+		this.le = Math.max(this.le, minval - this.base);
 	}
 
 	@Override
@@ -3494,10 +3585,13 @@ class RunContainerCharRankIterator extends RunContainerCharIterator
 		if (this.base > (minval)) {
 			return;
 		}
-		int nextLe = (minval) - this.base;
-
-		this.nextRank += nextLe - this.le;
-		this.le = nextLe;
+		final int nextLe = minval - this.base;
+		// values of the current run may already be consumed past minval: moving back would return
+		// them again and lower the rank, so only ever move forward
+		if (nextLe > this.le) {
+			this.nextRank += nextLe - this.le;
+			this.le = nextLe;
+		}
 	}
 
 	@Override
@@ -3609,7 +3703,8 @@ final class ReverseRunContainerCharIterator implements PeekableCharIterator {
 		if (this.base + this.maxlength < (maxval)) {
 			return;
 		}
-		this.le = this.maxlength + this.base - (maxval);
+		// values of the current run may already be consumed below maxval: never move back
+		this.le = Math.max(this.le, this.maxlength + this.base - maxval);
 	}
 
 	@Override

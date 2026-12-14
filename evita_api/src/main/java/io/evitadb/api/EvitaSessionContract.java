@@ -333,14 +333,14 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 
 	/**
 	 * Terminates Evita session and releases all used resources. This method renders the session unusable and any further
-	 * calls to this session should end up with {@link InstanceTerminatedException}. In case there were any mutations
-	 * in read/write session and the catalog is in transactional mode, the method is finished when the changes are
-	 * propagated to indexes. The call is equivalent to calling {@link #closeWhen(CommitBehavior)} with
-	 * {@link CommitBehavior#WAIT_FOR_CHANGES_VISIBLE}. This method follows synchronous principles, which are
-	 * easier to understand and use.
+	 * calls to this session should end up with {@link InstanceTerminatedException}. The call waits according to
+	 * the session's {@linkplain #getCommitBehavior() commit behaviour} by passing it to
+	 * {@link #closeWhen(CommitBehavior)}. The default is {@link CommitBehavior#WAIT_FOR_CHANGES_VISIBLE}.
 	 *
 	 * This method is idempotent and may be called multiple times. Only first call is really processed and others are
 	 * ignored.
+	 *
+	 * @throws java.util.concurrent.CompletionException if the awaited commit phase fails
 	 */
 	@Override
 	default void close() {
@@ -393,13 +393,23 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	/**
 	 * Creates new publisher that emits {@link ChangeCatalogCapture}s that match the request.
 	 *
+	 * The resume position of the request is checked against the catalog incarnation this session is bound to before
+	 * the publisher is created. A position recorded on another incarnation
+	 * ({@link ChangeCatalogCaptureRequest#catalogId()} differs from {@link #getCatalogId()}), or lying more than one
+	 * version past the last version the catalog has finalized (never older than the version this session sees), is
+	 * refused right here - such a subscription would otherwise stay open and deliver nothing until the catalog
+	 * happened to reach the requested version. A position the write-ahead log no longer retains is reported later, to
+	 * the subscriber, through the same exception type.
+	 *
 	 * @param request defines what events are captured
 	 * @return publisher that emits {@link ChangeCatalogCapture}s that match the request
+	 * @throws ChangeCaptureResumePositionInvalidException when the resume position of the request cannot be served by
+	 *                                                     the catalog this session is bound to
 	 */
 	@Nonnull
 	ChangeCapturePublisher<ChangeCatalogCapture> registerChangeCatalogCapture(
 		@Nonnull ChangeCatalogCaptureRequest request
-	);
+	) throws ChangeCaptureResumePositionInvalidException;
 
 	/**
 	 * Method creates new a new entity schema and collection for it in the catalog this session is tied to. It returns
@@ -1036,29 +1046,32 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 * If you need to rename entity collection to a name of existing collection use
 	 * the {@link #replaceCollection(String, String)} method instead.
 	 *
-	 * In case exception occurs the original collection (`entityType`) is guaranteed to be untouched,
-	 * and the `newName` will not be present.
+	 * The rename checks its proposed schemas and bindings before changing the collection. An engine failure while
+	 * applying the rename rolls back the live transaction. In warm-up, it prevents further publication until the
+	 * catalog reloads its last published state.
 	 *
 	 * @param entityType current name of the entity collection
 	 * @param newName    new name of the entity collection
 	 * @return TRUE if collection was successfully renamed
 	 * @throws EntityTypeAlreadyPresentInCatalogSchemaException when there is already entity collection with `newName`
 	 *                                                          present
+	 * @throws InvalidSchemaMutationException when the rename would give one entity schema two reflected references of
+	 *                                        the same source reference
 	 */
 	boolean renameCollection(@Nonnull String entityType, @Nonnull String newName)
 		throws EntityTypeAlreadyPresentInCatalogSchemaException;
 
 	/**
-	 * Replaces existing entity collection of particular with the contents of the another collection. When this method
-	 * is successfully finished, the entity collection `entityTypeToBeReplaced` will be known under the name of the
-	 * `entityTypeToBeReplacedWith` and the original contents of the `entityTypeToBeReplaced` will be purged entirely.
+	 * Replaces the collection named `entityTypeToBeReplaced` with the collection named `entityTypeToBeReplacedWith`.
+	 * The incoming collection takes the destination name.
 	 *
-	 * In case exception occurs, both the original collection (`entityTypeToBeReplaced`) and replaced collection
-	 * (`entityTypeToBeReplacedWith`) are guaranteed to be untouched.
+	 * The validation and recovery rules of {@link #renameCollection(String, String)} also apply to replacement.
 	 *
 	 * @param entityTypeToBeReplaced     name of the collection that will be replaced and dropped
 	 * @param entityTypeToBeReplacedWith name of the collection that will become the successor of the original catalog
 	 * @return TRUE if collection was successfully replaced
+	 * @throws InvalidSchemaMutationException when the replacement would give one entity schema two reflected references
+	 *                                        of the same source reference
 	 */
 	boolean replaceCollection(@Nonnull String entityTypeToBeReplaced, @Nonnull String entityTypeToBeReplacedWith);
 
@@ -1446,7 +1459,9 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 *
 	 * `request.sinceVersion()` is an inclusive lower bound: only mutations from that catalog version onward are
 	 * returned. If unset, the stream starts at the oldest version known to the catalog's mutation history. A
-	 * `sinceVersion` past the newest available version is not rejected - it simply yields an empty stream.
+	 * `sinceVersion` past the newest available version is not rejected - it simply yields an empty stream. A request
+	 * stating {@link ChangeCatalogCaptureRequest#catalogId()} of another catalog incarnation than the one this session
+	 * is bound to is rejected, because its versions belong to an unrelated version sequence.
 	 *
 	 * !!! Important: remember to close the stream after you are done with it to release the resources
 	 *
@@ -1454,6 +1469,7 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 *                are combined with logical OR
 	 * @return stream of change data captures that match the specified criteria in forward chronological order
 	 * @throws TemporalDataNotAvailableException when data for particular moment is not available anymore
+	 * @throws ChangeCaptureResumePositionInvalidException when the request expects another catalog incarnation
 	 */
 	@Nonnull
 	Stream<ChangeCatalogCapture> getMutationsHistoryForward(
@@ -1465,7 +1481,9 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 * in the request, in reverse chronological order - the most recent matching change is returned first.
 	 *
 	 * `request.sinceVersion()` is an inclusive upper bound: the anchor version to start from, going backward. If
-	 * unset, the stream starts at the most recently committed version.
+	 * unset, the stream starts at the most recently committed version. A request stating
+	 * {@link ChangeCatalogCaptureRequest#catalogId()} of another catalog incarnation than the one this session is
+	 * bound to is rejected, because its versions belong to an unrelated version sequence.
 	 *
 	 * !!! Important: remember to close the stream after you are done with it to release the resources
 	 *
@@ -1473,6 +1491,7 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 *                are combined with logical OR
 	 * @return stream of change data captures that match the specified criteria in reverse chronological order
 	 * @throws TemporalDataNotAvailableException when data for particular moment is not available anymore
+	 * @throws ChangeCaptureResumePositionInvalidException when the request expects another catalog incarnation
 	 */
 	@Nonnull
 	Stream<ChangeCatalogCapture> getMutationsHistoryReversed(
@@ -1480,7 +1499,10 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	) throws TemporalDataNotAvailableException;
 
 	/**
-	 * Creates a backup of the specified catalog and returns an InputStream to read the binary data of the zip file.
+	 * Creates a backup task whose result describes the generated zip file.
+	 *
+	 * A backup task or its future fails with {@link io.evitadb.api.exception.ExportFileTooLargeException} when the
+	 * archive would not fit in export storage. Raise the export storage size limit and restart the server to retry.
 	 *
 	 * @param pastMoment     leave null for creating backup for actual dataset, or specify past moment to create backup for
 	 *                       the dataset as it was at that moment
@@ -1488,7 +1510,7 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 *                       when set not null, the pastMoment parameter is ignored
 	 * @param includingWAL   if true, the backup will include the Write-Ahead Log (WAL) file and when the catalog is
 	 *                       restored, it'll replay the WAL contents locally to bring the catalog to the current state
-	 * @return jobId of the backup process
+	 * @return the backup task whose result is the generated file descriptor
 	 * @throws TemporalDataNotAvailableException when the past data is not available
 	 */
 	@Nonnull
@@ -1499,12 +1521,15 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	) throws TemporalDataNotAvailableException;
 
 	/**
-	 * Creates a backup of the specified catalog and returns an InputStream to read the binary data of the zip file.
+	 * Creates a full backup task whose result describes the generated zip file.
 	 * Full backup includes all data files, WAL files, and the catalog header file from the catalog storage.
 	 * After restoring catalog from the full backup, the catalog will contain all the data - so you should be able to
 	 * create even point-in-time backups from it.
 	 *
-	 * @return jobId of the backup process
+	 * A backup task or its future fails with {@link io.evitadb.api.exception.ExportFileTooLargeException} when the
+	 * archive would not fit in export storage. Raise the export storage size limit and restart the server to retry.
+	 *
+	 * @return the backup task whose result is the generated file descriptor
 	 */
 	@Nonnull
 	Task<?, FileForFetch> fullBackupCatalog();
@@ -1560,14 +1585,6 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 */
 	@Nonnull
 	CommitBehavior getCommitBehavior();
-
-	/**
-	 * Returns true if session is switched to binary format output.
-	 *
-	 * @see io.evitadb.api.SessionTraits.SessionFlags#BINARY
-	 * @see io.evitadb.api.requestResponse.EvitaBinaryEntityResponse
-	 */
-	boolean isBinaryFormat();
 
 	/**
 	 * Returns true if session has dry run flag that means that no updates will be committed whatsoever.

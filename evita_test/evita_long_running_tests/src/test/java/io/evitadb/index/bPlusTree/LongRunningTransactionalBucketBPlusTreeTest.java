@@ -44,7 +44,6 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static io.evitadb.test.TestTags.DATA_TYPE;
 import static io.evitadb.test.TestTags.INDEXING;
-import static io.evitadb.test.TestTags.SLOW;
 import static io.evitadb.test.TestTags.TRANSACTION;
 import static io.evitadb.utils.AssertionUtils.assertStateAfterCommit;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -86,7 +85,8 @@ class LongRunningTransactionalBucketBPlusTreeTest implements TimeBoundedTestSupp
 	@Nonnull
 	private static TransactionalBucketBPlusTree<Integer> buildTree(@Nonnull TreeMap<Integer, TreeSet<Integer>> reference) {
 		final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
-			16, 7, 7, 3, Integer.class, null
+			16, 7, 7, 3, Integer.class, null,
+			capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
 		);
 		for (final Map.Entry<Integer, TreeSet<Integer>> entry : reference.entrySet()) {
 			tree.addRecord(entry.getKey(), toArray(entry.getValue()));
@@ -132,7 +132,6 @@ class LongRunningTransactionalBucketBPlusTreeTest implements TimeBoundedTestSupp
 	@ParameterizedTest(
 		name = "TransactionalBucketBPlusTree should survive generational randomized test applying modifications on it"
 	)
-	@Tag(SLOW)
 	@ArgumentsSource(TimeArgumentProvider.class)
 	@DisplayName("survives randomized insert/grow/remove/drain operations sweeping overflow bitmap layers cleanly")
 	void generationalProofTest(@Nonnull GenerationalTestInput input) {
@@ -262,7 +261,6 @@ class LongRunningTransactionalBucketBPlusTreeTest implements TimeBoundedTestSupp
 	@ParameterizedTest(
 		name = "TransactionalBucketBPlusTree should survive non-transactional generational churn on it"
 	)
-	@Tag(SLOW)
 	@ArgumentsSource(TimeArgumentProvider.class)
 	@DisplayName("survives randomized non-transactional (warm-up) insert/grow/remove/drain churn")
 	void generationalWarmUpProofTest(@Nonnull GenerationalTestInput input) {
@@ -272,7 +270,7 @@ class LongRunningTransactionalBucketBPlusTreeTest implements TimeBoundedTestSupp
 		System.out.println("LongRunningTransactionalBucketBPlusTreeTest (warm-up) seed: " + seed);
 
 		// one long-lived bare tree churned directly (no transaction) at a small block size so splits / merges are dense
-		final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+		final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class, null);
 		final TreeMap<Integer, TreeSet<Integer>> reference = new TreeMap<>();
 		final Random seedRandom = new Random(seed);
 		do {

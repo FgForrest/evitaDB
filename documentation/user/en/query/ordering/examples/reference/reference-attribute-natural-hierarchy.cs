@@ -12,6 +12,10 @@ EvitaResponse<ISealedEntity> entities = evita.QueryCatalog(
         	OrderBy(
         		ReferenceProperty(
         			"categories",
+        			TraverseByEntityProperty(
+        				BreadthFirst,
+        				EntityPrimaryKeyNatural(Asc)
+        			),
         			AttributeNatural("orderInCategory", Asc)
         		)
         	),

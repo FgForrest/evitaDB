@@ -24,6 +24,9 @@
 package io.evitadb.dataType;
 
 import io.evitadb.dataType.data.DataItem;
+import io.evitadb.dataType.data.DataItemArray;
+import io.evitadb.dataType.data.DataItemMap;
+import io.evitadb.dataType.data.DataItemValue;
 import io.evitadb.dataType.exception.InconvertibleDataTypeException;
 import io.evitadb.dataType.exception.UnsupportedDataTypeException;
 import io.evitadb.dataType.expression.Expression;
@@ -32,12 +35,14 @@ import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.MemoryMeasuringConstants;
 import io.evitadb.utils.NumberUtils;
+import io.evitadb.utils.StringUtils;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.lang.reflect.Array;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -46,12 +51,10 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
-import java.time.temporal.TemporalAccessor;
 import java.util.*;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
-import java.util.regex.Pattern;
 
 import static io.evitadb.utils.MemoryMeasuringConstants.*;
 
@@ -93,6 +96,15 @@ import static io.evitadb.utils.MemoryMeasuringConstants.*;
  * - **Precision over performance:** Uses BigDecimal for floating-point to avoid precision loss
  * - **UTC normalization:** Converts LocalDateTime to OffsetDateTime at UTC to avoid timezone
  * ambiguities
+ * - **Millisecond precision:** Truncates every **scalar** temporal value (`OffsetDateTime`, `LocalDateTime`,
+ * `LocalTime`) to whole milliseconds as it enters the database, so that a stored value and a query probe derived from
+ * the same instant still compare equal. A {@link DateTimeRange} is deliberately exempt and passes through untouched:
+ * it reaches the same guarantee by *comparing* at the millisecond while keeping its bounds exactly as given, so
+ * `getPreciseFrom()` / `getPreciseTo()` hand a client back what it supplied. Truncating range bounds here would
+ * change that and buy nothing — see `DateTimeRange`'s "Comparison granularity" section
+ * - **Bounded moments:** Clamps an `OffsetDateTime` or `LocalDateTime` lying outside the window of moments
+ * expressible as epoch milliseconds in a 64-bit `long` (roughly +/- 292 million years) to the nearest edge of that
+ * window, so the JDK sentinels (`OffsetDateTime.MAX`, `LocalDateTime.MIN`, ...) are usable as "forever" markers
  * - **Null-safe:** Returns null unchanged rather than throwing exceptions
  * - **Flexible parsing:** Date/time converters try multiple ISO-8601 formats before failing
  * - **Array support:** All single-valued types also support array forms (e.g., Integer[])
@@ -125,18 +137,59 @@ import static io.evitadb.utils.MemoryMeasuringConstants.*;
 public class EvitaDataTypes {
 	/**
 	 * Primary key value evitaDB **reserves** and never assigns to a real entity: valid entity primary keys are
-	 * always positive. Because no entity can ever carry it, this value is available as an unambiguous "no entity
+	 * always non-zero. Because no entity can ever carry it as its own key, this value is available as a "no entity
 	 * here" sentinel — for a missing group, an absent predecessor, or any other slot that must distinguish "no
 	 * primary key" from a real one without widening the type or allocating a box.
 	 *
-	 * The reservation is enforced where entities enter the engine: an upsert carrying this primary key is rejected,
-	 * so no index can ever come to hold it. Code relying on the sentinel must therefore reference THIS constant
-	 * rather than a literal `0`, so the reservation and its users stay connected.
+	 * The reservation is enforced where entities enter the engine: an upsert with this entity primary key is rejected.
+	 * Code relying on the sentinel must reference this constant so the reservation and its users stay connected.
+	 *
+	 * A reference target is reserved for new writes only: a session upsert inserting a reference to this key is
+	 * rejected, but reference rows stored before that rejection existed may still target it and stay loadable and
+	 * editable. Ordering entities by the primary key of their referenced entity treats such a row as no reference.
 	 *
 	 * Note this is distinct from {@link ChainableType#HEAD_PK}, which is `-1` and marks the head of a predecessor
 	 * chain — a statement about position within a chain, not about the absence of an entity.
 	 */
 	public static final int RESERVED_PRIMARY_KEY = 0;
+	/**
+	 * Number of nanoseconds in a single millisecond. Used to tell whether a temporal value still carries
+	 * sub-millisecond digits that {@link #toSupportedType(Serializable)} has to discard.
+	 */
+	private static final int NANOS_PER_MILLISECOND = 1_000_000;
+	/**
+	 * Lowest epoch second a temporal value may carry. evitaDB handles every temporal value as a whole number of
+	 * milliseconds since the epoch held in a 64-bit `long`, so the second it is derived from must survive being
+	 * multiplied by 1000. The `+ 1` absorbs the millisecond remainder that the truncating division drops.
+	 */
+	private static final long MIN_SUPPORTED_EPOCH_SECOND = Long.MIN_VALUE / 1_000L + 1L;
+	/**
+	 * Highest epoch second a temporal value may carry - the counterpart of {@link #MIN_SUPPORTED_EPOCH_SECOND}.
+	 */
+	private static final long MAX_SUPPORTED_EPOCH_SECOND = Long.MAX_VALUE / 1_000L - 1L;
+	/**
+	 * The earliest moment evitaDB holds - the first millisecond of {@link #MIN_SUPPORTED_EPOCH_SECOND}. An earlier
+	 * temporal value is clamped to it as it enters.
+	 */
+	private static final Instant EARLIEST_SUPPORTED_INSTANT = Instant.ofEpochSecond(MIN_SUPPORTED_EPOCH_SECOND);
+	/**
+	 * The latest moment evitaDB holds - the last whole millisecond of {@link #MAX_SUPPORTED_EPOCH_SECOND}. It is the
+	 * greatest value the window admits, so a clamped value never sorts below a value that was accepted unchanged.
+	 */
+	private static final Instant LATEST_SUPPORTED_INSTANT =
+		Instant.ofEpochSecond(MAX_SUPPORTED_EPOCH_SECOND, 999L * NANOS_PER_MILLISECOND);
+	/**
+	 * {@link #EARLIEST_SUPPORTED_INSTANT} as the wall clock at UTC - the edge an earlier `LocalDateTime` is clamped
+	 * to, `LocalDateTime` being anchored at UTC everywhere evitaDB turns it into an instant.
+	 */
+	private static final LocalDateTime EARLIEST_SUPPORTED_LOCAL_DATE_TIME =
+		LocalDateTime.ofInstant(EARLIEST_SUPPORTED_INSTANT, ZoneOffset.UTC);
+	/**
+	 * {@link #LATEST_SUPPORTED_INSTANT} as the wall clock at UTC - the counterpart of
+	 * {@link #EARLIEST_SUPPORTED_LOCAL_DATE_TIME}.
+	 */
+	private static final LocalDateTime LATEST_SUPPORTED_LOCAL_DATE_TIME =
+		LocalDateTime.ofInstant(LATEST_SUPPORTED_INSTANT, ZoneOffset.UTC);
 	/**
 	 * Unmodifiable set of all data types directly supported by evitaDB. This includes primitive
 	 * types and their wrappers, date/time types, ranges, locales, currencies, UUIDs, and
@@ -167,16 +220,9 @@ public class EvitaDataTypes {
 	 */
 	private static final char CHAR_STRING_DELIMITER = '\'';
 	/**
-	 * String representation of the single-quote delimiter used in EvitaQL. Used in conjunction
-	 * with `STRING_DELIMITER_PATTERN` for escaping embedded quotes in string values.
+	 * The hexadecimal digits of the Unicode escape a control character without an escape of its own is written as.
 	 */
-	private static final String STRING_DELIMITER ="" + CHAR_STRING_DELIMITER;
-	/**
-	 * Compiled regex pattern for matching and escaping single-quote delimiters in string values.
-	 * Used by `formatValue()` to escape embedded quotes (e.g., `it's` becomes `it\'s`) when
-	 * formatting strings for EvitaQL query syntax.
-	 */
-	private static final Pattern STRING_DELIMITER_PATTERN = Pattern.compile(STRING_DELIMITER);
+	private static final char[] HEX_DIGITS = "0123456789abcdef".toCharArray();
 	/**
 	 * Parser function that attempts to parse a string to `OffsetDateTime` using ISO-8601 format
 	 * (`DateTimeFormatter.ISO_OFFSET_DATE_TIME`). Returns `null` on parse failure rather than
@@ -247,8 +293,8 @@ public class EvitaDataTypes {
 		BIG_DECIMAL_FUNCTION =
 		(requestedType, unknownObject) -> {
 			try {
-				if (unknownObject instanceof Number) {
-					return (Number) unknownObject;
+				if (unknownObject instanceof Number number) {
+					return number;
 				} else {
 					return new BigDecimal(unknownObject.toString());
 				}
@@ -282,10 +328,10 @@ public class EvitaDataTypes {
 	private static final BiFunction<Class<?>, Serializable, Boolean>
 		BOOLEAN_FUNCTION =
 		(requestedType, unknownObject) -> {
-			if (unknownObject instanceof Boolean) {
-				return (Boolean) unknownObject;
-			} else if (unknownObject instanceof Number) {
-				return Objects.equals(1L, ((Number) unknownObject).longValue());
+			if (unknownObject instanceof Boolean booleanValue) {
+				return booleanValue;
+			} else if (unknownObject instanceof Number number) {
+				return Objects.equals(1L, number.longValue());
 			} else {
 				return Boolean.parseBoolean(unknownObject.toString());
 			}
@@ -294,16 +340,18 @@ public class EvitaDataTypes {
 	 * Conversion function for coercing arbitrary objects to `Character`. Returns `Character`
 	 * inputs unchanged. For `Number` inputs, converts to an integer and validates range
 	 * (0-65535, the valid Unicode code point range for char); throws if out of bounds. For string
-	 * inputs, accepts single-character strings, or three-character single-quoted literals like
-	 * `'A'` (strips quotes). Throws `InconvertibleDataTypeException` for multi-character strings
-	 * or out-of-range numeric values. Used by `convertSingleObject` when target type is
-	 * `Character` or `char`.
+	 * inputs, accepts single-character strings, three-character single-quoted literals like
+	 * `'A'` (strips quotes), and single-quoted literals of one escaped character as `formatValue`
+	 * writes them, like `'\\'` or `'\n'`. The three-character form is read first, because older
+	 * versions wrote the backslash unescaped as `'\'`. Throws `InconvertibleDataTypeException` for
+	 * multi-character strings, malformed escapes or out-of-range numeric values. Used by
+	 * `convertSingleObject` when target type is `Character` or `char`.
 	 */
 	private static final BiFunction<Class<?>, Serializable, Character>
 		CHAR_FUNCTION =
 		(requestedType, unknownObject) -> {
-			if (unknownObject instanceof Character) {
-				return (Character) unknownObject;
+			if (unknownObject instanceof Character characterValue) {
+				return characterValue;
 			} else if (unknownObject instanceof Number) {
 				final int intValue =
 					(int) WRAPPING_FUNCTION.apply(
@@ -321,6 +369,21 @@ public class EvitaDataTypes {
 					// handle single-quoted character literal from EvitaQL, e.g., 'A'
 				} else if (str.length() == 3 && str.charAt(0) == '\'' && str.charAt(2) == '\'') {
 					return str.charAt(1);
+				} else if (
+					str.length() > 3 && str.charAt(0) == '\'' && str.charAt(1) == '\\' &&
+						str.charAt(str.length() - 1) == '\''
+				) {
+					// one escaped character, as `formatValue` writes a backslash, an apostrophe or a control character
+					final String unescaped;
+					try {
+						unescaped = StringUtils.translateEscapes(str.substring(1, str.length() - 1));
+					} catch (IllegalArgumentException | IndexOutOfBoundsException ex) {
+						throw new InconvertibleDataTypeException(requestedType, unknownObject);
+					}
+					if (unescaped.length() != 1) {
+						throw new InconvertibleDataTypeException(requestedType, unknownObject);
+					}
+					return unescaped.charAt(0);
 				} else {
 					throw new InconvertibleDataTypeException(requestedType, unknownObject);
 				}
@@ -369,8 +432,8 @@ public class EvitaDataTypes {
 	private static final BiFunction<Class<?>, Serializable, Locale>
 		LOCALE_FUNCTION =
 		(requestedType, unknownObject) -> {
-			if (unknownObject instanceof Locale) {
-				return (Locale) unknownObject;
+			if (unknownObject instanceof Locale locale) {
+				return locale;
 			} else {
 				String localeString = unknownObject.toString();
 				Assert.isTrue(
@@ -413,12 +476,12 @@ public class EvitaDataTypes {
 		OFFSET_DATE_TIME_FUNCTION =
 		(requestedType, unknownObject) -> {
 			try {
-				if (unknownObject instanceof OffsetDateTime) {
-					return (OffsetDateTime) unknownObject;
-				} else if (unknownObject instanceof LocalDateTime) {
-					return ((LocalDateTime) unknownObject).atOffset(ZoneOffset.UTC);
-				} else if (unknownObject instanceof LocalDate) {
-					return ((LocalDate) unknownObject)
+				if (unknownObject instanceof OffsetDateTime offsetDateTime) {
+					return offsetDateTime;
+				} else if (unknownObject instanceof LocalDateTime localDateTime) {
+					return localDateTime.atOffset(ZoneOffset.UTC);
+				} else if (unknownObject instanceof LocalDate localDate) {
+					return localDate
 						.atStartOfDay(ZoneOffset.UTC)
 						.toOffsetDateTime();
 				} else {
@@ -457,8 +520,8 @@ public class EvitaDataTypes {
 	private static final BiFunction<Class<?>, Serializable, DateTimeRange>
 		DATE_TIME_RANGE_FUNCTION =
 		(requestedType, unknownObject) -> {
-			if (unknownObject instanceof DateTimeRange) {
-				return (DateTimeRange) unknownObject;
+			if (unknownObject instanceof DateTimeRange dateTimeRange) {
+				return dateTimeRange;
 			} else if (unknownObject instanceof OffsetDateTime offsetDateTime) {
 				return DateTimeRange.between(offsetDateTime, offsetDateTime);
 			} else if (unknownObject instanceof LocalDateTime localDateTime) {
@@ -513,12 +576,12 @@ public class EvitaDataTypes {
 		LOCAL_DATE_TIME_FUNCTION =
 		(requestedType, unknownObject) -> {
 			try {
-				if (unknownObject instanceof LocalDateTime) {
-					return (LocalDateTime) unknownObject;
-				} else if (unknownObject instanceof OffsetDateTime) {
-					return ((OffsetDateTime) unknownObject).toLocalDateTime();
-				} else if (unknownObject instanceof LocalDate) {
-					return ((LocalDate) unknownObject).atStartOfDay();
+				if (unknownObject instanceof LocalDateTime localDateTime) {
+					return localDateTime;
+				} else if (unknownObject instanceof OffsetDateTime offsetDateTime) {
+					return offsetDateTime.toLocalDateTime();
+				} else if (unknownObject instanceof LocalDate localDate) {
+					return localDate.atStartOfDay();
 				} else {
 					final String value = unknownObject.toString();
 					final LocalDateTime parsedLocalDateTime = PARSE_TO_LOCAL_DATE_TIME.apply(value);
@@ -551,12 +614,12 @@ public class EvitaDataTypes {
 		LOCAL_DATE_FUNCTION =
 		(requestedType, unknownObject) -> {
 			try {
-				if (unknownObject instanceof LocalDate) {
-					return (LocalDate) unknownObject;
-				} else if (unknownObject instanceof OffsetDateTime) {
-					return ((OffsetDateTime) unknownObject).toLocalDate();
-				} else if (unknownObject instanceof LocalDateTime) {
-					return ((LocalDateTime) unknownObject).toLocalDate();
+				if (unknownObject instanceof LocalDate localDate) {
+					return localDate;
+				} else if (unknownObject instanceof OffsetDateTime offsetDateTime) {
+					return offsetDateTime.toLocalDate();
+				} else if (unknownObject instanceof LocalDateTime localDateTime) {
+					return localDateTime.toLocalDate();
 				} else {
 					final String value = unknownObject.toString();
 					final LocalDate parsedLocalDate = PARSE_TO_LOCAL_DATE.apply(value);
@@ -590,12 +653,12 @@ public class EvitaDataTypes {
 		LOCAL_TIME_FUNCTION =
 		(requestedType, unknownObject) -> {
 			try {
-				if (unknownObject instanceof LocalTime) {
-					return (LocalTime) unknownObject;
-				} else if (unknownObject instanceof OffsetDateTime) {
-					return ((OffsetDateTime) unknownObject).toLocalTime();
-				} else if (unknownObject instanceof LocalDateTime) {
-					return ((LocalDateTime) unknownObject).toLocalTime();
+				if (unknownObject instanceof LocalTime localTime) {
+					return localTime;
+				} else if (unknownObject instanceof OffsetDateTime offsetDateTime) {
+					return offsetDateTime.toLocalTime();
+				} else if (unknownObject instanceof LocalDateTime localDateTime) {
+					return localDateTime.toLocalTime();
 				} else {
 					final String value = unknownObject.toString();
 					final LocalTime parsedLocalTime = PARSE_TO_LOCAL_TIME.apply(value);
@@ -632,8 +695,8 @@ public class EvitaDataTypes {
 		NUMBER_RANGE_FUNCTION =
 		(typeWithPrecision, unknownObject) -> {
 			try {
-				if (unknownObject instanceof NumberRange) {
-					return (NumberRange<?>) unknownObject;
+				if (unknownObject instanceof NumberRange<?> numberRange) {
+					return numberRange;
 				} else {
 					final String value = unknownObject.toString();
 					final String[] parsedResult = NumberRange.PARSE_FCT.apply(value);
@@ -803,8 +866,8 @@ public class EvitaDataTypes {
 	/**
 	 * Checks whether the specified type is directly supported by evitaDB, including array types.
 	 * For array types, extracts the component type and checks if it is supported. For non-array
-	 * types, delegates to {@link #isSupportedType(Class)}. This method is commonly used to
-	 * validate attribute value types that may be single-valued or multi-valued (arrays).
+	 * types, delegates to {@link #isSupportedType(Class)}. Attribute declarations are checked by
+	 * {@link #isSupportedAttributeType(Class)} instead, which also refuses {@link Expression}.
 	 *
 	 * This method does NOT check for `@SupportedEnum` or `@SupportedClass` annotations. Use
 	 * {@link #isSupportedTypeOrItsArrayOrEnum(Class)} to include enum support.
@@ -821,6 +884,20 @@ public class EvitaDataTypes {
 			typeToCheck = (Class<? extends Serializable>) type;
 		}
 		return EvitaDataTypes.isSupportedType(typeToCheck);
+	}
+
+	/**
+	 * Checks whether a type or its array component can be declared in an attribute schema. The check is
+	 * {@link #isSupportedTypeOrItsArray(Class)} without {@link Expression}: an expression is a value of the query
+	 * language, which is why {@link #isSupportedType(Class)} accepts it, but it is not an attribute type. Like
+	 * `isSupportedTypeOrItsArray`, it does not accept `@SupportedEnum` enums.
+	 *
+	 * @param type the proposed attribute type
+	 * @return whether the type can be declared as an attribute
+	 */
+	public static boolean isSupportedAttributeType(@Nonnull Class<?> type) {
+		final Class<?> itemType = type.isArray() ? type.getComponentType() : type;
+		return itemType != Expression.class && isSupportedType(itemType);
 	}
 
 	/**
@@ -910,11 +987,43 @@ public class EvitaDataTypes {
 	}
 
 	/**
+	 * Tells whether the passed value would be altered - or rejected - by {@link #toSupportedType(Serializable)},
+	 * and therefore has to be routed through it.
+	 *
+	 * Knowing that a value's *type* is supported is not enough to conclude the *value* is already normal:
+	 * `OffsetDateTime`, `LocalDateTime` and `LocalTime` are supported types whose values are still truncated to
+	 * whole milliseconds and clamped to the representable instant range. A caller that skips normalization
+	 * for them lets a query probe keep sub-millisecond digits - or an instant beyond the range - the stored value
+	 * no longer has, and the two never meet again.
+	 *
+	 * Arrays are deliberately reported as *not* requiring normalization - the scalar
+	 * {@link #toSupportedType(Serializable)} rejects them outright, and callers holding arrays use
+	 * {@link #toSupportedTypeOrItsArray(Serializable)}, which normalizes element by element on its own.
+	 *
+	 * A {@link DateTimeRange} is likewise reported as *not* requiring it, and that is a decision rather than an
+	 * oversight: it is a supported type that {@link #toSupportedType(Serializable)} passes through untouched, because
+	 * a range keeps its bounds exactly as given and reaches the millisecond guarantee by comparing at that
+	 * granularity instead. Normalizing one here would rewrite what `getPreciseFrom()` hands back to a client without
+	 * changing a single comparison.
+	 *
+	 * @param value the value to examine
+	 * @return `true` when the value has to be normalized before it is used
+	 */
+	public static boolean requiresNormalization(@Nonnull Serializable value) {
+		final Class<?> type = value.getClass();
+		return !isSupportedTypeOrItsArrayOrEnum(type) ||
+			type == OffsetDateTime.class || type == LocalDateTime.class || type == LocalTime.class;
+	}
+
+	/**
 	 * Validates and normalizes input values for use in evitaDB queries. Performs type checking and
 	 * automatic normalization for certain types to ensure consistency across the database:
 	 *
 	 * - Returns `null` unchanged (nulls are allowed)
 	 * - Normalizes `Float` and `Double` to `BigDecimal` (throws if NaN or Infinite)
+	 * - Truncates `OffsetDateTime`, `LocalDateTime` and `LocalTime` to whole milliseconds and clamps a moment
+	 * that cannot be expressed as epoch milliseconds in a 64-bit `long` to the nearest edge of that window - see
+	 * {@link #clampToSupportedWindow(OffsetDateTime)}
 	 * - Normalizes `LocalDateTime` to `OffsetDateTime` at UTC
 	 * - Passes through supported types unchanged (String, primitives, wrappers, BigDecimal,
 	 * OffsetDateTime, LocalDate, LocalTime, ranges, Locale, Currency, UUID, Predecessor,
@@ -956,6 +1065,10 @@ public class EvitaDataTypes {
 	 * schema was auto-evolved from the value instead of being declared up front.
 	 *
 	 * Query values deliberately keep the rewrite; see {@link #toSupportedType(Serializable)}.
+	 *
+	 * The truncation of temporal values to whole milliseconds, and their clamping to the representable window, are
+	 * **not** exceptions - they apply here exactly as they do on the query path, which is the entire point: the
+	 * stored value and the probe that looks for it are cut and clamped alike, so they still compare equal.
 	 *
 	 * @param unknownObject the value to validate and normalize
 	 * @return normalized value, or `null` if input is `null`
@@ -999,10 +1112,19 @@ public class EvitaDataTypes {
 			}
 			// normalize doubles to big decimal
 			return new BigDecimal(unknownObject.toString());
-		} else if (coerceLocalDateTime && unknownObject instanceof LocalDateTime) {
+		} else if (unknownObject instanceof OffsetDateTime offsetDateTime) {
+			// temporal values are handled at millisecond precision - sub-millisecond digits are discarded here so
+			// that a stored value and a query probe derived from the same instant still meet; a moment beyond the
+			// representable window is clamped to its edge for the same reason
+			return clampToSupportedWindow(truncateToMilliseconds(offsetDateTime));
+		} else if (unknownObject instanceof LocalDateTime localDateTime) {
+			final LocalDateTime normalized = clampToSupportedWindow(truncateToMilliseconds(localDateTime));
 			// always convert local date time to zoned - on the query path only, a stored value must
 			// keep the type its attribute schema declares
-			return ((LocalDateTime) unknownObject).atOffset(ZoneOffset.UTC);
+			return coerceLocalDateTime ? normalized.atOffset(ZoneOffset.UTC) : normalized;
+		} else if (unknownObject instanceof LocalTime localTime) {
+			// a local time carries no date, so its instant can never leave the representable window
+			return truncateToMilliseconds(localTime);
 		} else if (unknownObject.getClass().isEnum()) {
 			return unknownObject.getClass().isAnnotationPresent(SupportedEnum.class) ?
 				unknownObject : ((Enum<?>) unknownObject).name();
@@ -1014,6 +1136,126 @@ public class EvitaDataTypes {
 			throw new UnsupportedDataTypeException(
 				unknownObject.getClass(), SUPPORTED_QUERY_DATA_TYPES
 			);
+		}
+	}
+
+	/**
+	 * Discards the sub-millisecond digits of the passed moment.
+	 *
+	 * The nanosecond check is not merely an optimisation: `truncatedTo` allocates unconditionally, and callers
+	 * rely on an already-truncated value coming back as the very same instance so that the surrounding
+	 * normalization can report "nothing changed" and hand the original array or value straight back.
+	 *
+	 * @param value the moment to truncate
+	 * @return the moment truncated to whole milliseconds, or `value` itself when it already was
+	 */
+	@Nonnull
+	private static OffsetDateTime truncateToMilliseconds(@Nonnull OffsetDateTime value) {
+		return value.getNano() % NANOS_PER_MILLISECOND == 0 ? value : value.truncatedTo(ChronoUnit.MILLIS);
+	}
+
+	/**
+	 * Discards the sub-millisecond digits of the passed local date-time - see
+	 * {@link #truncateToMilliseconds(OffsetDateTime)} for why identity is preserved.
+	 *
+	 * @param value the local date-time to truncate
+	 * @return the local date-time truncated to whole milliseconds, or `value` itself when it already was
+	 */
+	@Nonnull
+	private static LocalDateTime truncateToMilliseconds(@Nonnull LocalDateTime value) {
+		return value.getNano() % NANOS_PER_MILLISECOND == 0 ? value : value.truncatedTo(ChronoUnit.MILLIS);
+	}
+
+	/**
+	 * Discards the sub-millisecond digits of the passed local time - see
+	 * {@link #truncateToMilliseconds(OffsetDateTime)} for why identity is preserved.
+	 *
+	 * @param value the local time to truncate
+	 * @return the local time truncated to whole milliseconds, or `value` itself when it already was
+	 */
+	@Nonnull
+	private static LocalTime truncateToMilliseconds(@Nonnull LocalTime value) {
+		return value.getNano() % NANOS_PER_MILLISECOND == 0 ? value : value.truncatedTo(ChronoUnit.MILLIS);
+	}
+
+	/**
+	 * Clamps the passed moment to the window of moments evitaDB can hold - those expressible as a whole number of
+	 * milliseconds since the epoch in a 64-bit `long`, the representation its temporal indexes are built on. The
+	 * window spans roughly +/- 292 million years, so in practice only the JDK sentinels (`OffsetDateTime.MIN` /
+	 * `MAX`) and values derived from them fall outside it.
+	 *
+	 * The rule:
+	 *
+	 * - a moment after the window becomes {@link #LATEST_SUPPORTED_INSTANT}, a moment before it becomes
+	 *   {@link #EARLIEST_SUPPORTED_INSTANT} - both whole milliseconds that `Instant#toEpochMilli` accepts, so the
+	 *   clamped value encodes into every index without overflow
+	 * - the **instant** is clamped and the **offset** is kept: `OffsetDateTime.MAX` (offset `-18:00`) becomes the
+	 *   latest supported instant seen at `-18:00`. Every offset is representable at either edge, because the
+	 *   window lies hundreds of millions of years inside the range `LocalDateTime` can express
+	 * - a moment inside the window is returned as the very same instance
+	 *
+	 * Clamping rather than refusing is what keeps the sentinels usable as "forever" markers - a gRPC client
+	 * sending the end of its own calendar arrives here as `OffsetDateTime.MAX` - and it happens on the write path
+	 * and the query path alike, so `attributeEquals(a, OffsetDateTime.MAX)` finds a value stored as
+	 * `OffsetDateTime.MAX`. The comparison is a plain bounds check: exceptions are not used for control flow, and
+	 * multiplying the epoch second by 1000 is the only step that could overflow.
+	 *
+	 * The method is public because stored data written before the window existed must be brought into it by the
+	 * storage migration. It clamps only and never truncates, so a caller that wants the millisecond granularity of
+	 * {@link #toSupportedType(Serializable)} must truncate first.
+	 *
+	 * @param value the moment to clamp
+	 * @return the moment itself when it lies inside the window, otherwise the nearest edge at the moment's offset
+	 */
+	@Nonnull
+	public static OffsetDateTime clampToSupportedWindow(@Nonnull OffsetDateTime value) {
+		final long epochSecond = value.toEpochSecond();
+		if (epochSecond > MAX_SUPPORTED_EPOCH_SECOND) {
+			return OffsetDateTime.ofInstant(LATEST_SUPPORTED_INSTANT, value.getOffset());
+		} else if (epochSecond < MIN_SUPPORTED_EPOCH_SECOND) {
+			return OffsetDateTime.ofInstant(EARLIEST_SUPPORTED_INSTANT, value.getOffset());
+		} else {
+			return value;
+		}
+	}
+
+	/**
+	 * The `LocalDateTime` twin of {@link #clampToSupportedWindow(OffsetDateTime)}. The wall clock is read at UTC -
+	 * the anchor evitaDB uses wherever it turns a `LocalDateTime` into an instant - so the edges are
+	 * {@link #EARLIEST_SUPPORTED_LOCAL_DATE_TIME} and {@link #LATEST_SUPPORTED_LOCAL_DATE_TIME}.
+	 *
+	 * @param value the local date-time to clamp
+	 * @return the local date-time itself when it lies inside the window, otherwise the nearest edge
+	 */
+	@Nonnull
+	public static LocalDateTime clampToSupportedWindow(@Nonnull LocalDateTime value) {
+		final long epochSecond = value.toEpochSecond(ZoneOffset.UTC);
+		if (epochSecond > MAX_SUPPORTED_EPOCH_SECOND) {
+			return LATEST_SUPPORTED_LOCAL_DATE_TIME;
+		} else if (epochSecond < MIN_SUPPORTED_EPOCH_SECOND) {
+			return EARLIEST_SUPPORTED_LOCAL_DATE_TIME;
+		} else {
+			return value;
+		}
+	}
+
+	/**
+	 * The `Instant` twin of {@link #clampToSupportedWindow(OffsetDateTime)}. An `Instant` read from a legacy index
+	 * may lie beyond what an `OffsetDateTime` can express at all, so the clamp compares epoch seconds and never
+	 * converts the value.
+	 *
+	 * @param value the instant to clamp
+	 * @return the instant itself when it lies inside the window, otherwise the nearest edge
+	 */
+	@Nonnull
+	public static Instant clampToSupportedWindow(@Nonnull Instant value) {
+		final long epochSecond = value.getEpochSecond();
+		if (epochSecond > MAX_SUPPORTED_EPOCH_SECOND) {
+			return LATEST_SUPPORTED_INSTANT;
+		} else if (epochSecond < MIN_SUPPORTED_EPOCH_SECOND) {
+			return EARLIEST_SUPPORTED_INSTANT;
+		} else {
+			return value;
 		}
 	}
 
@@ -1032,6 +1274,196 @@ public class EvitaDataTypes {
 		@Nullable Serializable unknownObject
 	) throws UnsupportedDataTypeException {
 		return toSupportedTypeOrItsArray(unknownObject, true);
+	}
+
+	/**
+	 * Returns `true` when a reader of the stored data can tell the two stored values apart - the question the
+	 * "did the value change" checks of the write paths of stored values - attributes, associated data and price
+	 * validities - ask before they bump a version or rewrite a stored part. It is `equals` with two refinements:
+	 *
+	 * - two values `equals` finds the same are told apart by {@link #rangeRepresentationDiffers(Serializable,
+	 *   Serializable)} when they are ranges, whose `equals` compares the encoded bounds only, or complex data holding
+	 *   such ranges as leaves;
+	 * - arrays are compared element by element under the same rule rather than by identity, so an array holding the
+	 *   very same values is no change.
+	 *
+	 * Being `equals`, it is strict about the scale of a decimal number: `1.0` replaced by `1.00` is a change, unlike
+	 * for `QueryUtils#valueDiffers`, which compares by `compareTo`.
+	 *
+	 * The method runs on every upsert of a stored value: a value that is neither an object array, a range nor complex
+	 * data costs one type check and the `equals` call when the values differ, and three more type checks when they are
+	 * the same. Nothing is allocated on that path; complex data `equals` finds the same are walked a second time.
+	 *
+	 * @param existing  the value stored so far, may be `null`
+	 * @param candidate the value about to be stored, may be `null`
+	 * @return `true` when the values are distinguishable, `false` when the candidate stores the very same value
+	 */
+	public static boolean storedValueDiffers(@Nullable Serializable existing, @Nullable Serializable candidate) {
+		if (existing == candidate) {
+			return false;
+		} else if (existing == null || candidate == null) {
+			return true;
+		} else if (existing instanceof Object[] existingArray) {
+			if (!(candidate instanceof Object[] candidateArray) || existingArray.length != candidateArray.length) {
+				return true;
+			}
+			for (int i = 0; i < existingArray.length; i++) {
+				if (storedValueDiffers((Serializable) existingArray[i], (Serializable) candidateArray[i])) {
+					return true;
+				}
+			}
+			return false;
+		} else if (existing.equals(candidate)) {
+			return rangeRepresentationDiffers(existing, candidate);
+		} else {
+			// an array of primitives - which the stored type normalization lets through - has identity equals
+			return !(existing.getClass().isArray() && Objects.deepEquals(existing, candidate));
+		}
+	}
+
+	/**
+	 * Answers the one question the comparisons of the write paths cannot answer with `equals` or `compareTo`: do two
+	 * values those comparisons find the same differ in a range a reader gets back? A {@link Range} compares by its
+	 * encoded bounds, the identity the indexes rely on, so `[1.0,2.0]` equals `[10,20]` and two ranges naming the same
+	 * instants at different zone offsets are equal too. Here two ranges are the same value only when they are of the
+	 * same class, their precise bounds are equal by `equals` (so `1.0` differs from `1.00` and `12:00+02:00` from
+	 * `11:00+01:00`) and, for a {@link BigDecimalNumberRange}, they retain the same effective number of decimal
+	 * places. Arrays of ranges are compared element by element.
+	 *
+	 * {@link ComplexDataObject} compares by its tree of {@link DataItem data items}, so a range leaf anywhere in the
+	 * tree - a property of a {@link DataItemMap}, an item of a {@link DataItemArray}, however deeply nested - carries
+	 * its encoded equality into the equality of the whole object. Complex data are therefore walked leaf by leaf, and
+	 * every pair of {@link DataItemValue} leaves is put the range question. Leaves that are not ranges stay the
+	 * business of the base comparison; trees of a different shape count as told apart, which the base comparison will
+	 * have reported already. An array of DTOs is stored as a single complex object with an array root, which the walk
+	 * covers like any other tree.
+	 *
+	 * The method refines a base comparison that has already found the two values the same and is meant to be
+	 * combined with it - `!equals(a, b) || rangeRepresentationDiffers(a, b)`, or
+	 * `QueryUtils#valueDiffers(a, b) || rangeRepresentationDiffers(a, b)` where a `BigDecimal` rescaled to the same
+	 * number is to be no change. For a stored value that is neither a range, complex data nor an array of ranges it
+	 * returns `false` and leaves the decision to the base comparison whatever the candidate is, at the cost of three
+	 * type checks and no allocation. A stored range, array of ranges or complex data is told apart from a candidate
+	 * of any other type, `null` included. Complex data are walked a second time - after `equals` - and the walk
+	 * allocates the iterators of the maps it passes through.
+	 *
+	 * @param existing  the value stored so far, may be `null`
+	 * @param candidate the value about to be stored, may be `null`
+	 * @return `true` when the values are ranges, arrays of ranges or complex data a reader can tell apart
+	 */
+	public static boolean rangeRepresentationDiffers(
+		@Nullable Serializable existing,
+		@Nullable Serializable candidate
+	) {
+		if (existing instanceof Range<?> existingRange) {
+			return !(candidate instanceof Range<?> candidateRange) ||
+				representationDiffers(existingRange, candidateRange);
+		} else if (existing instanceof ComplexDataObject existingObject) {
+			return !(candidate instanceof ComplexDataObject candidateObject) ||
+				rangeLeafDiffers(existingObject.root(), candidateObject.root());
+		} else if (existing instanceof Range<?>[] existingRanges) {
+			if (!(candidate instanceof Range<?>[] candidateRanges) || existingRanges.length != candidateRanges.length) {
+				return true;
+			}
+			for (int i = 0; i < existingRanges.length; i++) {
+				final Range<?> existingRange = existingRanges[i];
+				final Range<?> candidateRange = candidateRanges[i];
+				if (existingRange == null || candidateRange == null) {
+					if (existingRange != candidateRange) {
+						return true;
+					}
+				} else if (representationDiffers(existingRange, candidateRange)) {
+					return true;
+				}
+			}
+			return false;
+		} else {
+			return false;
+		}
+	}
+
+	/**
+	 * Walks two trees of complex data in parallel and returns `true` when a pair of their leaves are ranges a reader
+	 * can tell apart (see {@link #rangeRepresentationDiffers(Serializable, Serializable)}) or when the trees differ in
+	 * shape: a different kind of item at the same place, a different number of items or properties, a property missing
+	 * on one side, or a `null` item or leaf value on one side only.
+	 *
+	 * @param existing  the item of the tree stored so far, may be `null` inside an array
+	 * @param candidate the item at the same place of the tree about to be stored, may be `null` inside an array
+	 * @return `true` when the trees are told apart by a range leaf or by their shape
+	 */
+	private static boolean rangeLeafDiffers(@Nullable DataItem existing, @Nullable DataItem candidate) {
+		if (existing == null || candidate == null) {
+			return existing != candidate;
+		}
+		if (existing instanceof DataItemValue existingValue) {
+			if (!(candidate instanceof DataItemValue candidateValue)) {
+				return true;
+			}
+			final Serializable existingLeaf = existingValue.value();
+			final Serializable candidateLeaf = candidateValue.value();
+			return existingLeaf == null || candidateLeaf == null ?
+				existingLeaf != candidateLeaf :
+				rangeRepresentationDiffers(existingLeaf, candidateLeaf);
+		} else if (existing instanceof DataItemArray existingArray) {
+			if (!(candidate instanceof DataItemArray candidateArray)) {
+				return true;
+			}
+			final DataItem[] existingChildren = existingArray.children();
+			final DataItem[] candidateChildren = candidateArray.children();
+			if (existingChildren.length != candidateChildren.length) {
+				return true;
+			}
+			for (int i = 0; i < existingChildren.length; i++) {
+				if (rangeLeafDiffers(existingChildren[i], candidateChildren[i])) {
+					return true;
+				}
+			}
+			return false;
+		} else if (existing instanceof DataItemMap existingMap) {
+			if (!(candidate instanceof DataItemMap candidateMap)) {
+				return true;
+			}
+			final Map<String, DataItem> existingProperties = existingMap.childrenIndex();
+			final Map<String, DataItem> candidateProperties = candidateMap.childrenIndex();
+			if (existingProperties.size() != candidateProperties.size()) {
+				return true;
+			}
+			for (final Map.Entry<String, DataItem> existingProperty : existingProperties.entrySet()) {
+				final String propertyName = existingProperty.getKey();
+				final DataItem candidateChild = candidateProperties.get(propertyName);
+				if (candidateChild == null && !candidateProperties.containsKey(propertyName)) {
+					return true;
+				}
+				if (rangeLeafDiffers(existingProperty.getValue(), candidateChild)) {
+					return true;
+				}
+			}
+			return false;
+		} else {
+			throw new GenericEvitaInternalError(
+				"Unexpected data item type `" + existing.getClass().getName() + "` in complex data!"
+			);
+		}
+	}
+
+	/**
+	 * Returns `true` when the two ranges differ in anything a reader can see: their class, a precise bound, or - for
+	 * a {@link BigDecimalNumberRange} - the effective number of retained decimal places.
+	 *
+	 * @param existing  the range stored so far
+	 * @param candidate the range about to be stored
+	 * @return `true` when the ranges are distinguishable
+	 */
+	private static boolean representationDiffers(@Nonnull Range<?> existing, @Nonnull Range<?> candidate) {
+		if (existing.getClass() != candidate.getClass() ||
+			!Objects.equals(existing.getPreciseFrom(), candidate.getPreciseFrom()) ||
+			!Objects.equals(existing.getPreciseTo(), candidate.getPreciseTo())) {
+			return true;
+		}
+		return existing instanceof BigDecimalNumberRange existingDecimal &&
+			existingDecimal.getEffectiveRetainedDecimalPlaces() !=
+				((BigDecimalNumberRange) candidate).getEffectiveRetainedDecimalPlaces();
 	}
 
 	/**
@@ -1271,13 +1703,53 @@ public class EvitaDataTypes {
 	}
 
 	/**
+	 * Returns the text as a string literal of EvitaQL and EvitaEL: in apostrophes, with every character the grammar
+	 * does not take as it is written as an escape `StringUtils#translateEscapes` reads back - the apostrophe that would
+	 * end the literal, the backslash that would start an escape, and the control characters the grammar refuses raw.
+	 * Any other character is written as it is.
+	 *
+	 * @param text the text to write
+	 * @return the literal
+	 */
+	@Nonnull
+	private static String toStringLiteral(@Nonnull String text) {
+		final StringBuilder literal = new StringBuilder(text.length() + 2);
+		literal.append(CHAR_STRING_DELIMITER);
+		for (int i = 0; i < text.length(); i++) {
+			final char character = text.charAt(i);
+			switch (character) {
+				case '\'' -> literal.append("\\'");
+				case '\\' -> literal.append("\\\\");
+				case '\b' -> literal.append("\\b");
+				case '\f' -> literal.append("\\f");
+				case '\n' -> literal.append("\\n");
+				case '\r' -> literal.append("\\r");
+				case '\t' -> literal.append("\\t");
+				default -> {
+					if (character < ' ') {
+						// the other control characters have no escape of their own
+						literal.append("\\u00")
+							.append(HEX_DIGITS[character >> 4])
+							.append(HEX_DIGITS[character & 0xF]);
+					} else {
+						literal.append(character);
+					}
+				}
+			}
+		}
+		return literal.append(CHAR_STRING_DELIMITER).toString();
+	}
+
+	/**
 	 * Formats a serializable value for printing in EvitaQL query syntax. Produces string
 	 * representations suitable for embedding in queries, with appropriate quoting and escaping.
 	 * This method is used by query builders, logging, and debugging tools to generate readable
 	 * EvitaQL syntax from programmatic values.
 	 *
 	 * Formatting rules:
-	 * - String, Character: single-quoted, with embedded quotes escaped as `\'`
+	 * - String, Character: single-quoted, with the apostrophe escaped as `\'`, the backslash as `\\`, and the
+	 * control characters (U+0000 to U+001F) as `\b`, `\f`, `\n`, `\r`, `\t` or a Unicode escape, so that the
+	 * EvitaQL and EvitaEL parsers read the literal back as the same text
 	 * - BigDecimal: normalized to lowercase exponential notation (e.g., `2.5e8` not `2.5E+8`)
 	 * - Number: `toString()` representation
 	 * - Boolean: `true` or `false`
@@ -1299,21 +1771,11 @@ public class EvitaDataTypes {
 	public static String formatValue(
 		@Nullable Serializable value
 	) {
-		if (value instanceof String) {
-			return CHAR_STRING_DELIMITER
-				+ STRING_DELIMITER_PATTERN.matcher(
-				((String) value)
-			).replaceAll("\\\\'")
-				+ STRING_DELIMITER;
-		} else if (value instanceof Character) {
-			return CHAR_STRING_DELIMITER
-				+ STRING_DELIMITER_PATTERN.matcher(
-				((Character) value).toString()
-			).replaceAll("\\\\'")
-				+ STRING_DELIMITER;
-		} else if (
-			value instanceof BigDecimal bigDecimalValue
-		) {
+		if (value instanceof String stringValue) {
+			return toStringLiteral(stringValue);
+		} else if (value instanceof Character characterValue) {
+			return toStringLiteral(characterValue.toString());
+		} else if (value instanceof BigDecimal bigDecimalValue) {
 			// Value normalizations were taken from
 			// https://github.com/googleapis/googleapis/blob/master/google/type/decimal.proto
 			// docs from Google.
@@ -1322,12 +1784,12 @@ public class EvitaDataTypes {
 			return bigDecimalValue.toString()
 				.replace("E", "e")
 				.replace("e+", "e");
-		} else if (value instanceof Number) {
-			return value.toString();
-		} else if (value instanceof Boolean) {
-			return value.toString();
-		} else if (value instanceof Range) {
-			return value.toString();
+		} else if (value instanceof Number numberValue) {
+			return numberValue.toString();
+		} else if (value instanceof Boolean booleanValue) {
+			return booleanValue.toString();
+		} else if (value instanceof Range<?> rangeValue) {
+			return rangeValue.toString();
 		} else if (value instanceof OffsetDateTime offsetDateTime) {
 			return DateTimeFormatter
 				.ISO_OFFSET_DATE_TIME
@@ -1336,27 +1798,29 @@ public class EvitaDataTypes {
 			return DateTimeFormatter
 				.ISO_LOCAL_DATE_TIME
 				.format(localDateTime.truncatedTo(ChronoUnit.MILLIS));
-		} else if (value instanceof LocalDate) {
-			return DateTimeFormatter.ISO_LOCAL_DATE.format((TemporalAccessor) value);
+		} else if (value instanceof LocalDate localDate) {
+			return DateTimeFormatter.ISO_LOCAL_DATE.format(localDate);
 		} else if (value instanceof LocalTime localTime) {
 			return DateTimeFormatter.ISO_LOCAL_TIME
 				.format(localTime.truncatedTo(ChronoUnit.MILLIS));
-		} else if (value instanceof Locale) {
+		} else if (value instanceof Locale localeValue) {
 			return CHAR_STRING_DELIMITER
-				+ ((Locale) value).toLanguageTag()
+				+ localeValue.toLanguageTag()
 				+ CHAR_STRING_DELIMITER;
-		} else if (value instanceof Currency) {
+		} else if (value instanceof Currency currencyValue) {
 			return CHAR_STRING_DELIMITER
-				+ value.toString()
+				+ currencyValue.toString()
 				+ CHAR_STRING_DELIMITER;
-		} else if (value instanceof Enum) {
-			return value.toString();
-		} else if (value instanceof UUID) {
+		} else if (value instanceof Enum<?> enumValue) {
+			return enumValue.toString();
+		} else if (value instanceof UUID uuidValue) {
 			return CHAR_STRING_DELIMITER
-				+ value.toString()
+				+ uuidValue.toString()
 				+ CHAR_STRING_DELIMITER;
-		} else if (value instanceof Predecessor || value instanceof ReferencedEntityPredecessor) {
-			return value.toString();
+		} else if (value instanceof Predecessor predecessor) {
+			return predecessor.toString();
+		} else if (value instanceof ReferencedEntityPredecessor referencedEntityPredecessor) {
+			return referencedEntityPredecessor.toString();
 		} else if (value instanceof ExpressionNode expressionNode) {
 			return expressionNode.toString();
 		} else if (value == null) {
@@ -1405,16 +1869,29 @@ public class EvitaDataTypes {
 	 * ranges). The estimation is NOT precise and should not be relied upon for exact memory
 	 * accounting.
 	 *
+	 * **Only objects this value owns are counted.** A shared instance - a JVM singleton, an interned value, a
+	 * structure maintained elsewhere - belongs to its owner and is charged there, never here. Counting it in both
+	 * places would make the parts stop summing to the whole, which is a wrong answer rather than a cautious one.
+	 * Where an estimate is genuinely uncertain the larger reading is taken instead, so a caller is never told a
+	 * structure is cheap when it is the expensive one.
+	 *
+	 * Every object size is rounded up to the VM's allocation granularity, since a heap object always occupies a whole
+	 * number of allocation units.
+	 *
 	 * Size estimation rules (using {@link MemoryMeasuringConstants}):
 	 * - null: 0 bytes
-	 * - Arrays: base size + element reference sizes + recursive size of each element
+	 * - Arrays: header + inline element slots, plus the recursive size of each element for **reference** arrays only
+	 *   (a primitive array stores its values inline and owns nothing further)
 	 * - String: computed via `MemoryMeasuringConstants.computeStringSize()`
-	 * - Primitive wrappers: object header + primitive size
-	 * - BigDecimal: object header + constant size
-	 * - Date/time types: object header + component sizes
+	 * - Primitive wrappers: object header + primitive size, aligned
+	 * - BigDecimal: object header + field payload; an over-`long` magnitude's `BigInteger` is not included
+	 * - LocalDate / LocalTime: object header + component fields, aligned
+	 * - LocalDateTime: its own object plus the LocalDate and LocalTime it owns
+	 * - OffsetDateTime: its own object plus its LocalDateTime; the **ZoneOffset is excluded** - it is interned and
+	 *   drags the shared timezone-rules database with it, so it belongs to the JVM rather than to this value
 	 * - DateTimeRange: object header + 2 OffsetDateTime sizes + 2 longs
 	 * - NumberRange: object header + 2 number sizes + reference + int + 2 longs
-	 * - Locale, Currency, Enum: 0 (assumed flyweight/singleton)
+	 * - Locale, Currency, Enum: 0 - flyweights owned by the JVM
 	 * - UUID: object header + 2 longs
 	 * - Predecessor, ReferencedEntityPredecessor: object header + int
 	 * - ComplexDataObject, DataItem: delegates to instance's `estimateSize()` method
@@ -1427,40 +1904,50 @@ public class EvitaDataTypes {
 		if (unknownObject == null) {
 			return 0;
 		} else if (unknownObject.getClass().isArray()) {
-			final int elementSize = getElementSize(unknownObject.getClass().getComponentType());
-			int size = ARRAY_BASE_SIZE + Array.getLength(unknownObject) * elementSize;
-			for (int i = 0; i < Array.getLength(unknownObject); i++) {
-				size += EvitaDataTypes.estimateSize((Serializable) Array.get(unknownObject, i));
+			final Class<?> componentType = unknownObject.getClass().getComponentType();
+			final int length = Array.getLength(unknownObject);
+			long size = MemoryMeasuringConstants.align(ARRAY_BASE_SIZE + (long) length * getElementSize(componentType));
+			// only a reference array owns anything beyond its slots. Recursing into a PRIMITIVE array would box every
+			// element through `Array.get` and then charge that throw-away wrapper's header - 20 bytes per int on top
+			// of the 4 already counted inline, which over-reported an `int[]` by 6x
+			if (!componentType.isPrimitive()) {
+				for (int i = 0; i < length; i++) {
+					size += EvitaDataTypes.estimateSize((Serializable) Array.get(unknownObject, i));
+				}
 			}
-			return size;
+			return (int) size;
 		} else if (unknownObject instanceof String s) {
 			return computeStringSize(s);
 		} else if (unknownObject instanceof Byte) {
-			return OBJECT_HEADER_SIZE + BYTE_SIZE;
+			return (int) MemoryMeasuringConstants.align(OBJECT_HEADER_SIZE + BYTE_SIZE);
 		} else if (unknownObject instanceof Short) {
-			return OBJECT_HEADER_SIZE + SMALL_SIZE;
+			return (int) MemoryMeasuringConstants.align(OBJECT_HEADER_SIZE + SMALL_SIZE);
 		} else if (unknownObject instanceof Integer) {
-			return OBJECT_HEADER_SIZE + INT_SIZE;
+			return (int) MemoryMeasuringConstants.align(OBJECT_HEADER_SIZE + INT_SIZE);
 		} else if (unknownObject instanceof Long) {
-			return OBJECT_HEADER_SIZE + LONG_SIZE;
+			return (int) MemoryMeasuringConstants.align(OBJECT_HEADER_SIZE + LONG_SIZE);
 		} else if (unknownObject instanceof Boolean) {
-			return OBJECT_HEADER_SIZE + BYTE_SIZE;
+			return (int) MemoryMeasuringConstants.align(OBJECT_HEADER_SIZE + BYTE_SIZE);
 		} else if (unknownObject instanceof Character) {
-			return OBJECT_HEADER_SIZE + CHAR_SIZE;
+			return (int) MemoryMeasuringConstants.align(OBJECT_HEADER_SIZE + CHAR_SIZE);
 		} else if (unknownObject instanceof BigDecimal) {
-			return OBJECT_HEADER_SIZE + BIG_DECIMAL_SIZE;
+			return (int) MemoryMeasuringConstants.align(OBJECT_HEADER_SIZE + BIG_DECIMAL_SIZE);
 		} else if (unknownObject instanceof OffsetDateTime) {
-			return OBJECT_HEADER_SIZE + LOCAL_DATE_TIME_SIZE + REFERENCE_SIZE;
+			// the ZoneOffset is NOT counted: `ZoneOffset.ofTotalSeconds` interns the common offsets and each one drags
+			// the shared timezone-rules database behind it, so charging it here would bill one global structure to
+			// every timestamp. Only the reference slot pointing at it belongs to this object
+			return (int) MemoryMeasuringConstants.align(OBJECT_HEADER_SIZE + 2L * REFERENCE_SIZE)
+				+ LOCAL_DATE_TIME_SIZE;
 		} else if (unknownObject instanceof LocalDateTime) {
-			return OBJECT_HEADER_SIZE+ LOCAL_DATE_TIME_SIZE;
+			return LOCAL_DATE_TIME_SIZE;
 		} else if (unknownObject instanceof LocalDate) {
-			return OBJECT_HEADER_SIZE+ LOCAL_DATE_SIZE;
+			return (int) MemoryMeasuringConstants.align(OBJECT_HEADER_SIZE + LOCAL_DATE_SIZE);
 		} else if (unknownObject instanceof LocalTime) {
-			return OBJECT_HEADER_SIZE + LOCAL_TIME_SIZE;
+			return (int) MemoryMeasuringConstants.align(OBJECT_HEADER_SIZE + LOCAL_TIME_SIZE);
 		} else if (unknownObject instanceof DateTimeRange) {
-			return OBJECT_HEADER_SIZE
-				+ 2 * (OBJECT_HEADER_SIZE + LOCAL_DATE_TIME_SIZE + REFERENCE_SIZE)
-				+ 2 * (LONG_SIZE);
+			return (int) MemoryMeasuringConstants.align(OBJECT_HEADER_SIZE + 2L * REFERENCE_SIZE + 2L * LONG_SIZE)
+				+ 2 * ((int) MemoryMeasuringConstants.align(OBJECT_HEADER_SIZE + 2L * REFERENCE_SIZE)
+					+ LOCAL_DATE_TIME_SIZE);
 		} else if (unknownObject instanceof final NumberRange<?> numberRange) {
 			final Number innerDataType;
 			if (numberRange.getPreciseFrom() != null) {
@@ -1470,9 +1957,9 @@ public class EvitaDataTypes {
 			} else {
 				innerDataType = null;
 			}
-			return OBJECT_HEADER_SIZE
-				+ 2 * (innerDataType == null ? 0 : estimateSize(innerDataType))
-				+ REFERENCE_SIZE + INT_SIZE + 2 * (LONG_SIZE);
+			return (int) MemoryMeasuringConstants.align(
+				OBJECT_HEADER_SIZE + 3L * REFERENCE_SIZE + INT_SIZE + 2L * LONG_SIZE
+			) + 2 * (innerDataType == null ? 0 : estimateSize(innerDataType));
 		} else if (unknownObject instanceof Locale) {
 			return 0;
 		} else if (unknownObject instanceof Enum) {
@@ -1480,9 +1967,9 @@ public class EvitaDataTypes {
 		} else if (unknownObject instanceof Currency) {
 			return 0;
 		} else if (unknownObject instanceof UUID) {
-			return OBJECT_HEADER_SIZE + 2 * LONG_SIZE;
+			return (int) MemoryMeasuringConstants.align(OBJECT_HEADER_SIZE + 2L * LONG_SIZE);
 		} else if (unknownObject instanceof Predecessor || unknownObject instanceof ReferencedEntityPredecessor) {
-			return OBJECT_HEADER_SIZE + INT_SIZE;
+			return (int) MemoryMeasuringConstants.align(OBJECT_HEADER_SIZE + INT_SIZE);
 		} else if (unknownObject instanceof final ComplexDataObject complexDataObject) {
 			return REFERENCE_SIZE + complexDataObject.estimateSize();
 		} else if (unknownObject instanceof final DataItem dataItem) {

@@ -40,6 +40,7 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
@@ -283,6 +284,8 @@ public class StringUtils {
 	 * Note: if there are any numbers in passed string, a reverse conversion may not result in original string due to
 	 * an ambiguity of not knowing when to split numbers from letter or between themselves.
 	 *
+	 * Case is converted with root-locale rules, so the result never depends on the JVM default locale.
+	 *
 	 * @param s string to convert
 	 * @return string in camelCase
 	 */
@@ -292,7 +295,7 @@ public class StringUtils {
 		return Objects.requireNonNull(
 			uncapitalize(
 				words.stream()
-					.map(word -> capitalize(word.toLowerCase()))
+					.map(word -> capitalize(word.toLowerCase(Locale.ROOT)))
 					.collect(Collectors.joining())
 			)
 		);
@@ -305,6 +308,8 @@ public class StringUtils {
 	 * Note: if there are any numbers in passed string, a reverse conversion may not result in original string due to
 	 * an ambiguity of not knowing when to split numbers from letter or between themselves.
 	 *
+	 * Case is converted with root-locale rules, so the result never depends on the JVM default locale.
+	 *
 	 * @param s string to convert
 	 * @return string in PascalCase
 	 */
@@ -312,13 +317,15 @@ public class StringUtils {
 	public static String toPascalCase(@Nonnull String s) {
 		final List<String> words = splitStringWithCaseIntoWords(s);
 		return words.stream()
-			.map(word -> capitalize(word.toLowerCase()))
+			.map(word -> capitalize(word.toLowerCase(Locale.ROOT)))
 			.collect(Collectors.joining());
 	}
 
 	/**
 	 * Switches case of {@code s} to snake_case. The original {@code s} must have some other case, so that it can be
 	 * split into words.
+	 *
+	 * Case is converted with root-locale rules, so the result never depends on the JVM default locale.
 	 *
 	 * @param s string to convert
 	 * @return string in snake_case
@@ -327,13 +334,15 @@ public class StringUtils {
 	public static String toSnakeCase(@Nonnull String s) {
 		final List<String> words = splitStringWithCaseIntoWords(s);
 		return words.stream()
-			.map(String::toLowerCase)
+			.map(word -> word.toLowerCase(Locale.ROOT))
 			.collect(Collectors.joining("_"));
 	}
 
 	/**
 	 * Switches case of {@code s} to UPPER_SNAKE_CASE. The original {@code s} must have some other case, so that it can be
 	 * split into words.
+	 *
+	 * Case is converted with root-locale rules, so the result never depends on the JVM default locale.
 	 *
 	 * @param s string to convert
 	 * @return string in UPPER_SNAKE_CASE
@@ -342,13 +351,15 @@ public class StringUtils {
 	public static String toUpperSnakeCase(@Nonnull String s) {
 		final List<String> words = splitStringWithCaseIntoWords(s);
 		return words.stream()
-			.map(String::toUpperCase)
+			.map(word -> word.toUpperCase(Locale.ROOT))
 			.collect(Collectors.joining("_"));
 	}
 
 	/**
 	 * Switches case of {@code s} to kebab-case. The original {@code s} must have some other case, so that it can be
 	 * split into words.
+	 *
+	 * Case is converted with root-locale rules, so the result never depends on the JVM default locale.
 	 *
 	 * @param s string to convert
 	 * @return string in kebab-case
@@ -357,7 +368,7 @@ public class StringUtils {
 	public static String toKebabCase(@Nonnull String s) {
 		final List<String> words = splitStringWithCaseIntoWords(s);
 		return words.stream()
-			.map(String::toLowerCase)
+			.map(word -> word.toLowerCase(Locale.ROOT))
 			.collect(Collectors.joining("-"));
 	}
 

@@ -29,9 +29,10 @@ import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
 import io.evitadb.core.transaction.memory.TransactionalLayerProducer;
 import io.evitadb.core.transaction.memory.TransactionalStateProducer;
 import io.evitadb.core.transaction.memory.TransactionalObjectVersion;
+import io.evitadb.core.transaction.memory.WarmUpSavepoint;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.Assert;
-import io.evitadb.utils.CollectionUtils;
+import io.evitadb.utils.VMLayout;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 
@@ -41,7 +42,9 @@ import javax.annotation.concurrent.ThreadSafe;
 import java.io.Serial;
 import java.io.Serializable;
 import java.util.*;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
+import java.util.function.ToLongFunction;
 
 import static io.evitadb.core.transaction.Transaction.getTransactionalLayerMaintainer;
 import static io.evitadb.core.transaction.Transaction.getTransactionalMemoryLayerIfExists;
@@ -134,6 +137,53 @@ public class TransactionalMap<K, V> implements Map<K, V>,
 	}
 
 	/**
+	 * Returns the heap this map occupies, in bytes — the decorator itself plus the backing map, its bucket table,
+	 * one node per entry, and whatever the two sizers decide the keys and values are worth.
+	 *
+	 * The keys and values are the caller's to price because only the caller knows whether this map owns them. The
+	 * same {@link io.evitadb.index.bitmap.TransactionalBitmap} can sit in a map and be referenced from elsewhere, and
+	 * a key is frequently the very instance the owning index also holds as a field — pricing it in both places would
+	 * count one object twice. Return `0` from a sizer for anything this map merely borrows.
+	 *
+	 * The per-transaction {@link MapChanges} layer is deliberately **not** counted: it belongs to the transaction
+	 * that created it, not to this map, and it disappears on commit or rollback.
+	 *
+	 * See {@link MapHeapSize} for the one place the figure is an inference rather than a measurement — the bucket
+	 * table of a map created pre-sized above its eventual content.
+	 *
+	 * @param keySizer   prices one key, or returns `0` when this map does not own it
+	 * @param valueSizer prices one value, or returns `0` when this map does not own it
+	 * @return the owned heap footprint in bytes, including alignment padding
+	 */
+	public long getHeapSizeInBytes(
+		@Nonnull ToLongFunction<? super K> keySizer,
+		@Nonnull ToLongFunction<? super V> valueSizer
+	) {
+		final VMLayout layout = VMLayout.current();
+		// id + mapDelegate/valueType/transactionalLayerWrapper slots. `valueType` addresses a Class object, which
+		// the JVM owns for the lifetime of its class loader, and the wrapper is a lambda shared with nobody but
+		// still only a reference here - both contribute their slot alone
+		return layout.sizeOfObject(Long.BYTES + 3L * layout.referenceSize())
+			+ getDelegateHeapSizeInBytes(keySizer, valueSizer);
+	}
+
+	/**
+	 * Returns the heap of the backing map alone — everything {@link #getHeapSizeInBytes} counts except this
+	 * decorator's own object, which the tests assert separately because a JOL walk of the decorator dies on the
+	 * lambda in {@link #transactionalLayerWrapper}.
+	 *
+	 * @param keySizer   prices one key, or returns `0` when this map does not own it
+	 * @param valueSizer prices one value, or returns `0` when this map does not own it
+	 * @return the heap footprint of the backing map in bytes
+	 */
+	long getDelegateHeapSizeInBytes(
+		@Nonnull ToLongFunction<? super K> keySizer,
+		@Nonnull ToLongFunction<? super V> valueSizer
+	) {
+		return MapHeapSize.sizeOf(this.mapDelegate, keySizer, valueSizer);
+	}
+
+	/**
 	 * {@inheritDoc}
 	 *
 	 * Creates a new {@link MapChanges} diff layer. If the value type is a {@link TransactionalLayerProducer},
@@ -146,6 +196,19 @@ public class TransactionalMap<K, V> implements Map<K, V>,
 		return this.valueType == null ?
 			new MapChanges<>(this.mapDelegate) :
 			new MapChanges<K, V>(this.mapDelegate, (Class) this.valueType, this.transactionalLayerWrapper);
+	}
+
+	/**
+	 * The delegate branch mutates the backing `HashMap` in place, so a whole-state pre-image would be a deep copy of
+	 * the accumulated base map — the rollback cliff the journal strategy exists to avoid. It journals PER OPERATION
+	 * instead, through {@link WarmUpMapJournal}, which records the single entry each write overwrites (value plus
+	 * presence) before applying it.
+	 *
+	 * @return always `true` — see above
+	 */
+	@Override
+	public boolean supportsWarmUpRollback() {
+		return true;
 	}
 
 	/**
@@ -198,45 +261,6 @@ public class TransactionalMap<K, V> implements Map<K, V>,
 			}
 		} else {
 			return this.mapDelegate;
-		}
-	}
-
-	/**
-	 * Produces a new map snapshot that includes all committed changes, letting the caller decide how each value is
-	 * committed (see {@link MapChanges.ValueMerger}). This is what makes a **pruned** commit possible: a map whose
-	 * values are expensive to rebuild can carry the ones this transaction never touched across the version boundary by
-	 * reference and merge only the rest, while the key delta of the diff layer (and the layer bookkeeping of removed
-	 * values) is still applied by the ordinary code path.
-	 *
-	 * Unlike the {@link TransactionalLayerProducer} contract method this one is **not** routed through
-	 * {@link TransactionalLayerMaintainer#getStateCopyWithCommittedChanges(TransactionalStateProducer)}, so the caller
-	 * must dispose of this map's own diff layer itself — with
-	 * {@link TransactionalLayerMaintainer#removeTransactionalMemoryLayerIfExists(TransactionalLayerCreator)}, never
-	 * with {@link #removeLayer(TransactionalLayerMaintainer)}, which would descend into every value and undo the very
-	 * walk the prune avoids. A forgotten disposal is reported by
-	 * {@link TransactionalLayerMaintainer#verifyLayerWasFullySwept()} rather than silently dropping changes.
-	 *
-	 * @param layer              this map's diff layer, or `null` when the key set did not change this transaction
-	 * @param transactionalLayer the maintainer resolving committed state
-	 * @param valueMerger        resolves the committed value of every surviving key
-	 * @return the committed map
-	 */
-	@Nonnull
-	public Map<K, V> createCopyWithMergedTransactionalMemory(
-		@Nullable MapChanges<K, V> layer,
-		@Nonnull TransactionalLayerMaintainer transactionalLayer,
-		@Nonnull MapChanges.ValueMerger<K, V> valueMerger
-	) {
-		if (layer != null) {
-			return layer.createMergedMap(transactionalLayer, valueMerger);
-		} else {
-			// no key changed this transaction - the delegate map is the key set, only the values need resolving
-			final Map<K, V> copy = CollectionUtils.createHashMap(this.mapDelegate.size());
-			for (final Entry<K, V> entry : this.mapDelegate.entrySet()) {
-				final K key = entry.getKey();
-				copy.put(key, valueMerger.mergeSurviving(key, entry.getValue()));
-			}
-			return copy;
 		}
 	}
 
@@ -320,6 +344,7 @@ public class TransactionalMap<K, V> implements Map<K, V>,
 	public V put(K key, @Nullable V value) {
 		final MapChanges<K, V> layer = Transaction.getOrCreateTransactionalMemoryLayer(this);
 		if (layer == null) {
+			WarmUpMapJournal.journalSlotIfOpen(this.mapDelegate, key);
 			return this.mapDelegate.put(key, value);
 		} else {
 			return layer.put(key, value);
@@ -330,8 +355,16 @@ public class TransactionalMap<K, V> implements Map<K, V>,
 	@Override
 	public V remove(@Nullable Object key) {
 		Assert.notNull(key, "Null keys are not supported in transactional maps!");
+		// with no diff layer open yet the delegate IS the current state, so an absent key is settled there and the
+		// removal stays a pure read: a layer opened for it would change nothing, yet the commit would still rebuild
+		// the whole map from it instead of handing the delegate over
+		if (getTransactionalMemoryLayerIfExists(this) == null && !this.mapDelegate.containsKey(key)) {
+			return null;
+		}
 		final MapChanges<K, V> layer = Transaction.getOrCreateTransactionalMemoryLayer(this);
 		if (layer == null) {
+			//noinspection unchecked
+			WarmUpMapJournal.journalSlotIfOpen(this.mapDelegate, (K) key);
 			return this.mapDelegate.remove(key);
 		} else {
 			return layer.remove(key);
@@ -342,6 +375,14 @@ public class TransactionalMap<K, V> implements Map<K, V>,
 	public void putAll(@Nonnull Map<? extends K, ? extends V> t) {
 		final MapChanges<K, V> layer = Transaction.getOrCreateTransactionalMemoryLayer(this);
 		if (layer == null) {
+			final WarmUpSavepoint savepoint = WarmUpSavepoint.getIfOpen();
+			if (savepoint != null) {
+				// one inverse per key rather than a copy of the whole map: the argument bounds the work, and the base
+				// map this writes into is the large accumulated structure a whole-map capture would clone per entity
+				for (final Entry<? extends K, ? extends V> entry : t.entrySet()) {
+					WarmUpMapJournal.journalSlot(savepoint, this.mapDelegate, entry.getKey());
+				}
+			}
 			this.mapDelegate.putAll(t);
 		} else {
 			for (Entry<? extends K, ? extends V> entry : t.entrySet()) {
@@ -354,6 +395,9 @@ public class TransactionalMap<K, V> implements Map<K, V>,
 	public void clear() {
 		final MapChanges<K, V> layer = Transaction.getOrCreateTransactionalMemoryLayer(this);
 		if (layer == null) {
+			// the one place a whole-map pre-image is right: the operation itself is O(N), so a copy of the same order
+			// changes no complexity, and a per-key inverse would push one journal entry per surviving entry instead
+			WarmUpMapJournal.journalWholeMapIfOpen(this.mapDelegate);
 			this.mapDelegate.clear();
 		} else {
 			layer.cleanAll(
@@ -368,7 +412,8 @@ public class TransactionalMap<K, V> implements Map<K, V>,
 	public Set<K> keySet() {
 		final MapChanges<K, V> layer = getTransactionalMemoryLayerIfExists(this);
 		if (layer == null) {
-			return this.mapDelegate.keySet();
+			return WarmUpSavepoint.getIfOpen() == null ?
+				this.mapDelegate.keySet() : WarmUpMapJournal.keySet(this.mapDelegate);
 		} else {
 			return new TransactionalMemoryKeySet<>(layer, this, getTransactionalLayerMaintainer());
 		}
@@ -379,7 +424,8 @@ public class TransactionalMap<K, V> implements Map<K, V>,
 	public Collection<V> values() {
 		final MapChanges<K, V> layer = getTransactionalMemoryLayerIfExists(this);
 		if (layer == null) {
-			return this.mapDelegate.values();
+			return WarmUpSavepoint.getIfOpen() == null ?
+				this.mapDelegate.values() : WarmUpMapJournal.values(this.mapDelegate);
 		} else {
 			return new TransactionalMemoryValues<>(layer, this, getTransactionalLayerMaintainer());
 		}
@@ -390,9 +436,42 @@ public class TransactionalMap<K, V> implements Map<K, V>,
 	public Set<Entry<K, V>> entrySet() {
 		final MapChanges<K, V> layer = getTransactionalMemoryLayerIfExists(this);
 		if (layer == null) {
-			return this.mapDelegate.entrySet();
+			return WarmUpSavepoint.getIfOpen() == null ?
+				this.mapDelegate.entrySet() : WarmUpMapJournal.entrySet(this.mapDelegate);
 		} else {
 			return new TransactionalMemoryEntrySet<>(layer, this);
+		}
+	}
+
+	/**
+	 * Walks every entry of the map, handing each to `action`.
+	 *
+	 * **Overridden to stay allocation-free outside a transaction**, which the {@link Map} default is not. That default
+	 * iterates {@link #entrySet()}, and a {@link java.util.HashMap} allocates its `keySet` / `values` / `entrySet` view
+	 * on first request and then **caches it in the map** - so every accessor a flush path happens to reach a map
+	 * through parks one more permanent object on that map, for the lifetime of the index holding it. Sixteen bytes is
+	 * nothing until it is multiplied by the half-million indexes a large catalog carries. Delegating straight to the
+	 * backing map's own `forEach`, which walks its table, allocates nothing and reaches exactly the same entries in
+	 * exactly the same order.
+	 *
+	 * Inside a transaction the diff layer is the source of truth and there is no such walk to delegate to, so the
+	 * transactional entry set is iterated exactly as the default would - a view built fresh per call and owned by
+	 * nobody. That branch is equivalent to enumerating this map any other way, and not merely similar:
+	 * {@link TransactionalMemoryKeySet} and {@link TransactionalMemoryValues} both build a
+	 * {@link TransactionalMemoryEntrySet} iterator internally and project one side out of it, so all three
+	 * enumerations are the same walk over the same {@link MapChanges}.
+	 *
+	 * @param action invoked once per entry with its key and value
+	 */
+	@Override
+	public void forEach(@Nonnull BiConsumer<? super K, ? super V> action) {
+		final MapChanges<K, V> layer = getTransactionalMemoryLayerIfExists(this);
+		if (layer == null) {
+			this.mapDelegate.forEach(action);
+		} else {
+			for (final Entry<K, V> entry : new TransactionalMemoryEntrySet<>(layer, this)) {
+				action.accept(entry.getKey(), entry.getValue());
+			}
 		}
 	}
 

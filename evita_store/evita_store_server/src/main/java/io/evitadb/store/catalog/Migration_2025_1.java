@@ -188,8 +188,10 @@ public interface Migration_2025_1 {
 				bootstrapStorageSettings,
 				bootstrapStorageSettings
 			);
+			// the upgrade folder was created empty just above, so nothing in it carries a prefix yet - its bootstrap
+			// file is named after the catalog, as it always was
 			final BootstrapWriteOnlyFileHandle targetBootstrapHandle = DefaultCatalogPersistenceService.createBootstrapWriteOnlyHandle(
-				catalogName, bootstrapStorageSettings, targetPath
+				catalogName, catalogName, bootstrapStorageSettings, targetPath
 			);
 		) {
 			targetBootstrapHandle.checkAndExecute(

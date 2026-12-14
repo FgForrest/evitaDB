@@ -45,7 +45,7 @@ import java.util.Objects;
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
-public class UpsertAttributeMutation extends AttributeSchemaEvolvingMutation {
+public final class UpsertAttributeMutation extends AttributeSchemaEvolvingMutation {
 	@Serial private static final long serialVersionUID = 4274174996930002364L;
 	@Nonnull private final Serializable value;
 
@@ -97,7 +97,7 @@ public class UpsertAttributeMutation extends AttributeSchemaEvolvingMutation {
 		if (existingValue == null) {
 			// create new attribute value
 			return new AttributeValue(this.attributeKey, this.value);
-		} else if (!Objects.equals(existingValue.value(), this.value) || existingValue.dropped()) {
+		} else if (EvitaDataTypes.storedValueDiffers(existingValue.value(), this.value) || existingValue.dropped()) {
 			// update attribute version (we changed it) and return mutated value
 			return new AttributeValue(existingValue.version() + 1, this.attributeKey, this.value);
 		} else {

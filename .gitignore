@@ -97,6 +97,11 @@ mcp-jdwp-inspector.log
 /.claude/settings.local.json
 /.claude/agent-memory/**
 
+### Python bytecode
+# Written whenever a skill script such as kryo-bwc-audit/audit.py is imported; it is rebuilt from the
+# source on demand, so a tracked copy only goes stale.
+__pycache__/
+
 ### Eclipse JDTLS
 
 */**/.project
@@ -115,6 +120,9 @@ mcp-jdwp-inspector.log
 /data/*
 /**/evita-server-certificates/*
 /evita_server/logs
+# The server writes `logs/` relative to its working directory, so launching it from the reactor
+# root (as the benchmark scripts do) drops one here rather than under /evita_server.
+/logs/
 /evita_test/evita_functional_tests/export/*
 /evita_test/evita_functional_tests/data/*
 /logs/
@@ -133,3 +141,17 @@ mcp-jdwp-inspector.log
 /docs/
 /.claude/scheduled_tasks.lock
 /.codex-sandbox-proxy/
+# In-flight plans are working notes, not deliverables - see .claude/rules/adr.md.
+# Folders tracked before this convention stay tracked; git-ignore does not untrack.
+/specifications/
+
+# The trigram spike package is working-tree scratch from the #1454 measurement campaign: written to
+# answer one question, not maintained, not part of the build's contract. Ignored so that `git add -A`
+# cannot sweep it in - the same reason /specifications/ is ignored. Note this covers the trigram
+# sub-package only; the rest of io/evitadb/spike/ is tracked project tooling.
+# A spike that graduates into evidence an open issue depends on is force-added (`git add -f`) and
+# then stays tracked, since git-ignore does not untrack - the three ValueDedup* classes are that case.
+/evita_test/evita_performance_tests/src/main/java/io/evitadb/spike/trigram/
+
+# Per-user state of the OpenIDEA IDE plugin
+.openidea/

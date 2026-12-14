@@ -64,6 +64,7 @@ module evita.engine {
 	exports io.evitadb.core.traffic;
 	exports io.evitadb.core.transaction;
 	exports io.evitadb.core.transaction.conflict;
+	exports io.evitadb.core.transaction.engine;
 	exports io.evitadb.core.transaction.memory;
 	exports io.evitadb.core.transaction.stage.mutation;
 	exports io.evitadb.index;
@@ -77,8 +78,8 @@ module evita.engine {
 	exports io.evitadb.index.invertedIndex;
 	exports io.evitadb.index.hierarchy;
 	exports io.evitadb.index.hierarchy.predicate;
-	exports io.evitadb.index.list;
 	exports io.evitadb.index.map;
+	exports io.evitadb.index.membership;
 	exports io.evitadb.index.price;
 	exports io.evitadb.index.price.model;
 	exports io.evitadb.index.price.model.priceRecord;
@@ -87,6 +88,10 @@ module evita.engine {
 	exports io.evitadb.index.reference;
 	exports io.evitadb.index.facet;
 	exports io.evitadb.index.mutation;
+	// the store's protocol migration reuses the shared row demotion and isWrittenVirtually of
+	// VirtualReferencePartitionWriter
+	exports io.evitadb.index.mutation.local to evita.store.server;
+	exports io.evitadb.index.usage;
 	exports io.evitadb.spi.store.catalog.chunk;
 	exports io.evitadb.spi.store.catalog.header;
 	exports io.evitadb.spi.store.catalog.header.model;
@@ -123,6 +128,7 @@ module evita.engine {
 	requires evita.query;
 
 	requires jdk.jfr;
+	requires com.github.benmanes.caffeine;
 	requires com.carrotsearch.hppc;
 	requires com.esotericsoftware.kryo;
 	requires net.bytebuddy;

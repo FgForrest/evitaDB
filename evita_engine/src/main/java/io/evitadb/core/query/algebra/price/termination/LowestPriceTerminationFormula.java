@@ -28,6 +28,7 @@ import com.carrotsearch.hppc.IntObjectMap;
 import com.carrotsearch.hppc.ObjectContainer;
 import com.carrotsearch.hppc.cursors.ObjectCursor;
 import io.evitadb.api.query.require.QueryPriceMode;
+import io.evitadb.api.requestResponse.data.PricesContract;
 import io.evitadb.core.cache.payload.FlattenedFormula;
 import io.evitadb.core.cache.payload.FlattenedFormulaWithFilteredPricesAndFilteredOutRecords;
 import io.evitadb.core.cache.payload.FlattenedFormulaWithFilteredPricesForHistogram;
@@ -117,6 +118,8 @@ public class LowestPriceTerminationFormula extends AbstractCacheableFormula impl
 	private final Predicate<PriceRecordContract> individualPricePredicate;
 	/**
 	 * Comparator used for selecting the lowest price for each entity id among all prices for different inner record ids.
+	 * Records it considers equal are told apart by
+	 * {@link #winsTieOnSellingPrice(PriceRecordContract, PriceRecordContract)}.
 	 */
 	private final Comparator<PriceRecordContract> priceRecordComparator;
 	/**
@@ -448,6 +451,9 @@ public class LowestPriceTerminationFormula extends AbstractCacheableFormula impl
 		);
 	}
 
+	/**
+	 * @return keys of entities with a variant representative that satisfies the filter
+	 */
 	@Nonnull
 	@Override
 	protected Bitmap computeInternal() {
@@ -521,7 +527,7 @@ public class LowestPriceTerminationFormula extends AbstractCacheableFormula impl
 							"Price for entity with PK " + entityId + " unexpectedly not found!"
 						);
 
-						// locate the lowest price of entity id that passes the filter
+						// Test the range against any representative and emit the lowest overall.
 						boolean anyPriceMatchesTheFilter = false;
 						PriceRecordContract lowestPrice = null;
 						final ObjectContainer<PriceRecordContract> values = entityInnerRecordPrice.values();
@@ -530,8 +536,16 @@ public class LowestPriceTerminationFormula extends AbstractCacheableFormula impl
 							// test whether inner entity price matches the filter
 							anyPriceMatchesTheFilter = anyPriceMatchesTheFilter ||
 								this.sellingPricePredicate.test(innerRecordPrice);
-							if (lowestPrice == null || this.priceRecordComparator.compare(innerRecordPrice, lowestPrice) < 0) {
+							if (lowestPrice == null) {
 								lowestPrice = innerRecordPrice;
+							} else {
+								// the amount decides; only an exact tie pays for the price id / inner record id check,
+								// which makes the selection independent of the hash map iteration order
+								final int byAmount = this.priceRecordComparator.compare(innerRecordPrice, lowestPrice);
+								if (byAmount < 0 ||
+									(byAmount == 0 && winsTieOnSellingPrice(innerRecordPrice, lowestPrice))) {
+									lowestPrice = innerRecordPrice;
+								}
 							}
 						}
 						// PERFORMANCE-BUDGET CRITICAL: histogram drain — runs only on the histogram
@@ -582,7 +596,7 @@ public class LowestPriceTerminationFormula extends AbstractCacheableFormula impl
 			// hot path above can rely on a non-empty bitmap and skip the corresponding guards.
 			this.filteredPriceRecords = new ResolvedFilteredPriceRecords();
 			if (this.collectPerInnerRecordPrices) {
-				// allocate a fresh empty instance — must not alias the shared `FilteredPriceRecords.EMPTY`
+				// allocate a fresh empty instance — must not alias the shared `ResolvedFilteredPriceRecords.EMPTY`
 				// singleton because the histogram cache writer subsequently invokes `prepareForFlattening()`
 				// on this side-output, which would race across concurrent empty-input histogram queries
 				this.perInnerRecordPriceRecords = new ResolvedFilteredPriceRecords();
@@ -590,6 +604,33 @@ public class LowestPriceTerminationFormula extends AbstractCacheableFormula impl
 			this.recordsFilteredOutByPredicate = EmptyBitmap.INSTANCE;
 			return EmptyBitmap.INSTANCE;
 		}
+	}
+
+	/**
+	 * Decides whether `candidate` replaces `incumbent` as the selling price of the entity when both sell for the same
+	 * amount in the queried price mode: the lower {@link PriceRecordContract#priceId()} wins, then the lower
+	 * {@link PriceRecordContract#innerRecordId()}. Without it the selection among tied records would follow the
+	 * iteration order of the per-entity hash map, whose order is seeded per instance - and the discount sorting pairs
+	 * the reference price with the inner record of the selected record, so a different pick changes the order of the
+	 * result.
+	 *
+	 * The prefetch selection uses {@link PricesContract#isBetterByPriceIdThenInnerRecordId(int, int, int, int)}
+	 * when candidates tie at indexed precision in the query price mode. A record without an inner record uses id
+	 * `0`, which the tie-break treats as missing. Both engine routes represent each inner record by its lowest indexed
+	 * net price, breaking ties by price id (see `EntityPrices`). When a validity moment is specified, they use the
+	 * valid quote. Legacy stored quotes with overlapping validity can yield different representatives.
+	 *
+	 * @param candidate the record examined now
+	 * @param incumbent the record selected so far, selling for the same amount as `candidate`
+	 * @return `true` when `candidate` takes the place of `incumbent`
+	 */
+	private static boolean winsTieOnSellingPrice(
+		@Nonnull PriceRecordContract candidate,
+		@Nonnull PriceRecordContract incumbent
+	) {
+		return PricesContract.isBetterByPriceIdThenInnerRecordId(
+			candidate.priceId(), candidate.innerRecordId(), incumbent.priceId(), incumbent.innerRecordId()
+		);
 	}
 
 	@Override

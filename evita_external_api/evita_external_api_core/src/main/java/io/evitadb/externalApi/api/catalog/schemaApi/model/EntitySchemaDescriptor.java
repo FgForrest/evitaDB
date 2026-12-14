@@ -284,9 +284,9 @@ public interface EntitySchemaDescriptor extends VersionedDescriptor, NamedSchema
 	PropertyDescriptor CONFLICT_RESOLUTION = PropertyDescriptor.builder()
 		.name("conflictResolution")
 		.description("""
-			The transaction conflict resolution declared at the entity level. A `null` value means the entity inherits
-			the conflict resolution resolved for the catalog (and ultimately the engine default); a non-null value
-			overrides that default for this entity collection.
+			The transaction conflict resolution declared at the entity level. Has a value only when the collection
+			declares a policy. Otherwise the collection inherits the policy resolved for the catalog, which can
+			come from the engine default.
 			""")
 		.type(nullableRef(ConflictResolutionDescriptor.THIS))
 		.build();
