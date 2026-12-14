@@ -5,7 +5,7 @@ updated: 2026-12-14 16:50
 status: accepted
 kind: fix
 issues: [2296]
-prs: []
+prs: [2299]
 areas: [.github/workflows]
 supersedes: [2026-09-15-release-branch-pushes-as-a-github-app]
 superseded-by: []
