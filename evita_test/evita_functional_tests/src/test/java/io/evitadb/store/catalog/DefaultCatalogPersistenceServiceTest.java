@@ -1827,7 +1827,7 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 			final CorruptedRecordException cause = assertInstanceOf(CorruptedRecordException.class, failure.getCause());
 			assertTrue(cause.getMessage().contains("Invalid checksum"), cause.getMessage());
 			assertTrue(failure.getMessage().contains(cause.getMessage()), failure.getMessage());
-			assertTrue(failure.getMessage().contains("older than 2025.2"), failure.getMessage());
+			assertTrue(failure.getMessage().contains("older than 2025.4"), failure.getMessage());
 			assertTrue(failure.getMessage().contains("evitaDB 2026.x release first"), failure.getMessage());
 			assertArrayEquals(corruptedBytes, Files.readAllBytes(bootstrapFile));
 		}

@@ -56,6 +56,7 @@ import io.evitadb.exception.ObsoleteStorageProtocolException;
 import io.evitadb.spi.store.catalog.persistence.PersistenceService;
 import io.evitadb.store.catalog.OfflineCatalogImages;
 import io.evitadb.store.catalog.model.CatalogBootstrap;
+import io.evitadb.store.offsetIndex.exception.CorruptedRecordException;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.ExceptionUtils;
@@ -64,7 +65,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -122,7 +122,8 @@ import static io.evitadb.test.TestTags.QUERY;
 /**
  * This test verifies that data stored in older versions of evitaDB are still readable by the current version.
  *
- * The 2025.6 catalog is refused at protocol 3 while the engine starts and reports it as unavailable.
+ * The 2025.1 catalog with a 53-byte bootstrap record and the 2025.6 protocol-3 catalog are refused while the engine
+ * starts and reports them as unavailable.
  * The supported datasets reach the current protocol through the migration converting the single-owner partitions of
  * the filtering-only references into registry rows, so the test also verifies the conversion: the catalog header on
  * disk is of the current protocol, the converted references hold registry rows, the owners a `referenceHaving` query
@@ -165,7 +166,7 @@ public class EvitaBackwardCompatibilityTest implements EvitaTestSupport {
 	 * to 9 (`Migration_2026_3`), which re-keys every persisted `AttributeCardinalityIndex` onto the canonical form its
 	 * value tree keys on and converts the single-owner reference partitions into registry rows. The 2026.1 dataset
 	 * reaches protocol 9 through the earlier steps as well. A dataset at protocol 1 to 3 is refused instead, which
-	 * {@link #shouldRefuseCatalogAtObsoleteStorageProtocol()} covers.
+	 * {@link #shouldRefuseCatalogAtObsoleteStorageProtocol(String)} covers.
 	 *
 	 * @param version the release whose dataset is loaded
 	 * @throws IOException if the dataset cannot be downloaded or unpacked
@@ -286,21 +287,22 @@ public class EvitaBackwardCompatibilityTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Loads the dataset published by 2025.6, whose catalog is at storage protocol 3. This version does not upgrade
-	 * protocols 1 to 3: the engine still starts, reports the catalog as corrupted and refuses sessions on it, and the
-	 * refusal names a 2026.x release as the intermediate upgrade step.
+	 * Loads an obsolete dataset. The engine starts, reports the catalog as corrupted and refuses sessions on it.
+	 * Both the old bootstrap format and protocol 3 require a 2026.x release as the intermediate upgrade step.
 	 *
+	 * @param version the release whose dataset is loaded
 	 * @throws IOException if the dataset cannot be downloaded or unpacked
 	 */
-	@Test
-	@DisplayName("refuses the catalog of the 2025.6 release written at storage protocol 3")
-	void shouldRefuseCatalogAtObsoleteStorageProtocol() throws IOException {
-		final Path targetDirectory = unpackDataset("2025.6");
+	@ParameterizedTest(name = "{0}")
+	@ValueSource(strings = {"2025.1", "2025.6"})
+	@DisplayName("refuses catalogs with obsolete bootstrap or storage formats")
+	void shouldRefuseCatalogAtObsoleteStorageProtocol(@Nonnull String version) throws IOException {
+		final Path targetDirectory = unpackDataset(version);
 
-		log.info("Starting Evita over the obsolete catalog of 2025.6");
+		log.info("Starting Evita over the obsolete catalog of {}", version);
 		final TestPaths testPaths = createTestPaths("EvitaBackwardCompatibilityTest");
 		try {
-			assertObsoleteCatalogRefused(createConfiguration(targetDirectory, testPaths));
+			assertObsoleteCatalogRefused(createConfiguration(targetDirectory, testPaths), version);
 		} finally {
 			cleanupTestPaths(testPaths);
 		}
@@ -398,22 +400,32 @@ public class EvitaBackwardCompatibilityTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Verifies that the engine finishes startup and refuses sessions on the published protocol-3 catalog.
+	 * Verifies that the engine finishes startup and refuses sessions on the obsolete catalog.
 	 *
-	 * @param configuration the configuration pointing to the unpacked 2025.6 dataset
+	 * @param configuration the configuration pointing to the unpacked dataset
+	 * @param version       the release whose dataset is loaded
 	 */
-	private static void assertObsoleteCatalogRefused(@Nonnull EvitaConfiguration configuration) {
+	private static void assertObsoleteCatalogRefused(
+		@Nonnull EvitaConfiguration configuration, @Nonnull String version
+	) {
+		final boolean oldBootstrap = "2025.1".equals(version);
+		final Class<? extends Throwable> expectedType = oldBootstrap ?
+			CorruptedRecordException.class : ObsoleteStorageProtocolException.class;
 		try (final Evita evita = new Evita(configuration)) {
 			final CompletionException loadFailure = assertThrows(
 				CompletionException.class, evita::waitUntilFullyInitialized
 			);
-			final ObsoleteStorageProtocolException refusal = assertInstanceOf(
-				ObsoleteStorageProtocolException.class, ExceptionUtils.unwrapCompletionWrappers(loadFailure)
+			final Throwable refusal = assertInstanceOf(
+				expectedType, ExceptionUtils.unwrapCompletionWrappers(loadFailure)
 			);
-			assertTrue(refusal.getPrivateMessage().contains("storage protocol 3"), refusal.getPrivateMessage());
-			assertTrue(
-				refusal.getPrivateMessage().contains("evitaDB 2026.x release first"), refusal.getPrivateMessage()
-			);
+			final String message = refusal.getMessage();
+			if (oldBootstrap) {
+				assertTrue(message.contains("older than 2025.4"), message);
+			} else {
+				assertTrue(message.contains("storage protocol 3"), message);
+				assertTrue(message.contains("written by evitaDB 2025.7.0 or older"), message);
+			}
+			assertTrue(message.contains("evitaDB 2026.x release first"), message);
 
 			assertTrue(evita.isActive());
 			final SystemStatus status = evita.management().getSystemStatus();
@@ -424,10 +436,7 @@ public class EvitaBackwardCompatibilityTest implements EvitaTestSupport {
 			final CatalogCorruptedException sessionFailure = assertThrows(
 				CatalogCorruptedException.class, () -> evita.createReadOnlySession(catalogName)
 			);
-			assertInstanceOf(
-				ObsoleteStorageProtocolException.class,
-				ExceptionUtils.unwrapCompletionWrappers(sessionFailure.getCause())
-			);
+			assertInstanceOf(expectedType, ExceptionUtils.unwrapCompletionWrappers(sessionFailure.getCause()));
 		}
 	}
 

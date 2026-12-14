@@ -1496,7 +1496,7 @@ public class DefaultCatalogPersistenceService
 				);
 			} catch (CorruptedRecordException ex) {
 				throw new CorruptedRecordException(
-					ex.getMessage() + " The file may also be a bootstrap written by evitaDB older than 2025.2, " +
+					ex.getMessage() + " The file may also be a bootstrap written by evitaDB older than 2025.4, " +
 						"which this version no longer reads. Open such a catalog with an evitaDB 2026.x release first.",
 					ex
 				);
@@ -5947,7 +5947,7 @@ public class DefaultCatalogPersistenceService
 		if (initialProtocol >= 1 && initialProtocol <= 3) {
 			throw new ObsoleteStorageProtocolException(
 				"Catalog `" + catalogHeader.catalogName() + "` uses storage protocol " + initialProtocol +
-					", written by evitaDB 2025.7 or older. Open it with an evitaDB 2026.x release first so that " +
+					", written by evitaDB 2025.7.0 or older. Open it with an evitaDB 2026.x release first so that " +
 					"release can upgrade it.",
 				"Catalog `" + catalogHeader.catalogName() + "` uses obsolete storage protocol " + initialProtocol +
 					". Open it with an evitaDB 2026.x release first."

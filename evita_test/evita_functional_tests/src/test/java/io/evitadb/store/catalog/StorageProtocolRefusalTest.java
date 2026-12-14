@@ -150,6 +150,9 @@ class StorageProtocolRefusalTest implements EvitaTestSupport {
 		final ObsoleteStorageProtocolException refusal = assertRefused(configuration, "evitaDB 2026.x release first");
 
 		assertTrue(refusal.getPrivateMessage().contains("storage protocol " + protocol), refusal.getPrivateMessage());
+		assertTrue(
+			refusal.getPrivateMessage().contains("written by evitaDB 2025.7.0 or older"), refusal.getPrivateMessage()
+		);
 		assertTrue(refusal.getPublicMessage().contains("storage protocol " + protocol), refusal.getPublicMessage());
 		assertTrue(refusal.getPublicMessage().contains("evitaDB 2026.x release first"), refusal.getPublicMessage());
 		assertEquals(before, storedFiles(folder), "every byte must be kept");
