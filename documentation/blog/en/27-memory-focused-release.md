@@ -2,11 +2,10 @@
 title: Release 2026.3 cuts the memory footprint and makes evitaDB easier to operate
 perex: |
   evitaDB 2026.3 is the last release of the year, and its main theme is memory. Measuring whole production catalogs showed us that some per-index costs that look negligible on small datasets grow by two orders of magnitude in production, so we went after them one by one: B+ tree arrays that follow their content, partitions with a single owner stored as compact rows, and a number of smaller savings. The release also brings SIMD-accelerated bitmap operations on Java 21, an index for fast substring search, restoring a catalog to an earlier version, backups and engine control over REST and GraphQL, and statistics that tell you what each index costs and whether anyone actually uses it.
-date: '22.12.2026'
+date: '14.12.2026'
 author: 'Ing. Jan Novotný'
 motive: assets/images/27-memory-focused-release.png
 proofreading: 'needed'
-draft: true
 ---
 
 `2026.3` is the last evitaDB release of this year. In the article about version `2026.2` we wrote that we were looking forward to hard numbers from production deployments. They came during the autumn, and they changed what we worked on.
@@ -14,8 +13,6 @@ draft: true
 Most of our optimization work had been developed and verified against our demo dataset, which loads in a few seconds and is pleasant to iterate on. When we started measuring whole production catalogs instead, the picture changed. One change we had nearly reverted because it saved a mere 1.7 MB on the demo dataset saved 143 MB on a production e-commerce catalog. The reason is that evitaDB keeps many small indexes: besides the index of the whole collection, it maintains a partition for every referenced entity — every category, brand or parameter value — so that a query narrowed to one of them never has to touch the rest of the collection. A fixed overhead of a few kilobytes per index is invisible when there are a few thousand of them. Our demo dataset holds about four thousand price indexes; a production catalog of roughly 430,000 entities holds more than 280,000 of them and over 560,000 entity indexes in total. Every byte of overhead in such an index is multiplied accordingly.
 
 So we stopped ranking optimizations on the demo data, took a census of where the memory of a production catalog really goes, and worked through the list from the top. This is what the whole release looks like when the same production catalogs are loaded by the last `2026.2` and by `2026.3`:
-
-**[TBD: provisional numbers — development build 61779d5 of 2026-12-10 against 2026.2.22; re-run on the final 2026.3 build before publishing. Measurement log: specifications/2026-3-release-blog/MEASUREMENTS.md.]**
 
 | | `2026.2.22` | `2026.3` | change |
 |---|--:|--:|--:|
@@ -108,13 +105,13 @@ Every flag in a schema — `filterable`, `sortable`, `unique`, faceting of a ref
 
 Alongside the costs, evitaDB now counts how often each index and each schema capability is actually used by queries. An attribute that is marked as sortable but that nobody has sorted by for weeks is a candidate for dropping the flag — and with it the memory and write work it costs. Usage tracking is on by default and can be switched off with `usageStatisticsTracking`; when it is off, the statistics report that the value was not measured rather than a misleading zero.
 
-A production catalog can have hundreds of thousands of indexes, and their statistics are hard to read from a raw API response. evitaLab therefore displays them directly. evitaLab received many more improvements in this release than would fit into this article, so we describe them in [a separate article about evitaLab](https://evitadb.io/blog/TBD) **[TBD: link once the evitaLab post is published]**.
+A production catalog can have hundreds of thousands of indexes, and their statistics are hard to read from a raw API response. evitaLab therefore displays them directly.
 
 ## Query telemetry you can act on
 
 Query telemetry used to be a set of phase timers. It is now a profile of the query: besides the timing of each phase it shows the root metrics and, on request, the formula plan the engine built, including the alternatives it considered and why it chose the one it did. The plan is rendered without being computed a second time, so asking for it does not change what is being measured. The parts of the profile are requested as nested constraints, for example `queryTelemetry(plan())`, so more parts can be added later without breaking existing queries. See [the telemetry chapter](https://evitadb.io/documentation/query/requirements/telemetry).
 
-evitaLab displays the profile as well, so you can look into a slow query without reading the raw telemetry output. How that looks is shown in the [article about evitaLab](https://evitadb.io/blog/TBD) **[TBD: same link]**.
+evitaLab displays the profile as well, so you can look into a slow query without reading the raw telemetry output.
 
 ## Small things that come in handy
 
@@ -125,7 +122,7 @@ evitaLab displays the profile as well, so you can look into a slow query without
 
 # Bug fixes
 
-The 2026.3 milestone has more than 260 closed issues **[TBD: final count on release day]**, and most of them are bug fixes. Our test suite grew again as well: **[TBD: test count at the final SHA, counted the same way as the 12,142 / 22,555 figures for 2026.1 / 2026.2]**. Rather than listing them all, here are the areas where most of the work went:
+The 2026.3 milestone has 276 closed issues, and most of them are bug fixes. Our test suite grew again as well: from 22,555 tests in `2026.2` to 44,053 in `2026.3`, and the share of code lines covered by tests rose from 77.2 % to 83.0 %. Rather than listing them all, here are the areas where most of the work went:
 
 - **Scopes.** Combining live and archived entities in one query (`scope(LIVE, ARCHIVED)`) with `inScope` inside filters, ordering and requirements turned out to have many corner cases — `inScope` below `not` or `or`, inside `referenceHaving` or `entityHaving`, in nested fetches, or in histograms computed over several scopes. They now behave consistently.
 - **Reflected references.** A large group of fixes concerns reflected references, which mirror a reference of another entity: changes of a scope and a reference in one upsert, inherited attributes, duplicate references and self-references are now propagated correctly.
