@@ -29,6 +29,8 @@ import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingCaptureRe
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.io.Serial;
+import java.io.Serializable;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.Objects;
@@ -69,7 +71,8 @@ public record QueryContainer(
 	int ioFetchedSizeBytes,
 	@Nonnull int[] primaryKeys,
 	@Nullable String finishedWithError
-) implements TrafficRecording, TrafficRecordingWithLabels {
+) implements TrafficRecording, TrafficRecordingWithLabels, Serializable {
+	@Serial private static final long serialVersionUID = 4655948801639174415L;
 
 	public QueryContainer(
 		@Nonnull UUID sessionId,

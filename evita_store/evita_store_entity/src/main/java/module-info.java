@@ -28,6 +28,7 @@
 module evita.store.entity {
 
 	exports io.evitadb.store.entity;
+	exports io.evitadb.store.entity.exception to evita.store.traffic;
 	exports io.evitadb.store.entity.service;
 	exports io.evitadb.store.entity.serializer;
 

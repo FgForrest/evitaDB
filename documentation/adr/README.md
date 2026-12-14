@@ -33,6 +33,7 @@ filename date that disagrees with `date:`.
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
+| 2026-12-14 | [Stamp every traffic recording container and query constraint with its serialVersionUID, and refuse recordings that predate the stamps](2026-12-14-versioned-traffic-recording-format.md) | feature | accepted | #2139, PR #2311 |
 | 2026-12-14 | [Release a new release branch through a dispatch from CI Master, never through the push that creates it](2026-12-14-dispatch-ci-release-for-a-new-release-branch.md) | fix | accepted | #2296, PR #2299 |
 | 2026-12-14 | [Build the release notes from the release pull request and let the model write only the prose, spliced in by a script](2026-12-14-release-notes-prose-spliced-by-script.md) | infrastructure | accepted | PR #2301 |
 | 2026-12-14 | [A query proven empty is still checked, but over empty stand-ins only, and its remaining cost against 2026.2 is accepted](2026-12-14-empty-query-check-reads-no-data.md) | optimization | accepted | #2275, PR #2285, PR #2286, PR #2287 |
