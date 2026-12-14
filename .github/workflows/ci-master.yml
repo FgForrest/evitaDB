@@ -24,14 +24,12 @@ jobs:
     permissions:
       # Checkout only. The release-branch pushes below authenticate as the
       # release bot GitHub App (see "Mint release bot token"), never as
-      # GITHUB_TOKEN, so this job needs no content write permission of its own.
+      # GITHUB_TOKEN, so this job needs no write permission of its own.
       contents: read
-      # Only for dispatching CI Release branch after creating a new release
-      # branch (see "Create release branch").
-      actions: write
     outputs:
       released_version: ${{ steps.release_version.outputs.version }}
       release_branch: ${{ steps.release_branch.outputs.branch }}
+      release_branch_created: ${{ steps.create_branch.outputs.created }}
 
     runs-on: ubuntu-latest
 
@@ -140,21 +138,15 @@ jobs:
         fi
 
     - name: Create release branch
+      id: create_branch
       if: steps.check_branch.outputs.exists == 'false'
       env:
         RELEASE_BRANCH: ${{ steps.release_branch.outputs.branch }}
-        GH_TOKEN: ${{ github.token }}
       run: |
         git checkout -b "$RELEASE_BRANCH"
         git push origin "$RELEASE_BRANCH"
+        echo "created=true" >> $GITHUB_OUTPUT
         echo "Created new release branch: $RELEASE_BRANCH"
-        # The push above does not start CI Release branch. GitHub evaluates the
-        # `paths` filter of a push that creates a branch against the commits the
-        # push brings in, and a new release branch points at a commit master
-        # already has, so there are none and the filter matches nothing. A
-        # workflow_dispatch created with GITHUB_TOKEN does start a run.
-        gh workflow run ci-release.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_BRANCH"
-        echo "Dispatched CI Release branch on $RELEASE_BRANCH"
 
     - name: Update release branch
       if: steps.check_branch.outputs.exists == 'true'
@@ -177,4 +169,27 @@ jobs:
     # brings in the merged commits, which match the `paths` filter of
     # ci-release.yml. Never dispatch it after a fast-forward: the release
     # would build, and try to publish, twice. Only a newly created branch is
-    # dispatched (see "Create release branch").
+    # dispatched (job "dispatch-release" below).
+
+  dispatch-release:
+    # The push that creates a release branch does not start CI Release branch.
+    # GitHub evaluates the `paths` filter of such a push against the commits it
+    # brings in, and a new release branch points at a commit master already
+    # has, so there are none and the filter matches nothing. A workflow_dispatch
+    # created with GITHUB_TOKEN does start a run. This is a job of its own so
+    # that `actions: write` stays out of the build job, whose third-party
+    # actions receive the job's GITHUB_TOKEN through their default inputs.
+    needs: build
+    if: needs.build.outputs.release_branch_created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+    - name: Dispatch CI Release branch
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_BRANCH: ${{ needs.build.outputs.release_branch }}
+      run: |
+        gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/ci-release.yml/dispatches" \
+          -f ref="$RELEASE_BRANCH"
+        echo "Dispatched CI Release branch on $RELEASE_BRANCH"

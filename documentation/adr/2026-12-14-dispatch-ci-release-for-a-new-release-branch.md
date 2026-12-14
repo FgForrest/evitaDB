@@ -1,7 +1,7 @@
 ---
 title: Dispatch CI Release when CI Master creates a release branch, and sign with maven-gpg-plugin 3.2
 date: 2026-12-14
-updated: 2026-12-14 13:22
+updated: 2026-12-14 13:35
 status: accepted
 kind: fix
 issues: [2292]
@@ -14,8 +14,7 @@ relates: [2026-08-02-ci-release-pipeline-patch-versioning-fix]
 
 # Dispatch CI Release when CI Master creates a release branch, and sign with maven-gpg-plugin 3.2
 
-`CI Master branch` dispatches `CI Release branch` with `gh workflow run` right after it creates a new `release_*`
-branch. A fast-forward of an existing release branch still starts `CI Release branch` through its own push trigger
+`CI Master branch` dispatches `CI Release branch` right after it creates a new `release_*` branch. A fast-forward of an existing release branch still starts `CI Release branch` through its own push trigger
 and is never dispatched. The release profile signs with `maven-gpg-plugin` 3.2.8 instead of 1.6.
 
 ## Why
@@ -52,8 +51,9 @@ because the push would also fire and the release would build twice. That holds f
 
 ### Option A — dispatch only after creating a branch (chosen)
 
-`Create release branch` runs `gh workflow run ci-release.yml --ref "$RELEASE_BRANCH"` after its push, with the job's
-`GITHUB_TOKEN` and `actions: write`. A `workflow_dispatch` created by `GITHUB_TOKEN` starts a run, unlike a push by it.
+A job of its own, `dispatch-release`, runs after `build` only when `Create release branch` created the branch, and
+calls the workflow dispatch API for `ci-release.yml` on that branch with `GITHUB_TOKEN`. A `workflow_dispatch` created
+by `GITHUB_TOKEN` starts a run, unlike a push by it.
 
 - **Pros:** the `paths` filter keeps its meaning for every push that does bring in commits; the dispatch sits in the
   one step whose push can never start the workflow, so the two triggers cannot both fire.
@@ -81,8 +81,13 @@ protects something. The plugin bump is what setup-java v6 documents as required.
 
 ## Key technical details
 
-- `.github/workflows/ci-master.yml` — `Create release branch` dispatches; `Update release branch` must never dispatch.
-  The job's `actions: write` exists only for that dispatch; the pushes still authenticate as the release bot App.
+- `.github/workflows/ci-master.yml` — job `dispatch-release` dispatches after `Create release branch`, signalled by
+  the `release_branch_created` output; `Update release branch` must never lead to a dispatch. The dispatch is a job of
+  its own because a job's permissions apply to its `GITHUB_TOKEN` as a whole, and the build job's third-party actions
+  receive that token through their default inputs (`actions/setup-java` has `token: ${{ github.token }}`). The
+  dispatch job holds only `actions: write`, has no checkout and runs no third-party action; the build job keeps
+  `contents: read`, and its pushes still authenticate as the release bot App. It calls the dispatch endpoint directly
+  through `gh api`, which needs only `actions: write`.
 - The dispatch relies on GitHub never starting a path-filtered workflow for a push that brings in no commits. If
   GitHub ever changes that, a new minor would build twice; the second run would resolve the next patch version.
 - `pom.xml`, profile `release-sign-artifacts` — `maven-gpg-plugin` 3.2.8 reads `MAVEN_GPG_PASSPHRASE`, the variable
