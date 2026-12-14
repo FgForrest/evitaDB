@@ -9,7 +9,7 @@ prs: [2299]
 areas: [.github/workflows]
 supersedes: [2026-09-15-release-branch-pushes-as-a-github-app]
 superseded-by: []
-relates: [2026-08-02-ci-release-pipeline-patch-versioning-fix]
+relates: [2026-08-02-ci-release-pipeline-patch-versioning-fix, 2026-12-14-release-notes-prose-spliced-by-script]
 ---
 
 # Release a new release branch through a dispatch from CI Master, never through the push that creates it
