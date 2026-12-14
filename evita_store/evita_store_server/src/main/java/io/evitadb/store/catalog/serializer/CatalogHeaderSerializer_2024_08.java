@@ -41,6 +41,8 @@ import java.util.Map;
 /**
  * This {@link Serializer} implementation reads/writes {@link CatalogHeader} from/to binary format.
  *
+ * @deprecated Retain this reader while a supported catalog or retained version can contain records with this
+ *             `serialVersionUID`, and remove it only after a migration rewrites those records.
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
 @Deprecated(since = "2024.9", forRemoval = true)

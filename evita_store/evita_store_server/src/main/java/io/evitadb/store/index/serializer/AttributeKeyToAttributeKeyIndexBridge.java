@@ -36,7 +36,8 @@ import javax.annotation.Nonnull;
  * This interface exists only to keep the backward compatibility with the serialized data that might contain
  * {@link AttributeKey} in places where now {@link AttributeIndexKey} is expected.
  *
- * @deprecated temporal utility for migration purposes
+ * @deprecated Retain this bridge while supported or retained index parts can contain plain attribute keys,
+ *             which a migration must rewrite under the current `serialVersionUID` before removal.
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025
  */
 @Deprecated(since = "2025.7", forRemoval = true)
@@ -50,8 +51,8 @@ public interface AttributeKeyToAttributeKeyIndexBridge {
 	 * @return the reconstructed {@link AttributeIndexKey} instance
 	 * @throws GenericEvitaInternalError if the decompressed key is not of type {@link AttributeIndexKey}
 	 *                                   or {@link AttributeKey}
-	 * @deprecated this method should be removed when we can be sure there is no serialized data in the wild that
-	 * 		       AttributeKey in stored indexes, new correct data type is AttributeIndexKey
+	 * @deprecated Retain this method while supported or retained index parts can contain plain attribute keys,
+	 *             which a migration must rewrite under the current `serialVersionUID` before removal.
 	 */
 	@Deprecated(since = "2025.7", forRemoval = true)
 	@Nonnull

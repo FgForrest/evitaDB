@@ -67,9 +67,8 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * Verifies that a catalog header carrying a storage protocol no migration starts from - one newer than the protocol
- * this version writes, or the development protocol 7 or 8 of 2026.3 - is refused when the storage format is verified,
- * rather than read again and again, and that the refused open keeps every byte of the catalog and leaves nothing open
- * or scheduled.
+ * this version writes, an obsolete protocol (1–3), or a 2026.3 development protocol (7 or 8) - is refused during
+ * storage format verification. A refused open preserves every byte and leaves nothing open or scheduled.
  *
  * **The image.** Each image is written by the engine - a catalog holding no reference, so no migration can fail on
  * anything but the protocol - and its catalog header and bootstrap record are then stamped with the protocols of the
@@ -136,6 +135,24 @@ class StorageProtocolRefusalTest implements EvitaTestSupport {
 			refusal.getPrivateMessage()
 		);
 		assertEquals(before, storedFiles(catalogFolder(configuration, CATALOG)), "every byte must be kept");
+	}
+
+	/** Refuses old catalog header protocols even if the bootstrap carries a supported protocol. */
+	@ParameterizedTest(name = "protocol {0}")
+	@ValueSource(ints = {1, 2, 3})
+	@DisplayName("obsolete protocols are refused without changing any byte")
+	void shouldRefuseObsoleteProtocolsWithoutWriting(int protocol) {
+		final EvitaConfiguration configuration = writeImage("obsolete" + protocol);
+		stamp(configuration, CATALOG, protocol, RELEASED_PROTOCOL);
+		final Path folder = catalogFolder(configuration, CATALOG);
+		final SortedMap<String, StoredFile> before = storedFiles(folder);
+
+		final ObsoleteStorageProtocolException refusal = assertRefused(configuration, "evitaDB 2026.x release first");
+
+		assertTrue(refusal.getPrivateMessage().contains("storage protocol " + protocol), refusal.getPrivateMessage());
+		assertTrue(refusal.getPublicMessage().contains("storage protocol " + protocol), refusal.getPublicMessage());
+		assertTrue(refusal.getPublicMessage().contains("evitaDB 2026.x release first"), refusal.getPublicMessage());
+		assertEquals(before, storedFiles(folder), "every byte must be kept");
 	}
 
 	/** Refuses the two unsupported development formats before any write or publication. */

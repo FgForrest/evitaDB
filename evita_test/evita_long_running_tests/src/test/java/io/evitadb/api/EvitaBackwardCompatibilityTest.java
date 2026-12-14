@@ -50,15 +50,19 @@ import io.evitadb.api.statistics.IndexBrowseCriteria;
 import io.evitadb.api.statistics.IndexBrowseOrdering;
 import io.evitadb.api.statistics.IndexBrowseResult;
 import io.evitadb.core.Evita;
+import io.evitadb.core.exception.CatalogCorruptedException;
 import io.evitadb.dataType.Scope;
+import io.evitadb.exception.ObsoleteStorageProtocolException;
 import io.evitadb.spi.store.catalog.persistence.PersistenceService;
 import io.evitadb.store.catalog.OfflineCatalogImages;
 import io.evitadb.store.catalog.model.CatalogBootstrap;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.utils.CollectionUtils;
+import io.evitadb.utils.ExceptionUtils;
 import io.evitadb.utils.FileUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -78,7 +82,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -90,6 +93,7 @@ import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.CompletionException;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -106,7 +110,9 @@ import static io.evitadb.api.query.QueryConstraints.referenceHaving;
 import static io.evitadb.api.query.QueryConstraints.require;
 import static io.evitadb.api.query.QueryConstraints.scope;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static io.evitadb.test.TestTags.CONTRACT;
@@ -115,7 +121,8 @@ import static io.evitadb.test.TestTags.QUERY;
 /**
  * This test verifies that data stored in older versions of evitaDB are still readable by the current version.
  *
- * Every dataset reaches the current storage protocol through the migration converting the single-owner partitions of
+ * The 2025.6 catalog is refused at protocol 3 while the engine starts and reports it as unavailable.
+ * The supported datasets reach the current protocol through the migration converting the single-owner partitions of
  * the filtering-only references into registry rows, so the test also verifies the conversion: the catalog header on
  * disk is of the current protocol, the converted references hold registry rows, the owners a `referenceHaving` query
  * answers for their targets are those the entity bodies name, and an engine restarted over the converted catalog
@@ -125,6 +132,7 @@ import static io.evitadb.test.TestTags.QUERY;
  */
 @Slf4j
 @Tag(CONTRACT)
+@DisplayName("Released catalog storage compatibility")
 @Tag(QUERY)
 public class EvitaBackwardCompatibilityTest implements EvitaTestSupport {
 	private static final String DIRECTORY = "evita-backward-compatibility";
@@ -140,12 +148,6 @@ public class EvitaBackwardCompatibilityTest implements EvitaTestSupport {
 	 * How many disagreements with the entity bodies a failure lists at most.
 	 */
 	private static final int MAX_FINDINGS = 40;
-	/**
-	 * The datasets written by a release older than 2025.7, whose referenced-type entity indexes keep target primary
-	 * keys in their own primary-key bitmap - see {@link #checkFilteringOnlyPartitions} for what that does to the
-	 * answers.
-	 */
-	private static final Set<String> DATASETS_WITH_TARGET_KEYED_TYPE_INDEXES = Set.of("2025.1", "2025.3", "2025.6");
 	private Path mainDirectory;
 
 	@BeforeEach
@@ -164,11 +166,11 @@ public class EvitaBackwardCompatibilityTest implements EvitaTestSupport {
 	// already at protocol 6 (Migration_2026_2 took it there), so loading it here is the only coverage that actually
 	// runs Migration_2026_3 — which re-keys every persisted AttributeCardinalityIndex onto the canonical form its
 	// value tree keys on, whose storage part changed serialVersionUID in the same change, and converts the
-	// single-owner reference partitions into registry rows. The older fixtures reach protocol 9 too, but by chaining
-	// through every earlier step; this one starts adjacent to it.
+	// single-owner reference partitions into registry rows. The 2026.1 fixture reaches protocol 9 through the
+	// earlier steps as well.
 	@ParameterizedTest
 	@ValueSource(
-		strings = {"2025.1", "2025.3", "2025.6", "2026.1", "2026.2"}
+		strings = {"2025.6", "2026.1", "2026.2"}
 	)
 	void verifyBackwardCompatibilityTo(String version) throws IOException {
 		final Path targetDirectory = this.mainDirectory.resolve(version);
@@ -240,6 +242,10 @@ public class EvitaBackwardCompatibilityTest implements EvitaTestSupport {
 			)
 			.build();
 		try {
+			if ("2025.6".equals(version)) {
+				assertObsoleteCatalogRefused(configuration);
+				return;
+			}
 			final String catalogName;
 			final PartitionCheck converted;
 			try (final Evita evita = new Evita(configuration)) {
@@ -317,16 +323,6 @@ public class EvitaBackwardCompatibilityTest implements EvitaTestSupport {
 					version + ": a shared index object must be checked exactly when the catalog holds one: " +
 						converted
 				);
-				if (DATASETS_WITH_TARGET_KEYED_TYPE_INDEXES.contains(version)) {
-					// the characterized loss of owners must show up - once it does not, the type index bitmap no
-					// longer holds target keys and the dataset belongs among the strictly checked ones
-					assertTrue(
-						converted.diminishedAnswers() > 0,
-						version + ": no checked target answered fewer owners than its bodies name, although the " +
-							"catalog was written before 2025.7 - its referenced-type entity indexes no longer keep " +
-							"target primary keys, so check its answers strictly: " + converted
-					);
-				}
 			}
 
 			// a restart on the same folder loads the catalog as it is - its header is of the current protocol, which
@@ -342,16 +338,49 @@ public class EvitaBackwardCompatibilityTest implements EvitaTestSupport {
 			}
 			log.info(
 				"{}: storage protocol {} on disk; filtering-only references {}; registry rows {} {}; shared index " +
-					"objects {} {}; targets checked {} ({} registry rows, {} shared index objects, {} answered fewer " +
-					"owners than the bodies name); restart without a migration answered the same",
+					"objects {} {}; targets checked {} ({} registry rows, {} shared index objects), and restart " +
+					"without a migration answered the same",
 				version, PersistenceService.STORAGE_PROTOCOL_VERSION, converted.filteringOnlyReferences(),
 				converted.registryRowCount(), converted.registryRows(),
 				converted.partitionObjectCount(), converted.partitionObjects(),
-				converted.owners().size(), converted.checkedRowTargets(), converted.checkedObjectTargets(),
-				converted.diminishedAnswers()
+				converted.owners().size(), converted.checkedRowTargets(), converted.checkedObjectTargets()
 			);
 		} finally {
 			cleanupTestPaths(testPaths);
+		}
+	}
+
+	/**
+	 * Verifies that the engine finishes startup and refuses sessions on the published protocol-3 catalog.
+	 *
+	 * @param configuration the configuration pointing to the unpacked 2025.6 dataset
+	 */
+	private static void assertObsoleteCatalogRefused(@Nonnull EvitaConfiguration configuration) {
+		try (final Evita evita = new Evita(configuration)) {
+			final CompletionException loadFailure = assertThrows(
+				CompletionException.class, evita::waitUntilFullyInitialized
+			);
+			final ObsoleteStorageProtocolException refusal = assertInstanceOf(
+				ObsoleteStorageProtocolException.class, ExceptionUtils.unwrapCompletionWrappers(loadFailure)
+			);
+			assertTrue(refusal.getPrivateMessage().contains("storage protocol 3"), refusal.getPrivateMessage());
+			assertTrue(
+				refusal.getPrivateMessage().contains("evitaDB 2026.x release first"), refusal.getPrivateMessage()
+			);
+
+			assertTrue(evita.isActive());
+			final SystemStatus status = evita.management().getSystemStatus();
+			assertEquals(0, status.catalogsActive());
+			assertEquals(1, status.catalogsCorrupted());
+			final String catalogName = evita.getCatalogNames().stream().findFirst().orElseThrow();
+			assertEquals(CatalogState.CORRUPTED, evita.getCatalogState(catalogName).orElseThrow());
+			final CatalogCorruptedException sessionFailure = assertThrows(
+				CatalogCorruptedException.class, () -> evita.createReadOnlySession(catalogName)
+			);
+			assertInstanceOf(
+				ObsoleteStorageProtocolException.class,
+				ExceptionUtils.unwrapCompletionWrappers(sessionFailure.getCause())
+			);
 		}
 	}
 
@@ -367,9 +396,7 @@ public class EvitaBackwardCompatibilityTest implements EvitaTestSupport {
 	 *   with a single-owner partition and one with a shared partition are both checked wherever the reference has
 	 *   one - the owners `referenceHaving(reference, entityPrimaryKeyInSet(target))` answers equal the owners whose
 	 *   bodies reference the target. A target of a managed entity type that exists in no scope is not asked about: the
-	 *   query drops a reference to a missing managed entity by design, while its partition stays. On a dataset written
-	 *   before 2025.7 ({@link #DATASETS_WITH_TARGET_KEYED_TYPE_INDEXES}) the answer is characterized instead: it must
-	 *   be a subset of those owners, and the targets answering fewer owners are counted.
+	 *   query drops a reference to a missing managed entity by design, while its partition stays.
 	 * - The reference type index holds one registry row per partition with a single owner, as its
 	 *   {@link IndexCardinality#virtualPartitionCountIfKnown()} reports.
 	 * - The collection holds one index object per partition with several owners, covering exactly them, as an index
@@ -396,8 +423,6 @@ public class EvitaBackwardCompatibilityTest implements EvitaTestSupport {
 		final List<String> findings = new ArrayList<>(8);
 		int checkedRowTargets = 0;
 		int checkedObjectTargets = 0;
-		int diminishedAnswers = 0;
-		final boolean targetKeyedTypeIndexes = DATASETS_WITH_TARGET_KEYED_TYPE_INDEXES.contains(version);
 		try (final EvitaSessionContract session = evita.createReadOnlySession(catalogName)) {
 			for (final String entityType : new TreeSet<>(session.getAllEntityTypes())) {
 				final SealedEntitySchema schema = session.getEntitySchemaOrThrowException(entityType);
@@ -436,23 +461,7 @@ public class EvitaBackwardCompatibilityTest implements EvitaTestSupport {
 							final List<Integer> answered = ownersByQuery(
 								session, entityType, referenceName, scope, target, expected.size()
 							);
-							if (targetKeyedTypeIndexes) {
-								// catalogs written by 2025.6 or earlier keep TARGET primary keys in the
-								// REFERENCED_ENTITY_TYPE index's own primary-key bitmap; since 2025.7 (commit
-								// ee0def7167, #906) the bitmap holds partition primary keys, and no migration rewrites
-								// it - so the superset post-processor of `EntityPrimaryKeyInSetTranslator` ANDs the
-								// translated partition keys with target keys, which can only remove owners from the
-								// answer
-								if (!new HashSet<>(expected).containsAll(answered)) {
-									wrongAnswers.add(
-										"target " + target + ": the query answered the owners " + answered + ", not " +
-											"a subset of the owners the bodies name " + expected + " - " +
-											describeTarget(session, referenceSchema, target, bodyOwners, objects)
-									);
-								} else if (answered.size() < expected.size()) {
-									diminishedAnswers++;
-								}
-							} else if (!expected.equals(answered)) {
+							if (!expected.equals(answered)) {
 								wrongAnswers.add(
 									"target " + target + ": the query answered the owners " + answered + ", the " +
 										"bodies name " + expected + " - " +
@@ -519,8 +528,7 @@ public class EvitaBackwardCompatibilityTest implements EvitaTestSupport {
 			);
 		}
 		return new PartitionCheck(
-			filteringOnlyReferences, registryRows, partitionObjects, owners, checkedRowTargets, checkedObjectTargets,
-			diminishedAnswers
+			filteringOnlyReferences, registryRows, partitionObjects, owners, checkedRowTargets, checkedObjectTargets
 		);
 	}
 
@@ -1056,8 +1064,6 @@ public class EvitaBackwardCompatibilityTest implements EvitaTestSupport {
 	 *                                row
 	 * @param checkedObjectTargets    how many checked targets are referenced by several owners - kept as a shared
 	 *                                index object
-	 * @param diminishedAnswers       how many checked targets the query answered with fewer owners than the bodies
-	 *                                name - always `0` on a strictly checked dataset, which fails on any such answer
 	 */
 	private record PartitionCheck(
 		@Nonnull List<String> filteringOnlyReferences,
@@ -1065,8 +1071,7 @@ public class EvitaBackwardCompatibilityTest implements EvitaTestSupport {
 		@Nonnull SortedMap<String, Integer> partitionObjects,
 		@Nonnull SortedMap<String, List<Integer>> owners,
 		int checkedRowTargets,
-		int checkedObjectTargets,
-		int diminishedAnswers
+		int checkedObjectTargets
 	) {
 
 		/**
@@ -1104,8 +1109,7 @@ public class EvitaBackwardCompatibilityTest implements EvitaTestSupport {
 				", partitionObjects=" + this.partitionObjects +
 				", checkedTargets=" + this.owners.size() +
 				", checkedRowTargets=" + this.checkedRowTargets +
-				", checkedObjectTargets=" + this.checkedObjectTargets +
-				", diminishedAnswers=" + this.diminishedAnswers + '}';
+				", checkedObjectTargets=" + this.checkedObjectTargets + '}';
 		}
 	}
 

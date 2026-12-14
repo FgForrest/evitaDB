@@ -34,7 +34,8 @@ import lombok.RequiredArgsConstructor;
  * This {@link Serializer} implementation reads/writes {@link ReferenceKey} from/to binary format.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
- * @deprecated This serializer is deprecated and should not be used.
+ * @deprecated Retain this reader while a supported catalog, retained version or replayable mutation can
+ *             contain keys with this `serialVersionUID`, and remove it only after a migration rewrites those records.
  */
 @Deprecated(since = "2025.7", forRemoval = true)
 @RequiredArgsConstructor

@@ -38,8 +38,10 @@ import java.util.stream.Collectors;
 
 /**
  * This {@link Serializer} implementation reads/writes {@link EntityCollectionFileHeader} from/to binary format.
- * TOBEDONE #538 - Remove this class in the future.
+ * Retained collection headers and headers left behind after a collection is dropped can use this format.
  *
+ * @deprecated Retain this reader while a supported catalog or retained version can contain records with this
+ *             `serialVersionUID`, and remove it only after a migration rewrites those records.
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
 @Deprecated(since = "2024.7", forRemoval = true)

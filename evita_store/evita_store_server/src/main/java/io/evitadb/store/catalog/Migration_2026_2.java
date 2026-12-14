@@ -44,7 +44,6 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexSt
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.FilterIndexStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.SortIndexStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.schema.EntitySchemaStoragePart;
-import io.evitadb.store.catalog.Migration_2025_6.NoChangeHeaderInfoSupplier;
 import io.evitadb.store.model.header.CollectionFileReference;
 import io.evitadb.store.model.header.EntityCollectionFileHeader;
 import io.evitadb.store.model.reference.LogFileRecordReference;
@@ -126,9 +125,8 @@ import java.util.function.Supplier;
  * by an earlier migration step is detected by its `null` inline carrier and left untouched. This makes the eager
  * rewrite the single point of eviction, so no stale inline bitmaps survive to resurface at runtime.
  *
- * The shape follows {@link Migration_2025_6#upgradeFromStorageProtocolVersion_3_to_4} (the inline index-part rewrite
- * analogue), not the WAL-rewrite {@link Migration_2026_1}: per collection, re-key the affected filter parts, flush the
- * collection, then bump the catalog header to protocol 6. Crash-safety is inherited from the dispatch loop in
+ * This migration re-keys the affected filter parts and flushes each collection before publishing the catalog
+ * header at protocol 6. Crash-safety is inherited from the dispatch loop in
  * `DefaultCatalogPersistenceService.verifyAndUpgradeStorageFormat` — the header stays at 5 until the post-upgrade
  * action commits 6, so an interrupted upgrade simply re-runs. The same property makes the `BigDecimal` scaling abort
  * safely: if a stored value does not fit `int` at the schema's `indexedDecimalPlaces` (`NumberUtils.convertToInt` throws
@@ -241,9 +239,8 @@ public interface Migration_2026_2 {
 				// evict the legacy inline entity-id bitmaps into a sibling EntityIdsStoragePart and rewrite
 				// the manifest in the modern bitmap-less form. A native 2026.1 (protocol 5) manifest is read
 				// by the backward-compatible serializer, which populates the inline carrier — a non-null
-				// carrier is the precise "still inline" signal. A manifest already evicted by an earlier
-				// migration step (e.g. Migration_2025_6) is read by the modern serializer, reports a null
-				// carrier, and is left untouched so its existing sibling part is not clobbered.
+				// carrier is the precise "still inline" signal. A manifest already written in the modern
+				// layout reports a null carrier, so its existing sibling part is preserved.
 				final Bitmap inlineEntityIds = indexPart.getEntityIds();
 				if (inlineEntityIds != null) {
 					collectionStoragePartService.putStoragePart(

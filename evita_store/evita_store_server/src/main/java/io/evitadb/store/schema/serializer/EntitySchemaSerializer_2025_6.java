@@ -52,11 +52,11 @@ import java.util.Set;
 import static io.evitadb.store.schema.serializer.EntitySchemaSerializer.readScopeSet;
 
 /**
- * This {@link Serializer} implementation reads/writes {@link EntitySchema} from/to binary format.
+ * Reads legacy {@link EntitySchema} records that stored {@link SortableAttributeCompoundSchema} before those
+ * entries became {@link EntitySortableAttributeCompoundSchema} records.
  *
- * @deprecated when {@link EntitySortableAttributeCompoundSchema} were introduced in `2025.7` version, this class
- *             became obsolete because {@link EntitySchema} now contains map of {@link EntitySortableAttributeCompoundSchemaContract}
- *             instead of {@link SortableAttributeCompoundSchema} and the serialization mechanism
+ * @deprecated Retain this reader while a supported catalog or retained version can contain records with this
+ *             `serialVersionUID`, and remove it only after a migration rewrites those records.
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
 @Deprecated(since = "2025.7", forRemoval = true)

@@ -84,7 +84,6 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.entity.PricesStorag
 import io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIdsStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexStoragePart;
-import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexStoragePartDeprecated;
 import io.evitadb.store.entity.EntityFactory;
 import io.evitadb.store.entity.EntityStoragePartConfigurer;
 import io.evitadb.store.index.IndexStoragePartConfigurer;
@@ -1116,23 +1115,6 @@ public class DefaultEntityCollectionPersistenceService
 			awaitingDeletionBytes,
 			totalBytes - currentFileBytes - awaitingDeletionBytes
 		);
-	}
-
-	@Nonnull
-	@Override
-	public OptionalInt fetchLastAssignedInternalPriceIdFromGlobalIndex(long catalogVersion, int entityIndexId) {
-		return ofNullable(
-			this.storagePartPersistenceService.getStoragePart(
-				catalogVersion,
-				entityIndexId,
-				EntityIndexStoragePart.class
-			)
-		)
-			.filter(EntityIndexStoragePartDeprecated.class::isInstance)
-			.map(EntityIndexStoragePartDeprecated.class::cast)
-			.stream()
-			.mapToInt(EntityIndexStoragePartDeprecated::getInternalPriceIdSequence)
-			.findFirst();
 	}
 
 	@Override

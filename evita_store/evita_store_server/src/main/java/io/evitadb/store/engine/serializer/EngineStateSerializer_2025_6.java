@@ -42,7 +42,8 @@ import java.time.OffsetDateTime;
  * This serializer handles the old format where {@link LogFileRecordReference} did not include a cumulative checksum
  * field. It creates references with `cumulativeChecksum = 0L`.
  *
- * @deprecated introduced with #1062 and could be removed later when no version prior to 2026.1 is used
+ * @deprecated Retain this reader while a supported engine directory can contain state with this
+ *             `serialVersionUID`, and remove it only after a migration rewrites that state.
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
 @Deprecated(since = "2026.1", forRemoval = true)

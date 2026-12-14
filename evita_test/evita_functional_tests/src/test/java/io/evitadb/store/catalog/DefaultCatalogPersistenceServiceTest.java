@@ -101,6 +101,7 @@ import io.evitadb.store.kryo.ObservableOutputKeeper;
 import io.evitadb.store.model.header.CollectionFileReference;
 import io.evitadb.store.model.header.EntityCollectionFileHeader;
 import io.evitadb.store.model.reference.LogFileRecordReference;
+import io.evitadb.store.offsetIndex.exception.CorruptedRecordException;
 import io.evitadb.store.offsetIndex.io.CatalogOffHeapMemoryManager;
 import io.evitadb.store.offsetIndex.io.OffHeapWithFileBackupReference;
 import io.evitadb.store.offsetIndex.io.ReadOnlyFileHandle;
@@ -1794,6 +1795,41 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 					() -> assertTrue(openFiles.contains(bootstrapFile), "The live bootstrap writer must stay open!")
 				);
 			}
+		}
+
+		/**
+		 * Verifies that a failed bootstrap read retains its checksum error and explains the legacy format.
+		 *
+		 * @throws IOException when the bootstrap file cannot be read or changed
+		 */
+		@Test
+		@DisplayName("preserves the bootstrap checksum failure and gives legacy upgrade guidance")
+		void shouldPreserveBootstrapCorruptionCauseAndGiveUpgradeGuidance() throws IOException {
+			final String catalogName = "corruptedBootstrap";
+			final Path bootstrapFile;
+			try (final DefaultCatalogPersistenceService service = createServiceWithRecordedVersions(
+				getStorageOptions(), catalogName
+			)) {
+				bootstrapFile = service.getCatalogStoragePath().resolve(getCatalogBootstrapFileName(catalogName));
+			}
+			final long latestRecord = CatalogBootstrap.getLastMeaningfulPosition(Files.size(bootstrapFile));
+			flipByte(bootstrapFile, latestRecord + CatalogBootstrap.BOOTSTRAP_RECORD_SIZE / 2);
+			final byte[] corruptedBytes = Files.readAllBytes(bootstrapFile);
+
+			final CorruptedRecordException failure = assertThrows(
+				CorruptedRecordException.class,
+				() -> new DefaultCatalogPersistenceService(
+					Mockito.mock(CatalogContract.class), catalogName, new CatalogFolderId(catalogName),
+					getStorageOptions(), getTransactionOptions(), Mockito.mock(Scheduler.class),
+					Mockito.mock(ExportFileService.class)
+				)
+			);
+			final CorruptedRecordException cause = assertInstanceOf(CorruptedRecordException.class, failure.getCause());
+			assertTrue(cause.getMessage().contains("Invalid checksum"), cause.getMessage());
+			assertTrue(failure.getMessage().contains(cause.getMessage()), failure.getMessage());
+			assertTrue(failure.getMessage().contains("older than 2025.2"), failure.getMessage());
+			assertTrue(failure.getMessage().contains("evitaDB 2026.x release first"), failure.getMessage());
+			assertArrayEquals(corruptedBytes, Files.readAllBytes(bootstrapFile));
 		}
 
 		/**

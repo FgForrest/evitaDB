@@ -306,7 +306,7 @@ class UniqueIndexStoragePartSerializerTest {
 		@Test
 		@DisplayName("a 2026.1 owner part survives a migration-style read-old then write-new round-trip")
 		void shouldSurviveMigrationStyleReadOldWriteNew() {
-			// a storage-protocol migration (e.g. Migration_2025_6) reads each UniqueIndexStoragePart through the
+			// a storage-protocol migration reads each UniqueIndexStoragePart through the
 			// registered (possibly old) reader and re-persists it through the CURRENT writer. Emulate exactly that:
 			// read a 2026.1 blob through the dispatcher, then re-encode it with the current serializer and read back.
 			final UniqueIndexStoragePart migrated = StoragePartSerializerTestSupport.decode(

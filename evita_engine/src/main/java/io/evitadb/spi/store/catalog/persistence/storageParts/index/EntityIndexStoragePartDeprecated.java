@@ -39,9 +39,10 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Class is used only for temporary period to retrieve `internalPriceIdSequence` from underlying storage.
+ * Represents a legacy entity-index manifest decoded by a backward-compatible reader.
  *
- * @deprecated This class is deprecated and will be removed in the future. Use {@link EntityIndexStoragePart} instead.
+ * @deprecated Retain this adapter while a supported offset index can resolve legacy entity-index manifests,
+ *             which a migration must rewrite under the current `serialVersionUID` before removal.
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2024
  */
 @Deprecated(since = "2024.12", forRemoval = true)

@@ -51,8 +51,8 @@ import lombok.RequiredArgsConstructor;
  * `NumberRange` subtype, so only the declared attribute type can decide which parts to repair — both facts belong to
  * the load path. See {@code AttributeIndexLoader#loadRangeIndex}.
  *
- * @deprecated only for backward compatibility purposes; can be removed once no catalog written by release 2025.5 or
- *             earlier is still in use.
+ * @deprecated Retain this reader while a supported catalog or retained version can contain records with this
+ *             `serialVersionUID`, and remove it only after a migration rewrites those records.
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
 @Deprecated(since = "2025.7", forRemoval = true)

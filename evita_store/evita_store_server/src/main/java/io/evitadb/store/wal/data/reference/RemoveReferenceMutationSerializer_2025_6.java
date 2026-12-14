@@ -34,7 +34,8 @@ import io.evitadb.api.requestResponse.data.mutation.reference.RemoveReferenceMut
  * Serializer for {@link RemoveReferenceMutation}.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
- * @deprecated This serializer is deprecated and should not be used.
+ * @deprecated Retain this reader while replay or retained mutation history can encounter records with this
+ *             `serialVersionUID`, and remove it only after a migration rewrites those records.
  */
 @Deprecated(since = "2025.7", forRemoval = true)
 public class RemoveReferenceMutationSerializer_2025_6 extends Serializer<RemoveReferenceMutation> {
