@@ -21,7 +21,7 @@ jobs:
       - name: Check changed lines
         run: python tools/check_editorconfig.py --base HEAD^1
       - name: Test harness checks
-        run: python -m unittest discover -s tools/tests -p test_agent_checks.py
+        run: python -m unittest discover -s tools/tests -p 'test_*.py'
       - name: Lint changed protobuf definitions
         if: runner.os == 'Linux'
         run: |

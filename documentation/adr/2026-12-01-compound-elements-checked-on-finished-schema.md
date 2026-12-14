@@ -1,7 +1,7 @@
 ---
 title: Compound elements must be comparable, checked once on the finished entity schema where a change touches them
 date: 2026-12-01
-updated: 2026-12-02 00:20
+updated: 2026-12-10 00:26
 status: accepted
 kind: fix
 issues: [2049]
@@ -18,6 +18,7 @@ relates:
   - 2026-09-08-warm-up-invalid-schema-refuses-to-publish
   - 2026-08-26-warm-up-per-entity-mutation-atomicity
   - 2026-11-03-schema-builder-no-op-mutation-pruning
+  - 2026-12-10-reflected-references-bound-by-one-binder
 ---
 
 # Compound elements must be comparable, checked once on the finished entity schema where a change touches them
@@ -101,15 +102,12 @@ attribute type before the cascade is emitted, so a single such change is refused
 A local compound rename on a reflected reference looks up its origin among the original declarations on that
 reference. A new local compound therefore cannot take the rename exemption of a matching inherited compound.
 
-**WARM_UP batches are not made atomic for this refusal.** In a warming-up catalog, a multi-mutation catalog batch
-refused partway through keeps the changes of the collections exchanged before the refusal. The bulk phase has no
-transactions, and `documentation/user/en/deep-dive/bulk-vs-incremental-indexing.md` names a refused schema change as a
-failure whose recovery is reloading the last published state. The caller always receives the exception. In ALIVE, the
-transaction rolls back. The maintainer decided this is correct for WARM_UP, and no follow-up is planned. Warm-up has no
-undo that spans entity collections (`2026-08-26-warm-up-per-entity-mutation-atomicity` deliberately built none, and
-`2026-09-08-warm-up-invalid-schema-refuses-to-publish` answers a refused schema with reload, not with an undo).
-Making this refusal atomic would need exactly that undo, or a preflight that predicts every earlier mutation of the
-batch, which grows with every new refusal.
+**A multi-mutation WARM_UP catalog batch can retain earlier changes.** If the batch is refused partway through,
+the caller receives the exception and the earlier exchanges remain applied. A transaction in ALIVE rolls back.
+Within one entity schema change, the collection schema and all resulting reflection bindings are now checked before
+any are installed. Warm-up has no undo across the mutations of a catalog batch. Making that batch atomic would
+require such an undo or a preflight that predicts every earlier mutation.
+[Bind reflected references through one catalog step](2026-12-10-reflected-references-bound-by-one-binder.md)
 
 ## Key technical details
 

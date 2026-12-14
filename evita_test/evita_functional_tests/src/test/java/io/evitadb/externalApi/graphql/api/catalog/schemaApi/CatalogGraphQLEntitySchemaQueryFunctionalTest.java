@@ -23,8 +23,10 @@
 
 package io.evitadb.externalApi.graphql.api.catalog.schemaApi;
 
+import io.evitadb.api.CatalogState;
 import io.evitadb.api.requestResponse.schema.AssociatedDataSchemaContract;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
+import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.EntityAttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.GlobalAttributeSchemaContract;
@@ -33,7 +35,9 @@ import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaCont
 import io.evitadb.core.Evita;
 import io.evitadb.externalApi.api.catalog.model.VersionedDescriptor;
 import io.evitadb.externalApi.api.catalog.schemaApi.model.*;
+import io.evitadb.externalApi.graphql.GraphQLProvider;
 import io.evitadb.test.Entities;
+import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.tester.GraphQLTester;
 import io.evitadb.utils.NamingConvention;
@@ -50,8 +54,11 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Tag;
 
+import javax.annotation.Nonnull;
+
 import static io.evitadb.externalApi.graphql.api.testSuite.TestDataGenerator.*;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
+import static io.evitadb.test.TestTags.REFERENCE;
 import static io.evitadb.test.generator.DataGenerator.ASSOCIATED_DATA_LABELS;
 import static io.evitadb.test.generator.DataGenerator.ATTRIBUTE_CODE;
 import static io.evitadb.test.generator.DataGenerator.ATTRIBUTE_QUANTITY;
@@ -81,6 +88,91 @@ public class CatalogGraphQLEntitySchemaQueryFunctionalTest extends CatalogGraphQ
 		fail("Should not be called!");
 		return null;
 	};
+
+	/** Dataset for the reflected group schema endpoint. */
+	private static final String REFLECTED_GROUP_SCHEMA = "graphqlReflectedGroupSchema";
+	/** The same schema fixture served by a warming-up catalog. */
+	private static final String WARMING_UP_REFLECTED_GROUP_SCHEMA = REFLECTED_GROUP_SCHEMA + "WarmingUp";
+
+
+	/** Defines a managed group on a source reference and reflects it on the target collection. */
+	@DataSet(value = REFLECTED_GROUP_SCHEMA, openWebApi = GraphQLProvider.CODE)
+	void setUpReflectedGroupSchema(@Nonnull Evita evita) {
+		evita.updateCatalog(TEST_CATALOG, session -> {
+			session.defineEntitySchema("categoryGroup").updateVia(session);
+			session.defineEntitySchema("source")
+				.withReferenceToEntity("category", "category", Cardinality.ZERO_OR_MORE,
+					ref -> ref.indexedForFiltering().withGroupTypeRelatedToEntity("categoryGroup"))
+				.updateVia(session);
+			session.defineEntitySchema("category")
+				.withReflectedReferenceToEntity("sources", "source", "category")
+				.updateVia(session);
+		});
+	}
+
+	/** Defines the grouped reflection without switching the catalog to transactional mode. */
+	@DataSet(
+		value = WARMING_UP_REFLECTED_GROUP_SCHEMA,
+		expectedCatalogState = CatalogState.WARMING_UP,
+		openWebApi = GraphQLProvider.CODE
+	)
+	void setUpWarmingUpReflectedGroupSchema(@Nonnull Evita evita) {
+		setUpReflectedGroupSchema(evita);
+	}
+
+	/** Exposes the inherited managed group variants from a warming-up catalog. */
+	@Test
+	@Tag(REFERENCE)
+	@UseDataSet(WARMING_UP_REFLECTED_GROUP_SCHEMA)
+	@DisplayName("Exposes the inherited managed group name variants during warm-up")
+	void shouldExposeReflectedGroupNameVariantsDuringWarmUp(@Nonnull GraphQLTester tester) {
+		assertReflectedGroupNameVariants(tester);
+	}
+
+	/** Exposes the managed group's canonical name and all name variants on the reflection. */
+	@Test
+	@Tag(REFERENCE)
+	@UseDataSet(REFLECTED_GROUP_SCHEMA)
+	@DisplayName("Exposes the inherited managed group name variants")
+	void shouldExposeReflectedGroupNameVariants(@Nonnull GraphQLTester tester) {
+		assertReflectedGroupNameVariants(tester);
+	}
+
+	/** Reads the inherited managed group name and variants through the entity schema endpoint. */
+	private static void assertReflectedGroupNameVariants(@Nonnull GraphQLTester tester) {
+		tester.test(TEST_CATALOG)
+			.urlPathSuffix("/schema")
+			.document("""
+				query {
+					getCategorySchema {
+						references {
+							sources {
+								referencedGroupType
+								referencedGroupTypeManaged
+								groupTypeNameVariants {
+									camelCase
+									pascalCase
+									snakeCase
+									upperSnakeCase
+									kebabCase
+								}
+							}
+						}
+					}
+				}
+				""")
+			.executeAndThen()
+			.statusCode(200)
+			.body(ERRORS_PATH, nullValue())
+			.body("data.getCategorySchema.references.sources", equalTo(Map.of(
+				"referencedGroupType", "categoryGroup",
+				"referencedGroupTypeManaged", true,
+				"groupTypeNameVariants", Map.of(
+					"camelCase", "categoryGroup", "pascalCase", "CategoryGroup", "snakeCase", "category_group",
+					"upperSnakeCase", "CATEGORY_GROUP", "kebabCase", "category-group"
+				)
+			)));
+	}
 
 	@Test
 	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)

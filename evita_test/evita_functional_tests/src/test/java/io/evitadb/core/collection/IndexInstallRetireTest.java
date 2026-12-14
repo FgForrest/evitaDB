@@ -277,23 +277,29 @@ class IndexInstallRetireTest implements EvitaTestSupport {
 			products().getIndexByKeyIfExists(FIRST_PARTITION).getPrimaryKey(), SECOND_PRODUCT_PK,
 			"self-check: the shared partition must be an index object"
 		);
-		assertTrue(registeredPartitionOf(SECOND_CATEGORY_PK) > 0, "self-check: the single-owner partition is a row");
+		assertTrue(
+			registeredPartitionOf(SECOND_CATEGORY_PK, SECOND_PRODUCT_PK) > 0,
+			"self-check: the single-owner partition is a row"
+		);
 	}
 
 	/**
 	 * Returns the primary key of the registry row of a category's partition of the products.
 	 *
 	 * @param categoryPk the primary key of the category
+	 * @param owner      the primary key of the product under test
 	 * @return the primary key of the partition, `-1` when the registry holds no row of it
 	 */
-	private int registeredPartitionOf(int categoryPk) {
+	private int registeredPartitionOf(int categoryPk, int owner) {
 		final EntityIndex typeIndex = products().getIndexByKeyIfExists(
 			new EntityIndexKey(EntityIndexType.REFERENCED_ENTITY_TYPE, Scope.LIVE, REF_CATEGORIES)
 		);
 		final VirtualReferencePartition partition =
 			typeIndex instanceof final ReferencedTypeEntityIndex referencedTypeIndex ?
 				ReferencePartitions.findRegisteredForWrite(
-					referencedTypeIndex, new RepresentativeReferenceKey(new ReferenceKey(REF_CATEGORIES, categoryPk))
+					referencedTypeIndex,
+					new RepresentativeReferenceKey(new ReferenceKey(REF_CATEGORIES, categoryPk)),
+					owner
 				) :
 				null;
 		return partition == null ? -1 : partition.getPrimaryKey();
@@ -366,7 +372,7 @@ class IndexInstallRetireTest implements EvitaTestSupport {
 			"self-check: an owner leaving demotes the partition, retiring its index object"
 		);
 		assertEquals(
-			primaryKey, registeredPartitionOf(FIRST_CATEGORY_PK),
+			primaryKey, registeredPartitionOf(FIRST_CATEGORY_PK, FIRST_PRODUCT_PK),
 			"self-check: the demoted partition must be a row under its primary key"
 		);
 	}
@@ -441,10 +447,12 @@ class IndexInstallRetireTest implements EvitaTestSupport {
 			shared, Set.of(FIRST_PRODUCT_PK, SECOND_PRODUCT_PK),
 			"The original index object must keep the filter sub-index of its owners."
 		);
-		assertEquals(secondPrimaryKey, registeredPartitionOf(SECOND_CATEGORY_PK), "The row must be back.");
+		assertEquals(
+			secondPrimaryKey, registeredPartitionOf(SECOND_CATEGORY_PK, SECOND_PRODUCT_PK), "The row must be back."
+		);
 		assertNull(products.getIndexByKeyIfExists(SECOND_PARTITION), "The installed key must be gone.");
 		assertNull(products.getIndexByPrimaryKeyIfExists(secondPrimaryKey), "The installed primary key must be gone.");
-		assertEquals(-1, registeredPartitionOf(THIRD_CATEGORY_PK), "The minted row must be gone.");
+		assertEquals(-1, registeredPartitionOf(THIRD_CATEGORY_PK, FIRST_PRODUCT_PK), "The minted row must be gone.");
 		assertNull(products.getIndexByKeyIfExists(THIRD_PARTITION), "No index object may exist for the minted row.");
 		assertEquals(indexCount, products.getIndexCount(), "The index count must be restored.");
 	}
@@ -458,14 +466,14 @@ class IndexInstallRetireTest implements EvitaTestSupport {
 		@DisplayName("a promoted index object is read by its key and its row's primary key, the sequence stays put")
 		void shouldReadPromotedIndexObjectByKeyAndByPrimaryKey(@Nonnull CatalogState state) {
 			prepare(state);
-			final int rowPrimaryKey = registeredPartitionOf(SECOND_CATEGORY_PK);
+			final int rowPrimaryKey = registeredPartitionOf(SECOND_CATEGORY_PK, SECOND_PRODUCT_PK);
 
 			update(session -> {
 				assertEquals(state == CatalogState.ALIVE, Transaction.isTransactionAvailable(), "self-check");
 				// a row minted before the promotion and one minted after it are one primary key apart, so the
 				// installation in between took none of its own
 				joinCategory(session, UNREFERENCING_PRODUCT_PK, THIRD_CATEGORY_PK);
-				final int mintedBefore = registeredPartitionOf(THIRD_CATEGORY_PK);
+				final int mintedBefore = registeredPartitionOf(THIRD_CATEGORY_PK, UNREFERENCING_PRODUCT_PK);
 				assertTrue(mintedBefore > 0, "self-check: a first owner mints a row");
 
 				joinCategory(session, FIRST_PRODUCT_PK, SECOND_CATEGORY_PK);
@@ -477,11 +485,14 @@ class IndexInstallRetireTest implements EvitaTestSupport {
 				assertArrayEquals(
 					new int[]{FIRST_PRODUCT_PK, SECOND_PRODUCT_PK}, installed.getAllPrimaryKeys().getArray()
 				);
-				assertEquals(-1, registeredPartitionOf(SECOND_CATEGORY_PK), "The promoted partition keeps no row.");
+				assertEquals(
+					-1, registeredPartitionOf(SECOND_CATEGORY_PK, SECOND_PRODUCT_PK),
+					"The promoted partition keeps no row."
+				);
 
 				joinCategory(session, LAST_JOINING_PRODUCT_PK, FOURTH_CATEGORY_PK);
 				assertEquals(
-					mintedBefore + 1, registeredPartitionOf(FOURTH_CATEGORY_PK),
+					mintedBefore + 1, registeredPartitionOf(FOURTH_CATEGORY_PK, LAST_JOINING_PRODUCT_PK),
 					"Installing must not advance the index sequence."
 				);
 			});
@@ -491,7 +502,7 @@ class IndexInstallRetireTest implements EvitaTestSupport {
 		@DisplayName("an index object installed in warm-up stays registered under both keys and counted once flushed")
 		void shouldKeepInstalledIndexObjectRegisteredOnceWarmUpFlushed() {
 			prepare(CatalogState.WARMING_UP);
-			final int rowPrimaryKey = registeredPartitionOf(SECOND_CATEGORY_PK);
+			final int rowPrimaryKey = registeredPartitionOf(SECOND_CATEGORY_PK, SECOND_PRODUCT_PK);
 			final int indexCountBefore = products().getIndexCount();
 
 			update(session -> joinCategory(session, FIRST_PRODUCT_PK, SECOND_CATEGORY_PK));
@@ -584,7 +595,7 @@ class IndexInstallRetireTest implements EvitaTestSupport {
 		void shouldTakeTheInstallationOfAFailedUpsertBack(@Nonnull CatalogState state) {
 			prepare(state);
 			final int firstPrimaryKey = products().getIndexByKeyIfExists(FIRST_PARTITION).getPrimaryKey();
-			final int secondPrimaryKey = registeredPartitionOf(SECOND_CATEGORY_PK);
+			final int secondPrimaryKey = registeredPartitionOf(SECOND_CATEGORY_PK, SECOND_PRODUCT_PK);
 			final int indexCountBefore = products().getIndexCount();
 			final int filterRootsBefore = countPersistedFilterRoots();
 
@@ -610,19 +621,21 @@ class IndexInstallRetireTest implements EvitaTestSupport {
 			// right before both reads the sequence within the same session
 			update(session -> {
 				joinCategory(session, UNREFERENCING_PRODUCT_PK, FOURTH_CATEGORY_PK);
-				final int controlPrimaryKey = registeredPartitionOf(FOURTH_CATEGORY_PK);
+				final int controlPrimaryKey = registeredPartitionOf(FOURTH_CATEGORY_PK, UNREFERENCING_PRODUCT_PK);
 				assertTrue(controlPrimaryKey > 0, "self-check: the control upsert mints a row");
 				assertThrows(
 					UniqueValueViolationException.class,
 					() -> session.upsertEntity(joiningUpsert(codeOf(SECOND_PRODUCT_PK)))
 				);
-				assertEquals(-1, registeredPartitionOf(THIRD_CATEGORY_PK), "The minted row must be gone.");
+				assertEquals(
+					-1, registeredPartitionOf(THIRD_CATEGORY_PK, FIRST_PRODUCT_PK), "The minted row must be gone."
+				);
 				session.upsertEntity(joiningUpsert(codeOf(FIRST_PRODUCT_PK)));
 				final EntityIndex promoted = products().getIndexByKeyIfExists(SECOND_PARTITION);
 				assertNotNull(promoted, "The reference writes of the upsert must promote the row.");
 				assertEquals(secondPrimaryKey, promoted.getPrimaryKey());
 				assertEquals(
-					controlPrimaryKey + 2, registeredPartitionOf(THIRD_CATEGORY_PK),
+					controlPrimaryKey + 2, registeredPartitionOf(THIRD_CATEGORY_PK, FIRST_PRODUCT_PK),
 					"The failing upsert must have minted a row before its code failed it."
 				);
 			});
@@ -634,7 +647,7 @@ class IndexInstallRetireTest implements EvitaTestSupport {
 			prepare(CatalogState.ALIVE);
 			final EntityCollection products = products();
 			final EntityIndex original = products.getIndexByKeyIfExists(FIRST_PARTITION);
-			final int secondPrimaryKey = registeredPartitionOf(SECOND_CATEGORY_PK);
+			final int secondPrimaryKey = registeredPartitionOf(SECOND_CATEGORY_PK, SECOND_PRODUCT_PK);
 			final int indexCountBefore = products.getIndexCount();
 
 			assertThrows(
@@ -645,7 +658,9 @@ class IndexInstallRetireTest implements EvitaTestSupport {
 					joinCategory(session, FIRST_PRODUCT_PK, SECOND_CATEGORY_PK);
 					assertNotNull(products().getIndexByKeyIfExists(SECOND_PARTITION), "self-check: promoted");
 					joinCategory(session, UNREFERENCING_PRODUCT_PK, THIRD_CATEGORY_PK);
-					assertTrue(registeredPartitionOf(THIRD_CATEGORY_PK) > 0, "self-check: minted");
+					assertTrue(
+						registeredPartitionOf(THIRD_CATEGORY_PK, UNREFERENCING_PRODUCT_PK) > 0, "self-check: minted"
+					);
 					session.setRollbackOnly();
 				})
 			);

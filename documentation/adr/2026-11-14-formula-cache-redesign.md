@@ -1,7 +1,7 @@
 ---
 title: Reuse formula results by declared value identity, inject complete tuples at execution, and disable the owning cache on a verified mismatch
 date: 2026-11-14
-updated: 2026-12-10 13:31
+updated: 2026-12-14 17:33
 status: accepted
 kind: refactor
 issues: [37]
@@ -9,7 +9,7 @@ prs: [1963]
 areas: [evita_engine/src/main/java/io/evitadb/core/cache, evita_engine/src/main/java/io/evitadb/core/query, evita_engine/src/main/java/io/evitadb/index/hierarchy, evita_engine/src/main/java/io/evitadb/core/metric/event/cache, evita_api/src/main/java/io/evitadb/api/configuration, evita_external_api/evita_external_api_observability/src/main/java/io/evitadb/externalApi/observability/metric]
 supersedes: []
 superseded-by: []
-relates: [2026-08-28-index-lifetime-formula-memoization, 2026-08-04-query-telemetry-actionable-profile, 2026-08-24-price-histogram-per-accessor-granularity, 2026-09-15-non-collapsible-formula-marker, 2026-09-18-range-index-counting-kernel, 2026-10-08-scope-faithful-planning-and-facet-summary-parity, 2026-10-20-single-owner-partitions-as-registry-rows, 2026-10-20-structure-guards-yield-to-javadoc-and-runtime-failures, 2026-09-23-internal-member-annotation, 2026-05-06-reference-histogram-statistics, 2026-11-13-graphql-parsed-document-cache, 2026-12-08-price-sorting-by-admitting-filter-arm]
+relates: [2026-08-28-index-lifetime-formula-memoization, 2026-08-04-query-telemetry-actionable-profile, 2026-08-24-price-histogram-per-accessor-granularity, 2026-09-15-non-collapsible-formula-marker, 2026-09-18-range-index-counting-kernel, 2026-10-08-scope-faithful-planning-and-facet-summary-parity, 2026-10-20-single-owner-partitions-as-registry-rows, 2026-10-20-structure-guards-yield-to-javadoc-and-runtime-failures, 2026-09-23-internal-member-annotation, 2026-05-06-reference-histogram-statistics, 2026-11-13-graphql-parsed-document-cache, 2026-12-08-price-sorting-by-admitting-filter-arm, 2026-12-14-empty-query-check-reads-no-data]
 ---
 
 # Formula results are reused by declared identity and verified at execution
@@ -74,7 +74,8 @@ declared values, operand tokens, side keys and ordered child keys. Opaque or ove
 reuse transitively. A cache entry retains detached keys and read-only tuples, never a formula or query context.
 
 Keep the cache disabled by default. When enabled, resolve eligibility from a read-only session's pinned live catalog,
-entity type and absence of an ambient transaction. Bypass eager planning evaluation and prefetch. Admit only
+entity type and absence of an ambient transaction. Bypass eager planning evaluation, prefetch, constraint checks
+and any data resolution for their refusals. Admit only
 supported, completely sized results under the key, per-entry and total budget rules. Do not invalidate unaffected
 entries on a commit or add a catalog version to every key.
 
@@ -111,7 +112,15 @@ fails the detecting request; it does not undo already injected results in other 
   independent fetch-root gate and shared verification/suspension state. `createVerificationSibling()` gives the
   detector a freshly planned baseline without deduplication, cache access, plan rendering or query recording.
   [QueryResponseComparator](../../evita_engine/src/main/java/io/evitadb/core/query/QueryResponseComparator.java)
-  compares responses including fetched projections; cache tuple comparison is a different contract.
+  compares responses including fetched projections. The constraint-check memo guard also bypasses formula
+  binding and histogram wrapping. Existing execution contexts observe that same guard before cache access
+  and accounting during a check or refusal resolution.
+- [ReferencedEntityIndexPrimaryKeyTranslatingFormula](../../evita_engine/src/main/java/io/evitadb/core/query/algebra/reference/ReferencedEntityIndexPrimaryKeyTranslatingFormula.java):
+  the managed target captures primary-key bitmaps and global index versions in scope order. The key uses
+  one version per scope, zero for an absent index, the referenced-type index version, and the nested
+  formula key. An unmanaged target supplies an empty version list, and a custom expansion makes the
+  key query-local. A union of multiple contributing bitmaps is shared by clones and built on first use
+  after the empty-input and empty-index checks. Key construction leaves the union and nested result deferred.
 - [CacheOptions](../../evita_api/src/main/java/io/evitadb/api/configuration/CacheOptions.java): defaults match server
   YAML, including disabled caching, 10,000 estimated cost units, a budget of 25% of free heap at class initialization,
   600 seconds idle expiry and one-in-1,000 hit sampling. A `null` budget selects the default; a zero budget, zero
@@ -125,7 +134,8 @@ fails the detecting request; it does not undo already injected results in other 
 When a top-level full-plan query combines `VERIFY_ALTERNATIVE_INDEX_RESULTS` and `PREFER_PREFETCHING`,
 the planner builds a key-free sibling with optional prefetch forced. Whenever that plan has a prefetch order,
 the planner builds a second sibling with optional prefetch denied and executes and compares both before building
-the returned plan. The comparison also runs when both orders are required-only. Both siblings share a frozen random
+the returned plan. The comparison also runs when both orders are required-only. When index selection proves
+the query empty, the discarded constraint check translates without building verification plans. Both siblings share a frozen random
 state for planning and execution and use the ordinary formula optimizer, which folds selections with empty index
 delegates. `QueryResponseComparator` checks the ordered page and its pagination, materialized content and
 non-telemetry extra results. The siblings bypass formula and extra-result caching, including in body-fetch roots,
@@ -218,12 +228,14 @@ per-inner-record histogram flag in its detached identity. Catalog-wide filters w
 requests with ambiguous pricing contexts use opaque keys. Prefetch selects at indexed precision and emits
 the selling records used by the sorters, including rounded SUM components and LOWEST_PRICE representatives.
 The price termination keys carry ordered price inputs and the detached range predicate. Admitting-arm ordering
-reads the ordered filter tree and execution-local records. Before those reads, both sort routes use
-`AbstractCacheableFormula#replayCachedChildEvaluation()` on restored ancestors that can reach an arm or selling
-source. Each formula runs its own child evaluation, with ordinary cache lookup for children. The restored tuple
-stays in place and replay ends at restored selling sources. A replay mismatch disables the owning cache through
-the same failure path as sampled verification. Required prefetch can put bodies in the sorting context while the
-filter still runs over indexes and restores entries from the formula cache.
+reads the ordered filter tree and execution-local records. For index sorting,
+`AbstractCacheableFormula#replayCachedChildEvaluation()` restores the information derived from child evaluation
+when an ancestor hit could hide an arm or selling source. Each formula runs its own child evaluation through the
+ordinary cache gate. The restored tuple stays in place and replay ends at restored selling sources. A replay
+mismatch disables the owning cache through the same failure path as sampled verification. A required-body lookup
+can load some or all of the matching bodies while the filter, price sort and price histogram still use the indexes.
+Those sorts use `PriceSortingSources#forSorting`. Body-based ordering uses records produced by the prefetch filter
+route, which bypasses the formula result cache.
 See [admitting-arm price ordering](2026-12-08-price-sorting-by-admitting-filter-arm.md).
 
 - **Carry arm admission in the cached payload.** Rejected because `CachedResult` represents the node's own result,
@@ -265,7 +277,7 @@ The final execution rulings are decisions taken, not open design questions:
 | Ruling | Decision |
 |---|---|
 | R-1 | Verification dry runs in the query's own context use lookup, admission, sampling and cache counters under the ordinary gate. Key-free siblings never do. Suppressed query recording does not suppress cache statistics. |
-| R-2 | “No cache at planning” means eager planning evaluation and prefetch, not verification executions called from `planQuery`. |
+| R-2 | Eager planning evaluation, prefetch, and constraint checks including refusal resolution bypass cache access. R-1 applies to verification executions called from `planQuery`. |
 | R-3 | Each planning root decides eligibility independently, including body-fetch roots. Fetch roots carry shared sibling/execution state; they do not inherit an unrelated root's effective supervisor. |
 | R-4 | Sampled recomputation suspends lookup and admission in every reached context, including captured contexts and independent fetch roots. Attribute histogram computation is initialized before analysis. |
 | R-5 | Plan verification retains `QueryResponseComparator`; cached payload comparators remain separate. |

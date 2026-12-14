@@ -29,6 +29,9 @@ import io.evitadb.api.query.Query;
 import io.evitadb.api.query.require.DebugMode;
 import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.EvitaResponse;
+import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
+import io.evitadb.api.requestResponse.data.PriceContract;
+import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
@@ -122,7 +125,7 @@ class FormulaCachePriceArmSortingTest extends FormulaCacheScenarioSupport {
 			shape == Shape.ALL_BODIES ? 2 : ADMITTED, expectedKeys.length,
 			() -> "Unexpected admitted keys: " + Arrays.toString(expectedKeys)
 		);
-		if (shape == Shape.TWO_ARMS && order.getName().equals("priceNatural")) {
+		if (order.getName().equals("priceNatural")) {
 			// Product 102 sells at its vip price (182), ahead of product 99 at its basic price (199).
 			final List<Integer> positions = Arrays.stream(expectedKeys).boxed().toList();
 			assertTrue(positions.indexOf(102) < positions.indexOf(99), "The oracle did not use the admitting arm");
@@ -219,7 +222,23 @@ class FormulaCachePriceArmSortingTest extends FormulaCacheScenarioSupport {
 					.withAttribute("lookup", Integer.class, attr -> attr.uniqueGlobally().nullable())
 					.updateVia(session);
 				session.defineEntitySchema("product").withGlobalAttribute("lookup").updateVia(session);
-				for (int key : shape == Shape.ONE_BODY ? new int[]{3} : new int[]{3, 102}) {
+				// The dated arm sees only the basic prices of these two rows. The list-priority arm can
+				// still select the undated query's vip price for product 102.
+				final DateTimeRange expired = DateTimeRange.between(MOMENT.minusDays(8), MOMENT.minusDays(7));
+				for (final int key : new int[]{99, 102}) {
+					final SealedEntity existing = session.getEntity("product", key, priceContentAll()).orElseThrow();
+					final EntityBuilder product = existing.openForWrite();
+					for (final PriceContract price : existing.getPrices(CZK)) {
+						if (!"basic".equals(price.priceList())) {
+							product.setPrice(
+								price.priceId(), price.priceList(), price.currency(), price.innerRecordId(),
+								price.priceWithoutTax(), price.taxRate(), price.priceWithTax(), expired, true
+							);
+						}
+					}
+					session.upsertEntity(product);
+				}
+				for (int key : shape == Shape.ONE_BODY ? new int[]{3} : new int[]{99, 102}) {
 					session.upsertEntity(
 						session.getEntity("product", key, attributeContentAll()).orElseThrow().openForWrite()
 							.setAttribute("lookup", key)
@@ -239,14 +258,15 @@ class FormulaCachePriceArmSortingTest extends FormulaCacheScenarioSupport {
 	@Nonnull
 	private static FilterConstraint arms(@Nonnull Shape shape) {
 		if (shape == Shape.ALL_BODIES) {
-			// The unique lookup loads the bodies of both matches without supplying conjunctive filter keys.
+			// Even when the lookup loads both matching bodies, it does not supply a conjunctive filter superset.
 			return or(
-				and(attributeEquals("rank", 3L), priceInCurrency(CZK), priceValidIn(MOMENT)),
+				and(attributeEquals("rank", 99L), priceInCurrency(CZK), priceValidIn(MOMENT)),
 				and(attributeEquals("rank", 102L), priceInCurrency(CZK), priceInPriceLists("vip", "basic")),
-				attributeInSet("lookup", 3, 102)
+				attributeInSet("lookup", 99, 102)
 			);
 		}
 		if (shape == Shape.ONE_BODY) {
+			// The required lookup loads one body; the index sort still has to order all admitted rows.
 			return or(
 				and(rankInArm(1, 100), priceInCurrency(CZK), priceValidIn(MOMENT)),
 				and(rankInArm(101, 200), priceInCurrency(CZK), priceInPriceLists("vip", "basic")),

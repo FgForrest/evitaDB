@@ -183,7 +183,7 @@ public class AttributeExactSorter implements Sorter {
 		@Nonnull int[] result,
 		@Nullable IntConsumer skippedRecordsConsumer
 	) {
-		if (sortingContext.queryContext().getPrefetchedEntities() == null) {
+		if (!sortingContext.queryContext().hasPrefetchedEntitiesForSorting()) {
 			return sortOutputBasedOnIndex(sortingContext, result, skippedRecordsConsumer);
 		} else {
 			return sortOutputByPrefetchedEntities(sortingContext, result, skippedRecordsConsumer);

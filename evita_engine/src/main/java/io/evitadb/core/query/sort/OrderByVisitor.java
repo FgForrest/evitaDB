@@ -97,6 +97,14 @@ import static java.util.Optional.ofNullable;
  * Visitor represents the "planning" phase for the ordering resolution. The planning should be as light-weight as
  * possible.
  *
+ * In constraint check mode (see {@link QueryPlanningContext#isConstraintCheckOnly()}) the ordering is translated
+ * only to raise the same schema refusals and register the same capabilities as over data, and the sorter is thrown
+ * away. The visitor then reads no index that holds data: the global indexes are replaced by empty stand-ins, and an
+ * ordering by a referenced entity reads no target tree or reference partition. The mode exists so that a query proven
+ * to match nothing is checked cheaply: fast, and allocating almost nothing whatever the size of the collections. See
+ * {@link QueryPlanningContext#runInConstraintCheckMode(Runnable)} for why the mode exists and what every sort
+ * translator owes it.
+ *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
 public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
@@ -209,6 +217,17 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 	 * ordering count at any depth: a sorter created while another sorter's ordering is translated - an ordering by a
 	 * property of an entity the ordered entity references - hands its requests to the nested context of the enclosing
 	 * sorter, which hands them on with its own.
+	 *
+	 * An enclosing schema check uses stand-ins for every scope and traverses the same ordering constraints.
+	 *
+	 * @param orderBy ordering to translate
+	 * @param locale locale of the ordering, NULL when absent
+	 * @param entityCollection collection of the ordered entities
+	 * @param stepDescriptionSupplier description of the ordering for telemetry
+	 * @param queryContext context that receives the capabilities requested during translation
+	 * @param scopes scopes in which ordering applies
+	 * @return a nested sorter; in a schema-only check it holds no sorter, the ordering having been translated only for
+	 *         its refusals and capability requests
 	 */
 	@Nonnull
 	public static NestedContextSorter createSorter(
@@ -239,16 +258,16 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 				queryContext.getEvitaSession()
 			);
 
-			final GlobalEntityIndex[] entityIndexes = scopes.stream()
+			final boolean checkOnly = queryContext.isConstraintCheckOnly();
+			final GlobalEntityIndex[] entityIndexes = checkOnly ? new GlobalEntityIndex[0] : scopes.stream()
 				.map(scope -> entityCollection.getIndexByKeyIfExists(new EntityIndexKey(EntityIndexType.GLOBAL, scope)))
 				.map(GlobalEntityIndex.class::cast)
 				.filter(Objects::nonNull)
 				.toArray(GlobalEntityIndex[]::new);
-			// a scope holding no entity of the type sorts nothing, but the ordering is checked against the schema over
-			// an empty index of it all the same - the query must not fail or pass depending on the data
+			// A check translates every scope over a stand-in. A data plan checks scopes with no index the same way.
 			final GlobalEntityIndex[] emptyIndexes = scopes.stream()
 				.filter(
-					scope -> entityCollection.getIndexByKeyIfExists(
+					scope -> checkOnly || entityCollection.getIndexByKeyIfExists(
 						new EntityIndexKey(EntityIndexType.GLOBAL, scope)
 					) == null
 				)
@@ -334,6 +353,15 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 		);
 	}
 
+	/**
+	 * Creates an ordering visitor and loads its initial entity indexes for data planning.
+	 *
+	 * @param queryContext context supplying the ordering scope and schema
+	 * @param targetIndexes candidate indexes available to the query
+	 * @param filterByVisitor visitor that translated the filter, NULL for an independent ordering
+	 * @param filteringFormula planned filter, NULL for an independent ordering
+	 * @param attributeSchemaAccessor resolves attributes named by the ordering
+	 */
 	public OrderByVisitor(
 		@Nonnull QueryPlanningContext queryContext,
 		@Nonnull List<? extends TargetIndexes<?>> targetIndexes,
@@ -351,12 +379,13 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 		this.scope.push(
 			new ProcessingScope(
 				scopes,
-				Arrays.stream(Scope.values())
-					.filter(requestedScopes::contains)
-					.map(this.queryContext::getGlobalEntityIndexIfExists)
-					.filter(Optional::isPresent)
-					.map(Optional::get)
-					.toArray(EntityIndex[]::new),
+				queryContext.isConstraintCheckOnly() ? EMPTY_ENTITY_INDEXES :
+					Arrays.stream(Scope.values())
+						.filter(requestedScopes::contains)
+						.map(this.queryContext::getGlobalEntityIndexIfExists)
+						.filter(Optional::isPresent)
+						.map(Optional::get)
+						.toArray(EntityIndex[]::new),
 				null,
 				this.queryContext.isEntityTypeKnown() ?
 					this.queryContext.getSchema().getName() : null,
@@ -608,11 +637,13 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 	 * Returns the primary keys of the records of the ordered scopes when a sorter needs its input restricted to them:
 	 * when an `inScope` container narrows the queried scopes, and with `constrainNestedInput` also in a nested query
 	 * whose ordering covers all of its scopes, because a nested sorter can receive reference keys selected outside
-	 * its planning scopes.
+	 * its planning scopes. A schema-only check reads no scope records and restricts the input to an empty bitmap -
+	 * its sorter is thrown away unused.
 	 *
 	 * @param constrainNestedInput whether a nested query restricts the input of its sorter to the ordered scopes
 	 *                             even when they are not narrowed
-	 * @return the ordered scope keys, or `null` when no restriction applies or the query has no collection
+	 * @return the ordered scope keys, an empty bitmap in a schema-only check, or `null` when no restriction applies or
+	 *         the query has no collection
 	 */
 	@Nullable
 	public Bitmap getRecordsOfNarrowedScopes(boolean constrainNestedInput) {
@@ -623,6 +654,9 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 				!isOrderingScopeNarrowed() && !(constrainNestedInput && this.queryContext.isNestedQuery())
 		) {
 			return null;
+		}
+		if (this.queryContext.isConstraintCheckOnly()) {
+			return EmptyBitmap.INSTANCE;
 		}
 		final List<PersistentRoaringBitmap> scopeRecords = new ArrayList<>(orderedScopes.size());
 		for (Scope scope : orderedScopes) {

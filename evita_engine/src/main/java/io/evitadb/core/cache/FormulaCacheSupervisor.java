@@ -230,7 +230,7 @@ public final class FormulaCacheSupervisor implements CacheSupervisor {
 		@Nonnull EvitaSessionContract session, @Nonnull String entityType, @Nonnull T computer,
 		@Nonnull QueryExecutionContext context
 	) {
-		if (context.isPrefetchExecution()) {
+		if (context.isPrefetchExecution() && !context.isFormulaCacheSuspended()) {
 			this.prefetchBypasses.increment();
 		}
 		if (!isActive() || !context.isFormulaCacheUsable() ||

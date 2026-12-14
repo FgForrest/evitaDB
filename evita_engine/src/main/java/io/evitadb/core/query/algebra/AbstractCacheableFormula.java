@@ -83,7 +83,8 @@ public abstract class AbstractCacheableFormula extends AbstractFormula {
 			return this.memoizedResult;
 		}
 		if (this.executionContext == null || !this.executionContext.isFormulaCacheUsable() || !cache.isActive()) {
-			if (this.executionContext != null && this.executionContext.isPrefetchExecution()) {
+			if (this.executionContext != null && this.executionContext.isPrefetchExecution() &&
+				!this.executionContext.isFormulaCacheSuspended()) {
 				cache.recordPrefetchBypass();
 			}
 			this.memoizedResult = computeInternal();
@@ -111,7 +112,7 @@ public abstract class AbstractCacheableFormula extends AbstractFormula {
 	 */
 	public final boolean replayCachedChildEvaluation() {
 		final CachedResult cached = this.pendingChildReplay;
-		if (cached == null) {
+		if (cached == null || this.executionContext.isFormulaCacheSuspended()) {
 			return false;
 		}
 		final long start = System.nanoTime();

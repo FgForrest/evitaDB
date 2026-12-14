@@ -138,8 +138,10 @@ public class QueryExecutionContext implements Closeable {
 	 */
 	private final boolean nestedDryRun;
 	/**
-	 * Contains list of prefetched entities if they were considered worthwhile to prefetch -
-	 * see {@link SelectionFormula} for more information.
+	 * Contains the bodies loaded by the prefetch phase - see {@link SelectionFormula} for more information.
+	 * A required lookup may load the bodies of only some candidates while filtering runs on the indexes, so their
+	 * presence does not select the prefetch route: {@link #prefetchExecution} and
+	 * {@link #hasPrefetchedEntitiesForSorting()} decide it.
 	 */
 	@Getter
 	private List<ServerEntityDecorator> prefetchedEntities;
@@ -221,7 +223,16 @@ public class QueryExecutionContext implements Closeable {
 	 * @return whether this execution passed the cache gate and cache access is not suspended for its query
 	 */
 	public boolean isFormulaCacheUsable() {
-		return this.formulaCacheUsable && !this.queryContext.isFormulaCacheSuspended();
+		return this.formulaCacheUsable && !isFormulaCacheSuspended();
+	}
+
+	/**
+	 * Reports whether this query currently suspends cache access and accounting.
+	 *
+	 * @return whether verification, a constraint check or its refusal suspends the cache
+	 */
+	public boolean isFormulaCacheSuspended() {
+		return this.queryContext.isFormulaCacheSuspended();
 	}
 
 	/**
@@ -397,6 +408,17 @@ public class QueryExecutionContext implements Closeable {
 					entityCollection.limitAndFetchExistingEntities(prefetchedEntities, requestToUse, entityFetcher)
 			);
 		}
+	}
+
+	/**
+	 * Tells whether prefetch supplies the candidate bodies for sorting. A collection query needs the prefetch
+	 * selected for filtering, because a required lookup may load the bodies of only some candidates. A query
+	 * without a collection obtains all its candidates from catalog lookups, whose bodies are fetched up front.
+	 *
+	 * @return whether the sort stages may read the prefetched bodies for the whole selection
+	 */
+	public boolean hasPrefetchedEntitiesForSorting() {
+		return this.prefetchExecution || (!this.queryContext.isEntityTypeKnown() && this.prefetchedEntities != null);
 	}
 
 	/**

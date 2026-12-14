@@ -25,7 +25,7 @@
 	<modelVersion>4.0.0</modelVersion>
 	<groupId>io.evitadb</groupId>
 	<artifactId>evita_root</artifactId>
-	<version>2026.3-SNAPSHOT</version>
+	<version>2027.1-SNAPSHOT</version>
 	<packaging>pom</packaging>
 	<name>evitaDB - Root &amp; modules aggregator</name>
 	<url>https://evitadb.io</url>
@@ -535,7 +535,12 @@
 					<plugin>
 						<groupId>org.apache.maven.plugins</groupId>
 						<artifactId>maven-gpg-plugin</artifactId>
-						<version>1.6</version>
+						<!--
+							3.2.0 is the oldest version that reads the passphrase from MAVEN_GPG_PASSPHRASE.
+							actions/setup-java v6 leaves it only there and no longer writes the gpg.passphrase
+							server into settings.xml.
+						-->
+						<version>3.2.8</version>
 						<executions>
 							<execution>
 								<id>sign-artifacts</id>

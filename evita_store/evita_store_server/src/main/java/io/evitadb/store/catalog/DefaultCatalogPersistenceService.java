@@ -3096,6 +3096,15 @@ public class DefaultCatalogPersistenceService
 		}
 	}
 
+	/**
+	 * Copies the source from the catalog header's generation, as used by the live transaction merge.
+	 *
+	 * @param catalogVersion version whose collection data is copied
+	 * @param entityType name under which to find the stored source
+	 * @param entityTypePrimaryKey primary key of the collection being copied
+	 * @param newEntityType name of the new collection file
+	 * @return persistence service for the copy
+	 */
 	@Override
 	@Nonnull
 	public DefaultEntityCollectionPersistenceService replaceCollectionWith(
@@ -3111,6 +3120,57 @@ public class DefaultCatalogPersistenceService
 			.orElseThrow(
 				() -> new CollectionNotFoundException(
 					entityType));
+		return copyRelabeledCollection(
+			catalogVersion,
+			new CollectionFileReference(
+				entityType, entityTypePrimaryKey, replacedEntityTypeFileReference.fileIndex(),
+				replacedEntityTypeFileReference.fileLocation()
+			),
+			newEntityType
+		);
+	}
+
+	/**
+	 * Copies the generation named by the source header, which may have been compacted after the last publication.
+	 *
+	 * @param catalogVersion version whose collection data is copied
+	 * @param sourceHeader header of the collection before relabeling its storage
+	 * @param newEntityType name of the new collection file
+	 * @return persistence service for the copy
+	 */
+	@Override
+	@Nonnull
+	public DefaultEntityCollectionPersistenceService replaceCollectionWith(
+		long catalogVersion,
+		@Nonnull EntityCollectionFileHeader sourceHeader,
+		@Nonnull String newEntityType
+	) {
+		return copyRelabeledCollection(
+			catalogVersion,
+			new CollectionFileReference(
+				sourceHeader.entityType(), sourceHeader.entityTypePrimaryKey(), sourceHeader.entityTypeFileIndex(),
+				sourceHeader.fileLocation()
+			),
+			newEntityType
+		);
+	}
+
+	/**
+	 * Copies the specified source generation into a file under the new name and schedules the source for retirement.
+	 *
+	 * @param catalogVersion version whose collection data is copied
+	 * @param sourceFile reference to the source file to copy
+	 * @param newEntityType name of the new collection file
+	 * @return persistence service for the copy
+	 */
+	@Nonnull
+	private DefaultEntityCollectionPersistenceService copyRelabeledCollection(
+		long catalogVersion,
+		@Nonnull CollectionFileReference sourceFile,
+		@Nonnull String newEntityType
+	) {
+		final String entityType = sourceFile.entityType();
+		final int entityTypePrimaryKey = sourceFile.entityTypePrimaryKey();
 		// The file is named after the collection's own primary key and continues its own generations. Deriving it from
 		// whichever collection currently carries the new name - as a replace once did - names the file after a
 		// different collection, which is wrong as soon as that collection is itself being renamed in the same
@@ -3118,18 +3178,17 @@ public class DefaultCatalogPersistenceService
 		final CollectionFileReference newEntityTypeFileIndex = new CollectionFileReference(
 			newEntityType,
 			entityTypePrimaryKey,
-			replacedEntityTypeFileReference.fileIndex() + 1,
+			sourceFile.fileIndex() + 1,
 			null
 		);
 		final Path newFilePath = newEntityTypeFileIndex.toFilePath(this.catalogStoragePath);
 
-		final DefaultEntityCollectionPersistenceService entityPersistenceService = this.entityCollectionPersistenceServices.get(
-			new CollectionFileReference(
-				entityType, entityTypePrimaryKey, replacedEntityTypeFileReference.fileIndex(), null)
-		);
+		final DefaultEntityCollectionPersistenceService entityPersistenceService =
+			this.entityCollectionPersistenceServices.get(sourceFile);
 		Assert.isPremiseValid(
 			entityPersistenceService != null,
-			"Entity collection persistence service for `" + entityType + "` not found in catalog `" + this.catalogName + "`!"
+			"Entity collection persistence service for `" + entityType +
+				"` not found in catalog `" + this.catalogName + "`!"
 		);
 
 		final File newFile = newFilePath.toFile();
@@ -3173,8 +3232,8 @@ public class DefaultCatalogPersistenceService
 		retireDataFile(
 			catalogVersion,
 			catalogVersion - 1L,
-			replacedEntityTypeFileReference.toFilePath(this.catalogStoragePath),
-			() -> removeEntityCollectionPersistenceServiceAndClose(replacedEntityTypeFileReference)
+			sourceFile.toFilePath(this.catalogStoragePath),
+			() -> removeEntityCollectionPersistenceServiceAndClose(sourceFile)
 		);
 		return renamedPersistenceService;
 	}

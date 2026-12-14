@@ -504,6 +504,23 @@ public class ReferenceTypeCardinalityIndex
 	}
 
 	/**
+	 * Iterates a target's advertised partition primary keys in the current transaction view, without the `int[]`
+	 * copy {@link #getAllReferenceIndexes(int)} makes.
+	 *
+	 * The iterator is a view over the target's bitmap, not a copy, so the index must not be mutated while it is
+	 * consumed. Its `nextInt()` throws `NoSuchElementException` past the last key.
+	 *
+	 * @param referencedEntityPrimaryKey the primary key of the referenced entity
+	 * @return the partition primary key iterator, empty when the target has no advertisements
+	 */
+	@Nonnull
+	public OfInt getReferenceIndexPrimaryKeyIterator(int referencedEntityPrimaryKey) {
+		final TransactionalBitmap partitionPrimaryKeys =
+			this.referencedPrimaryKeysIndex.get(referencedEntityPrimaryKey);
+		return partitionPrimaryKeys == null ? EmptyBitmap.INSTANCE.iterator() : partitionPrimaryKeys.iterator();
+	}
+
+	/**
 	 * Visits every reduced-index primary key advertised by this index, in a single pass over the forward
 	 * map.
 	 *

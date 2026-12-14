@@ -246,7 +246,7 @@ class VirtualPartitionSingletonLifecycleTest implements EvitaTestSupport {
 			)
 		);
 
-		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, media(2, ROLE_GALLERY));
+		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, media(2, ROLE_GALLERY), 2);
 		theHistory.assertRow(ENTITY_PRODUCT, Scope.LIVE, media(2, ROLE_DETAIL), 2);
 		assertNoPartitionObjectOfVirtualReference(theHistory.getEvita());
 	}
@@ -265,9 +265,9 @@ class VirtualPartitionSingletonLifecycleTest implements EvitaTestSupport {
 			withoutTheMandatoryBrand(session -> newProduct(session, NEW_PRODUCT, FREE_TARGET, true)),
 			ReferenceCardinalityViolatedException.class
 		);
-		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(FREE_TARGET));
-		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, media(FREE_TARGET, ROLE_GALLERY));
-		theHistory.assertNoRow(ENTITY_CATEGORY, Scope.LIVE, product(NEW_PRODUCT));
+		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(FREE_TARGET), NEW_PRODUCT);
+		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, media(FREE_TARGET, ROLE_GALLERY), NEW_PRODUCT);
+		theHistory.assertNoRow(ENTITY_CATEGORY, Scope.LIVE, product(NEW_PRODUCT), FREE_TARGET);
 
 		theHistory.step(
 			"the product enters with its brand afterwards",
@@ -329,8 +329,8 @@ class VirtualPartitionSingletonLifecycleTest implements EvitaTestSupport {
 			ReferenceCardinalityViolatedException.class
 		);
 
-		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(SECOND_FREE_TARGET));
-		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(THIRD_FREE_TARGET));
+		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(SECOND_FREE_TARGET), 4);
+		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(THIRD_FREE_TARGET), 4);
 		assertEquals(
 			reflectedPartition, theHistory.assertRow(ENTITY_CATEGORY, Scope.LIVE, product(4), 4),
 			"the reflected partition must be the row of its only owner again"
@@ -356,7 +356,7 @@ class VirtualPartitionSingletonLifecycleTest implements EvitaTestSupport {
 			UniqueValueViolationException.class
 		);
 
-		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(FREE_TARGET));
+		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(FREE_TARGET), 4);
 		theHistory.assertRow(ENTITY_PRODUCT, Scope.LIVE, category(4), 4);
 	}
 
@@ -475,7 +475,7 @@ class VirtualPartitionSingletonLifecycleTest implements EvitaTestSupport {
 		);
 
 		theHistory.assertRow(ENTITY_PRODUCT, Scope.LIVE, category(4), NEW_PRODUCT);
-		theHistory.assertNoRow(ENTITY_CATEGORY, Scope.LIVE, product(4));
+		theHistory.assertNoRow(ENTITY_CATEGORY, Scope.LIVE, product(4), 4);
 		theHistory.assertRow(ENTITY_CATEGORY, Scope.LIVE, product(NEW_PRODUCT), 4);
 		assertNoPartitionObjectOfVirtualReference(theHistory.getEvita());
 	}
@@ -499,7 +499,7 @@ class VirtualPartitionSingletonLifecycleTest implements EvitaTestSupport {
 			)
 		);
 
-		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, media(5, ROLE_GALLERY));
+		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, media(5, ROLE_GALLERY), 5);
 		assertNotEquals(
 			former, theHistory.assertRow(ENTITY_PRODUCT, Scope.LIVE, media(5, ROLE_DETAIL), 5),
 			"the relocated owner enters a partition of another key, under a primary key of its own"
@@ -522,7 +522,7 @@ class VirtualPartitionSingletonLifecycleTest implements EvitaTestSupport {
 			)
 		);
 		theHistory.assertRow(ENTITY_PRODUCT, Scope.LIVE, category(SECOND_FREE_TARGET), 4);
-		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(4));
+		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(4), 4);
 		// on the category side the product's partition changes its owner within the root mutation
 		assertEquals(
 			reflectedPartition, theHistory.assertRow(ENTITY_CATEGORY, Scope.LIVE, product(4), SECOND_FREE_TARGET),
@@ -537,7 +537,7 @@ class VirtualPartitionSingletonLifecycleTest implements EvitaTestSupport {
 			)
 		);
 		theHistory.assertRow(ENTITY_PRODUCT, Scope.LIVE, category(4), 4);
-		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(SECOND_FREE_TARGET));
+		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(SECOND_FREE_TARGET), 4);
 		theHistory.assertRow(ENTITY_CATEGORY, Scope.LIVE, product(4), 4);
 		assertNoPartitionObjectOfVirtualReference(theHistory.getEvita());
 	}
@@ -549,14 +549,14 @@ class VirtualPartitionSingletonLifecycleTest implements EvitaTestSupport {
 		final VirtualPartitionHistory theHistory = start("scopeMove", state);
 
 		theHistory.step("the product is archived", session -> session.archiveEntity(ENTITY_PRODUCT, 3));
-		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(3));
-		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, media(3, ROLE_GALLERY));
+		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(3), 3);
+		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, media(3, ROLE_GALLERY), 3);
 		theHistory.assertRow(ENTITY_PRODUCT, Scope.ARCHIVED, category(3), 3);
 		theHistory.assertRow(ENTITY_PRODUCT, Scope.ARCHIVED, media(3, ROLE_GALLERY), 3);
 
 		theHistory.step("the product is restored", session -> session.restoreEntity(ENTITY_PRODUCT, 3));
-		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.ARCHIVED, category(3));
-		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.ARCHIVED, media(3, ROLE_GALLERY));
+		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.ARCHIVED, category(3), 3);
+		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.ARCHIVED, media(3, ROLE_GALLERY), 3);
 		theHistory.assertRow(ENTITY_PRODUCT, Scope.LIVE, category(3), 3);
 		theHistory.assertRow(ENTITY_PRODUCT, Scope.LIVE, media(3, ROLE_GALLERY), 3);
 		assertNoPartitionObjectOfVirtualReference(theHistory.getEvita());
@@ -570,9 +570,9 @@ class VirtualPartitionSingletonLifecycleTest implements EvitaTestSupport {
 
 		theHistory.step("the product is removed", session -> session.deleteEntity(ENTITY_PRODUCT, 2));
 
-		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(2));
-		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, media(2, ROLE_GALLERY));
-		theHistory.assertNoRow(ENTITY_CATEGORY, Scope.LIVE, product(2));
+		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(2), 2);
+		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, media(2, ROLE_GALLERY), 2);
+		theHistory.assertNoRow(ENTITY_CATEGORY, Scope.LIVE, product(2), 2);
 		assertNoPartitionObjectOfVirtualReference(theHistory.getEvita());
 	}
 
@@ -630,7 +630,7 @@ class VirtualPartitionSingletonLifecycleTest implements EvitaTestSupport {
 			)
 		);
 
-		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(2));
+		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(2), 2);
 		assertNoPartitionObjectOfVirtualReference(theHistory.getEvita());
 	}
 
@@ -791,7 +791,7 @@ class VirtualPartitionSingletonLifecycleTest implements EvitaTestSupport {
 		);
 		theHistory.assertRow(ENTITY_PRODUCT, Scope.LIVE, category(FREE_TARGET), NEW_PRODUCT);
 		theHistory.assertRow(ENTITY_CATEGORY, Scope.LIVE, product(NEW_PRODUCT), FREE_TARGET);
-		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(1));
+		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(1), 1);
 		theHistory.assertRow(ENTITY_PRODUCT, Scope.ARCHIVED, category(3), 3);
 		theHistory.assertRow(ENTITY_PRODUCT, Scope.LIVE, media(5, ROLE_DETAIL), 5);
 		assertNoPartitionObjectOfVirtualReference(theHistory.getEvita());

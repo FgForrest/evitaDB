@@ -68,6 +68,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -275,22 +276,25 @@ class FormulaCacheMetricsTest implements EvitaTestSupport {
 	void shouldMapAllFieldsAndClampRegressingCounters() throws Exception {
 		final Statistics first = fabricated(0, true);
 		final Statistics second = fabricated(100, false);
+		final Statistics regressed = fabricated(50, true);
 		final Path recordingPath = Files.createTempFile("formula-cache-fields-", ".jfr");
 		try (final Recording recording = new Recording()) {
 			recording.enable(FormulaCacheStatisticsEvent.class);
 			recording.start();
 			new FormulaCacheStatisticsEvent(first, null).commit();
 			new FormulaCacheStatisticsEvent(second, first).commit();
-			new FormulaCacheStatisticsEvent(first, second).commit();
+			new FormulaCacheStatisticsEvent(regressed, second).commit();
 			recording.stop();
 			recording.dump(recordingPath);
 			final List<RecordedEvent> events = RecordingFile.readAllEvents(recordingPath).stream()
 				.filter(event -> event.getEventType().getName().equals(STATISTICS_EVENT))
+				// The distinct gauge values identify the samples independently of their order in the dump.
+				.sorted(Comparator.comparingLong(event -> event.getLong("entries")))
 				.toList();
 			assertEquals(3, events.size());
 			assertStatistics(events.get(0), first, null);
-			assertStatistics(events.get(1), second, first);
-			assertStatistics(events.get(2), first, second);
+			assertStatistics(events.get(1), regressed, second);
+			assertStatistics(events.get(2), second, first);
 			assertFalse(events.getFirst().hasField("witness"));
 		} finally {
 			Files.deleteIfExists(recordingPath);

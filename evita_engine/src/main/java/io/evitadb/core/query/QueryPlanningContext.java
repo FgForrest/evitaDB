@@ -141,6 +141,11 @@ import static java.util.Optional.ofNullable;
  * The instance is **not** thread safe and is bound to a single query evaluation - most of its state is lazily
  * initialized on first use and mutated in place.
  *
+ * A query that index selection proves to match nothing is still translated once, in constraint check mode, over
+ * empty stand-in indexes: it refuses and requests what it would over data, while reading no data, so that an
+ * empty answer stays fast and allocates almost nothing whatever the size of the collections. See
+ * {@link #runInConstraintCheckMode(Runnable)} for why the mode exists and what every translator owes it.
+ *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
 public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyResolver {
@@ -415,6 +420,22 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @see #computeOnlyOnce(List, FilterConstraint, Supplier, long...) for more details
 	 */
 	private Map<InternalCacheKey, Formula> internalCache;
+	/**
+	 * Whether a constraint check is currently translating against schemas alone. Nested planning passes inherit
+	 * this state from the root of their logical query. See {@link #runInConstraintCheckMode(Runnable)} for why the
+	 * mode exists.
+	 */
+	private boolean constraintCheckOnly;
+	/**
+	 * Whether a check is reading the values needed for a schema refusal. The root keeps the planning memos
+	 * suspended during this data read.
+	 */
+	private boolean resolvingConstraintRefusal;
+	/**
+	 * Successful nested checks and their capability requests, shared by all contexts of this logical query.
+	 * Allocated only on the root context and only when a nested filter is checked.
+	 */
+	@Nullable private Map<NestedFilterCheckKey, List<SchemaCapabilityUsage>> nestedFilterChecks;
 	/**
 	 * The schema capabilities this query has asked for so far, as the **holders** counting them rather than the keys
 	 * naming them - see {@link #registerRequestedCapability(SchemaCapabilityUsage)} for why, and
@@ -755,7 +776,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		return new QueryPlanningContext(
 			null, this.catalog, collection, this.evitaSession, request,
 			!verifying && request.isQueryTelemetryRequested() ? QueryTelemetry.root(QueryPhase.OVERALL) : null,
-			indexes, indexesByPk, supervisor,
+			indexes, indexesByPk, arePlanningMemosSuspended() ? NoCacheSupervisor.INSTANCE : supervisor,
 			verifying ? null : new FinishedEvent(
 				this.catalog.getName(), collection.getEntityType(), request.getLabels()
 			),
@@ -766,30 +787,31 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	/**
 	 * Returns whether this context may deduplicate formulas by their computation keys.
 	 *
-	 * @return `true` unless this context is a key-free verification sibling
+	 * @return whether ordinary translation may deduplicate the formula graph
 	 */
 	public boolean isFormulaSharingEnabled() {
-		return !this.verificationSibling;
+		return !this.verificationSibling && !arePlanningMemosSuspended();
 	}
 
 	/**
-	 * Returns whether alternative index plans are verified - the debug flag is on, outside any key-free sibling.
+	 * Returns whether the debug flag requests alternative index verification during ordinary translation.
 	 *
-	 * @return whether alternative-index verification was requested and this context is not a verification sibling
+	 * @return whether this context may build alternative verification plans
 	 */
 	public boolean isAlternativeIndexVerificationRequired() {
-		return isDebugModeEnabled(DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS) && !this.verificationSibling;
+		return isDebugModeEnabled(DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS) &&
+			!this.verificationSibling && !arePlanningMemosSuspended();
 	}
 
 	/**
 	 * Checks whether to plan the forced sibling inside the full planner's alternative-index branch.
 	 * The planner compares both siblings if the forced sibling has a prefetch order.
 	 *
-	 * @return whether the outer query requests forced prefetch verification outside active verification
+	 * @return whether the outer query can compare prefetch routes during ordinary translation
 	 */
 	boolean isPrefetchRouteVerificationRequired() {
 		return this.topLevelQuery && isDebugModeEnabled(DebugMode.PREFER_PREFETCHING) &&
-			!this.verificationSibling && !isVerificationExecutionActive();
+			!this.verificationSibling && !isVerificationExecutionActive() && !arePlanningMemosSuspended();
 	}
 
 	/**
@@ -801,7 +823,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 */
 	public boolean isFormulaSharingVerificationRequired() {
 		return isDebugModeEnabled(DebugMode.VERIFY_POSSIBLE_CACHING_TREES) &&
-			this.parentContext == null && !this.verificationSibling;
+			this.parentContext == null && !this.verificationSibling && !arePlanningMemosSuspended();
 	}
 
 	/**
@@ -1539,9 +1561,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * target and scope by scope, all materialized. In a scope holding one, the partitions of all the targets are
 	 * enumerated through the type index and split against its registry in one merge (see
 	 * {@link ReferencePartitions#splitOfTargetsForRead}): only the materialized ones are resolved to their index
-	 * objects, the registered single-owner ones contribute their owner read out of the registry row. The cost of such a
-	 * scope is one copy of the partitions of each target, one merge with the registry and one bitmap write per virtual
-	 * partition - nothing proportional to the owners of the materialized ones.
+	 * objects, and registered single-owner partitions contribute their owner from the registry row. Each target's
+	 * advertisements are iterated directly. An empty target set still looks up the type index of each scope.
 	 *
 	 * @param entitySchema      the entity type owning the reference
 	 * @param referenceSchema   the reference
@@ -1561,19 +1582,25 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	) {
 		final String entityType = entitySchema.getName();
 		final String referenceName = referenceSchema.getName();
+		final boolean hasTargets = !targetPrimaryKeys.isEmpty();
 		final List<ReducedEntityIndex> materializedIndexes =
 			new ArrayList<>(targetPrimaryKeys.size() * scopes.size());
 		ReferencedTypeEntityIndex[] virtualTypeIndexes = null;
 		int scopeIndex = 0;
 		for (final Scope scope : scopes) {
 			final ReferencedTypeEntityIndex virtualTypeIndex = getVirtualTypeIndex(entityType, scope, referenceName);
-			if (virtualTypeIndex != null) {
+			if (virtualTypeIndex != null && hasTargets) {
 				if (virtualTypeIndexes == null) {
 					virtualTypeIndexes = new ReferencedTypeEntityIndex[scopes.size()];
 				}
 				virtualTypeIndexes[scopeIndex] = virtualTypeIndex;
 			}
 			scopeIndex++;
+		}
+		// the lookups above run even without a target, so an index of a wrong kind under the type-index key is
+		// refused either way; without a target there is nothing more to enumerate
+		if (!hasTargets) {
+			return new SplitTargetPartitions(materializedIndexes, EmptyBitmap.INSTANCE, 0);
 		}
 		// the scopes without a type index, read through the index objects alone, target by target and scope by scope -
 		// the order the hierarchy routes have always listed the partitions in
@@ -1599,7 +1626,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		final IntFunction<Index<?>> indexByPrimaryKey = getIndexByPrimaryKeyReader(entityType);
 		final IntFunction<ReferencePartition> partitionByPrimaryKey =
 			partitionPrimaryKey -> ReferencePartitions.asPartition(indexByPrimaryKey.apply(partitionPrimaryKey));
-		final RoaringBitmapWriter<PersistentRoaringBitmap> ownerWriter = RoaringBitmapBackedBitmap.buildWriter();
+		RoaringBitmapWriter<PersistentRoaringBitmap> ownerWriter = null;
 		int virtualCount = 0;
 		// the split of each scope with a type index and where its materialized partitions start - kept so that a
 		// traversal of resolved hierarchy bounds and implicit pick-first chains can build virtual handles on demand
@@ -1609,7 +1636,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		scopeIndex = 0;
 		for (final Scope scope : scopes) {
 			final ReferencedTypeEntityIndex virtualTypeIndex = virtualTypeIndexes[scopeIndex++];
-			if (virtualTypeIndex == null || targetPrimaryKeys.isEmpty()) {
+			if (virtualTypeIndex == null) {
 				continue;
 			}
 			// a scope indexed without the entity component builds no partitions - an empty answer would be
@@ -1632,12 +1659,18 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 				);
 			}
 			final int scopeVirtualCount = split.getVirtualCount();
-			for (int i = 0; i < scopeVirtualCount; i++) {
-				ownerWriter.add(split.getVirtualOwnerPrimaryKey(i));
+			if (scopeVirtualCount > 0) {
+				// created by the first scope with a virtual partition, so a split without one allocates no writer
+				if (ownerWriter == null) {
+					ownerWriter = RoaringBitmapBackedBitmap.buildWriter();
+				}
+				for (int i = 0; i < scopeVirtualCount; i++) {
+					ownerWriter.add(split.getVirtualOwnerPrimaryKey(i));
+				}
+				virtualCount += scopeVirtualCount;
 			}
-			virtualCount += scopeVirtualCount;
 		}
-		if (virtualCount == 0) {
+		if (ownerWriter == null) {
 			return new SplitTargetPartitions(materializedIndexes, EmptyBitmap.INSTANCE, 0);
 		}
 		return new SplitTargetPartitions(
@@ -2085,13 +2118,15 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * The effective supervisor is already resolved for this planning root;
 	 * disabled and ineligible roots do no key work.
 	 *
+	 * Checks and schema-refusal resolution leave the graph untouched, as do sessionless and untyped queries.
+	 *
 	 * @param formula canonical formula graph to analyse
 	 * @return the original formula graph
 	 */
 	@Nonnull
 	public Formula analyse(@Nonnull Formula formula) {
 		final String theEntityType = this.evitaRequest.getEntityType();
-		if (this.evitaSession != null && theEntityType != null) {
+		if (this.evitaSession != null && theEntityType != null && !arePlanningMemosSuspended()) {
 			return this.cacheSupervisor.analyse(this.evitaSession, theEntityType, formula);
 		} else {
 			return formula;
@@ -2112,7 +2147,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		@Nonnull T computer, @Nonnull QueryExecutionContext context
 	) {
 		final String theEntityType = this.evitaRequest.getEntityType();
-		if (this.evitaSession != null && theEntityType != null) {
+		if (this.evitaSession != null && theEntityType != null && !arePlanningMemosSuspended()) {
 			return this.cacheSupervisor.analyse(this.evitaSession, theEntityType, computer, context);
 		} else {
 			return computer;
@@ -2213,6 +2248,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * sub-query of the same client query. The caller's resolved locale is part of the key, so identical predicates
 	 * evaluated in different inherited locales cannot share an answer.
 	 *
+	 * Constraint checks bypass the shared formula memo.
+	 *
 	 * @param entityIndexes       indexes the formula is going to be evaluated against; their ids form part of
 	 *                            the cache key, because the very same constraint yields a different result on
 	 *                            a different index set
@@ -2236,7 +2273,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 
 	/**
 	 * Forwards the caller's locale unchanged to the root cache. Identical filters evaluated against the same indexes
-	 * may produce different answers when their enclosing entity levels supply different locales.
+	 * may produce different answers when their enclosing entity levels supply different locales. Checks bypass the
+	 * memo even when reading data for a schema refusal.
 	 *
 	 * @param entityIndexes the indexes being evaluated
 	 * @param constraint the filter being evaluated
@@ -2254,6 +2292,11 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		@Nonnull long[] additionalCacheKeys
 	) {
 		if (this.parentContext == null) {
+			if (this.constraintCheckOnly || this.resolvingConstraintRefusal) {
+				final Formula formula = formulaSupplier.get();
+				formula.initialize(this.internalExecutionContext);
+				return formula;
+			}
 			if (this.internalCache == null) {
 				this.internalCache = new HashMap<>();
 			}
@@ -2312,6 +2355,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * cost before this method existed, never a wrong result. A caller that has to rebuild its key on every call
 	 * needs {@link #computeOncePerKey(Object, Supplier)} instead.
 	 *
+	 * Constraint checks derive the decision without consulting or updating this memo, including on refusal.
+	 *
 	 * @param constraint the constraint the decision belongs to, compared by identity
 	 * @param scopes     processing scopes the decision was taken under
 	 * @param supplier   derives the decision; may return NULL, which is memoized as such
@@ -2324,6 +2369,9 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		@Nonnull Set<Scope> scopes,
 		@Nonnull Supplier<T> supplier
 	) {
+		if (arePlanningMemosSuspended()) {
+			return supplier.get();
+		}
 		if (this.constraintScopeCache == null) {
 			this.constraintScopeCache = new HashMap<>();
 		}
@@ -2353,6 +2401,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * the memo is not delegated to {@link #parentContext}: the structures are only valid against the schemas and
 	 * indexes of the context that derived them.
 	 *
+	 * Constraint checks derive the structure without consulting or updating this memo, including on refusal.
+	 *
 	 * @param key      value-equal key identifying everything the structure is derived from
 	 * @param supplier derives the structure on the first request
 	 * @param <T>      type of the memoized structure
@@ -2360,6 +2410,9 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 */
 	@Nonnull
 	public <T> T computeOncePerKey(@Nonnull Object key, @Nonnull Supplier<T> supplier) {
+		if (arePlanningMemosSuspended()) {
+			return Objects.requireNonNull(supplier.get());
+		}
 		if (this.valueKeyedCache == null) {
 			this.valueKeyedCache = new HashMap<>();
 		}
@@ -2372,6 +2425,161 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		final T computed = Objects.requireNonNull(supplier.get());
 		this.valueKeyedCache.put(key, computed);
 		return computed;
+	}
+
+	/**
+	 * Runs a schema-only translation with the query's planning memos suspended. Nested contexts of the same
+	 * query inherit the mode, including those created during the check. The memos are keyed by indexes that hold
+	 * data, while the check translates over empty stand-ins - a formula it memoized would answer a later data plan
+	 * with nothing, and a formula it found would make it read data. The mode the call found is restored afterwards.
+	 *
+	 * **Why the check exists.** A query that index selection proves to match nothing is answered by an empty plan,
+	 * but its constraints are still translated once more, so that it refuses exactly what the same query refuses
+	 * where the entities exist and requests the same schema capabilities. Without the check a schema-invalid query
+	 * would pass on an empty collection and fail once data arrives.
+	 *
+	 * **Why the mode exists.** Checks run often. The check of a query proven empty runs for every such query, and
+	 * such queries are common in storefront traffic. Other parts of a query are checked in the mode as well. Their
+	 * formula is thrown away, and they share this context with the plan that follows, which may run over data:
+	 *
+	 * - the nested filter of a reference in a scope that holds no type index of it,
+	 * - the entity filter of a bidirectional reference whose counterpart rewrite found no candidate owner,
+	 * - the row filter of fetched references,
+	 * - the declared facet group filters of an owner with no entity in the searched scopes,
+	 * - the index selection of a nested filter.
+	 *
+	 * Translated by the ordinary data paths, a check costs as much as planning over data. A nested filter reached
+	 * through a reference is planned and computed over the populated target collection, partitions are resolved and
+	 * superset bitmaps are unioned, so both time and allocation grow with the data. In this mode the cost depends on
+	 * the schema only: an empty answer stays fast and allocates almost nothing on a collection of any size. The
+	 * measurements are in `documentation/adr/2026-12-14-empty-query-check-reads-no-data.md`.
+	 *
+	 * **What a translator owes the mode.** While {@link #isConstraintCheckOnly()} is true, a translator:
+	 *
+	 * - raises the same schema refusals and registers the same requested capabilities as it does over data,
+	 * - reads no index that holds data. The indexes of its processing scope are stand-ins already. A translator that
+	 *   reaches beyond them must use an empty stand-in or skip the read: another collection, the partition registry,
+	 *   a hierarchy tree, or a formula computed during planning,
+	 * - still resolves the target collection, so that an unknown collection is refused alike,
+	 * - leaves no state that a later plan over data reads. A check shares the context with the plan over data that may
+	 *   follow, and such state would decide that plan wrongly. This method suspends the memos keyed by indexes: the
+	 *   analysis of a formula for caching, {@link #computeOnlyOnce(List, FilterConstraint, Supplier, long...)},
+	 *   {@link #computeOncePerConstraint} and {@link #computeOncePerKey}. Other state it does not suspend, so a check
+	 *   must not write it: hierarchy roots recorded for the query, and the facet relations memoized by
+	 *   {@link #getFacetRelationType} and `isFacetGroupRelationType`, which refuse to resolve a relation in this mode,
+	 * - checks a nested entity or group filter through {@link #checkNestedFilterOnce}, the memo a check keeps on
+	 *   purpose. It is keyed by the filter and its scopes rather than by indexes, so a filter repeated in the query
+	 *   is checked once,
+	 * - reads data only through {@link #resolveDataForConstraintRefusal(Supplier)}, after the check has decided to
+	 *   refuse and the refusal has to name a value that only the data holds.
+	 *
+	 * A refusal that depends on stored data rather than on the schema is therefore not raised by the check.
+	 *
+	 * @param translation the discarded translation
+	 */
+	public void runInConstraintCheckMode(@Nonnull Runnable translation) {
+		if (this.parentContext != null) {
+			this.parentContext.runInConstraintCheckMode(translation);
+		} else {
+			final boolean wasChecking = this.constraintCheckOnly;
+			this.constraintCheckOnly = true;
+			try {
+				translation.run();
+			} finally {
+				this.constraintCheckOnly = wasChecking;
+			}
+		}
+	}
+
+	/**
+	 * Reports the mode inherited by visitors created within a schema-only translation.
+	 *
+	 * @return true while the query checks constraints for a discarded translation, false while such a check resolves
+	 *         the data for its refusal - the planning memos stay suspended even then
+	 */
+	public boolean isConstraintCheckOnly() {
+		return this.parentContext == null ?
+			this.constraintCheckOnly : this.parentContext.isConstraintCheckOnly();
+	}
+
+	/**
+	 * Resolves the values needed to report a refusal after a check detects a missing schema prerequisite.
+	 * The resolution uses the ordinary data translators with the check's planning memos still suspended.
+	 *
+	 * @param resolution reads the data needed by the refusal
+	 * @param <T> the type of the resolved values
+	 * @return the values to include in the refusal
+	 */
+	@Nonnull
+	public <T> T resolveDataForConstraintRefusal(@Nonnull Supplier<T> resolution) {
+		if (this.parentContext != null) {
+			return this.parentContext.resolveDataForConstraintRefusal(resolution);
+		}
+		final boolean wasChecking = this.constraintCheckOnly;
+		final boolean wasResolvingRefusal = this.resolvingConstraintRefusal;
+		this.constraintCheckOnly = false;
+		this.resolvingConstraintRefusal = true;
+		try {
+			return resolution.get();
+		} finally {
+			this.constraintCheckOnly = wasChecking;
+			this.resolvingConstraintRefusal = wasResolvingRefusal;
+		}
+	}
+
+	/**
+	 * Reports whether this logical query is checking constraints or resolving a refusal from such a check.
+	 *
+	 * @return true when the translation must bypass the planning memos
+	 */
+	private boolean arePlanningMemosSuspended() {
+		return this.parentContext == null
+			? this.constraintCheckOnly || this.resolvingConstraintRefusal
+			: this.parentContext.arePlanningMemosSuspended();
+	}
+
+	/**
+	 * Checks a nested filter once per logical query and registers its capability requests on this context.
+	 * A repeated check can arrive through a different, independently drained context, so it reuses and hands
+	 * over the original capability holders. A refusal propagates without leaving a memo entry.
+	 *
+	 * @param targetEntityType collection whose schema the filter uses
+	 * @param filterBy nested filter being checked
+	 * @param checkedScopes scopes searched by this pass
+	 * @param requestedScopes scopes admitting `inScope` in the nested filter
+	 * @param checkIndexSelection whether this pass includes the validation performed during index selection
+	 * @param check translation over empty indexes that returns the capabilities it requested
+	 */
+	public void checkNestedFilterOnce(
+		@Nonnull String targetEntityType,
+		@Nonnull FilterBy filterBy,
+		@Nonnull Set<Scope> checkedScopes,
+		@Nonnull Set<Scope> requestedScopes,
+		boolean checkIndexSelection,
+		@Nonnull Supplier<List<SchemaCapabilityUsage>> check
+	) {
+		QueryPlanningContext rootContext = this;
+		while (rootContext.parentContext != null) {
+			rootContext = rootContext.parentContext;
+		}
+		if (rootContext.nestedFilterChecks == null) {
+			rootContext.nestedFilterChecks = CollectionUtils.createHashMap(4);
+		}
+		final Locale locale = ofNullable(QueryUtils.resolveLocale(filterBy)).orElseGet(this::getLocale);
+		final NestedFilterCheckKey key = new NestedFilterCheckKey(
+			targetEntityType, filterBy, Set.copyOf(checkedScopes), Set.copyOf(requestedScopes), locale,
+			checkIndexSelection
+		);
+		final Map<NestedFilterCheckKey, List<SchemaCapabilityUsage>> checks = rootContext.nestedFilterChecks;
+		List<SchemaCapabilityUsage> capabilities = checks.get(key);
+		if (capabilities == null) {
+			// A check can recursively add successful child checks to the same map.
+			capabilities = check.get();
+			checks.put(key, capabilities);
+		}
+		for (final SchemaCapabilityUsage capability : capabilities) {
+			registerRequestedCapability(capability);
+		}
 	}
 
 	/**
@@ -2701,9 +2909,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * nothing in the query can ever ask about it, so it is refused as `referenceContent` and
 	 * `referenceSummaryOfReference` naming such a reference are.
 	 *
-	 * The predicates are planned through {@link #isFacetGroupRelationDeclaredAt} at the level each constraint declares,
-	 * so that a negation declared at each level has both of its filters planned, and stay memoized for the planning
-	 * that follows, so each filter is still planned once per query.
+	 * A query with owner rows retains the predicates for later facet filtering. If the owner has no rows in the
+	 * searched scopes, validate each declaration in check mode so its target indexes are left unread.
 	 *
 	 * @throws ReferenceNotFoundException when a constraint names a reference the entity schema does not have
 	 * @throws io.evitadb.exception.EvitaInvalidUsageException when a group filter is declared for a reference without
@@ -2717,7 +2924,31 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 			return;
 		}
 		final EntitySchema schema = getSchema();
-		for (final FacetGroupsConstraint constraint : QueryUtils.findRequires(this.evitaRequest.getQuery(), FacetGroupsConstraint.class)) {
+		final List<FacetGroupsConstraint> declarations =
+			QueryUtils.findRequires(this.evitaRequest.getQuery(), FacetGroupsConstraint.class);
+		if (declarations.isEmpty()) {
+			return;
+		}
+		if (isConstraintCheckOnly() || getScopes().stream().noneMatch(
+			scope -> getGlobalEntityIndexIfExists(scope).filter(index -> !index.getAllPrimaryKeys().isEmpty())
+				.isPresent()
+		)) {
+			runInConstraintCheckMode(() -> verifyFacetGroupFilters(schema, declarations));
+		} else {
+			verifyFacetGroupFilters(schema, declarations);
+		}
+	}
+
+	/**
+	 * Translates every declared group filter, including declarations unused by the query's other constraints.
+	 *
+	 * @param schema schema of the owner
+	 * @param declarations the facet relations to verify
+	 */
+	private void verifyFacetGroupFilters(
+		@Nonnull EntitySchema schema, @Nonnull List<FacetGroupsConstraint> declarations
+	) {
+		for (final FacetGroupsConstraint constraint : declarations) {
 			final String referenceName = constraint.getReferenceName();
 			final ReferenceSchemaContract referenceSchema = schema.getReference(referenceName)
 				.orElseThrow(() -> new ReferenceNotFoundException(referenceName, schema));
@@ -2773,10 +3004,14 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 *   groups included, which negates the groups it decides between groups too, see
 	 *   {@link #getDefaultFacetRelationType}
 	 *
+	 * The relation is memoized in {@link #facetGroupRelations}, so it is never resolved in check mode - see
+	 * {@link #assertFacetRelationResolvedOverData}.
+	 *
 	 * @param referenceSchema the schema of the reference to which the facet group belongs
 	 * @param groupId         the identifier of the group; NULL for the facets without a group
 	 * @param level           the level of the facet group relation (within group, between groups)
 	 * @return the relation of the facets of the group at the level
+	 * @throws GenericEvitaInternalError when the relation is not memoized yet and the context is in check mode
 	 */
 	@Nonnull
 	public FacetRelationType getFacetRelationType(
@@ -2789,6 +3024,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		if (memoized != null) {
 			return memoized;
 		}
+		assertFacetRelationResolvedOverData();
 		final FacetRelationType declared = getDeclaredFacetRelationType(referenceSchema, groupId, level);
 		final FacetRelationType resolved = declared == null ?
 			getDefaultFacetRelationType(referenceSchema, groupId, level) : declared;
@@ -2807,11 +3043,15 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * the group together with a negation, which is honoured at both levels: the facets of such a group are combined
 	 * with AND and the group is negated.
 	 *
+	 * The answer is memoized in {@link #facetGroupRelations}, so it is never resolved in check mode - see
+	 * {@link #assertFacetRelationResolvedOverData}.
+	 *
 	 * @param relationType    the type of the facet relation to be checked
 	 * @param referenceSchema the schema of the reference to which the facet group belongs
 	 * @param groupId         the identifier of the group being considered; can be null if no group is specified
 	 * @param level           the level of facet group relation that should be considered in the evaluation
 	 * @return `true` if the relation type applies to the facets of the group, `false` otherwise
+	 * @throws GenericEvitaInternalError when the answer is not memoized yet and the context is in check mode
 	 */
 	private boolean isFacetGroupRelationType(
 		@Nonnull FacetRelationType relationType,
@@ -2824,11 +3064,27 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		if (relations.isApplicationResolved(relationBit)) {
 			return relations.isApplying(relationBit);
 		}
+		assertFacetRelationResolvedOverData();
 		final boolean applying = isFacetGroupRelationDeclared(relationType, referenceSchema, groupId, level) ||
 			(getDefaultFacetRelationType(referenceSchema, groupId, level) == relationType &&
 				getDeclaredFacetRelationType(referenceSchema, groupId, level) == null);
 		relations.setApplication(relationBit, applying);
 		return applying;
+	}
+
+	/**
+	 * Refuses to resolve a facet relation in check mode. A check answers `false` for every group a declared group
+	 * filter decides (see {@link #isFacetGroupRelationDeclaredAt}), and {@link #facetGroupRelations} is not suspended
+	 * by a check, so the memoized answer would decide the relations of a later plan over data in this context.
+	 * A relation memoized before the check is still served, because reading it writes nothing.
+	 *
+	 * @throws GenericEvitaInternalError when the context is in check mode
+	 */
+	private void assertFacetRelationResolvedOverData() {
+		Assert.isPremiseValid(
+			!isConstraintCheckOnly(),
+			"Facet relations must not be resolved in constraint check mode, a later plan over data would reuse them!"
+		);
 	}
 
 	/**
@@ -2957,6 +3213,11 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * relies on that: it asks about a facet without a group at the level each constraint declares, to plan every
 	 * declared filter up front.
 	 *
+	 * In check mode the declaration is translated without testing a group or memoizing a predicate, and the answer is
+	 * `false` whatever the group. {@link #getFacetRelationType} and {@link #isFacetGroupRelationType} memoize what
+	 * this method answers in {@link #facetGroupRelations}, which a check does not suspend, so both refuse to resolve
+	 * a relation in check mode - the check's `false` would otherwise decide the relations of a later plan over data.
+	 *
 	 * @param relationType    the type of the facet relation to be checked
 	 * @param referenceSchema the schema of the reference to which the facet group belongs
 	 * @param groupId         the identifier of the group being considered; can be null if no group is specified
@@ -2990,6 +3251,10 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		// the filter is planned before the group is looked at: a filter that cannot be evaluated must fail the query
 		// even when only facets without a group ask about it, just as it fails the reference summary, which asks
 		// about every group of the reference
+		if (isConstraintCheckOnly()) {
+			createFacetGroupPredicate(relationType, referenceSchema, facetFilterBy, filterBy);
+			return false;
+		}
 		final FilteringFormulaPredicate groupPredicate = getFacetGroupPredicates()
 			.computeIfAbsent(
 				facetFilterBy,
@@ -3008,12 +3273,12 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @param referenceSchema the schema of the reference whose groups are filtered
 	 * @param facetFilterBy   the relation settings carrying the filter, used in the telemetry step description
 	 * @param filterBy        the group filter of the settings
-	 * @return the predicate testing the primary keys of the facet groups
+	 * @return the predicate testing group keys, NULL for an unmanaged group in check mode
 	 * @throws io.evitadb.exception.EvitaInvalidUsageException when the reference has no group type at all
 	 * @throws EntityNotManagedException when the group type is not managed by evitaDB and the filter asks about
 	 *                                   anything but the primary keys of the groups
 	 */
-	@Nonnull
+	@Nullable
 	private FilteringFormulaPredicate createFacetGroupPredicate(
 		@Nonnull FacetRelationType relationType,
 		@Nonnull ReferenceSchemaContract referenceSchema,
@@ -3038,6 +3303,10 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 			// else - planning any other constraint would fail on an error that does not name the actual cause
 			if (FinderVisitor.findConstraint(filterBy, QueryPlanningContext::isNotAnsweredByGroupPrimaryKeys) != null) {
 				throw new EntityNotManagedException(referencedGroupType);
+			}
+			if (isConstraintCheckOnly()) {
+				// The allowed syntax above uses only primary keys. There is no group collection to check.
+				return null;
 			}
 			return new FilteringFormulaPredicate(
 				this,
@@ -3163,12 +3432,13 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	}
 
 	/**
-	 * Returns the shared suspension flag without traversing the context ancestry.
+	 * Reports whether verification, a constraint check or its refusal currently suspends cache access.
 	 *
-	 * @return the query's shared cache suspension flag, or `false` when no shared state exists
+	 * @return whether cache access is suspended for this query
 	 */
 	boolean isFormulaCacheSuspended() {
-		return this.verificationState != null && this.verificationState.formulaCacheSuspended;
+		return arePlanningMemosSuspended() ||
+			(this.verificationState != null && this.verificationState.formulaCacheSuspended);
 	}
 
 	/**
@@ -3418,6 +3688,27 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 			this.facetGroupPredicates = new IdentityHashMap<>(4);
 		}
 		return this.facetGroupPredicates;
+	}
+
+	/**
+	 * Identifies a schema check independently of any formula or index-based planning memo.
+	 *
+	 * @param targetEntityType collection whose schema the filter uses
+	 * @param filterBy nested filter being checked
+	 * @param checkedScopes scopes searched by this pass
+	 * @param requestedScopes scopes admitting `inScope` in the nested filter
+	 * @param locale resolved filter locale, NULL when absent
+	 * @param checkIndexSelection whether the memoized check includes validation during index selection
+	 * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
+	 */
+	private record NestedFilterCheckKey(
+		@Nonnull String targetEntityType,
+		@Nonnull FilterBy filterBy,
+		@Nonnull Set<Scope> checkedScopes,
+		@Nonnull Set<Scope> requestedScopes,
+		@Nullable Locale locale,
+		boolean checkIndexSelection
+	) {
 	}
 
 	/**

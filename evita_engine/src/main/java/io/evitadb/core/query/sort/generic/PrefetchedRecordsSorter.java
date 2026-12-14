@@ -26,7 +26,6 @@ package io.evitadb.core.query.sort.generic;
 import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.structure.RepresentativeReferenceKey;
 import io.evitadb.core.query.QueryExecutionContext;
-import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.sort.EntityComparator;
 import io.evitadb.core.query.sort.EntityReferenceSensitiveComparator;
 import io.evitadb.core.query.sort.Sorter;
@@ -44,10 +43,8 @@ import java.util.PrimitiveIterator.OfInt;
 import java.util.function.IntConsumer;
 
 /**
- * This sorter requires list of pre-fetched entities in the {@link QueryPlanningContext}. If none is present the sorter is
- * skipped entirely. If pre-fetched entities are present they are sorted by a {@link #entityComparator} that uses
- * their data. This sorter avoids using pre-sorted indexes, because we speculate that the cardinality of the pre-fetched
- * entities is low and the sorting will be faster than using the index.
+ * Sorts candidates by their prefetched entity bodies when the prefetch covers the selection.
+ * The small candidate set can be ordered by its data without traversing pre-sorted indexes.
  *
  * The comparator is driven through one lifecycle per {@link #sortAndSlice(SortingContext, int[], IntConsumer)} call:
  *
@@ -65,7 +62,7 @@ import java.util.function.IntConsumer;
  */
 public class PrefetchedRecordsSorter implements Sorter {
 	/**
-	 * This instance will be used by this sorter in case the {@link QueryPlanningContext} contains list of prefetched entities.
+	 * Compares candidates using their prefetched entity bodies.
 	 */
 	private final EntityComparator entityComparator;
 
@@ -76,11 +73,11 @@ public class PrefetchedRecordsSorter implements Sorter {
 	/**
 	 * Sorts the candidate record set using the pre-fetched entity bodies and slices the result to the requested page.
 	 *
-	 * **Early-exit:** when {@link QueryExecutionContext#getPrefetchedEntities()} returns `null`, the sorter skips
-	 * itself entirely and returns the incoming `sortingContext` unchanged so the next sorter in the chain can handle
-	 * the full candidate set.
+	 * When {@link QueryExecutionContext#hasPrefetchedEntitiesForSorting()} is false, no prefetch ran or it may have
+	 * loaded only some candidates. The sorter returns the incoming `sortingContext` so the index stage can order
+	 * every key.
 	 *
-	 * **When prefetched entities are present:**
+	 * On the prefetch route the sorter performs these steps.
 	 *
 	 * 1. Resets the comparator and hands it the selection (`prepareFor`, `prepareForSelection`).
 	 * 2. If the comparator implements {@link EntityReferenceSensitiveComparator} and a `referenceKey` is set on the
@@ -117,7 +114,7 @@ public class PrefetchedRecordsSorter implements Sorter {
 		@Nullable IntConsumer skippedRecordsConsumer
 	) {
 		final QueryExecutionContext queryContext = sortingContext.queryContext();
-		if (queryContext.getPrefetchedEntities() == null) {
+		if (!queryContext.hasPrefetchedEntitiesForSorting()) {
 			return sortingContext;
 		} else {
 			final Bitmap selectedRecordIds = sortingContext.nonSortedKeys();

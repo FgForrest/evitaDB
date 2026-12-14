@@ -346,7 +346,7 @@ class VirtualReferencePartitionResolutionTest implements EvitaTestSupport {
 				final ReferencedTypeEntityIndex typeIndex = typeIndexOf(products, REFERENCE_CATEGORIES, Scope.LIVE);
 				assertNotNull(typeIndex);
 				final VirtualReferencePartition registered = ReferencePartitions.findRegisteredForWrite(
-					typeIndex, category(4)
+					typeIndex, category(4), 4
 				);
 				assertNotNull(registered, "Category 4 is held by product 4 alone");
 				final int partitionPrimaryKey = registered.getPrimaryKey();
@@ -591,7 +591,9 @@ class VirtualReferencePartitionResolutionTest implements EvitaTestSupport {
 	) {
 		final ReferencedTypeEntityIndex typeIndex = typeIndexOf(collection, partition.referenceName(), partition.scope());
 		assertNotNull(typeIndex, partition + " needs a type index");
-		final VirtualReferencePartition registered = ReferencePartitions.findRegisteredForWrite(typeIndex, partition.key());
+		final VirtualReferencePartition registered = ReferencePartitions.findRegisteredForWrite(
+			typeIndex, partition.key(), partition.owners()[0]
+		);
 		assertNotNull(registered, partition + " must be a registry row");
 		return registered.getPrimaryKey();
 	}

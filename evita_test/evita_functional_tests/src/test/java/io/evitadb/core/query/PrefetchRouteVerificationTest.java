@@ -375,9 +375,9 @@ class PrefetchRouteVerificationTest implements EvitaTestSupport {
 
 		/**
 		 * The globally unique lookup supplies a required body even above the optional candidate cap.
-		 * The comparison runs and the surviving amount selection reads that body.
+		 * The comparison runs and the amount filter remains on the indexes.
 		 */
-		@DisplayName("Compares required prefetch with a body-side filter above the optional candidate cap")
+		@DisplayName("Compares required prefetch with indexed filtering above the optional candidate cap")
 		@Test
 		void shouldCompareWhenOptionalCandidatesExceedTheCapAndARequiredBodyIsAvailable() {
 			final int[] candidates = IntStream.rangeClosed(1, 1001).toArray();
@@ -399,7 +399,7 @@ class PrefetchRouteVerificationTest implements EvitaTestSupport {
 				assertEquals(30, response.getRecordData().getFirst().<Integer>getAttribute(AMOUNT));
 				assertEquals(
 					FORCED_PLAN + GLOBAL_INDEX + REQUIRED_PREFETCH + GLOBAL_INDEX +
-						". Prefetched 1 body before filtering. " + FILTER_EVALUATED,
+						". Prefetched 1 body before filtering. " + FILTER_NOT_EVALUATED,
 					verificationNote(response)
 				);
 			}
