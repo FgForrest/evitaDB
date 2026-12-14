@@ -3,17 +3,31 @@
 name: CI Release branch
 
 on:
-  # Manual re-run of a release build from the Actions UI or `gh workflow run`
-  # on a release_* branch. The normal trigger is the push below: CI Master
-  # branch fast-forwards (or creates) the release branch as the release bot
-  # GitHub App, and App-authored pushes fire `on: push` like a human's —
-  # only GITHUB_TOKEN-authored pushes are suppressed. Either way the version
-  # is resolved below by scanning existing tags for the branch's major.minor,
-  # so a brand-new minor and its Nth hotfix share one path. (A `workflow_run`
-  # trigger from CI Master used to mint "vX.Y.0" verbatim from pom.xml and so
-  # could only ever cut a fresh release — see
+  # Two routes start a release
+  # (documentation/adr/2026-12-14-dispatch-ci-release-for-a-new-release-branch.md):
+  # - push: CI Master branch fast-forwards an existing release branch as the
+  #   release bot GitHub App, and App-authored pushes fire `on: push` like a
+  #   human's (only GITHUB_TOKEN-authored pushes are suppressed); a hotfix PR
+  #   merged onto a release_* branch pushes it as well.
+  # - workflow_dispatch: CI Master branch dispatches this workflow after it
+  #   creates a new release branch and passes the commit it checked as `sha`.
+  #   An operator can re-run a release from the Actions UI or with
+  #   `gh workflow run ci-release.yml --ref release_<major>-<minor>`.
+  # A push that creates, deletes or force-moves a branch never publishes (see
+  # the `if` of the build job), so a new branch is released by the dispatch
+  # alone. Either way the version is resolved below by scanning existing tags
+  # for the branch's major.minor, so a brand-new minor and its Nth hotfix share
+  # one path. (A `workflow_run` trigger from CI Master used to mint "vX.Y.0"
+  # verbatim from pom.xml and so could only ever cut a fresh release — see
   # documentation/adr/2026-08-02-ci-release-pipeline-patch-versioning-fix.md.)
   workflow_dispatch:
+    inputs:
+      sha:
+        description: >-
+          Commit the release branch must point at. CI Master branch sets it; leave it empty for a manual run.
+        required: false
+        type: string
+        default: ''
   push:
     branches:
       - "release_*"
@@ -33,10 +47,28 @@ on:
 
 jobs:
   build:
-    # Guards against workflow_dispatch being fired against a non-release ref
-    # (e.g. manually from the Actions UI) — the version-resolution step below
-    # only makes sense for a release_* branch name.
-    if: startsWith(github.ref, 'refs/heads/release_')
+    # Runs on a release_* branch only (a manual dispatch can name any ref, and
+    # the version-resolution step below only makes sense for a release_*
+    # branch name), and never for a push that creates, deletes or force-moves
+    # the branch: a new branch is released through the dispatch from CI Master
+    # branch alone, so the two routes can never both deploy one version.
+    if: >-
+      startsWith(github.ref, 'refs/heads/release_') &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && github.event.created == false &&
+        github.event.deleted == false && github.event.forced == false))
+
+    # One release run per release branch at a time. A run picks its version
+    # from the tags and drafts that exist when it starts and creates its draft
+    # only after the deploy, so two overlapping runs on one branch (the dispatch
+    # for a new branch and a hotfix pushed right after it, for example) would
+    # pick the same version. A newer run waits instead. GitHub keeps one waiting
+    # run per group and cancels an older waiting one; the newer one builds the
+    # branch tip, which contains the older one's commits, because pushes that
+    # force-move a release branch never get here.
+    concurrency:
+      group: ci-release-${{ github.ref }}
+      cancel-in-progress: false
 
     permissions:
       # write permission is required to create a github release
@@ -60,6 +92,29 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+
+    - name: Verify the release ref
+      # First, before checkout, signing and deployment. The `if` of the job
+      # matches the ref prefix only, and case-insensitively, so the exact form
+      # of a release branch is checked here. A dispatch from CI Master branch
+      # names the commit it checked, and a branch that has moved on since must
+      # not be released in its place.
+      env:
+        EXPECTED_SHA: ${{ inputs.sha }}
+      run: |
+        if ! [[ "$GITHUB_REF" =~ ^refs/heads/release_[0-9]{4}-[0-9]+$ ]]; then
+          echo "::error::$GITHUB_REF is not a release branch of the form release_<year>-<number>"
+          exit 1
+        fi
+        if [ -z "$EXPECTED_SHA" ]; then
+          echo "Releasing $GITHUB_REF at $GITHUB_SHA"
+          exit 0
+        fi
+        if [ "$GITHUB_SHA" != "$EXPECTED_SHA" ]; then
+          echo "::error::$GITHUB_REF points at $GITHUB_SHA, but the dispatch asked for $EXPECTED_SHA; not releasing"
+          exit 1
+        fi
+        echo "Releasing $GITHUB_REF at $GITHUB_SHA as dispatched"
 
     - name: Checkout code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 checkout sources
@@ -301,12 +356,13 @@ jobs:
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         VERSION: ${{ steps.release_version.outputs.version }}
-        COMMITISH: ${{ github.ref }}
+        # The built commit, not the branch: the tag created on publication must
+        # point at what was deployed even if the branch has moved on since.
+        COMMITISH: ${{ github.sha }}
         MAKE_LATEST: ${{ steps.release_version.outputs.is_latest_line == 'true' && 'true' || 'legacy' }}
         SKELETON_OK: ${{ steps.skeleton.outcome == 'success' }}
       run: |
-        # GitHub API wants a plain branch name, not a full `refs/heads/*` ref.
-        TARGET="${COMMITISH#refs/heads/}"
+        TARGET="$COMMITISH"
 
         if [ "$SKELETON_OK" = "true" ] && [ -s target/release-notes/skeleton.md ]; then
           BODY_FILE=target/release-notes/skeleton.md
