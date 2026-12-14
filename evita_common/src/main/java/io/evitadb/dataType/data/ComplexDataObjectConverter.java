@@ -349,6 +349,10 @@ public class ComplexDataObjectConverter<T extends Serializable> {
 
 	/**
 	 * Checks whether a stored value can be used without converting between single values and sequences.
+	 *
+	 * @param item          The stored value, or null when the property is absent
+	 * @param parameterType The type of the constructor parameter that would receive the value
+	 * @return True when the value is absent, a null marker, or has the same single-or-sequence shape as the parameter
 	 */
 	private static boolean hasMatchingShape(@Nullable DataItem item, @Nonnull Class<?> parameterType) {
 		if (item == null || item instanceof DataItemValue value && value.value() instanceof Class<?>) {
@@ -361,6 +365,11 @@ public class ComplexDataObjectConverter<T extends Serializable> {
 
 	/**
 	 * Removes properties read by active setters from the keys a constructor is required to consume.
+	 *
+	 * @param requiredProperties The stored property names a constructor must consume; modified in place
+	 * @param serializedForm     Properties present in the serialized data
+	 * @param writers            Setters available after construction
+	 * @param reflectionLookup   Reflection utility for finding setter annotations
 	 */
 	private static void removeSetterProperties(
 		@Nonnull Set<String> requiredProperties,
@@ -396,6 +405,10 @@ public class ComplexDataObjectConverter<T extends Serializable> {
 
 	/**
 	 * Mirrors the null cases in item extraction without constructing nested objects during constructor lookup.
+	 *
+	 * @param item         The stored value, or null when the property is absent
+	 * @param propertyType The type of the setter parameter that would receive the value
+	 * @return True when extracting the value for the given type yields null
 	 */
 	private static boolean isNullWhenExtracted(@Nullable DataItem item, @Nonnull Class<?> propertyType) {
 		if (item instanceof DataItemArray array && EvitaDataTypes.isSupportedType(propertyType) && !array.isEmpty()) {

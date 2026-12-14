@@ -424,6 +424,41 @@ class ComplexDataObjectConverterTest {
 		}
 
 		/**
+		 * Restores omitted bean arguments as null through the constructor with the most parameters.
+		 */
+		@Test
+		@DisplayName("restores omitted bean arguments as null rather than through a defaulting constructor")
+		void shouldRestoreNullsThroughBeanConstructorWithMostParameters() {
+			final ComplexDataObject serialized = new ComplexDataObject(
+				new DataItemMap(Map.of("a", new DataItemValue("x")))
+			);
+
+			final BeanWithDefault restored =
+				ComplexDataObjectConverter.getOriginalForm(serialized, BeanWithDefault.class, reflectionLookup);
+			assertEquals("x", restored.getA());
+			assertNull(restored.getB());
+			assertNull(restored.getC());
+		}
+
+		/**
+		 * Skips a bean constructor that would read only the first element of a stored list.
+		 */
+		@Test
+		@DisplayName("restores all bean tags instead of reducing the stored list to a single value")
+		void shouldRestoreAllBeanTagsWhenLongerConstructorTakesSingleValue() {
+			final ComplexDataObject serialized = new ComplexDataObject(
+				new DataItemMap(Map.of("tags", new DataItemArray(new DataItem[] {
+					new DataItemValue("front"), new DataItemValue("detail")
+				})))
+			);
+
+			final BeanWithTags restored =
+				ComplexDataObjectConverter.getOriginalForm(serialized, BeanWithTags.class, reflectionLookup);
+			assertEquals(List.of("front", "detail"), restored.getTags());
+			assertNull(restored.getNote());
+		}
+
+		/**
 		 * Requires a diagnostic that identifies the primitive component absent from the serialized data.
 		 */
 		@Test
@@ -1468,6 +1503,58 @@ class ComplexDataObjectConverterTest {
 		@RenamedData("oldTitle")
 		public void setTitle(@Nullable String title) {
 			this.title = title;
+		}
+	}
+
+	/**
+	 * Immutable bean whose shorter constructor supplies a default third value.
+	 */
+	@Getter
+	public static class BeanWithDefault implements Serializable {
+		@Serial private static final long serialVersionUID = 1L;
+		private final String a;
+		private final String b;
+		private final String c;
+
+		/**
+		 * Creates a bean with all three values.
+		 */
+		public BeanWithDefault(@Nonnull String a, @Nullable String b, @Nullable String c) {
+			this.a = a;
+			this.b = b;
+			this.c = c;
+		}
+
+		/**
+		 * Creates a bean with the default third value.
+		 */
+		public BeanWithDefault(@Nonnull String a, @Nullable String b) {
+			this(a, b, "dflt");
+		}
+	}
+
+	/**
+	 * Immutable bean whose longer convenience constructor accepts a single tag.
+	 */
+	@Getter
+	public static class BeanWithTags implements Serializable {
+		@Serial private static final long serialVersionUID = 1L;
+		private final List<String> tags;
+		private final String note;
+
+		/**
+		 * Creates a bean with all its tags.
+		 */
+		public BeanWithTags(@Nonnull List<String> tags, @Nullable String note) {
+			this.tags = tags;
+			this.note = note;
+		}
+
+		/**
+		 * Creates a bean with a single tag, prefixed by the locale when one is given.
+		 */
+		public BeanWithTags(@Nonnull String tags, @Nullable String note, @Nullable String locale) {
+			this(List.of(locale == null ? tags : locale + ":" + tags), note);
 		}
 	}
 
