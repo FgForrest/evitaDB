@@ -2300,7 +2300,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 *   analysis of a formula for caching, {@link #computeOnlyOnce(List, FilterConstraint, Supplier, long...)},
 	 *   {@link #computeOncePerConstraint} and {@link #computeOncePerKey}. Other state it does not suspend, so a check
 	 *   must not write it: hierarchy roots recorded for the query, and the facet relations memoized by
-	 *   {@link #getFacetRelationType} and `isFacetGroupRelationType`, which must not run in this mode,
+	 *   {@link #getFacetRelationType} and `isFacetGroupRelationType`, which refuse to resolve a relation in this mode,
 	 * - checks a nested entity or group filter through {@link #checkNestedFilterOnce}, the memo a check keeps on
 	 *   purpose. It is keyed by the filter and its scopes rather than by indexes, so a filter repeated in the query
 	 *   is checked once,
@@ -2839,10 +2839,14 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 *   groups included, which negates the groups it decides between groups too, see
 	 *   {@link #getDefaultFacetRelationType}
 	 *
+	 * The relation is memoized in {@link #facetGroupRelations}, so it is never resolved in check mode - see
+	 * {@link #assertFacetRelationResolvedOverData}.
+	 *
 	 * @param referenceSchema the schema of the reference to which the facet group belongs
 	 * @param groupId         the identifier of the group; NULL for the facets without a group
 	 * @param level           the level of the facet group relation (within group, between groups)
 	 * @return the relation of the facets of the group at the level
+	 * @throws GenericEvitaInternalError when the relation is not memoized yet and the context is in check mode
 	 */
 	@Nonnull
 	public FacetRelationType getFacetRelationType(
@@ -2855,6 +2859,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		if (memoized != null) {
 			return memoized;
 		}
+		assertFacetRelationResolvedOverData();
 		final FacetRelationType declared = getDeclaredFacetRelationType(referenceSchema, groupId, level);
 		final FacetRelationType resolved = declared == null ?
 			getDefaultFacetRelationType(referenceSchema, groupId, level) : declared;
@@ -2873,11 +2878,15 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * the group together with a negation, which is honoured at both levels: the facets of such a group are combined
 	 * with AND and the group is negated.
 	 *
+	 * The answer is memoized in {@link #facetGroupRelations}, so it is never resolved in check mode - see
+	 * {@link #assertFacetRelationResolvedOverData}.
+	 *
 	 * @param relationType    the type of the facet relation to be checked
 	 * @param referenceSchema the schema of the reference to which the facet group belongs
 	 * @param groupId         the identifier of the group being considered; can be null if no group is specified
 	 * @param level           the level of facet group relation that should be considered in the evaluation
 	 * @return `true` if the relation type applies to the facets of the group, `false` otherwise
+	 * @throws GenericEvitaInternalError when the answer is not memoized yet and the context is in check mode
 	 */
 	private boolean isFacetGroupRelationType(
 		@Nonnull FacetRelationType relationType,
@@ -2890,11 +2899,27 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		if (relations.isApplicationResolved(relationBit)) {
 			return relations.isApplying(relationBit);
 		}
+		assertFacetRelationResolvedOverData();
 		final boolean applying = isFacetGroupRelationDeclared(relationType, referenceSchema, groupId, level) ||
 			(getDefaultFacetRelationType(referenceSchema, groupId, level) == relationType &&
 				getDeclaredFacetRelationType(referenceSchema, groupId, level) == null);
 		relations.setApplication(relationBit, applying);
 		return applying;
+	}
+
+	/**
+	 * Refuses to resolve a facet relation in check mode. A check answers `false` for every group a declared group
+	 * filter decides (see {@link #isFacetGroupRelationDeclaredAt}), and {@link #facetGroupRelations} is not suspended
+	 * by a check, so the memoized answer would decide the relations of a later plan over data in this context.
+	 * A relation memoized before the check is still served, because reading it writes nothing.
+	 *
+	 * @throws GenericEvitaInternalError when the context is in check mode
+	 */
+	private void assertFacetRelationResolvedOverData() {
+		Assert.isPremiseValid(
+			!isConstraintCheckOnly(),
+			"Facet relations must not be resolved in constraint check mode, a later plan over data would reuse them!"
+		);
 	}
 
 	/**
@@ -3025,8 +3050,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 *
 	 * In check mode the declaration is translated without testing a group or memoizing a predicate, and the answer is
 	 * `false` whatever the group. {@link #getFacetRelationType} and {@link #isFacetGroupRelationType} memoize what
-	 * this method answers in {@link #facetGroupRelations}, which a check does not suspend - they must never run in
-	 * check mode on a context that later plans over data, or the check's `false` would decide the relations there.
+	 * this method answers in {@link #facetGroupRelations}, which a check does not suspend, so both refuse to resolve
+	 * a relation in check mode - the check's `false` would otherwise decide the relations of a later plan over data.
 	 *
 	 * @param relationType    the type of the facet relation to be checked
 	 * @param referenceSchema the schema of the reference to which the facet group belongs

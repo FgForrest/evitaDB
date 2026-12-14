@@ -35,6 +35,7 @@ import io.evitadb.api.query.RequireConstraint;
 import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.order.OrderDirection;
+import io.evitadb.api.query.require.FacetGroupRelationLevel;
 import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.SealedEntity;
@@ -44,6 +45,7 @@ import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
+import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics.Capability;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
@@ -56,6 +58,7 @@ import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.session.EvitaInternalSessionContract;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.EntityIndexKey;
 import io.evitadb.index.ReferencedTypeEntityIndex;
 import io.evitadb.index.usage.SchemaCapabilityKey;
@@ -489,6 +492,34 @@ class EmptyQueryConstraintCheckFunctionalTest {
 		final Hierarchy hierarchy = response.getExtraResult(Hierarchy.class);
 		assertNotNull(hierarchy);
 		assertEquals(1, hierarchy.getReferenceHierarchy(BRAND, "tree").size());
+	}
+
+	/**
+	 * The facet relations are memoized in a map that a check does not suspend, so a relation resolved during a check
+	 * would decide the relations of a later plan over data in the same context. Both lookups fail in check mode, and
+	 * the same lookups outside the check still answer.
+	 *
+	 * @param evita catalog holding the product collection
+	 */
+	@Test
+	@DisplayName("Refuses to resolve facet relations in check mode")
+	void shouldRefuseFacetRelationResolutionInCheckMode(@Nonnull @UseDataSet(POPULATED) Evita evita) {
+		final Catalog catalog = (Catalog) evita.getCatalogInstanceOrThrowException(TEST_CATALOG);
+		inEngineSession(evita, session -> {
+			final QueryPlanningContext context = planningContext(catalog, query(collection(PRODUCT)), session);
+			final ReferenceSchemaContract brand = context.getSchema().getReferenceOrThrowException(BRAND);
+			final FacetGroupRelationLevel level = FacetGroupRelationLevel.WITH_DIFFERENT_GROUPS;
+			assertThrows(
+				GenericEvitaInternalError.class,
+				() -> context.runInConstraintCheckMode(() -> context.getFacetRelationType(brand, null, level))
+			);
+			assertThrows(
+				GenericEvitaInternalError.class,
+				() -> context.runInConstraintCheckMode(() -> context.isFacetGroupConjunction(brand, null, level))
+			);
+			assertNotNull(context.getFacetRelationType(brand, null, level));
+			assertDoesNotThrow(() -> context.isFacetGroupConjunction(brand, null, level));
+		});
 	}
 
 	/**

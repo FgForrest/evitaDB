@@ -57,7 +57,8 @@ The mode is active while `isConstraintCheckOnly()` is true. Check it on `QueryPl
 - **leaves no state that a later plan over data reads**. During a check the context suspends the memos keyed by
   indexes: `analyse`, `computeOnlyOnce`, `computeOncePerConstraint` and `computeOncePerKey`. Other state is not
   suspended, so a check must not write it at all. That covers the hierarchy roots recorded for the query, and the
-  facet relations memoized by `getFacetRelationType` / `isFacetGroupRelationType`, which must not run in check mode;
+  facet relations memoized by `getFacetRelationType` / `isFacetGroupRelationType`, which fail with an internal error
+  when asked to resolve a relation in check mode;
 - **checks a nested entity or group filter through `QueryPlanningContext#checkNestedFilterOnce`**, reached via
   `HavingTranslatorHelper`. That memo is kept on purpose. It is keyed by the filter and its scopes, not by indexes,
   so a nested filter repeated in a query is checked once;
