@@ -151,7 +151,7 @@ class ExportS3ServiceTest {
 	 * Builds a {@link NotificationRecords} instance by deserializing a JSON string
 	 * with the specified event type and object key.
 	 *
-	 * @param eventType the S3 event type string (e.g. "s3:ObjectCreated:*")
+	 * @param eventType the S3 event type string (e.g. "s3:ObjectCreated:Put")
 	 * @param objectKey the S3 object key
 	 * @return the deserialized notification records
 	 * @throws Exception if JSON parsing fails
@@ -988,7 +988,7 @@ class ExportS3ServiceTest {
 		final String objectKey = stored.fileId() + ".txt";
 
 		final NotificationRecords records = buildNotificationRecords(
-			"s3:ObjectRemoved:*", objectKey
+			"s3:ObjectRemoved:Delete", objectKey
 		);
 		injectNotificationIterator(
 			this.exportService,
@@ -1021,7 +1021,7 @@ class ExportS3ServiceTest {
 		);
 
 		final NotificationRecords records = buildNotificationRecords(
-			"s3:ObjectCreated:*", objectKey
+			"s3:ObjectCreated:CompleteMultipartUpload", objectKey
 		);
 		injectNotificationIterator(
 			this.exportService,
@@ -1055,7 +1055,7 @@ class ExportS3ServiceTest {
 		);
 
 		final NotificationRecords records = buildNotificationRecords(
-			"s3:ObjectCreated:*", objectKey
+			"s3:ObjectCreated:Put", objectKey
 		);
 		injectNotificationIterator(
 			this.exportService,
@@ -1095,7 +1095,7 @@ class ExportS3ServiceTest {
 		);
 
 		final NotificationRecords records = buildNotificationRecords(
-			"s3:ObjectCreated:*", objectKey
+			"s3:ObjectCreated:Put", objectKey
 		);
 		injectNotificationIterator(
 			this.exportService,
@@ -1142,9 +1142,9 @@ class ExportS3ServiceTest {
 
 		// Build a notification with 3 events (2 created + 1 removed)
 		final String json = "{\"Records\":["
-			+ "{\"eventName\":\"s3:ObjectCreated:*\",\"s3\":{\"object\":{\"key\":\"" + id1 + ".txt\"}}},"
-			+ "{\"eventName\":\"s3:ObjectCreated:*\",\"s3\":{\"object\":{\"key\":\"" + id2 + ".txt\"}}},"
-			+ "{\"eventName\":\"s3:ObjectRemoved:*\",\"s3\":{\"object\":{\"key\":\"" + removeKey + "\"}}}"
+			+ "{\"eventName\":\"s3:ObjectCreated:Put\",\"s3\":{\"object\":{\"key\":\"" + id1 + ".txt\"}}},"
+			+ "{\"eventName\":\"s3:ObjectCreated:Put\",\"s3\":{\"object\":{\"key\":\"" + id2 + ".txt\"}}},"
+			+ "{\"eventName\":\"s3:ObjectRemoved:Delete\",\"s3\":{\"object\":{\"key\":\"" + removeKey + "\"}}}"
 			+ "]}";
 		final ObjectMapper mapper = new ObjectMapper();
 		final NotificationRecords records = mapper.readValue(json, NotificationRecords.class);
@@ -1180,7 +1180,7 @@ class ExportS3ServiceTest {
 		);
 
 		final NotificationRecords records = buildNotificationRecords(
-			"s3:ObjectCreated:*", objectKey
+			"s3:ObjectCreated:Put", objectKey
 		);
 		injectNotificationIterator(
 			this.exportService,
@@ -1201,7 +1201,7 @@ class ExportS3ServiceTest {
 		final FileForFetch stored = writeFile("keeper.txt", null);
 
 		final NotificationRecords records = buildNotificationRecords(
-			"s3:ObjectRemoved:*", "not-a-uuid.txt"
+			"s3:ObjectRemoved:Delete", "not-a-uuid.txt"
 		);
 		injectNotificationIterator(
 			this.exportService,
@@ -1222,7 +1222,7 @@ class ExportS3ServiceTest {
 
 		final UUID randomId = UUIDUtil.randomUUID();
 		final NotificationRecords records = buildNotificationRecords(
-			"s3:ObjectRemoved:*", randomId + ".txt"
+			"s3:ObjectRemoved:Delete", randomId + ".txt"
 		);
 		injectNotificationIterator(
 			this.exportService,

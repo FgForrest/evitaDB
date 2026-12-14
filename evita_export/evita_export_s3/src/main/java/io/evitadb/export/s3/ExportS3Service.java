@@ -69,6 +69,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -133,6 +134,16 @@ public class ExportS3Service implements ExportService {
 	 * Prefix for user metadata keys in S3 objects.
 	 */
 	private static final String USER_METADATA_PREFIX = "x-amz-meta-";
+
+	/**
+	 * Prefix of concrete creation event names. The wildcard is only a subscription filter.
+	 */
+	private static final String OBJECT_CREATED_PREFIX = "s3:ObjectCreated:";
+
+	/**
+	 * Prefix of concrete removal event names. The wildcard is only a subscription filter.
+	 */
+	private static final String OBJECT_REMOVED_PREFIX = "s3:ObjectRemoved:";
 
 	/**
 	 * S3-specific export configuration options containing all settings.
@@ -734,6 +745,28 @@ public class ExportS3Service implements ExportService {
 	}
 
 	/**
+	 * Classifies the S3 event name by the cache operation it triggers.
+	 * The subscription uses `*` wildcards. The server sends only concrete event names such as
+	 * `s3:ObjectCreated:Put` and `s3:ObjectRemoved:Delete`, so classification matches name prefixes.
+	 *
+	 * @param eventName the S3 event name, which may be `null`
+	 * @return the cache operation to perform, or `IGNORE` for a missing or unrecognized event name
+	 */
+	@Nonnull
+	static NotificationKind classifyNotification(@Nullable String eventName) {
+		if (eventName == null) {
+			return NotificationKind.IGNORE;
+		}
+		if (eventName.startsWith(OBJECT_CREATED_PREFIX)) {
+			return NotificationKind.CREATE_OR_UPDATE;
+		}
+		if (eventName.startsWith(OBJECT_REMOVED_PREFIX)) {
+			return NotificationKind.REMOVE;
+		}
+		return NotificationKind.IGNORE;
+	}
+
+	/**
 	 * Starts background listener that consumes S3 bucket notifications and updates local cache.
 	 * The listener auto-reconnects on failures after ~1 minute.
 	 */
@@ -748,14 +781,12 @@ public class ExportS3Service implements ExportService {
 					continue;
 				}
 				for (final Event event : records.events()) {
-					final EventType eventName = event.eventType();
+					final NotificationKind kind = classifyNotification(Objects.toString(event.eventType(), null));
 					final String objectKey = event.objectName();
-					if (eventName != null) {
-						if (eventName == EventType.OBJECT_REMOVED_ANY) {
-							onObjectRemoved(objectKey);
-						} else if (eventName == EventType.OBJECT_CREATED_ANY) {
-							onObjectCreatedOrUpdated(objectKey);
-						}
+					if (kind == NotificationKind.REMOVE) {
+						onObjectRemoved(objectKey);
+					} else if (kind == NotificationKind.CREATE_OR_UPDATE) {
+						onObjectCreatedOrUpdated(objectKey);
 					}
 				}
 			}
@@ -991,6 +1022,18 @@ public class ExportS3Service implements ExportService {
 		public String toString() {
 			return "s3://" + this.objectKey + " (fileId: " + this.fileId + ")";
 		}
+	}
+
+	/**
+	 * Cache operation associated with an S3 notification.
+	 */
+	enum NotificationKind {
+		/** Adds or updates the cached entry for the object. */
+		CREATE_OR_UPDATE,
+		/** Removes the cached entry for the object. */
+		REMOVE,
+		/** Leaves the cache untouched. */
+		IGNORE
 	}
 
 	/**
