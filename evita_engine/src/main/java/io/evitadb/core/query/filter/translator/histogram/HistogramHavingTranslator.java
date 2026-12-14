@@ -243,7 +243,8 @@ public class HistogramHavingTranslator
 			)
 		);
 
-		// The check still translates the group part of the rewrite, including its scope and index requirements.
+		// The check still translates the group part of the rewrite, including its scope and index requirements. A check
+		// never resolves the group, so `1` stands in for its primary key - the check discards the formula.
 		final FilterConstraint rewrite = buildRewrite(
 			referenceSchema, descriptor, from, to, checkedGroupSelector == null ? resolvedGroupPk : Integer.valueOf(1)
 		);
