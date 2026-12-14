@@ -33,6 +33,7 @@ filename date that disagrees with `date:`.
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
+| 2026-12-14 | [Release a new release branch through a dispatch from CI Master, never through the push that creates it](2026-12-14-dispatch-ci-release-for-a-new-release-branch.md) | fix | accepted | #2296 |
 | 2026-12-14 | [A query proven empty is still checked, but over empty stand-ins only, and its remaining cost against 2026.2 is accepted](2026-12-14-empty-query-check-reads-no-data.md) | optimization | accepted | #2275, PR #2285, PR #2286, PR #2287 |
 | 2026-12-10 | [Pin Netty and tcnative with the Netty BOM until Armeria catches up](2026-12-10-netty-pinned-by-bom-ahead-of-armeria.md) | infrastructure | accepted | PR #2256 |
 | 2026-12-10 | [Bind reflected references through one catalog step](2026-12-10-reflected-references-bound-by-one-binder.md) | fix | accepted | #2253, #2109, #2112 |
@@ -92,7 +93,7 @@ filename date that disagrees with `date:`.
 | 2026-09-18 | [The range counting kernel drives its merge from chunk buckets, and a finished chunk crosses into the bitmap writer whole](2026-09-18-range-counting-kernel-per-operand-overhead.md) | optimization | proposed | #1604, PR #1605 |
 | 2026-09-18 | [Answer reference-planning cardinality from the owner→partition map, widened and retuned to 64](2026-09-18-reference-planning-from-owner-membership.md) | optimization | partially-implemented | #1585, #1603 |
 | 2026-09-17 | [A referenceHaving body is a predicate about one reference row, evaluated by transposing the planned formula per reduced index](2026-09-17-row-scoped-reference-having-body/) | fix | partially-implemented | #1585, #1644, PR #1646, PR #1667, PR #1668 |
-| 2026-09-15 | [Push release_* branches from CI as a GitHub App on the ruleset bypass list, not as GITHUB_TOKEN](2026-09-15-release-branch-pushes-as-a-github-app.md) | infrastructure | accepted | #1591, PR #1592, PR #1593 |
+| 2026-09-15 | [Push release_* branches from CI as a GitHub App on the ruleset bypass list, not as GITHUB_TOKEN](2026-09-15-release-branch-pushes-as-a-github-app.md) | infrastructure | superseded | #1591, PR #1592, PR #1593 |
 | 2026-09-15 | [Mark the formulas an optimiser may not collapse, rather than special-casing the container that holds them](2026-09-15-non-collapsible-formula-marker.md) | fix | accepted | #1547, PR #1548, PR #1568 |
 | 2026-09-15 | [Answer a referenceHaving from whichever end of a bidirectional reference is cheaper, and stop emitting provably-empty null subtractions](2026-09-15-bidirectional-reference-counterpart-rewrite.md) | optimization | accepted | #1547, #1583, #1584, #1585, PR #1548, PR #1568 |
 | 2026-09-14 | [A resource handed to a JVM-lifetime registry is released by its owner's close, never by the registry](2026-09-14-closed-engine-resource-release.md) | fix | accepted | — |
