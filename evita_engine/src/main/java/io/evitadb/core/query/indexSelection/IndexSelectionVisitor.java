@@ -89,7 +89,7 @@ import java.util.stream.Stream;
  * limited subset of the entities related to that placement/relation.
  *
  * A visitor created in constraint check mode (see {@link QueryPlanningContext#isConstraintCheckOnly()}) selects
- * nothing. It visits the same constraints in the same order and raises the same schema refusals as over data, but it
+ * nothing. It visits the same constraints and raises the schema refusals that selection raises over data, but it
  * registers no candidate, resolves no partition and reads no index that holds data. Index selection is where the
  * planner learns that a query matches nothing, and the check that follows has to stay fast and allocate almost nothing
  * whatever the size of the collections - see {@link QueryPlanningContext#runInConstraintCheckMode(Runnable)} for why

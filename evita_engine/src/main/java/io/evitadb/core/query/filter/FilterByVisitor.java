@@ -158,12 +158,13 @@ import static java.util.Optional.ofNullable;
  * Visitor represents the "planning" phase for the filtering resolution. The planning should be as light-weight as
  * possible.
  *
- * The visitor also translates in constraint check mode, either for its whole lifetime
- * ({@link #createConstraintCheckVisitor(QueryPlanningContext)}) or for a nested translation - see
- * {@link #isConstraintCheckOnly()}. In that mode it translates a filter only to raise the schema refusals and register
+ * The visitor also translates in constraint check mode, either for its whole lifetime or temporarily for one nested
+ * translation - see {@link #isConstraintCheckOnly()}. A lifetime check visitor comes from
+ * {@link #createConstraintCheckVisitor(QueryPlanningContext)}, from a constructor given the check flag, or from a
+ * context that is already checking. In that mode it translates a filter only to raise the schema refusals and register
  * the capabilities the same filter would over data, and it reads no index that holds data. The mode exists so that a
- * query proven to match nothing is checked cheaply: fast, and allocating almost nothing whatever the size of the
- * collections. Every translator reached from this visitor has to honour it - see
+ * check stays cheap - above all the check of a query proven to match nothing: fast, and allocating almost nothing
+ * whatever the size of the collections. Every translator reached from this visitor has to honour it - see
  * {@link QueryPlanningContext#runInConstraintCheckMode(Runnable)} for why the mode exists and what a translator owes
  * it.
  *

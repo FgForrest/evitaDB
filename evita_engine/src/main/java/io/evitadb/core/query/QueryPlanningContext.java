@@ -2272,21 +2272,36 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * where the entities exist and requests the same schema capabilities. Without the check a schema-invalid query
 	 * would pass on an empty collection and fail once data arrives.
 	 *
-	 * **Why the mode exists.** The check runs for every query proven empty, and such queries are common in
-	 * storefront traffic. Translated by the ordinary data paths, the check costs as much as planning the query over
-	 * data: a nested filter reached through a reference is planned and computed over the populated target collection,
-	 * partitions are resolved and superset bitmaps are unioned, so both time and allocation grow with the data. In
-	 * this mode the cost depends on the schema only, and an empty answer stays fast and allocates almost nothing on a
-	 * collection of any size. The measurements are in
-	 * `documentation/adr/2026-12-12-empty-query-check-reads-no-data.md`.
+	 * **Why the mode exists.** Checks run often. The check of a query proven empty runs for every such query, and
+	 * such queries are common in storefront traffic. Other parts of a query are checked in the mode as well. Their
+	 * formula is thrown away, and they share this context with the plan that follows, which may run over data:
+	 *
+	 * - the nested filter of a reference in a scope that holds no type index of it,
+	 * - the entity filter of a bidirectional reference whose counterpart rewrite found no candidate owner,
+	 * - the row filter of fetched references,
+	 * - the declared facet group filters of an owner with no entity in the searched scopes,
+	 * - the index selection of a nested filter.
+	 *
+	 * Translated by the ordinary data paths, a check costs as much as planning over data. A nested filter reached
+	 * through a reference is planned and computed over the populated target collection, partitions are resolved and
+	 * superset bitmaps are unioned, so both time and allocation grow with the data. In this mode the cost depends on
+	 * the schema only: an empty answer stays fast and allocates almost nothing on a collection of any size. The
+	 * measurements are in `documentation/adr/2026-12-12-empty-query-check-reads-no-data.md`.
 	 *
 	 * **What a translator owes the mode.** While {@link #isConstraintCheckOnly()} is true, a translator:
 	 *
 	 * - raises the same schema refusals and registers the same requested capabilities as it does over data,
-	 * - reads no index that holds data: it translates over an empty stand-in instead, computes nothing over data and
-	 *   resolves no partition,
+	 * - reads no index that holds data. The indexes of its processing scope are stand-ins already. A translator that
+	 *   reaches beyond them must use an empty stand-in or skip the read: another collection, the partition registry,
+	 *   a hierarchy tree, or a formula computed during planning,
 	 * - still resolves the target collection, so that an unknown collection is refused alike,
-	 * - neither reads nor writes a planning memo, which this method suspends,
+	 * - leaves no state that a later plan over data reads: no formula analysed for caching and no value memoized by
+	 *   {@link #computeOncePerConstraint} or {@link #computeOncePerKey} (this method suspends them), and nothing else
+	 *   recorded in the context, such as hierarchy roots or facet relations. A check shares the context with the plan
+	 *   over data that may follow, and such state would decide that plan wrongly,
+	 * - checks a nested entity or group filter through {@link #checkNestedFilterOnce}, the one memo a check keeps.
+	 *   It is keyed by the filter and its scopes rather than by indexes, so a filter repeated in the query is
+	 *   checked once,
 	 * - reads data only through {@link #resolveDataForConstraintRefusal(Supplier)}, after the check has decided to
 	 *   refuse and the refusal has to name a value that only the data holds.
 	 *

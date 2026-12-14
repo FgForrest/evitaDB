@@ -1,6 +1,7 @@
 ---
 paths:
   - "**/io/evitadb/core/query/**/*.java"
+  - "**/io/evitadb/index/hierarchy/predicate/**/*.java"
 ---
 
 # Constraint check mode
@@ -19,22 +20,46 @@ with 100,000 referenced entities, an empty query took 348 ms and allocated 252 M
 and allocates 0.14 MB, whatever the data size. The details are in
 `documentation/adr/2026-12-12-empty-query-check-reads-no-data.md`.
 
-**Nothing fails when a translator ignores the mode.** The answer stays right, because the plan is thrown away. The
-only symptom is that empty queries become slow and memory-hungry on large catalogs again. Only a test that counts
-the reads catches it.
+**Other checks use the mode too.** They cover the parts of a query whose formula is thrown away, mostly inside a
+plan that goes on over data:
+
+- the nested filter of a reference in a scope without its type index;
+- the entity filter of a bidirectional reference whose counterpart rewrite found no candidate owner;
+- the row filter of fetched references;
+- the declared facet group filters of an owner with no entity;
+- the index selection of a nested filter.
+
+These checks share the planning context with the plan over data that follows. A check is therefore not isolated
+from the query result.
+
+## What goes wrong when a translator ignores the mode
+
+- **It reads data.** No result changes. Checks become slow and memory-hungry again, growing with the catalog. Only
+  the tests that count reads and the benchmark catch it.
+- **It leaves state in the context**, such as a memo, recorded hierarchy roots or facet relations. This gives a
+  **wrong result**, because the plan over data that follows reads the check's answer. A test covers one shape only:
+  `EmptyQueryConstraintCheckFunctionalTest` "A checked reference filter leaves the real translation of the same
+  filter intact". It checks a nested filter in one scope, then plans the same filter over data in another.
+- **It raises a refusal that depends on data, or skips a schema refusal.** The query fails or passes depending on the
+  data again. The refusal tests with and without rows, listed below, catch it.
 
 ## What every translator owes the mode
 
-The mode is active while `isConstraintCheckOnly()` is true, on `QueryPlanningContext`, or on `FilterByVisitor`,
-which also counts its nested temporary checks. A translator then:
+The mode is active while `isConstraintCheckOnly()` is true. Check it on `QueryPlanningContext`, or on
+`FilterByVisitor`, which also counts its nested temporary checks. A translator then:
 
 - raises the **same schema refusals** and registers the **same requested capabilities** as it does over data. The
   translator raises the refusal in both modes; no separate validator does;
-- **reads no index that holds data**. It translates over an empty stand-in instead (`GlobalEntityIndex#createEmptyIndex`
-  or an empty type index), computes nothing over data, resolves no reference partition and reads no target tree;
+- **reads no index that holds data**. The indexes in its processing scope are already stand-ins. A read that goes
+  beyond them needs a stand-in or must be skipped: another collection, `getIndex*` on the context, the partition
+  registry, a hierarchy tree, or a formula computed during planning;
 - **still resolves the target collection**, so an unknown collection is refused in both modes;
-- **neither reads nor writes a planning memo**. The memos are keyed by indexes that hold data, so the context
-  suspends them during a check;
+- **leaves no state that a later plan over data reads**. It analyses no formula for caching and memoizes nothing via
+  `computeOncePerConstraint` / `computeOncePerKey` (the context suspends these during a check). It records nothing
+  else in the context, such as hierarchy roots or facet relations;
+- **checks a nested entity or group filter through `QueryPlanningContext#checkNestedFilterOnce`**, reached via
+  `HavingTranslatorHelper`. That is the one memo a check keeps. It is keyed by the filter and its scopes, not by
+  indexes, so a nested filter repeated in a query is checked once;
 - **reads data only through `QueryPlanningContext#resolveDataForConstraintRefusal`**, and only after the check has
   decided to refuse and the refusal has to name a value that only the data holds.
 
@@ -47,8 +72,9 @@ breaks several rules, which refusal comes first is not guaranteed.
 
 ## Adding or changing a translator
 
-- Find every read of data: index lookups, partition resolution, `compute()` on a formula built from data, hierarchy
-  traversal. Each one needs a check-mode path that translates over a stand-in or skips the read.
+- A translator that reads only the indexes of its processing scope needs no check-mode branch. Look for reads that
+  go beyond that scope, as listed above. Each one needs a check-mode path that translates over a stand-in or skips the
+  read.
 - Put an early return in check mode **after** the translation that raises the refusals, never before it.
   `IndexSelectionVisitor#addReferenceIndexOption` is the model: it translates the reference body, then returns before
   any candidate is registered or resolved.
@@ -56,8 +82,8 @@ breaks several rules, which refusal comes first is not guaranteed.
 ## Checking
 
 ```shell
-rg -n "isConstraintCheckOnly|runInConstraintCheckMode|resolveDataForConstraintRefusal" \
-  evita_engine/src/main/java/io/evitadb/core/query
+rg -n "isConstraintCheckOnly|runInConstraintCheckMode|resolveDataForConstraintRefusal|checkNestedFilterOnce" \
+  evita_engine/src/main/java
 ```
 
 - `EmptyQueryConstraintCheckFunctionalTest` guards the clauses that exist today:
@@ -66,7 +92,9 @@ rg -n "isConstraintCheckOnly|runInConstraintCheckMode|resolveDataForConstraintRe
   - *Tree and partition reads* counts the target-tree and partition lookups of six clauses: hierarchy filter,
     hierarchy statistics, hierarchy content, traversal order, pick-first order and summary order. It expects none
     during the check, and at least one in the populated control.
-  - **A new translator path is not covered on its own.** Add its clause to these cases.
+  - The state-leak test named in the list above.
+  - **A new translator path that reads beyond its processing scope is not covered on its own.** Add its clause to
+    these cases.
 - `EmptyQueryReferenceValidationFunctionalTest`, `EmptyQueryFacetLocaleFunctionalTest` and
   `EmptyQueryNestedHierarchyFunctionalTest` assert the same refusal with and without rows.
 - `EmptyQueryPlanningBenchmark` (JMH, `evita_performance_tests`) measures the check alone in the `EMPTY_COLLECTION`
