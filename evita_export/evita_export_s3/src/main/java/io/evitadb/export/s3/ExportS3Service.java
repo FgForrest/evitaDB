@@ -76,6 +76,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Implementation of {@link ExportService} that stores exported files in S3-compatible storage
@@ -175,6 +176,10 @@ public class ExportS3Service implements ExportService {
 	 * Future that completes when the initial loading of files is done.
 	 */
 	private final CompletableFuture<Boolean> initializationFuture = new CompletableFuture<>();
+	/**
+	 * Serializes cache upserts and notification removals.
+	 */
+	private final ReentrantLock filesLock = new ReentrantLock();
 	/**
 	 * Cached list of files to fetch, sorted by creation date (newest first).
 	 */
@@ -423,7 +428,7 @@ public class ExportS3Service implements ExportService {
 			fileId,
 			fileForFetchFuture
 				.thenApply(fileForFetch -> {
-					this.files.addFirst(fileForFetch);
+					upsertCachedFile(fileForFetch);
 					return fileForFetch;
 				}),
 			objectKey,
@@ -867,14 +872,11 @@ public class ExportS3Service implements ExportService {
 			final int dot = objectKey.lastIndexOf('.');
 			final String uuidStr = dot > 0 ? objectKey.substring(0, dot) : objectKey;
 			final UUID fileId = UUID.fromString(uuidStr);
-			final CopyOnWriteArrayList<FileForFetch> current = this.files;
-			// Linear scan is acceptable due to relatively small cache size
-			for (int i = 0; i < current.size(); i++) {
-				final FileForFetch f = current.get(i);
-				if (f.fileId().equals(fileId)) {
-					current.remove(i);
-					break;
-				}
+			this.filesLock.lock();
+			try {
+				this.files.removeIf(file -> file.fileId().equals(fileId));
+			} finally {
+				this.filesLock.unlock();
 			}
 		} catch (Exception e) {
 			log.debug("Failed to remove cache entry for object key {}", objectKey, e);
@@ -907,17 +909,25 @@ public class ExportS3Service implements ExportService {
 			if (file == null) {
 				return;
 			}
-			// Upsert at the beginning, remove existing if present
-			final CopyOnWriteArrayList<FileForFetch> current = this.files;
-			for (int i = 0; i < current.size(); i++) {
-				if (current.get(i).fileId().equals(file.fileId())) {
-					current.remove(i);
-					break;
-				}
-			}
-			current.addFirst(file);
+			upsertCachedFile(file);
 		} catch (Exception e) {
 			log.debug("Failed to refresh cache entry for object key {}", objectKey, e);
+		}
+	}
+
+	/**
+	 * Removes entries with the same file ID and places the new entry at the front of the cache.
+	 *
+	 * @param file the entry to cache
+	 */
+	private void upsertCachedFile(@Nonnull FileForFetch file) {
+		this.filesLock.lock();
+		try {
+			final CopyOnWriteArrayList<FileForFetch> current = this.files;
+			current.removeIf(existing -> existing.fileId().equals(file.fileId()));
+			current.addFirst(file);
+		} finally {
+			this.filesLock.unlock();
 		}
 	}
 

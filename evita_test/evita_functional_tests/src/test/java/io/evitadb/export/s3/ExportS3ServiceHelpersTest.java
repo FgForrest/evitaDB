@@ -32,11 +32,13 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 import io.evitadb.api.configuration.StorageOptions;
+import io.evitadb.api.file.FileForFetch;
 import io.evitadb.core.executor.ImmediateScheduledThreadPoolExecutor;
 import io.evitadb.core.executor.Scheduler;
 import io.evitadb.core.management.FileManagementService;
 import io.evitadb.export.s3.ExportS3Service.NotificationKind;
 import io.evitadb.export.s3.configuration.S3ExportOptions;
+import io.evitadb.spi.export.model.ExportFileHandle;
 import io.evitadb.utils.CollectionUtils;
 import io.minio.messages.NotificationRecords;
 import okhttp3.Headers;
@@ -54,21 +56,33 @@ import org.slf4j.LoggerFactory;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static io.evitadb.export.s3.ExportS3Service.classifyNotification;
 import static io.evitadb.export.s3.ExportS3Service.normalizeMetadataNames;
 import static io.evitadb.export.s3.ExportS3Service.toUserMetadataMap;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.EXPORT;
+import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -193,6 +207,140 @@ class ExportS3ServiceHelpersTest {
 			workDirectory, exchange -> sendXmlResponse(exchange, 403, accessDenied),
 			"Failed to load metadata for S3 object"
 		);
+	}
+
+	/**
+	 * Upload completion replaces the cache entry published by the creation notification.
+	 *
+	 * @param workDirectory the temporary directory used by file management
+	 * @throws Exception if the fixture or export upload fails
+	 */
+	@Test
+	@DisplayName("Should cache one export when its creation notification is handled before upload completion")
+	void shouldCacheOneExportWhenCreationNotificationPrecedesUploadCompletion(
+		@TempDir @Nonnull Path workDirectory
+	) throws Exception {
+		final String bucket = "notification-race-bucket";
+		final String bucketPath = "/" + bucket;
+		final AtomicReference<ExportS3Service> serviceRef = new AtomicReference<>();
+		final CompletableFuture<UploadedExport> uploadedObject = new CompletableFuture<>();
+		final CompletableFuture<Void> notificationCached = new CompletableFuture<>();
+		final CountDownLatch closeNotifications = new CountDownLatch(1);
+		final HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+		// The listen stream, PUT and notification HEAD must be served concurrently.
+		final ExecutorService httpExecutor = Executors.newFixedThreadPool(3, Thread.ofPlatform().daemon().factory());
+		try {
+			server.setExecutor(httpExecutor);
+			server.createContext(bucketPath, exchange -> {
+				try (exchange) {
+					final String query = exchange.getRequestURI().getRawQuery();
+					final String path = exchange.getRequestURI().getPath();
+					final String method = exchange.getRequestMethod();
+					if (query != null && query.contains("events=")) {
+						exchange.getResponseHeaders().set("Content-Type", "application/json");
+						exchange.sendResponseHeaders(200, 0);
+						final String key = uploadedObject.get(30, SECONDS).key();
+						final String record = """
+							{"Records":[{"eventName":"s3:ObjectCreated:Put","s3":{"object":{"key":"%s"}}}]}
+							""".formatted(key);
+						final OutputStream notifications = exchange.getResponseBody();
+						notifications.write(record.getBytes(StandardCharsets.UTF_8));
+						notifications.flush();
+						closeNotifications.await();
+					} else if (query != null && query.contains("list-type=2")) {
+						sendXmlResponse(exchange, 200, """
+							<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+							  <Name>%s</Name>
+							  <IsTruncated>false</IsTruncated>
+							</ListBucketResult>
+							""".formatted(bucket));
+					} else if ("PUT".equals(method)) {
+						final long size = exchange.getRequestBody().transferTo(OutputStream.nullOutputStream());
+						final String key = path.substring(bucketPath.length() + 1);
+						final UUID fileId = UUID.fromString(
+							exchange.getRequestHeaders().getFirst("x-amz-meta-file-id")
+						);
+						final Map<String, List<String>> metadata = CollectionUtils.createHashMap(6);
+						exchange.getRequestHeaders().forEach((name, values) -> {
+							if (name.toLowerCase(Locale.ROOT).startsWith("x-amz-meta-")) {
+								metadata.put(name, List.copyOf(values));
+							}
+						});
+						uploadedObject.complete(new UploadedExport(key, size, metadata));
+						// Withhold the PUT response until the notification has inserted this export.
+						await("creation notification adds the export to the cache").atMost(30, SECONDS)
+							.until(() -> serviceRef.get().getFile(fileId).isPresent());
+						notificationCached.complete(null);
+						exchange.getResponseHeaders().set("ETag", "\"test-etag\"");
+						exchange.sendResponseHeaders(200, -1);
+					} else if ("HEAD".equals(method)) {
+						final UploadedExport uploaded = uploadedObject.getNow(null);
+						if (bucketPath.equals(path)) {
+							exchange.sendResponseHeaders(200, -1);
+						} else if (uploaded != null && path.equals(bucketPath + "/" + uploaded.key())) {
+							exchange.getResponseHeaders().putAll(uploaded.metadata());
+							exchange.getResponseHeaders().set("Content-Length", Long.toString(uploaded.size()));
+							exchange.getResponseHeaders().set("Last-Modified", "Thu, 01 Jan 2026 00:00:00 GMT");
+							exchange.sendResponseHeaders(200, -1);
+						} else {
+							exchange.sendResponseHeaders(404, -1);
+						}
+					} else {
+						exchange.sendResponseHeaders(405, -1);
+					}
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					notificationCached.completeExceptionally(e);
+				} catch (Exception e) {
+					notificationCached.completeExceptionally(e);
+				}
+			});
+			server.start();
+			final S3ExportOptions options = S3ExportOptions.builder()
+				.endpoint("http://127.0.0.1:" + server.getAddress().getPort())
+				.accessKey("example-access-key")
+				.secretKey("example-secret-key")
+				.bucket(bucket)
+				.region("us-east-1")
+				.requestTimeoutInMillis(SECONDS.toMillis(60))
+				.build();
+			try (
+				final Scheduler scheduler = new Scheduler(
+					new ScheduledThreadPoolExecutor(1, Thread.ofPlatform().daemon().factory())
+				);
+				final FileManagementService fileManagementService = new FileManagementService(
+					StorageOptions.builder().workDirectory(workDirectory).build()
+				);
+				final ExportS3Service service = new ExportS3Service(options, scheduler, fileManagementService)
+			) {
+				try {
+					serviceRef.set(service);
+					service.awaitInitialization();
+					final ExportFileHandle handle = service.storeFile("export.txt", null, "text/plain", null);
+					try (final OutputStream output = handle.outputStream()) {
+						output.write("export content".getBytes(StandardCharsets.UTF_8));
+					}
+					notificationCached.get(60, SECONDS);
+					final FileForFetch uploaded = handle.fileForFetchFuture().get(30, SECONDS);
+					final long count = service.listFilesToFetch(1, 10, Set.of()).getData().stream()
+						.filter(file -> file.fileId().equals(uploaded.fileId()))
+						.count();
+					assertEquals(1, count, "The uploaded export should appear exactly once in the cache");
+				} finally {
+					uploadedObject.cancel(false);
+					closeNotifications.countDown();
+				}
+			}
+		} finally {
+			server.stop(0);
+			httpExecutor.shutdownNow();
+		}
+	}
+
+	/**
+	 * Object key, size and user metadata recorded from the PUT and used by the listen and HEAD responses.
+	 */
+	private record UploadedExport(@Nonnull String key, long size, @Nonnull Map<String, List<String>> metadata) {
 	}
 
 	/**
