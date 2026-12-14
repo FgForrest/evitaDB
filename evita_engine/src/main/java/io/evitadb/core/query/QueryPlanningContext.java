@@ -2286,7 +2286,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * through a reference is planned and computed over the populated target collection, partitions are resolved and
 	 * superset bitmaps are unioned, so both time and allocation grow with the data. In this mode the cost depends on
 	 * the schema only: an empty answer stays fast and allocates almost nothing on a collection of any size. The
-	 * measurements are in `documentation/adr/2026-12-12-empty-query-check-reads-no-data.md`.
+	 * measurements are in `documentation/adr/2026-12-14-empty-query-check-reads-no-data.md`.
 	 *
 	 * **What a translator owes the mode.** While {@link #isConstraintCheckOnly()} is true, a translator:
 	 *

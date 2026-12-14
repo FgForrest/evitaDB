@@ -1,7 +1,7 @@
 ---
 title: A query proven empty is still checked, but over empty stand-ins only, and its remaining cost against 2026.2 is accepted
-date: 2026-12-12
-updated: 2026-12-12 14:55
+date: 2026-12-14
+updated: 2026-12-14 10:30
 status: accepted
 kind: optimization
 issues: [2275]
@@ -220,9 +220,12 @@ Sized once the nested result is known, this path now allocates 0.25 MB per query
 
 ## Consequences & open follow-ups
 
-- Every new translator needs a check-mode path that reads no data: a translator that looks up a real index under
-  `isConstraintCheckOnly()` brings the cost back silently, and only the telemetry assertions in the functional suites
-  catch it.
+- Every new translator needs a check-mode path that reads no data and writes no state into the planning context. A
+  translator that looks up a real index under `isConstraintCheckOnly()` brings the cost back silently, and only the
+  read-counting and telemetry assertions in the functional suites catch it. Plans over data enter the mode too, for
+  the parts of a query whose formula they throw away, so state that a check leaves behind gives the plan that follows
+  a wrong result. `QueryPlanningContext#runInConstraintCheckMode` and the project rule
+  `.claude/rules/query-check-mode.md` list what a translator owes the mode.
 - Nested index selection in check mode costs the deep nested filter 30–40 µs; limiting it to nested filters with a
   hierarchy or reference constraint is the cheapest remaining improvement, not yet measured.
 - Tests compare the refusal of queries that break one schema rule. A test that compares the first of several
@@ -246,3 +249,5 @@ Sized once the nested result is known, this path now allocates 0.25 MB per query
   rejected.
 - **2026-12-12** — #2285 merged; body-request reuse and the check mode finished; remaining cost accepted; the
   benchmark found and confirmed the fix of a data-path allocation regression.
+- **2026-12-14** — #2286 merged; the purpose of the check mode and the obligations of a translator documented in the
+  planner JavaDoc and a project rule; #2287 merged.

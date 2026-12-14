@@ -18,7 +18,7 @@ That is why the mode exists. The check runs for every query proven empty. Throug
 much as planning the query over the data, and both time and allocation grew with the data. On a synthetic catalog
 with 100,000 referenced entities, an empty query took 348 ms and allocated 252 MB. In check mode it takes about 34 µs
 and allocates 0.14 MB, whatever the data size. The details are in
-`documentation/adr/2026-12-12-empty-query-check-reads-no-data.md`.
+`documentation/adr/2026-12-14-empty-query-check-reads-no-data.md`.
 
 **Other checks use the mode too.** They cover the parts of a query whose formula is thrown away, mostly inside a
 plan that goes on over data:

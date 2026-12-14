@@ -20,7 +20,7 @@ relates:
   - 2026-09-28-indexed-reference-scope-requires-entity-component
   - 2026-10-08-scope-faithful-planning-and-facet-summary-parity
   - 2026-10-29-traverse-ordering-route-parity
-  - 2026-12-12-empty-query-check-reads-no-data
+  - 2026-12-14-empty-query-check-reads-no-data
 ---
 
 # Answer a `referenceHaving` from whichever end of a bidirectional reference is cheaper
@@ -599,7 +599,7 @@ one owner can hold two rows of the *same pair* carrying different values — and
 - `2026-10-08-scope-faithful-planning-and-facet-summary-parity` — when the counterpart answers, the rewrite records the owner-side
   capabilities (`BidirectionalReferenceRewriter#checkAttributeConstraintsOnOwnerSide`) the skipped owner-side
   translation would have recorded, so schema-capability counts do not depend on whether the rewrite is taken.
-- `2026-12-12-empty-query-check-reads-no-data` — the check of a query proven empty skips the rewrite and checks the nested
+- `2026-12-14-empty-query-check-reads-no-data` — the check of a query proven empty skips the rewrite and checks the nested
   filter against the target schema over empty stand-ins, because the rewrite's candidate collection read real
   data. Its cost gate reads cardinalities, so which refusal comes first, when a query breaks several rules, is
   not guaranteed.
