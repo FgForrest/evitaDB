@@ -55,10 +55,6 @@ public class ChangeCatalogCaptureSubscriber
 	extends AbstractChangeCaptureSubscriber<ChangeCatalogCapture, GrpcRegisterChangeCatalogCaptureResponse> {
 
 	/**
-	 * The semantic version of the connected client, used to adapt the response format
-	 * for backward compatibility. May be null if the client did not report its version.
-	 */
-	/**
 	 * Identity of the catalog incarnation the subscription is registered in - the incarnation every capture of the
 	 * stream belongs to. Sent on the acknowledgement and on every heartbeat, never on a capture, so that the client
 	 * can stamp the captures with it without paying for the value on each of them.

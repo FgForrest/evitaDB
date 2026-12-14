@@ -155,14 +155,14 @@ class CreateAttributeSchemaMutationConverterTest {
 	 */
 	@Test
 	void shouldConvertMutationOmittingAccelerators() {
-		final GrpcCreateAttributeSchemaMutation legacyMutation = GrpcCreateAttributeSchemaMutation.newBuilder()
+		final GrpcCreateAttributeSchemaMutation grpcMutation = GrpcCreateAttributeSchemaMutation.newBuilder()
 			.setName("code")
 			.addFilterableInScopes(EvitaEnumConverter.toGrpcScope(Scope.LIVE))
 			.setType(EvitaDataTypesConverter.toGrpcEvitaDataType(String.class))
 			.build();
-		assertTrue(legacyMutation.getAcceleratorsInScopesList().isEmpty());
+		assertTrue(grpcMutation.getAcceleratorsInScopesList().isEmpty());
 
-		final CreateAttributeSchemaMutation mutation = converter.convert(legacyMutation);
+		final CreateAttributeSchemaMutation mutation = converter.convert(grpcMutation);
 		assertArrayEquals(ScopedAttributeFilterAccelerators.EMPTY, mutation.getAcceleratorsInScopes());
 	}
 }

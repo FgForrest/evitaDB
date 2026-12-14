@@ -254,7 +254,6 @@ class EvitaDataTypesConverterTest {
 				EvitaDataTypesConverter.toGrpcEvitaAssociatedDataValue(this.complexDataObjectValue)
 			)
 		);
-
 	}
 
 	@Test

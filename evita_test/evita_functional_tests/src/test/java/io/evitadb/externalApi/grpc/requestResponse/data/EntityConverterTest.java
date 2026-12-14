@@ -112,8 +112,6 @@ class EntityConverterTest {
 		2020, 12, 31, 23, 59, 59, 0, ZoneOffset.UTC
 	);
 
-
-
 	@Test
 	void buildSealedEntity() {
 		final SealedEntity entity = new InitialEntityBuilder(createEntitySchema(), 1)

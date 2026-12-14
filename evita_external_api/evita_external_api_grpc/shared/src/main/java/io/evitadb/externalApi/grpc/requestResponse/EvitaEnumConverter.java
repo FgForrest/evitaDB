@@ -962,6 +962,9 @@ public class EvitaEnumConverter {
 
 	/**
 	 * Converts the scoped attribute uniqueness settings.
+	 *
+	 * @param scopedList the per-scope uniqueness settings received over gRPC
+	 * @return the settings in the order received, an empty array for an empty list
 	 */
 	@Nonnull
 	public static ScopedAttributeUniquenessType[] toScopedAttributeUniquenessTypes(
@@ -976,6 +979,9 @@ public class EvitaEnumConverter {
 
 	/**
 	 * Converts the scoped global attribute uniqueness settings.
+	 *
+	 * @param scopedList the per-scope global uniqueness settings received over gRPC
+	 * @return the settings in the order received, an empty array for an empty list
 	 */
 	@Nonnull
 	public static ScopedGlobalAttributeUniquenessType[] toScopedGlobalAttributeUniquenessTypes(
@@ -1085,6 +1091,9 @@ public class EvitaEnumConverter {
 
 	/**
 	 * Converts the scopes in which a schema setting is enabled.
+	 *
+	 * @param scopesList the scopes received over gRPC
+	 * @return the scopes in the order received, {@link Scope#NO_SCOPE} for an empty list
 	 */
 	@Nonnull
 	public static Scope[] toScopes(@Nonnull List<GrpcEntityScope> scopesList) {
@@ -1095,6 +1104,9 @@ public class EvitaEnumConverter {
 
 	/**
 	 * Converts the per-scope reference index types.
+	 *
+	 * @param scopedIndexTypes the per-scope reference index types received over gRPC
+	 * @return the index types in the order received, {@link ScopedReferenceIndexType#EMPTY} for an empty list
 	 */
 	@Nonnull
 	public static ScopedReferenceIndexType[] toScopedReferenceIndexTypes(

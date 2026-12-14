@@ -64,6 +64,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -158,94 +159,28 @@ public class EvitaBackwardCompatibilityTest implements EvitaTestSupport {
 		}
 	}
 
-	// 2024.5 (and older) is intentionally absent: the type-less 2024.5 filter-index storage format is no longer
-	// supported (its backward-compatible serializer was removed). Such catalogs must be upgraded through an
-	// intermediate 2025.x release first; attempting a direct load now fails fast with StoredVersionNotSupportedException.
-	//
-	// 2026.2 is the one that exercises the storage-protocol 6 -> 9 upgrade: a catalog written by that release is
-	// already at protocol 6 (Migration_2026_2 took it there), so loading it here is the only coverage that actually
-	// runs Migration_2026_3 — which re-keys every persisted AttributeCardinalityIndex onto the canonical form its
-	// value tree keys on, whose storage part changed serialVersionUID in the same change, and converts the
-	// single-owner reference partitions into registry rows. The 2026.1 fixture reaches protocol 9 through the
-	// earlier steps as well.
+	/**
+	 * Loads the dataset published by each 2026.x release, lets the engine upgrade it to the current storage protocol
+	 * and verifies the result. The 2026.2 dataset is already at protocol 6, so its upgrade starts at the step from 6
+	 * to 9 (`Migration_2026_3`), which re-keys every persisted `AttributeCardinalityIndex` onto the canonical form its
+	 * value tree keys on and converts the single-owner reference partitions into registry rows. The 2026.1 dataset
+	 * reaches protocol 9 through the earlier steps as well. A dataset at protocol 1 to 3 is refused instead, which
+	 * {@link #shouldRefuseCatalogAtObsoleteStorageProtocol()} covers.
+	 *
+	 * @param version the release whose dataset is loaded
+	 * @throws IOException if the dataset cannot be downloaded or unpacked
+	 */
 	@ParameterizedTest
 	@ValueSource(
-		strings = {"2025.6", "2026.1", "2026.2"}
+		strings = {"2026.1", "2026.2"}
 	)
 	void verifyBackwardCompatibilityTo(String version) throws IOException {
-		final Path targetDirectory = this.mainDirectory.resolve(version);
-		targetDirectory.toFile().mkdirs();
-
-		final String fileName = "evita-demo-dataset_" + version + ".zip";
-		final Path targetZipFile = targetDirectory.resolve(fileName);
-
-		// download the zip only if it doesn't exist or is empty (cache for repeated runs)
-		if (!targetZipFile.toFile().exists() || targetZipFile.toFile().length() == 0) {
-			log.info("Downloading " + fileName);
-			try (final InputStream is = new URL("https://evitadb.io/download/test/" + fileName).openStream()) {
-				Files.copy(is, targetZipFile, StandardCopyOption.REPLACE_EXISTING);
-			}
-
-			assertTrue(targetZipFile.toFile().exists(), "File " + fileName + " does not exist!");
-			assertTrue(targetZipFile.toFile().length() > 0, "File " + fileName + " is empty!");
-		} else {
-			log.info("Using cached " + fileName);
-		}
-
-		// clean everything except the zip (evitaDB modifies the storage directory on startup)
-		try (final Stream<Path> entries = Files.list(targetDirectory)) {
-			entries
-				.filter(entry -> !entry.equals(targetZipFile))
-				.forEach(entry -> {
-					if (entry.toFile().isDirectory()) {
-						FileUtils.deleteDirectory(entry);
-					} else {
-						FileUtils.deleteFileIfExists(entry);
-					}
-				});
-		}
-
-		// unzip the file fresh
-		log.info("Unzipping " + fileName);
-		try (
-			final InputStream is = Files.newInputStream(targetZipFile);
-			final ZipInputStream zis = new ZipInputStream(is)
-		) {
-			ZipEntry zipEntry = zis.getNextEntry();
-			while (zipEntry != null) {
-				final Path newPath = targetDirectory.resolve(zipEntry.getName());
-				if (zipEntry.isDirectory()) {
-					Files.createDirectories(newPath);
-				} else {
-					// make sure parent directory exists
-					Files.createDirectories(newPath.getParent());
-					Files.copy(zis, newPath, StandardCopyOption.REPLACE_EXISTING);
-				}
-				zipEntry = zis.getNextEntry();
-			}
-		}
+		final Path targetDirectory = unpackDataset(version);
 
 		log.info("Starting Evita with backward compatibility to " + version);
 		final TestPaths testPaths = createTestPaths("EvitaBackwardCompatibilityTest");
-		final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(testPaths)
-			.server(
-				ServerOptions.builder()
-					.closeSessionsAfterSecondsOfInactivity(-1)
-					.build()
-			)
-			.storage(
-				StorageOptions.builder()
-					.storageDirectory(targetDirectory)
-					.workDirectory(testPaths.work())
-					.outputBufferSize(DEFAULT_OUTPUT_BUFFER_SIZE << 1)
-					.build()
-			)
-			.build();
+		final EvitaConfiguration configuration = createConfiguration(targetDirectory, testPaths);
 		try {
-			if ("2025.6".equals(version)) {
-				assertObsoleteCatalogRefused(configuration);
-				return;
-			}
 			final String catalogName;
 			final PartitionCheck converted;
 			try (final Evita evita = new Evita(configuration)) {
@@ -348,6 +283,118 @@ public class EvitaBackwardCompatibilityTest implements EvitaTestSupport {
 		} finally {
 			cleanupTestPaths(testPaths);
 		}
+	}
+
+	/**
+	 * Loads the dataset published by 2025.6, whose catalog is at storage protocol 3. This version does not upgrade
+	 * protocols 1 to 3: the engine still starts, reports the catalog as corrupted and refuses sessions on it, and the
+	 * refusal names a 2026.x release as the intermediate upgrade step.
+	 *
+	 * @throws IOException if the dataset cannot be downloaded or unpacked
+	 */
+	@Test
+	@DisplayName("refuses the catalog of the 2025.6 release written at storage protocol 3")
+	void shouldRefuseCatalogAtObsoleteStorageProtocol() throws IOException {
+		final Path targetDirectory = unpackDataset("2025.6");
+
+		log.info("Starting Evita over the obsolete catalog of 2025.6");
+		final TestPaths testPaths = createTestPaths("EvitaBackwardCompatibilityTest");
+		try {
+			assertObsoleteCatalogRefused(createConfiguration(targetDirectory, testPaths));
+		} finally {
+			cleanupTestPaths(testPaths);
+		}
+	}
+
+	/**
+	 * Prepares a fresh copy of the dataset published for the given release: downloads its archive unless a non-empty
+	 * one is already cached, removes everything else from the release directory - the engine modifies the storage on
+	 * startup - and unpacks the archive there again.
+	 *
+	 * @param version the release whose dataset is unpacked
+	 * @return the directory holding the unpacked storage
+	 * @throws IOException if the archive cannot be downloaded or unpacked
+	 */
+	@Nonnull
+	private Path unpackDataset(@Nonnull String version) throws IOException {
+		final Path targetDirectory = this.mainDirectory.resolve(version);
+		targetDirectory.toFile().mkdirs();
+
+		final String fileName = "evita-demo-dataset_" + version + ".zip";
+		final Path targetZipFile = targetDirectory.resolve(fileName);
+
+		// download the zip only if it doesn't exist or is empty (cache for repeated runs)
+		if (!targetZipFile.toFile().exists() || targetZipFile.toFile().length() == 0) {
+			log.info("Downloading " + fileName);
+			try (final InputStream is = new URL("https://evitadb.io/download/test/" + fileName).openStream()) {
+				Files.copy(is, targetZipFile, StandardCopyOption.REPLACE_EXISTING);
+			}
+
+			assertTrue(targetZipFile.toFile().exists(), "File " + fileName + " does not exist!");
+			assertTrue(targetZipFile.toFile().length() > 0, "File " + fileName + " is empty!");
+		} else {
+			log.info("Using cached " + fileName);
+		}
+
+		// clean everything except the zip (evitaDB modifies the storage directory on startup)
+		try (final Stream<Path> entries = Files.list(targetDirectory)) {
+			entries
+				.filter(entry -> !entry.equals(targetZipFile))
+				.forEach(entry -> {
+					if (entry.toFile().isDirectory()) {
+						FileUtils.deleteDirectory(entry);
+					} else {
+						FileUtils.deleteFileIfExists(entry);
+					}
+				});
+		}
+
+		// unzip the file fresh
+		log.info("Unzipping " + fileName);
+		try (
+			final InputStream is = Files.newInputStream(targetZipFile);
+			final ZipInputStream zis = new ZipInputStream(is)
+		) {
+			ZipEntry zipEntry = zis.getNextEntry();
+			while (zipEntry != null) {
+				final Path newPath = targetDirectory.resolve(zipEntry.getName());
+				if (zipEntry.isDirectory()) {
+					Files.createDirectories(newPath);
+				} else {
+					// make sure parent directory exists
+					Files.createDirectories(newPath.getParent());
+					Files.copy(zis, newPath, StandardCopyOption.REPLACE_EXISTING);
+				}
+				zipEntry = zis.getNextEntry();
+			}
+		}
+
+		return targetDirectory;
+	}
+
+	/**
+	 * Builds the engine configuration over an unpacked dataset.
+	 *
+	 * @param targetDirectory the directory holding the unpacked storage
+	 * @param testPaths       the test paths providing the work directory, cleaned up by the caller
+	 * @return the configuration the engine starts with
+	 */
+	@Nonnull
+	private EvitaConfiguration createConfiguration(@Nonnull Path targetDirectory, @Nonnull TestPaths testPaths) {
+		return newTestEvitaConfigurationBuilder(testPaths)
+			.server(
+				ServerOptions.builder()
+					.closeSessionsAfterSecondsOfInactivity(-1)
+					.build()
+			)
+			.storage(
+				StorageOptions.builder()
+					.storageDirectory(targetDirectory)
+					.workDirectory(testPaths.work())
+					.outputBufferSize(DEFAULT_OUTPUT_BUFFER_SIZE << 1)
+					.build()
+			)
+			.build();
 	}
 
 	/**

@@ -55,7 +55,6 @@ public class VersionUtilsTest {
 		assertEquals(-1, SemVer.fromString("2024.12.0").compareTo(SemVer.fromString("2025.1.0")));
 	}
 
-
 	@Test
 	void shouldReturnNonNullCommitHash() {
 		// Whether or not the evita_server / java_driver jar happens to be on the test classpath

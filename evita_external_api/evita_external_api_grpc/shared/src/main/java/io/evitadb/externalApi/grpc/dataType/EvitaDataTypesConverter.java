@@ -386,8 +386,9 @@ public class EvitaDataTypesConverter {
 	}
 
 	/**
-	 * Converts the provided DataItem object to a GrpcDataItem object. A null array child is encoded
-	 * as an item with no value set.
+	 * Converts the provided DataItem object to a GrpcDataItem object. An array element that is null is written as an
+	 * item with no value set, so the element keeps its position. A map property that is null is omitted - only
+	 * non-null properties are carried - so the decoded map lacks its key.
 	 *
 	 * @param dataItem the DataItem to be converted; must not be null
 	 * @return the converted GrpcDataItem instance
@@ -420,10 +421,12 @@ public class EvitaDataTypesConverter {
 	}
 
 	/**
-	 * Converts a given GrpcDataItem into a ComplexDataObject.
+	 * Converts a given GrpcDataItem into a ComplexDataObject. Only array elements may have no value set: each of them
+	 * decodes to null in its place.
 	 *
 	 * @param root the GrpcDataItem to be converted, must not be null
 	 * @return a new ComplexDataObject created from the given GrpcDataItem, never null
+	 * @throws EvitaInvalidUsageException when the root, or a map property at any depth, has no value set
 	 */
 	@Nonnull
 	public static ComplexDataObject toComplexObject(@Nonnull GrpcDataItem root) {

@@ -417,9 +417,9 @@ public final class EntityCollection implements
 	private TransactionalReference<EntitySchemaDecorator> schema;
 
 	/**
-	 * Retrieves the last assigned internal primary key for pricing within the entity collection.
-	 * The method determines the starting sequence value based on the entity header's current
-	 * state and optionally fetches it from a global index if necessary.
+	 * Returns the value the collection's price ID sequence is seeded with: the last internal price ID its header
+	 * records. A header that records none - a newly created collection's header, for example - carries `-1`, and the
+	 * sequence is then seeded with 0.
 	 *
 	 * @param entityHeader the header holding the collection's price ID counter
 	 * @return the last assigned internal price ID, or zero when the counter is unset
@@ -463,8 +463,6 @@ public final class EntityCollection implements
 			this.indexPkSequence = sequenceService.getOrCreateSequence(
 				catalogName, SequenceType.INDEX, entityType, entityHeader.lastEntityIndexPrimaryKey()
 			);
-			// we need to initialize the price sequence here, in order to initialize correctly the last internal price id
-			// from older storage format when it was stored as a part of the global index
 			this.pricePkSequence = sequenceService.getOrCreateSequence(
 				catalogName, SequenceType.PRICE, entityType,
 				getLastAssignedPriceInternalPrimaryKey(entityHeader)
@@ -572,8 +570,6 @@ public final class EntityCollection implements
 		this.indexPkSequence = sequenceService.getOrCreateSequence(
 			catalogName, SequenceType.INDEX, entityType, entityHeader.lastEntityIndexPrimaryKey()
 		);
-		// we need to initialize the price sequence here, in order to initialize correctly the last internal price id
-		// from older storage format when it was stored as a part of the global index
 		this.pricePkSequence = sequenceService.getOrCreateSequence(
 			catalogName, SequenceType.PRICE, entityType,
 			getLastAssignedPriceInternalPrimaryKey(entityHeader)
