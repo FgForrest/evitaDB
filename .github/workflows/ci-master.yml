@@ -24,8 +24,11 @@ jobs:
     permissions:
       # Checkout only. The release-branch pushes below authenticate as the
       # release bot GitHub App (see "Mint release bot token"), never as
-      # GITHUB_TOKEN, so this job needs no write permission of its own.
+      # GITHUB_TOKEN, so this job needs no content write permission of its own.
       contents: read
+      # Only for dispatching CI Release branch after creating a new release
+      # branch (see "Create release branch").
+      actions: write
     outputs:
       released_version: ${{ steps.release_version.outputs.version }}
       release_branch: ${{ steps.release_branch.outputs.branch }}
@@ -140,10 +143,18 @@ jobs:
       if: steps.check_branch.outputs.exists == 'false'
       env:
         RELEASE_BRANCH: ${{ steps.release_branch.outputs.branch }}
+        GH_TOKEN: ${{ github.token }}
       run: |
         git checkout -b "$RELEASE_BRANCH"
         git push origin "$RELEASE_BRANCH"
         echo "Created new release branch: $RELEASE_BRANCH"
+        # The push above does not start CI Release branch. GitHub evaluates the
+        # `paths` filter of a push that creates a branch against the commits the
+        # push brings in, and a new release branch points at a commit master
+        # already has, so there are none and the filter matches nothing. A
+        # workflow_dispatch created with GITHUB_TOKEN does start a run.
+        gh workflow run ci-release.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_BRANCH"
+        echo "Dispatched CI Release branch on $RELEASE_BRANCH"
 
     - name: Update release branch
       if: steps.check_branch.outputs.exists == 'true'
@@ -160,9 +171,10 @@ jobs:
         git push origin "$RELEASE_BRANCH"
         echo "Fast-forwarded release branch: $RELEASE_BRANCH"
 
-    # No explicit hand-off to CI Release branch is needed: the pushes above
-    # are authored by the release bot App, and only GITHUB_TOKEN-authored
-    # pushes are exempt from triggering `on: push` workflows. ci-release.yml
-    # therefore starts on its own `push: branches: [release_*]` trigger, for
-    # a fresh branch and a fast-forward alike. Dispatching it from here as
-    # well would build — and try to publish — the same release twice.
+    # A fast-forward needs no hand-off to CI Release branch: the push above
+    # is authored by the release bot App, only GITHUB_TOKEN-authored pushes
+    # are exempt from triggering `on: push` workflows, and a fast-forward
+    # brings in the merged commits, which match the `paths` filter of
+    # ci-release.yml. Never dispatch it after a fast-forward: the release
+    # would build, and try to publish, twice. Only a newly created branch is
+    # dispatched (see "Create release branch").

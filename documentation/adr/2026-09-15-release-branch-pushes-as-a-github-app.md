@@ -1,18 +1,23 @@
 ---
 title: Push release_* branches from CI as a GitHub App on the ruleset bypass list, not as GITHUB_TOKEN
 date: 2026-09-15
-updated: 2026-09-15 22:40
-status: accepted
+updated: 2026-12-14 13:22
+status: superseded
 kind: infrastructure
 issues: [1591]
 prs: [1592, 1593]
 areas: [.github/workflows]
 supersedes: [2026-08-02-ci-release-pipeline-patch-versioning-fix]
-superseded-by: []
+superseded-by: [2026-12-14-dispatch-ci-release-for-a-new-release-branch]
 relates: []
 ---
 
 # Push release_* branches from CI as a GitHub App on the ruleset bypass list, not as GITHUB_TOKEN
+
+*Superseded in part by `2026-12-14-dispatch-ci-release-for-a-new-release-branch`: a push that creates a release
+branch brings in no commits, so the `paths` filter of `ci-release.yml` never starts a release for it, and
+`ci-master.yml` dispatches `CI Release branch` after creating a branch. The rule never to dispatch now applies to
+fast-forwards only. The App identity, the ruleset bypass and the push trigger for fast-forwards stand.*
 
 `CI Master branch` still fast-forwards (or creates) the target `release_*` branch after every code
 merge to `master`, but it now does so as a dedicated org-owned GitHub App whose installation token

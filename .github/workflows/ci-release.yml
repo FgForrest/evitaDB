@@ -3,11 +3,14 @@
 name: CI Release branch
 
 on:
-  # Manual re-run of a release build from the Actions UI or `gh workflow run`
-  # on a release_* branch. The normal trigger is the push below: CI Master
-  # branch fast-forwards (or creates) the release branch as the release bot
-  # GitHub App, and App-authored pushes fire `on: push` like a human's —
-  # only GITHUB_TOKEN-authored pushes are suppressed. Either way the version
+  # workflow_dispatch has two uses: a manual re-run of a release build from the
+  # Actions UI or `gh workflow run` on a release_* branch, and the hand-off from
+  # CI Master branch after it creates a new release branch. The push creating
+  # that branch brings in no commits, so the `paths` filter below matches
+  # nothing. A fast-forward of an existing release branch starts this workflow
+  # through the push below: CI Master branch pushes as the release bot GitHub
+  # App, and App-authored pushes fire `on: push` like a human's; only
+  # GITHUB_TOKEN-authored pushes are suppressed. Either way the version
   # is resolved below by scanning existing tags for the branch's major.minor,
   # so a brand-new minor and its Nth hotfix share one path. (A `workflow_run`
   # trigger from CI Master used to mint "vX.Y.0" verbatim from pom.xml and so
@@ -166,7 +169,7 @@ jobs:
         server-username: MAVEN_USERNAME
         server-password: MAVEN_CENTRAL_TOKEN
         gpg-private-key: ${{ secrets.MAVEN_GPG_PRIVATE_KEY }}
-        gpg-passphrase: MAVEN_GPG_PASSPHRASE
+        gpg-passphrase-env-var: MAVEN_GPG_PASSPHRASE
 
     - name: Build with Maven
       run: |      
