@@ -581,6 +581,35 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 		});
 	}
 
+	/**
+	 * Upserts a record with a null component and reads it back as the record type in a separate session.
+	 */
+	@Test
+	@UseDataSet(EVITA_CLIENT_EMPTY_DATA_SET)
+	@DisplayName("restores a null record component when reading structured associated data")
+	void shouldRestoreRecordWhenStructuredAssociatedDataOmitsNullComponent(@Nonnull EvitaClient evitaClient) {
+		final String catalog = "associatedDataNullComponent";
+		final String dataName = "labels";
+		final Label value = new Label("Front view", null);
+
+		evitaClient.defineCatalog(catalog);
+		evitaClient.updateCatalog(catalog, session -> {
+			session.createNewEntity(Entities.PRODUCT, 1)
+				.setAssociatedData(dataName, value)
+				.upsertVia(session);
+		});
+
+		evitaClient.queryCatalog(catalog, session -> {
+			final SealedEntity entity = session.getEntity(
+				Entities.PRODUCT, 1, associatedDataContent(dataName)
+			).orElseThrow();
+			final Label storedValue = entity.getAssociatedData(
+				dataName, Label.class, ReflectionLookup.NO_CACHE_INSTANCE
+			);
+			assertEquals(value, storedValue);
+		});
+	}
+
 	private static void assertCategoryParent(
 		@Nonnull Map<Integer, SealedEntity> originalCategories,
 		@Nonnull CategoryInterface category,
@@ -4954,6 +4983,15 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 	 * @param views ordered view names, with null entries for missing views
 	 */
 	public record FileViews(@Nonnull List<String> views) implements Serializable {
+	}
+
+	/**
+	 * Associated data with an optional note.
+	 *
+	 * @param text label text
+	 * @param note optional note
+	 */
+	public record Label(@Nonnull String text, @Nullable String note) implements Serializable {
 	}
 
 }

@@ -25,20 +25,27 @@ package io.evitadb.externalApi.grpc.requestResponse.data.mutation.associatedData
 
 import io.evitadb.api.requestResponse.data.mutation.associatedData.UpsertAssociatedDataMutation;
 import io.evitadb.dataType.ComplexDataObject;
+import io.evitadb.dataType.data.ComplexDataObjectConverter;
 import io.evitadb.dataType.data.DataItemMap;
 import io.evitadb.dataType.data.DataItemValue;
 import io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataDataType;
 import io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataValue;
 import io.evitadb.externalApi.grpc.generated.GrpcUpsertAssociatedDataMutation;
+import io.evitadb.utils.ReflectionLookup;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
+import java.io.Serializable;
 import java.util.Locale;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static io.evitadb.test.TestTags.GRPC;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.QUERY;
@@ -84,5 +91,36 @@ class UpsertAssociatedDataMutationConverterTest {
 			new ComplexDataObject(new DataItemMap(Map.of("caption", new DataItemValue("Front view")))),
 			mutation.getAssociatedDataValue()
 		);
+	}
+
+	/**
+	 * Restores a record after structured gRPC conversion omits its null property.
+	 */
+	@Test
+	@DisplayName("restores a nullable record component after a structured upsert round trip")
+	void shouldRestoreRecordWhenStructuredUpsertOmitsNullComponent() {
+		final Label original = new Label("Front view", null);
+		final ComplexDataObject serialized = assertInstanceOf(
+			ComplexDataObject.class, ComplexDataObjectConverter.getSerializableForm(original)
+		);
+		final UpsertAssociatedDataMutation mutation = new UpsertAssociatedDataMutation("labels", serialized);
+		final UpsertAssociatedDataMutation decoded = converter.convert(converter.convert(mutation));
+		final ComplexDataObject decodedValue = assertInstanceOf(
+			ComplexDataObject.class, decoded.getAssociatedDataValue()
+		);
+		assertFalse(assertInstanceOf(DataItemMap.class, decodedValue.root()).getPropertyNames().contains("note"));
+		assertEquals(
+			original,
+			ComplexDataObjectConverter.getOriginalForm(decodedValue, Label.class, ReflectionLookup.NO_CACHE_INSTANCE)
+		);
+	}
+
+	/**
+	 * Structured associated data with an optional note.
+	 *
+	 * @param text label text
+	 * @param note optional note
+	 */
+	public record Label(@Nonnull String text, @Nullable String note) implements Serializable {
 	}
 }

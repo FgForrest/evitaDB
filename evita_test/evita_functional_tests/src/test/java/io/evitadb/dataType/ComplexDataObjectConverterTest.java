@@ -36,6 +36,7 @@ import io.evitadb.dataType.exception.IncompleteDeserializationException;
 import io.evitadb.dataType.exception.InconvertibleDataTypeException;
 import io.evitadb.dataType.exception.SerializationFailedException;
 import io.evitadb.dataType.exception.UnsupportedDataTypeException;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.utils.ReflectionLookup;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -342,6 +343,48 @@ class ComplexDataObjectConverterTest {
 			final TestComplexObject[] deserializedObject = deserializer.getOriginalForm(serializedForm);
 			final TestComplexObject matrixObject = createVeryComplexObject();
 			assertArrayEquals(new TestComplexObject[]{matrixObject, matrixObject}, deserializedObject);
+		}
+	}
+
+	/**
+	 * Verifies how constructor arguments are restored when the serialized data omits a property.
+	 */
+	@Nested
+	@DisplayName("Missing constructor arguments")
+	class MissingConstructorArgumentsTest {
+
+		/**
+		 * Restores a record from serialized data that omits its nullable component.
+		 */
+		@Test
+		@DisplayName("restores a missing reference component as null")
+		void shouldRestoreRecordWhenReferenceComponentIsMissing() {
+			final Label original = new Label("Front view", null);
+			final ComplexDataObject serialized = new ComplexDataObject(
+				new DataItemMap(Map.of("text", new DataItemValue(original.text())))
+			);
+
+			assertEquals(
+				original,
+				ComplexDataObjectConverter.getOriginalForm(serialized, Label.class, reflectionLookup)
+			);
+		}
+
+		/**
+		 * Requires a diagnostic that identifies the primitive component absent from the serialized data.
+		 */
+		@Test
+		@DisplayName("rejects a missing primitive component and names the property")
+		void shouldNameMissingPrimitiveComponentWhenRestorationFails() {
+			final ComplexDataObject serialized = new ComplexDataObject(
+				new DataItemMap(Map.of("text", new DataItemValue("Front view")))
+			);
+
+			final EvitaInvalidUsageException exception = assertThrows(
+				EvitaInvalidUsageException.class,
+				() -> ComplexDataObjectConverter.getOriginalForm(serialized, LabelWithPriority.class, reflectionLookup)
+			);
+			assertTrue(exception.getMessage().contains("priority"), exception::getMessage);
 		}
 	}
 
@@ -1303,6 +1346,24 @@ class ComplexDataObjectConverterTest {
 		private InnerContainer innerContainer;
 		private CustomEnum fCustomEnum;
 		private OffsetDateTime timestamp;
+	}
+
+	/**
+	 * Record with an optional note.
+	 *
+	 * @param text label text
+	 * @param note optional note
+	 */
+	public record Label(@Nonnull String text, @Nullable String note) implements Serializable {
+	}
+
+	/**
+	 * Record with a required primitive component.
+	 *
+	 * @param text label text
+	 * @param priority label priority
+	 */
+	public record LabelWithPriority(@Nonnull String text, int priority) implements Serializable {
 	}
 
 	public record TestComplexRecord(

@@ -42,8 +42,7 @@ import static io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter.toGrp
 
 /**
  * {@link Subscriber} for catalog-level change capture events. Bridges an evitaDB
- * {@link ChangeCatalogCapture} publisher to a gRPC client, adapting the response
- * format to the connected client's semantic version.
+ * {@link ChangeCatalogCapture} publisher to a gRPC client.
  *
  * Shared lifecycle and cancellation-race handling is implemented in
  * {@link AbstractChangeCaptureSubscriber}; this class only provides the
