@@ -1,7 +1,7 @@
 ---
 title: Dispatch CI Release when CI Master creates a release branch, and sign with maven-gpg-plugin 3.2
 date: 2026-12-14
-updated: 2026-12-14 13:35
+updated: 2026-12-14 13:50
 status: accepted
 kind: fix
 issues: [2292]
@@ -23,11 +23,13 @@ The release of 2026.3, the first new minor cut since `2026-09-15-release-branch-
 twice (#2292).
 
 **The new branch did not start a release.** `CI Master branch` created `release_2026-3` at the merge commit of the
-release PR, and no `CI Release branch` run followed. GitHub evaluates the `paths` filter of a push that creates a
-branch as "a two-dot diff against the parent of the ancestor of the deepest commit pushed", and "if there are no files
-changed, the workflow will not run". A new release branch always points at a commit that `master` already has, so its
-push brings in no commits and the filter matches nothing. Every push-triggered release before 2026.3 was a
-fast-forward, which brings in the merged commits, so this path was never exercised.
+release PR, and no `CI Release branch` run followed, while CodeQL started from the same push. The most likely reason:
+GitHub evaluates the `paths` filter of a push that creates a branch as "a two-dot diff against the parent of the
+ancestor of the deepest commit pushed", and "if there are no files changed, the workflow will not run". A new release
+branch always points at a commit that `master` already has, so its push brings in no commits. GitHub also stops
+evaluating a diff after its first 3,000 files, and this release changed about 5,000, so that cap cannot be ruled out
+from one event. Every push-triggered release before 2026.3 was a fast-forward, which brings in the merged commits, so
+this path was never exercised.
 
 **Signing failed.** The manually dispatched run stopped in the first module:
 
@@ -55,8 +57,8 @@ A job of its own, `dispatch-release`, runs after `build` only when `Create relea
 calls the workflow dispatch API for `ci-release.yml` on that branch with `GITHUB_TOKEN`. A `workflow_dispatch` created
 by `GITHUB_TOKEN` starts a run, unlike a push by it.
 
-- **Pros:** the `paths` filter keeps its meaning for every push that does bring in commits; the dispatch sits in the
-  one step whose push can never start the workflow, so the two triggers cannot both fire.
+- **Pros:** the `paths` filter keeps its meaning for every push that does bring in commits; the dispatch follows only
+  the step whose push did not start the workflow, and it checks that no run exists before it dispatches.
 - **Cons:** two trigger paths again, and the double-trigger rule now has an exception that a reader must understand.
 
 ### Option B — drop the `paths` filter from the push trigger of `ci-release.yml` (declined)
@@ -88,8 +90,10 @@ protects something. The plugin bump is what setup-java v6 documents as required.
   dispatch job holds only `actions: write`, has no checkout and runs no third-party action; the build job keeps
   `contents: read`, and its pushes still authenticate as the release bot App. It calls the dispatch endpoint directly
   through `gh api`, which needs only `actions: write`.
-- The dispatch relies on GitHub never starting a path-filtered workflow for a push that brings in no commits. If
-  GitHub ever changes that, a new minor would build twice; the second run would resolve the next patch version.
+- Because the cause above is inferred from one event, a push-triggered run cannot be excluded for every new minor.
+  Two runs started together would resolve the same version and both deploy it, since `ci-release.yml` creates its
+  draft only after the build. `dispatch-release` therefore waits 30 seconds and dispatches only when the branch has no
+  `CI Release branch` run yet. The window left is a push-triggered run registered later than that.
 - `pom.xml`, profile `release-sign-artifacts` — `maven-gpg-plugin` 3.2.8 reads `MAVEN_GPG_PASSPHRASE`, the variable
   `ci-release.yml` already sets. The workflows name it through `gpg-passphrase-env-var`, which replaced the deprecated
   `gpg-passphrase` input. Because the name is the plugin's default, setup-java writes no `gpg.passphraseEnvName`.

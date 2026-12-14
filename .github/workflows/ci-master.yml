@@ -190,6 +190,16 @@ jobs:
         GH_TOKEN: ${{ github.token }}
         RELEASE_BRANCH: ${{ needs.build.outputs.release_branch }}
       run: |
+        # Guard against a release started by the push after all: two runs would
+        # resolve the same version and both deploy it. Give a push-triggered run
+        # time to be registered, then dispatch only if the branch has none.
+        sleep 30
+        RUNS=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci-release.yml/runs?branch=$RELEASE_BRANCH" \
+          --jq '.total_count')
+        if [ "$RUNS" != "0" ]; then
+          echo "::notice::CI Release branch already has $RUNS run(s) on $RELEASE_BRANCH, not dispatching"
+          exit 0
+        fi
         gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/ci-release.yml/dispatches" \
           -f ref="$RELEASE_BRANCH"
         echo "Dispatched CI Release branch on $RELEASE_BRANCH"
