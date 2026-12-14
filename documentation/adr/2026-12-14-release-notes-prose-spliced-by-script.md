@@ -5,7 +5,7 @@ updated: 2026-12-14 18:30
 status: accepted
 kind: infrastructure
 issues: []
-prs: []
+prs: [2301]
 areas: [.github/workflows, .claude/skills/release-notes, tools]
 supersedes: []
 superseded-by: []

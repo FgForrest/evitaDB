@@ -33,7 +33,7 @@ filename date that disagrees with `date:`.
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
-| 2026-12-14 | [Build the release notes from the release pull request and let the model write only the prose, spliced in by a script](2026-12-14-release-notes-prose-spliced-by-script.md) | infrastructure | accepted | — |
+| 2026-12-14 | [Build the release notes from the release pull request and let the model write only the prose, spliced in by a script](2026-12-14-release-notes-prose-spliced-by-script.md) | infrastructure | accepted | PR #2301 |
 | 2026-12-14 | [A query proven empty is still checked, but over empty stand-ins only, and its remaining cost against 2026.2 is accepted](2026-12-14-empty-query-check-reads-no-data.md) | optimization | accepted | #2275, PR #2285, PR #2286, PR #2287 |
 | 2026-12-10 | [Pin Netty and tcnative with the Netty BOM until Armeria catches up](2026-12-10-netty-pinned-by-bom-ahead-of-armeria.md) | infrastructure | accepted | PR #2256 |
 | 2026-12-10 | [Bind reflected references through one catalog step](2026-12-10-reflected-references-bound-by-one-binder.md) | fix | accepted | #2253, #2109, #2112 |
