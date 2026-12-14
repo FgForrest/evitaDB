@@ -6,7 +6,6 @@ date: '18.12.2026'
 author: 'Lukáš Hornych'
 motive: ../en/assets/images/28-whats-new-in-evitalab.png
 proofreading: 'needed'
-draft: true
 ---
 
 V [minulém článku o evitaLab](https://evitadb.io/blog/22-auditing-in-evitalab) jsme představili historii mutací, ve které najdete všechny změny svých dat. Od té doby jsme do evitaLab přidali spoustu novinek. Některé využívají nové funkce samotné evitaDB, jiné řeší drobnosti, které nás při ladění vlastních e-commerce aplikací opakovaně zdržovaly. Projdeme je podle toho, kde je v evitaLab najdete.
@@ -118,6 +117,10 @@ U velkých katalogů trvalo otevření konzole pro GraphQL dlouho, protože si k
 evitaDB teď umí do indexu faset zařadit jen část referencí daného typu a nad referencemi může udržovat také [histogramové indexy](https://evitadb.io/documentation/use/schema#reference-histograms). Do indexu faset tak můžete zařadit třeba parametry se zaškrtávacími políčky a do histogramového indexu intervalové parametry. V prohlížeči schémat u každého scope vidíte, zda se reference indexují pro fasety či histogramy a jestli to platí jen pro část z nich. Po najetí myší se zobrazí výraz, podle kterého se reference vybírají. V nové sekci *Histogram indexes* najdete histogramové indexy reference včetně výrazů pro výpočet jejich hodnot.
 
 ![Schéma reference s částečným fasetováním a histogramovými indexy](../en/assets/images/28-reference-schema.png "Schéma reference s částečným fasetováním a histogramovými indexy")
+
+V konzolích teď vizualizace výsledků zobrazuje i [souhrn referencí](https://evitadb.io/documentation/query/requirements/reference#reference-summary), který v evitaDB 2026.2 nahradil souhrn faset. Souhrn uvádí reference, jejich skupiny a volby i počty výsledků pro jednotlivé volby. Vizualizace také vykreslí histogramy, které dotaz požaduje pomocí [`histogramStatistics`](https://evitadb.io/documentation/query/requirements/reference#histogram-statistics).
+
+![Souhrn referencí ve vizualizaci výsledků](../en/assets/images/28-reference-summary.png "Souhrn referencí ve vizualizaci výsledků")
 
 ### Politika řešení konfliktů
 

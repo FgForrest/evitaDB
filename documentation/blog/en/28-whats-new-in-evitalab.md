@@ -9,7 +9,6 @@ date: '18.12.2026'
 author: 'Lukáš Hornych'
 motive: assets/images/28-whats-new-in-evitalab.png
 proofreading: 'done'
-draft: true
 ---
 
 In [our last evitaLab article](https://evitadb.io/blog/22-auditing-in-evitalab), we introduced the mutation history
@@ -194,6 +193,14 @@ tooltip shows the expression that decides which references are included. A new *
 histogram indexes of the reference together with the expressions that compute their values.
 
 ![Reference schema with partial faceting and histogram indexes](assets/images/28-reference-schema.png "Reference schema with partial faceting and histogram indexes")
+
+In the consoles, the result visualiser supports the
+[reference summary](https://evitadb.io/documentation/query/requirements/reference#reference-summary), which replaced
+the facet summary in evitaDB 2026.2. It lists the references with their groups and options and the result counts of
+each option. It also draws the histograms that the query requests with
+[`histogramStatistics`](https://evitadb.io/documentation/query/requirements/reference#histogram-statistics).
+
+![Reference summary in the result visualiser](assets/images/28-reference-summary.png "Reference summary in the result visualiser")
 
 ### Conflict resolution policy
 
