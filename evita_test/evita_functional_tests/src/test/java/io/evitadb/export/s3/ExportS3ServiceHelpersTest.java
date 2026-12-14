@@ -62,19 +62,25 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 import static io.evitadb.export.s3.ExportS3Service.classifyNotification;
 import static io.evitadb.export.s3.ExportS3Service.normalizeMetadataNames;
@@ -87,6 +93,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * Verifies S3 notification classification, user metadata handling, and initial export cache loading.
@@ -95,6 +102,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Tag(CONTRACT)
 @Tag(EXPORT)
 class ExportS3ServiceHelpersTest {
+
+	/**
+	 * Queued line that ends the listen stream. It never carries a record, because the listener skips blank lines.
+	 */
+	private static final String END_OF_NOTIFICATIONS = "";
 
 	/**
 	 * Concrete creation events all trigger a cache refresh for the object.
@@ -123,13 +135,13 @@ class ExportS3ServiceHelpersTest {
 	}
 
 	/**
-	 * Access events and missing names do not affect the cache.
+	 * Access and restore events, empty names and missing names do not affect the cache.
 	 *
-	 * @param eventName an unrelated event name or `null`
+	 * @param eventName an unrelated or empty event name, or `null`
 	 */
 	@ParameterizedTest
 	@NullSource
-	@ValueSource(strings = "s3:ObjectAccessed:Get")
+	@ValueSource(strings = {"s3:ObjectAccessed:Get", "ObjectAccessed:Get", "s3:ObjectRestore:Post", "s3:", ""})
 	@DisplayName("Should ignore unrelated or missing event names")
 	void shouldIgnoreWhenEventNameIsUnrelatedOrMissing(@Nullable String eventName) {
 		assertEquals(NotificationKind.IGNORE, classifyNotification(eventName));
@@ -440,6 +452,230 @@ class ExportS3ServiceHelpersTest {
 	}
 
 	/**
+	 * Starts a local S3 endpoint that lists the given exports, answers object HEAD requests with their user metadata
+	 * and streams the queued notification lines to the bucket listener. Then runs the scenario against a service
+	 * connected to the endpoint, and shuts both down.
+	 *
+	 * @param workDirectory   the temporary directory used by file management
+	 * @param listedExports   the exports in the initial listing
+	 * @param headDescription returns the description a HEAD of the export reports, or `null` for none
+	 * @param scenario        the steps run once the service has loaded the listing
+	 * @throws Exception if the endpoint, the service or the scenario fails
+	 */
+	private static void runListenerScenario(
+		@Nonnull Path workDirectory,
+		@Nonnull List<ListedExport> listedExports,
+		@Nonnull Function<ListedExport, String> headDescription,
+		@Nonnull ListenerScenario scenario
+	) throws Exception {
+		final String bucket = "notification-listener-bucket";
+		final String bucketPath = "/" + bucket;
+		final BlockingQueue<String> notifications = new LinkedBlockingQueue<>();
+		final HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+		// The listen stream stays open while the object HEAD requests are served.
+		final ExecutorService httpExecutor = Executors.newFixedThreadPool(3, Thread.ofPlatform().daemon().factory());
+		try {
+			server.setExecutor(httpExecutor);
+			server.createContext(bucketPath, exchange -> {
+				try (exchange) {
+					final String query = exchange.getRequestURI().getRawQuery();
+					final String path = exchange.getRequestURI().getPath();
+					if (query != null && query.contains("events=")) {
+						exchange.getResponseHeaders().set("Content-Type", "application/json");
+						exchange.sendResponseHeaders(200, 0);
+						final OutputStream stream = exchange.getResponseBody();
+						while (true) {
+							final String line = notifications.take();
+							if (line.equals(END_OF_NOTIFICATIONS)) {
+								break;
+							}
+							stream.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+							stream.flush();
+						}
+					} else if (query != null && query.contains("list-type=2")) {
+						sendXmlResponse(exchange, 200, listing(bucket, listedExports));
+					} else if (!"HEAD".equals(exchange.getRequestMethod())) {
+						exchange.sendResponseHeaders(405, -1);
+					} else if (bucketPath.equals(path)) {
+						exchange.sendResponseHeaders(200, -1);
+					} else {
+						ListedExport headed = null;
+						for (final ListedExport export : listedExports) {
+							if (path.equals(bucketPath + "/" + export.key())) {
+								headed = export;
+							}
+						}
+						if (headed == null) {
+							exchange.sendResponseHeaders(404, -1);
+						} else {
+							sendObjectHead(exchange, headed, headDescription.apply(headed));
+						}
+					}
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+				}
+			});
+			server.start();
+			final S3ExportOptions options = S3ExportOptions.builder()
+				.endpoint("http://127.0.0.1:" + server.getAddress().getPort())
+				.accessKey("example-access-key")
+				.secretKey("example-secret-key")
+				.bucket(bucket)
+				.region("us-east-1")
+				.requestTimeoutInMillis(SECONDS.toMillis(60))
+				.build();
+			try (
+				// The listener blocks its scheduler thread, so the constructor must not run it inline.
+				final Scheduler scheduler = new Scheduler(
+					new ScheduledThreadPoolExecutor(1, Thread.ofPlatform().daemon().factory())
+				);
+				final FileManagementService fileManagementService = new FileManagementService(
+					StorageOptions.builder().workDirectory(workDirectory).build()
+				);
+				final ExportS3Service service = new ExportS3Service(options, scheduler, fileManagementService)
+			) {
+				try {
+					service.awaitInitialization();
+					scenario.run(service, notifications);
+				} finally {
+					// Ends the listen stream so that the listener returns before the service closes.
+					notifications.add(END_OF_NOTIFICATIONS);
+				}
+			}
+		} finally {
+			server.stop(0);
+			httpExecutor.shutdownNow();
+		}
+	}
+
+	/**
+	 * Builds a single-page S3 listing of the exports with the user metadata the service writes on upload.
+	 *
+	 * @param bucket  the bucket name
+	 * @param exports the listed exports
+	 * @return the listing XML
+	 */
+	@Nonnull
+	private static String listing(@Nonnull String bucket, @Nonnull List<ListedExport> exports) {
+		final StringBuilder contents = new StringBuilder(320 * exports.size());
+		for (final ListedExport export : exports) {
+			contents.append("""
+				  <Contents>
+				    <Key>%1$s</Key>
+				    <LastModified>%2$s</LastModified>
+				    <Size>42</Size>
+				    <UserMetadata>
+				      <file-id>%3$s</file-id>
+				      <name>%1$s</name>
+				      <created>%4$s</created>
+				    </UserMetadata>
+				  </Contents>
+				""".formatted(export.key(), export.created().toInstant(), export.fileId(), export.createdText()));
+		}
+		return """
+			<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+			  <Name>%s</Name>
+			  <IsTruncated>false</IsTruncated>
+			%s</ListBucketResult>
+			""".formatted(bucket, contents);
+	}
+
+	/**
+	 * Answers an object HEAD request with the export's user metadata.
+	 *
+	 * @param exchange    the current HTTP exchange
+	 * @param export      the export the request names
+	 * @param description the description to report, or `null` for none
+	 * @throws IOException if writing the response fails
+	 */
+	private static void sendObjectHead(
+		@Nonnull HttpExchange exchange,
+		@Nonnull ListedExport export,
+		@Nullable String description
+	) throws IOException {
+		exchange.getResponseHeaders().set("x-amz-meta-file-id", export.fileId().toString());
+		exchange.getResponseHeaders().set("x-amz-meta-name", export.key());
+		exchange.getResponseHeaders().set("x-amz-meta-created", export.createdText());
+		if (description != null) {
+			exchange.getResponseHeaders().set("x-amz-meta-description", description);
+		}
+		exchange.getResponseHeaders().set("Content-Length", "42");
+		exchange.getResponseHeaders().set("Last-Modified", "Thu, 01 Jan 2026 00:00:00 GMT");
+		exchange.sendResponseHeaders(200, -1);
+	}
+
+	/**
+	 * Builds one notification line for an object event, in the format the bucket listener streams.
+	 *
+	 * @param eventName the concrete S3 event name
+	 * @param key       the object key
+	 * @return the notification line without its line terminator
+	 */
+	@Nonnull
+	private static String notification(@Nonnull String eventName, @Nonnull String key) {
+		return """
+			{"Records":[{"eventName":"%s","s3":{"object":{"key":"%s"}}}]}""".formatted(eventName, key);
+	}
+
+	/**
+	 * Returns the identifiers of the cached exports in the order of the first listing page.
+	 *
+	 * @param service the service to read
+	 * @return the export identifiers, in listing order
+	 */
+	@Nonnull
+	private static List<UUID> cachedFileIds(@Nonnull ExportS3Service service) {
+		return service.listFilesToFetch(1, 10, Set.of()).getData().stream()
+			.map(FileForFetch::fileId)
+			.toList();
+	}
+
+	/**
+	 * Export served by the listener endpoint, stored under its file ID with the `.txt` extension.
+	 *
+	 * @param fileId  the export identifier
+	 * @param created the export creation time
+	 */
+	private record ListedExport(@Nonnull UUID fileId, @Nonnull OffsetDateTime created) {
+
+		/**
+		 * Returns the S3 object key of the export.
+		 *
+		 * @return the object key
+		 */
+		@Nonnull
+		String key() {
+			return this.fileId + ".txt";
+		}
+
+		/**
+		 * Returns the creation time in the format the service writes to the user metadata.
+		 *
+		 * @return the ISO offset date-time
+		 */
+		@Nonnull
+		String createdText() {
+			return this.created.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+		}
+	}
+
+	/**
+	 * Steps run against a service whose bucket listener is connected to the local S3 endpoint.
+	 */
+	@FunctionalInterface
+	private interface ListenerScenario {
+
+		/**
+		 * Runs the steps.
+		 *
+		 * @param service       the service, with the listing already loaded
+		 * @param notifications the lines the endpoint streams to the listener, in order
+		 * @throws Exception if a step fails
+		 */
+		void run(@Nonnull ExportS3Service service, @Nonnull BlockingQueue<String> notifications) throws Exception;
+	}
+
+	/**
 	 * Covers metadata from HEAD responses and object listings.
 	 */
 	@Nested
@@ -510,6 +746,130 @@ class ExportS3ServiceHelpersTest {
 		void shouldReturnSameMapWhenMetadataAlreadyNormalized() {
 			final Map<String, String> metadata = Map.of("file-id", "v1", "name", "v2");
 			assertSame(metadata, normalizeMetadataNames(metadata));
+		}
+
+		/**
+		 * Already normalized keys that follow a first key needing normalization keep their entries.
+		 */
+		@Test
+		@DisplayName("Should keep normalized keys that follow a first key needing normalization")
+		void shouldKeepNormalizedKeysWhenFirstKeyNeedsNormalization() {
+			final Map<String, String> metadata = CollectionUtils.createLinkedHashMap(3);
+			metadata.put("X-Amz-Meta-File-Id", "x");
+			metadata.put("name", "example.txt");
+			metadata.put("origin", "test");
+			assertEquals(
+				Map.of("file-id", "x", "name", "example.txt", "origin", "test"),
+				normalizeMetadataNames(metadata)
+			);
+		}
+	}
+
+	/**
+	 * Covers how the notifications streamed to the bucket listener change the export cache.
+	 */
+	@Nested
+	@DisplayName("S3 notification listener")
+	class NotificationListenerTest {
+
+		/**
+		 * A refreshed export keeps its place in the newest-first cache order instead of moving to the first page.
+		 *
+		 * @param workDirectory the temporary directory used by file management
+		 * @throws Exception if the local S3 endpoint or the service fails
+		 */
+		@Test
+		@DisplayName("Should keep the newest-first order when a notification refreshes an older export")
+		void shouldKeepCacheOrderWhenNotificationRefreshesOlderExport(
+			@TempDir @Nonnull Path workDirectory
+		) throws Exception {
+			final ListedExport older = new ListedExport(UUID.randomUUID(), OffsetDateTime.now().minusHours(2));
+			final ListedExport newer = new ListedExport(UUID.randomUUID(), OffsetDateTime.now().minusHours(1));
+			runListenerScenario(
+				workDirectory, List.of(older, newer), export -> "refreshed",
+				(service, notifications) -> {
+					assertEquals(List.of(newer.fileId(), older.fileId()), cachedFileIds(service));
+
+					notifications.add(notification("s3:ObjectCreated:Copy", older.key()));
+					await("notification refreshes the older export").atMost(30, SECONDS)
+						.until(() -> service.getFile(older.fileId())
+							.map(FileForFetch::description)
+							.filter("refreshed"::equals)
+							.isPresent());
+
+					assertEquals(List.of(newer.fileId(), older.fileId()), cachedFileIds(service));
+				}
+			);
+		}
+
+		/**
+		 * Lookups never miss a cached export while notifications refresh it again and again.
+		 *
+		 * @param workDirectory the temporary directory used by file management
+		 * @throws Exception if the local S3 endpoint or the service fails
+		 */
+		@Test
+		@DisplayName("Should keep an export visible while notifications refresh it")
+		void shouldKeepExportVisibleWhileNotificationsRefreshIt(@TempDir @Nonnull Path workDirectory) throws Exception {
+			final int refreshCount = 500;
+			final ListedExport listed = new ListedExport(UUID.randomUUID(), OffsetDateTime.now().minusHours(1));
+			final AtomicInteger headsServed = new AtomicInteger();
+			runListenerScenario(
+				workDirectory, List.of(listed),
+				export -> headsServed.incrementAndGet() >= refreshCount ? "final" : null,
+				(service, notifications) -> {
+					assertTrue(service.getFile(listed.fileId()).isPresent(), "The listing should cache the export");
+					for (int i = 0; i < refreshCount; i++) {
+						notifications.add(notification("s3:ObjectCreated:Put", listed.key()));
+					}
+
+					// Spins without pausing: every lookup is a chance to land between two writes of one refresh.
+					final long deadline = System.nanoTime() + SECONDS.toNanos(30);
+					int gaps = 0;
+					while (true) {
+						final Optional<FileForFetch> cached = service.getFile(listed.fileId());
+						if (cached.isEmpty()) {
+							gaps++;
+						} else if ("final".equals(cached.get().description())) {
+							break;
+						}
+						if (System.nanoTime() - deadline > 0) {
+							fail("The last refresh did not reach the cache within 30 seconds");
+						}
+					}
+
+					assertEquals(refreshCount, headsServed.get());
+					assertEquals(0, gaps, "Lookups missed the cached export while notifications refreshed it");
+				}
+			);
+		}
+
+		/**
+		 * A removal notification drops the cached export, and a record without an object key before it is skipped
+		 * without stopping the listener.
+		 *
+		 * @param workDirectory the temporary directory used by file management
+		 * @throws Exception if the local S3 endpoint or the service fails
+		 */
+		@Test
+		@DisplayName("Should remove a cached export when its removal notification arrives")
+		void shouldRemoveCachedExportWhenRemovalNotificationArrives(
+			@TempDir @Nonnull Path workDirectory
+		) throws Exception {
+			final ListedExport listed = new ListedExport(UUID.randomUUID(), OffsetDateTime.now().minusHours(1));
+			runListenerScenario(
+				workDirectory, List.of(listed), export -> null,
+				(service, notifications) -> {
+					assertTrue(service.getFile(listed.fileId()).isPresent(), "The listing should cache the export");
+
+					notifications.add("""
+						{"Records":[{"eventName":"s3:ObjectRemoved:Delete","s3":{}}]}""");
+					notifications.add(notification("s3:ObjectRemoved:Delete", listed.key()));
+
+					await("removal notification drops the export").atMost(30, SECONDS)
+						.until(() -> service.getFile(listed.fileId()).isEmpty());
+				}
+			);
 		}
 	}
 }

@@ -700,6 +700,10 @@ public class ExportS3Service implements ExportService {
 
 	/**
 	 * Loads existing files from S3 bucket by listing objects and reading their metadata.
+	 *
+	 * A transport failure while the listing fetches a page is logged as a warning; the files listed up to that point
+	 * are kept and initialization completes. An S3 error response arrives as a failed result instead, and it is logged
+	 * and skipped like an entry whose metadata cannot be read.
 	 */
 	private void loadExistingFiles() {
 		final String bucket = this.s3Options.getBucketOrThrowException();
@@ -865,7 +869,11 @@ public class ExportS3Service implements ExportService {
 	}
 
 	/**
-	 * Handles object removal notification by removing corresponding entry from cache.
+	 * Handles object removal notification by removing corresponding entry from cache. The removal holds `filesLock`,
+	 * so it is serialized with cache upserts.
+	 *
+	 * @param objectKey the S3 object key, which is the file ID followed by the file extension, if any; when the key
+	 *                  without its extension is not a UUID, the cache stays unchanged
 	 */
 	private void onObjectRemoved(@Nonnull String objectKey) {
 		try {
@@ -916,7 +924,9 @@ public class ExportS3Service implements ExportService {
 	}
 
 	/**
-	 * Removes entries with the same file ID and places the new entry at the front of the cache.
+	 * Replaces the cached entry with the same file ID in place, or adds a new entry at the front of the cache. Either
+	 * way the cache changes in a single copy-on-write step, so that lock-free readers never miss a cached export and
+	 * a refreshed export keeps its position in the newest-first order.
 	 *
 	 * @param file the entry to cache
 	 */
@@ -924,8 +934,12 @@ public class ExportS3Service implements ExportService {
 		this.filesLock.lock();
 		try {
 			final CopyOnWriteArrayList<FileForFetch> current = this.files;
-			current.removeIf(existing -> existing.fileId().equals(file.fileId()));
-			current.addFirst(file);
+			// FileForFetch equality compares the file ID only
+			if (current.contains(file)) {
+				current.replaceAll(existing -> existing.fileId().equals(file.fileId()) ? file : existing);
+			} else {
+				current.addFirst(file);
+			}
 		} finally {
 			this.filesLock.unlock();
 		}
