@@ -5,7 +5,7 @@ updated: 2026-12-14 21:15
 status: accepted
 kind: feature
 issues: [2139]
-prs: []
+prs: [2311]
 areas: [evita_store/evita_store_server/store/query, evita_store/evita_traffic_engine, evita_api/api/requestResponse/trafficRecording]
 supersedes: []
 superseded-by: []
@@ -188,4 +188,4 @@ to cost recorder memory in production.
 ## Timeline
 
 - **2026-12-01** — issue #2139 filed after the `queryTelemetry` format break
-- **2026-12-14** — implemented
+- **2026-12-14** — implemented, PR #2311 opened
