@@ -17,10 +17,20 @@ on:
 
 concurrency:
   group: ${{ github.ref_name }}   # for the same branch
-  cancel-in-progress: true        # run only one workflow at a time (cancel the previous)
+  # Never cancel a running build. Once "Create release branch" has pushed, only
+  # the "dispatch-release" job of the same run starts CI Release branch, and a
+  # later run finds the branch in place and dispatches nothing. A newer run
+  # waits instead; GitHub keeps at most one waiting run per group and cancels
+  # an older waiting one, which has not started anything yet.
+  cancel-in-progress: false
 
 jobs:
   build:
+    # The `branches` filter of the push trigger does not apply to
+    # workflow_dispatch. Run on master only, so that a manual run on another
+    # branch can never create or move a release branch. Expressions compare
+    # strings case-insensitively, so the first step repeats the check exactly.
+    if: github.ref == 'refs/heads/master'
     permissions:
       # Checkout only. The release-branch pushes below authenticate as the
       # release bot GitHub App (see "Mint release bot token"), never as
@@ -29,10 +39,18 @@ jobs:
     outputs:
       released_version: ${{ steps.release_version.outputs.version }}
       release_branch: ${{ steps.release_branch.outputs.branch }}
+      release_branch_created: ${{ steps.create_branch.outputs.created }}
 
     runs-on: ubuntu-latest
 
     steps:
+    - name: Verify the branch
+      run: |
+        if [ "$GITHUB_REF" != "refs/heads/master" ]; then
+          echo "::error::CI Master branch runs on refs/heads/master only, not on $GITHUB_REF"
+          exit 1
+        fi
+
     # The "Protected branches" ruleset requires a pull request on release_*
     # and lets only two actors bypass it: repository admins for pull requests
     # only, and the release bot GitHub App always. GitHub never admits the
@@ -115,11 +133,19 @@ jobs:
       env:
         VERSION: ${{ steps.release_version.outputs.version }}
       run: |
+        # Refuse anything but the `<year>.<number>-SNAPSHOT` convention of
+        # pom.xml (here already "v<year>.<number>.0") before a name derived from
+        # it reaches git or the GitHub API: a malformed version would otherwise
+        # be cut down to a valid-looking but wrong release line.
+        if ! [[ "$VERSION" =~ ^v[0-9]{4}\.[0-9]+\.0$ ]]; then
+          echo "::error::Unexpected release version '$VERSION' derived from pom.xml"
+          exit 1
+        fi
         # Extract version without 'v' prefix and remove patch version
         VERSION_WITHOUT_PREFIX="${VERSION#v}"
         MAJOR_MINOR=$(echo "$VERSION_WITHOUT_PREFIX" | awk -F. '{print $1"."$2}')
         RELEASE_BRANCH="release_${MAJOR_MINOR//./-}"
-        echo "branch=$RELEASE_BRANCH" >> $GITHUB_OUTPUT
+        echo "branch=$RELEASE_BRANCH" >> "$GITHUB_OUTPUT"
         echo "Release branch: $RELEASE_BRANCH"
 
     - name: Check if release branch exists
@@ -127,22 +153,56 @@ jobs:
       env:
         RELEASE_BRANCH: ${{ steps.release_branch.outputs.branch }}
       run: |
-        git fetch origin
-        if git ls-remote --heads origin "$RELEASE_BRANCH" | grep -q "$RELEASE_BRANCH"; then
-          echo "exists=true" >> $GITHUB_OUTPUT
-          echo "Release branch $RELEASE_BRANCH exists"
-        else
-          echo "exists=false" >> $GITHUB_OUTPUT
-          echo "Release branch $RELEASE_BRANCH does not exist"
-        fi
+        # Look up the exact ref and tell "absent" apart from a failed lookup:
+        # with `--exit-code`, ls-remote exits with 2 when nothing matches, and
+        # any other failure must stop the run instead of reading as "absent".
+        # ls-remote matches a pattern against ref tails, so a found answer must
+        # also name exactly this ref.
+        RC=0
+        LOOKUP=$(git ls-remote --exit-code origin "refs/heads/$RELEASE_BRANCH") || RC=$?
+        case "$RC" in
+          0)
+            MATCHES=$(printf '%s\n' "$LOOKUP" | awk -F'\t' -v ref="refs/heads/$RELEASE_BRANCH" '$2 == ref' | wc -l)
+            if [ "$MATCHES" -ne 1 ]; then
+              printf '%s\n' "$LOOKUP"
+              echo "::error::Unexpected answer when looking up $RELEASE_BRANCH"
+              exit 1
+            fi
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Release branch $RELEASE_BRANCH exists" ;;
+          2)
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "Release branch $RELEASE_BRANCH does not exist" ;;
+          *)
+            echo "::error::Looking up $RELEASE_BRANCH failed (git ls-remote exit code $RC)"
+            exit 1 ;;
+        esac
 
     - name: Create release branch
+      id: create_branch
       if: steps.check_branch.outputs.exists == 'false'
       env:
         RELEASE_BRANCH: ${{ steps.release_branch.outputs.branch }}
       run: |
         git checkout -b "$RELEASE_BRANCH"
-        git push origin "$RELEASE_BRANCH"
+        # Report creation only when the push itself says it created the ref: in
+        # `--porcelain` output the flag `*` marks a new ref. A ref that appeared
+        # after the lookup above is fast-forwarded (flag ` `) or rejected
+        # instead; its push starts CI Release branch on its own, so it must not
+        # lead to a dispatch. Any such surprise stops the run for inspection.
+        REFSPEC="refs/heads/$RELEASE_BRANCH:refs/heads/$RELEASE_BRANCH"
+        if ! PUSH_OUTPUT=$(git push --porcelain origin "$REFSPEC"); then
+          printf '%s\n' "$PUSH_OUTPUT"
+          echo "::error::Pushing $RELEASE_BRANCH failed"
+          exit 1
+        fi
+        printf '%s\n' "$PUSH_OUTPUT"
+        FLAG=$(printf '%s\n' "$PUSH_OUTPUT" | awk -F'\t' -v spec="$REFSPEC" '$2 == spec { print substr($1, 1, 1) }')
+        if [ "$FLAG" != "*" ]; then
+          echo "::error::Pushing $RELEASE_BRANCH did not create it (porcelain flag '$FLAG'); nothing dispatched"
+          exit 1
+        fi
+        echo "created=true" >> "$GITHUB_OUTPUT"
         echo "Created new release branch: $RELEASE_BRANCH"
 
     - name: Update release branch
@@ -152,17 +212,60 @@ jobs:
       run: |
         git fetch origin
         git checkout "$RELEASE_BRANCH"
-        if ! git merge --ff-only origin/master; then
-          echo "Error: Cannot fast-forward release branch $RELEASE_BRANCH to match master branch."
+        # Move the branch to the commit this run checked, not to wherever master
+        # points by now: a later merge to master gets a run of its own.
+        BEFORE=$(git rev-parse HEAD)
+        if ! git merge --ff-only "$GITHUB_SHA"; then
+          echo "Error: Cannot fast-forward release branch $RELEASE_BRANCH to $GITHUB_SHA."
           echo "The release branch may have commits that are not in the master branch."
           exit 1
+        fi
+        if [ "$(git rev-parse HEAD)" = "$BEFORE" ]; then
+          echo "Release branch $RELEASE_BRANCH already contains $GITHUB_SHA, nothing to push"
+          exit 0
         fi
         git push origin "$RELEASE_BRANCH"
         echo "Fast-forwarded release branch: $RELEASE_BRANCH"
 
-    # No explicit hand-off to CI Release branch is needed: the pushes above
-    # are authored by the release bot App, and only GITHUB_TOKEN-authored
-    # pushes are exempt from triggering `on: push` workflows. ci-release.yml
-    # therefore starts on its own `push: branches: [release_*]` trigger, for
-    # a fresh branch and a fast-forward alike. Dispatching it from here as
-    # well would build — and try to publish — the same release twice.
+    # A fast-forward needs no hand-off: the push above is authored by the
+    # release bot App (only GITHUB_TOKEN-authored pushes are exempt from
+    # `on: push`), and the commits it brings in match the `paths` filter of
+    # ci-release.yml, so that workflow starts on its own. Never dispatch after a
+    # fast-forward, or the release would build and publish twice. A newly
+    # created branch is handed over by the "dispatch-release" job below.
+
+  dispatch-release:
+    # The push that created release_2026-3 started no CI Release branch run
+    # (#2296). The cause is inferred from that one event: GitHub evaluates the
+    # `paths` filter of a push that creates a branch against the commits the
+    # push brings in, and a new release branch points at a commit master
+    # already has. The 3,000-file cap of that diff cannot be ruled out, and a
+    # push of more than 1,000 commits would start the workflow after all. So
+    # ci-release.yml never publishes from a push that creates a branch, and
+    # this dispatch is the only route for a new one; the two cannot race.
+    # It is a job of its own so that `actions: write` stays out of the build
+    # job, whose third-party actions receive the job's GITHUB_TOKEN through
+    # their default inputs.
+    needs: build
+    if: needs.build.outputs.release_branch_created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+    - name: Dispatch CI Release branch
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_BRANCH: ${{ needs.build.outputs.release_branch }}
+      run: |
+        # Pass the commit the build job checked and pushed: CI Release branch
+        # refuses to run when the branch has moved on since. Never retry on an
+        # error, because an accepted dispatch whose response got lost would
+        # publish twice. The ADR 2026-12-14-dispatch-ci-release-for-a-new-
+        # release-branch describes the recovery by hand. API version 2026-03-10
+        # answers with the id and URL of the run it started; log them, so that
+        # the release run can be found from here.
+        RESPONSE=$(gh api --method POST -H "X-GitHub-Api-Version: 2026-03-10" \
+          "repos/$GITHUB_REPOSITORY/actions/workflows/ci-release.yml/dispatches" \
+          -f ref="$RELEASE_BRANCH" -f "inputs[sha]=$GITHUB_SHA")
+        RUN_URL=$(printf '%s' "$RESPONSE" | jq -r '.html_url // empty' 2>/dev/null || true)
+        echo "Dispatched CI Release branch on $RELEASE_BRANCH at $GITHUB_SHA: ${RUN_URL:-no run URL returned}"
