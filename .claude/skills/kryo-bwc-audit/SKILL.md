@@ -75,7 +75,8 @@ that registers the class, not just once globally.**
    It discovers **all** configurers that register via `SerialVersionBasedSerializer` (not a fixed
    list), so a class registered in several is checked in each.
 
-2. **Read the table + FINDINGS.** Exit code 0 = clean, 1 = at least one `***` problem. Every `***`
+2. **Read the table + FINDINGS.** Exit code 0 = clean, 1 = at least one `***` problem, and 2 = invalid
+   arguments or a **prev** or **fork** baseline that could not be detected or resolved to a commit. Every `***`
    verdict is a blocking problem; the tool **fails loud when it cannot verify** rather than passing
    silently. Verdicts:
    - `OK` — bumped where needed, readers present.
