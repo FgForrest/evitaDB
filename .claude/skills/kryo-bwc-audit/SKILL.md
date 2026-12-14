@@ -6,11 +6,17 @@ allowed-tools: Read, Edit, Write, Grep, Glob, Bash(python3 *), Bash(git *), Bash
 
 # Kryo Backward-Compatibility Audit
 
-evitaDB persists schemas (catalog storage) and mutations (WAL) through **Kryo**, wrapped in
+evitaDB persists schemas (catalog storage), mutations (WAL), and traffic recordings (query
+constraints and recording containers) through **Kryo**, wrapped in
 `io.evitadb.store.entity.serializer.SerialVersionBasedSerializer`. Every persisted class that
 changed its serialized layout since the last release must keep old data readable. This skill
 verifies that discipline mechanically, so a format change can't silently orphan on-disk data
-and crash catalog-open / WAL-replay with `StoredVersionNotSupportedException`.
+and crash catalog-open, WAL replay or the reading of an exported traffic recording with
+`StoredVersionNotSupportedException`.
+
+Query enums registered in `QuerySerializationKryoConfigurer` stay on `EnumSerializer` and carry no
+stamp: an enum's `serialVersionUID` is always `0L`. They are written as ordinals, so constants may
+only be appended. The audit cannot see an enum change.
 
 ## The mechanism (know this before trusting any verdict)
 
