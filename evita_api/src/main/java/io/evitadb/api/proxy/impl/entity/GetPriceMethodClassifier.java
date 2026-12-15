@@ -390,11 +390,14 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 			return (entityClassifier, theMethod, args, theState, invokeSuper) -> {
 				final Predicate<PriceContract> pricePredicate = getPriceContractPredicate(argumentFetchers, args);
 
-				final Collection<PriceContract> allPricesForSale = priceForSaleSupplier.apply(theState.entity());
 				return resultWrapper.wrap(
-					() -> pricePredicate == null ?
-						allPricesForSale :
-						allPricesForSale.stream().filter(pricePredicate).toList()
+					() -> {
+						final Collection<PriceContract> allPricesForSale =
+							priceForSaleSupplier.apply(theState.entity());
+						return pricePredicate == null ?
+							allPricesForSale :
+							allPricesForSale.stream().filter(pricePredicate).toList();
+					}
 				);
 			};
 		}
@@ -424,11 +427,13 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 			return (entityClassifier, theMethod, args, theState, invokeSuper) -> {
 				final Predicate<PriceContract> pricePredicate = getPriceContractPredicate(argumentFetchers, args);
 
-				final Collection<PriceContract> allPricesForSale = priceForSaleSupplier.apply(theState.entity());
 				return resultWrapper.wrap(
-					() -> pricePredicate == null ?
-						allPricesForSale.stream().collect(CollectorUtils.toUnmodifiableLinkedHashSet()) :
-						allPricesForSale.stream().filter(pricePredicate).collect(CollectorUtils.toUnmodifiableLinkedHashSet())
+					() -> {
+						final Stream<PriceContract> allPricesForSale =
+							priceForSaleSupplier.apply(theState.entity()).stream();
+						return (pricePredicate == null ? allPricesForSale : allPricesForSale.filter(pricePredicate))
+							.collect(CollectorUtils.toUnmodifiableLinkedHashSet());
+					}
 				);
 			};
 		}
@@ -457,11 +462,13 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 			return (entityClassifier, theMethod, args, theState, invokeSuper) -> {
 				final Predicate<PriceContract> pricePredicate = getPriceContractPredicate(argumentFetchers, args);
 
-				final Collection<PriceContract> allPricesForSale = priceForSaleSupplier.apply(theState.entity());
 				return resultWrapper.wrap(
-					() -> pricePredicate == null ?
-						allPricesForSale.toArray(PriceContract[]::new) :
-						allPricesForSale.stream().filter(pricePredicate).toArray(PriceContract[]::new)
+					() -> {
+						final Stream<PriceContract> allPricesForSale =
+							priceForSaleSupplier.apply(theState.entity()).stream();
+						return (pricePredicate == null ? allPricesForSale : allPricesForSale.filter(pricePredicate))
+							.toArray(PriceContract[]::new);
+					}
 				);
 			};
 		}
@@ -570,10 +577,11 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 					})
 					.orElse(argumentPredicate);
 
-				final Stream<PriceContract> allPrices = priceSupplier.apply(theState.entity());
 				return resultWrapper.wrap(
-					() -> pricePredicate == null ?
-						allPrices.toList() : allPrices.filter(pricePredicate).limit(2).toList()
+					() -> {
+						final Stream<PriceContract> allPrices = priceSupplier.apply(theState.entity());
+						return (pricePredicate == null ? allPrices : allPrices.filter(pricePredicate)).toList();
+					}
 				);
 			};
 		}
@@ -615,12 +623,13 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 						return argumentPredicate == null ? basePredicate : basePredicate.and(argumentPredicate);
 					})
 					.orElse(argumentPredicate);
-				final Collection<PriceContract> allPrices = theState.entity().getPrices();
 
 				return resultWrapper.wrap(
-					() -> pricePredicate == null ?
-						allPrices.stream().collect(CollectorUtils.toUnmodifiableLinkedHashSet()) :
-						allPrices.stream().filter(pricePredicate).collect(CollectorUtils.toUnmodifiableLinkedHashSet())
+					() -> {
+						final Stream<PriceContract> allPrices = theState.entity().getPrices().stream();
+						return (pricePredicate == null ? allPrices : allPrices.filter(pricePredicate))
+							.collect(CollectorUtils.toUnmodifiableLinkedHashSet());
+					}
 				);
 			};
 		}
@@ -662,11 +671,12 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 					})
 					.orElse(argumentPredicate);
 
-				final Stream<PriceContract> allPrices = priceSupplier.apply(theState.entity());
 				return resultWrapper.wrap(
-					() -> pricePredicate == null ?
-						allPrices.toArray(PriceContract[]::new) :
-						allPrices.filter(pricePredicate).toArray(PriceContract[]::new)
+					() -> {
+						final Stream<PriceContract> allPrices = priceSupplier.apply(theState.entity());
+						return (pricePredicate == null ? allPrices : allPrices.filter(pricePredicate))
+							.toArray(PriceContract[]::new);
+					}
 				);
 			};
 		}
@@ -695,10 +705,7 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 				// now we need to identify the return type
 				@SuppressWarnings("rawtypes") final Class returnType = method.getReturnType();
 				final Class<?>[] resolvedTypes = getResolvedTypes(method, proxyState.getProxyClass());
-				final ResultWrapper resultWrapper = ProxyUtils.createOptionalWrapper(
-					method,
-					Optional.class.isAssignableFrom(resolvedTypes[0]) ? Optional.class : null
-				);
+				final ResultWrapper resultWrapper = ProxyUtils.createMultiValueWrapper(method, resolvedTypes);
 				final int index = Optional.class.isAssignableFrom(resolvedTypes[0]) ? 1 : 0;
 
 				@SuppressWarnings("rawtypes") final Class collectionType;
@@ -708,7 +715,7 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 					itemType = resolvedTypes.length > index + 1 ? resolvedTypes[index + 1] : PriceContract.class;
 				} else if (resolvedTypes[index].isArray()) {
 					collectionType = resolvedTypes[index];
-					itemType = returnType.getComponentType();
+					itemType = resolvedTypes[index].getComponentType();
 				} else {
 					collectionType = null;
 					itemType = resolvedTypes[index];

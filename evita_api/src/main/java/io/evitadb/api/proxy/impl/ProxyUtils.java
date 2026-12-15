@@ -29,6 +29,7 @@ import one.edee.oss.proxycian.utils.GenericsUtils.GenericBundle;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.lang.reflect.Array;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
 import java.lang.reflect.Type;
@@ -154,6 +155,32 @@ public class ProxyUtils {
 				OptionalUnaryResultWrapperSwallowing.INSTANCE :
 				new OptionalUnaryResultWrapperRethrowing(exceptionTypes);
 		}
+	}
+
+	/**
+	 * Creates a function that wraps the prices or references of an entity into the type declared by the method.
+	 * An entity without any of them produces an empty array or collection. When the method wraps it into an
+	 * {@link Optional}, the optional is empty as well - no matter whether the items are in an array or a collection.
+	 *
+	 * @param method        the method whose result is wrapped
+	 * @param resolvedTypes return type of the method followed by its generic types, see
+	 *                      {@link #getResolvedTypes(Method, Class)}
+	 * @return the wrapper matching the return type of the method
+	 */
+	@Nonnull
+	public static ResultWrapper createMultiValueWrapper(@Nonnull Method method, @Nonnull Class<?>[] resolvedTypes) {
+		if (!Optional.class.isAssignableFrom(resolvedTypes[0])) {
+			return createOptionalWrapper(method, null);
+		}
+		final ResultWrapper optionalWrapper = createOptionalWrapper(method, Optional.class);
+		return resolvedTypes.length > 1 && resolvedTypes[1].isArray() ?
+			resultProducer -> optionalWrapper.wrap(
+				() -> {
+					final Object array = resultProducer.get();
+					return array == null || Array.getLength(array) == 0 ? null : array;
+				}
+			) :
+			optionalWrapper;
 	}
 
 	/**

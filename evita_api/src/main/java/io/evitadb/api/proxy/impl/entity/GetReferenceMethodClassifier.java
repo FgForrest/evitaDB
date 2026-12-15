@@ -84,6 +84,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
@@ -244,9 +245,13 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		final ReferenceRef referenceRefInstance = reflectionLookup.getAnnotationInstanceForProperty(expectedType, parameterName, ReferenceRef.class);
 		final ReflectedReference reflectedReferenceInstance = reflectionLookup.getAnnotationInstanceForProperty(expectedType, parameterName, ReflectedReference.class);
 		if (referenceInstance != null) {
-			return entitySchema.getReferenceOrThrowException(referenceInstance.name());
+			return entitySchema.getReferenceOrThrowException(
+				referenceInstance.name().isBlank() ? parameterName : referenceInstance.name()
+			);
 		} else if (reflectedReferenceInstance != null) {
-			return entitySchema.getReferenceOrThrowException(reflectedReferenceInstance.name());
+			return entitySchema.getReferenceOrThrowException(
+				reflectedReferenceInstance.name().isBlank() ? parameterName : reflectedReferenceInstance.name()
+			);
 		} else if (referenceRefInstance != null) {
 			return entitySchema.getReferenceOrThrowException(referenceRefInstance.value());
 		} else {
@@ -446,6 +451,7 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	 */
 	@Nonnull
 	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> singleEntityIdResult(
+		@Nonnull Class<? extends Serializable> itemType,
 		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> referenceExtractor,
 		@Nonnull ResultWrapper resultWrapper
 	) {
@@ -460,7 +466,7 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 						return null;
 					} else {
 						final ReferenceContract theReference = firstReference.get();
-						return theReference.getReferencedPrimaryKey();
+						return EvitaDataTypes.toTargetType(theReference.getReferencedPrimaryKey(), itemType);
 					}
 				}
 			}
@@ -472,7 +478,8 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	 */
 	@Nonnull
 	private static ExceptionRethrowingFunction<EntityContract, Object> singleEntityIdResult(
-		@Nonnull String referenceName
+		@Nonnull String referenceName,
+		@Nonnull Class<? extends Serializable> itemType
 	) {
 		return sealedEntity -> {
 			if (sealedEntity.referencesAvailable(referenceName)) {
@@ -484,7 +491,7 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 					return null;
 				} else {
 					final ReferenceContract theReference = firstReference.get();
-					return theReference.getReferencedPrimaryKey();
+					return EvitaDataTypes.toTargetType(theReference.getReferencedPrimaryKey(), itemType);
 				}
 			} else {
 				return null;
@@ -918,6 +925,56 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	}
 
 	/**
+	 * Converts the reference to the type requested by the method of an entity proxy. The {@link ReferenceContract}
+	 * is returned as it is, any other type is a custom contract that needs a proxy.
+	 *
+	 * @param reference the reference to convert
+	 * @param itemType  the requested type
+	 * @param theState  the state of the entity proxy the reference belongs to
+	 * @return the reference in the requested type
+	 */
+	@Nonnull
+	private static Object toReferenceType(
+		@Nonnull ReferenceContract reference,
+		@Nonnull Class<?> itemType,
+		@Nonnull SealedEntityProxyState theState
+	) {
+		return ReferenceContract.class.equals(itemType) ?
+			reference :
+			theState.getOrCreateEntityReferenceProxy(
+				reference.getReferenceSchemaOrThrow(), itemType, reference, ProxyInput.READ_ONLY_REFERENCE
+			);
+	}
+
+	/**
+	 * Converts the reference to the type requested by the constructor parameter. The {@link ReferenceContract}
+	 * is passed as it is, any other type is a custom contract that needs a proxy.
+	 *
+	 * @param reference               the reference to convert
+	 * @param mainType                the class the constructor belongs to
+	 * @param itemType                the requested type
+	 * @param entity                  the entity the reference belongs to
+	 * @param referencedEntitySchemas index of entity schemas the created proxy may need to resolve its references
+	 * @param proxyReferenceFactory   factory creating the proxy of the reference
+	 * @return the reference in the requested type
+	 */
+	@Nonnull
+	private static Object toReferenceType(
+		@Nonnull ReferenceContract reference,
+		@Nonnull Class<?> mainType,
+		@Nonnull Class<?> itemType,
+		@Nonnull EntityContract entity,
+		@Nonnull Map<String, EntitySchemaContract> referencedEntitySchemas,
+		@Nonnull ProxyReferenceFactory proxyReferenceFactory
+	) {
+		return ReferenceContract.class.equals(itemType) ?
+			reference :
+			proxyReferenceFactory.createEntityReferenceProxy(
+				mainType, itemType, entity, referencedEntitySchemas, reference, new LazyHashMap<>(4)
+			);
+	}
+
+	/**
 	 * Creates an implementation of the method returning a single reference wrapped into a custom proxy instance.
 	 */
 	@Nonnull
@@ -935,9 +992,9 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 					.filter(Droppable::exists)
 					.findFirst();
 				return firstReference.map(
-						referenceContract -> proxyReferenceFactory.createEntityReferenceProxy(
-							mainType, itemType, sealedEntity, referencedEntitySchemas, referenceContract,
-							new LazyHashMap<>(4)
+						referenceContract -> toReferenceType(
+							referenceContract, mainType, itemType, sealedEntity, referencedEntitySchemas,
+							proxyReferenceFactory
 						)
 					)
 					.orElse(null);
@@ -975,12 +1032,7 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 						return null;
 					} else {
 						final ReferenceContract ref = referencesAsArray[0];
-						return theState.getOrCreateEntityReferenceProxy(
-							ref.getReferenceSchemaOrThrow(),
-							itemType,
-							ref,
-							ProxyInput.READ_ONLY_REFERENCE
-						);
+						return toReferenceType(ref, itemType, theState);
 					}
 				}
 			}
@@ -1010,12 +1062,7 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 				return referenceExtractor
 					.apply(entity, referenceName, referencedId)
 					.map(
-						ref -> theState.getOrCreateEntityReferenceProxy(
-							ref.getReferenceSchemaOrThrow(),
-							itemType,
-							ref,
-							ProxyInput.READ_ONLY_REFERENCE
-						)
+						ref -> toReferenceType(ref, itemType, theState)
 					)
 					.orElse(null);
 			}
@@ -1039,13 +1086,8 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 					.stream()
 					.filter(Droppable::exists)
 					.map(
-						it -> proxyReferenceFactory.createEntityReferenceProxy(
-							mainType,
-							itemType,
-							sealedEntity,
-							referencedEntitySchemas,
-							it,
-							new LazyHashMap<>(4)
+						it -> toReferenceType(
+							it, mainType, itemType, sealedEntity, referencedEntitySchemas, proxyReferenceFactory
 						)
 					)
 					.toList();
@@ -1071,12 +1113,7 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 					.map(
 						refs -> refs
 							.map(
-								it -> theState.getOrCreateEntityReferenceProxy(
-									it.getReferenceSchemaOrThrow(),
-									itemType,
-									it,
-									ProxyInput.READ_ONLY_REFERENCE
-								)
+								it -> toReferenceType(it, itemType, theState)
 							)
 							.toList()
 					).orElse(Collections.emptyList())
@@ -1100,12 +1137,7 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 					.map(
 						refs -> refs
 							.map(
-								it -> theState.getOrCreateEntityReferenceProxy(
-									it.getReferenceSchemaOrThrow(),
-									itemType,
-									it,
-									ProxyInput.READ_ONLY_REFERENCE
-								)
+								it -> toReferenceType(it, itemType, theState)
 							)
 							.collect(CollectorUtils.toUnmodifiableLinkedHashSet())
 					).orElse(Collections.emptySet())
@@ -1130,9 +1162,8 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 					.stream()
 					.filter(Droppable::exists)
 					.map(
-						it -> proxyReferenceFactory.createEntityReferenceProxy(
-							mainType, itemType, sealedEntity, referencedEntitySchemas, it,
-							new LazyHashMap<>(4)
+						it -> toReferenceType(
+							it, mainType, itemType, sealedEntity, referencedEntitySchemas, proxyReferenceFactory
 						)
 					)
 					.collect(CollectorUtils.toUnmodifiableLinkedHashSet());
@@ -1158,12 +1189,7 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 					.map(
 						refs -> refs
 							.map(
-								it -> theState.getOrCreateEntityReferenceProxy(
-									it.getReferenceSchemaOrThrow(),
-									itemType,
-									it,
-									ProxyInput.READ_ONLY_REFERENCE
-								)
+								it -> toReferenceType(it, itemType, theState)
 							)
 							.toArray(count -> (Object[]) Array.newInstance(itemType, count))
 					).orElse(null)
@@ -1188,9 +1214,8 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 					.stream()
 					.filter(Droppable::exists)
 					.map(
-						it -> proxyReferenceFactory.createEntityReferenceProxy(
-							mainType, itemType, sealedEntity, referencedEntitySchemas, it,
-							new LazyHashMap<>(4)
+						it -> toReferenceType(
+							it, mainType, itemType, sealedEntity, referencedEntitySchemas, proxyReferenceFactory
 						)
 					)
 					.toArray(count -> (Object[]) Array.newInstance(itemType, count));
@@ -1422,7 +1447,10 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	) {
 		if (collectionType == null) {
 			assertSingleResultPossible(referenceSchema, noFurtherContextAvailable);
-			return singleEntityIdResult(referenceExtractor, resultWrapper);
+			//noinspection unchecked
+			return singleEntityIdResult(
+				(Class<? extends Serializable>) itemType, referenceExtractor, resultWrapper
+			);
 		} else if (collectionType.isArray()) {
 			return arrayOfEntityIdsResult(itemType, referenceExtractor, resultWrapper);
 		} else if (Set.class.isAssignableFrom(collectionType)) {
@@ -1444,7 +1472,7 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		final String referenceName = referenceSchema.getName();
 		if (collectionType == null) {
 			assertSingleResultPossible(referenceSchema, true);
-			return singleEntityIdResult(referenceName);
+			return singleEntityIdResult(referenceName, itemType);
 		} else if (collectionType.isArray()) {
 			return arrayOfEntityIdsResult(referenceName, itemType);
 		} else if (Set.class.isAssignableFrom(collectionType)) {
@@ -1532,9 +1560,20 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 				} else {
 					// now we need to identify the return type
 					final Class<?>[] resolvedTypes = getResolvedTypes(method, proxyState.getProxyClass());
-					final ResultWrapper resultWrapper = ProxyUtils.createOptionalWrapper(
-						method, Optional.class.isAssignableFrom(resolvedTypes[0]) ? Optional.class : null
-					);
+					// OptionalInt and OptionalLong carry the primary key of the referenced entity
+					final Class<?> primitiveIdType;
+					if (OptionalInt.class.equals(resolvedTypes[0])) {
+						primitiveIdType = int.class;
+					} else if (OptionalLong.class.equals(resolvedTypes[0])) {
+						primitiveIdType = long.class;
+					} else {
+						primitiveIdType = null;
+					}
+					// the primitive wrapper must not be recognized as OptionalProducingOperator, so that a declared
+					// exception is still thrown when the references were not fetched
+					final ResultWrapper resultWrapper = primitiveIdType == null ?
+						ProxyUtils.createMultiValueWrapper(method, resolvedTypes) :
+						ProxyUtils.createOptionalWrapper(method, primitiveIdType)::wrap;
 					final int index = Optional.class.isAssignableFrom(resolvedTypes[0]) ? 1 : 0;
 
 					final Class<?> collectionType;
@@ -1544,10 +1583,10 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 						itemType = resolvedTypes.length > index + 1 ? resolvedTypes[index + 1] : EntityReference.class;
 					} else if (resolvedTypes[index].isArray()) {
 						collectionType = resolvedTypes[index];
-						itemType = returnType.getComponentType();
+						itemType = resolvedTypes[index].getComponentType();
 					} else {
 						collectionType = null;
-						itemType = resolvedTypes[index];
+						itemType = primitiveIdType == null ? resolvedTypes[index] : primitiveIdType;
 					}
 
 					final ParsedArguments parsedArguments = getParsedArguments(method, proxyState);

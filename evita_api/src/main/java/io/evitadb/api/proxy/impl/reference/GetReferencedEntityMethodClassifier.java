@@ -293,8 +293,10 @@ public class GetReferencedEntityMethodClassifier extends DirectMethodClassificat
 	) {
 		final String referencedGroupType = referenceSchema.getReferencedGroupType();
 		if (entityGroupType.equals(referencedGroupType)) {
+			// the body of a group kept outside evitaDB is never available, but a contract of a reference to a managed
+			// entity may still mention it
 			Assert.isTrue(
-				referenceSchema.isReferencedEntityTypeManaged(),
+				referenceSchema.isReferencedGroupTypeManaged() || referenceSchema.isReferencedEntityTypeManaged(),
 				() -> new EntityClassInvalidException(
 					proxyClass,
 					"Entity class type `" + proxyClass + "` reference `" +
