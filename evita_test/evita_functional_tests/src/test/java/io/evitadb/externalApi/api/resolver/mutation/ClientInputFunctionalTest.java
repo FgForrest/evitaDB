@@ -42,8 +42,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import javax.annotation.Nonnull;
+import java.math.BigInteger;
 import java.util.Arrays;
+import java.util.List;
 
+import static io.evitadb.api.query.QueryConstraints.attributeContent;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static io.evitadb.test.TestTags.DATA_TYPE;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
@@ -53,6 +56,8 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.lessThan;
 import static org.hamcrest.Matchers.nullValue;
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * Verifies what the client of a running server gets for the values it sends: a documented value is stored as it was
@@ -72,8 +77,13 @@ class ClientInputFunctionalTest {
 	private static final String ATTRIBUTE_STOCK = "stock";
 	private static final String ATTRIBUTE_WEIGHT = "weight";
 
+	private static final int GRAPHQL_ITEM = 51;
+	private static final int REST_ITEM = 52;
+	private static final long STORED_WEIGHT = 42L;
+	private static final List<Number> INVALID_WEIGHTS = List.of(new BigInteger("18446744073709551621"), 1.5d);
+
 	/**
-	 * Creates the only collection of the catalog, the tests insert its entities themselves.
+	 * Creates the only collection of the catalog, including the entities used to check rejected writes.
 	 *
 	 * @param evita database of the data set
 	 */
@@ -91,6 +101,10 @@ class ClientInputFunctionalTest {
 					.withAttribute(ATTRIBUTE_STOCK, IntegerNumberRange.class, whichIs -> whichIs.nullable())
 					.withAttribute(ATTRIBUTE_WEIGHT, Long.class, whichIs -> whichIs.filterable().nullable())
 					.updateVia(session);
+				session.createNewEntity(ENTITY_ITEM, GRAPHQL_ITEM).setAttribute(ATTRIBUTE_WEIGHT, STORED_WEIGHT)
+					.upsertVia(session);
+				session.createNewEntity(ENTITY_ITEM, REST_ITEM).setAttribute(ATTRIBUTE_WEIGHT, STORED_WEIGHT)
+					.upsertVia(session);
 			}
 		);
 	}
@@ -156,6 +170,44 @@ class ClientInputFunctionalTest {
 	}
 
 	/**
+	 * Uncoerced values sent in GraphQL variables.
+	 */
+	@Nested
+	@DisplayName("GraphQL variables")
+	@Tag(GRAPHQL)
+	class GraphQLVariables {
+		/**
+		 * Verifies both failure responses and reads the stored attribute after each attempt.
+		 *
+		 * @param tester the GraphQL client
+		 * @param evita the database serving the mutation
+		 */
+		@Test
+		@UseDataSet(CLIENT_INPUT)
+		@DisplayName("Rejects an inexact Long variable and preserves the stored weight")
+		void shouldRefuseWeightWhenGraphQLVariableDoesNotFit(@Nonnull GraphQLTester tester, @Nonnull Evita evita) {
+			assertAll(INVALID_WEIGHTS.stream().map(weight -> () -> assertAll(
+				() -> tester.test(TEST_CATALOG)
+					.document(
+						"""
+						mutation($weight: Any!) {
+							upsertItem(primaryKey: %d, entityExistence: MUST_EXIST, mutations: [
+								{upsertAttributeMutation: {name: "weight", value: $weight}}
+							]) { primaryKey }
+						}
+						""", GRAPHQL_ITEM
+					)
+					.variable("weight", weight)
+					.executeAndThen()
+					.statusCode(200)
+					.body("errors[0].message", containsString(weight.toString()))
+					.body("data.upsertItem", nullValue()),
+				() -> assertStoredWeight(evita, GRAPHQL_ITEM)
+			)));
+		}
+	}
+
+	/**
 	 * Bodies of REST requests, which no schema validates before they are converted.
 	 */
 	@Nested
@@ -197,5 +249,51 @@ class ClientInputFunctionalTest {
 				.statusCode(400)
 				.body("message", containsString(identifier));
 		}
+
+		/**
+		 * Verifies both bad requests and reads the stored attribute after each attempt.
+		 *
+		 * @param tester the REST client
+		 * @param evita the database serving the mutation
+		 */
+		@Test
+		@UseDataSet(CLIENT_INPUT)
+		@DisplayName("Rejects an inexact Long in a REST body and preserves the stored weight")
+		void shouldRefuseWeightWhenRestNumberDoesNotFit(@Nonnull RestTester tester, @Nonnull Evita evita) {
+			assertAll(INVALID_WEIGHTS.stream().map(weight -> () -> assertAll(
+				() -> tester.test(TEST_CATALOG)
+					.httpMethod(Request.METHOD_PUT)
+					.urlPathSuffix("/Item/" + REST_ITEM)
+					.requestBody(
+						"""
+						{"entityExistence": "MUST_EXIST", "mutations": [
+							{"upsertAttributeMutation": {"name": "weight", "value": %s}}
+						]}
+						""".formatted(weight)
+					)
+					.executeAndThen()
+					.statusCode(400)
+					.body("message", containsString(weight.toString())),
+				() -> assertStoredWeight(evita, REST_ITEM)
+			)));
+		}
+	}
+
+	/**
+	 * Reads the weight from the committed entity after an attempted mutation.
+	 *
+	 * @param evita the database serving the mutation
+	 * @param primaryKey the entity that the client attempted to change
+	 */
+	private static void assertStoredWeight(@Nonnull Evita evita, int primaryKey) {
+		final Long weight = evita.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				return session.getEntity(ENTITY_ITEM, primaryKey, attributeContent(ATTRIBUTE_WEIGHT))
+					.orElseThrow()
+					.getAttribute(ATTRIBUTE_WEIGHT);
+			}
+		);
+		assertEquals(STORED_WEIGHT, weight);
 	}
 }

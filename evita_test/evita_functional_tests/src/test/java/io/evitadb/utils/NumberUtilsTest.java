@@ -27,9 +27,15 @@ import io.evitadb.dataType.BigDecimalNumberRange;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.Map;
+import java.util.stream.Stream;
+
+import javax.annotation.Nonnull;
 
 import static io.evitadb.utils.NumberUtils.pack;
 import static io.evitadb.utils.NumberUtils.unpack;
@@ -60,6 +66,62 @@ import static io.evitadb.test.TestTags.DATA_TYPE;
 @Tag(ENGINE)
 @Tag(DATA_TYPE)
 class NumberUtilsTest {
+
+	/** Exact conversions to the integral types. */
+	@Nested
+	@DisplayName("Exact integral conversions")
+	class ExactConversions {
+		/** A large integer cannot be narrowed through its low bits. */
+		@Test
+		@DisplayName("Refuses big integers outside the target range")
+		void shouldRefuseOverflowWhenConvertingBigInteger() {
+			final BigInteger value = new BigInteger("18446744073709551621");
+			assertThrows(ArithmeticException.class, () -> NumberUtils.convertToLong(value));
+			assertThrows(ArithmeticException.class, () -> NumberUtils.convertToInt(value));
+			assertThrows(ArithmeticException.class, () -> NumberUtils.convertToShort(value));
+			assertThrows(ArithmeticException.class, () -> NumberUtils.convertToByte(value));
+		}
+
+		/**
+		 * Supplies fractional and non-finite values in both floating-point types.
+		 *
+		 * @return the numbers to reject
+		 */
+		static Stream<Number> floatingPointValues() {
+			return Stream.of(
+				1.5d, 1.5f, Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY,
+				Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY
+			);
+		}
+
+		/**
+		 * Fractions and non-finite values fail through the arithmetic contract.
+		 *
+		 * @param value the number to convert
+		 */
+		@ParameterizedTest
+		@MethodSource("floatingPointValues")
+		@DisplayName("Refuses fractions and non-finite numbers")
+		void shouldRefuseFloatingPointWhenItIsNotAnInteger(@Nonnull Number value) {
+			assertThrows(ArithmeticException.class, () -> NumberUtils.convertToLong(value));
+			assertThrows(ArithmeticException.class, () -> NumberUtils.convertToInt(value));
+			assertThrows(ArithmeticException.class, () -> NumberUtils.convertToShort(value));
+			assertThrows(ArithmeticException.class, () -> NumberUtils.convertToByte(value));
+		}
+
+		/** The boundary must be compared before narrowing because Java saturates a floating-point cast. */
+		@Test
+		@DisplayName("Uses the exact signed long boundaries for floating-point values")
+		void shouldRefuseOverflowWhenFloatingPointIsOutsideLongRange() {
+			assertThrows(ArithmeticException.class, () -> NumberUtils.convertToLong(0x1p63));
+			assertThrows(ArithmeticException.class, () -> NumberUtils.convertToLong(Math.nextDown(-0x1p63)));
+			assertEquals(Long.MIN_VALUE, NumberUtils.convertToLong(-0x1p63));
+			assertEquals(Long.MAX_VALUE - 1023, NumberUtils.convertToLong(Math.nextDown(0x1p63)));
+			assertEquals(5L, NumberUtils.convertToLong(5.0d));
+			assertEquals((short) 5, NumberUtils.convertToShort(5.0f));
+			assertEquals((byte) 5, NumberUtils.convertToByte(5.0d));
+		}
+	}
 
 	@Nested
 	@DisplayName("Pack/Unpack tests")

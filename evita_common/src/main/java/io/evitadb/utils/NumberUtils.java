@@ -30,6 +30,7 @@ import io.evitadb.exception.GenericEvitaInternalError;
 import javax.annotation.Nonnull;
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.math.RoundingMode;
 
 /**
@@ -93,7 +94,11 @@ public class NumberUtils {
 	}
 
 	/**
-	 * Converts unknown number to {@link byte}. Number overflow is checked during conversion process.
+	 * Converts a number to `byte` exactly.
+	 *
+	 * @param number the number to convert
+	 * @return the same value as a `byte`
+	 * @throws ArithmeticException when the number has a fraction or does not fit
 	 */
 	public static byte convertToByte(@Nonnull Number number) {
 		if (number instanceof Byte) {
@@ -101,8 +106,9 @@ public class NumberUtils {
 		} else if (number instanceof BigDecimal bigDecimal) {
 			return bigDecimal.byteValueExact();
 		} else {
-			final byte converted = (byte) number.longValue();
-			if (number.longValue() != converted) {
+			final long exact = convertToLong(number);
+			final byte converted = (byte) exact;
+			if (exact != converted) {
 				throw new ArithmeticException("byte overflow: " + number);
 			}
 			return converted;
@@ -110,7 +116,11 @@ public class NumberUtils {
 	}
 
 	/**
-	 * Converts unknown number to {@link short}. Number overflow is checked during conversion process.
+	 * Converts a number to `short` exactly.
+	 *
+	 * @param number the number to convert
+	 * @return the same value as a `short`
+	 * @throws ArithmeticException when the number has a fraction or does not fit
 	 */
 	public static short convertToShort(@Nonnull Number number) {
 		if (number instanceof Short) {
@@ -118,16 +128,22 @@ public class NumberUtils {
 		} else if (number instanceof BigDecimal bigDecimal) {
 			return bigDecimal.shortValueExact();
 		} else {
-			final short converted = (short) number.longValue();
-			if (number.longValue() != converted) {
-				throw new ArithmeticException("byte overflow: " + number);
+			final long exact = convertToLong(number);
+			final short converted = (short) exact;
+			if (exact != converted) {
+				throw new ArithmeticException("short overflow: " + number);
 			}
 			return converted;
 		}
 	}
 
 	/**
-	 * Converts unknown number to {@link int}. Number overflow is checked during conversion process.
+	 * Converts a number to `int` exactly.
+	 * A caller that wants to accept `5.0` converts it to {@link BigDecimal} first.
+	 *
+	 * @param number the number to convert
+	 * @return the same value as an `int`
+	 * @throws ArithmeticException when the number has a fraction, does not fit, or is a `float` or a `double`
 	 */
 	public static int convertToInt(@Nonnull Number number) {
 		if (number instanceof Byte) {
@@ -143,8 +159,9 @@ public class NumberUtils {
 		} else if (number instanceof Double) {
 			throw new ArithmeticException("Cannot convert double to integer exactly!");
 		} else {
-			final int converted = (int) number.longValue();
-			if (number.longValue() != converted) {
+			final long exact = convertToLong(number);
+			final int converted = (int) exact;
+			if (exact != converted) {
 				throw new ArithmeticException("int overflow: " + number);
 			}
 			return converted;
@@ -206,13 +223,35 @@ public class NumberUtils {
 	}
 
 	/**
-	 * Converts unknown number to {@link long}.
+	 * Converts a number to `long` exactly.
+	 *
+	 * @param number the number to convert
+	 * @return the same value as a `long`
+	 * @throws ArithmeticException when the number has a fraction or does not fit
 	 */
 	public static long convertToLong(@Nonnull Number number) {
 		if (number instanceof BigDecimal bigDecimal) {
 			return bigDecimal.longValueExact();
-		} else {
+		} else if (
+			number instanceof Byte || number instanceof Short || number instanceof Integer || number instanceof Long
+		) {
 			return number.longValue();
+		} else if (number instanceof BigInteger bigInteger) {
+			return bigInteger.longValueExact();
+		} else if (number instanceof Float || number instanceof Double) {
+			final double value = number.doubleValue();
+			final long integral = (long) value;
+			// Long.MAX_VALUE rounds up to 2^63 as a double.
+			if (value < -0x1p63 || value >= 0x1p63 || value != integral) {
+				throw new ArithmeticException("Not an exact long: " + number);
+			}
+			return integral;
+		} else {
+			try {
+				return new BigDecimal(number.toString()).longValueExact();
+			} catch (NumberFormatException ex) {
+				throw new ArithmeticException("Not an exact long: " + number);
+			}
 		}
 	}
 

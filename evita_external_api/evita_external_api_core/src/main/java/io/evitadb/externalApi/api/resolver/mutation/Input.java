@@ -34,6 +34,7 @@ import io.evitadb.dataType.ShortNumberRange;
 import io.evitadb.externalApi.api.model.PropertyDescriptor;
 import io.evitadb.externalApi.dataType.Any;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.NumberUtils;
 import lombok.RequiredArgsConstructor;
 
 import javax.annotation.Nonnull;
@@ -325,8 +326,27 @@ public class Input {
 		} else {
 			// cannot be null, if value is not nullable on input
 			//noinspection DataFlowIssue
-			return EvitaDataTypes.toTargetType((Serializable) rawPropertyValue, targetType);
+			return EvitaDataTypes.toTargetType(
+				targetType == Integer.class || targetType == int.class ?
+					normalizeIntegerInput((Serializable) rawPropertyValue) : (Serializable) rawPropertyValue,
+				targetType
+			);
 		}
+	}
+
+	/**
+	 * JSON can represent an integer with a decimal point. Pass it to the same exact conversion as other numbers.
+	 *
+	 * @param value decoded input, or null for an open range bound
+	 * @return the decimal representation of a finite floating-point value, or the input itself
+	 */
+	@Nullable
+	private static Serializable normalizeIntegerInput(@Nullable Serializable value) {
+		if ((value instanceof Double number && Double.isFinite(number)) ||
+			(value instanceof Float floatingPoint && Float.isFinite(floatingPoint))) {
+			return NumberUtils.convertToBigDecimal((Number) value);
+		}
+		return value;
 	}
 
 	@Nonnull
@@ -406,8 +426,12 @@ public class Input {
 				throw this.exceptionFactory.createInvalidArgumentException("Long range can never be created with both bounds null!");
 			}
 		} else if (targetType.equals(IntegerNumberRange.class)) {
-			final Integer from = EvitaDataTypes.toTargetType((Serializable) tuple.get(0), Integer.class);
-			final Integer to = EvitaDataTypes.toTargetType((Serializable) tuple.get(1), Integer.class);
+			final Integer from = EvitaDataTypes.toTargetType(
+				normalizeIntegerInput((Serializable) tuple.get(0)), Integer.class
+			);
+			final Integer to = EvitaDataTypes.toTargetType(
+				normalizeIntegerInput((Serializable) tuple.get(1)), Integer.class
+			);
 			if (from != null && to != null) {
 				return (T) IntegerNumberRange.between(from, to);
 			} else if (from != null) {

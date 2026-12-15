@@ -23,6 +23,8 @@
 
 package io.evitadb.externalApi.api.resolver.mutation;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.evitadb.dataType.BigDecimalNumberRange;
 import io.evitadb.dataType.ByteNumberRange;
 import io.evitadb.dataType.DateTimeRange;
@@ -35,21 +37,23 @@ import io.evitadb.externalApi.api.catalog.mutation.TestMutationResolvingExceptio
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import javax.annotation.Nonnull;
+import java.io.Serializable;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
 import static io.evitadb.test.TestTags.DATA_TYPE;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -166,23 +170,116 @@ class InputTest {
 			assertThrows(EvitaInvalidUsageException.class, () -> convert(received, type));
 		}
 
+	}
+
+	/**
+	 * Decodes numeric values as received in GraphQL variables and REST bodies.
+	 */
+	@Nested
+	@DisplayName("Untyped JSON numbers")
+	class UntypedValues {
+		private static final ObjectMapper MAPPER = new ObjectMapper();
+		private static final String BEYOND_LONG = "18446744073709551621";
+		private static final String OVERFLOWING_BOUNDS = "[18446744073709551621, 18446744073709551630]";
+		private static final String FRACTIONAL_BOUNDS = "[5.7, 9.9]";
+
 		/**
-		 * Converts a property of a mutation.
+		 * Supplies JSON numbers whose low bits or whole part fit the target.
 		 *
-		 * @param received value of the property sent by the client
-		 * @param type     requested range type
-		 * @return the converted range
+		 * @return JSON text and target type
 		 */
-		@Nonnull
-		@SuppressWarnings({"unchecked", "rawtypes"})
-		private static Range<?> convert(@Nonnull Object received, @Nonnull Class<?> type) {
-			final Input input = new Input(
-				"testMutation",
-				Map.of(PROPERTY, received),
-				TestMutationResolvingExceptionFactory.INSTANCE,
-				Collections.emptyMap()
+		static Stream<Arguments> inexactNumbers() {
+			return Stream.of(
+				Arguments.of(BEYOND_LONG, Long.class),
+				Arguments.of(BEYOND_LONG, Integer.class),
+				Arguments.of(BEYOND_LONG, Short.class),
+				Arguments.of(BEYOND_LONG, Byte.class),
+				Arguments.of("1.5", Long.class),
+				Arguments.of("1.5", Short.class),
+				Arguments.of("1.5", Byte.class)
 			);
-			return (Range<?>) input.getRequiredProperty(PROPERTY, (Class) type);
 		}
+
+		/**
+		 * Supplies overflow and fractional cases for arrays and ranges in addition to scalar boundaries.
+		 *
+		 * @return JSON text and target type
+		 */
+		static Stream<Arguments> inexactBoundsAndElements() {
+			return Stream.of(
+				Arguments.of("9223372036854775808", Long.class),
+				Arguments.of(OVERFLOWING_BOUNDS, Long[].class),
+				Arguments.of(OVERFLOWING_BOUNDS, Integer[].class),
+				Arguments.of(OVERFLOWING_BOUNDS, LongNumberRange.class),
+				Arguments.of(OVERFLOWING_BOUNDS, IntegerNumberRange.class),
+				Arguments.of(OVERFLOWING_BOUNDS, ShortNumberRange.class),
+				Arguments.of(OVERFLOWING_BOUNDS, ByteNumberRange.class),
+				Arguments.of(FRACTIONAL_BOUNDS, Long[].class),
+				Arguments.of(FRACTIONAL_BOUNDS, LongNumberRange.class),
+				Arguments.of(FRACTIONAL_BOUNDS, ShortNumberRange.class),
+				Arguments.of(FRACTIONAL_BOUNDS, ByteNumberRange.class)
+			);
+		}
+
+		/**
+		 * A scalar that does not fit is a client error.
+		 *
+		 * @param json value sent by the client
+		 * @param type requested numeric type
+		 */
+		@ParameterizedTest
+		@MethodSource("inexactNumbers")
+		@DisplayName("Refuses a scalar when it does not fit")
+		void shouldRefuseNumberWhenItDoesNotFit(@Nonnull String json, @Nonnull Class<? extends Serializable> type) {
+			assertThrows(EvitaInvalidUsageException.class, () -> convert(MAPPER.readValue(json, Object.class), type));
+		}
+
+		/**
+		 * Array elements and range bounds must fit the declared type exactly.
+		 *
+		 * @param json value sent by the client
+		 * @param type requested scalar, array or range type
+		 */
+		@ParameterizedTest
+		@MethodSource("inexactBoundsAndElements")
+		@DisplayName("Refuses an overflowing or fractional value in a scalar, array or range")
+		void shouldRefuseNumberWhenTargetTypeCannotHoldIt(
+			@Nonnull String json, @Nonnull Class<? extends Serializable> type
+		) {
+			assertThrows(EvitaInvalidUsageException.class, () -> convert(MAPPER.readValue(json, Object.class), type));
+		}
+
+		/**
+		 * JSON whole numbers can include a decimal point in both scalar and compound values.
+		 */
+		@Test
+		@DisplayName("Accepts whole numbers written with a decimal point")
+		void shouldAcceptWholeNumberWhenWrittenWithFraction() throws JsonProcessingException {
+			assertEquals(5, convert(MAPPER.readValue("5.0", Object.class), Integer.class));
+			assertArrayEquals(
+				new Integer[]{5, 9},
+				convert(MAPPER.readValue("[5.0, 9.0]", Object.class), Integer[].class)
+			);
+			assertEquals(
+				IntegerNumberRange.to(5),
+				convert(MAPPER.readValue("[null, 5.0]", Object.class), IntegerNumberRange.class)
+			);
+		}
+	}
+
+	/**
+	 * Converts a property of a mutation.
+	 *
+	 * @param received value sent by the client
+	 * @param type requested property type
+	 * @param <T> property type
+	 * @return the converted property
+	 */
+	@Nonnull
+	private static <T extends Serializable> T convert(@Nonnull Object received, @Nonnull Class<T> type) {
+		final Input input = new Input(
+			"testMutation", Map.of(PROPERTY, received), TestMutationResolvingExceptionFactory.INSTANCE, Map.of()
+		);
+		return input.getRequiredProperty(PROPERTY, type);
 	}
 }
