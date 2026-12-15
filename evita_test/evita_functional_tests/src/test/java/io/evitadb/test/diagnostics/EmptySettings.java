@@ -21,19 +21,18 @@
  *   limitations under the License.
  */
 
-package io.evitadb.core.executor;
-
+package io.evitadb.test.diagnostics;
 
 import java.io.Serial;
 import java.io.Serializable;
 
 /**
- * Empty settings for tasks that do not require any settings.
+ * Settings of the {@link ServiceThreadHoldingTask}, which needs none.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025
  */
-public class EmptySettings implements Serializable {
-	public static final EmptySettings INSTANCE = new EmptySettings();
+final class EmptySettings implements Serializable {
+	static final EmptySettings INSTANCE = new EmptySettings();
 	@Serial private static final long serialVersionUID = 6801103966309437404L;
 
 }

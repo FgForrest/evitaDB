@@ -148,13 +148,6 @@ public interface HierarchyIndexContract {
 	Bitmap listHierarchyNodesFromRoot(@Nonnull HierarchyFilteringPredicate hierarchyFilteringPredicate);
 
 	/**
-	 * Method returns nodes that are reachable from all root nodes down to specified number of `levels` that satisfy
-	 * the predicate.
-	 */
-	@Nonnull
-	Bitmap listHierarchyNodesFromRootDownTo(int levels, @Nonnull HierarchyFilteringPredicate hierarchyFilteringPredicate);
-
-	/**
 	 * Method returns result of {@link #listHierarchyNodesFromParentIncludingItself(int, HierarchyFilteringPredicate)} wrapped as lazy lambda
 	 * in {@link DeferredFormula}.
 	 */
@@ -184,13 +177,6 @@ public interface HierarchyIndexContract {
 	 */
 	@Nonnull
 	Bitmap listHierarchyNodesFromParentIncludingItself(int parentNode, @Nonnull HierarchyFilteringPredicate hierarchyFilteringPredicate);
-
-	/**
-	 * Method returns all nodes that are reachable from the specified `parentNode` (including the parent node itself)
-	 * down to specified number of `levels`, that satisfy the predicate.
-	 */
-	@Nonnull
-	Bitmap listHierarchyNodesFromParentIncludingItselfDownTo(int parentNode, int levels, @Nonnull HierarchyFilteringPredicate hierarchyFilteringPredicate);
 
 	/**
 	 * Method returns result of {@link #listHierarchyNodesFromParent(int, HierarchyFilteringPredicate)} wrapped as lazy lambda
