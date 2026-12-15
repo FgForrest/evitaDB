@@ -77,7 +77,9 @@ Two more rules:
   - Refuse a dropped protocol with `ObsoleteStorageProtocolException`, and refuse a catalog header whose
     `serialVersionUID` is no longer supported the same way. Do both before any preflight or write, so that the engine
     still starts.
-  - An old format is not corruption. Neither the refusal nor the log may call it that.
+  - An old format is not corruption. Neither the refusal nor the log may call it that. The one exception is a
+    bootstrap file written before 2025.4: its record size cannot be told from a damaged record, so it fails with
+    `CorruptedRecordException`, whose message names both causes.
 - **gRPC fields go when no supported released client needs the server to read or write them.** Check the client
   converters at the release tags, the client that the server bundles (evitaLab), and the client's write path as well as
   its read path. Reserve the number and the name of every removed field.
