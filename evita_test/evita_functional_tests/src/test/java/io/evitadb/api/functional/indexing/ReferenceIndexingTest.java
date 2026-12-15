@@ -1117,6 +1117,91 @@ class ReferenceIndexingTest implements EvitaTestSupport, IndexingTestSupport {
 				assertEquals(List.of(1), findProducts(session, referenceHaving(
 					PARAMETERS, entityPrimaryKeyInSet(2), attributeEquals(PRIORITY, 9L)
 				)));
+				assertEquals(
+					List.of(1, 2), findProducts(session, referenceHaving(PARAMETERS, entityPrimaryKeyInSet(1)))
+				);
+				assertEquals(List.of(1, 2), findProducts(session, referenceHaving(
+					PARAMETERS, entityPrimaryKeyInSet(1), attributeEquals(PRIORITY, 10L)
+				)));
+				assertEquals(List.of(), findProducts(session, referenceHaving(
+					PARAMETERS, entityPrimaryKeyInSet(1), attributeEquals(PRIORITY, 99L)
+				)));
+				assertEquals(
+					List.of(1, 2), findProducts(session, userFilter(facetHaving(PARAMETERS, entityPrimaryKeyInSet(1))))
+				);
+				product(session, 1).openForWrite().removeReference(PARAMETERS, 1).upsertVia(session);
+				assertEquals(List.of(2), findProducts(session, referenceHaving(PARAMETERS, entityPrimaryKeyInSet(1))));
+				assertEquals(
+					List.of(2), findProducts(session, userFilter(facetHaving(PARAMETERS, entityPrimaryKeyInSet(1))))
+				);
+			});
+		}
+
+		/**
+		 * A shared facet and the surviving attribute value remain indexed when either duplicate is removed.
+		 *
+		 * @param removedPriority priority of the first or the second row sharing a target and a group
+		 */
+		@ParameterizedTest
+		@ValueSource(longs = {10L, 20L})
+		@DisplayName("Keeps the shared facet and the remaining row when removing either duplicate")
+		void shouldKeepSharedFacetWhenRemovingStoredDuplicate(long removedPriority) {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				seedPagedReferences(session, false);
+				product(session, 1).openForWrite()
+					.removeReferences(
+						PARAMETERS, ref -> Long.valueOf(removedPriority).equals(ref.getAttribute(PRIORITY))
+					)
+					.upsertVia(session);
+				assertEquals(
+					List.of(1), findProducts(session, userFilter(facetHaving(PARAMETERS, entityPrimaryKeyInSet(1))))
+				);
+				assertEquals(List.of(1), findProducts(session, referenceHaving(
+					PARAMETERS, entityPrimaryKeyInSet(1), attributeEquals(PRIORITY, removedPriority == 10L ? 20L : 10L)
+				)));
+				assertEquals(List.of(), findProducts(session, referenceHaving(
+					PARAMETERS, entityPrimaryKeyInSet(1), attributeEquals(PRIORITY, removedPriority)
+				)));
+			});
+		}
+
+		/**
+		 * Removing one of two identical stored rows must keep their common value until the last removal.
+		 *
+		 * @param partitioned whether the reference replicates owner data into its partition
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Keeps a shared attribute value until the last stored duplicate is removed")
+		void shouldKeepSharedAttributeWhenRemovingStoredDuplicate(boolean partitioned) {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.defineEntitySchema(Entities.PRODUCT).withoutGeneratedPrimaryKey()
+					.withReferenceTo(PARAMETERS, PARAMETER, Cardinality.ZERO_OR_MORE, ref -> {
+						if (partitioned) {
+							ref.indexedForFilteringAndPartitioning();
+						} else {
+							ref.indexedForFiltering();
+						}
+						ref.withAttribute(PRIORITY, Long.class, attr -> attr.nullable().filterable());
+					})
+					.verifySchemaStrictly()
+					.updateVia(session);
+				session.createNewEntity(Entities.PRODUCT, 1)
+					.setReference(PARAMETERS, 1, ref -> ref.setAttribute(PRIORITY, 99L))
+					.upsertVia(session);
+				plantDuplicate(session);
+				final SealedEntity damaged = product(session, 1);
+				final List<ReferenceContract> duplicates = damaged.getReferences(PARAMETERS, 1);
+				assertEquals(2, duplicates.size());
+				final ReferenceKey removed = duplicates.getFirst().getReferenceKey();
+				damaged.openForWrite().removeReferences(PARAMETERS, ref -> removed.equals(ref.getReferenceKey()))
+					.upsertVia(session);
+				final FilterConstraint byPriority = referenceHaving(
+					PARAMETERS, entityPrimaryKeyInSet(1), attributeEquals(PRIORITY, 99L)
+				);
+				assertEquals(List.of(1), findProducts(session, byPriority));
+				product(session, 1).openForWrite().removeReference(PARAMETERS, 1).upsertVia(session);
+				assertTrue(findProducts(session, byPriority).isEmpty());
 			});
 		}
 

@@ -1468,6 +1468,62 @@ public interface ReferenceIndexMutator {
 	}
 
 	/**
+	 * Withdraws a surplus row from a partition shared by forbidden duplicates. The type index counts rows.
+	 * The partition counts owners, so its owner, replicated entity data and other facets must stay in place.
+	 *
+	 * @param owner primary key of the entity being repaired
+	 * @param schema reference schema forbidding duplicates
+	 * @param executor current index writer
+	 * @param typeIndex reference type index tracking the partition
+	 * @param partition partition shared by the removed row and its surviving siblings
+	 * @param key exact key of the removed row
+	 * @param factory supplier of the stored row's attribute values
+	 * @param survivors remaining live rows to the same target
+	 * @param removeFacet whether the removed row was the last one in its facet group
+	 */
+	static void removeSurplusReference(
+		int owner,
+		@Nonnull ReferenceSchemaContract schema,
+		@Nonnull EntityIndexLocalMutationExecutor executor,
+		@Nonnull ReferencedTypeEntityIndex typeIndex,
+		@Nonnull ReferencePartition partition,
+		@Nonnull ReferenceKey key,
+		@Nonnull ExistingDataSupplierFactory factory,
+		@Nonnull List<ReferenceContract> survivors,
+		boolean removeFacet
+	) {
+		final EntitySchema entitySchema = executor.getEntitySchema();
+		unadvertiseFromTypeIndex(
+			entitySchema, schema, executor, typeIndex, partition.getPrimaryKey(), key, key.primaryKey(), factory
+		);
+		if (removeFacet && partition instanceof ReducedEntityIndex index) {
+			removeFacetInIndex(index, schema, key, owner, executor);
+		}
+		final IndexWriteTarget target = toWriteTarget(executor, schema, partition, "removeSurplusReference");
+		final ReferenceSchemaAttributeAndCompoundSchemaProvider provider =
+			new ReferenceSchemaAttributeAndCompoundSchemaProvider(entitySchema, schema);
+		// The representative key would resolve to the first row, which can be the survivor.
+		final ExistingAttributeValueSupplier values = factory.getNormalizedReferenceAttributeValueSupplier(key);
+		values.getAttributeValues().forEach(attribute -> {
+			final int scale = provider.getAttributeSchema(attribute.key().attributeName()).getIndexedDecimalPlaces();
+			final Serializable value = NumberUtils.normalizeForIndexing(
+				Objects.requireNonNull(attribute.value()), scale
+			);
+			for (final ReferenceContract survivor : survivors) {
+				final AttributeValue other = survivor.getAttributeValue(attribute.key()).orElse(null);
+				if (other != null && other.exists() && Objects.deepEquals(
+					NumberUtils.normalizeForIndexing(Objects.requireNonNull(other.value()), scale), value
+				)) {
+					return;
+				}
+			}
+			AttributeIndexMutator.executeAttributeRemoval(
+				executor, schema, provider, values, target, target, attribute.key(), false, false
+			);
+		});
+	}
+
+	/**
 	 * Brings an owner into a partition represented by its registry row only - the virtual arm of the partition-local
 	 * half of a reference insertion. Three cases, by the partition's row:
 	 *
