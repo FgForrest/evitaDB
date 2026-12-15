@@ -29,8 +29,10 @@ import io.evitadb.api.exception.SessionNotFoundException;
 import io.evitadb.core.Evita;
 import io.evitadb.core.session.EvitaInternalSessionContract;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.externalApi.grpc.constants.GrpcHeaders;
 import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.UUIDUtil;
+import io.evitadb.utils.VersionUtils.SemVer;
 import io.grpc.Context;
 import io.grpc.Contexts;
 import io.grpc.Metadata;
@@ -111,6 +113,21 @@ public class ServerSessionInterceptor implements ServerInterceptor {
 	 * Reference to the {@link EvitaContract} instance.
 	 */
 	private final Evita evita;
+
+	/**
+	 * Retrieves the client version from the metadata of the current gRPC call.
+	 *
+	 * No server path depends on the client version at the moment. The accessor stays because the Java client sends
+	 * its version with every call, and a rule that serves older clients differently starts here.
+	 *
+	 * @return the version the client declared, or an empty {@link Optional} when the call carries no metadata or
+	 *         the client sent no version
+	 */
+	@Nonnull
+	public static Optional<SemVer> getClientVersion() {
+		final Metadata metadata = ServerSessionInterceptor.METADATA.get();
+		return metadata == null ? Optional.empty() : GrpcHeaders.getClientVersion(metadata);
+	}
 
 	/**
 	 * This method is intercepting calls to gRPC services. If client provided session type and sessionId in metadata, an attempt
