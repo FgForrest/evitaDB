@@ -482,7 +482,7 @@ public interface RandomQueryGenerator {
 		final AttributeStatistics attribute = pickRandom(random, filterableAttributes);
 		if (String.class.equals(attribute.getType())) {
 			final Statistics statistics = attribute.getStatistics(locale);
-			return switch (random.nextInt(3)) {
+			return switch (random.nextInt(4)) {
 				case 0 -> attributeIsNull(attribute.getName());
 				case 1 -> attributeIsNotNull(attribute.getName());
 				case 2 -> statistics == null ? attributeIsNotNull(attribute.getName()) : attributeEquals(attribute.getName(), statistics.getSomeValue(random));
@@ -490,7 +490,7 @@ public interface RandomQueryGenerator {
 				default -> attributeIsNull(attribute.getName());
 			};
 		} else if (Boolean.class.equals(attribute.getType())) {
-			return switch (random.nextInt(3)) {
+			return switch (random.nextInt(4)) {
 				case 0 -> attributeIsNull(attribute.getName());
 				case 1 -> attributeIsNotNull(attribute.getName());
 				case 2 -> attributeEqualsTrue(attribute.getName());
@@ -595,7 +595,7 @@ public interface RandomQueryGenerator {
 			}
 		} else if (DateTimeRange.class.equals(attribute.getType())) {
 			final Statistics statistics = attribute.getStatistics(locale);
-			switch (random.nextInt(3)) {
+			switch (random.nextInt(4)) {
 				case 0:
 					return attributeIsNull(attribute.getName());
 				case 1:
