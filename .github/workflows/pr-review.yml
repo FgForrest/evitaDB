@@ -88,6 +88,13 @@ jobs:
         uses: ./.github/actions/publish-test-report
         if: success() || failure()
 
+      - name: Upload coverage to Codecov   # same report as in `ci-dev.yml`, shown on the PR and never blocking it
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: jacoco/target/site/jacoco-aggregate/jacoco.xml
+          disable_search: true
+
       - name: Upload evitaDB server artifact   # consumed by the `driver-jdk17` job below
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: success()
