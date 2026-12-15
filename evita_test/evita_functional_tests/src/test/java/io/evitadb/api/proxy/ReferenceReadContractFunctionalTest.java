@@ -154,6 +154,7 @@ class ReferenceReadContractFunctionalTest {
 						.withGroupTypeRelatedToEntity(Entities.PARAMETER_GROUP)
 						.withAttribute(PRIORITY, Long.class, AttributeSchemaEditor::nullable)
 						.withAttribute(POSITION, Integer.class, AttributeSchemaEditor::nullable)
+						.withAttribute("rank", Integer.class, it -> it.nullable().withDefaultValue(100))
 						.withAttribute(STATE, String.class, AttributeSchemaEditor::nullable)
 						.withAttribute(ALIASES, String[].class, AttributeSchemaEditor::nullable)
 						.withAttribute(LABEL, String.class, thatIs -> thatIs.localized().nullable())
@@ -307,7 +308,10 @@ class ReferenceReadContractFunctionalTest {
 			final ProductContract product = fetch(session, ProductContract.class, LINKED_PRODUCT);
 
 			assertThrows(ContextMissingException.class, product::getParameters);
-			assertThrows(ContextMissingException.class, product::getBrandReference);
+			assertAll(
+				() -> assertThrows(ContextMissingException.class, product::getBrandReference),
+				() -> assertThrows(ContextMissingException.class, product::getBrandIfPresentOrThrow)
+			);
 			assertThrows(ContextMissingException.class, product::getBrandIdIfPresentOrThrow);
 			assertEquals(Optional.empty(), product.getBrandIfPresent());
 			assertNull(product.getBrandId());
@@ -409,7 +413,13 @@ class ReferenceReadContractFunctionalTest {
 			assertEquals(Optional.empty(), parameter.getPriorityIfPresent());
 			assertEquals(OptionalInt.empty(), parameter.getPositionIfPresent());
 			assertNull(parameter.getAliases());
-			assertEquals(Optional.empty(), parameter.getAliasesIfPresent());
+			assertAll(
+				() -> assertEquals(Optional.empty(), parameter.getAliasesIfPresent()),
+				() -> assertEquals(List.of(), parameter.getAliasesAsList()),
+				() -> assertEquals(Set.of(), parameter.getAliasesAsSet()),
+				() -> assertEquals(Optional.empty(), parameter.getRank()),
+				() -> assertThrows(ContextMissingException.class, parameter::getPositionIfPresentOrThrow)
+			);
 		}
 
 	}
@@ -460,6 +470,37 @@ class ReferenceReadContractFunctionalTest {
 			assertEquals(Optional.empty(), withoutGroup.getGroupClassifier());
 			assertNull(withoutGroup.getGroup());
 			assertEquals(Optional.empty(), withoutGroup.getGroupIfPresent());
+		}
+
+		/**
+		 * Fetching a group body provides enough context for a direct group getter.
+		 *
+		 * @param session the session to read in
+		 */
+		@Test
+		@DisplayName("Reads the group directly when only the group body was fetched")
+		@UseDataSet(DATA_SET)
+		void shouldReturnGroupDirectlyWhenReferencedEntityBodyWasNotFetched(@Nonnull EvitaSessionContract session) {
+			final ProductContract product = fetch(
+				session, ProductContract.class, LINKED_PRODUCT, referenceContent(SUPPLIER_ITEM, entityGroupFetchAll())
+			);
+			assertEquals("size", product.getSupplierGroup().getCode());
+		}
+
+		/**
+		 * Lists of bodies read the available bodies, while a single body can report missing context.
+		 *
+		 * @param session the session to read in
+		 */
+		@Test
+		@DisplayName("Returns an empty list when reference bodies were omitted")
+		@UseDataSet(DATA_SET)
+		void shouldReturnEmptyListWhenOnlyReferencePointersWereFetched(@Nonnull EvitaSessionContract session) {
+			final ProductContract product = fetch(
+				session, ProductContract.class, LINKED_PRODUCT, referenceContentAll()
+			);
+			assertEquals(List.of(), product.getParameterBodies());
+			assertThrows(ContextMissingException.class, product::getBrandOrThrow);
 		}
 
 		/**
@@ -568,6 +609,40 @@ class ReferenceReadContractFunctionalTest {
 		}
 
 		/**
+		 * Unfetched translations leave the localized record components empty.
+		 *
+		 * @param session the session to read in
+		 */
+		@Test
+		@DisplayName("Leaves localized record components empty when no locale was fetched")
+		@UseDataSet(DATA_SET)
+		void shouldLeaveReferenceRecordAttributesEmptyWhenNoLocaleWasFetched(@Nonnull EvitaSessionContract session) {
+			final ProductRecord product = fetch(
+				session, ProductRecord.class, LINKED_PRODUCT, referenceContentAllWithAttributes()
+			);
+			final ParameterRecord reference = product.parameters().get(0);
+			assertNull(reference.label());
+			assertNull(reference.hints());
+			assertEquals(List.of(), reference.hintsAsList());
+			assertEquals(Set.of(), reference.hintsAsSet());
+		}
+
+		/**
+		 * A pointer has the same missing-value convention as a primary key or a referenced body.
+		 *
+		 * @param session the session to read in
+		 */
+		@Test
+		@DisplayName("Leaves a record pointer empty when the reference was omitted")
+		@UseDataSet(DATA_SET)
+		void shouldLeaveRecordPointerEmptyWhenReferenceWasNotFetched(@Nonnull EvitaSessionContract session) {
+			final ProductRecord product = fetch(session, ProductRecord.class, LINKED_PRODUCT);
+			assertNull(product.brandPointer());
+			assertNull(product.brandId());
+			assertNull(product.brand());
+		}
+
+		/**
 		 * The annotations may leave the name out when the component is called the same.
 		 *
 		 * @param session the session to read in
@@ -617,6 +692,22 @@ class ReferenceReadContractFunctionalTest {
 			assertEquals(Optional.empty(), childAlone.getParentIfPresent());
 		}
 
+		/**
+		 * Optional parent getters declaring the exception report the missing hierarchy.
+		 *
+		 * @param session the session to read in
+		 */
+		@Test
+		@DisplayName("Reports missing parent context for optional getters")
+		@UseDataSet(DATA_SET)
+		void shouldThrowWhenParentWasNotFetched(@Nonnull EvitaSessionContract session) {
+			final CategoryContract child = fetch(session, CategoryContract.class, 2);
+			assertAll(
+				() -> assertThrows(ContextMissingException.class, child::getParentIdOrThrow),
+				() -> assertThrows(ContextMissingException.class, child::getParentIfPresentOrThrow)
+			);
+		}
+
 	}
 
 	/**
@@ -640,6 +731,27 @@ class ReferenceReadContractFunctionalTest {
 	 */
 	@EntityRef(Entities.PRODUCT)
 	public interface ProductContract extends Serializable {
+		/**
+		 * @return the supplier group body
+		 * @throws ContextMissingException when the group was not fetched
+		 */
+		@ReferenceRef(SUPPLIER_ITEM)
+		@Nullable ParameterGroup getSupplierGroup() throws ContextMissingException;
+
+		/**
+		 * @return the parameter bodies that were fetched
+		 * @throws ContextMissingException when the reference was not fetched
+		 */
+		@ReferenceRef(PARAMETERS)
+		@Nonnull List<Parameter> getParameterBodies() throws ContextMissingException;
+
+		/**
+		 * @return the referenced brand body
+		 * @throws ContextMissingException when the body was not fetched
+		 */
+		@ReferenceRef(BRAND)
+		@Nullable Brand getBrandOrThrow() throws ContextMissingException;
+
 
 		/**
 		 * Reads the brand.
@@ -649,6 +761,13 @@ class ReferenceReadContractFunctionalTest {
 		@ReferenceRef(BRAND)
 		@Nonnull
 		Optional<Brand> getBrandIfPresent();
+
+		/**
+		 * @return the brand body, or an empty optional if there is no brand
+		 * @throws ContextMissingException when the reference or body was not fetched
+		 */
+		@ReferenceRef(BRAND)
+		@Nonnull Optional<Brand> getBrandIfPresentOrThrow() throws ContextMissingException;
 
 		/**
 		 * Reads the primary key of the brand.
@@ -893,6 +1012,17 @@ class ReferenceReadContractFunctionalTest {
 	 * Read contract of the reference between a product and a parameter.
 	 */
 	public interface ProductParameter extends Serializable {
+		/** @return the rank, if available */
+		@AttributeRef("rank")
+		@Nonnull Optional<Integer> getRank();
+
+		/**
+		 * @return the position, if available
+		 * @throws ContextMissingException when the attribute was not fetched
+		 */
+		@AttributeRef(POSITION)
+		@Nonnull OptionalInt getPositionIfPresentOrThrow() throws ContextMissingException;
+
 
 		/**
 		 * Reads the primary key of the referenced entity.
@@ -1132,6 +1262,20 @@ class ReferenceReadContractFunctionalTest {
 	 */
 	@EntityRef(Entities.CATEGORY)
 	public interface CategoryContract extends Serializable {
+		/**
+		 * @return the parent primary key, or an empty optional for the root
+		 * @throws ContextMissingException when the parent was not fetched
+		 */
+		@ParentEntity
+		@Nonnull OptionalInt getParentIdOrThrow() throws ContextMissingException;
+
+		/**
+		 * @return the parent body, or an empty optional for the root
+		 * @throws ContextMissingException when the parent was not fetched
+		 */
+		@ParentEntity
+		@Nonnull Optional<CategoryContract> getParentIfPresentOrThrow() throws ContextMissingException;
+
 
 		/**
 		 * Reads the parent entity.
@@ -1160,6 +1304,7 @@ class ReferenceReadContractFunctionalTest {
 	 * @param brand          the referenced brand
 	 * @param brandId        the primary key of the referenced brand
 	 * @param brandReference the reference to the brand
+	 * @param brandPointer   the pointer to the brand
 	 * @param parameters     the references to the parameters
 	 */
 	@EntityRef(Entities.PRODUCT)
@@ -1167,6 +1312,7 @@ class ReferenceReadContractFunctionalTest {
 		@ReferenceRef(BRAND) @Nullable CodeRecord brand,
 		@ReferenceRef(BRAND) @Nullable Long brandId,
 		@ReferenceRef(BRAND) @Nullable ReferenceContract brandReference,
+		@ReferenceRef(BRAND) @Nullable EntityReference brandPointer,
 		@ReferenceRef(PARAMETERS) @Nonnull List<ParameterRecord> parameters
 	) implements Serializable {
 	}

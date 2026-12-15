@@ -318,6 +318,9 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull String referenceName
 	) {
 		return sealedEntity -> {
+			if (!sealedEntity.referencesAvailable(referenceName)) {
+				return null;
+			}
 			final Optional<ReferenceContract> firstReference = sealedEntity.getReferences(referenceName)
 				.stream()
 				.filter(Droppable::exists)
@@ -687,16 +690,21 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 						if (referencedInstance.isPresent()) {
 							return referencedInstance.get();
 						} else {
-							Assert.isTrue(
-								theReference.getReferencedEntity().isPresent(),
-								() -> ContextMissingException.referencedEntityContextMissing(entityName, referenceName)
+							final boolean group = referencedObjectType == ReferencedObjectType.GROUP;
+							if (group && theReference.getGroup().isEmpty()) {
+								return null;
+							}
+							final SealedEntity body = (theReference instanceof ReferenceDecorator decorator ?
+								entityExtractor.apply(decorator) : Optional.<SealedEntity>empty())
+								.orElseThrow(() -> group ?
+									ContextMissingException.referencedEntityGroupContextMissing(
+										entityName, referenceName
+									) :
+									ContextMissingException.referencedEntityContextMissing(entityName, referenceName)
+								);
+							return theState.getOrCreateReferencedEntityProxy(
+								referenceName, itemType, body, referencedObjectType
 							);
-							return entityExtractor
-								.apply((ReferenceDecorator) theReference)
-								.map(it -> theState.getOrCreateReferencedEntityProxy(referenceName, itemType, it,
-								                                                     referencedObjectType
-								))
-								.orElse(null);
 						}
 					}
 				}
@@ -1569,11 +1577,9 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 					} else {
 						primitiveIdType = null;
 					}
-					// the primitive wrapper must not be recognized as OptionalProducingOperator, so that a declared
-					// exception is still thrown when the references were not fetched
 					final ResultWrapper resultWrapper = primitiveIdType == null ?
 						ProxyUtils.createMultiValueWrapper(method, resolvedTypes) :
-						ProxyUtils.createOptionalWrapper(method, primitiveIdType)::wrap;
+						ProxyUtils.createOptionalWrapper(method, primitiveIdType);
 					final int index = Optional.class.isAssignableFrom(resolvedTypes[0]) ? 1 : 0;
 
 					final Class<?> collectionType;
