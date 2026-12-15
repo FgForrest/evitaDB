@@ -87,7 +87,7 @@ public class GraphQLWebSocketHandler implements WebSocketHandler, HttpService {
 
 		final WebSocketWriter outgoing = WebSocket.streaming();
 		final GraphQLWSSubProtocol protocol = new GraphQLWSSubProtocol(ctx, this.graphQL, this.instanceType, this.objectMapper);
-		in.incomingWebSocket().subscribe(new GraphQLWebSocketSubscriber(protocol, outgoing));
+		in.incomingWebSocket().subscribe(new GraphQLWebSocketSubscriber(protocol, outgoing), ctx.eventLoop());
 		return outgoing;
 	}
 
