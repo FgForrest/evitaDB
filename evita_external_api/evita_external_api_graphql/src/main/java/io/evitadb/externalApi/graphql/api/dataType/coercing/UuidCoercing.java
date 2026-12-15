@@ -81,7 +81,7 @@ public class UuidCoercing implements Coercing<UUID, String> {
         @Nonnull Locale locale
     ) throws CoercingParseLiteralException {
         if (!(input instanceof StringValue stringValue)) {
-            throw new CoercingParseValueException("UUID input value is not a string.");
+			throw new CoercingParseLiteralException("UUID input value is not a string.");
         }
         try {
             return UUID.fromString(stringValue.getValue());

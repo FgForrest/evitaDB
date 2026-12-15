@@ -81,11 +81,11 @@ public class PredecessorCoercing implements Coercing<Predecessor, Integer> {
         @Nonnull Locale locale
     ) throws CoercingParseLiteralException {
         if (!(input instanceof IntValue intValue)) {
-            throw new CoercingParseValueException("Predecessor input value is not an integer.");
+			throw new CoercingParseLiteralException("Predecessor input value is not an integer.");
         }
         try {
             return new Predecessor(intValue.getValue().intValueExact());
-        } catch (IllegalArgumentException ex) {
+		} catch (IllegalArgumentException | ArithmeticException ex) {
             throw new CoercingParseLiteralException(ex.getMessage(), ex);
         }
     }

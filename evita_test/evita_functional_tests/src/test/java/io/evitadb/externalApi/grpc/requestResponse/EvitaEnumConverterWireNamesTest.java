@@ -57,7 +57,6 @@ import io.evitadb.api.task.TaskStatus.TaskTrait;
 import io.evitadb.dataType.ClassifierType;
 import io.evitadb.dataType.ContainerType;
 import io.evitadb.dataType.Scope;
-import io.evitadb.exception.EvitaError;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.externalApi.grpc.generated.*;
 import io.evitadb.utils.NamingConvention;
@@ -80,7 +79,6 @@ import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.GRPC;
 import static io.evitadb.test.TestTags.SERIALIZATION;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -176,15 +174,15 @@ class EvitaEnumConverterWireNamesTest {
 			EnumPair.of(
 				FacetRelationType.class, GrpcFacetRelationType.class, "",
 				EvitaEnumConverter::toGrpcFacetRelationType, EvitaEnumConverter::toFacetRelationType
-			).refusingWithAnyError(),
+			),
 			EnumPair.of(
 				FacetGroupRelationLevel.class, GrpcFacetGroupRelationLevel.class, "",
 				EvitaEnumConverter::toGrpcFacetGroupRelationLevel, EvitaEnumConverter::toFacetGroupRelationLevel
-			).refusingWithAnyError(),
+			),
 			EnumPair.of(
 				TraversalMode.class, GrpcTraversalMode.class, "",
 				EvitaEnumConverter::toGrpcTraversalMode, EvitaEnumConverter::toTraversalMode
-			).refusingWithAnyError(),
+			),
 			EnumPair.of(
 				PriceInnerRecordHandling.class, GrpcPriceInnerRecordHandling.class, "",
 				EvitaEnumConverter::toGrpcPriceInnerRecordHandling, EvitaEnumConverter::toPriceInnerRecordHandling
@@ -227,27 +225,27 @@ class EvitaEnumConverterWireNamesTest {
 				EvitaEnumConverter::toGrpcCommitBehavior, EvitaEnumConverter::toCommitBehavior
 			).renamed(
 				Map.of(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE, GrpcCommitBehavior.WAIT_FOR_LOG_PERSISTENCE)
-			).refusingWithAnyError(),
+			),
 			EnumPair.of(
 				CaptureArea.class, GrpcChangeCaptureArea.class, "",
 				EvitaEnumConverter::toGrpcChangeCaptureArea, EvitaEnumConverter::toCaptureArea
-			).refusingWithAnyError(),
+			),
 			EnumPair.of(
 				Operation.class, GrpcChangeCaptureOperation.class, "",
 				EvitaEnumConverter::toGrpcOperation, EvitaEnumConverter::toOperation
-			).refusingWithAnyError(),
+			),
 			EnumPair.of(
 				ContainerType.class, GrpcChangeCaptureContainerType.class, "CONTAINER_",
 				EvitaEnumConverter::toGrpcChangeCaptureContainerType, EvitaEnumConverter::toContainerType
-			).refusingWithAnyError(),
+			),
 			EnumPair.of(
 				ChangeCaptureContent.class, GrpcChangeCaptureContent.class, "CHANGE_",
 				EvitaEnumConverter::toGrpcChangeCaptureContent, EvitaEnumConverter::toCaptureContent
-			).refusingWithAnyError(),
+			),
 			EnumPair.of(
 				TrafficRecordingContent.class, GrpcTrafficRecordingContent.class, "TRAFFIC_RECORDING_",
 				EvitaEnumConverter::toGrpcChangeCaptureContent, EvitaEnumConverter::toCaptureContent
-			).refusingWithAnyError(),
+			),
 			EnumPair.of(
 				TaskSimplifiedState.class, GrpcTaskSimplifiedState.class, "TASK_",
 				EvitaEnumConverter::toGrpcSimplifiedStatus, EvitaEnumConverter::toSimplifiedStatus
@@ -256,7 +254,7 @@ class EvitaEnumConverterWireNamesTest {
 				AttributeInheritanceBehavior.class, GrpcAttributeInheritanceBehavior.class, "",
 				EvitaEnumConverter::toGrpcAttributeInheritanceBehavior,
 				EvitaEnumConverter::toAttributeInheritanceBehavior
-			).refusingWithAnyError(),
+			),
 			EnumPair.of(
 				TaskTrait.class, GrpcTaskTrait.class, "TASK_",
 				EvitaEnumConverter::toGrpcTaskTrait, EvitaEnumConverter::toTaskTrait
@@ -475,19 +473,6 @@ class EvitaEnumConverterWireNamesTest {
 		}
 
 		/**
-		 * States that the decoder refuses an unknown wire constant, but not necessarily as a mistake of the client.
-		 *
-		 * @return a copy of this pair
-		 */
-		@Nonnull
-		EnumPair<J, W> refusingWithAnyError() {
-			return new EnumPair<>(
-				this.javaType, this.wireType, this.wirePrefix, this.encoder, this.decoder,
-				this.renamed, this.withoutCounterpart, UnknownConstant.ANY_ERROR
-			);
-		}
-
-		/**
 		 * States that the decoder treats an unknown wire constant as a missing value.
 		 *
 		 * @return a copy of this pair
@@ -533,13 +518,6 @@ class EvitaEnumConverterWireNamesTest {
 					case INVALID_USAGE -> assertThrows(
 						EvitaInvalidUsageException.class, () -> getDecoder().apply(constant),
 						() -> constant + " must be refused as a mistake of the client"
-					);
-					case ANY_ERROR -> assertInstanceOf(
-						EvitaError.class,
-						assertThrows(
-							RuntimeException.class, () -> getDecoder().apply(constant),
-							() -> constant + " must be refused"
-						)
 					);
 					case MISSING_VALUE -> assertNull(
 						getDecoder().apply(constant), () -> constant + " must be read as a missing value"
@@ -600,10 +578,6 @@ class EvitaEnumConverterWireNamesTest {
 		 * Refuses it as a mistake of the peer that sent it.
 		 */
 		INVALID_USAGE,
-		/**
-		 * Refuses it without saying whose mistake it is.
-		 */
-		ANY_ERROR,
 		/**
 		 * Treats it as a value that has not been sent.
 		 */

@@ -127,6 +127,7 @@ public class EvitaDataTypesConverter {
 	 * @param value the supported data type value which is to be converted to one the {@link EvitaDataTypes#getSupportedDataTypes()} in a {@link Serializable} form.
 	 * @param <T>   type of the value
 	 * @return converted value
+	 * @throws EvitaInvalidUsageException if the remote data type is unrecognized
 	 */
 	@SuppressWarnings("unchecked")
 	@Nonnull
@@ -179,8 +180,7 @@ public class EvitaDataTypesConverter {
 			case CURRENCY_ARRAY -> (T) toCurrencyArray(value.getCurrencyArrayValue());
 			case UUID_ARRAY -> (T) toUuidArray(value.getUuidArrayValue());
 
-			default ->
-				throw new GenericEvitaInternalError("Unsupported Evita data type in gRPC API `" + value.getValueCase() + "`.");
+			default -> throw new EvitaInvalidUsageException("Unrecognized remote data type: " + value.getTypeValue());
 		};
 	}
 
@@ -488,6 +488,7 @@ public class EvitaDataTypesConverter {
 	 *
 	 * @param dataType type to be converted
 	 * @return matching {@link EvitaDataTypes} to the passed enum
+	 * @throws EvitaInvalidUsageException if the remote data type is unrecognized
 	 */
 	@Nonnull
 	public static Class<? extends Serializable> toEvitaDataType(@Nonnull GrpcEvitaDataType dataType) {
@@ -536,8 +537,7 @@ public class EvitaDataTypesConverter {
 			case LOCALE_ARRAY -> Locale[].class;
 			case CURRENCY_ARRAY -> Currency[].class;
 			case UUID_ARRAY -> UUID[].class;
-			default ->
-				throw new GenericEvitaInternalError("Unsupported Evita data type in gRPC API `" + dataType.getValueDescriptor() + "`.");
+			default -> throw new EvitaInvalidUsageException("Unrecognized remote data type: " + dataType);
 		};
 	}
 

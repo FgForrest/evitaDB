@@ -35,12 +35,14 @@ import io.evitadb.externalApi.api.catalog.mutation.TestMutationResolvingExceptio
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import javax.annotation.Nonnull;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.Collections;
@@ -183,6 +185,39 @@ class InputTest {
 				Collections.emptyMap()
 			);
 			return (Range<?>) input.getRequiredProperty(PROPERTY, (Class) type);
+		}
+	}
+
+	/** Numeric and array values passed to a mutation without a declared input type. */
+	@Nested
+	@DisplayName("Untyped values")
+	class UntypedValues {
+
+		/** A number larger than a long can be stored in a decimal attribute without losing precision. */
+		@Test
+		@DisplayName("An integer beyond the long range is stored as a decimal")
+		void shouldConvertNumberToDecimalWhenBeyondLong() {
+			final BigInteger received = BigInteger.ONE.shiftLeft(64).add(BigInteger.valueOf(5));
+			final Input input = new Input(
+				"testMutation", Map.of(PROPERTY, received), TestMutationResolvingExceptionFactory.INSTANCE, Map.of()
+			);
+			assertEquals(new BigDecimal(received), input.getRequiredProperty(PROPERTY, BigDecimal.class));
+		}
+
+		/** An array element must have a value when the mutation converts it to the attribute's component type. */
+		@Test
+		@DisplayName("A typed array with a null element is rejected")
+		void shouldRefuseListWhenElementIsNull() {
+			final Input input = new Input(
+				"testMutation", Map.of(PROPERTY, Arrays.asList("a", null)),
+				TestMutationResolvingExceptionFactory.INSTANCE, Map.of()
+			);
+			final EvitaInvalidUsageException failure = assertThrows(
+				EvitaInvalidUsageException.class, () -> input.getRequiredProperty(PROPERTY, String[].class)
+			);
+			assertEquals(
+				"Property `" + PROPERTY + "` of mutation `testMutation` contains a null.", failure.getMessage()
+			);
 		}
 	}
 }

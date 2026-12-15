@@ -82,7 +82,7 @@ public class ShortCoercing implements Coercing<Short, Integer> {
         @Nonnull Locale locale
     ) throws CoercingParseLiteralException {
         if (!(input instanceof IntValue intValue)) {
-            throw new CoercingParseValueException("Short input value is not a integer.");
+			throw new CoercingParseLiteralException("Short input value must be an integer.");
         }
         try {
             return intValue.getValue().shortValueExact();

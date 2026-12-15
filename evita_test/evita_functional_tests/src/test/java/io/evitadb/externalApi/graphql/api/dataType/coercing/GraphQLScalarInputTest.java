@@ -28,6 +28,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import graphql.ExecutionInput;
 import graphql.ExecutionResult;
 import graphql.GraphQL;
+import graphql.GraphQLContext;
+import graphql.execution.CoercedVariables;
+import graphql.parser.Parser;
+import graphql.schema.CoercingParseLiteralException;
 import graphql.schema.DataFetcher;
 import graphql.schema.FieldCoordinates;
 import graphql.schema.GraphQLArgument;
@@ -74,9 +78,11 @@ import static graphql.schema.GraphQLFieldDefinition.newFieldDefinition;
 import static io.evitadb.test.TestTags.DATA_TYPE;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.GRAPHQL;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -326,6 +332,77 @@ class GraphQLScalarInputTest {
 	@Nested
 	@DisplayName("Refusing malformed input")
 	class Refusal {
+
+		/** An integer embedded in an untyped document still has to fit in a long. */
+		@Test
+		@DisplayName("An untyped inline integer must fit in the long range")
+		void shouldRefuseInlineIntegerWhenBeyondLong() {
+			final ScalarApi api = new ScalarApi(GraphQLScalars.ANY, "unused");
+			assertAll(
+				() -> assertEquals(Map.of("width", Long.MAX_VALUE), api.sendAsLiteral("{width: 9223372036854775807}")),
+				() -> assertEquals(Map.of("width", Long.MIN_VALUE), api.sendAsLiteral("{width: -9223372036854775808}")),
+				() -> assertLiteralRejected(GraphQLScalars.ANY, "{width: 9223372036854775808}"),
+				() -> assertLiteralRejected(GraphQLScalars.ANY, "{width: -9223372036854775809}")
+			);
+		}
+
+		/** Predecessors are primary keys and their literals have to fit in an integer. */
+		@Test
+		@DisplayName("Predecessors outside the primary key range are refused")
+		void shouldRefusePredecessorsWhenBeyondInteger() {
+			assertAll(
+				() -> assertLiteralRejected(GraphQLScalars.PREDECESSOR, "3000000000"),
+				() -> assertLiteralRejected(GraphQLScalars.REFERENCED_ENTITY_PREDECESSOR, "3000000000")
+			);
+		}
+
+		/**
+		 * Exercises literal coercion with the wrong GraphQL value kind.
+		 *
+		 * @param scalar the scalar under test
+		 * @param literal the literal of the wrong kind
+		 */
+		@ParameterizedTest(name = "{0}")
+		@MethodSource("wrongKindLiterals")
+		@DisplayName("A scalar reports a literal of the wrong kind as a validation error")
+		void shouldReportLiteralWhenOfWrongKind(@Nonnull GraphQLScalarType scalar, @Nonnull String literal) {
+			assertLiteralRejected(scalar, literal);
+		}
+
+		/**
+		 * Supplies integers to scalars expecting strings and strings to predecessors expecting integers.
+		 *
+		 * @return scalars paired with literals of the wrong kind
+		 */
+		@Nonnull
+		private static Stream<Arguments> wrongKindLiterals() {
+			return Stream.of(
+				row(GraphQLScalars.CURRENCY, "5"),
+				row(GraphQLScalars.EXPRESSION, "5"),
+				row(GraphQLScalars.LOCAL_DATE, "5"),
+				row(GraphQLScalars.LOCAL_DATE_TIME, "5"),
+				row(GraphQLScalars.LOCAL_TIME, "5"),
+				row(GraphQLScalars.LOCALE, "5"),
+				row(GraphQLScalars.UUID, "5"),
+				row(GraphQLScalars.OFFSET_DATE_TIME, "5"),
+				row(GraphQLScalars.LONG, "5"),
+				row(GraphQLScalars.PREDECESSOR, "\"5\""),
+				row(GraphQLScalars.REFERENCED_ENTITY_PREDECESSOR, "\"5\"")
+			);
+		}
+
+		/**
+		 * Confirms that GraphQL Java can report the coercion failure during document validation.
+		 *
+		 * @param scalar the argument's scalar
+		 * @param literal the GraphQL literal
+		 */
+		private static void assertLiteralRejected(@Nonnull GraphQLScalarType scalar, @Nonnull String literal) {
+			assertThrows(CoercingParseLiteralException.class, () -> scalar.getCoercing().parseLiteral(
+				Parser.parseValue(literal), CoercedVariables.emptyVariables(),
+				GraphQLContext.getDefault(), Locale.ENGLISH
+			));
+		}
 
 		/**
 		 * Checks that the client gets a GraphQL error for malformed content, however it was sent.

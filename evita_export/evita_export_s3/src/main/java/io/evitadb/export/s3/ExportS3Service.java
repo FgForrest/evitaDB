@@ -37,15 +37,15 @@ import io.evitadb.spi.export.model.ExportFileHandle;
 import io.evitadb.spi.export.model.ExportFileSizeLimit;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
+import io.evitadb.utils.ExceptionUtils;
 import io.evitadb.utils.FileUtils;
 import io.evitadb.utils.IOUtils;
 import io.evitadb.utils.UUIDUtil;
 import io.minio.*;
 import io.minio.BucketExistsArgs.Builder;
-import io.minio.messages.EventType;
+import io.minio.errors.ErrorResponseException;
 import io.minio.messages.Item;
-import io.minio.messages.NotificationRecords;
-import io.minio.messages.NotificationRecords.Event;
+import io.minio.messages.ListBucketResultV2;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.Headers;
 
@@ -53,7 +53,6 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
-import java.io.Closeable;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -66,7 +65,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.Iterator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -75,16 +74,24 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * Implementation of {@link ExportService} that stores exported files in S3-compatible storage
- * (such as Amazon S3 or MinIO).
+ * Stores exports and their user metadata in an S3-compatible bucket, which is the source of truth.
+ * The export list is a local cache. The first reconciliation round loads it at startup. Subsequent rounds run
+ * about once a minute, and a change made outside this server shows once the first round that starts after it
+ * completes successfully. Local uploads, deletes and purges update the cache directly.
  *
- * This implementation uses the MinIO Java client to interact with S3-compatible storage.
- * File metadata is stored as S3 user metadata on each object to avoid separate metadata objects
- * and reduce API calls.
+ * The service does not subscribe to bucket notifications. The listen API is a MinIO extension, its continuous
+ * response ties up a worker in the SDK's blocking iterator, and events missed during a disconnect cannot be
+ * replayed.
+ *
+ * A round evicts a cached export when a complete listing omits its key and a HEAD confirms `NoSuchKey`, or when a
+ * HEAD shows that the exact cached key no longer contains that export. A mutation newer than the round wins over
+ * its observations. Deletion protects a file ID from stale rounds and outstanding uploads. S3 requests run outside
+ * the cache lock.
  *
  * @author Jan Novotny (novotny@fg.cz), FG Forrest a.s. (c) 2025
  */
@@ -125,26 +132,15 @@ public class ExportS3Service implements ExportService {
 	 * Part size for S3 multipart upload (10MB).
 	 */
 	private static final long PART_SIZE = 10_485_760L;
-	/**
-	 *
-	 * Delay in seconds between automatic refreshes of the file cache from S3.
-	 */
-	private static final int REFRESH_DELAY_SECONDS = 600;
+	/** Base delay in seconds between bucket reconciliation rounds. */
+	private static final int RECONCILIATION_DELAY_SECONDS = 60;
+	/** Maximum number of seconds subtracted from the next reconciliation delay. */
+	private static final int RECONCILIATION_JITTER_SECONDS = 10;
 
 	/**
 	 * Prefix for user metadata keys in S3 objects.
 	 */
 	private static final String USER_METADATA_PREFIX = "x-amz-meta-";
-
-	/**
-	 * Prefix of concrete creation event names. The wildcard is only a subscription filter.
-	 */
-	private static final String OBJECT_CREATED_PREFIX = "ObjectCreated:";
-
-	/**
-	 * Prefix of concrete removal event names. The wildcard is only a subscription filter.
-	 */
-	private static final String OBJECT_REMOVED_PREFIX = "ObjectRemoved:";
 
 	/**
 	 * S3-specific export configuration options containing all settings.
@@ -159,41 +155,161 @@ public class ExportS3Service implements ExportService {
 	 * System file management service.
 	 */
 	private final FileManagementService fileManagementService;
-	/**
-	 * Task that periodically refreshes the file cache.
-	 */
-	private final DelayedAsyncTask refreshTask;
+	/** Loads the cache at startup and reconciles it with the bucket on each subsequent round. */
+	private final DelayedAsyncTask reconciliationTask;
 	/**
 	 * Task that periodically purges old files from the storage.
 	 */
 	private final DelayedAsyncTask purgeTask;
 	/**
-	 * Iterator for bucket notifications to allow explicit close on shutdown.
-	 */
-	@Nullable
-	private volatile CloseableIterator<Result<NotificationRecords>> notificationIterator;
-	/**
 	 * Future that completes when the initial loading of files is done.
 	 */
 	private final CompletableFuture<Boolean> initializationFuture = new CompletableFuture<>();
 	/**
-	 * Serializes cache upserts and notification removals.
+	 * Guards mutations of the live list, its associated observations and outstanding deletions and publications.
 	 */
 	private final ReentrantLock filesLock = new ReentrantLock();
 	/**
 	 * Cached list of files to fetch, sorted by creation date (newest first).
 	 */
-	private volatile CopyOnWriteArrayList<FileForFetch> files;
+	private final CopyOnWriteArrayList<FileForFetch> files = new CopyOnWriteArrayList<>();
+	/** Exact keys and ETags of cached exports, indexed by file ID. */
+	private final Map<UUID, CachedObject> cachedObjects = new HashMap<>();
+	/**
+	 * ETags of UUID-based keys whose metadata has been read and does not describe an export. Guarded by `filesLock`.
+	 */
+	private final Map<String, String> nonExports = new HashMap<>();
+	/**
+	 * Local deletions protected until the remote outcome is known and a later listing confirms absence. Guarded by
+	 * `filesLock`.
+	 */
+	private final Map<UUID, Tombstone> tombstones = new HashMap<>();
+	/**
+	 * Upload publication tokens that a delete can invalidate while the PUT is in flight. Guarded by `filesLock`.
+	 */
+	private final Map<UUID, Object> pendingPublications = new HashMap<>();
+	/**
+	 * Last cache mutation per file ID during the active round. Cleared when the round finishes. Guarded by
+	 * `filesLock`.
+	 */
+	private final Map<UUID, Long> lastMutations = new HashMap<>();
+	/** Monotonically increasing sequence of round starts and cache mutations. Guarded by `filesLock`. */
+	private long generation;
+	/**
+	 * Whether a round can still apply observations and therefore needs concurrent mutations recorded. Guarded by
+	 * `filesLock`.
+	 */
+	private boolean reconciling;
+	/** Set before closing the tasks to prevent publication from work already in flight. Guarded by `filesLock`. */
+	private boolean closing;
+	/** Whether the preceding reconciliation round failed, accessed only by the reconciliation task. */
+	private boolean previousRoundFailed;
+	/** Whether the preceding round had a failed metadata read, tracked independently of listing failures. */
+	private boolean previousRoundHadMetadataFailures;
 
 	/**
-	 * Parses user metadata into a {@link FileForFetch} instance.
+	 * Collects failed metadata reads even if a later page prevents the round from completing.
 	 *
+	 * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
+	 */
+	private static final class MetadataReadFailures {
+		/** Number of failed HEAD requests for listed objects in this round. */
+		private int count;
+		/** Exact key of the first failed request, for the log summary. */
+		@Nullable private String exampleKey;
+
+		/**
+		 * Counts a failed read and remembers the first object it affected.
+		 *
+		 * @param key the exact key sent to HEAD
+		 */
+		private void record(@Nonnull String key) {
+			if (this.count++ == 0) {
+				this.exampleKey = key;
+			}
+		}
+	}
+
+	/**
+	 * The exact object observed for a cached export.
+	 *
+	 * @param key the exact S3 key under which the export was observed
+	 * @param etag the normalized ETag, or null when the response did not include one
+	 * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
+	 */
+	private record CachedObject(@Nonnull String key, @Nullable String etag) {
+	}
+
+	/**
+	 * Protects a deleted file ID while DELETE is pending and until a subsequent complete round omits the key.
+	 *
+	 * @param key the exact key sent to DELETE
+	 * @param finishedAt the generation when DELETE succeeded, or Long.MAX_VALUE while it is pending
+	 * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
+	 */
+	private record Tombstone(@Nonnull String key, long finishedAt) {
+	}
+
+	/**
+	 * Builds the same key for uploads and for validating metadata read from S3.
+	 *
+	 * @param fileId the export identifier
+	 * @param fileName the name from export metadata
+	 * @return the file ID with the last extension appended when present
+	 */
+	@Nonnull
+	private static String objectKey(@Nonnull UUID fileId, @Nonnull String fileName) {
+		return fileId + FileUtils.getFileExtension(fileName).map(it -> "." + it).orElse("");
+	}
+
+	/**
+	 * Extracts a potential export identifier from the key. Only the canonical lower-case form written by
+	 * `UUID#toString` is accepted, because {@link #storeFile} builds every key from it; other spellings that
+	 * `UUID#fromString` accepts, such as upper case or short dash-separated groups, can never identify an export.
+	 *
+	 * @param key the exact listed object key
+	 * @return the UUID before the first dot, or null when that part is not a UUID in its canonical form
+	 */
+	@Nullable
+	private static UUID fileIdFromKey(@Nonnull String key) {
+		final int dot = key.indexOf('.');
+		final String base = dot < 0 ? key : key.substring(0, dot);
+		if (base.length() != 36) {
+			return null;
+		}
+		try {
+			final UUID fileId = UUID.fromString(base);
+			return fileId.toString().equals(base) ? fileId : null;
+		} catch (IllegalArgumentException e) {
+			return null;
+		}
+	}
+
+	/**
+	 * Removes quotes so ETags from listing, HEAD and PUT can be compared.
+	 *
+	 * @param etag the ETag returned by the SDK
+	 * @return the unquoted ETag, or null when no tag is available
+	 */
+	@Nullable
+	private static String normalizeEtag(@Nullable String etag) {
+		final String unquoted = etag == null ? "" : etag.replace("\"", "");
+		return unquoted.isEmpty() ? null : unquoted;
+	}
+
+	/**
+	 * Parses the metadata of an export whose identity matches its exact S3 key.
+	 *
+	 * @param key the key from listing or HEAD
+	 * @param keyFileId the candidate file ID extracted from the key
 	 * @param userMetadata the S3 object user metadata
 	 * @param size         the object size in bytes
 	 * @return parsed FileForFetch or null if metadata is invalid
 	 */
 	@Nullable
-	private static FileForFetch parseFileForFetch(@Nonnull Map<String, String> userMetadata, long size) {
+	private static FileForFetch parseFileForFetch(
+		@Nonnull String key, @Nonnull UUID keyFileId, @Nonnull Map<String, String> userMetadata, long size
+	) {
 		try {
 			final String fileIdStr = userMetadata.get(META_FILE_ID);
 			final String name = userMetadata.get(META_NAME);
@@ -207,6 +323,9 @@ public class ExportS3Service implements ExportService {
 			}
 
 			final UUID fileId = UUID.fromString(fileIdStr);
+			if (!keyFileId.equals(fileId) || !key.equals(objectKey(fileId, name))) {
+				return null;
+			}
 			final OffsetDateTime created = OffsetDateTime.parse(createdStr, DateTimeFormatter.ISO_OFFSET_DATE_TIME);
 			final String[] origin = (originStr == null || originStr.isBlank())
 				? null
@@ -238,23 +357,13 @@ public class ExportS3Service implements ExportService {
 	}
 
 	/**
-	 * Closes the given {@link Closeable} object if it is not null.
-	 *
-	 * @param object the {@link Closeable} object to be closed; may be null
-	 * @throws IOException if an I/O error occurs during the closing of the object
-	 */
-	private static void closeIfNotNull(@Nullable Closeable object) throws IOException {
-		if (object != null) {
-			object.close();
-		}
-	}
-
-	/**
-	 * Creates a new instance of {@link ExportS3Service}.
+	 * Ensures the export bucket exists, schedules the purge and starts reconciliation immediately.
 	 *
 	 * @param exportOptions         the export configuration options
 	 * @param scheduler             the scheduler for background tasks
 	 * @param fileManagementService file management service
+	 * @throws IllegalArgumentException if the options are for a different export backend
+	 * @throws UnexpectedIOException if the service cannot ensure the bucket exists
 	 */
 	public ExportS3Service(
 		@Nonnull ExportOptions exportOptions,
@@ -291,9 +400,6 @@ public class ExportS3Service implements ExportService {
 		// Ensure bucket exists
 		ensureBucketExists();
 
-		// Load existing files from S3 once
-		this.files = new CopyOnWriteArrayList<>();
-
 		// Schedule automatic purging task
 		this.purgeTask = new DelayedAsyncTask(
 			null,
@@ -304,15 +410,14 @@ public class ExportS3Service implements ExportService {
 		);
 		this.purgeTask.schedule();
 
-		// Schedule automatic refresh task
-		this.refreshTask = new DelayedAsyncTask(
+		this.reconciliationTask = new DelayedAsyncTask(
 			null,
-			"S3 export file service refresh task",
+			"S3 export file service reconciliation task",
 			scheduler,
-			this::loadOrRefreshFiles,
-			REFRESH_DELAY_SECONDS, TimeUnit.SECONDS
+			this::reconcileFiles,
+			RECONCILIATION_DELAY_SECONDS, TimeUnit.SECONDS
 		);
-		this.refreshTask.scheduleImmediately();
+		this.reconciliationTask.scheduleImmediately();
 	}
 
 	/**
@@ -379,6 +484,18 @@ public class ExportS3Service implements ExportService {
 		return Optional.empty();
 	}
 
+	/**
+	 * Opens a temporary stream that is uploaded to S3 when it closes. The handle's future completes when the upload
+	 * finishes. A successful upload adds the export with its PUT ETag to the cache unless the service is closing or
+	 * the file was deleted in the meantime, so a completed future does not by itself mean the export is listed.
+	 *
+	 * @param fileName the requested name and source of the S3 key extension
+	 * @param description optional description of the export
+	 * @param contentType the media type sent with the upload
+	 * @param origin optional comma-separated origin tags
+	 * @return the handle for writing, discarding or awaiting the export
+	 * @throws UnexpectedIOException if the temporary upload file cannot be opened
+	 */
 	@Nonnull
 	@Override
 	public ExportFileHandle storeFile(
@@ -388,7 +505,7 @@ public class ExportS3Service implements ExportService {
 		@Nullable String origin
 	) {
 		final UUID fileId = UUIDUtil.randomUUID();
-		final String objectKey = fileId + FileUtils.getFileExtension(fileName).map(it -> "." + it).orElse("");
+		final String objectKey = objectKey(fileId, fileName);
 		final OffsetDateTime created = OffsetDateTime.now();
 
 		// Prepare user metadata
@@ -410,7 +527,6 @@ public class ExportS3Service implements ExportService {
 		// Create output stream that buffers data and uploads to S3 when closed
 		final S3UploadOutputStream uploadOutputStream = new S3UploadOutputStream(
 			this.fileManagementService.createTempFile(fileId.toString()),
-			this.minioClient,
 			this.s3Options.getBucketOrThrowException(),
 			this.s3Options.getRegion(),
 			objectKey,
@@ -426,11 +542,7 @@ public class ExportS3Service implements ExportService {
 
 		return new ExportFileHandleS3(
 			fileId,
-			fileForFetchFuture
-				.thenApply(fileForFetch -> {
-					upsertCachedFile(fileForFetch);
-					return fileForFetch;
-				}),
+			fileForFetchFuture.copy(),
 			objectKey,
 			new ExportFileSizeLimit(
 				this.s3Options.getSizeLimitBytes(), this.s3Options.getSizeLimitBytes(), "export.s3.sizeLimitBytes"
@@ -439,19 +551,33 @@ public class ExportS3Service implements ExportService {
 		);
 	}
 
+	/**
+	 * Opens the object associated with the cached ID, using its exact key.
+	 *
+	 * @param fileId the identifier from the export listing
+	 * @return the S3 response stream, which the caller closes
+	 * @throws FileForFetchNotFoundException if the ID is absent from the cache
+	 * @throws UnexpectedIOException if the S3 read fails
+	 */
 	@Nonnull
 	@Override
 	public InputStream fetchFile(@Nonnull UUID fileId) throws FileForFetchNotFoundException {
-		final FileForFetch file = getFile(fileId)
-			.orElseThrow(() -> new FileForFetchNotFoundException(fileId));
-
-		final String objectKey = fileId + FileUtils.getFileExtension(file.name()).map(it -> "." + it).orElse("");
+		final CachedObject cached;
+		this.filesLock.lock();
+		try {
+			cached = this.cachedObjects.get(fileId);
+			if (cached == null) {
+				throw new FileForFetchNotFoundException(fileId);
+			}
+		} finally {
+			this.filesLock.unlock();
+		}
 
 		try {
 			final long timeout = this.s3Options.getRequestTimeoutInMillis();
 			final GetObjectArgs.Builder getObjectBuilder = GetObjectArgs.builder()
 				.bucket(this.s3Options.getBucketOrThrowException())
-				.object(objectKey);
+				.object(cached.key());
 			final String region = this.s3Options.getRegion();
 			if (isRegionValid(region)) {
 				getObjectBuilder.region(region);
@@ -468,34 +594,58 @@ public class ExportS3Service implements ExportService {
 		}
 	}
 
+	/**
+	 * Removes the export from the cache, invalidates any pending upload for its ID and puts a tombstone in place
+	 * before sending DELETE. On failure it logs the error and lifts the tombstone so a later round can rediscover
+	 * the object. On success the tombstone stays until a complete round started after DELETE omits the key.
+	 *
+	 * @param fileId the export identifier from the cache
+	 * @throws FileForFetchNotFoundException if the ID is absent from the cache
+	 */
 	@Override
 	public void deleteFile(@Nonnull UUID fileId) throws FileForFetchNotFoundException {
-		final FileForFetch file = getFile(fileId)
-			.orElseThrow(() -> new FileForFetchNotFoundException(fileId));
+		final String objectKey;
+		this.filesLock.lock();
+		try {
+			final CachedObject cached = this.cachedObjects.get(fileId);
+			if (cached == null) {
+				throw new FileForFetchNotFoundException(fileId);
+			}
+			objectKey = cached.key();
+			this.tombstones.put(fileId, new Tombstone(objectKey, Long.MAX_VALUE));
+			this.pendingPublications.remove(fileId);
+			removeCachedFile(fileId);
+		} finally {
+			this.filesLock.unlock();
+		}
 
-		final String objectKey = fileId + FileUtils.getFileExtension(file.name()).map(it -> "." + it).orElse("");
-
-		// Remove from cache first
-		if (this.files.remove(file)) {
+		boolean deleted = false;
+		try {
+			final long timeout = this.s3Options.getRequestTimeoutInMillis();
+			final RemoveObjectArgs.Builder removeObjectArgsBuilder = RemoveObjectArgs.builder()
+				.bucket(this.s3Options.getBucketOrThrowException())
+				.object(objectKey);
+			final String region = this.s3Options.getRegion();
+			if (isRegionValid(region)) {
+				removeObjectArgsBuilder.region(region);
+			}
+			this.minioClient.removeObject(removeObjectArgsBuilder.build()).get(timeout, TimeUnit.MILLISECONDS);
+			deleted = true;
+		} catch (Exception e) {
+			log.warn(
+				"Failed to delete S3 object {}, ignoring and keeping cache consistent: {}", objectKey, e.getMessage()
+			);
+		} finally {
+			this.filesLock.lock();
 			try {
-				final long timeout = this.s3Options.getRequestTimeoutInMillis();
-				// If someone else already deleted the object, the operation should be idempotent and not fail
-				final RemoveObjectArgs.Builder removeObjectArgsBuilder = RemoveObjectArgs.builder()
-					.bucket(this.s3Options.getBucketOrThrowException())
-					.object(objectKey);
-				final String region = this.s3Options.getRegion();
-				if (isRegionValid(region)) {
-					removeObjectArgsBuilder.region(region);
+				recordMutation(fileId);
+				if (deleted) {
+					this.tombstones.put(fileId, new Tombstone(objectKey, this.generation));
+				} else {
+					this.tombstones.remove(fileId);
 				}
-				this.minioClient.removeObject(
-					removeObjectArgsBuilder.build()
-				).get(timeout, TimeUnit.MILLISECONDS);
-			} catch (Exception e) {
-				// Ignore remote deletion errors and keep the local cache updated as the file is gone already
-				log.warn(
-					"Failed to delete S3 object {}, ignoring and keeping cache consistent: {}", objectKey,
-					e.getMessage()
-				);
+			} finally {
+				this.filesLock.unlock();
 			}
 		}
 	}
@@ -536,9 +686,8 @@ public class ExportS3Service implements ExportService {
 	 * Purges the exported objects created before the threshold, then the oldest ones until the bucket fits its size
 	 * limit.
 	 *
-	 * Both passes walk a snapshot of the file list, because other callers - a client delete, a removal notification -
-	 * remove files from the live list while the purge waits for S3. Indexing the live list would then run past its
-	 * end, and the pass would stop short of the remaining expired files and of the size trim.
+	 * Both passes walk snapshots because a concurrent delete or reconciliation can shrink the live list while the
+	 * purge waits for S3. A snapshot lets the purge continue through the remaining candidates.
 	 *
 	 * @param thresholdDate files strictly older than this date are removed
 	 */
@@ -605,22 +754,22 @@ public class ExportS3Service implements ExportService {
 	}
 
 	/**
-	 * Stops the periodic purge and refresh, runs one last purge pass and closes the S3 client. A failure of the last
-	 * pass is logged rather than thrown, so that it cannot keep the client open.
+	 * Stops the periodic tasks, releases any initialization waiter, runs one last purge pass and closes the S3 client.
+	 * Setting the closing flag first blocks rounds and upload completions from publishing during the final purge.
+	 * A failed final purge is logged so that the client can still close.
 	 *
-	 * @throws IOException declared by the {@link Closeable} contract; this implementation absorbs the failure
-	 * of every step
+	 * @throws IOException declared by the `Closeable` contract. Failures during resource cleanup are handled here.
 	 */
 	@Override
 	public void close() throws IOException {
-		// Stop purging task
-		IOUtils.closeQuietly(
-			this.purgeTask::close,
-			this.refreshTask::close,
-			() -> {
-				closeIfNotNull(this.notificationIterator);
-			}
-		);
+		this.filesLock.lock();
+		try {
+			this.closing = true;
+		} finally {
+			this.filesLock.unlock();
+		}
+		IOUtils.closeQuietly(this.purgeTask::close, this.reconciliationTask::close);
+		this.initializationFuture.complete(true);
 		// Run final purge - guarded, so that a failing pass cannot keep the S3 client below from being closed
 		purgeFilesLoggingFailure();
 		// Close MinIO client
@@ -679,266 +828,198 @@ public class ExportS3Service implements ExportService {
 	}
 
 	/**
-	 * Loads existing files from the S3 bucket or starts a process to refresh files depending on the state of the notification iterator.
-	 * If the notification iterator is uninitialized, this method initializes it after loading existing files.
-	 * Otherwise, it updates the notification iterator by refreshing files.
+	 * Runs one reconciliation and logs listing and metadata failures without interrupting the periodic schedule.
+	 * A round that starts after {@link #close()} does nothing. Every other round releases initialization waiters when
+	 * it ends, successful or not, so the first one releases them with every export it was able to load.
 	 *
-	 * @return a scheduling hint; implementations commonly return `0`
+	 * @return the jitter to subtract from the next reconciliation delay, in seconds
 	 */
-	private long loadOrRefreshFiles() {
-		if (!this.initializationFuture.isDone()) {
-			loadExistingFiles();
-		}
-		this.notificationIterator = refreshFiles();
-		return this.notificationIterator == null ?
-		    // standard delay - we will fetch all the files again
-			0L :
-			// notification listener is active - we may refresh much faster (each 15 seconds)
-			REFRESH_DELAY_SECONDS - 15
-		;
-	}
-
-	/**
-	 * Loads existing files from S3 bucket by listing objects and reading their metadata.
-	 *
-	 * A transport failure while the listing fetches a page is logged as a warning; the files listed up to that point
-	 * are kept and initialization completes. An S3 error response arrives as a failed result instead, and it is logged
-	 * and skipped like an entry whose metadata cannot be read.
-	 */
-	private void loadExistingFiles() {
-		final String bucket = this.s3Options.getBucketOrThrowException();
-		final String region = this.s3Options.getRegion();
-		final boolean regionSet = isRegionValid(region);
-
+	private long reconcileFiles() {
+		final long roundStart;
+		this.filesLock.lock();
 		try {
-			final ListObjectsArgs.Builder listObjectsBuilder = ListObjectsArgs.builder()
-				.bucket(bucket)
-				.includeUserMetadata(true)
-				.recursive(true);
-			if (regionSet) {
-				listObjectsBuilder.region(region);
+			if (this.closing) {
+				return 0L;
 			}
-
-			final Iterable<Result<Item>> objects = this.minioClient.listObjects(
-				listObjectsBuilder.build()
-			);
-
-			final List<FileForFetch> result = new ArrayList<>(256);
-			// The iterator throws IllegalStateException when a page request fails in transport.
-			// S3 error responses arrive as failed Results and are handled below.
-			final Iterator<Result<Item>> iterator = objects.iterator();
-			while (true) {
-				final Result<Item> itemResult;
-				try {
-					if (!iterator.hasNext()) {
-						break;
-					}
-					itemResult = iterator.next();
-				} catch (IllegalStateException e) {
-					log.warn("S3 listing failed for bucket {}, keeping listed files", bucket, e);
-					break;
-				}
-				try {
-					final Item item = itemResult.get();
-					final Map<String, String> userMetadata = getItemUserMetadata(item, bucket);
-					if (!userMetadata.isEmpty()) {
-						final FileForFetch fileForFetch = parseFileForFetch(userMetadata, item.size());
-						if (fileForFetch != null) {
-							result.add(fileForFetch);
-						}
-					}
-				} catch (Exception e) {
-					log.warn("Failed to load metadata for S3 object, skipping", e);
-				}
-			}
-
-			// Sort by creation date (newest first)
-			result.sort(Comparator.comparing(FileForFetch::created).reversed());
-			this.files = new CopyOnWriteArrayList<>(result);
-			this.initializationFuture.complete(true);
-
+			roundStart = ++this.generation;
+			this.reconciling = true;
+		} finally {
+			this.filesLock.unlock();
+		}
+		final MetadataReadFailures metadataFailures = new MetadataReadFailures();
+		try {
+			reconcileBucket(roundStart, metadataFailures);
+			this.previousRoundFailed = false;
 		} catch (Exception e) {
-			log.error("Failed to load existing files from S3", e);
-			this.initializationFuture.completeExceptionally(e);
-		}
-	}
-
-	/**
-	 * Classifies the S3 event name by the cache operation it triggers.
-	 * The subscription uses `*` wildcards. The server sends only concrete event names such as
-	 * `s3:ObjectCreated:Put` and `s3:ObjectRemoved:Delete`, so classification matches name prefixes.
-	 * The `s3:` qualifier is optional because AWS S3 event records omit it, as in `ObjectCreated:Put`.
-	 *
-	 * @param eventName the S3 event name, which may be `null`
-	 * @return the cache operation to perform, or `IGNORE` for a missing or unrecognized event name
-	 */
-	@Nonnull
-	static NotificationKind classifyNotification(@Nullable String eventName) {
-		if (eventName == null) {
-			return NotificationKind.IGNORE;
-		}
-		final int nameStart = eventName.startsWith("s3:") ? "s3:".length() : 0;
-		if (eventName.startsWith(OBJECT_CREATED_PREFIX, nameStart)) {
-			return NotificationKind.CREATE_OR_UPDATE;
-		}
-		if (eventName.startsWith(OBJECT_REMOVED_PREFIX, nameStart)) {
-			return NotificationKind.REMOVE;
-		}
-		return NotificationKind.IGNORE;
-	}
-
-	/**
-	 * Starts background listener that consumes S3 bucket notifications and updates local cache.
-	 * The listener auto-reconnects on failures after ~1 minute.
-	 */
-	@Nullable
-	private CloseableIterator<Result<NotificationRecords>> refreshFiles() {
-		try {
-			final CloseableIterator<Result<NotificationRecords>> iterator = getNotificationIterator();
-			while (iterator.hasNext()) {
-				final Result<NotificationRecords> res = iterator.next();
-				final NotificationRecords records = res.get();
-				if (records == null || records.events() == null) {
-					continue;
-				}
-				for (final Event event : records.events()) {
-					final Event.Object object = event.object();
-					final String objectKey = object == null ? null : object.key();
-					if (objectKey == null) {
-						continue;
-					}
-					final NotificationKind kind = classifyNotification(event.eventName());
-					if (kind == NotificationKind.REMOVE) {
-						onObjectRemoved(objectKey);
-					} else if (kind == NotificationKind.CREATE_OR_UPDATE) {
-						onObjectCreatedOrUpdated(objectKey);
-					}
-				}
+			final String message = ExceptionUtils.unwrapCompletionWrappers(e) instanceof ErrorResponseException ?
+				"Failed to load metadata for S3 object listing in bucket {}, keeping listed files" :
+				"S3 listing failed for bucket {}, keeping listed files";
+			if (this.previousRoundFailed) {
+				log.debug(message, this.s3Options.getBucket(), e);
+			} else {
+				log.warn(message, this.s3Options.getBucket(), e);
 			}
-			return iterator;
-		} catch (Exception ex) {
-			// backend probably doesn't support listening to notifications
-			IOUtils.closeQuietly(() -> closeIfNotNull(this.notificationIterator));
-			return null;
-		}
-	}
-
-	/**
-	 * Retrieves an iterator for listening to S3 bucket notifications.
-	 * This method returns an existing iterator if it is already initialized.
-	 * If no iterator exists, a new one is created for listening to notification events
-	 * such as object creation or removal within the bucket.
-	 *
-	 * The iterator utilizes the MinIO client to connect to the S3 bucket and
-	 * listen to notification events in real-time. It supports specific
-	 * configuration such as bucket name and region, which are retrieved
-	 * from the associated S3 options.
-	 *
-	 * @return a non-null {@link CloseableIterator} of {@link Result} containing
-	 * {@link NotificationRecords}. Each result corresponds to an S3 bucket
-	 * notification.
-	 * @throws Exception if an error occurs while initializing the iterator
-	 *                   or setting up the connection to the bucket.
-	 */
-	@Nonnull
-	private CloseableIterator<Result<NotificationRecords>> getNotificationIterator() throws Exception {
-		final CloseableIterator<Result<NotificationRecords>> existingIterator = this.notificationIterator;
-		if (existingIterator == null) {
-			final String bucket = this.s3Options.getBucketOrThrowException();
-			final String region = this.s3Options.getRegion();
-			final boolean regionSet = isRegionValid(region);
-
-			final ListenBucketNotificationArgs.Builder args = ListenBucketNotificationArgs.builder()
-				.bucket(bucket)
-				.events(
-					new String[]{
-						EventType.OBJECT_CREATED_ANY.toString(),
-						EventType.OBJECT_REMOVED_ANY.toString()
-					}
-				);
-			if (regionSet) {
-				args.region(region);
+			this.previousRoundFailed = true;
+			if (e instanceof InterruptedException) {
+				Thread.currentThread().interrupt();
 			}
-			final CloseableIterator<Result<NotificationRecords>> newIterator =
-				this.minioClient.listenBucketNotification(args.build());
-			this.notificationIterator = newIterator;
-			return newIterator;
-		} else {
-			return existingIterator;
-		}
-	}
-
-	/**
-	 * Handles object removal notification by removing corresponding entry from cache. The removal holds `filesLock`,
-	 * so it is serialized with cache upserts.
-	 *
-	 * @param objectKey the S3 object key, which is the file ID followed by the file extension, if any; when the key
-	 *                  without its extension is not a UUID, the cache stays unchanged
-	 */
-	private void onObjectRemoved(@Nonnull String objectKey) {
-		try {
-			final int dot = objectKey.lastIndexOf('.');
-			final String uuidStr = dot > 0 ? objectKey.substring(0, dot) : objectKey;
-			final UUID fileId = UUID.fromString(uuidStr);
+		} finally {
+			logMetadataReadFailures(metadataFailures);
 			this.filesLock.lock();
 			try {
-				this.files.removeIf(file -> file.fileId().equals(fileId));
+				this.reconciling = false;
+				this.lastMutations.clear();
 			} finally {
 				this.filesLock.unlock();
 			}
-		} catch (Exception e) {
-			log.debug("Failed to remove cache entry for object key {}", objectKey, e);
+			this.initializationFuture.complete(true);
 		}
+		return ThreadLocalRandom.current().nextLong(RECONCILIATION_JITTER_SECONDS + 1L);
 	}
 
 	/**
-	 * Handles the creation or update of an object in the S3 bucket. This method retrieves
-	 * the object's metadata and updates a local cache to reflect the current state of the object.
-	 * If metadata is invalid or an error occurs during processing, no updates are made to the cache.
+	 * Logs one summary per affected round and starts a new warning series after a round without failed reads.
 	 *
-	 * @param objectKey the key of the object within the S3 bucket; must not be null
+	 * @param failures failed metadata reads accumulated during the current round
 	 */
-	private void onObjectCreatedOrUpdated(@Nonnull String objectKey) {
-		try {
-			final String bucket = this.s3Options.getBucketOrThrowException();
-			final String region = this.s3Options.getRegion();
-			final long timeout = this.s3Options.getRequestTimeoutInMillis();
+	private void logMetadataReadFailures(@Nonnull MetadataReadFailures failures) {
+		if (failures.count > 0) {
+			final String message = "S3 metadata read failures in bucket {} (count {}, example key {})";
+			if (this.previousRoundHadMetadataFailures) {
+				log.debug(message, this.s3Options.getBucket(), failures.count, failures.exampleKey);
+			} else {
+				log.warn(message, this.s3Options.getBucket(), failures.count, failures.exampleKey);
+			}
+		}
+		this.previousRoundHadMetadataFailures = failures.count > 0;
+	}
 
-			final StatObjectArgs.Builder statObjectArgsBuilder = StatObjectArgs.builder()
+	/**
+	 * Applies observations as pages arrive. Reaching the final page is required before checking any
+	 * cached key for absence or forgetting observations of objects that have left the listing.
+	 *
+	 * @param roundStart the generation reserved before the first page request
+	 * @param metadataFailures collects failed reads for the round summary
+	 * @throws Exception if a page request, decoding or continuation token fails
+	 */
+	private void reconcileBucket(long roundStart, @Nonnull MetadataReadFailures metadataFailures) throws Exception {
+		final Set<String> seenKeys = CollectionUtils.createHashSet(this.files.size());
+		final Set<String> seenTokens = CollectionUtils.createHashSet(4);
+		final String bucket = this.s3Options.getBucketOrThrowException();
+		final String region = this.s3Options.getRegion();
+		final long timeout = this.s3Options.getRequestTimeoutInMillis();
+		String continuationToken = null;
+		do {
+			final ListObjectsV2Args.Builder args = ListObjectsV2Args.builder()
 				.bucket(bucket)
-				.object(objectKey);
+				.encodingType("url")
+				.includeUserMetadata(true)
+				.continuationToken(continuationToken);
 			if (isRegionValid(region)) {
-				statObjectArgsBuilder.region(region);
+				args.region(region);
 			}
-			final StatObjectResponse stat = this.minioClient.statObject(statObjectArgsBuilder.build())
-				.get(timeout, TimeUnit.MILLISECONDS);
-			final Map<String, String> userMetadata = toUserMetadataMap(stat.headers());
-			final FileForFetch file = parseFileForFetch(userMetadata, stat.size());
-			if (file == null) {
-				return;
+			final ListBucketResultV2 page = this.minioClient.listObjectsV2(args.build())
+				.get(timeout, TimeUnit.MILLISECONDS).result();
+			for (final Item item : page.contents()) {
+				item.setEncodingType(page.encodingType());
+				final String key = item.objectName();
+				final UUID fileId = fileIdFromKey(key);
+				if (fileId != null) {
+					// Only keys with a file ID are ever looked up, so other objects in the bucket cannot grow the set.
+					seenKeys.add(key);
+					reconcileListedObject(roundStart, fileId, key, item, metadataFailures);
+				}
 			}
-			upsertCachedFile(file);
-		} catch (Exception e) {
-			log.debug("Failed to refresh cache entry for object key {}", objectKey, e);
-		}
-	}
+			continuationToken = page.nextContinuationToken();
+			if (!page.isTruncated()) {
+				break;
+			}
+			if (continuationToken == null || continuationToken.isBlank() || !seenTokens.add(continuationToken)) {
+				throw new IOException("S3 returned a truncated listing with a missing or repeated continuation token.");
+			}
+		} while (true);
 
-	/**
-	 * Replaces the cached entry with the same file ID in place, or adds a new entry at the front of the cache. Either
-	 * way the cache changes in a single copy-on-write step, so that lock-free readers never miss a cached export and
-	 * a refreshed export keeps its position in the newest-first order.
-	 *
-	 * @param file the entry to cache
-	 */
-	private void upsertCachedFile(@Nonnull FileForFetch file) {
+		removeMissingFiles(roundStart, seenKeys);
 		this.filesLock.lock();
 		try {
-			final CopyOnWriteArrayList<FileForFetch> current = this.files;
-			// FileForFetch equality compares the file ID only
-			if (current.contains(file)) {
-				current.replaceAll(existing -> existing.fileId().equals(file.fileId()) ? file : existing);
-			} else {
-				current.addFirst(file);
+			this.nonExports.keySet().removeIf(key -> !seenKeys.contains(key));
+			this.tombstones.values().removeIf(
+				tombstone -> tombstone.finishedAt() < roundStart && !seenKeys.contains(tombstone.key())
+			);
+		} finally {
+			this.filesLock.unlock();
+		}
+	}
+
+	/**
+	 * Applies one listed object whose key carries a file ID. The object is skipped when its ETag equals the ETag cached
+	 * for the same key or the one remembered for a non-export. Otherwise the inline listing metadata is parsed, and a
+	 * HEAD is read when the listing has none, or when the inline metadata fails for the exact cached key. The result
+	 * upserts the export or remembers a non-export; the cached entry is evicted only after a HEAD showed it invalid.
+	 * A failed HEAD leaves the entry and its ETag untouched, so the next round reads the object again.
+	 *
+	 * @param roundStart the generation reserved before listing
+	 * @param fileId the candidate export identifier extracted from the key
+	 * @param key the exact object key returned by S3
+	 * @param item the listing item containing the fingerprint and any inline metadata
+	 * @param metadataFailures collects failed reads for the round summary
+	 * @throws InterruptedException if waiting for metadata is interrupted
+	 */
+	private void reconcileListedObject(
+		long roundStart, @Nonnull UUID fileId, @Nonnull String key, @Nonnull Item item,
+		@Nonnull MetadataReadFailures metadataFailures
+	) throws InterruptedException {
+		final String listedEtag = normalizeEtag(item.etag());
+		final boolean cachedKey;
+		this.filesLock.lock();
+		try {
+			if (!canApplyObservation(fileId, roundStart)) {
+				return;
+			}
+			final CachedObject cached = this.cachedObjects.get(fileId);
+			cachedKey = matchesCachedKey(cached, key);
+			final boolean cachedVersion =
+				cachedKey && listedEtag != null && listedEtag.equals(cached.etag());
+			if (cachedVersion || (listedEtag != null && listedEtag.equals(this.nonExports.get(key)))) {
+				return;
+			}
+		} finally {
+			this.filesLock.unlock();
+		}
+
+		final Map<String, String> inlineMetadata = item.userMetadata();
+		final boolean hasInlineMetadata = hasInlineMetadata(inlineMetadata);
+		FileForFetch file = hasInlineMetadata ?
+			parseFileForFetch(key, fileId, normalizeMetadataNames(inlineMetadata), item.size()) : null;
+		String etag = listedEtag;
+		final boolean readHead = !hasInlineMetadata || (file == null && cachedKey);
+		if (readHead) {
+			final StatObjectResponse stat;
+			try {
+				stat = statObject(key);
+			} catch (Exception e) {
+				metadataFailures.record(key);
+				log.debug("Failed to get user metadata for S3 object: {}", key, e);
+				if (e instanceof InterruptedException interrupted) {
+					throw interrupted;
+				}
+				return;
+			}
+			file = parseFileForFetch(key, fileId, toUserMetadataMap(stat.headers()), stat.size());
+			etag = normalizeEtag(stat.etag());
+		}
+
+		this.filesLock.lock();
+		try {
+			if (canApplyObservation(fileId, roundStart)) {
+				if (file == null) {
+					if (readHead) {
+						removeInvalidCachedFile(fileId, key);
+					}
+					this.nonExports.put(key, etag);
+				} else {
+					upsertCachedFile(file, new CachedObject(key, etag));
+				}
 			}
 		} finally {
 			this.filesLock.unlock();
@@ -946,42 +1027,240 @@ public class ExportS3Service implements ExportService {
 	}
 
 	/**
-	 * Retrieves the user-defined metadata for the specified S3 object. If the object already contains
-	 * user metadata, it is returned directly. Otherwise, performs a metadata lookup using the S3 client.
+	 * Checks whether a listing supplied metadata that can be parsed without a HEAD request.
 	 *
-	 * @param item   the S3 object item for which metadata is to be retrieved; must not be null
-	 * @param bucket the name of the S3 bucket containing the object; must not be null
-	 * @return a map containing the user-defined metadata for the specified S3 object;
-	 * returns an empty map if metadata cannot be retrieved
+	 * @param metadata the map returned by the listing item
+	 * @return whether the map contains any metadata
+	 */
+	static boolean hasInlineMetadata(@Nullable Map<String, String> metadata) {
+		return metadata != null && !metadata.isEmpty();
+	}
+
+	/**
+	 * Checks omitted keys with HEAD, evicting only when S3 confirms object-level absence and the observation is
+	 * still current under the cache lock.
+	 *
+	 * @param roundStart the generation reserved before listing
+	 * @param seenKeys every key carrying a file ID that the complete listing returned
+	 * @throws InterruptedException if waiting for a confirming HEAD is interrupted
+	 */
+	private void removeMissingFiles(long roundStart, @Nonnull Set<String> seenKeys) throws InterruptedException {
+		final Map<UUID, CachedObject> candidates;
+		this.filesLock.lock();
+		try {
+			candidates = new HashMap<>(this.cachedObjects);
+		} finally {
+			this.filesLock.unlock();
+		}
+		for (final Map.Entry<UUID, CachedObject> candidate : candidates.entrySet()) {
+			final UUID fileId = candidate.getKey();
+			final String key = candidate.getValue().key();
+			if (seenKeys.contains(key) || !isConfirmedAbsent(key)) {
+				continue;
+			}
+			this.filesLock.lock();
+			try {
+				if (canApplyObservation(fileId, roundStart)) {
+					removeCachedFile(fileId);
+				}
+			} finally {
+				this.filesLock.unlock();
+			}
+		}
+	}
+
+	/**
+	 * Asks S3 with a HEAD whether an object a complete listing omitted is really gone.
+	 *
+	 * @param key the exact cached key to check
+	 * @return true only when S3 answered `NoSuchKey`; false when the object exists or the request failed otherwise,
+	 * because a denied or failed request does not prove absence
+	 * @throws InterruptedException if waiting for the response is interrupted
+	 */
+	private boolean isConfirmedAbsent(@Nonnull String key) throws InterruptedException {
+		try {
+			statObject(key);
+			return false;
+		} catch (InterruptedException e) {
+			throw e;
+		} catch (Exception e) {
+			// For an object HEAD, the SDK translates a bodyless 404 to NoSuchKey.
+			if (!(ExceptionUtils.unwrapCompletionWrappers(e) instanceof ErrorResponseException error) ||
+				error.response().code() != 404 || !"NoSuchKey".equals(error.errorResponse().code())) {
+				log.debug("Could not confirm absence of S3 object {}", key, e);
+				return false;
+			}
+			return true;
+		}
+	}
+
+	/**
+	 * Issues a timeout-bounded request for object metadata.
+	 *
+	 * @param key the exact S3 key to check
+	 * @return the HEAD response, including the metadata, size and ETag of the same version
+	 * @throws Exception if the request fails, expires or is interrupted
 	 */
 	@Nonnull
-	private Map<String, String> getItemUserMetadata(
-		@Nonnull Item item,
-		@Nonnull String bucket
-	) {
-		try {
-			final String region = this.s3Options.getRegion();
-			final long timeout = this.s3Options.getRequestTimeoutInMillis();
-			final Map<String, String> userMetadata;
-			if (item.userMetadata() != null && !item.userMetadata().isEmpty()) {
-				userMetadata = normalizeMetadataNames(item.userMetadata());
-			} else {
-				final StatObjectArgs.Builder statObjectArgsBuilder = StatObjectArgs.builder()
-					.bucket(bucket)
-					.object(item.objectName());
-				if (isRegionValid(region)) {
-					statObjectArgsBuilder.region(region);
-				}
-				final StatObjectResponse statObjectResponse = this.minioClient.statObject(
-					statObjectArgsBuilder.build()
-				).get(timeout, TimeUnit.MILLISECONDS);
-				userMetadata = toUserMetadataMap(statObjectResponse.headers());
-			}
-			return userMetadata;
-		} catch (Exception e) {
-			log.error("Failed to get user metadata for S3 object: {}", item.objectName(), e);
-			return Map.of();
+	private StatObjectResponse statObject(@Nonnull String key) throws Exception {
+		final StatObjectArgs.Builder args = StatObjectArgs.builder()
+			.bucket(this.s3Options.getBucketOrThrowException())
+			.object(key);
+		final String region = this.s3Options.getRegion();
+		if (isRegionValid(region)) {
+			args.region(region);
 		}
+		return this.minioClient.statObject(args.build())
+			.get(this.s3Options.getRequestTimeoutInMillis(), TimeUnit.MILLISECONDS);
+	}
+
+	/**
+	 * Checks whether a round may apply an observation, with filesLock held.
+	 *
+	 * @param fileId the export that would be affected
+	 * @param roundStart the generation reserved before listing
+	 * @return false while the service is closing or the ID is tombstoned, or when a cache mutation of the ID is newer
+	 * than the round start; true otherwise
+	 */
+	private boolean canApplyObservation(@Nonnull UUID fileId, long roundStart) {
+		return !this.closing && !this.tombstones.containsKey(fileId) &&
+			this.lastMutations.getOrDefault(fileId, 0L) < roundStart;
+	}
+
+	/**
+	 * Advances the cache generation under filesLock and retains the change while a round could observe older data.
+	 *
+	 * @param fileId the export whose cache entry or deletion state changed
+	 */
+	private void recordMutation(@Nonnull UUID fileId) {
+		this.generation++;
+		if (this.reconciling) {
+			this.lastMutations.put(fileId, this.generation);
+		}
+	}
+
+	/**
+	 * Registers an upload before its PUT. This lets a delete invalidate the upload even if its tombstone is retired
+	 * before the PUT completes.
+	 *
+	 * @param fileId the ID allocated to the upload handle
+	 * @return the token for this PUT, or null if the ID is tombstoned or the service is closing
+	 */
+	@Nullable
+	private Object beginPublication(@Nonnull UUID fileId) {
+		this.filesLock.lock();
+		try {
+			if (this.closing || this.tombstones.containsKey(fileId)) {
+				return null;
+			}
+			final Object publication = new Object();
+			this.pendingPublications.put(fileId, publication);
+			return publication;
+		} finally {
+			this.filesLock.unlock();
+		}
+	}
+
+	/**
+	 * Adds the uploaded export while its token is current and the service is open.
+	 *
+	 * @param publication the token obtained before PUT, or null when publication was blocked
+	 * @param file the descriptor built from the upload inputs
+	 * @param key the exact key sent to PUT
+	 * @param etag the ETag returned by PUT, if supplied
+	 */
+	private void publishFile(
+		@Nullable Object publication, @Nonnull FileForFetch file, @Nonnull String key, @Nullable String etag
+	) {
+		if (publication == null) {
+			return;
+		}
+		this.filesLock.lock();
+		try {
+			if (!this.closing && this.pendingPublications.get(file.fileId()) == publication) {
+				upsertCachedFile(file, new CachedObject(key, normalizeEtag(etag)));
+			}
+		} finally {
+			this.filesLock.unlock();
+		}
+	}
+
+	/**
+	 * Checks whether the key belongs to this cached descriptor, including its extension.
+	 *
+	 * @param cached the fingerprint for the candidate file ID, or null when absent
+	 * @param key the key of the observation
+	 * @return whether the observation is for the cached object's exact key
+	 */
+	private static boolean matchesCachedKey(@Nullable CachedObject cached, @Nonnull String key) {
+		return cached != null && key.equals(cached.key());
+	}
+
+	/**
+	 * Evicts a cached export when HEAD has shown that its exact key no longer identifies it, with filesLock held.
+	 *
+	 * @param fileId the candidate file ID extracted from the key
+	 * @param key the key checked by HEAD
+	 */
+	private void removeInvalidCachedFile(@Nonnull UUID fileId, @Nonnull String key) {
+		if (matchesCachedKey(this.cachedObjects.get(fileId), key)) {
+			removeCachedFile(fileId);
+		}
+	}
+
+	/**
+	 * Releases the token after a PUT completes or fails to start.
+	 *
+	 * @param fileId the ID allocated to the upload handle
+	 * @param publication the token obtained before PUT, or null when publication was blocked
+	 */
+	private void endPublication(@Nonnull UUID fileId, @Nullable Object publication) {
+		if (publication == null) {
+			return;
+		}
+		this.filesLock.lock();
+		try {
+			this.pendingPublications.remove(fileId, publication);
+		} finally {
+			this.filesLock.unlock();
+		}
+	}
+
+	/**
+	 * Updates a cached export in place or inserts a new one by descending creation time, with filesLock held.
+	 *
+	 * @param file the export descriptor readers see
+	 * @param object the key and ETag of the same observation
+	 */
+	private void upsertCachedFile(@Nonnull FileForFetch file, @Nonnull CachedObject object) {
+		// FileForFetch equality compares the file ID only.
+		final int existingIndex = this.files.indexOf(file);
+		if (existingIndex >= 0) {
+			this.files.set(existingIndex, file);
+		} else {
+			int index = 0;
+			for (final FileForFetch existing : this.files) {
+				if (file.created().isAfter(existing.created())) {
+					break;
+				}
+				index++;
+			}
+			this.files.add(index, file);
+		}
+		this.cachedObjects.put(file.fileId(), object);
+		this.nonExports.remove(object.key());
+		recordMutation(file.fileId());
+	}
+
+	/**
+	 * Removes a cached export and its fingerprint, recording the mutation under `filesLock`.
+	 *
+	 * @param fileId the identifier affected by the removal
+	 */
+	private void removeCachedFile(@Nonnull UUID fileId) {
+		this.files.removeIf(file -> file.fileId().equals(fileId));
+		this.cachedObjects.remove(fileId);
+		recordMutation(fileId);
 	}
 
 	/**
@@ -1085,18 +1364,6 @@ public class ExportS3Service implements ExportService {
 	}
 
 	/**
-	 * Cache operation associated with an S3 notification.
-	 */
-	enum NotificationKind {
-		/** Adds or updates the cached entry for the object. */
-		CREATE_OR_UPDATE,
-		/** Removes the cached entry for the object. */
-		REMOVE,
-		/** Leaves the cache untouched. */
-		IGNORE
-	}
-
-	/**
 	 * An implementation of OutputStream that writes data to a temporary file and uploads it to an S3-compatible storage
 	 * upon stream closure. This class is designed to facilitate stream-based file uploads while managing metadata and
 	 * ensuring temporary file cleanup.
@@ -1106,10 +1373,9 @@ public class ExportS3Service implements ExportService {
 	 *
 	 * Thread Safety: This class is not thread-safe, and instances should not be shared between threads.
 	 */
-	private static final class S3UploadOutputStream extends OutputStream {
+	private final class S3UploadOutputStream extends OutputStream {
 		private final OutputStream delegate;
 		private final Path path;
-		private final MinioAsyncClient minioClient;
 		private final String bucket;
 		private final String region;
 		private final String objectKey;
@@ -1123,9 +1389,26 @@ public class ExportS3Service implements ExportService {
 		private final CompletableFuture<FileForFetch> fileForFetchFuture;
 		private boolean closed;
 
+		/**
+		 * Opens the temporary file and captures the inputs for the eventual PUT.
+		 *
+		 * @param tempFilePath the local staging file
+		 * @param bucket the destination bucket
+		 * @param region the request region, when explicitly configured
+		 * @param objectKey the exact destination key
+		 * @param contentType the media type sent on upload
+		 * @param userMetadata the metadata stored with the object
+		 * @param fileId the export ID associated with the PUT
+		 * @param fileName the requested name for the descriptor
+		 * @param description optional description for the descriptor
+		 * @param created the creation timestamp recorded before writing
+		 * @param originTags optional origin tags for the descriptor
+		 * @param fileForFetchFuture the future completed when the upload finishes, whether or not the export
+		 * entered the cache
+		 * @throws UnexpectedIOException if the temporary stream cannot be opened
+		 */
 		S3UploadOutputStream(
 			@Nonnull Path tempFilePath,
-			@Nonnull MinioAsyncClient minioClient,
 			@Nonnull String bucket,
 			@Nullable String region,
 			@Nonnull String objectKey,
@@ -1155,7 +1438,6 @@ public class ExportS3Service implements ExportService {
 				);
 			}
 			this.path = tempFilePath;
-			this.minioClient = minioClient;
 			this.bucket = bucket;
 			this.region = region;
 			this.objectKey = objectKey;
@@ -1228,6 +1510,11 @@ public class ExportS3Service implements ExportService {
 			return true;
 		}
 
+		/**
+		 * Closes the staging stream and initiates an asynchronous PUT. When the upload finishes, the upload future
+		 * receives the descriptor or the request failure. A successful upload adds the export to the cache first,
+		 * unless the service is closing or the file was deleted in the meantime.
+		 */
 		@Override
 		public void close() {
 			if (this.closed) {
@@ -1235,6 +1522,7 @@ public class ExportS3Service implements ExportService {
 			}
 			this.closed = true;
 
+			final Object publication = beginPublication(this.fileId);
 			try {
 				// Ensure all buffered content is written to temporary file
 				this.delegate.close();
@@ -1254,9 +1542,9 @@ public class ExportS3Service implements ExportService {
 				}
 
 				// Start async upload, complete the future and clean resources on completion
-				this.minioClient
+				ExportS3Service.this.minioClient
 					.putObject(putObjectArgsBuilder.build())
-					.whenComplete((ignored, throwable) -> {
+					.whenComplete((response, throwable) -> {
 						try {
 							if (throwable == null) {
 								final FileForFetch fileForFetch = new FileForFetch(
@@ -1268,6 +1556,7 @@ public class ExportS3Service implements ExportService {
 									this.created,
 									this.originTags
 								);
+								publishFile(publication, fileForFetch, this.objectKey, response.etag());
 								this.fileForFetchFuture.complete(fileForFetch);
 							} else {
 								log.error("Failed to upload file to S3: {}", this.objectKey, throwable);
@@ -1279,6 +1568,7 @@ public class ExportS3Service implements ExportService {
 								this.fileForFetchFuture.completeExceptionally(exception);
 							}
 						} finally {
+							endPublication(this.fileId, publication);
 							// Close the upload stream and delete temporary file
 							IOUtils.closeQuietly(
 								bis::close,
@@ -1287,6 +1577,7 @@ public class ExportS3Service implements ExportService {
 						}
 					});
 			} catch (Exception e) {
+				endPublication(this.fileId, publication);
 				log.error("Failed to initiate upload to S3: {}", this.objectKey, e);
 				final UnexpectedIOException exception = new UnexpectedIOException(
 					"Failed to upload file to S3: " + e.getMessage(),

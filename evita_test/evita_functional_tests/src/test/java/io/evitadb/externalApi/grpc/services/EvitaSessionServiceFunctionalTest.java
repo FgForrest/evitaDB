@@ -29,6 +29,7 @@ import com.google.protobuf.Int64Value;
 import com.google.protobuf.StringValue;
 import com.linecorp.armeria.client.grpc.GrpcClientBuilder;
 import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.exception.TemporalDataNotAvailableException;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.QueryConstraints;
 import io.evitadb.api.query.filter.AttributeSpecialValue;
@@ -64,6 +65,7 @@ import io.evitadb.externalApi.grpc.TestGrpcClientBuilderCreator;
 import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
 import io.evitadb.externalApi.grpc.generated.*;
 import io.evitadb.externalApi.grpc.query.QueryConverter;
+import io.evitadb.externalApi.grpc.requestResponse.ErrorInfoConverter;
 import io.evitadb.externalApi.grpc.testUtils.SessionInitializer;
 import io.evitadb.externalApi.grpc.testUtils.TestDataProvider;
 import io.evitadb.externalApi.grpc.utils.QueryUtil;
@@ -79,6 +81,7 @@ import io.evitadb.test.extension.DataCarrier;
 import io.evitadb.test.extension.EvitaParameterResolver;
 import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.VersionUtils.SemVer;
+import io.grpc.Status.Code;
 import io.grpc.StatusRuntimeException;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.AfterEach;
@@ -87,6 +90,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.opentest4j.AssertionFailedError;
 
 import javax.annotation.Nonnull;
@@ -1809,6 +1814,30 @@ class EvitaSessionServiceFunctionalTest {
 		assertThrows(StatusRuntimeException.class, executableFail);
 	}
 
+	/**
+	 * Checks that an invalid close request leaves the write session available to its caller.
+	 *
+	 * @param clientBuilder the builder for clients connected to the server
+	 */
+	@Test
+	@UseDataSet(GRPC_THOUSAND_PRODUCTS)
+	@DisplayName("An unknown commit behaviour leaves the session open")
+	void shouldKeepSessionOpenWhenCloseCommitBehaviourIsUnknown(@Nonnull GrpcClientBuilder clientBuilder) {
+		final EvitaSessionServiceGrpc.EvitaSessionServiceBlockingStub service =
+			clientBuilder.build(EvitaSessionServiceGrpc.EvitaSessionServiceBlockingStub.class);
+		SessionInitializer.setSession(clientBuilder, GrpcSessionType.READ_WRITE, false);
+
+		final StatusRuntimeException failure = assertThrows(
+			StatusRuntimeException.class,
+			() -> service.close(GrpcCloseRequest.newBuilder().setCommitBehaviourValue(99).build())
+		);
+		assertEquals(Code.INVALID_ARGUMENT, failure.getStatus().getCode());
+		assertTrue(service.getCatalogSchema(GrpcGetCatalogSchemaRequest.getDefaultInstance()).hasCatalogSchema());
+		assertDoesNotThrow(() -> service.close(
+			GrpcCloseRequest.newBuilder().setCommitBehaviour(GrpcCommitBehavior.WAIT_FOR_CHANGES_VISIBLE).build()
+		));
+	}
+
 	@Test
 	@UseDataSet(GRPC_THOUSAND_PRODUCTS)
 	@DisplayName("Should not be able to mutate entity with read-only session")
@@ -3105,6 +3134,45 @@ class EvitaSessionServiceFunctionalTest {
 			assertTrue(capture.getIndex().getValue() >= previousIndex);
 			previousIndex = capture.getIndex().getValue();
 		}
+	}
+
+	/**
+	 * A time frame with no retained history reports the oldest known timestamp in both directions.
+	 *
+	 * @param forward whether to use the forward pagination RPC
+	 * @param clientBuilder the builder for clients connected to the server
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = {false, true})
+	@UseDataSet(GRPC_THOUSAND_PRODUCTS)
+	@Tag(CDC)
+	@DisplayName("A mutation history page reports the oldest data when its upper bound predates the catalog")
+	void shouldReportOldestDataWhenHistoryPagePredatesCatalog(
+		boolean forward, @Nonnull GrpcClientBuilder clientBuilder
+	) {
+		SessionInitializer.setSession(clientBuilder, GrpcSessionType.READ_ONLY);
+		final EvitaSessionServiceGrpc.EvitaSessionServiceBlockingStub service =
+			clientBuilder.build(EvitaSessionServiceGrpc.EvitaSessionServiceBlockingStub.class);
+		final OffsetDateTime to = OffsetDateTime.now().minusDays(1);
+		final GetMutationsHistoryPageRequest request = GetMutationsHistoryPageRequest.newBuilder()
+			.setTimeFrame(EvitaDataTypesConverter.toGrpcDateTimeRange(DateTimeRange.until(to)))
+			.build();
+
+		final StatusRuntimeException failure = assertThrows(
+			StatusRuntimeException.class, () -> {
+				if (forward) {
+					service.getMutationsHistoryPageForward(request);
+				} else {
+					service.getMutationsHistoryPage(request);
+				}
+			}
+		);
+		assertEquals(Code.INVALID_ARGUMENT, failure.getStatus().getCode());
+		final TemporalDataNotAvailableException historyError = assertInstanceOf(
+			TemporalDataNotAvailableException.class, ErrorInfoConverter.toTypedException(failure)
+		);
+		assertNotNull(historyError.getOffsetDateTime());
+		assertTrue(historyError.getOffsetDateTime().isAfter(to));
 	}
 
 	@Test

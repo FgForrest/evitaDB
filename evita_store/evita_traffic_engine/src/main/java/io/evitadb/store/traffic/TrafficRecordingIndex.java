@@ -54,7 +54,6 @@ import java.io.Serial;
 import java.io.Serializable;
 import java.time.OffsetDateTime;
 import java.util.*;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
@@ -80,15 +79,12 @@ public class TrafficRecordingIndex implements
 	private final TransactionalMap<UUID, Long> sessionIdIndex;
 	private final TransactionalMap<Long, SessionDescriptor> sessionUuidIndex;
 	private final TransactionalObjectBPlusTree<Long, Long> sessionSequenceOrderIndex;
-	private final TransactionalObjectBPlusTree<OffsetDateTime, Long> sessionCreationIndex;
-	private final TransactionalObjectBPlusTree<Integer, Long> sessionDurationIndex;
-	private final TransactionalObjectBPlusTree<Integer, Long> sessionFetchCountIndex;
-	private final TransactionalObjectBPlusTree<Integer, Long> sessionBytesFetchedIndex;
+	private final TransactionalObjectBPlusTree<SessionCreation, Long> sessionCreationIndex;
+	private final TransactionalObjectBPlusTree<SessionValue, Long> sessionDurationIndex;
+	private final TransactionalObjectBPlusTree<SessionValue, Long> sessionBytesFetchedIndex;
 	private final TransactionalObjectBPlusTree<Label, TransactionalObjectBPlusTree<Long, Long>> labelIndex;
 	private final TransactionalObjectBPlusTree<Label, TransactionalObjectBPlusTree<Long, Long>> stringLabelIndex;
 	private final TransactionalMap<TrafficRecordingType, TransactionalObjectBPlusTree<Long, Long>> sessionRecordingTypeIndex;
-	private final AtomicLong sessionBeingIndexed;
-	private final Deque<Long> sessionsToRemove;
 
 	/**
 	 * Converts an iterator of Long values into a PersistentLongRoaringBitmap by adding each element from the iterator
@@ -134,10 +130,9 @@ public class TrafficRecordingIndex implements
 		this.sessionIdIndex = new TransactionalMap<>(CollectionUtils.createHashMap(1_024));
 		this.sessionUuidIndex = new TransactionalMap<>(CollectionUtils.createHashMap(1_024));
 		this.sessionSequenceOrderIndex = new TransactionalObjectBPlusTree<>(Long.class, Long.class);
-		this.sessionCreationIndex = new TransactionalObjectBPlusTree<>(OffsetDateTime.class, Long.class);
-		this.sessionDurationIndex = new TransactionalObjectBPlusTree<>(Integer.class, Long.class);
-		this.sessionFetchCountIndex = new TransactionalObjectBPlusTree<>(Integer.class, Long.class);
-		this.sessionBytesFetchedIndex = new TransactionalObjectBPlusTree<>(Integer.class, Long.class);
+		this.sessionCreationIndex = new TransactionalObjectBPlusTree<>(SessionCreation.class, Long.class);
+		this.sessionDurationIndex = new TransactionalObjectBPlusTree<>(SessionValue.class, Long.class);
+		this.sessionBytesFetchedIndex = new TransactionalObjectBPlusTree<>(SessionValue.class, Long.class);
 		//noinspection unchecked,rawtypes
 		this.labelIndex = new TransactionalObjectBPlusTree<>(
 			Label.class,
@@ -155,8 +150,6 @@ public class TrafficRecordingIndex implements
 			CollectionUtils.createHashMap(TrafficRecordingType.values().length),
 			TransactionalObjectBPlusTree.class::cast
 		);
-		this.sessionBeingIndexed = new AtomicLong(-1L);
-		this.sessionsToRemove = new LinkedList<>();
 	}
 
 	private TrafficRecordingIndex(
@@ -164,15 +157,12 @@ public class TrafficRecordingIndex implements
 		@Nonnull Map<UUID, Long> sessionIdIndex,
 		@Nonnull Map<Long, SessionDescriptor> sessionUuidIndex,
 		@Nonnull TransactionalObjectBPlusTree<Long, Long> sessionSequenceOrderIndex,
-		@Nonnull TransactionalObjectBPlusTree<OffsetDateTime, Long> sessionCreationIndex,
-		@Nonnull TransactionalObjectBPlusTree<Integer, Long> sessionDurationIndex,
-		@Nonnull TransactionalObjectBPlusTree<Integer, Long> sessionFetchCountIndex,
-		@Nonnull TransactionalObjectBPlusTree<Integer, Long> sessionBytesFetchedIndex,
+		@Nonnull TransactionalObjectBPlusTree<SessionCreation, Long> sessionCreationIndex,
+		@Nonnull TransactionalObjectBPlusTree<SessionValue, Long> sessionDurationIndex,
+		@Nonnull TransactionalObjectBPlusTree<SessionValue, Long> sessionBytesFetchedIndex,
 		@Nonnull TransactionalObjectBPlusTree<Label, TransactionalObjectBPlusTree<Long, Long>> labelIndex,
 		@Nonnull TransactionalObjectBPlusTree<Label, TransactionalObjectBPlusTree<Long, Long>> stringLabelIndex,
-		@Nonnull Map<TrafficRecordingType, TransactionalObjectBPlusTree<Long, Long>> sessionRecordingTypeIndex,
-		@Nonnull AtomicLong sessionBeingIndexed,
-		@Nonnull Deque<Long> sessionsToRemove
+		@Nonnull Map<TrafficRecordingType, TransactionalObjectBPlusTree<Long, Long>> sessionRecordingTypeIndex
 	) {
 		this.sessionLocationIndex = new TransactionalMap<>(sessionLocationIndex);
 		this.sessionIdIndex = new TransactionalMap<>(sessionIdIndex);
@@ -180,7 +170,6 @@ public class TrafficRecordingIndex implements
 		this.sessionSequenceOrderIndex = sessionSequenceOrderIndex;
 		this.sessionCreationIndex = sessionCreationIndex;
 		this.sessionDurationIndex = sessionDurationIndex;
-		this.sessionFetchCountIndex = sessionFetchCountIndex;
 		this.sessionBytesFetchedIndex = sessionBytesFetchedIndex;
 		this.labelIndex = labelIndex;
 		this.stringLabelIndex = stringLabelIndex;
@@ -189,8 +178,6 @@ public class TrafficRecordingIndex implements
 			sessionRecordingTypeIndex,
 			TransactionalObjectBPlusTree.class::cast
 		);
-		this.sessionBeingIndexed = sessionBeingIndexed;
-		this.sessionsToRemove = sessionsToRemove;
 	}
 
 	/**
@@ -213,16 +200,15 @@ public class TrafficRecordingIndex implements
 	 * @param sessionId         the session id
 	 * @param created           the time when the session was created
 	 * @param durationInMillis  the duration of the session in milliseconds
-	 * @param fetchCount        the number of fetch operations in the session
 	 * @param bytesFetchedTotal the total number of bytes fetched in the session
 	 * @param recordingTypes    the types of traffic recordings that were observed in the session
+	 * @param labels            the labels recorded by the session
 	 */
 	public void setupSession(
 		@Nonnull SessionLocation sessionLocation,
 		@Nonnull UUID sessionId,
 		@Nonnull OffsetDateTime created,
 		int durationInMillis,
-		int fetchCount,
 		int bytesFetchedTotal,
 		@Nonnull Set<TrafficRecordingType> recordingTypes,
 		@Nonnull Set<Label> labels
@@ -240,14 +226,17 @@ public class TrafficRecordingIndex implements
 				sessionSequenceOrder,
 				new SessionDescriptor(
 					sessionSequenceOrder, sessionId, created,
-					durationInMillis, fetchCount, bytesFetchedTotal, recordingTypes
+					durationInMillis, bytesFetchedTotal, recordingTypes, Set.copyOf(labels)
 				)
 			);
 			this.sessionSequenceOrderIndex.insert(sessionSequenceOrder, sessionSequenceOrder);
-			this.sessionCreationIndex.insert(created, sessionSequenceOrder);
-			this.sessionDurationIndex.insert(durationInMillis, sessionSequenceOrder);
-			this.sessionFetchCountIndex.insert(fetchCount, sessionSequenceOrder);
-			this.sessionBytesFetchedIndex.insert(bytesFetchedTotal, sessionSequenceOrder);
+			this.sessionCreationIndex.insert(new SessionCreation(created, sessionSequenceOrder), sessionSequenceOrder);
+			this.sessionDurationIndex.insert(
+				new SessionValue(durationInMillis, sessionSequenceOrder), sessionSequenceOrder
+			);
+			this.sessionBytesFetchedIndex.insert(
+				new SessionValue(bytesFetchedTotal, sessionSequenceOrder), sessionSequenceOrder
+			);
 			for (TrafficRecordingType recordingType : recordingTypes) {
 				this.sessionRecordingTypeIndex.computeIfAbsent(
 					recordingType,
@@ -268,19 +257,13 @@ public class TrafficRecordingIndex implements
 	}
 
 	/**
-	 * Removes a session from the session location index based on the provided session sequence order.
-	 * If the session is currently being indexed, it will be marked for removal later.
+	 * Removes a session and its entries from the indexes.
 	 *
 	 * @param sessionSequenceOrder the sequence order of the session to be removed
 	 */
 	public void removeSession(long sessionSequenceOrder) {
 		this.sessionLocationIndex.remove(sessionSequenceOrder);
-		// the session is currently being indexed, we need to remove its data later
-		if (this.sessionBeingIndexed.get() == sessionSequenceOrder) {
-			this.sessionsToRemove.add(sessionSequenceOrder);
-		} else {
-			removeSessionFromIndexes(sessionSequenceOrder);
-		}
+		removeSessionFromIndexes(sessionSequenceOrder);
 	}
 
 	/**
@@ -303,17 +286,24 @@ public class TrafficRecordingIndex implements
 					ssc.sessionId(),
 					ssc.created(),
 					ssc.durationInMilliseconds(),
-					ssc.ioFetchCount(),
 					ssc.ioFetchedSizeBytes(),
-					recordingTypes
+					recordingTypes,
+					CollectionUtils.createHashSet(16)
 				)
 			);
 			this.sessionSequenceOrderIndex.insert(sessionSequenceOrder, sessionSequenceOrder);
-			this.sessionCreationIndex.insert(ssc.created(), sessionSequenceOrder);
+			this.sessionCreationIndex.insert(
+				new SessionCreation(ssc.created(), sessionSequenceOrder), sessionSequenceOrder
+			);
+			this.sessionDurationIndex.insert(
+				new SessionValue(ssc.durationInMilliseconds(), sessionSequenceOrder), sessionSequenceOrder
+			);
+			this.sessionBytesFetchedIndex.insert(
+				new SessionValue(ssc.ioFetchedSizeBytes(), sessionSequenceOrder), sessionSequenceOrder
+			);
 		} else {
 			final SessionDescriptor sessionDescriptor = this.sessionUuidIndex.get(sessionSequenceOrder);
 			indexRecording(recording, sessionDescriptor);
-			emptyRemovalQueue();
 		}
 	}
 
@@ -331,9 +321,16 @@ public class TrafficRecordingIndex implements
 		final List<PersistentLongRoaringBitmap> streams = Stream.of(
 				Stream.of(
 						request.sinceSessionSequenceId() == null ? null : this.sessionSequenceOrderIndex.greaterOrEqualValueIterator(request.sinceSessionSequenceId()),
-						request.since() == null ? null : this.sessionCreationIndex.greaterOrEqualValueIterator(request.since()),
-						request.longerThan() == null ? null : this.sessionDurationIndex.greaterOrEqualValueIterator(Math.toIntExact(request.longerThan().toMillis())),
-						request.fetchingMoreBytesThan() == null ? null : this.sessionBytesFetchedIndex.greaterOrEqualValueIterator(request.fetchingMoreBytesThan())
+						request.since() == null ? null : this.sessionCreationIndex.greaterOrEqualValueIterator(
+							new SessionCreation(request.since(), Long.MIN_VALUE)
+						),
+						request.longerThan() == null ? null : this.sessionDurationIndex.greaterOrEqualValueIterator(
+							SessionValue.atLeast(Math.toIntExact(request.longerThan().toMillis()))
+						),
+						request.fetchingMoreBytesThan() == null ? null :
+							this.sessionBytesFetchedIndex.greaterOrEqualValueIterator(
+								SessionValue.atLeast(request.fetchingMoreBytesThan())
+							)
 					)
 					.filter(Objects::nonNull)
 					.map(TrafficRecordingIndex::toRoaringBitmap),
@@ -375,17 +372,19 @@ public class TrafficRecordingIndex implements
 		final List<PersistentLongRoaringBitmap> streams = Stream.of(
 				Stream.of(
 						request.sinceSessionSequenceId() == null ? null : this.sessionSequenceOrderIndex.lesserOrEqualValueIterator(request.sinceSessionSequenceId()),
-						request.since() == null ? null : this.sessionCreationIndex.lesserOrEqualValueIterator(request.since()),
+						request.since() == null ? null : this.sessionCreationIndex.lesserOrEqualValueIterator(
+							new SessionCreation(request.since(), Long.MAX_VALUE)
+						),
 						// these two are minimal values, they do not depend on the direction of the reading
 						request.longerThan() == null ?
 							null :
 							this.sessionDurationIndex.greaterOrEqualValueIterator(
-								Math.toIntExact(request.longerThan().toMillis())
+								SessionValue.atLeast(Math.toIntExact(request.longerThan().toMillis()))
 							),
 						request.fetchingMoreBytesThan() == null ?
 							null :
 							this.sessionBytesFetchedIndex.greaterOrEqualValueIterator(
-								request.fetchingMoreBytesThan()
+								SessionValue.atLeast(request.fetchingMoreBytesThan())
 							)
 					)
 					.filter(Objects::nonNull)
@@ -429,10 +428,12 @@ public class TrafficRecordingIndex implements
 		this.sessionLocationIndex.removeLayer(transactionalLayer);
 		this.sessionIdIndex.removeLayer(transactionalLayer);
 		this.sessionUuidIndex.removeLayer(transactionalLayer);
+		this.sessionSequenceOrderIndex.removeLayer(transactionalLayer);
 		this.sessionCreationIndex.removeLayer(transactionalLayer);
 		this.sessionDurationIndex.removeLayer(transactionalLayer);
-		this.sessionFetchCountIndex.removeLayer(transactionalLayer);
 		this.sessionBytesFetchedIndex.removeLayer(transactionalLayer);
+		this.labelIndex.removeLayer(transactionalLayer);
+		this.stringLabelIndex.removeLayer(transactionalLayer);
 		this.sessionRecordingTypeIndex.removeLayer(transactionalLayer);
 	}
 
@@ -446,13 +447,10 @@ public class TrafficRecordingIndex implements
 			transactionalLayer.getStateCopyWithCommittedChanges(this.sessionSequenceOrderIndex),
 			transactionalLayer.getStateCopyWithCommittedChanges(this.sessionCreationIndex),
 			transactionalLayer.getStateCopyWithCommittedChanges(this.sessionDurationIndex),
-			transactionalLayer.getStateCopyWithCommittedChanges(this.sessionFetchCountIndex),
 			transactionalLayer.getStateCopyWithCommittedChanges(this.sessionBytesFetchedIndex),
 			transactionalLayer.getStateCopyWithCommittedChanges(this.labelIndex),
 			transactionalLayer.getStateCopyWithCommittedChanges(this.stringLabelIndex),
-			transactionalLayer.getStateCopyWithCommittedChanges(this.sessionRecordingTypeIndex),
-			this.sessionBeingIndexed,
-			this.sessionsToRemove
+			transactionalLayer.getStateCopyWithCommittedChanges(this.sessionRecordingTypeIndex)
 		);
 	}
 
@@ -602,10 +600,7 @@ public class TrafficRecordingIndex implements
 	}
 
 	/**
-	 * Updates various session-related indexes based on the given traffic recording and
-	 * session descriptor. This method ensures that session statistics such as duration,
-	 * fetch count, bytes fetched, and recording types are properly reflected in the
-	 * respective internal indexes.
+	 * Updates the session indexes with the metrics, recording type and labels from a record.
 	 *
 	 * @param trafficRecording  the traffic recording containing session-specific data to be indexed, must not be null
 	 * @param sessionDescriptor the descriptor of the session being indexed, must not be null
@@ -617,16 +612,12 @@ public class TrafficRecordingIndex implements
 		sessionDescriptor.update(
 			trafficRecording,
 			(sso, previousValue, newValue) -> {
-				this.sessionDurationIndex.delete(previousValue);
-				this.sessionDurationIndex.insert(newValue, sso);
+				this.sessionDurationIndex.delete(new SessionValue(previousValue, sso));
+				this.sessionDurationIndex.insert(new SessionValue(newValue, sso), sso);
 			},
 			(sso, previousValue, newValue) -> {
-				this.sessionFetchCountIndex.delete(previousValue);
-				this.sessionFetchCountIndex.insert(newValue, sso);
-			},
-			(sso, previousValue, newValue) -> {
-				this.sessionBytesFetchedIndex.delete(previousValue);
-				this.sessionBytesFetchedIndex.insert(newValue, sso);
+				this.sessionBytesFetchedIndex.delete(new SessionValue(previousValue, sso));
+				this.sessionBytesFetchedIndex.insert(new SessionValue(newValue, sso), sso);
 			},
 			(sso, newValue) ->
 				this.sessionRecordingTypeIndex.computeIfAbsent(
@@ -639,6 +630,7 @@ public class TrafficRecordingIndex implements
 		if (trafficRecording instanceof QueryContainer queryContainer) {
 			for (Label label : queryContainer.labels()) {
 				final Long sessionSequenceOrder = Objects.requireNonNull(queryContainer.sessionSequenceOrder());
+				sessionDescriptor.getLabels().add(label);
 				this.labelIndex.upsert(
 					label,
 					values -> insertSessionSequenceOrderToTree(values, sessionSequenceOrder)
@@ -652,25 +644,7 @@ public class TrafficRecordingIndex implements
 	}
 
 	/**
-	 * Empties the removal queue by removing and processing each session ID stored in the
-	 * queue. It repeatedly pops session IDs from the sessionsToRemove stack and removes
-	 * the corresponding entries in the indexes until the queue is empty.
-	 * This method is intended to be used for cleanup operations, ensuring all pending
-	 * session removals are completed.
-	 */
-	private void emptyRemovalQueue() {
-		Long sessionToRemove = this.sessionsToRemove.isEmpty() ? null : this.sessionsToRemove.pop();
-		while (sessionToRemove != null) {
-			this.sessionLocationIndex.remove(sessionToRemove);
-			sessionToRemove = this.sessionsToRemove.pop();
-			removeSessionFromIndexes(sessionToRemove);
-		}
-	}
-
-	/**
-	 * Removes a session from multiple internal indexes using the given session sequence order.
-	 * This method ensures the specific session data is deleted from all relevant indexes,
-	 * including session details and recording type mappings.
+	 * Removes the session's descriptor and its searchable values.
 	 *
 	 * @param sessionSequenceOrder the sequence order of the session to be removed from the indexes
 	 */
@@ -678,24 +652,54 @@ public class TrafficRecordingIndex implements
 		final SessionDescriptor sessionDescriptor = this.sessionUuidIndex.remove(sessionSequenceOrder);
 		if (sessionDescriptor != null) {
 			this.sessionIdIndex.remove(sessionDescriptor.getSessionId());
-			this.sessionCreationIndex.delete(sessionDescriptor.getCreated());
-			this.sessionDurationIndex.delete(sessionDescriptor.getMaxDurationInMillis());
-			this.sessionFetchCountIndex.delete(sessionDescriptor.getMaxFetchCount());
-			this.sessionBytesFetchedIndex.delete(sessionDescriptor.getMaxBytesFetchedTotal());
+			this.sessionSequenceOrderIndex.delete(sessionSequenceOrder);
+			this.sessionCreationIndex.delete(new SessionCreation(sessionDescriptor.getCreated(), sessionSequenceOrder));
+			this.sessionDurationIndex.delete(
+				new SessionValue(sessionDescriptor.getMaxDurationInMillis(), sessionSequenceOrder)
+			);
+			this.sessionBytesFetchedIndex.delete(
+				new SessionValue(sessionDescriptor.getMaxBytesFetchedTotal(), sessionSequenceOrder)
+			);
 			for (TrafficRecordingType recordingType : sessionDescriptor.getRecordingTypes()) {
 				final TransactionalObjectBPlusTree<Long, Long> typeIndex = this.sessionRecordingTypeIndex.get(recordingType);
 				if (typeIndex != null) {
 					typeIndex.delete(sessionSequenceOrder);
 				}
 			}
+			for (Label label : sessionDescriptor.getLabels()) {
+				removeSessionFromLabel(this.labelIndex, label, sessionSequenceOrder);
+				removeSessionFromLabel(
+					this.stringLabelIndex,
+					new Label(label.name(), EvitaDataTypes.formatValue(label.value())),
+					sessionSequenceOrder
+				);
+			}
 		}
 	}
 
 	/**
-	 * Represents a descriptor of a session, tracking its metadata and statistics.
-	 * This includes information such as session sequence order, session ID, creation time,
-	 * traffic recording types observed, and session-specific metrics like maximum duration,
-	 * fetch count, and total bytes fetched.
+	 * Removes a session from the label and drops the label when its last session leaves.
+	 *
+	 * @param index the label index to update
+	 * @param label the indexed label
+	 * @param sessionSequenceOrder the evicted session's sequence order
+	 */
+	private static void removeSessionFromLabel(
+		@Nonnull TransactionalObjectBPlusTree<Label, TransactionalObjectBPlusTree<Long, Long>> index,
+		@Nonnull Label label,
+		long sessionSequenceOrder
+	) {
+		index.search(label).ifPresent(sessions -> {
+			sessions.delete(sessionSequenceOrder);
+			if (sessions.size() == 0) {
+				// Deleting the outer key also releases the discarded tree's transactional layer.
+				index.delete(label);
+			}
+		});
+	}
+
+	/**
+	 * Holds the indexed session values so they can be updated while scanning or removed on eviction.
 	 */
 	@Getter
 	private static class SessionDescriptor {
@@ -703,8 +707,8 @@ public class TrafficRecordingIndex implements
 		private final UUID sessionId;
 		private final OffsetDateTime created;
 		private final Set<TrafficRecordingType> recordingTypes;
+		private final Set<Label> labels;
 		private int maxDurationInMillis;
-		private int maxFetchCount;
 		private int maxBytesFetchedTotal;
 
 		public SessionDescriptor(
@@ -712,17 +716,17 @@ public class TrafficRecordingIndex implements
 			@Nonnull UUID sessionId,
 			@Nonnull OffsetDateTime created,
 			int maxDurationInMillis,
-			int maxFetchCount,
 			int maxBytesFetchedTotal,
-			@Nonnull Set<TrafficRecordingType> recordingTypes
+			@Nonnull Set<TrafficRecordingType> recordingTypes,
+			@Nonnull Set<Label> labels
 		) {
 			this.sessionSequenceOrder = sessionSequenceOrder;
 			this.sessionId = sessionId;
 			this.created = created;
 			this.maxDurationInMillis = maxDurationInMillis;
-			this.maxFetchCount = maxFetchCount;
 			this.maxBytesFetchedTotal = maxBytesFetchedTotal;
 			this.recordingTypes = recordingTypes;
+			this.labels = labels;
 		}
 
 		/**
@@ -735,9 +739,6 @@ public class TrafficRecordingIndex implements
 		 * @param onMaxDuration      callback invoked when a new maximum duration is found;
 		 *                           provides the session sequence order, the previous maximum,
 		 *                           and the new maximum duration
-		 * @param onMaxFetchCount    callback invoked when a new maximum fetch count is found;
-		 *                           provides the session sequence order, the previous maximum,
-		 *                           and the new maximum fetch count
 		 * @param onMaxFetchBytes    callback invoked when a new maximum fetch size in bytes is found;
 		 *                           provides the session sequence order, the previous maximum,
 		 *                           and the new maximum fetch size in bytes
@@ -747,17 +748,12 @@ public class TrafficRecordingIndex implements
 		public void update(
 			@Nonnull TrafficRecording trafficRecording,
 			@Nonnull TriConsumer<Long, Integer, Integer> onMaxDuration,
-			@Nonnull TriConsumer<Long, Integer, Integer> onMaxFetchCount,
 			@Nonnull TriConsumer<Long, Integer, Integer> onMaxFetchBytes,
 			@Nonnull BiConsumer<Long, TrafficRecordingType> onNewRecordingType
 		) {
 			if (trafficRecording.durationInMilliseconds() > this.maxDurationInMillis) {
 				onMaxDuration.accept(this.sessionSequenceOrder, this.maxDurationInMillis, trafficRecording.durationInMilliseconds());
 				this.maxDurationInMillis = trafficRecording.durationInMilliseconds();
-			}
-			if (trafficRecording.ioFetchCount() > this.maxFetchCount) {
-				onMaxFetchCount.accept(this.sessionSequenceOrder, this.maxFetchCount, trafficRecording.ioFetchCount());
-				this.maxFetchCount = trafficRecording.ioFetchCount();
 			}
 			if (trafficRecording.ioFetchedSizeBytes() > this.maxBytesFetchedTotal) {
 				onMaxFetchBytes.accept(this.sessionSequenceOrder, this.maxBytesFetchedTotal, trafficRecording.ioFetchedSizeBytes());
@@ -789,6 +785,49 @@ public class TrafficRecordingIndex implements
 		@Nonnull String label,
 		int cardinality
 	) {
+	}
+
+	/**
+	 * Index key made unique by the session, because many sessions share the same duration or fetched size.
+	 *
+	 * @param value the indexed duration or fetched size
+	 * @param sessionSequenceOrder the session's sequence order
+	 */
+	private record SessionValue(int value, long sessionSequenceOrder) implements Comparable<SessionValue> {
+
+		/**
+		 * Returns the inclusive lower bound for a metric filter.
+		 *
+		 * @param value the least accepted value
+		 * @return the first possible key with that value
+		 */
+		@Nonnull
+		static SessionValue atLeast(int value) {
+			return new SessionValue(value, Long.MIN_VALUE);
+		}
+
+		@Override
+		public int compareTo(@Nonnull SessionValue other) {
+			final int result = Integer.compare(this.value, other.value);
+			return result == 0 ? Long.compare(this.sessionSequenceOrder, other.sessionSequenceOrder) : result;
+		}
+	}
+
+	/**
+	 * Index key that orders sessions by creation time and breaks ties by session sequence.
+	 *
+	 * @param created the time when the session was opened
+	 * @param sessionSequenceOrder the session's sequence order
+	 */
+	private record SessionCreation(
+		@Nonnull OffsetDateTime created, long sessionSequenceOrder
+	) implements Comparable<SessionCreation> {
+
+		@Override
+		public int compareTo(@Nonnull SessionCreation other) {
+			final int result = OffsetDateTime.timeLineOrder().compare(this.created, other.created);
+			return result == 0 ? Long.compare(this.sessionSequenceOrder, other.sessionSequenceOrder) : result;
+		}
 	}
 
 }
