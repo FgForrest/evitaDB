@@ -483,9 +483,17 @@ class ExportS3ServiceTest {
 		assertEquals(3, this.exportService.listFilesToFetch(1, 20, Set.of()).getTotalRecordCount());
 	}
 
+	/**
+	 * Exercises idempotent DELETE while the cache still holds the descriptor of an externally removed object.
+	 *
+	 * @throws IOException if closing the previous service or storing the test object fails
+	 */
 	@Test
 	@DisplayName("Should not fail when deleting file already removed by third party")
 	void shouldNotFailWhenDeletingAlreadyDeletedObject() throws IOException {
+		this.exportService.close();
+		// Hold reconciliation so the test can delete the stale cache entry explicitly.
+		this.exportService = createExportService(new PlanRecordingExecutor());
 		final FileForFetch storedFile = writeFile("thirdParty.txt", null);
 
 		// Compute S3 object key the same way as service does: <fileId><extension>
