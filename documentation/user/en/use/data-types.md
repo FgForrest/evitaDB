@@ -567,6 +567,13 @@ in the list. The head element is a special case and is represented by the consta
 attribute can only be used in the [attributes](data-model.md#attributes-unique-filterable-sortable-localized) of an
 entity or its reference to another entity. It cannot be used to filter entities, but is very useful for sorting.
 
+<LS to="g,r">
+
+For `Predecessor` and `ReferencedEntityPredecessor` attributes, GraphQL and REST accept and return the predecessor's
+primary key as an integer. Use `-1` for the head of the chain.
+
+</LS>
+
 #### Motivation for linked lists in database sorting
 
 The linked list is a very optimal data structure for sorting entities in a database that holds large amounts of data.

@@ -28,6 +28,8 @@ import io.evitadb.dataType.ByteNumberRange;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.IntegerNumberRange;
 import io.evitadb.dataType.LongNumberRange;
+import io.evitadb.dataType.Predecessor;
+import io.evitadb.dataType.ReferencedEntityPredecessor;
 import io.evitadb.dataType.Range;
 import io.evitadb.dataType.ShortNumberRange;
 import io.evitadb.exception.EvitaInvalidUsageException;
@@ -39,8 +41,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
+import java.io.Serializable;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.time.OffsetDateTime;
@@ -192,6 +196,41 @@ class InputTest {
 	@Nested
 	@DisplayName("Untyped values")
 	class UntypedValues {
+
+		/**
+		 * Verifies each predecessor type converts its primary key and the head marker.
+		 *
+		 * @param position the predecessor primary key or head marker
+		 */
+		@ParameterizedTest
+		@ValueSource(ints = {-1, 1})
+		@DisplayName("An integer is accepted as an entity or reference predecessor")
+		void shouldConvertPredecessorWhenIntegerIsProvided(int position) {
+			final Input input = new Input(
+				"testMutation", Map.of(PROPERTY, position), TestMutationResolvingExceptionFactory.INSTANCE, Map.of()
+			);
+			assertEquals(new Predecessor(position), input.getRequiredProperty(PROPERTY, Predecessor.class));
+			assertEquals(
+				new ReferencedEntityPredecessor(position),
+				input.getRequiredProperty(PROPERTY, ReferencedEntityPredecessor.class)
+			);
+		}
+
+		/**
+		 * Verifies that a predecessor primary key cannot wrap around when JSON supplies a large integer.
+		 *
+		 * @param type the predecessor schema type
+		 */
+		@ParameterizedTest
+		@ValueSource(classes = {Predecessor.class, ReferencedEntityPredecessor.class})
+		@DisplayName("An oversized integer cannot wrap around to a valid predecessor primary key")
+		void shouldRejectPredecessorWhenIntegerWouldWrap(@Nonnull Class<? extends Serializable> type) {
+			final BigInteger oversized = BigInteger.ONE.shiftLeft(64).add(BigInteger.ONE);
+			final Input input = new Input(
+				"testMutation", Map.of(PROPERTY, oversized), TestMutationResolvingExceptionFactory.INSTANCE, Map.of()
+			);
+			assertThrows(EvitaInvalidUsageException.class, () -> input.getRequiredProperty(PROPERTY, type));
+		}
 
 		/** A number larger than a long can be stored in a decimal attribute without losing precision. */
 		@Test
