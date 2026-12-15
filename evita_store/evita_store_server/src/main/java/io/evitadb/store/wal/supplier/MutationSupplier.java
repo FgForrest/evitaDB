@@ -167,25 +167,7 @@ public final class MutationSupplier<T extends Mutation> extends AbstractMutation
 					|| lastDeliveredVersion >= theRequestedVersion;
 				boolean missingNextWalFile = false;
 				try {
-					final long readCumulativeChecksum = getObservableInput().simpleLongRead();
-					final Checksum checksum = Objects.requireNonNull(this.cumulativeChecksum);
-					Assert.isPremiseValid(
-						checksum.equalsTo(readCumulativeChecksum) ||
-							acceptUncheckedTransaction(checksum, readCumulativeChecksum),
-						() -> new WriteAheadLogCorruptedException(
-							this.walKind,
-							this.walFile.toPath(),
-							currentTransaction.getTransactionSpan().endPosition(),
-							checksum.getValue(),
-							readCumulativeChecksum
-						)
-					);
-					currentTransaction.withCumulativeChecksum(readCumulativeChecksum);
-					// feed the validated checksum back into cumulative — it is part of the WAL format
-					// and participates in the cumulative computation for the next transaction
-					checksum.update(readCumulativeChecksum);
-
-					this.filePosition = currentTransaction.getTransactionSpan().endPosition();
+					finishCurrentTransaction();
 					long currentFileLength = getObservableInput().getInputStream().getLength();
 					// check if there is enough room for another transaction (content + WAL tail marker)
 					if (currentFileLength <= this.filePosition + AbstractMutationLog.WAL_TAIL_LENGTH) {
@@ -293,6 +275,35 @@ public final class MutationSupplier<T extends Mutation> extends AbstractMutation
 				}
 			}
 		}
+	}
+
+	/**
+	 * Reads and validates the current transaction's trailing cumulative checksum. Call once after consuming
+	 * the header and all mutations. The input stays at the end of the current transaction.
+	 *
+	 * @throws WriteAheadLogCorruptedException if the stored checksum does not match the computed value
+	 */
+	public void finishCurrentTransaction() {
+		final TransactionMutationWithLocation currentTransaction = Objects.requireNonNull(this.transactionMutation);
+		final long readCumulativeChecksum = getObservableInput().simpleLongRead();
+		final Checksum checksum = Objects.requireNonNull(this.cumulativeChecksum);
+		Assert.isPremiseValid(
+			checksum.equalsTo(readCumulativeChecksum) ||
+				acceptUncheckedTransaction(checksum, readCumulativeChecksum),
+			() -> new WriteAheadLogCorruptedException(
+				this.walKind,
+				this.walFile.toPath(),
+				currentTransaction.getTransactionSpan().endPosition(),
+				checksum.getValue(),
+				readCumulativeChecksum
+			)
+		);
+		currentTransaction.withCumulativeChecksum(readCumulativeChecksum);
+		// feed the validated checksum back into cumulative — it is part of the WAL format
+		// and participates in the cumulative computation for the next transaction
+		checksum.update(readCumulativeChecksum);
+
+		this.filePosition = currentTransaction.getTransactionSpan().endPosition();
 	}
 
 	/**

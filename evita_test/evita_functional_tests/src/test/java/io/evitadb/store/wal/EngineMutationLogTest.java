@@ -40,6 +40,7 @@ import io.evitadb.core.executor.Scheduler;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.spi.store.catalog.wal.model.EngineTransactionChanges;
 import io.evitadb.spi.store.engine.EnginePersistenceService;
+import io.evitadb.spi.store.engine.exception.WriteAheadLogCorruptedException;
 import io.evitadb.spi.store.engine.exception.WriteAheadLogCorruptedException.WalKind;
 import io.evitadb.store.catalog.DefaultIsolatedWalService;
 import io.evitadb.store.checksum.Checksum;
@@ -556,6 +557,35 @@ class EngineMutationLogTest implements EvitaTestSupport {
 			);
 			assertEquals(List.of(1L, 2L), descriptors.stream().map(WriteAheadLogVersionDescriptor::version).toList());
 			assertEquals(2, ((EngineTransactionChanges) descriptors.getLast().transactionChanges()).changes().length);
+		}
+
+		/**
+		 * A descriptor read validates the cumulative checksum of the transaction that ends the block.
+		 *
+		 * @throws IOException if the WAL file cannot be modified
+		 */
+		@Test
+		@DisplayName("should reject a descriptor block with a corrupt final transaction checksum")
+		void shouldRejectDescriptorBlockWhenFinalTransactionChecksumIsCorrupt() throws IOException {
+			final EngineMutationLogTest outer = EngineMutationLogTest.this;
+			writeEngineWal(new int[]{1, 2}, null);
+			outer.modifyWalFile(raf -> {
+				final long checksumPosition = raf.length() - AbstractMutationLog.CUMULATIVE_CRC32_SIZE;
+				raf.seek(checksumPosition);
+				final int originalByte = raf.readUnsignedByte();
+				raf.seek(checksumPosition);
+				raf.write(originalByte ^ 1);
+				return null;
+			});
+
+			final LongHashSet versions = new LongHashSet(2);
+			versions.add(1L);
+			versions.add(2L);
+			final MaterializedVersionBlock block = new MaterializedVersionBlock(1L, 2L, OffsetDateTime.now());
+			assertThrows(
+				WriteAheadLogCorruptedException.class,
+				() -> outer.wal.getWriteAheadLogVersionDescriptor(versions, block)
+			);
 		}
 
 		@Test

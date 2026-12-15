@@ -23,6 +23,7 @@
 
 package io.evitadb.store.wal;
 
+import com.carrotsearch.hppc.LongHashSet;
 import com.esotericsoftware.kryo.Kryo;
 import com.esotericsoftware.kryo.util.Pool;
 import io.evitadb.api.configuration.StorageOptions;
@@ -591,6 +592,34 @@ public class CatalogWriteAheadLogIntegrationTest implements EvitaTestSupport {
 			assertEquals(
 				List.of(2, 2, 2, 10, 15),
 				descriptors.stream().map(it -> it.transactionChanges().mutationCount()).toList()
+			);
+		}
+
+		/**
+		 * A descriptor read validates the cumulative checksum of the transaction that ends the block.
+		 *
+		 * @throws IOException if the WAL file cannot be modified
+		 */
+		@Test
+		@DisplayName("should reject a descriptor block with a corrupt final transaction checksum")
+		void shouldRejectDescriptorBlockWhenFinalTransactionChecksumIsCorrupt() throws IOException {
+			final CatalogWriteAheadLogIntegrationTest outer = CatalogWriteAheadLogIntegrationTest.this;
+			writeWal(outer.bigOffHeapMemoryManager, new int[]{1, 2});
+			try (final RandomAccessFile raf = new RandomAccessFile(outer.wal.getWalFilePath().toFile(), "rw")) {
+				final long checksumPosition = raf.length() - AbstractMutationLog.CUMULATIVE_CRC32_SIZE;
+				raf.seek(checksumPosition);
+				final int originalByte = raf.readUnsignedByte();
+				raf.seek(checksumPosition);
+				raf.write(originalByte ^ 1);
+			}
+
+			final LongHashSet versions = new LongHashSet(2);
+			versions.add(1L);
+			versions.add(2L);
+			final MaterializedVersionBlock block = new MaterializedVersionBlock(1L, 2L, OffsetDateTime.now());
+			assertThrows(
+				WriteAheadLogCorruptedException.class,
+				() -> outer.wal.getWriteAheadLogVersionDescriptor(versions, block)
 			);
 		}
 

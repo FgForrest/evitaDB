@@ -144,8 +144,12 @@ public class EngineMutationLog extends AbstractMutationLog<EngineMutation<?>> {
 				final List<String> descriptions = new ArrayList<>(8);
 				int mutationsRead = 0;
 				final List<WriteAheadLogVersionDescriptor> result = new LinkedList<>();
-				while (txMutation.getVersion() != materializedVersionBlock.endVersion() ||
-					mutationsRead < txMutation.getMutationCount()) {
+				while (true) {
+					if (txMutation.getVersion() == materializedVersionBlock.endVersion() &&
+						mutationsRead == txMutation.getMutationCount()) {
+						supplier.finishCurrentTransaction();
+						break;
+					}
 					final Mutation nextMutation = supplier.get();
 					if (nextMutation == null) {
 						break;
