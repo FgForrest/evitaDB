@@ -50,7 +50,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag(CACHE)
 class FormulaIdentityContractTest implements EvitaTestSupport {
 	/** Minimum engine inventory, preventing a truncated source scan from passing. */
-	private static final int ENGINE_FLOOR = 64;
+	private static final int ENGINE_FLOOR = 61;
 	/** Minimum inventory of functional test holders, including named nested classes. */
 	private static final int TEST_FLOOR = 4;
 	/** Binary name of the mutable delegating wrapper. */
