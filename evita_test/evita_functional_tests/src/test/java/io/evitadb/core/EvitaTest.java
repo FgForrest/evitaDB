@@ -72,6 +72,7 @@ import io.evitadb.api.requestResponse.schema.mutation.engine.DuplicateCatalogMut
 import io.evitadb.api.requestResponse.schema.mutation.engine.SetCatalogStateMutation;
 import io.evitadb.api.task.TaskStatus;
 import io.evitadb.api.task.TaskStatus.TaskSimplifiedState;
+import io.evitadb.core.cdc.CatalogCaptureDemandTestSupport;
 import io.evitadb.core.engine.CatalogFolderReservation;
 import io.evitadb.core.exception.AttributeNotFilterableException;
 import io.evitadb.core.exception.AttributeNotSortableException;
@@ -158,6 +159,7 @@ import static io.evitadb.core.session.task.SessionKillerTestSupport.awaitExpiry;
 import static io.evitadb.core.session.task.SessionKillerTestSupport.awaitInactivityPastTimeout;
 import static io.evitadb.core.session.task.SessionKillerTestSupport.internal;
 import static io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService.ENTITY_COLLECTION_FILE_SUFFIX;
+import static io.evitadb.test.TestTags.CDC;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.MANAGEMENT;
 import static org.junit.jupiter.api.Assertions.*;
@@ -207,6 +209,20 @@ class EvitaTest implements EvitaTestSupport {
 	void tearDown() {
 		this.evita.close();
 		cleanupTestPaths(this.paths);
+	}
+
+	/**
+	 * Subscribes to a large catalog transaction through the embedded API.
+	 *
+	 * @throws ExecutionException   if delivery fails
+	 * @throws InterruptedException if the waiting test thread is interrupted
+	 */
+	@Test
+	@Tag(CDC)
+	@DisplayName("Delivers a large transaction to an embedded subscriber requesting captures one by one")
+	void shouldDeliverLargeTransactionWhenSubscriberRequestsOneCaptureAtATime()
+		throws ExecutionException, InterruptedException {
+		CatalogCaptureDemandTestSupport.assertLargeTransactionDelivered(this.evita, this.evita);
 	}
 
 	/**
