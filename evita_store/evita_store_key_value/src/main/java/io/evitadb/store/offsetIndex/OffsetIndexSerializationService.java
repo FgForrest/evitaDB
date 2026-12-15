@@ -26,6 +26,7 @@ package io.evitadb.store.offsetIndex;
 import com.esotericsoftware.kryo.Kryo;
 import com.esotericsoftware.kryo.KryoException;
 import io.evitadb.api.configuration.StorageOptions;
+import io.evitadb.exception.ObsoleteStorageProtocolException;
 import io.evitadb.store.checksum.Checksum;
 import io.evitadb.store.checksum.ChecksumFactory;
 import io.evitadb.store.compression.CompressionFactory;
@@ -62,6 +63,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntConsumer;
 
+import static io.evitadb.exception.ObsoleteStorageProtocolException.CATALOG_REBUILD_ADVICE;
 import static java.util.Optional.ofNullable;
 
 /**
@@ -83,13 +85,14 @@ import static java.util.Optional.ofNullable;
 @ThreadSafe
 public class OffsetIndexSerializationService {
 	/**
-	 * Length of single mem table record is 12B (old format): startingPosition (long), length (int)
+	 * Size in bytes of the previous fragment pointer (a long position and an int length).
 	 */
-	public static final int PREVIOUS_MEM_TABLE_FRAGMENT_POINTER_SIZE = 8 + 4;
+	private static final int FRAGMENT_POINTER_SIZE = Long.BYTES + Integer.BYTES;
 	/**
-	 * Length of single mem table record is 16B: startingPosition (long), length (int), recordCount (int)
+	 * Size in bytes of a mem table fragment header: the previous fragment pointer (a long position and an int length)
+	 * followed by the record count (int).
 	 */
-	public static final int MEM_TABLE_FRAGMENT_HEADER_SIZE = 4 + PREVIOUS_MEM_TABLE_FRAGMENT_POINTER_SIZE;
+	public static final int MEM_TABLE_FRAGMENT_HEADER_SIZE = FRAGMENT_POINTER_SIZE + Integer.BYTES;
 	/**
 	 * Length of single mem table record is 21B: primaryKey (long), class (byte), startingPosition (long), length (int)
 	 */
@@ -483,8 +486,16 @@ public class OffsetIndexSerializationService {
 				input,
 				fileOffsetIndexFragmentLocation.get(),
 				(stream, length, control) -> {
-					// compute the length of the payload - this determines the moment when to stop reading
 					final int effectiveLength = length - StorageRecord.OVERHEAD_SIZE;
+					// a fragment without the record count is uncompressed and its payload is exactly the pointer plus
+					// whole records; data this version reads never has that layout, so it is refused as unsupported
+					if (!BitUtils.isBitSet(control, StorageRecord.COMPRESSION_BIT) &&
+						(effectiveLength - FRAGMENT_POINTER_SIZE) % MEM_TABLE_RECORD_SIZE == 0) {
+						throw new ObsoleteStorageProtocolException(
+							"Offset index fragment uses an unsupported layout. " + CATALOG_REBUILD_ADVICE,
+							CATALOG_REBUILD_ADVICE
+						);
+					}
 					// read previous memory fragment locations
 					final long previousFileOffsetIndexFragmentPosition = stream.readLong();
 					final int previousFileOffsetIndexFragmentLength = stream.readInt();
@@ -498,18 +509,7 @@ public class OffsetIndexSerializationService {
 						);
 					}
 
-					// calculate or read number of records in fragment
-					int recordsInFragment;
-					if (!BitUtils.isBitSet(
-						control,
-						StorageRecord.COMPRESSION_BIT
-					) && (effectiveLength - PREVIOUS_MEM_TABLE_FRAGMENT_POINTER_SIZE) % MEM_TABLE_RECORD_SIZE == 0) {
-						// old format is always uncompressed and the number of records can be calculated form length
-						recordsInFragment = (effectiveLength - PREVIOUS_MEM_TABLE_FRAGMENT_POINTER_SIZE) / MEM_TABLE_RECORD_SIZE;
-					} else {
-						// new format of the fragment contains this information in the header
-						recordsInFragment = stream.readInt();
-					}
+					final int recordsInFragment = stream.readInt();
 
 					for (int i = 0; i < recordsInFragment; i++) {
 						// read mem table records

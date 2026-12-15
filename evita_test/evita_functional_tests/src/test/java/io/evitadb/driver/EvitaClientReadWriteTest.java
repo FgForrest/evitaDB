@@ -100,11 +100,14 @@ import io.evitadb.externalApi.configuration.HostDefinition;
 import io.evitadb.externalApi.grpc.GrpcProvider;
 import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
 import io.evitadb.externalApi.grpc.generated.EvitaManagementServiceGrpc.EvitaManagementServiceFutureStub;
+import io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataValue;
+import io.evitadb.externalApi.grpc.generated.GrpcLocalMutation;
 import io.evitadb.externalApi.grpc.generated.GrpcReservedKeywordsResponse;
 import io.evitadb.externalApi.grpc.generated.GrpcRestoreCatalogUnaryRequest;
 import io.evitadb.externalApi.grpc.generated.GrpcRestoreCatalogUnaryRequest.Builder;
 import io.evitadb.externalApi.grpc.generated.GrpcRestoreCatalogUnaryResponse;
 import io.evitadb.externalApi.grpc.generated.GrpcTaskStatus;
+import io.evitadb.externalApi.grpc.generated.GrpcUpsertEntityRequest;
 import io.evitadb.externalApi.grpc.generated.GrpcUuid;
 import io.evitadb.externalApi.system.SystemProvider;
 import io.evitadb.index.mutation.ConsistencyCheckingLocalMutationExecutor.ImplicitMutationBehavior;
@@ -122,6 +125,12 @@ import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.CertificateUtils;
 import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.ReflectionLookup;
+import io.grpc.CallOptions;
+import io.grpc.Channel;
+import io.grpc.ClientCall;
+import io.grpc.ClientInterceptor;
+import io.grpc.ForwardingClientCall.SimpleForwardingClientCall;
+import io.grpc.MethodDescriptor;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.DisplayName;
@@ -436,6 +445,14 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 
 	@DataSet(value = EVITA_CLIENT_EMPTY_DATA_SET, openWebApi = {GrpcProvider.CODE, SystemProvider.CODE}, readOnly = false, destroyAfterClass = true)
 	static EvitaClient initEmptyDataSet(EvitaServer evitaServer) {
+		return new EvitaClient(clientConfiguration(evitaServer));
+	}
+
+	/**
+	 * Builds the client configuration for the dataset's server.
+	 */
+	@Nonnull
+	private static EvitaClientConfiguration clientConfiguration(@Nonnull EvitaServer evitaServer) {
 		final ApiOptions apiOptions = evitaServer.getExternalApiServer()
 		                                         .getApiOptions();
 		final HostDefinition grpcHost = apiOptions
@@ -453,7 +470,7 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 		final int lastDash = serverCertificates.lastIndexOf('-');
 		assertTrue(lastDash > 0, "Dash not found! Look at the evita-configuration.yml in test resources!");
 		final Path clientCertificates = Path.of(serverCertificates.substring(0, lastDash) + "-client");
-		final EvitaClientConfiguration evitaClientConfiguration = EvitaClientConfiguration
+		return EvitaClientConfiguration
 			.builder()
 			.host(grpcHost.hostAddress())
 			.port(grpcHost.port())
@@ -472,8 +489,125 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 					.build()
 			)
 			.build();
+	}
 
-		return new EvitaClient(evitaClientConfiguration);
+	/**
+	 * Observes the serialized request before transport and reads the stored value in a separate session.
+	 */
+	@Test
+	@UseDataSet(EVITA_CLIENT_EMPTY_DATA_SET)
+	@DisplayName("sends complex associated data in structured form and reads it back")
+	void shouldSendStructuredComplexAssociatedData(@Nonnull EvitaServer evitaServer) {
+		final String catalog = "associatedDataWireFormat";
+		final String dataName = DataGenerator.ASSOCIATED_DATA_REFERENCED_FILES;
+		final ReferencedFileSet value = new ReferencedFileSet("front-view");
+		final AtomicReference<GrpcUpsertEntityRequest> sentRequest = new AtomicReference<>();
+		final ClientInterceptor interceptor = new ClientInterceptor() {
+			@Override
+			public <ReqT, RespT> ClientCall<ReqT, RespT> interceptCall(
+				MethodDescriptor<ReqT, RespT> method, CallOptions options, Channel next
+			) {
+				return new SimpleForwardingClientCall<>(next.newCall(method, options)) {
+					@Override
+					public void sendMessage(ReqT message) {
+						if (message instanceof GrpcUpsertEntityRequest request) {
+							sentRequest.set(request);
+						}
+						super.sendMessage(message);
+					}
+				};
+			}
+		};
+		try (final EvitaClient client = new EvitaClient(
+			clientConfiguration(evitaServer), builder -> builder.intercept(interceptor)
+		)) {
+			client.defineCatalog(catalog);
+			client.updateCatalog(catalog, session -> {
+				session.createNewEntity(Entities.PRODUCT, 1)
+					.setAssociatedData(dataName, value)
+					.upsertVia(session);
+			});
+
+			final GrpcUpsertEntityRequest request = sentRequest.get();
+			assertNotNull(request, "Expected an entity upsert request");
+			final GrpcEvitaAssociatedDataValue sentValue = request.getEntityMutation().getEntityUpsertMutation()
+				.getMutationsList().stream()
+				.filter(GrpcLocalMutation::hasUpsertAssociatedDataMutation)
+				.findFirst()
+				.orElseThrow()
+				.getUpsertAssociatedDataMutation()
+				.getAssociatedDataValue();
+			assertTrue(sentValue.hasRoot());
+			assertFalse(sentValue.hasJsonValue());
+
+			client.queryCatalog(catalog, session -> {
+				final SealedEntity entity = session.getEntity(
+					Entities.PRODUCT, 1, associatedDataContent(dataName)
+				).orElseThrow();
+				final ReferencedFileSet storedValue = entity.getAssociatedData(
+					dataName, ReferencedFileSet.class, ReflectionLookup.NO_CACHE_INSTANCE
+				);
+				assertEquals(value, storedValue);
+			});
+		}
+	}
+
+	/**
+	 * Upserts a list with a null member and verifies all positions after fetching it in a read session.
+	 */
+	@Test
+	@UseDataSet(EVITA_CLIENT_EMPTY_DATA_SET)
+	@DisplayName("preserves a null list element when upserting and fetching complex associated data")
+	void shouldPreserveNullListElementInAssociatedData(@Nonnull EvitaClient evitaClient) {
+		final String catalog = "associatedDataNullElement";
+		final String dataName = DataGenerator.ASSOCIATED_DATA_REFERENCED_FILES;
+		final FileViews value = new FileViews(Arrays.asList("front", null, "back"));
+
+		evitaClient.defineCatalog(catalog);
+		evitaClient.updateCatalog(catalog, session -> {
+			session.createNewEntity(Entities.PRODUCT, 1)
+				.setAssociatedData(dataName, value)
+				.upsertVia(session);
+		});
+
+		evitaClient.queryCatalog(catalog, session -> {
+			final SealedEntity entity = session.getEntity(
+				Entities.PRODUCT, 1, associatedDataContent(dataName)
+			).orElseThrow();
+			final FileViews storedValue = entity.getAssociatedData(
+				dataName, FileViews.class, ReflectionLookup.NO_CACHE_INSTANCE
+			);
+			assertEquals(value, storedValue);
+		});
+	}
+
+	/**
+	 * Upserts a record with a null component and reads it back as the record type in a separate session.
+	 */
+	@Test
+	@UseDataSet(EVITA_CLIENT_EMPTY_DATA_SET)
+	@DisplayName("restores a null record component when reading structured associated data")
+	void shouldRestoreRecordWhenStructuredAssociatedDataOmitsNullComponent(@Nonnull EvitaClient evitaClient) {
+		final String catalog = "associatedDataNullComponent";
+		final String dataName = "labels";
+		final Label value = new Label("Front view", null);
+
+		evitaClient.defineCatalog(catalog);
+		evitaClient.updateCatalog(catalog, session -> {
+			session.createNewEntity(Entities.PRODUCT, 1)
+				.setAssociatedData(dataName, value)
+				.upsertVia(session);
+		});
+
+		evitaClient.queryCatalog(catalog, session -> {
+			final SealedEntity entity = session.getEntity(
+				Entities.PRODUCT, 1, associatedDataContent(dataName)
+			).orElseThrow();
+			final Label storedValue = entity.getAssociatedData(
+				dataName, Label.class, ReflectionLookup.NO_CACHE_INSTANCE
+			);
+			assertEquals(value, storedValue);
+		});
 	}
 
 	private static void assertCategoryParent(
@@ -4841,6 +4975,23 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 					.toList();
 			}
 		);
+	}
+
+	/**
+	 * Associated data with an ordered list of view names.
+	 *
+	 * @param views ordered view names, with null entries for missing views
+	 */
+	public record FileViews(@Nonnull List<String> views) implements Serializable {
+	}
+
+	/**
+	 * Associated data with an optional note.
+	 *
+	 * @param text label text
+	 * @param note optional note
+	 */
+	public record Label(@Nonnull String text, @Nullable String note) implements Serializable {
 	}
 
 }

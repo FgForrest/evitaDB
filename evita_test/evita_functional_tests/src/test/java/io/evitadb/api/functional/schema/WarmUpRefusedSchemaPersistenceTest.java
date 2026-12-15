@@ -437,7 +437,7 @@ class WarmUpRefusedSchemaPersistenceTest implements EvitaTestSupport {
 			WarmUpRefusedSchemaPersistenceTest.this.evita.updateCatalog(
 				TEST_CATALOG,
 				session -> {
-					session.getEntitySchemaOrThrow(Entities.CATEGORY)
+					session.getEntitySchemaOrThrowException(Entities.CATEGORY)
 						.openForWrite()
 						.withReflectedReferenceToEntity(
 							REFERENCE_REFLECTED_PRODUCTS, Entities.PRODUCT, REFERENCE_CATEGORY,
@@ -452,7 +452,7 @@ class WarmUpRefusedSchemaPersistenceTest implements EvitaTestSupport {
 				TEST_CATALOG,
 				session -> {
 					assertTrue(
-						session.getEntitySchemaOrThrow(Entities.CATEGORY)
+						session.getEntitySchemaOrThrowException(Entities.CATEGORY)
 							.getReference(REFERENCE_REFLECTED_PRODUCTS).isPresent(),
 						"An accepted reflected reference must survive the reopen - otherwise the assertion above " +
 							"proves nothing"
@@ -817,7 +817,8 @@ class WarmUpRefusedSchemaPersistenceTest implements EvitaTestSupport {
 				TEST_CATALOG,
 				session -> {
 					assertFalse(
-						session.getEntitySchemaOrThrow(Entities.PRODUCT).getReference(REFERENCE_BRAND).isPresent(),
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT)
+							.getReference(REFERENCE_BRAND).isPresent(),
 						"Activation must hand back the schema of the last state the catalog published"
 					);
 					assertTrue(
@@ -1784,7 +1785,7 @@ class WarmUpRefusedSchemaPersistenceTest implements EvitaTestSupport {
 		return this.evita.queryCatalog(
 			TEST_CATALOG,
 			session -> {
-				return session.getEntitySchemaOrThrow(Entities.PRODUCT);
+				return session.getEntitySchemaOrThrowException(Entities.PRODUCT);
 			}
 		);
 	}
@@ -1852,7 +1853,7 @@ class WarmUpRefusedSchemaPersistenceTest implements EvitaTestSupport {
 		this.evita.updateCatalog(
 			TEST_CATALOG,
 			session -> {
-				session.getEntitySchemaOrThrow(Entities.CATEGORY)
+				session.getEntitySchemaOrThrowException(Entities.CATEGORY)
 					.openForWrite()
 					.withReflectedReferenceToEntity(
 						REFERENCE_REFLECTED_PRODUCTS, Entities.PRODUCT, REFERENCE_CATEGORY,

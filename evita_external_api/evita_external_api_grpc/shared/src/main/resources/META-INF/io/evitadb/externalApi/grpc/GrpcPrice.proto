@@ -11,6 +11,9 @@ import "GrpcEvitaDataTypes.proto";
 // and highly affects performance of the entities filtering and sorting, they deserve first class support in entity model.
 // It is pretty common in B2B systems single product has assigned dozens of prices for the different customers.
 message GrpcPrice {
+  reserved 9;
+  reserved "sellable";
+
   // Contains identification of the price in the external systems. This id is expected to be used for the synchronization
   // of the price in relation with the primary source of the prices.
   // This id is used to uniquely find a price within same price list and currency and is mandatory.
@@ -37,16 +40,10 @@ message GrpcPrice {
   GrpcBigDecimal priceWithTax = 7;
   // Date and time interval for which the price is valid (inclusive).
   GrpcDateTimeRange validity = 8;
-  // Controls whether price is subject to filtering / sorting logic, non-sellable prices will be fetched along with
-  // entity but won't be considered when evaluating search. These prices may be
-  // used for "informational" prices such as reference price (the crossed out price often found on e-commerce sites
-  // as "usual price") but are not considered as the "selling" price.
-  // Deprecated since 2024.10 - RENAMED TO "indexed"
-  bool sellable = 9 [deprecated = true];
   // Contains version of this price and gets increased with any entity type update. Allows to execute
   // optimistic locking i.e. avoiding parallel modifications.
   int32 version = 10;
-  // Controls whether price is subject to filtering / sorting logic, non-sellable prices will be fetched along with
+  // Controls whether price is subject to filtering / sorting logic, non-indexed prices will be fetched along with
   // entity but won't be considered when evaluating search. These prices may be
   // used for "informational" prices such as reference price (the crossed out price often found on e-commerce sites
   // as "usual price") but are not considered as the "selling" price.

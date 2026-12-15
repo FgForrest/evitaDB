@@ -214,7 +214,9 @@ class WarmUpFlushPublicationTest implements EvitaTestSupport {
 					}
 				}
 				withReopenedEngine(configuration, session -> {
-					assertFalse(session.getEntitySchemaOrThrow(Entities.PRODUCT).getReference("brand").isPresent());
+					assertFalse(
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT).getReference("brand").isPresent()
+					);
 				});
 			} finally {
 				cleanupTestPaths(paths);
@@ -234,12 +236,12 @@ class WarmUpFlushPublicationTest implements EvitaTestSupport {
 					defineProduct(evita);
 					evita.updateCatalog(TEST_CATALOG, session -> {
 						session.defineEntitySchema(Entities.BRAND).updateVia(session);
-						session.getEntitySchemaOrThrow(Entities.PRODUCT).openForWrite()
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT).openForWrite()
 							.withReferenceToEntity(
 								"brand", Entities.BRAND, Cardinality.ZERO_OR_ONE, it -> it.indexedForFiltering()
 							)
 							.updateVia(session);
-						session.getEntitySchemaOrThrow(Entities.BRAND).openForWrite()
+						session.getEntitySchemaOrThrowException(Entities.BRAND).openForWrite()
 							.withReflectedReferenceToEntity(
 								"products", Entities.PRODUCT, "brand", it -> it.withAttributesInherited()
 							)
@@ -250,7 +252,7 @@ class WarmUpFlushPublicationTest implements EvitaTestSupport {
 						final SettledStateLatch deactivation = CatalogUnpublishableBarrierAssertions
 							.subscribeToSettledState(evita, TEST_CATALOG, CatalogState.INACTIVE)
 					) {
-						writer.getEntitySchemaOrThrow(Entities.PRODUCT).openForWrite()
+						writer.getEntitySchemaOrThrowException(Entities.PRODUCT).openForWrite()
 							.withReflectedReferenceToEntity(
 								"reflectedBrand", Entities.BRAND, "products", it -> it.withAttributesInherited()
 							)
@@ -276,9 +278,12 @@ class WarmUpFlushPublicationTest implements EvitaTestSupport {
 					}
 				}
 				withReopenedEngine(configuration, session -> {
-					assertTrue(session.getEntitySchemaOrThrow(Entities.BRAND).getReference("products").isPresent());
 					assertTrue(
-						session.getEntitySchemaOrThrow(Entities.PRODUCT).getReference("reflectedBrand").isEmpty()
+						session.getEntitySchemaOrThrowException(Entities.BRAND).getReference("products").isPresent()
+					);
+					assertTrue(
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT)
+							.getReference("reflectedBrand").isEmpty()
 					);
 				});
 			} finally {
@@ -414,13 +419,13 @@ class WarmUpFlushPublicationTest implements EvitaTestSupport {
 	private static void refuseNextWriter(@Nonnull Evita evita) {
 		final EvitaSessionContract writer = evita.createReadWriteSession(TEST_CATALOG);
 		writer.createNewEntity(Entities.PRODUCT, 2).setAttribute(NEXT_ATTRIBUTE, "value").upsertVia(writer);
-		assertTrue(writer.getEntitySchemaOrThrow(Entities.PRODUCT).getAttribute(NEXT_ATTRIBUTE).isPresent());
+		assertTrue(writer.getEntitySchemaOrThrowException(Entities.PRODUCT).getAttribute(NEXT_ATTRIBUTE).isPresent());
 		assertTrue(writer.getEntity(Entities.PRODUCT, 2).isPresent());
 		writer.updateCatalogSchema(
 			new ModifyCatalogSchemaDescriptionMutation("Second writer's description"),
 			new ModifyEntitySchemaMutation(Entities.PRODUCT, missingBrandReference())
 		);
-		assertTrue(writer.getEntitySchemaOrThrow(Entities.PRODUCT).getReference("brand").isPresent());
+		assertTrue(writer.getEntitySchemaOrThrowException(Entities.PRODUCT).getReference("brand").isPresent());
 		final InvalidSchemaMutationException refusal =
 			CatalogUnpublishableBarrierAssertions.assertRefusalRaisesTheBarrier(
 				evita, TEST_CATALOG, InvalidSchemaMutationException.class,
@@ -445,7 +450,7 @@ class WarmUpFlushPublicationTest implements EvitaTestSupport {
 	private static void assertReopenedState(@Nonnull EvitaConfiguration configuration) {
 		withReopenedEngine(configuration, session -> {
 			final String entityType = Entities.PRODUCT;
-			final EntitySchemaContract schema = session.getEntitySchemaOrThrow(entityType);
+			final EntitySchemaContract schema = session.getEntitySchemaOrThrowException(entityType);
 			assertAll(
 				() -> assertEquals(PUBLISHED_DESCRIPTION, schema.getDescription()),
 				() -> assertEquals(PUBLISHED_DESCRIPTION, session.getCatalogSchema().getDescription()),

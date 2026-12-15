@@ -896,48 +896,7 @@ public class CatalogGraphQLListUnknownEntitiesQueryFunctionalTest extends Catalo
 	                        type
 	                        targetEntity {
 	                            ... on Product {
-	                                priceForSale(currency: CZK, priceList: "basic") {
-	                                    __typename
-		                                currency
-		                                priceList
-		                                priceWithTax
-		                            }
-	                            }
-                            }
-	                    }
-	                }
-					""",
-				entities.get(0).getAttribute(ATTRIBUTE_CODE),
-				entities.get(1).getAttribute(ATTRIBUTE_CODE)
-			)
-			.executeAndThen()
-			.statusCode(200)
-			.body(ERRORS_PATH, nullValue())
-			.body(LIST_ENTITY_PATH, equalTo(expectedBody));
-	}
-
-	@Test
-	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
-	@DisplayName("Should return price for entities")
-	void shouldReturnPriceForEntities(GraphQLTester tester, List<SealedEntity> originalProductEntities) {
-		final List<SealedEntity> entities = findEntitiesWithPrice(originalProductEntities);
-
-		final List<Map<String, Object>> expectedBody = entities.stream()
-			.map(entity -> createTargetEntityDto(createEntityDtoWithPrice(entity, CURRENCY_CZK, PRICE_LIST_BASIC), true))
-			.toList();
-
-		tester.test(TEST_CATALOG)
-			.document(
-				"""
-	                query {
-	                    listEntity(
-	                        code: ["%s", "%s"]
-	                    ) {
-	                        primaryKey
-	                        type
-	                        targetEntity {
-	                            ... on Product {
-	                                price(priceList: "basic", currency: CZK) {
+	                                priceForSale(currency: CZK, priceLists: ["basic"]) {
 	                                    __typename
 		                                currency
 		                                priceList

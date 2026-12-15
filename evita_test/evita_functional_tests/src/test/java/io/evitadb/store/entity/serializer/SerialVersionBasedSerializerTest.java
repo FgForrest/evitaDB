@@ -32,7 +32,7 @@ import com.esotericsoftware.kryo.io.Output;
 import com.esotericsoftware.kryo.serializers.DefaultSerializers.StringSerializer;
 import io.evitadb.api.requestResponse.schema.dto.AttributeSchema;
 import io.evitadb.exception.GenericEvitaInternalError;
-import io.evitadb.store.entity.exception.StoredVersionNotSupportedException;
+import io.evitadb.exception.StoredVersionNotSupportedException;
 import io.evitadb.store.schema.serializer.AttributeSchemaSerializer;
 import io.evitadb.utils.CollectionUtils;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;

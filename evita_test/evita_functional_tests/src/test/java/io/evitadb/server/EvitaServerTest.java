@@ -54,7 +54,6 @@ import io.evitadb.export.file.configuration.FileSystemExportOptions;
 import io.evitadb.externalApi.certificate.LoadedCertificates;
 import io.evitadb.externalApi.certificate.ServerCertificateManager;
 import io.evitadb.externalApi.certificate.ServerCertificateManager.CertificateType;
-import io.evitadb.externalApi.configuration.AbstractApiOptions;
 import io.evitadb.externalApi.configuration.ApiOptions;
 import io.evitadb.externalApi.configuration.CertificateOptions;
 import io.evitadb.externalApi.configuration.CertificatePath;
@@ -70,6 +69,7 @@ import io.evitadb.externalApi.lab.LabProvider;
 import io.evitadb.externalApi.observability.ObservabilityProvider;
 import io.evitadb.externalApi.rest.RestProvider;
 import io.evitadb.externalApi.system.SystemProvider;
+import io.evitadb.server.exception.ConfigurationParseException;
 import io.evitadb.server.yaml.UnknownPropertyProblemHandler;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.test.TestConstants;
@@ -86,8 +86,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.FieldSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
@@ -806,6 +808,10 @@ class EvitaServerTest implements TestConstants, EvitaTestSupport {
 				assertNotNull(grpcEvitaServerStatusResponse);
 				uptime = grpcEvitaServerStatusResponse.getUptime();
 				if (uptime > 0) {
+					@SuppressWarnings("deprecation")
+					final int catalogsOk = grpcEvitaServerStatusResponse.getCatalogsOk();
+					assertEquals(1, grpcEvitaServerStatusResponse.getCatalogsActive());
+					assertEquals(grpcEvitaServerStatusResponse.getCatalogsActive(), catalogsOk);
 					break;
 				} else {
 					synchronized(this) {
@@ -1207,25 +1213,6 @@ class EvitaServerTest implements TestConstants, EvitaTestSupport {
 		try {
 			evitaServer.run();
 
-			final ExternalApiServer externalApiServer = evitaServer.getExternalApiServer();
-			final AbstractApiOptions systemConfig = externalApiServer.getExternalApiProviderByCode(SystemProvider.CODE).getConfiguration();
-			assertEquals(TlsMode.FORCE_NO_TLS, systemConfig.getTlsMode());
-			assertFalse(systemConfig.isKeepAlive());
-			final AbstractApiOptions graphQLConfig = externalApiServer.getExternalApiProviderByCode(GraphQLProvider.CODE).getConfiguration();
-			assertEquals(TlsMode.FORCE_NO_TLS, graphQLConfig.getTlsMode());
-			assertFalse(graphQLConfig.isKeepAlive());
-			final AbstractApiOptions restConfig = externalApiServer.getExternalApiProviderByCode(RestProvider.CODE).getConfiguration();
-			assertEquals(TlsMode.FORCE_NO_TLS, restConfig.getTlsMode());
-			assertFalse(restConfig.isKeepAlive());
-			final AbstractApiOptions grpcConfig = externalApiServer.getExternalApiProviderByCode(GrpcProvider.CODE).getConfiguration();
-			assertEquals(TlsMode.FORCE_NO_TLS, grpcConfig.getTlsMode());
-			// gRPC is always keep-alive - it is a requirement, WARNING is logged when it is set to false
-			assertTrue(grpcConfig.isKeepAlive());
-			final AbstractApiOptions observabilityConfig = externalApiServer.getExternalApiProviderByCode(ObservabilityProvider.CODE).getConfiguration();
-			assertEquals(TlsMode.FORCE_TLS, observabilityConfig.getTlsMode());
-			assertFalse(observabilityConfig.isKeepAlive());
-
-			// verify deprecated export settings were migrated correctly
 			final Evita evita = evitaServer.getEvita();
 			final ExportOptions exportOptions = evita.getConfiguration().export();
 			assertEquals(536870912L, exportOptions.getSizeLimitBytes());
@@ -1471,6 +1458,128 @@ class EvitaServerTest implements TestConstants, EvitaTestSupport {
 				server.getExternalApiServer().getApiOptions().certificate().generateAndUseSelfSigned(),
 				"YAML generateAndUseSelfSigned=" + value
 			)
+		);
+	}
+
+	/**
+	 * The retired `tlsEnabled` key is refused wherever endpoint settings carry it - in the shared defaults and in any
+	 * endpoint, not only the first one listed - in both configuration-check modes. The message names the exact YAML
+	 * path and the `tlsMode` replacing the key: the matching mode for a boolean, both modes for any other value.
+	 *
+	 * @param scenario              label of the configuration, shown in the test name
+	 * @param yaml                  the user configuration carrying the retired key
+	 * @param path                  YAML path to the settings the refusal must name
+	 * @param replacement           the `tlsMode` suggestion the refusal must make
+	 * @param strictConfigFileCheck whether the server also refuses unknown configuration keys
+	 * @throws IOException if the user configuration cannot be written
+	 */
+	@ParameterizedTest(name = "{0}, strict check: {4}")
+	@MethodSource("retiredTlsKeyConfigurations")
+	@DisplayName("rejects the retired tlsEnabled key and names its tlsMode replacement")
+	void shouldRejectRetiredTlsKey(
+		@Nonnull String scenario,
+		@Nonnull String yaml,
+		@Nonnull String path,
+		@Nonnull String replacement,
+		boolean strictConfigFileCheck
+	) throws IOException {
+		final Path configDirectory = writeUserConfiguration(yaml);
+
+		final ConfigurationParseException exception = assertThrows(
+			ConfigurationParseException.class,
+			() -> new EvitaServer(configDirectory, strictConfigFileCheck, null, Map.of()),
+			scenario
+		);
+
+		assertEquals(
+			"`" + path + ".tlsEnabled` has been removed. Replace it with " + replacement + ".",
+			exception.getMessage()
+		);
+	}
+
+	/**
+	 * Lists user configurations carrying the retired `tlsEnabled` key, crossed with both configuration-check modes.
+	 *
+	 * @return the scenario label, the YAML document, the refused path, the expected replacement and the strict flag
+	 */
+	@Nonnull
+	private static Stream<Arguments> retiredTlsKeyConfigurations() {
+		final String forceTls = "`tlsMode: FORCE_TLS`";
+		final String forceNoTls = "`tlsMode: FORCE_NO_TLS`";
+		final String eitherMode = forceTls + " or " + forceNoTls;
+		final Object[][] scenarios = {
+			{
+				"endpoint true",
+				"""
+				api:
+				  endpoints:
+				    system:
+				      tlsEnabled: true
+				""",
+				"api.endpoints.system", forceTls
+			},
+			{
+				"endpoint false",
+				"""
+				api:
+				  endpoints:
+				    system:
+				      tlsEnabled: false
+				""",
+				"api.endpoints.system", forceNoTls
+			},
+			{
+				"endpointDefaults true",
+				"""
+				api:
+				  endpointDefaults:
+				    tlsEnabled: true
+				""",
+				"api.endpointDefaults", forceTls
+			},
+			{
+				"endpointDefaults false",
+				"""
+				api:
+				  endpointDefaults:
+				    tlsEnabled: false
+				""",
+				"api.endpointDefaults", forceNoTls
+			},
+			{
+				"endpoint quoted string",
+				"""
+				api:
+				  endpoints:
+				    system:
+				      tlsEnabled: "true"
+				""",
+				"api.endpoints.system", eitherMode
+			},
+			{
+				"endpointDefaults null",
+				"""
+				api:
+				  endpointDefaults:
+				    tlsEnabled:
+				""",
+				"api.endpointDefaults", eitherMode
+			},
+			{
+				"second of two endpoints",
+				"""
+				api:
+				  endpoints:
+				    graphQL:
+				      tlsMode: FORCE_TLS
+				    rest:
+				      tlsEnabled: true
+				""",
+				"api.endpoints.rest", forceTls
+			}
+		};
+		return Stream.of(false, true).flatMap(
+			strict -> Stream.of(scenarios).map(it -> Arguments.of(it[0], it[1], it[2], it[3], strict))
 		);
 	}
 

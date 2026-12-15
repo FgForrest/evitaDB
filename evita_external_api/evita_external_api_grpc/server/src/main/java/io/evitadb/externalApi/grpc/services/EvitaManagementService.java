@@ -249,6 +249,7 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 				final ReadinessState readinessState =
 					CatalogRoutingSettlement.resolveReadinessState(reportedReadiness, routingSettled);
 
+				@SuppressWarnings("deprecation")
 				final GrpcEvitaServerStatusResponse.Builder responseBuilder = GrpcEvitaServerStatusResponse
 					.newBuilder()
 					.setVersion(systemStatus.version())
@@ -655,7 +656,6 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 			);
 			return GrpcCatalogStatistics.newBuilder()
 				.setCatalogName(catalog.getName())
-				.setCorrupted(true)
 				.setUnusable(true)
 				.setReadOnly(false)
 				.setCatalogState(EvitaEnumConverter.toGrpcCatalogState(catalog.getCatalogState()))

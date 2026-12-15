@@ -24,14 +24,31 @@
 package io.evitadb.store.offsetIndex;
 
 import io.evitadb.api.configuration.StorageOptions;
-import org.junit.jupiter.api.Test;
-
-import java.nio.file.Path;
+import io.evitadb.exception.ObsoleteStorageProtocolException;
+import io.evitadb.store.checksum.Checksum;
+import io.evitadb.store.kryo.ObservableInput;
+import io.evitadb.store.kryo.ObservableOutput;
+import io.evitadb.store.offsetIndex.model.RecordKey;
+import io.evitadb.store.offsetIndex.model.StorageRecord;
+import io.evitadb.store.shared.model.FileLocation;
+import io.evitadb.stream.RandomAccessFileInputStream;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static io.evitadb.test.TestTags.STORAGE;
+import javax.annotation.Nonnull;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.RandomAccessFile;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static io.evitadb.exception.ObsoleteStorageProtocolException.CATALOG_REBUILD_ADVICE;
 import static io.evitadb.test.TestTags.MANAGEMENT;
+import static io.evitadb.test.TestTags.STORAGE;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * This test verifies {@link OffsetIndexSerializationService} contract.
@@ -41,6 +58,81 @@ import static io.evitadb.test.TestTags.MANAGEMENT;
 @Tag(STORAGE)
 @Tag(MANAGEMENT)
 class OffsetIndexSerializationServiceTest {
+
+	/**
+	 * Refuses a fragment without a record count and tells the operator how to rebuild the catalog.
+	 *
+	 * @param directory the temporary directory for the fragment file
+	 */
+	@Test
+	void shouldRefuseFragmentWithoutRecordCount(@TempDir @Nonnull Path directory) throws IOException {
+		final Path file = directory.resolve("offset-index.dat");
+		final FileLocation fragment = writeFragment(file, false);
+		try (final ObservableInput<?> input = openFragment(file)) {
+			final ObsoleteStorageProtocolException refusal = assertThrows(
+				ObsoleteStorageProtocolException.class,
+				() -> OffsetIndexSerializationService.deserialize(input, fragment, new CollectingOffsetIndexBuilder())
+			);
+			assertTrue(refusal.getPrivateMessage().contains(CATALOG_REBUILD_ADVICE), refusal.getPrivateMessage());
+			assertTrue(refusal.getPublicMessage().contains(CATALOG_REBUILD_ADVICE), refusal.getPublicMessage());
+		}
+	}
+
+	/**
+	 * Reads the same entry when the fragment includes its record count.
+	 *
+	 * @param directory the temporary directory for the fragment file
+	 */
+	@Test
+	void shouldReadFragmentWithRecordCount(@TempDir @Nonnull Path directory) throws IOException {
+		final Path file = directory.resolve("offset-index.dat");
+		final FileLocation fragment = writeFragment(file, true);
+		final CollectingOffsetIndexBuilder builder = new CollectingOffsetIndexBuilder();
+		try (final ObservableInput<?> input = openFragment(file)) {
+			OffsetIndexSerializationService.deserialize(input, fragment, builder);
+		}
+		assertEquals(new FileLocation(0L, 32), builder.getFileLocationFor(new RecordKey((byte) 1, 1L)).orElseThrow());
+	}
+
+	/**
+	 * Writes a single uncompressed root fragment with one offset-index entry.
+	 *
+	 * @param file the file to write
+	 * @param withRecordCount whether to write the record count before the entry
+	 * @return the file location of the fragment
+	 */
+	@Nonnull
+	private static FileLocation writeFragment(@Nonnull Path file, boolean withRecordCount) throws IOException {
+		try (final ObservableOutput<OutputStream> output = new ObservableOutput<>(
+			Files.newOutputStream(file), 128, 0L, Checksum.NO_OP, null
+		)) {
+			return new StorageRecord<>(output, 1L, true, stream -> {
+				stream.writeLong(-1L);
+				stream.writeInt(withRecordCount ? -1 : 0);
+				if (withRecordCount) {
+					stream.writeInt(1);
+				}
+				stream.writeLong(1L);
+				stream.writeByte(1);
+				stream.writeLong(0L);
+				stream.writeInt(32);
+				return null;
+			}).fileLocation();
+		}
+	}
+
+	/**
+	 * Opens a fragment file for random-access reads by the offset-index reader.
+	 *
+	 * @param file the file containing the fragment
+	 * @return the input that owns the open file
+	 */
+	@Nonnull
+	private static ObservableInput<?> openFragment(@Nonnull Path file) throws IOException {
+		return new ObservableInput<>(
+			new RandomAccessFileInputStream(new RandomAccessFile(file.toFile(), "r"), true), Checksum.NO_OP, null
+		);
+	}
 
 	@Test
 	void shouldComputeExpectedRecordCountProperly() {

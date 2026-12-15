@@ -36,9 +36,11 @@ import io.evitadb.dataType.exception.IncompleteDeserializationException;
 import io.evitadb.dataType.exception.InconvertibleDataTypeException;
 import io.evitadb.dataType.exception.SerializationFailedException;
 import io.evitadb.dataType.exception.UnsupportedDataTypeException;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.utils.ReflectionLookup;
 import lombok.AllArgsConstructor;
 import lombok.Data;
+import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.apache.commons.io.IOUtils;
 import org.junit.jupiter.api.DisplayName;
@@ -344,6 +346,153 @@ class ComplexDataObjectConverterTest {
 			final TestComplexObject[] deserializedObject = deserializer.getOriginalForm(serializedForm);
 			final TestComplexObject matrixObject = createVeryComplexObject();
 			assertArrayEquals(new TestComplexObject[]{matrixObject, matrixObject}, deserializedObject);
+		}
+	}
+
+	/**
+	 * Verifies how constructor arguments are restored when the serialized data omits a property.
+	 */
+	@Nested
+	@DisplayName("Missing constructor arguments")
+	class MissingConstructorArgumentsTest {
+
+		/**
+		 * Restores a record from serialized data that omits its nullable component.
+		 */
+		@Test
+		@DisplayName("restores a missing reference component as null")
+		void shouldRestoreRecordWhenReferenceComponentIsMissing() {
+			final Label original = new Label("Front view", null);
+			final ComplexDataObject serialized = new ComplexDataObject(
+				new DataItemMap(Map.of("text", new DataItemValue(original.text())))
+			);
+
+			assertEquals(
+				original,
+				ComplexDataObjectConverter.getOriginalForm(serialized, Label.class, reflectionLookup)
+			);
+		}
+
+		/**
+		 * Restores all tags from the serialized array when the two nullable components are omitted.
+		 */
+		@Test
+		@DisplayName("restores both tags and omitted nulls with an overloaded record constructor")
+		void shouldRestoreAllTagsWhenNullableComponentsAreMissing() {
+			final LabelWithTags original = new LabelWithTags(List.of("front", "detail"), null, null);
+			final ComplexDataObject serialized = new ComplexDataObject(
+				new DataItemMap(Map.of("tags", new DataItemArray(new DataItem[] {
+					new DataItemValue(original.tags().get(0)), new DataItemValue(original.tags().get(1))
+				})))
+			);
+
+			assertEquals(
+				original,
+				ComplexDataObjectConverter.getOriginalForm(serialized, LabelWithTags.class, reflectionLookup)
+			);
+		}
+
+		/**
+		 * Restores omitted components as null even when a convenience constructor supplies a default.
+		 */
+		@Test
+		@DisplayName("restores omitted record components as null with a defaulting convenience constructor")
+		void shouldRestoreNullsWhenConvenienceConstructorSuppliesDefault() {
+			final ComplexDataObject serialized = new ComplexDataObject(
+				new DataItemMap(Map.of("a", new DataItemValue("x")))
+			);
+
+			assertEquals(
+				new RecordWithDefault("x", null, null),
+				ComplexDataObjectConverter.getOriginalForm(serialized, RecordWithDefault.class, reflectionLookup)
+			);
+		}
+
+		/**
+		 * Restores a setter alias alongside an omitted reference constructor argument.
+		 */
+		@Test
+		@DisplayName("restores a renamed setter property when a constructor argument is omitted")
+		void shouldRestoreRenamedSetterPropertyWhenConstructorArgumentIsMissing() {
+			final ComplexDataObject serialized = new ComplexDataObject(
+				new DataItemMap(Map.of("id", new DataItemValue("x"), "oldTitle", new DataItemValue("Front view")))
+			);
+
+			final DtoWithRenamedSetter restored =
+				ComplexDataObjectConverter.getOriginalForm(serialized, DtoWithRenamedSetter.class, reflectionLookup);
+			assertEquals("x", restored.getId());
+			assertEquals("Front view", restored.getTitle());
+			assertNull(restored.getNote());
+		}
+
+		/**
+		 * Restores omitted bean arguments as null through the constructor with the most parameters.
+		 */
+		@Test
+		@DisplayName("restores omitted bean arguments as null rather than through a defaulting constructor")
+		void shouldRestoreNullsThroughBeanConstructorWithMostParameters() {
+			final ComplexDataObject serialized = new ComplexDataObject(
+				new DataItemMap(Map.of("a", new DataItemValue("x")))
+			);
+
+			final BeanWithDefault restored =
+				ComplexDataObjectConverter.getOriginalForm(serialized, BeanWithDefault.class, reflectionLookup);
+			assertEquals("x", restored.getA());
+			assertNull(restored.getB());
+			assertNull(restored.getC());
+		}
+
+		/**
+		 * Skips a bean constructor that would read only the first element of a stored list.
+		 */
+		@Test
+		@DisplayName("restores all bean tags instead of reducing the stored list to a single value")
+		void shouldRestoreAllBeanTagsWhenLongerConstructorTakesSingleValue() {
+			final ComplexDataObject serialized = new ComplexDataObject(
+				new DataItemMap(Map.of("tags", new DataItemArray(new DataItem[] {
+					new DataItemValue("front"), new DataItemValue("detail")
+				})))
+			);
+
+			final BeanWithTags restored =
+				ComplexDataObjectConverter.getOriginalForm(serialized, BeanWithTags.class, reflectionLookup);
+			assertEquals(List.of("front", "detail"), restored.getTags());
+			assertNull(restored.getNote());
+		}
+
+		/**
+		 * Chooses between equally long bean constructors by their signature, not by declaration order.
+		 */
+		@Test
+		@DisplayName("chooses between equally long bean constructors by their signature")
+		void shouldChooseBeanConstructorBySignatureWhenParameterCountsTie() {
+			final ComplexDataObject serialized = new ComplexDataObject(
+				new DataItemMap(Map.of("a", new DataItemValue("x")))
+			);
+
+			final BeanWithEquallyLongConstructors restored = ComplexDataObjectConverter.getOriginalForm(
+				serialized, BeanWithEquallyLongConstructors.class, reflectionLookup
+			);
+			assertEquals("x", restored.getA());
+			assertEquals("dflt", restored.getB());
+			assertNull(restored.getC());
+		}
+
+		/**
+		 * Requires a diagnostic that identifies the primitive component absent from the serialized data.
+		 */
+		@Test
+		@DisplayName("rejects a missing primitive component and names the property")
+		void shouldNameMissingPrimitiveComponentWhenRestorationFails() {
+			final ComplexDataObject serialized = new ComplexDataObject(
+				new DataItemMap(Map.of("text", new DataItemValue("Front view")))
+			);
+
+			final EvitaInvalidUsageException exception = assertThrows(
+				EvitaInvalidUsageException.class,
+				() -> ComplexDataObjectConverter.getOriginalForm(serialized, LabelWithPriority.class, reflectionLookup)
+			);
+			assertTrue(exception.getMessage().contains("priority"), exception::getMessage);
 		}
 	}
 
@@ -1305,6 +1454,166 @@ class ComplexDataObjectConverterTest {
 		private InnerContainer innerContainer;
 		private CustomEnum fCustomEnum;
 		private OffsetDateTime timestamp;
+	}
+
+	/**
+	 * Record with an optional note.
+	 *
+	 * @param text label text
+	 * @param note optional note
+	 */
+	public record Label(@Nonnull String text, @Nullable String note) implements Serializable {
+	}
+
+	/**
+	 * Label whose convenience constructor accepts a single tag.
+	 *
+	 * @param tags label tags
+	 * @param note optional note
+	 * @param locale optional locale
+	 */
+	public record LabelWithTags(
+		@Nonnull List<String> tags, @Nullable String note, @Nullable String locale
+	) implements Serializable {
+		/**
+		 * Creates a label with a single tag and no locale.
+		 */
+		public LabelWithTags(@Nonnull String tags, @Nullable String note) {
+			this(List.of(tags), note, null);
+		}
+	}
+
+	/**
+	 * Record whose convenience constructor supplies a default third component.
+	 *
+	 * @param a required component
+	 * @param b optional component
+	 * @param c optional component with a convenience default
+	 */
+	public record RecordWithDefault(@Nonnull String a, @Nullable String b, @Nullable String c) implements Serializable {
+		/**
+		 * Creates a record with the default third component.
+		 */
+		public RecordWithDefault(@Nonnull String a, @Nullable String b) {
+			this(a, b, "dflt");
+		}
+	}
+
+	/**
+	 * Bean with a nullable constructor argument and a setter for a renamed property.
+	 */
+	@Getter
+	public static class DtoWithRenamedSetter implements Serializable {
+		@Serial private static final long serialVersionUID = 1L;
+		private final String id;
+		private final String note;
+		private String title;
+
+		/**
+		 * Creates a bean with its identifier and optional note.
+		 */
+		public DtoWithRenamedSetter(@Nonnull String id, @Nullable String note) {
+			this.id = id;
+			this.note = note;
+		}
+
+		/**
+		 * Sets the current title, also stored as `oldTitle` in earlier data.
+		 */
+		@RenamedData("oldTitle")
+		public void setTitle(@Nullable String title) {
+			this.title = title;
+		}
+	}
+
+	/**
+	 * Immutable bean whose shorter constructor supplies a default third value.
+	 */
+	@Getter
+	public static class BeanWithDefault implements Serializable {
+		@Serial private static final long serialVersionUID = 1L;
+		private final String a;
+		private final String b;
+		private final String c;
+
+		/**
+		 * Creates a bean with all three values.
+		 */
+		public BeanWithDefault(@Nonnull String a, @Nullable String b, @Nullable String c) {
+			this.a = a;
+			this.b = b;
+			this.c = c;
+		}
+
+		/**
+		 * Creates a bean with the default third value.
+		 */
+		public BeanWithDefault(@Nonnull String a, @Nullable String b) {
+			this(a, b, "dflt");
+		}
+	}
+
+	/**
+	 * Immutable bean whose longer convenience constructor accepts a single tag.
+	 */
+	@Getter
+	public static class BeanWithTags implements Serializable {
+		@Serial private static final long serialVersionUID = 1L;
+		private final List<String> tags;
+		private final String note;
+
+		/**
+		 * Creates a bean with all its tags.
+		 */
+		public BeanWithTags(@Nonnull List<String> tags, @Nullable String note) {
+			this.tags = tags;
+			this.note = note;
+		}
+
+		/**
+		 * Creates a bean with a single tag, prefixed by the locale when one is given.
+		 */
+		public BeanWithTags(@Nonnull String tags, @Nullable String note, @Nullable String locale) {
+			this(List.of(locale == null ? tags : locale + ":" + tags), note);
+		}
+	}
+
+	/**
+	 * Immutable bean with two constructors of the same length, each defaulting the value the other one takes.
+	 */
+	@Getter
+	public static class BeanWithEquallyLongConstructors implements Serializable {
+		@Serial private static final long serialVersionUID = 1L;
+		private final String a;
+		private final String b;
+		private final Integer c;
+
+		/**
+		 * Creates a bean with the default value of `c`.
+		 */
+		public BeanWithEquallyLongConstructors(@Nonnull String a, @Nullable String b) {
+			this.a = a;
+			this.b = b;
+			this.c = -1;
+		}
+
+		/**
+		 * Creates a bean with the default value of `b`.
+		 */
+		public BeanWithEquallyLongConstructors(@Nonnull String a, @Nullable Integer c) {
+			this.a = a;
+			this.b = "dflt";
+			this.c = c;
+		}
+	}
+
+	/**
+	 * Record with a required primitive component.
+	 *
+	 * @param text label text
+	 * @param priority label priority
+	 */
+	public record LabelWithPriority(@Nonnull String text, int priority) implements Serializable {
 	}
 
 	public record TestComplexRecord(

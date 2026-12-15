@@ -58,8 +58,8 @@ import java.util.function.Supplier;
  * This {@link Serializer} implementation reads/writes {@link Reference} from/to binary format.
  *
  * It is registered behind a {@link SerialVersionBasedSerializer}. When `ReferencesStoragePartSerializer` reads a part,
- * it binds the decode coverage once for all the part's references (`withDecodeCoverage`); every other read, including
- * one inside a part of the 2025.6 layout, takes the coverage from {@link ReferenceDecodeCoverageContext}.
+ * it binds the decode coverage once for all the part's references (`withDecodeCoverage`). Direct reads take coverage
+ * from {@link ReferenceDecodeCoverageContext}.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
