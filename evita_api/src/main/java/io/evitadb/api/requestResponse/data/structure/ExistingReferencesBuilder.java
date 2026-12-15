@@ -66,7 +66,6 @@ import io.evitadb.dataType.PlainChunk;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
-import io.evitadb.utils.NumberUtils;
 import lombok.Getter;
 
 import javax.annotation.Nonnull;
@@ -1089,18 +1088,22 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 			}
 
 			final Map<String, ReferenceCardinalityState> cardinalities = new HashMap<>();
+			for (final ReferenceMutation<?> mutation : filtered) {
+				if (mutation instanceof InsertReferenceMutation insert) {
+					cardinalities.computeIfAbsent(insert.getReferenceKey().referenceName(), this::countUntouchedRows);
+				}
+			}
+			countChangedTargets(cardinalities);
 			final ListIterator<ReferenceMutation<?>> iterator = filtered.listIterator();
 			while (iterator.hasNext()) {
 				if (iterator.next() instanceof InsertReferenceMutation insert) {
 					final String name = insert.getReferenceKey().referenceName();
 					final ReferenceSchemaContract schema = getReferenceSchemaOrThrowException(name);
-					final ReferenceCardinalityState state = cardinalities.computeIfAbsent(
-						name, it -> getReferenceCardinalityState(schema, null)
-					);
-					if (state.added()) {
+					final ReferenceCardinalityState state = cardinalities.get(name);
+					if (state.added) {
 						final Cardinality cardinality = resolveInsertCardinality(
 							this.entitySchema, schema, insert.getReferenceCardinality(),
-							state.count(), state.duplicates()
+							state.count, state.duplicates
 						);
 						if (cardinality != insert.getReferenceCardinality()) {
 							iterator.set(insert.withCardinality(cardinality));
@@ -1113,113 +1116,143 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 	}
 
 	/**
-	 * Counts the surviving rows for the final state or for a proposed insert. A proposed insert into an
-	 * unbounded reference needs only its target's rows. A bounded reference also needs the other targets
-	 * because raw row mutations can bypass the bundle.
+	 * Counts visible rows of untouched targets in their stored key order. All rows of a changed target
+	 * are accounted for together when its mutations are applied, including siblings that stay unchanged.
 	 *
-	 * @param schema the reference schema
-	 * @param candidate the proposed row to include during a setter check, or null for the final state
-	 * @return the surviving row count, whether any target repeats, and whether a row was added
+	 * @param name reference name to count
+	 * @return counts before including changed targets
+	 */
+	@Nonnull
+	private ReferenceCardinalityState countUntouchedRows(@Nonnull String name) {
+		final ReferenceCardinalityState state = new ReferenceCardinalityState();
+		if (this.baseReferences.getReferenceNames().contains(name)) {
+			ReferenceKey previous = null;
+			for (final ReferenceContract row : this.baseReferences.getReferences(name)) {
+				final ReferenceKey key = row.getReferenceKey();
+				if (!this.referenceMutations.containsKey(key) && this.referencePredicate.test(row)) {
+					state.count++;
+					state.duplicates |= previous != null && previous.primaryKey() == key.primaryKey();
+					previous = key;
+				}
+			}
+		}
+		return state;
+	}
+
+	/**
+	 * Visits the mutation index once for all names that require a final cardinality check.
+	 *
+	 * @param states running totals by reference name
+	 */
+	private void countChangedTargets(@Nonnull Map<String, ReferenceCardinalityState> states) {
+		if (!states.isEmpty()) {
+			for (final Entry<ReferenceKey, Map<Integer, List<ReferenceMutation<?>>>> entry :
+				this.referenceMutations.entrySet()) {
+				final ReferenceKey target = entry.getKey();
+				final ReferenceCardinalityState state = states.get(target.referenceName());
+				if (state != null) {
+					countTarget(state, target, entry.getValue(), null);
+				}
+			}
+		}
+	}
+
+	/**
+	 * Checks a proposed setter row. Only a bounded reference needs counts from other targets.
+	 * The caller has already registered the candidate's business key in the mutation index.
+	 *
+	 * @param schema reference schema
+	 * @param candidate row proposed by the setter
+	 * @return counts including the candidate, with added indicating whether the candidate itself is new
 	 */
 	@Nonnull
 	private ReferenceCardinalityState getReferenceCardinalityState(
-		@Nonnull ReferenceSchemaContract schema, @Nullable ReferenceKey candidate
+		@Nonnull ReferenceSchemaContract schema, @Nonnull ReferenceKey candidate
 	) {
 		final String name = schema.getName();
-		final ReferenceKey target = candidate != null && !hasReferenceUpperLimit(schema) ? candidate : null;
-		final Collection<ReferenceContract> baseRows;
-		if (target != null) {
-			baseRows = this.baseReferences.getReferencesWithoutSchemaCheck(target);
-		} else if (this.baseReferences.getReferenceNames().contains(name)) {
-			baseRows = this.baseReferences.getReferences(name);
-		} else {
-			baseRows = List.of();
-		}
-		final Map<Integer, List<ReferenceMutation<?>>> targetMutations =
-			target != null && this.referenceMutations != null ? this.referenceMutations.get(target) : null;
-		if (target != null && baseRows.isEmpty() && (targetMutations == null || targetMutations.isEmpty())) {
-			return new ReferenceCardinalityState(1, false, true);
-		}
-		// Track which surviving rows are new, using both the target and the internal row key.
-		final Map<Long, Boolean> rows = new HashMap<>();
-		for (final ReferenceContract row : baseRows) {
-			if (this.referencePredicate.test(row)) {
-				rows.put(rowKey(row.getReferenceKey()), false);
-			}
-		}
-		if (target != null) {
-			if (targetMutations != null) {
-				applyCardinalityMutations(rows, target, targetMutations);
-			}
-		} else if (this.referenceMutations != null) {
+		final ReferenceCardinalityState state;
+		if (hasReferenceUpperLimit(schema)) {
+			state = countUntouchedRows(name);
 			for (final Entry<ReferenceKey, Map<Integer, List<ReferenceMutation<?>>>> entry :
 				this.referenceMutations.entrySet()) {
-				if (name.equals(entry.getKey().referenceName())) {
-					applyCardinalityMutations(rows, entry.getKey(), entry.getValue());
+				final ReferenceKey target = entry.getKey();
+				if (name.equals(target.referenceName()) && target.primaryKey() != candidate.primaryKey()) {
+					countTarget(state, target, entry.getValue(), null);
 				}
 			}
+			state.added = false;
+		} else {
+			state = new ReferenceCardinalityState();
 		}
-		final boolean added = candidate == null ? rows.containsValue(true) :
-			rows.putIfAbsent(rowKey(candidate), true) == null;
-		if (target != null) {
-			return new ReferenceCardinalityState(rows.size(), rows.size() > 1, added);
-		}
-		final Set<Integer> targets = CollectionUtils.createHashSet(rows.size());
-		for (final long key : rows.keySet()) {
-			targets.add(NumberUtils.unpackHigh(key));
-		}
-		return new ReferenceCardinalityState(rows.size(), rows.size() > targets.size(), added);
+		countTarget(
+			state, new ReferenceKey(name, candidate.primaryKey()), this.referenceMutations.get(candidate), candidate
+		);
+		return state;
 	}
 
 	/**
-	 * Packs a target and internal row key into a single long.
+	 * Counts one business key. New targets already have their rows grouped by internal id in the mutation
+	 * index. Only an existing target needs a working set to merge stored rows with raw mutations.
 	 *
-	 * @param key the reference row key
-	 * @return the packed key
+	 * @param state totals for the reference name
+	 * @param target business key without an internal id
+	 * @param mutations queued changes by internal id
+	 * @param candidate proposed setter row, or null when counting queued changes alone
 	 */
-	private static long rowKey(@Nonnull ReferenceKey key) {
-		return NumberUtils.pack(key.primaryKey(), key.internalPrimaryKey());
-	}
-
-	/**
-	 * Applies queued inserts and removals for one target to the rows used to check cardinality.
-	 * Attribute and group changes leave the row's identity intact.
-	 *
-	 * @param rows the rows keyed by target and internal row key
-	 * @param target the reference key identifying the target
-	 * @param mutations the target's mutations keyed by internal row key
-	 */
-	private void applyCardinalityMutations(
-		@Nonnull Map<Long, Boolean> rows,
+	private void countTarget(
+		@Nonnull ReferenceCardinalityState state,
 		@Nonnull ReferenceKey target,
-		@Nonnull Map<Integer, List<ReferenceMutation<?>>> mutations
+		@Nonnull Map<Integer, List<ReferenceMutation<?>>> mutations,
+		@Nullable ReferenceKey candidate
 	) {
-		final int targetId = target.primaryKey();
+		final List<ReferenceContract> base = this.baseReferences.getReferencesWithoutSchemaCheck(target);
+		if (base.isEmpty() && (candidate == null || mutations.isEmpty())) {
+			int count = candidate == null ? 0 : 1;
+			for (final List<ReferenceMutation<?>> changes : mutations.values()) {
+				for (int i = changes.size() - 1; i >= 0; i--) {
+					final ReferenceMutation<?> change = changes.get(i);
+					if (change instanceof InsertReferenceMutation) {
+						count++;
+						break;
+					} else if (change instanceof RemoveReferenceMutation) {
+						break;
+					}
+				}
+			}
+			state.count += count;
+			state.duplicates |= count > 1;
+			state.added |= count > 0;
+			return;
+		}
+		final Map<Integer, Boolean> rows = CollectionUtils.createHashMap(base.size() + mutations.size());
+		for (final ReferenceContract row : base) {
+			if (this.referencePredicate.test(row)) {
+				rows.put(row.getReferenceKey().internalPrimaryKey(), false);
+			}
+		}
 		for (final Entry<Integer, List<ReferenceMutation<?>>> row : mutations.entrySet()) {
-			// A business-key mutation can address the only stored row without naming its internal key.
-			final int internalId = row.getKey() == 0 && !rows.containsKey(NumberUtils.pack(targetId, 0)) ?
-				this.baseReferences.getReferenceWithoutSchemaCheck(new ReferenceKey(target.referenceName(), targetId))
-					.map(it -> it.getReferenceKey().internalPrimaryKey()).orElse(0) :
-				row.getKey();
-			final long key = NumberUtils.pack(targetId, internalId);
+			final Integer id = row.getKey() == 0 && !rows.containsKey(0) ?
+				this.baseReferences.getReferenceWithoutSchemaCheck(target)
+					.map(it -> it.getReferenceKey().internalPrimaryKey()).orElse(0) : row.getKey();
 			for (final ReferenceMutation<?> mutation : row.getValue()) {
 				if (mutation instanceof InsertReferenceMutation) {
-					rows.putIfAbsent(key, true);
+					rows.putIfAbsent(id, true);
 				} else if (mutation instanceof RemoveReferenceMutation) {
-					rows.remove(key);
+					rows.remove(id);
 				}
 			}
 		}
+		state.added |= candidate == null ? rows.containsValue(true) :
+			rows.putIfAbsent(candidate.internalPrimaryKey(), true) == null;
+		state.count += rows.size();
+		state.duplicates |= rows.size() > 1;
 	}
 
-	/**
-	 * Counts the visible reference rows and records whether they repeat a target or include an addition.
-	 *
-	 * @param count the number of rows
-	 * @param duplicates whether two rows share a target
-	 * @param added whether a row was added
-	 */
-	private record ReferenceCardinalityState(int count, boolean duplicates, boolean added) {
+	/** Running totals for one reference name during a single builder operation. */
+	private static final class ReferenceCardinalityState {
+		private int count;
+		private boolean duplicates;
+		private boolean added;
 	}
 
 	/**
@@ -1406,8 +1439,8 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 		if (!referenceSchema.getCardinality().allowsDuplicates() &&
 			!canWidenCardinality(this.entitySchema, referenceSchema)) {
 			final ReferenceCardinalityState state = getReferenceCardinalityState(referenceSchema, referenceKey);
-			if (state.added()) {
-				resolveInsertCardinality(this.entitySchema, referenceSchema, null, state.count(), state.duplicates());
+			if (state.added) {
+				resolveInsertCardinality(this.entitySchema, referenceSchema, null, state.count, state.duplicates);
 			}
 		}
 
@@ -1439,9 +1472,12 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 	public References build() {
 		if (isThereAnyChangeInMutations()) {
 			verifyAddedRowsKeepTargetsUnique();
+			// New rows follow the base rows, but References indexes duplicates in contiguous runs.
+			final ReferenceContract[] references = getReferences().toArray(ReferenceContract[]::new);
+			Arrays.sort(references, ReferenceContract.FULL_COMPARATOR);
 			return new References(
 				this.entitySchema,
-				getReferences().toArray(ReferenceContract[]::new),
+				references,
 				getReferenceNames(),
 				this.baseReferences.getReferenceChunkTransformer()
 			);
@@ -1457,19 +1493,22 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 	 * @throws ReferenceAllowsDuplicatesException when the change leaves a duplicate the schema forbids
 	 */
 	private void verifyAddedRowsKeepTargetsUnique() {
+		final Map<String, ReferenceCardinalityState> states = new HashMap<>();
 		final Set<String> checkedNames = new HashSet<>();
-		for (final ReferenceKey key : Objects.requireNonNull(this.referenceMutations).keySet()) {
+		for (final ReferenceKey key : this.referenceMutations.keySet()) {
 			final String name = key.referenceName();
-			if (!checkedNames.add(name)) {
-				continue;
+			if (checkedNames.add(name)) {
+				final ReferenceSchemaContract schema = getReferenceSchemaOrThrowException(name);
+				if (!schema.getCardinality().allowsDuplicates() && !canWidenCardinality(this.entitySchema, schema)) {
+					states.put(name, countUntouchedRows(name));
+				}
 			}
-			final ReferenceSchemaContract schema = getReferenceSchemaOrThrowException(name);
-			if (schema.getCardinality().allowsDuplicates() || canWidenCardinality(this.entitySchema, schema)) {
-				continue;
-			}
-			final ReferenceCardinalityState state = getReferenceCardinalityState(schema, null);
-			if (state.added() && state.duplicates()) {
-				throw new ReferenceAllowsDuplicatesException(name, this.entitySchema, Operation.CREATE);
+		}
+		countChangedTargets(states);
+		for (final Entry<String, ReferenceCardinalityState> entry : states.entrySet()) {
+			final ReferenceCardinalityState state = entry.getValue();
+			if (state.added && state.duplicates) {
+				throw new ReferenceAllowsDuplicatesException(entry.getKey(), this.entitySchema, Operation.CREATE);
 			}
 		}
 	}

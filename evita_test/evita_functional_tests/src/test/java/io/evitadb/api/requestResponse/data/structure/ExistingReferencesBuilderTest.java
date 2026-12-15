@@ -958,6 +958,27 @@ class ExistingReferencesBuilderTest extends AbstractBuilderTest {
 			assertSame(base, built);
 		}
 
+		/** A pending brand row follows the category and store rows until the builder groups it with its siblings. */
+		@Test
+		@DisplayName("should index all rows for a target when another reference separates its duplicates")
+		void shouldIndexAllRowsWhenDuplicateFollowsOtherReferences() {
+			final ExistingReferencesBuilder builder = createDefaultBuilder();
+			builder.setOrUpdateReference(
+				BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "AT")
+			);
+
+			final References built = builder.build();
+			final List<ReferenceContract> duplicates = built.getReferences(BRAND, 1);
+			assertEquals(3, duplicates.size());
+			assertEquals(
+				Set.of("CZ", "DE", "AT"),
+				duplicates.stream().map(it -> it.getAttribute(COUNTRY, String.class)).collect(Collectors.toSet())
+			);
+			for (final ReferenceContract row : duplicates) {
+				assertSame(row, built.getReference(row.getReferenceKey()).orElseThrow());
+			}
+		}
+
 		@Test
 		@DisplayName("should return new instance when changes exist")
 		void shouldReturnNewInstanceWhenChangesExist() {
@@ -1027,6 +1048,38 @@ class ExistingReferencesBuilderTest extends AbstractBuilderTest {
 			}
 
 			assertEquals(50_000, builder.buildChangeSet().count());
+		}
+
+		@Test
+		@DisplayName("should widen only names whose final rows exceed the limit in a mixed batch")
+		void shouldCountEachNameIndependentlyWhenReplacingAndAddingRows() {
+			final EntitySchemaContract schema = new InternalEntitySchemaBuilder(CATALOG_SCHEMA, PRODUCT_SCHEMA)
+				.withReferenceToEntity(STORE, STORE, Cardinality.ZERO_OR_ONE)
+				.withReferenceToEntity(CATEGORY, CATEGORY, Cardinality.ZERO_OR_ONE)
+				.withReferenceToEntity(BRAND, BRAND, Cardinality.ZERO_OR_ONE)
+				.toInstance();
+			final InitialReferencesBuilder initial = new InitialReferencesBuilder(schema);
+			initial.setReference(STORE, 1);
+			initial.setReference(CATEGORY, 1);
+			final ExistingReferencesBuilder builder = createBuilder(schema, initial.build());
+
+			builder.setReference(STORE, 2);
+			builder.setReference(CATEGORY, 2);
+			builder.setReference(BRAND, 2);
+			builder.mutateReference(new RemoveReferenceMutation(CATEGORY, 1));
+
+			final Map<String, Cardinality> cardinalities = builder.buildChangeSet()
+				.filter(InsertReferenceMutation.class::isInstance)
+				.map(InsertReferenceMutation.class::cast)
+				.collect(Collectors.toMap(
+					insert -> insert.getReferenceKey().referenceName(), InsertReferenceMutation::getReferenceCardinality
+				));
+			assertEquals(
+				Map.of(
+					STORE, Cardinality.ZERO_OR_MORE, CATEGORY, Cardinality.ZERO_OR_ONE, BRAND, Cardinality.ZERO_OR_ONE
+				),
+				cardinalities
+			);
 		}
 
 		@Test
