@@ -1583,16 +1583,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 	@Nonnull
 	@Override
 	public <S extends Serializable> EntityReferenceContract upsertEntity(@Nonnull S customEntity) {
-		if (customEntity instanceof InstanceEditor<?> ie && EntityContract.class.isAssignableFrom(ie.getContract())) {
-			return ie.toMutation()
-				.map(this::upsertEntity)
-				.orElseGet(() -> {
-					// no modification occurred, we can return the reference to the original entity
-					// the `toInstance` method should be cost-free in this case, as no modifications occurred
-					final EntityContract entity = (EntityContract) ie.toInstance();
-					return new EntityReference(entity.getType(), Objects.requireNonNull(entity.getPrimaryKey()));
-				});
-		} else if (customEntity instanceof SealedEntityProxy sealedEntityProxy) {
+		if (customEntity instanceof SealedEntityProxy sealedEntityProxy) {
 			return sealedEntityProxy.getEntityBuilderWithCallback(Propagation.SHALLOW)
 				.map(entityMutation -> {
 					final EntityReferenceContract entityReference = upsertEntity(entityMutation.builder());
@@ -1604,6 +1595,17 @@ public class EvitaClientSession implements EvitaSessionContract {
 					// the `toInstance` method should be cost-free in this case, as no modifications occurred
 					final EntityContract entity = sealedEntityProxy.entity();
 					return new EntityReference(entity.getType(), entity.getPrimaryKeyOrThrowException());
+				});
+		} else if (
+			customEntity instanceof InstanceEditor<?> ie && EntityContract.class.isAssignableFrom(ie.getContract())
+		) {
+			return ie.toMutation()
+				.map(this::upsertEntity)
+				.orElseGet(() -> {
+					// no modification occurred, we can return the reference to the original entity
+					// the `toInstance` method should be cost-free in this case, as no modifications occurred
+					final EntityContract entity = (EntityContract) ie.toInstance();
+					return new EntityReference(entity.getType(), Objects.requireNonNull(entity.getPrimaryKey()));
 				});
 		} else {
 			throw new EvitaInvalidUsageException(
@@ -1626,10 +1628,9 @@ public class EvitaClientSession implements EvitaSessionContract {
 							entityBuilderWithCallback.entityUpserted(entityReference);
 							return entityReference;
 						}),
-					// and then the reference itself
-					sealedEntityReferenceProxy
-						.getReferenceBuilderIfPresent()
-						.stream()
+					// The group upsert can initialize the reference builder and set the group on it.
+					Stream.of(sealedEntityReferenceProxy)
+						.flatMap(proxy -> proxy.getReferenceBuilderIfPresent().stream())
 						.map(it -> {
 								final EntityClassifier entityClassifier = sealedEntityReferenceProxy.getEntityClassifier();
 								final EntityUpsertMutation entityUpsertMutation = new EntityUpsertMutation(
@@ -1649,8 +1650,9 @@ public class EvitaClientSession implements EvitaSessionContract {
 			return Stream.concat(
 					// we need first to store the referenced entities (deep wise)
 					sealedEntityProxy.getReferencedEntityBuildersWithCallback(Propagation.DEEP),
-					// then the entity itself
-					sealedEntityProxy.getEntityBuilderWithCallback(Propagation.DEEP).stream()
+					// Collect the owner after the descendants link themselves, so group changes reach its mutation.
+					Stream.of(sealedEntityProxy)
+						.flatMap(proxy -> proxy.getEntityBuilderWithCallback(Propagation.DEEP).stream())
 				)
 				.map(entityBuilderWithCallback -> {
 					final EntityReferenceContract entityReference = upsertEntity(entityBuilderWithCallback.builder());

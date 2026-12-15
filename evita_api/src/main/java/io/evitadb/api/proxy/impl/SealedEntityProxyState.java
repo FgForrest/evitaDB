@@ -39,10 +39,14 @@ import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.data.structure.Entity;
 import io.evitadb.api.requestResponse.data.structure.EntityDecorator;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
+import io.evitadb.api.requestResponse.data.structure.EntityReferenceWithAssignedPrimaryKeys;
 import io.evitadb.api.requestResponse.data.structure.ExistingEntityBuilder;
 import io.evitadb.api.requestResponse.data.structure.ExistingReferenceBuilder;
+import io.evitadb.api.requestResponse.data.structure.InitialEntityBuilder;
 import io.evitadb.api.requestResponse.data.structure.InitialReferenceBuilder;
 import io.evitadb.api.requestResponse.data.structure.InternalEntityBuilder;
+import io.evitadb.api.requestResponse.data.structure.Reference;
+import io.evitadb.api.requestResponse.data.structure.References;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
@@ -50,16 +54,17 @@ import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.ReflectionLookup;
-import lombok.Setter;
 import one.edee.oss.proxycian.recipe.ProxyRecipe;
 import one.edee.oss.proxycian.trait.ProxyStateAccessor;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serial;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import static java.util.Optional.ofNullable;
@@ -82,7 +87,9 @@ public class SealedEntityProxyState
 	 * Optional information about the last {@link EntityReference} returned from {@link EvitaSessionContract#upsertEntity(EntityMutation)},
 	 * it may contain newly assigned {@link EntityContract#getPrimaryKey()} that is not available in the wrapped entity.
 	 */
-	@Setter private EntityReferenceContract entityReference;
+	@Nullable private EntityReferenceContract entityReference;
+	/** Links a newly stored entity to the editor that created it. */
+	@Nullable private transient Consumer<EntityReferenceContract> firstUpsertCallback;
 
 	public SealedEntityProxyState(
 		@Nonnull EntityContract entity,
@@ -104,11 +111,40 @@ public class SealedEntityProxyState
 	@Nullable
 	@Override
 	public Integer getPrimaryKey() {
-		return ofNullable(this.entity.getPrimaryKey())
-			.orElseGet(() -> ofNullable(this.entityReference)
-				.map(EntityReferenceContract::getPrimaryKey)
-				.orElse(null)
+		if (this.entityReference != null) {
+			return this.entityReference.getPrimaryKey();
+		}
+		return this.entityBuilder == null ? this.entity.getPrimaryKey() : this.entityBuilder.getPrimaryKey();
+	}
+
+	/**
+	 * Sets the key of a new entity or checks the key of a stored entity.
+	 *
+	 * @param primaryKey the key requested by the caller
+	 */
+	public void setPrimaryKey(int primaryKey) {
+		if (this.entityReference == null && this.entity instanceof InitialEntityBuilder initial) {
+			initial.setPrimaryKey(primaryKey);
+			this.entityBuilder = initial;
+		} else {
+			Assert.isTrue(
+				Integer.valueOf(primaryKey).equals(getPrimaryKey()),
+				"Cannot change the primary key of an existing entity!"
 			);
+		}
+	}
+
+	/**
+	 * Publishes the link now if the initializer stored the entity, or when the entity is first stored.
+	 *
+	 * @param callback links the assigned primary key to the creating editor
+	 */
+	void onFirstUpsert(@Nonnull Consumer<EntityReferenceContract> callback) {
+		if (this.entityReference == null) {
+			this.firstUpsertCallback = callback;
+		} else {
+			callback.accept(this.entityReference);
+		}
 	}
 
 	@Nonnull
@@ -130,11 +166,18 @@ public class SealedEntityProxyState
 					it,
 					entityReference -> {
 						this.entityReference = entityReference;
+						final Entity snapshot = it instanceof InitialEntityBuilder initial ?
+							initial.toInstanceWithPrimaryKey(entityReference.getPrimaryKeyOrThrowException()) :
+							(Entity) it.toInstance();
 						this.entityBuilder = new ExistingEntityBuilder(
-							// we can cast it here, since we know that both InitialEntityBuilder and ExistingEntityBuilder
-							// fabricate Entity instances
-							(Entity) this.entityBuilder.toInstance()
+							entityReference instanceof EntityReferenceWithAssignedPrimaryKeys assigned ?
+								withAssignedReferenceKeys(snapshot, assigned) : snapshot
 						);
+						final Consumer<EntityReferenceContract> callback = this.firstUpsertCallback;
+						if (callback != null) {
+							callback.accept(entityReference);
+							this.firstUpsertCallback = null;
+						}
 						// we need to mark all references as upserted, since they were persisted along with the entity
 						this.generatedProxyObjects
 							.entrySet()
@@ -148,6 +191,46 @@ public class SealedEntityProxyState
 					}
 				)
 			);
+	}
+
+	/**
+	 * Uses the persisted reference keys in the refreshed builder so later writes address the stored links.
+	 *
+	 * @param snapshot the materialized entity just written
+	 * @param assigned the persisted keys reported by the upsert
+	 * @return the entity with the persisted reference keys
+	 */
+	@Nonnull
+	private Entity withAssignedReferenceKeys(
+		@Nonnull Entity snapshot, @Nonnull EntityReferenceWithAssignedPrimaryKeys assigned
+	) {
+		if (assigned.reassignedReferenceKeys().isEmpty()) {
+			return snapshot;
+		}
+		final ReferenceContract[] references = snapshot.getUnsafeReferencesArray().clone();
+		final EntitySchemaContract schema = snapshot.getSchema();
+		for (int i = 0; i < references.length; i++) {
+			final ReferenceContract reference = references[i];
+			final ReferenceKey original = reference.getReferenceKey();
+			final ReferenceKey key = assigned.findReferenceKeysWithReassignedPrimaryKey(original);
+			if (key != null) {
+				rekeyPendingReferenceGroup(original, key);
+				final ProxyWithUpsertCallback holder =
+					this.generatedProxyObjects.remove(new ReferenceProxyCacheKey(original));
+				if (holder != null) {
+					this.generatedProxyObjects.put(new ReferenceProxyCacheKey(key), holder);
+				}
+				references[i] = reference instanceof Reference plain ?
+					new Reference(key.internalPrimaryKey(), plain) :
+					new Reference(schema, reference.getReferenceSchemaOrThrow(), key.internalPrimaryKey(), reference);
+			}
+		}
+		Arrays.sort(references, ReferenceContract.FULL_COMPARATOR);
+		return Entity._internalBuild(
+			snapshot, snapshot.getPrimaryKeyOrThrowException(), snapshot.version(), schema, null,
+			new References(schema, references, snapshot.getReferenceNames(), References.DEFAULT_CHUNK_TRANSFORMER),
+			null, null, null, null, snapshot.getScope(), snapshot.dropped()
+		);
 	}
 
 	@Nonnull

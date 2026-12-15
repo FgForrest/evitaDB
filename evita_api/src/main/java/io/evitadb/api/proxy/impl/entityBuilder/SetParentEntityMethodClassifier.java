@@ -34,6 +34,7 @@ import io.evitadb.api.requestResponse.data.annotation.Entity;
 import io.evitadb.api.requestResponse.data.annotation.EntityRef;
 import io.evitadb.api.requestResponse.data.annotation.ParentEntity;
 import io.evitadb.api.requestResponse.data.annotation.RemoveWhenExists;
+import io.evitadb.api.requestResponse.data.structure.ExistingEntityBuilder;
 import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.NumberUtils;
@@ -216,12 +217,11 @@ public class SetParentEntityMethodClassifier extends DirectMethodClassification<
 		@Nonnull Object[] args,
 		@Nonnull SealedEntityProxyState theState
 	) {
-		final EntityBuilder entityBuilder = theState.entityBuilder();
 		//noinspection unchecked
 		final Serializable referencedEntityInstance = theState.getOrCreateParentEntityProxyWithCallback(
 			theState.getEntitySchema(),
 			(Class<? extends Serializable>) expectedType,
-			entityReference -> entityBuilder.setParent(entityReference.getPrimaryKey())
+			entityReference -> theState.entityBuilder().setParent(entityReference.getPrimaryKeyOrThrowException())
 		);
 		//noinspection unchecked
 		final Consumer<Serializable> consumer = (Consumer<Serializable>) args[0];
@@ -283,12 +283,32 @@ public class SetParentEntityMethodClassifier extends DirectMethodClassification<
 		@Nonnull SealedEntityProxyState theState
 	) {
 		final EntityBuilder entityBuilder = theState.entityBuilder();
-		final int parentId = Objects.requireNonNull(EvitaDataTypes.toTargetType((Serializable) args[parentIdLocation], int.class));
-		//noinspection unchecked
-		final Serializable referencedEntityInstance = theState.getOrCreateParentEntityProxy(
-			theState.getEntitySchema(), (Class<? extends Serializable>) expectedType, parentId
+		final int parentId = Objects.requireNonNull(
+			EvitaDataTypes.toTargetType((Serializable) args[parentIdLocation], int.class)
 		);
-		entityBuilder.setParent(parentId);
+		//noinspection unchecked
+		final Class<? extends Serializable> contract = (Class<? extends Serializable>) expectedType;
+		final Optional<? extends Serializable> cachedParent =
+			theState.getParentEntityProxyIfPresent(contract, parentId);
+		final Serializable referencedEntityInstance;
+		if (cachedParent.isPresent() && entityBuilder.parentAvailable() &&
+			entityBuilder.getParentEntity()
+				.filter(parent -> parent.getPrimaryKeyOrThrowException() == parentId)
+				.isPresent()
+		) {
+			referencedEntityInstance = cachedParent.get();
+		} else {
+			final EntityContract parent = entityBuilder instanceof ExistingEntityBuilder existing ?
+				existing.getParentForEdit(parentId).orElse(null) : null;
+			if (parent != null) {
+				referencedEntityInstance = theState.getOrCreateParentEntityProxy(contract, parent);
+			} else {
+				referencedEntityInstance = theState.getOrCreateParentEntityProxy(
+					theState.getEntitySchema(), contract, parentId
+				);
+				entityBuilder.setParent(parentId);
+			}
+		}
 		//noinspection unchecked
 		final Consumer<Serializable> consumer = (Consumer<Serializable>) args[consumerLocation];
 		consumer.accept(referencedEntityInstance);

@@ -679,8 +679,8 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 				} else {
 					final Optional<ReferenceContract> firstReference = references.findFirst();
 					if (firstReference.isEmpty()) {
-						return theState.getReferencedEntityObjectIfPresent(
-							referenceName, Integer.MIN_VALUE, itemType, referencedObjectType
+						return theState.getPendingReferencedEntityObjectIfPresent(
+							referenceName, itemType, referencedObjectType
 						).orElse(null);
 					} else {
 						final ReferenceContract theReference = firstReference.get();

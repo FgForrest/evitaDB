@@ -25,32 +25,26 @@ package io.evitadb.api.proxy.impl;
 
 import io.evitadb.api.proxy.SealedEntityProxy.Propagation;
 import io.evitadb.api.proxy.impl.AbstractEntityProxyState.ProxyWithUpsertCallback;
-import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import java.util.Collection;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Consumer;
 import org.junit.jupiter.api.Tag;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.PROXY;
 
 /**
- * Tests for {@link ProxyWithUpsertCallback} which holds proxy instances and manages
- * upsert callbacks for entity mutation persistence.
+ * Tests the holder of proxy instances that represent one entity or reference.
  *
  * @author Jan Novotny (novotny@fg.cz), FG Forrest a.s. (c) 2025
  */
-@DisplayName("ProxyWithUpsertCallback")
+@DisplayName("Proxy instance lookup and traversal")
 @Tag(CONTRACT)
 @Tag(PROXY)
 class ProxyWithUpsertCallbackTest {
@@ -186,68 +180,6 @@ class ProxyWithUpsertCallbackTest {
 			final Collection<Object> result =
 				holder.proxies(Propagation.DEEP);
 			assertEquals(2, result.size());
-		}
-	}
-
-	@Nested
-	@DisplayName("Callback handling")
-	class CallbackHandling {
-
-		@Test
-		@DisplayName("should have non-null default callback")
-		void shouldHaveNonNullDefaultCallback() {
-			final ProxyWithUpsertCallback holder =
-				new ProxyWithUpsertCallback("proxy");
-			assertNotNull(holder.callback());
-		}
-
-		@Test
-		@DisplayName("should store custom callback")
-		void shouldStoreCustomCallback() {
-			final AtomicReference<EntityReferenceContract> captured =
-				new AtomicReference<>();
-			final Consumer<EntityReferenceContract> callback = captured::set;
-
-			final ProxyWithUpsertCallback holder =
-				new ProxyWithUpsertCallback("proxy", callback);
-			assertSame(callback, holder.callback());
-		}
-
-		@Test
-		@DisplayName(
-			"should merge callback when adding proxy with callback"
-		)
-		void shouldMergeCallbackWhenAddingProxyWithCallback() {
-			final ProxyWithUpsertCallback holder =
-				new ProxyWithUpsertCallback("proxy");
-
-			// Add a proxy with a callback
-			final AtomicReference<EntityReferenceContract> captured =
-				new AtomicReference<>();
-			holder.proxy(
-				Integer.class,
-				() -> new ProxyWithUpsertCallback(42, captured::set)
-			);
-
-			// The callback should have been merged
-			assertNotNull(holder.callback());
-		}
-
-		@Test
-		@DisplayName("should throw when merging two non-default callbacks")
-		void shouldThrowWhenMergingTwoNonDefaultCallbacks() {
-			final Consumer<EntityReferenceContract> callback1 = ref -> {};
-			final ProxyWithUpsertCallback holder =
-				new ProxyWithUpsertCallback("proxy", callback1);
-
-			final Consumer<EntityReferenceContract> callback2 = ref -> {};
-			assertThrows(
-				Exception.class,
-				() -> holder.proxy(
-					Integer.class,
-					() -> new ProxyWithUpsertCallback(42, callback2)
-				)
-			);
 		}
 	}
 

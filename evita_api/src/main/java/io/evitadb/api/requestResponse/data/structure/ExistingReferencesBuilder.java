@@ -566,25 +566,20 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 				                  .orElse(false)
 			)
 			.orElse(false);
-		if (entityValid || entityGroupValid) {
-			return new ReferenceDecorator(
-				reference,
-				entityValid ? originalReferencedEntity.get() : null,
-				entityGroupValid ? originalReferencedEntityGroup.get() : null,
-				reference.getReferenceKey().isKnownInternalPrimaryKey() ?
-					this.referencePredicate.getAttributePredicate(reference.getReferenceName()) :
-					this.referencePredicate.getAllAttributePredicate()
-			);
-		} else if (reference instanceof ReferenceDecorator referenceDecorator) {
+		if (!entityValid && !entityGroupValid && reference instanceof ReferenceDecorator referenceDecorator) {
 			return referenceDecorator;
-		} else {
-			return new ReferenceDecorator(
-				reference, null, null,
-				reference.getReferenceKey().isKnownInternalPrimaryKey() ?
-					this.referencePredicate.getAttributePredicate(reference.getReferenceName()) :
-					this.referencePredicate.getAllAttributePredicate()
-			);
 		}
+		final ReferenceAttributeValueSerializablePredicate attributePredicate =
+			this.referencePredicate == ReferenceContractSerializablePredicate.DEFAULT_INSTANCE ||
+				!reference.getReferenceKey().isKnownInternalPrimaryKey() ?
+				this.referencePredicate.getAllAttributePredicate() :
+				this.referencePredicate.getAttributePredicate(reference.getReferenceName());
+		return new ReferenceDecorator(
+			reference,
+			entityValid ? originalReferencedEntity.get() : null,
+			entityGroupValid ? originalReferencedEntityGroup.get() : null,
+			attributePredicate
+		);
 	}
 
 	@Nonnull

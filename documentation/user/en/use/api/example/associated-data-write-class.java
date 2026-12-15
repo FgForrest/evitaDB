@@ -1,3 +1,6 @@
+import lombok.AccessLevel;
+import lombok.Setter;
+
 @EntityRef("Product")
 @Data
 public class MyEntityEditor {
@@ -9,10 +12,12 @@ public class MyEntityEditor {
 
 	// contains associated data `warrantySpecification` if fetched and not null
 	@AssociatedData(name = "warrantySpecification", localized = true)
+	@Setter(AccessLevel.NONE)
 	@Nullable private String warrantySpecification;
 
 	// contains associated data `warrantySpecification` if fetched and not null
 	@AssociatedDataRef("warrantySpecification")
+	@Setter(AccessLevel.NONE)
 	@Nullable private String warrantySpecificationAgain;
 
 	// contains associated data `parameters` or null if not fetched or not set
@@ -34,5 +39,15 @@ public class MyEntityEditor {
 	// contains associated data `localization` or null if not fetched or not set
 	@AssociatedDataRef("localization")
 	@Nullable private Localization localization;
+
+	// sets localized associated data `warrantySpecification` in the specified locale
+	@AssociatedDataRef("warrantySpecification")
+	public void setWarrantySpecification(@Nullable String value, @Nonnull Locale locale) {
+	}
+
+	// sets localized associated data `warrantySpecification` using explicit pairing
+	@AssociatedDataRef("warrantySpecification")
+	public void setWarrantySpecificationAgain(@Nullable String value, @Nonnull Locale locale) {
+	}
 
 }
