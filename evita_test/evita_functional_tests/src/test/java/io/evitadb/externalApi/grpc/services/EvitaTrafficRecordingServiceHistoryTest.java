@@ -631,6 +631,29 @@ class EvitaTrafficRecordingServiceHistoryTest implements EvitaTestSupport {
 			);
 		}
 
+		/** Equal fetch sizes remain independently searchable by session. */
+		@Test
+		@DisplayName("The minimal fetched size must return all sessions that fetched the same amount of data")
+		void shouldReturnBothSessionsWhenFetchedSizesAreEqual() {
+			final GrpcUuid firstSession = recordQueries(1);
+			final GrpcUuid secondSession = recordQueries(1);
+			final GrpcTrafficRecordingCaptureCriteria criteria = GrpcTrafficRecordingCaptureCriteria.newBuilder()
+				.addSessionId(firstSession)
+				.addSessionId(secondSession)
+				.addType(GrpcTrafficRecordingType.TRAFFIC_RECORDING_SESSION_FINISH)
+				.build();
+			final List<GrpcTrafficRecord> sessions = list(criteria, NO_LIMIT);
+			final int fetchedSize = sessions.get(0).getIoFetchedSizeBytes();
+			assertTrue(fetchedSize > 0);
+			assertEquals(List.of(fetchedSize, fetchedSize),
+				sessions.stream().map(GrpcTrafficRecord::getIoFetchedSizeBytes).toList());
+
+			assertEquals(
+				sessions,
+				list(criteria.toBuilder().setFetchingMoreBytesThan(Int32Value.of(fetchedSize)).build(), NO_LIMIT)
+			);
+		}
+
 		@Test
 		@DisplayName("Should select the same records in both directions when a minimal fetched size is given")
 		void shouldSelectSameRecordsInBothDirectionsWhenMinimalFetchedSizeIsGiven() {

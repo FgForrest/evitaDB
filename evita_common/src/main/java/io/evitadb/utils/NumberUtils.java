@@ -274,6 +274,8 @@ public class NumberUtils {
 			return new BigDecimal(number.toString());
 		} else if (number instanceof Double) {
 			return new BigDecimal(number.toString());
+		} else if (number instanceof BigInteger bigInteger) {
+			return new BigDecimal(bigInteger);
 		} else {
 			throw new IllegalArgumentException("Unsupported number type: " + number.getClass());
 		}

@@ -26,6 +26,7 @@ package io.evitadb.externalApi.graphql.io.webSocket;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import graphql.GraphQL;
+import graphql.execution.ExecutionId;
 import graphql.schema.idl.RuntimeWiring;
 import graphql.schema.idl.SchemaGenerator;
 import graphql.schema.idl.SchemaParser;
@@ -33,6 +34,7 @@ import io.evitadb.externalApi.graphql.io.GraphQLInstanceType;
 import io.evitadb.externalApi.graphql.io.webSocket.ManualPublisher.ManualSubscription;
 import io.evitadb.externalApi.http.WebSocketHandler;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -82,6 +84,17 @@ class GraphQLWebSocketHandlerTest extends AbstractTransportWsHandlerTest {
 		assertOperationCanStart("1");
 	}
 
+	/** The operation id is reusable when execution throws before returning a future. */
+	@Test
+	@DisplayName("A synchronous execution failure releases the operation id")
+	void shouldReleaseIdWhenExecutionThrows() throws Exception {
+		initialiseConnection();
+		this.socket.send(subscribeMessage("1", "subscription Failing { tick { value } }"));
+
+		assertError(this.socket.nextMessage(), "1");
+		assertOperationCanStart("1");
+	}
+
 	@Test
 	@DisplayName("The named operation is executed with the variables of the client")
 	void shouldExecuteNamedOperationWithVariables() throws Exception {
@@ -109,6 +122,62 @@ class GraphQLWebSocketHandlerTest extends AbstractTransportWsHandlerTest {
 		assertEquals(1, this.publisher.countRunning(), "The operation must start");
 	}
 
+	/** Exercises operations that end while their execution result is still pending. */
+	@Nested
+	@DisplayName("Operations ended before their execution result arrives")
+	class PendingOperations {
+
+		/** A pending subscription reserves its id as soon as the server receives it. */
+		@Test
+		@DisplayName("A duplicate pending id closes the socket and releases all operations")
+		void shouldCloseSocketWhenIdIsUsedTwiceAtOnce() throws Exception {
+			initialiseConnection();
+			subscribe("other");
+			final String subscribe = subscribeMessage("1");
+			GraphQLWebSocketHandlerTest.this.socket.send(subscribe, subscribe);
+			GraphQLWebSocketHandlerTest.this.socket.settle();
+
+			assertEquals(0, GraphQLWebSocketHandlerTest.this.publisher.countRunning());
+			GraphQLWebSocketHandlerTest.this.socket.awaitClose(4409);
+		}
+
+		/** A completion cancels the pending operation and makes its id reusable. */
+		@Test
+		@DisplayName("An immediate complete releases the id for another operation")
+		void shouldReleaseIdWhenClientCompletesPendingOperation() throws Exception {
+			initialiseConnection();
+			GraphQLWebSocketHandlerTest.this.socket.send(
+				subscribeMessage("1"), "{\"type\":\"complete\",\"id\":\"1\"}"
+			);
+
+			GraphQLWebSocketHandlerTest.this.socket.assertSilence();
+			assertEquals(0, GraphQLWebSocketHandlerTest.this.publisher.countStarted());
+			assertOperationCanStart("1");
+		}
+
+		/** The connection can disappear before the pending operation attaches to its publisher. */
+		@Test
+		@DisplayName("A pending operation stops when the client disconnects")
+		void shouldReleasePendingOperationWhenClientDisconnects() throws Exception {
+			initialiseConnection();
+			GraphQLWebSocketHandlerTest.this.socket.sendAndDisconnect(subscribeMessage("1"));
+
+			assertEquals(0, GraphQLWebSocketHandlerTest.this.publisher.countRunning());
+		}
+
+		/** A protocol error releases subscriptions as soon as the server closes its side. */
+		@Test
+		@DisplayName("A malformed message releases an operation while the client is still connected")
+		void shouldReleasePendingOperationWhenProtocolClosesSocket() throws Exception {
+			initialiseConnection();
+			GraphQLWebSocketHandlerTest.this.socket.send(subscribeMessage("1"), "{");
+			GraphQLWebSocketHandlerTest.this.socket.awaitClose(4400);
+			GraphQLWebSocketHandlerTest.this.socket.settle();
+
+			assertEquals(0, GraphQLWebSocketHandlerTest.this.publisher.countRunning());
+		}
+	}
+
 	@Nonnull
 	@Override
 	protected WebSocketHandler createHandler(@Nonnull ManualPublisher publisher) {
@@ -127,7 +196,14 @@ class GraphQLWebSocketHandlerTest extends AbstractTransportWsHandlerTest {
 			.build();
 		final GraphQL graphQL = GraphQL.newGraphQL(
 			new SchemaGenerator().makeExecutableSchema(new SchemaParser().parse(SCHEMA), wiring)
-		).build();
+		)
+			.executionIdProvider((query, operationName, context) -> {
+				if (query.startsWith("subscription Failing")) {
+					throw new IllegalStateException("Execution could not start.");
+				}
+				return ExecutionId.generate();
+			})
+			.build();
 		return new GraphQLWebSocketHandler(
 			new AtomicReference<>(graphQL), GraphQLInstanceType.SYSTEM, new ObjectMapper(), null
 		);

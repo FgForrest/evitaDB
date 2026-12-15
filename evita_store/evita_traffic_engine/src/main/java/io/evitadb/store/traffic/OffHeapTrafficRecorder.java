@@ -845,7 +845,6 @@ public class OffHeapTrafficRecorder
 								finalizedSession.getDurationInMillis(),
 								finalizedSession.getRecordingTypes(),
 								finalizedSession.getLabels(),
-								finalizedSession.getFetchCount(),
 								finalizedSession.getBytesFetchedTotal()
 							);
 						} catch (MemoryNotAvailableException | UnexpectedIOException ex) {

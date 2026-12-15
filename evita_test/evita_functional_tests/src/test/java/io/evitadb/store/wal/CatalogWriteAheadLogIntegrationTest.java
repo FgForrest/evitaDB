@@ -532,11 +532,83 @@ public class CatalogWriteAheadLogIntegrationTest implements EvitaTestSupport {
 	}
 
 	/**
+	 * Reads the stream to its end and records the version of every transaction all mutations of which were read.
+	 *
+	 * @param stream   the stream to read, closed by this method
+	 * @param versions receives the versions in the order the transactions were completed
+	 */
+	private static void collectVersions(@Nonnull Stream<CatalogBoundMutation> stream, @Nonnull List<Long> versions) {
+		try (stream) {
+			final Iterator<CatalogBoundMutation> iterator = stream.iterator();
+			while (iterator.hasNext()) {
+				final TransactionMutation transaction = (TransactionMutation) iterator.next();
+				for (int i = 0; i < transaction.getMutationCount(); i++) {
+					iterator.next();
+				}
+				versions.add(transaction.getVersion());
+			}
+		}
+	}
+
+	/**
 	 * Nested tests for multi-file WAL operations.
 	 */
 	@Nested
 	@DisplayName("Multi-File WAL Tests")
 	class MultiFileWalTests {
+
+		/**
+		 * A reverse read locating the last transaction of a finished file must cross the large earlier transaction
+		 * and both short ones, even with no cached positions for that file.
+		 */
+		@Test
+		@DisplayName("Reverse history crosses a finished file containing one large and two small transactions")
+		void shouldReadAllVersionsWhenCrossingFinishedFileWithUnequalTransactionSizes() throws IOException {
+			final CatalogWriteAheadLogIntegrationTest outer = CatalogWriteAheadLogIntegrationTest.this;
+			final Map<Long, List<Mutation>> transactions = writeWal(outer.bigOffHeapMemoryManager, new int[]{10, 1, 1});
+			final TransactionMutation large = (TransactionMutation) transactions.get(1L).getFirst();
+			final TransactionMutation small = (TransactionMutation) transactions.get(2L).getFirst();
+			assertTrue(large.getWalSizeInBytes() > 2 * small.getWalSizeInBytes());
+			final Path firstFile = outer.wal.getWalFilePath();
+			assertEquals(0, outer.wal.getWalFileIndex());
+			outer.wal.close();
+			final long rotationLimit = Files.size(firstFile);
+			outer.wal = createCatalogWriteAheadLog(rotationLimit);
+			writeWal(outer.bigOffHeapMemoryManager, new int[]{1});
+			assertEquals(1, outer.wal.getWalFileIndex());
+			assertEquals(4, outer.wal.getFirstVersionOfCurrentWalFile());
+			outer.wal.close();
+
+			outer.wal = createCatalogWriteAheadLog(rotationLimit);
+			final List<Long> versions = new ArrayList<>();
+			collectVersions(outer.wal.getCommittedReversedMutationStream(4), versions);
+			assertEquals(List.of(4L, 3L, 2L, 1L), versions);
+		}
+
+		/** A reverse reader that already opened a finished file can finish reading it after retention unlinks it. */
+		@Test
+		@DisplayName("Reverse history reads an open finished file after it is unlinked")
+		void shouldReadRemainingVersionsWhenRetentionUnlinksOpenWalFile() throws IOException {
+			final CatalogWriteAheadLogIntegrationTest outer = CatalogWriteAheadLogIntegrationTest.this;
+			writeWal(outer.bigOffHeapMemoryManager, new int[]{1, 1, 1});
+			final Path firstFile = outer.wal.getWalFilePath();
+			assertEquals(0, outer.wal.getWalFileIndex());
+			outer.wal.close();
+			outer.wal = createCatalogWriteAheadLog(Files.size(firstFile));
+			writeWal(outer.bigOffHeapMemoryManager, new int[]{1});
+			assertEquals(1, outer.wal.getWalFileIndex());
+
+			try (final Stream<CatalogBoundMutation> history = outer.wal.getCommittedReversedMutationStream(3)) {
+				Files.delete(firstFile);
+				assertEquals(
+					List.of(3L, 2L, 1L),
+					history.filter(TransactionMutation.class::isInstance)
+						.map(TransactionMutation.class::cast)
+						.map(TransactionMutation::getVersion)
+						.toList()
+				);
+			}
+		}
 
 		/**
 		 * A version whose WAL file retention has already reclaimed must be reported, not answered with an
@@ -1374,23 +1446,35 @@ public class CatalogWriteAheadLogIntegrationTest implements EvitaTestSupport {
 			);
 		}
 
-		/**
-		 * Reads the stream to its end and records the version of every transaction all mutations of which were read.
-		 *
-		 * @param stream   the stream to read, closed by this method
-		 * @param versions receives the versions in the order the transactions were completed
-		 */
-		private void collectVersions(@Nonnull Stream<CatalogBoundMutation> stream, @Nonnull List<Long> versions) {
-			try (stream) {
-				final Iterator<CatalogBoundMutation> iterator = stream.iterator();
-				while (iterator.hasNext()) {
-					final TransactionMutation transaction = (TransactionMutation) iterator.next();
-					for (int i = 0; i < transaction.getMutationCount(); i++) {
-						iterator.next();
-					}
-					versions.add(transaction.getVersion());
-				}
+		/** A damaged length in an older file must be reported when reverse reading reaches that file. */
+		@Test
+		@DisplayName("Reverse history reports a length that extends outside a finished WAL file")
+		void shouldReportDamagedTransactionLengthWhenReadingBackwards() throws IOException {
+			final CatalogWriteAheadLogIntegrationTest outer = CatalogWriteAheadLogIntegrationTest.this;
+			outer.wal.close();
+			outer.wal = createCatalogWriteAheadLogOfSmallSize();
+			final int[] transactionSizes = {2, 2, 2, 10, 15, 20, 15, 10};
+			final Map<Long, List<Mutation>> written = writeWal(outer.bigOffHeapMemoryManager, transactionSizes);
+			final TransactionMutationWithLocation damaged =
+				(TransactionMutationWithLocation) written.get(2L).getFirst();
+			assertEquals(0, damaged.getWalFileIndex());
+			assertTrue(outer.wal.getWalFileIndex() > 0);
+			outer.wal.close();
+
+			try (final RandomAccessFile file = new RandomAccessFile(
+				outer.walDirectory.resolve(getWalFileName(TEST_CATALOG, 0)).toFile(), "rw"
+			)) {
+				file.seek(damaged.getTransactionSpan().startingPosition());
+				file.write(new byte[]{0, 0, 16, 0});
 			}
+
+			outer.wal = createCatalogWriteAheadLogOfSmallSize();
+			final List<Long> versions = new ArrayList<>();
+			assertThrows(
+				WriteAheadLogCorruptedException.class,
+				() -> collectVersions(outer.wal.getCommittedReversedMutationStream(transactionSizes.length), versions),
+				() -> "History ended after reading " + versions
+			);
 		}
 	}
 

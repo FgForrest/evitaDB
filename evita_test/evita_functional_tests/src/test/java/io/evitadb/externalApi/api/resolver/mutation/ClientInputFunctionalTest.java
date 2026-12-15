@@ -54,7 +54,7 @@ import static io.evitadb.test.TestTags.GRAPHQL;
 import static io.evitadb.test.TestTags.REST;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
-import static org.hamcrest.Matchers.lessThan;
+import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -100,6 +100,7 @@ class ClientInputFunctionalTest {
 				session.defineEntitySchema(ENTITY_ITEM)
 					.withAttribute(ATTRIBUTE_STOCK, IntegerNumberRange.class, whichIs -> whichIs.nullable())
 					.withAttribute(ATTRIBUTE_WEIGHT, Long.class, whichIs -> whichIs.filterable().nullable())
+					.withAttribute("names", String[].class, whichIs -> whichIs.nullable())
 					.updateVia(session);
 				session.createNewEntity(ENTITY_ITEM, GRAPHQL_ITEM).setAttribute(ATTRIBUTE_WEIGHT, STORED_WEIGHT)
 					.upsertVia(session);
@@ -152,7 +153,7 @@ class ClientInputFunctionalTest {
 		@Test
 		@UseDataSet(CLIENT_INPUT)
 		@DisplayName("of a wrong kind is a mistake of the client")
-		void shouldNotReportInternalErrorWhenLiteralHasWrongKind(@Nonnull GraphQLTester tester) {
+		void shouldReportValidationErrorWhenLiteralHasWrongKind(@Nonnull GraphQLTester tester) {
 			tester.test(TEST_CATALOG)
 				.document(
 					"""
@@ -164,8 +165,60 @@ class ClientInputFunctionalTest {
 					"""
 				)
 				.executeAndThen()
-				.statusCode(lessThan(500))
-				.body("data", nullValue());
+				.statusCode(200)
+				.body("data", nullValue())
+				.body("errors[0].message", containsString("attributeWeightEquals"))
+				.body("errors[0].locations[0].line", notNullValue());
+		}
+
+		/**
+		 * An oversized inline integer is refused during validation.
+		 *
+		 * @param tester client of the running server
+		 */
+		@Test
+		@UseDataSet(CLIENT_INPUT)
+		@DisplayName("An overflowing integer in an untyped literal produces a validation error")
+		void shouldReportValidationErrorWhenInlineIntegerOverflows(@Nonnull GraphQLTester tester) {
+			tester.test(TEST_CATALOG)
+				.document("""
+					mutation {
+						upsertItem(primaryKey: 2, entityExistence: MAY_EXIST, mutations: [
+							{upsertAttributeMutation: {name: "weight", value: 99999999999999999999}}
+						]) { primaryKey }
+					}
+					""")
+				.executeAndThen()
+				.statusCode(200)
+				.body("data", nullValue())
+				.body("errors[0].message", containsString("99999999999999999999"))
+				.body("errors[0].locations[0].line", notNullValue());
+		}
+
+		/**
+		 * A null element in a typed attribute array is refused with a message naming the value.
+		 *
+		 * @param tester client of the running server
+		 */
+		@Test
+		@UseDataSet(CLIENT_INPUT)
+		@DisplayName("A null list element produces a client input error")
+		void shouldReportClientErrorWhenAttributeListContainsNull(@Nonnull GraphQLTester tester) {
+			tester.test(TEST_CATALOG)
+				.document("""
+					mutation {
+						upsertItem(primaryKey: 3, entityExistence: MAY_EXIST, mutations: [
+							{upsertAttributeMutation: {name: "names", value: ["a", null]}}
+						]) { primaryKey }
+					}
+					""")
+				.executeAndThen()
+				.statusCode(200)
+				.body("data.upsertItem", nullValue())
+				.body(
+					"errors[0].message",
+					containsString("Property `value` of mutation `UpsertAttributeMutation` contains a null.")
+				);
 		}
 	}
 
