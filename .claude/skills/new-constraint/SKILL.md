@@ -75,7 +75,8 @@ Write to `specifications/YYYY-MM-DD-{constraint-name}.md` with this structure:
 
 ## Critical rules
 
-- **Kryo registration**: ALWAYS append at the END of `QuerySerializationKryoConfigurer.java`. Inserting in the middle shifts class IDs and breaks deserialization of existing stored data.
+- **Kryo registration**: ALWAYS append at the END of `QuerySerializationKryoConfigurer.java`. Inserting in the middle shifts class IDs and breaks deserialization of existing stored data. Register the constraint through `SerialVersionBasedSerializer`, written out literally (`kryo.register(X.class, new SerialVersionBasedSerializer<>(new XSerializer(), X.class), index++)`), and give the class an explicit `serialVersionUID`. Traffic recordings store the constraint with that UID. Enums are the exception: they stay on `EnumSerializer`, and new constants may only be appended. `kryo-bwc-audit` parses the literal form, so do not wrap the call in a helper.
+- **Changing an existing constraint's serialized form**: bump the class's `serialVersionUID`, keep the old serializer as a read-only snapshot `XSerializer_YYYY_M` whose `write` throws, and register it with `.addBackwardCompatibleSerializer(<oldUid>L, new XSerializer_YYYY_M())`. Then run `kryo-bwc-audit`. Without the reader, every traffic recording written before the change becomes unreadable.
 - **Grammar regeneration**: Run `cd evita_query && ./generate_grammar.sh evitaql` after modifying `EvitaQL.g4`. The generated files in `evita_query/.../parser/grammar/` are checked into version control.
 - **Formula framework**: New formulas MUST follow `documentation/developer/formula/formula_framework.md` — lazy evaluation, unique CLASS_ID, benchmarked `getOperationCost()` via `FormulaCostMeasurement.java` (COST 1 = 1M ops/s).
 - **GraphQL/REST**: Usually automatic from constraint descriptors. Manual API code only needed for container constraints with additional children.

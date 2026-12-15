@@ -38,6 +38,8 @@ import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.core.Evita;
+import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.store.entity.exception.StoredVersionNotSupportedException;
 import io.evitadb.store.query.QuerySerializationKryoConfigurer;
 import io.evitadb.store.shared.kryo.KryoFactory;
 import io.evitadb.test.EvitaTestSupport;
@@ -45,6 +47,7 @@ import io.evitadb.utils.Assert;
 import lombok.RequiredArgsConstructor;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
@@ -52,6 +55,7 @@ import java.nio.file.Path;
 import java.util.Deque;
 import java.util.LinkedList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -71,12 +75,13 @@ import java.util.stream.Stream;
  */
 public class SanityChecker implements EvitaTestSupport {
 	private static final int PRELOADED_QUERY_COUNT = 100_000;
-	private final Object monitor = new Object();
+	private final ReentrantLock queryReadLock = new ReentrantLock();
 	private int queryLimit;
 	private int preloadedQueryCount;
 	private Kryo kryo;
 	private Input input;
 	private boolean finished;
+	@Nullable private EvitaInvalidUsageException corpusFormatFailure;
 	private int queriesFetched;
 
 	public static void main(String[] args) throws FileNotFoundException {
@@ -110,6 +115,9 @@ public class SanityChecker implements EvitaTestSupport {
 
 			countDownLatch.await();
 			statusWriter.interrupt();
+			if (this.corpusFormatFailure != null) {
+				throw this.corpusFormatFailure;
+			}
 
 			System.out.println("-".repeat(80));
 			System.out.println(" T O T A L   R E S U L T S :");
@@ -224,9 +232,20 @@ public class SanityChecker implements EvitaTestSupport {
 		return directoryPath;
 	}
 
+	/**
+	 * Reads the next batch of queries for a worker. When the corpus predates the versioned query format, the failure
+	 * is not thrown on the worker thread: it is kept in `corpusFormatFailure`, the reader is marked finished and the
+	 * input closed, so every worker drains to an empty batch and `execute` rethrows the failure on the main thread
+	 * once all workers have finished.
+	 *
+	 * @return the batch read; empty once the corpus is exhausted, the query limit is reached or the corpus is
+	 * unreadable
+	 */
+	@Nonnull
 	private Deque<Query> fetchNewQueries() {
-		synchronized (this.monitor) {
-			final LinkedList<Query> fetchedQueries = new LinkedList<>();
+		final LinkedList<Query> fetchedQueries = new LinkedList<>();
+		this.queryReadLock.lock();
+		try {
 			if (!this.finished) {
 				for (int i = 0; i < this.preloadedQueryCount && this.queriesFetched++ < this.queryLimit; i++) {
 					if (!this.input.canReadInt()) {
@@ -237,8 +256,17 @@ public class SanityChecker implements EvitaTestSupport {
 					fetchedQueries.add(this.kryo.readObject(this.input, Query.class));
 				}
 			}
-			return fetchedQueries;
+		} catch (StoredVersionNotSupportedException ex) {
+			this.corpusFormatFailure = new EvitaInvalidUsageException(
+				"The queries.kryo corpus predates the versioned query format and must be regenerated.", ex
+			);
+			this.finished = true;
+			fetchedQueries.clear();
+			this.input.close();
+		} finally {
+			this.queryReadLock.unlock();
 		}
+		return fetchedQueries;
 	}
 
 }

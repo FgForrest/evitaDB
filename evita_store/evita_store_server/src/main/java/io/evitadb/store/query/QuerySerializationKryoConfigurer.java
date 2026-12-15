@@ -33,6 +33,7 @@ import io.evitadb.api.query.head.Label;
 import io.evitadb.api.query.order.*;
 import io.evitadb.api.query.require.*;
 import io.evitadb.dataType.Scope;
+import io.evitadb.store.entity.serializer.SerialVersionBasedSerializer;
 import io.evitadb.store.query.serializer.QuerySerializer;
 import io.evitadb.store.query.serializer.filter.*;
 import io.evitadb.store.query.serializer.head.CollectionSerializer;
@@ -42,11 +43,20 @@ import io.evitadb.store.query.serializer.orderBy.*;
 import io.evitadb.store.query.serializer.require.*;
 import io.evitadb.utils.Assert;
 
+import javax.annotation.Nonnull;
 import java.util.function.Consumer;
 
 /**
  * This {@link Consumer} implementation takes default Kryo instance and registers additional serializers that are
  * required to (de)serialize {@link Query}.
+ *
+ * Registration IDs are positional. Append new registrations at the tail.
+ * Keep each registration in the literal {@code new SerialVersionBasedSerializer<>(new XSerializer(), X.class)} form,
+ * without helper methods or loops, because the `kryo-bwc-audit` backward-compatibility audit parses it.
+ * For a payload change, bump the class's `serialVersionUID` and register the previous serializer as a read-only
+ * snapshot named `XSerializer_YYYY_M` using `.addBackwardCompatibleSerializer(<oldUid>L, ...)`.
+ * The snapshot's `write` method must throw.
+ * Enum constants travel as ordinals. Append new constants after the existing ones.
  */
 @SuppressWarnings("deprecation")
 public class QuerySerializationKryoConfigurer implements Consumer<Kryo> {
@@ -54,10 +64,10 @@ public class QuerySerializationKryoConfigurer implements Consumer<Kryo> {
 	public static final QuerySerializationKryoConfigurer INSTANCE = new QuerySerializationKryoConfigurer();
 
 	@Override
-	public void accept(Kryo kryo) {
+	public void accept(@Nonnull Kryo kryo) {
 		int index = QUERY_BASE;
 
-		kryo.register(Query.class, new QuerySerializer(), index++);
+		kryo.register(Query.class, new SerialVersionBasedSerializer<>(new QuerySerializer(), Query.class), index++);
 
 		kryo.register(AttributeSpecialValue.class, new EnumSerializer(AttributeSpecialValue.class), index++);
 		kryo.register(DebugMode.class, new EnumSerializer(DebugMode.class), index++);
@@ -75,132 +85,580 @@ public class QuerySerializationKryoConfigurer implements Consumer<Kryo> {
 		kryo.register(TraversalMode.class, new EnumSerializer(TraversalMode.class), index++);
 
 		index = QUERY_BASE + 100;
-		kryo.register(Head.class, new HeadSerializer(), index++);
-		kryo.register(Collection.class, new CollectionSerializer(), index++);
-		kryo.register(Label.class, new LabelSerializer(), index++);
+		kryo.register(Head.class, new SerialVersionBasedSerializer<>(new HeadSerializer(), Head.class), index++);
+		kryo.register(
+			Collection.class,
+			new SerialVersionBasedSerializer<>(new CollectionSerializer(), Collection.class),
+			index++
+		);
+		kryo.register(Label.class, new SerialVersionBasedSerializer<>(new LabelSerializer(), Label.class), index++);
 
 		index = QUERY_BASE + 200;
-		kryo.register(And.class, new AndSerializer(), index++);
-		kryo.register(AttributeBetween.class, new AttributeBetweenSerializer<>(), index++);
-		kryo.register(AttributeContains.class, new AttributeContainsSerializer(), index++);
-		kryo.register(HierarchyDirectRelation.class, new HierarchyDirectRelationSerializer(), index++);
-		kryo.register(AttributeEndsWith.class, new AttributeEndsWithSerializer(), index++);
-		kryo.register(AttributeEquals.class, new AttributeEqualsSerializer<>(), index++);
-		kryo.register(HierarchyHaving.class, new HierarchyHavingSerializer(), index++);
-		kryo.register(HierarchyExcluding.class, new HierarchyExcludingSerializer(), index++);
-		kryo.register(HierarchyExcludingRoot.class, new HierarchyExcludingRootSerializer(), index++);
-		kryo.register(FacetHaving.class, new FacetHavingSerializer(), index++);
-		kryo.register(FilterBy.class, new FilterBySerializer(), index++);
-		kryo.register(FilterGroupBy.class, new FilterGroupBySerializer(), index++);
-		kryo.register(AttributeGreaterThan.class, new AttributeGreaterThanSerializer<>(), index++);
-		kryo.register(AttributeGreaterThanEquals.class, new AttributeGreaterThanEqualsSerializer<>(), index++);
-		kryo.register(AttributeInRange.class, new AttributeInRangeSerializer(), index++);
-		kryo.register(AttributeInSet.class, new AttributeInSetSerializer<>(), index++);
-		kryo.register(AttributeIs.class, new AttributeIsSerializer(), index++);
-		kryo.register(EntityLocaleEquals.class, new EntityLocaleEqualsSerializer(), index++);
-		kryo.register(EntityHaving.class, new EntityHavingSerializer(), index++);
-		kryo.register(AttributeLessThan.class, new AttributeLessThanSerializer<>(), index++);
-		kryo.register(AttributeLessThanEquals.class, new AttributeLessThanEqualsSerializer<>(), index++);
-		kryo.register(Not.class, new NotSerializer(), index++);
-		kryo.register(Or.class, new OrSerializer(), index++);
-		kryo.register(PriceBetween.class, new PriceBetweenSerializer(), index++);
-		kryo.register(PriceInCurrency.class, new PriceInCurrencySerializer(), index++);
-		kryo.register(PriceInPriceLists.class, new PriceInPriceListsSerializer(), index++);
-		kryo.register(PriceValidIn.class, new PriceValidInSerializer(), index++);
-		kryo.register(EntityPrimaryKeyInSet.class, new EntityPrimaryKeyInSetSerializer(), index++);
-		kryo.register(ReferenceHaving.class, new ReferenceHavingSerializer(), index++);
-		kryo.register(AttributeStartsWith.class, new AttributeStartsWithSerializer(), index++);
-		kryo.register(UserFilter.class, new UserFilterSerializer(), index++);
-		kryo.register(HierarchyWithin.class, new HierarchyWithinSerializer(), index++);
-		kryo.register(HierarchyWithinRoot.class, new HierarchyWithinRootSerializer(), index++);
-		kryo.register(EntityScope.class, new EntityScopeSerializer(), index++);
-		kryo.register(FilterInScope.class, new FilterInScopeSerializer(), index++);
-		kryo.register(HierarchyAnyHaving.class, new HierarchyAnyHavingSerializer(), index++);
-		kryo.register(GroupHaving.class, new GroupHavingSerializer(), index++);
+		kryo.register(And.class, new SerialVersionBasedSerializer<>(new AndSerializer(), And.class), index++);
+		kryo.register(
+			AttributeBetween.class,
+			new SerialVersionBasedSerializer<>(new AttributeBetweenSerializer<>(), AttributeBetween.class),
+			index++
+		);
+		kryo.register(
+			AttributeContains.class,
+			new SerialVersionBasedSerializer<>(new AttributeContainsSerializer(), AttributeContains.class),
+			index++
+		);
+		kryo.register(
+			HierarchyDirectRelation.class,
+			new SerialVersionBasedSerializer<>(new HierarchyDirectRelationSerializer(), HierarchyDirectRelation.class),
+			index++
+		);
+		kryo.register(
+			AttributeEndsWith.class,
+			new SerialVersionBasedSerializer<>(new AttributeEndsWithSerializer(), AttributeEndsWith.class),
+			index++
+		);
+		kryo.register(
+			AttributeEquals.class,
+			new SerialVersionBasedSerializer<>(new AttributeEqualsSerializer<>(), AttributeEquals.class),
+			index++
+		);
+		kryo.register(
+			HierarchyHaving.class,
+			new SerialVersionBasedSerializer<>(new HierarchyHavingSerializer(), HierarchyHaving.class),
+			index++
+		);
+		kryo.register(
+			HierarchyExcluding.class,
+			new SerialVersionBasedSerializer<>(new HierarchyExcludingSerializer(), HierarchyExcluding.class),
+			index++
+		);
+		kryo.register(
+			HierarchyExcludingRoot.class,
+			new SerialVersionBasedSerializer<>(new HierarchyExcludingRootSerializer(), HierarchyExcludingRoot.class),
+			index++
+		);
+		kryo.register(
+			FacetHaving.class,
+			new SerialVersionBasedSerializer<>(new FacetHavingSerializer(), FacetHaving.class),
+			index++
+		);
+		kryo.register(
+			FilterBy.class,
+			new SerialVersionBasedSerializer<>(new FilterBySerializer(), FilterBy.class),
+			index++
+		);
+		kryo.register(
+			FilterGroupBy.class,
+			new SerialVersionBasedSerializer<>(new FilterGroupBySerializer(), FilterGroupBy.class),
+			index++
+		);
+		kryo.register(
+			AttributeGreaterThan.class,
+			new SerialVersionBasedSerializer<>(new AttributeGreaterThanSerializer<>(), AttributeGreaterThan.class),
+			index++
+		);
+		kryo.register(
+			AttributeGreaterThanEquals.class,
+			new SerialVersionBasedSerializer<>(
+				new AttributeGreaterThanEqualsSerializer<>(), AttributeGreaterThanEquals.class
+			),
+			index++
+		);
+		kryo.register(
+			AttributeInRange.class,
+			new SerialVersionBasedSerializer<>(new AttributeInRangeSerializer(), AttributeInRange.class),
+			index++
+		);
+		kryo.register(
+			AttributeInSet.class,
+			new SerialVersionBasedSerializer<>(new AttributeInSetSerializer<>(), AttributeInSet.class),
+			index++
+		);
+		kryo.register(
+			AttributeIs.class,
+			new SerialVersionBasedSerializer<>(new AttributeIsSerializer(), AttributeIs.class),
+			index++
+		);
+		kryo.register(
+			EntityLocaleEquals.class,
+			new SerialVersionBasedSerializer<>(new EntityLocaleEqualsSerializer(), EntityLocaleEquals.class),
+			index++
+		);
+		kryo.register(
+			EntityHaving.class,
+			new SerialVersionBasedSerializer<>(new EntityHavingSerializer(), EntityHaving.class),
+			index++
+		);
+		kryo.register(
+			AttributeLessThan.class,
+			new SerialVersionBasedSerializer<>(new AttributeLessThanSerializer<>(), AttributeLessThan.class),
+			index++
+		);
+		kryo.register(
+			AttributeLessThanEquals.class,
+			new SerialVersionBasedSerializer<>(
+				new AttributeLessThanEqualsSerializer<>(), AttributeLessThanEquals.class
+			),
+			index++
+		);
+		kryo.register(Not.class, new SerialVersionBasedSerializer<>(new NotSerializer(), Not.class), index++);
+		kryo.register(Or.class, new SerialVersionBasedSerializer<>(new OrSerializer(), Or.class), index++);
+		kryo.register(
+			PriceBetween.class,
+			new SerialVersionBasedSerializer<>(new PriceBetweenSerializer(), PriceBetween.class),
+			index++
+		);
+		kryo.register(
+			PriceInCurrency.class,
+			new SerialVersionBasedSerializer<>(new PriceInCurrencySerializer(), PriceInCurrency.class),
+			index++
+		);
+		kryo.register(
+			PriceInPriceLists.class,
+			new SerialVersionBasedSerializer<>(new PriceInPriceListsSerializer(), PriceInPriceLists.class),
+			index++
+		);
+		kryo.register(
+			PriceValidIn.class,
+			new SerialVersionBasedSerializer<>(new PriceValidInSerializer(), PriceValidIn.class),
+			index++
+		);
+		kryo.register(
+			EntityPrimaryKeyInSet.class,
+			new SerialVersionBasedSerializer<>(new EntityPrimaryKeyInSetSerializer(), EntityPrimaryKeyInSet.class),
+			index++
+		);
+		kryo.register(
+			ReferenceHaving.class,
+			new SerialVersionBasedSerializer<>(new ReferenceHavingSerializer(), ReferenceHaving.class),
+			index++
+		);
+		kryo.register(
+			AttributeStartsWith.class,
+			new SerialVersionBasedSerializer<>(new AttributeStartsWithSerializer(), AttributeStartsWith.class),
+			index++
+		);
+		kryo.register(
+			UserFilter.class,
+			new SerialVersionBasedSerializer<>(new UserFilterSerializer(), UserFilter.class),
+			index++
+		);
+		kryo.register(
+			HierarchyWithin.class,
+			new SerialVersionBasedSerializer<>(new HierarchyWithinSerializer(), HierarchyWithin.class),
+			index++
+		);
+		kryo.register(
+			HierarchyWithinRoot.class,
+			new SerialVersionBasedSerializer<>(new HierarchyWithinRootSerializer(), HierarchyWithinRoot.class),
+			index++
+		);
+		kryo.register(
+			EntityScope.class,
+			new SerialVersionBasedSerializer<>(new EntityScopeSerializer(), EntityScope.class),
+			index++
+		);
+		kryo.register(
+			FilterInScope.class,
+			new SerialVersionBasedSerializer<>(new FilterInScopeSerializer(), FilterInScope.class),
+			index++
+		);
+		kryo.register(
+			HierarchyAnyHaving.class,
+			new SerialVersionBasedSerializer<>(new HierarchyAnyHavingSerializer(), HierarchyAnyHaving.class),
+			index++
+		);
+		kryo.register(
+			GroupHaving.class,
+			new SerialVersionBasedSerializer<>(new GroupHavingSerializer(), GroupHaving.class),
+			index++
+		);
 
 		index = QUERY_BASE + 300;
-		kryo.register(AttributeNatural.class, new AttributeNaturalSerializer(), index++);
-		kryo.register(AttributeSetInFilter.class, new AttributeSetInFilterSerializer(), index++);
-		kryo.register(AttributeSetExact.class, new AttributeSetExactSerializer(), index++);
-		kryo.register(EntityPrimaryKeyInFilter.class, new EntityPrimaryKeyInFilterSerializer(), index++);
-		kryo.register(EntityPrimaryKeyExact.class, new EntityPrimaryKeyExactSerializer(), index++);
-		kryo.register(EntityPrimaryKeyNatural.class, new EntityPrimaryKeyNaturalSerializer(), index++);
-		kryo.register(OrderBy.class, new OrderBySerializer(), index++);
-		kryo.register(OrderGroupBy.class, new OrderGroupBySerializer(), index++);
-		kryo.register(PriceNatural.class, new PriceNaturalSerializer(), index++);
-		kryo.register(PriceDiscount.class, new PriceDiscountSerializer(), index++);
-		kryo.register(Random.class, new RandomSerializer(), index++);
-		kryo.register(ReferenceProperty.class, new ReferencePropertySerializer(), index++);
-		kryo.register(OrderInScope.class, new OrderInScopeSerializer(), index++);
-		kryo.register(Segments.class, new SegmentsSerializer(), index++);
-		kryo.register(Segment.class, new SegmentSerializer(), index++);
-		kryo.register(SegmentLimit.class, new SegmentLimitSerializer(), index++);
-		kryo.register(EntityGroupProperty.class, new EntityGroupPropertySerializer(), index++);
-		kryo.register(EntityProperty.class, new EntityPropertySerializer(), index++);
-		kryo.register(PickFirstByEntityProperty.class, new PickFirstByEntityPropertySerializer(), index++);
-		kryo.register(TraverseByEntityProperty.class, new TraverseByEntityPropertySerializer(), index++);
+		kryo.register(
+			AttributeNatural.class,
+			new SerialVersionBasedSerializer<>(new AttributeNaturalSerializer(), AttributeNatural.class),
+			index++
+		);
+		kryo.register(
+			AttributeSetInFilter.class,
+			new SerialVersionBasedSerializer<>(new AttributeSetInFilterSerializer(), AttributeSetInFilter.class),
+			index++
+		);
+		kryo.register(
+			AttributeSetExact.class,
+			new SerialVersionBasedSerializer<>(new AttributeSetExactSerializer(), AttributeSetExact.class),
+			index++
+		);
+		kryo.register(
+			EntityPrimaryKeyInFilter.class,
+			new SerialVersionBasedSerializer<>(
+				new EntityPrimaryKeyInFilterSerializer(), EntityPrimaryKeyInFilter.class
+			),
+			index++
+		);
+		kryo.register(
+			EntityPrimaryKeyExact.class,
+			new SerialVersionBasedSerializer<>(new EntityPrimaryKeyExactSerializer(), EntityPrimaryKeyExact.class),
+			index++
+		);
+		kryo.register(
+			EntityPrimaryKeyNatural.class,
+			new SerialVersionBasedSerializer<>(new EntityPrimaryKeyNaturalSerializer(), EntityPrimaryKeyNatural.class),
+			index++
+		);
+		kryo.register(
+			OrderBy.class,
+			new SerialVersionBasedSerializer<>(new OrderBySerializer(), OrderBy.class),
+			index++
+		);
+		kryo.register(
+			OrderGroupBy.class,
+			new SerialVersionBasedSerializer<>(new OrderGroupBySerializer(), OrderGroupBy.class),
+			index++
+		);
+		kryo.register(
+			PriceNatural.class,
+			new SerialVersionBasedSerializer<>(new PriceNaturalSerializer(), PriceNatural.class),
+			index++
+		);
+		kryo.register(
+			PriceDiscount.class,
+			new SerialVersionBasedSerializer<>(new PriceDiscountSerializer(), PriceDiscount.class),
+			index++
+		);
+		kryo.register(Random.class, new SerialVersionBasedSerializer<>(new RandomSerializer(), Random.class), index++);
+		kryo.register(
+			ReferenceProperty.class,
+			new SerialVersionBasedSerializer<>(new ReferencePropertySerializer(), ReferenceProperty.class),
+			index++
+		);
+		kryo.register(
+			OrderInScope.class,
+			new SerialVersionBasedSerializer<>(new OrderInScopeSerializer(), OrderInScope.class),
+			index++
+		);
+		kryo.register(
+			Segments.class,
+			new SerialVersionBasedSerializer<>(new SegmentsSerializer(), Segments.class),
+			index++
+		);
+		kryo.register(
+			Segment.class,
+			new SerialVersionBasedSerializer<>(new SegmentSerializer(), Segment.class),
+			index++
+		);
+		kryo.register(
+			SegmentLimit.class,
+			new SerialVersionBasedSerializer<>(new SegmentLimitSerializer(), SegmentLimit.class),
+			index++
+		);
+		kryo.register(
+			EntityGroupProperty.class,
+			new SerialVersionBasedSerializer<>(new EntityGroupPropertySerializer(), EntityGroupProperty.class),
+			index++
+		);
+		kryo.register(
+			EntityProperty.class,
+			new SerialVersionBasedSerializer<>(new EntityPropertySerializer(), EntityProperty.class),
+			index++
+		);
+		kryo.register(
+			PickFirstByEntityProperty.class,
+			new SerialVersionBasedSerializer<>(
+				new PickFirstByEntityPropertySerializer(), PickFirstByEntityProperty.class
+			),
+			index++
+		);
+		kryo.register(
+			TraverseByEntityProperty.class,
+			new SerialVersionBasedSerializer<>(
+				new TraverseByEntityPropertySerializer(), TraverseByEntityProperty.class
+			),
+			index++
+		);
 
 		index = QUERY_BASE + 400;
-		kryo.register(AssociatedDataContent.class, new AssociatedDataContentSerializer(), index++);
-		kryo.register(AttributeHistogram.class, new AttributeHistogramSerializer(), index++);
-		kryo.register(DataInLocales.class, new DataInLocalesSerializer(), index++);
-		kryo.register(EntityFetch.class, new EntityFetchSerializer(), index++);
-		kryo.register(EntityGroupFetch.class, new EntityGroupFetchSerializer(), index++);
-		kryo.register(FacetGroupsConjunction.class, new FacetGroupsConjunctionSerializer(), index++);
-		kryo.register(FacetGroupsDisjunction.class, new FacetGroupsDisjunctionSerializer(), index++);
-		kryo.register(FacetGroupsNegation.class, new FacetGroupsNegationSerializer(), index++);
-		kryo.register(FacetGroupsExclusivity.class, new FacetGroupsExclusivitySerializer(), index++);
-		kryo.register(FacetCalculationRules.class, new FacetCalculationRulesSerializer(), index++);
-		kryo.register(FacetSummary.class, new FacetSummarySerializer(), index++);
-		kryo.register(FacetSummaryOfReference.class, new FacetSummaryOfReferenceSerializer(), index++);
-		kryo.register(HierarchyOfSelf.class, new HierarchyOfSelfSerializer(), index++);
-		kryo.register(Page.class, new PageSerializer(), index++);
-		kryo.register(HierarchyOfSelf.class, new HierarchyOfSelfSerializer(), index++);
-		kryo.register(HierarchyOfReference.class, new HierarchyOfReferenceSerializer(), index++);
-		kryo.register(HierarchyChildren.class, new HierarchyChildrenSerializer(), index++);
-		kryo.register(HierarchyDistance.class, new HierarchyDistanceSerializer(), index++);
-		kryo.register(HierarchyFromNode.class, new HierarchyFromNodeSerializer(), index++);
-		kryo.register(HierarchyFromRoot.class, new HierarchyFromRootSerializer(), index++);
-		kryo.register(HierarchyLevel.class, new HierarchyLevelSerializer(), index++);
-		kryo.register(HierarchyNode.class, new HierarchyNodeSerializer(), index++);
-		kryo.register(HierarchyParents.class, new HierarchyParentsSerializer(), index++);
-		kryo.register(HierarchyStopAt.class, new HierarchyStopAtSerializer(), index++);
-		kryo.register(HierarchySiblings.class, new HierarchySiblingsSerializer(), index++);
-		kryo.register(HierarchyStopAt.class, new HierarchyStopAtSerializer(), index++);
-		kryo.register(HierarchyStatistics.class, new HierarchyStatisticsSerializer(), index++);
-		kryo.register(PriceHistogram.class, new PriceHistogramSerializer(), index++);
-		kryo.register(PriceContent.class, new PriceContentSerializer(), index++);
-		kryo.register(ReferenceContent.class, new ReferenceContentSerializer(), index++);
-		kryo.register(HierarchyContent.class, new HierarchyContentSerializer(), index++);
-		kryo.register(Require.class, new RequireSerializer(), index++);
-		kryo.register(Strip.class, new StripSerializer(), index++);
-		kryo.register(PriceType.class, new PriceTypeSerializer(), index++);
-		kryo.register(AttributeContent.class, new AttributeContentSerializer(), index++);
-		kryo.register(QueryTelemetry.class, new QueryTelemetrySerializer(), index++);
-		kryo.register(Debug.class, new DebugSerializer(), index++);
-		kryo.register(RequireInScope.class, new RequireInScopeSerializer(), index++);
+		kryo.register(
+			AssociatedDataContent.class,
+			new SerialVersionBasedSerializer<>(new AssociatedDataContentSerializer(), AssociatedDataContent.class),
+			index++
+		);
+		kryo.register(
+			AttributeHistogram.class,
+			new SerialVersionBasedSerializer<>(new AttributeHistogramSerializer(), AttributeHistogram.class),
+			index++
+		);
+		kryo.register(
+			DataInLocales.class,
+			new SerialVersionBasedSerializer<>(new DataInLocalesSerializer(), DataInLocales.class),
+			index++
+		);
+		kryo.register(
+			EntityFetch.class,
+			new SerialVersionBasedSerializer<>(new EntityFetchSerializer(), EntityFetch.class),
+			index++
+		);
+		kryo.register(
+			EntityGroupFetch.class,
+			new SerialVersionBasedSerializer<>(new EntityGroupFetchSerializer(), EntityGroupFetch.class),
+			index++
+		);
+		kryo.register(
+			FacetGroupsConjunction.class,
+			new SerialVersionBasedSerializer<>(new FacetGroupsConjunctionSerializer(), FacetGroupsConjunction.class),
+			index++
+		);
+		kryo.register(
+			FacetGroupsDisjunction.class,
+			new SerialVersionBasedSerializer<>(new FacetGroupsDisjunctionSerializer(), FacetGroupsDisjunction.class),
+			index++
+		);
+		kryo.register(
+			FacetGroupsNegation.class,
+			new SerialVersionBasedSerializer<>(new FacetGroupsNegationSerializer(), FacetGroupsNegation.class),
+			index++
+		);
+		kryo.register(
+			FacetGroupsExclusivity.class,
+			new SerialVersionBasedSerializer<>(new FacetGroupsExclusivitySerializer(), FacetGroupsExclusivity.class),
+			index++
+		);
+		kryo.register(
+			FacetCalculationRules.class,
+			new SerialVersionBasedSerializer<>(new FacetCalculationRulesSerializer(), FacetCalculationRules.class),
+			index++
+		);
+		kryo.register(
+			FacetSummary.class,
+			new SerialVersionBasedSerializer<>(new FacetSummarySerializer(), FacetSummary.class),
+			index++
+		);
+		kryo.register(
+			FacetSummaryOfReference.class,
+			new SerialVersionBasedSerializer<>(new FacetSummaryOfReferenceSerializer(), FacetSummaryOfReference.class),
+			index++
+		);
+		kryo.register(
+			HierarchyOfSelf.class,
+			new SerialVersionBasedSerializer<>(new HierarchyOfSelfSerializer(), HierarchyOfSelf.class),
+			index++
+		);
+		kryo.register(Page.class, new SerialVersionBasedSerializer<>(new PageSerializer(), Page.class), index++);
+		kryo.register(
+			HierarchyOfSelf.class,
+			new SerialVersionBasedSerializer<>(new HierarchyOfSelfSerializer(), HierarchyOfSelf.class),
+			index++
+		);
+		kryo.register(
+			HierarchyOfReference.class,
+			new SerialVersionBasedSerializer<>(new HierarchyOfReferenceSerializer(), HierarchyOfReference.class),
+			index++
+		);
+		kryo.register(
+			HierarchyChildren.class,
+			new SerialVersionBasedSerializer<>(new HierarchyChildrenSerializer(), HierarchyChildren.class),
+			index++
+		);
+		kryo.register(
+			HierarchyDistance.class,
+			new SerialVersionBasedSerializer<>(new HierarchyDistanceSerializer(), HierarchyDistance.class),
+			index++
+		);
+		kryo.register(
+			HierarchyFromNode.class,
+			new SerialVersionBasedSerializer<>(new HierarchyFromNodeSerializer(), HierarchyFromNode.class),
+			index++
+		);
+		kryo.register(
+			HierarchyFromRoot.class,
+			new SerialVersionBasedSerializer<>(new HierarchyFromRootSerializer(), HierarchyFromRoot.class),
+			index++
+		);
+		kryo.register(
+			HierarchyLevel.class,
+			new SerialVersionBasedSerializer<>(new HierarchyLevelSerializer(), HierarchyLevel.class),
+			index++
+		);
+		kryo.register(
+			HierarchyNode.class,
+			new SerialVersionBasedSerializer<>(new HierarchyNodeSerializer(), HierarchyNode.class),
+			index++
+		);
+		kryo.register(
+			HierarchyParents.class,
+			new SerialVersionBasedSerializer<>(new HierarchyParentsSerializer(), HierarchyParents.class),
+			index++
+		);
+		kryo.register(
+			HierarchyStopAt.class,
+			new SerialVersionBasedSerializer<>(new HierarchyStopAtSerializer(), HierarchyStopAt.class),
+			index++
+		);
+		kryo.register(
+			HierarchySiblings.class,
+			new SerialVersionBasedSerializer<>(new HierarchySiblingsSerializer(), HierarchySiblings.class),
+			index++
+		);
+		kryo.register(
+			HierarchyStopAt.class,
+			new SerialVersionBasedSerializer<>(new HierarchyStopAtSerializer(), HierarchyStopAt.class),
+			index++
+		);
+		kryo.register(
+			HierarchyStatistics.class,
+			new SerialVersionBasedSerializer<>(new HierarchyStatisticsSerializer(), HierarchyStatistics.class),
+			index++
+		);
+		kryo.register(
+			PriceHistogram.class,
+			new SerialVersionBasedSerializer<>(new PriceHistogramSerializer(), PriceHistogram.class),
+			index++
+		);
+		kryo.register(
+			PriceContent.class,
+			new SerialVersionBasedSerializer<>(new PriceContentSerializer(), PriceContent.class),
+			index++
+		);
+		kryo.register(
+			ReferenceContent.class,
+			new SerialVersionBasedSerializer<>(new ReferenceContentSerializer(), ReferenceContent.class),
+			index++
+		);
+		kryo.register(
+			HierarchyContent.class,
+			new SerialVersionBasedSerializer<>(new HierarchyContentSerializer(), HierarchyContent.class),
+			index++
+		);
+		kryo.register(
+			Require.class,
+			new SerialVersionBasedSerializer<>(new RequireSerializer(), Require.class),
+			index++
+		);
+		kryo.register(Strip.class, new SerialVersionBasedSerializer<>(new StripSerializer(), Strip.class), index++);
+		kryo.register(
+			PriceType.class,
+			new SerialVersionBasedSerializer<>(new PriceTypeSerializer(), PriceType.class),
+			index++
+		);
+		kryo.register(
+			AttributeContent.class,
+			new SerialVersionBasedSerializer<>(new AttributeContentSerializer(), AttributeContent.class),
+			index++
+		);
+		kryo.register(
+			QueryTelemetry.class,
+			new SerialVersionBasedSerializer<>(new QueryTelemetrySerializer(), QueryTelemetry.class),
+			index++
+		);
+		kryo.register(Debug.class, new SerialVersionBasedSerializer<>(new DebugSerializer(), Debug.class), index++);
+		kryo.register(
+			RequireInScope.class,
+			new SerialVersionBasedSerializer<>(new RequireInScopeSerializer(), RequireInScope.class),
+			index++
+		);
 
-		kryo.register(Segments.class, new SegmentsSerializer(), index++);
-		kryo.register(Segment.class, new SegmentSerializer(), index++);
-		kryo.register(SegmentLimit.class, new SegmentLimitSerializer(), index++);
+		kryo.register(
+			Segments.class,
+			new SerialVersionBasedSerializer<>(new SegmentsSerializer(), Segments.class),
+			index++
+		);
+		kryo.register(
+			Segment.class,
+			new SerialVersionBasedSerializer<>(new SegmentSerializer(), Segment.class),
+			index++
+		);
+		kryo.register(
+			SegmentLimit.class,
+			new SerialVersionBasedSerializer<>(new SegmentLimitSerializer(), SegmentLimit.class),
+			index++
+		);
 
-		kryo.register(FacetIncludingChildren.class, new FacetIncludingChildrenSerializer(), index++);
-		kryo.register(FacetIncludingChildrenExcept.class, new FacetIncludingChildrenExceptSerializer(), index++);
+		kryo.register(
+			FacetIncludingChildren.class,
+			new SerialVersionBasedSerializer<>(new FacetIncludingChildrenSerializer(), FacetIncludingChildren.class),
+			index++
+		);
+		kryo.register(
+			FacetIncludingChildrenExcept.class,
+			new SerialVersionBasedSerializer<>(
+				new FacetIncludingChildrenExceptSerializer(), FacetIncludingChildrenExcept.class
+			),
+			index++
+		);
 
-		kryo.register(DefaultAccompanyingPriceLists.class, new DefaultAccompanyingPriceSerializer(), index++);
-		kryo.register(AccompanyingPriceContent.class, new AccompanyingPriceContentSerializer(), index++);
+		kryo.register(
+			DefaultAccompanyingPriceLists.class,
+			new SerialVersionBasedSerializer<>(
+				new DefaultAccompanyingPriceSerializer(), DefaultAccompanyingPriceLists.class
+			),
+			index++
+		);
+		kryo.register(
+			AccompanyingPriceContent.class,
+			new SerialVersionBasedSerializer<>(
+				new AccompanyingPriceContentSerializer(), AccompanyingPriceContent.class
+			),
+			index++
+		);
 
-		kryo.register(EntityPrimaryKeyGreaterThan.class, new EntityPrimaryKeyGreaterThanSerializer(), index++);
-		kryo.register(EntityPrimaryKeyGreaterThanEquals.class, new EntityPrimaryKeyGreaterThanEqualsSerializer(), index++);
-		kryo.register(EntityPrimaryKeyLessThan.class, new EntityPrimaryKeyLessThanSerializer(), index++);
-		kryo.register(EntityPrimaryKeyLessThanEquals.class, new EntityPrimaryKeyLessThanEqualsSerializer(), index++);
-		kryo.register(EntityPrimaryKeyBetween.class, new EntityPrimaryKeyBetweenSerializer(), index++);
+		kryo.register(
+			EntityPrimaryKeyGreaterThan.class,
+			new SerialVersionBasedSerializer<>(
+				new EntityPrimaryKeyGreaterThanSerializer(), EntityPrimaryKeyGreaterThan.class
+			),
+			index++
+		);
+		kryo.register(
+			EntityPrimaryKeyGreaterThanEquals.class,
+			new SerialVersionBasedSerializer<>(
+				new EntityPrimaryKeyGreaterThanEqualsSerializer(), EntityPrimaryKeyGreaterThanEquals.class
+			),
+			index++
+		);
+		kryo.register(
+			EntityPrimaryKeyLessThan.class,
+			new SerialVersionBasedSerializer<>(
+				new EntityPrimaryKeyLessThanSerializer(), EntityPrimaryKeyLessThan.class
+			),
+			index++
+		);
+		kryo.register(
+			EntityPrimaryKeyLessThanEquals.class,
+			new SerialVersionBasedSerializer<>(
+				new EntityPrimaryKeyLessThanEqualsSerializer(), EntityPrimaryKeyLessThanEquals.class
+			),
+			index++
+		);
+		kryo.register(
+			EntityPrimaryKeyBetween.class,
+			new SerialVersionBasedSerializer<>(new EntityPrimaryKeyBetweenSerializer(), EntityPrimaryKeyBetween.class),
+			index++
+		);
 
-		kryo.register(HistogramHaving.class, new HistogramHavingSerializer(), index++);
+		kryo.register(
+			HistogramHaving.class,
+			new SerialVersionBasedSerializer<>(new HistogramHavingSerializer(), HistogramHaving.class),
+			index++
+		);
 
-		kryo.register(ReferenceHistogramStatistics.class, new ReferenceHistogramStatisticsSerializer(), index++);
-		kryo.register(ReferenceSummary.class, new ReferenceSummarySerializer(), index++);
-		kryo.register(ReferenceSummaryOfReference.class, new ReferenceSummaryOfReferenceSerializer(), index++);
+		kryo.register(
+			ReferenceHistogramStatistics.class,
+			new SerialVersionBasedSerializer<>(
+				new ReferenceHistogramStatisticsSerializer(), ReferenceHistogramStatistics.class
+			),
+			index++
+		);
+		kryo.register(
+			ReferenceSummary.class,
+			new SerialVersionBasedSerializer<>(new ReferenceSummarySerializer(), ReferenceSummary.class),
+			index++
+		);
+		kryo.register(
+			ReferenceSummaryOfReference.class,
+			new SerialVersionBasedSerializer<>(
+				new ReferenceSummaryOfReferenceSerializer(), ReferenceSummaryOfReference.class
+			),
+			index++
+		);
 
 		// appended rather than inserted: ids are assigned positionally, so a registration added anywhere higher
 		// renumbers every one below it
@@ -209,8 +667,16 @@ public class QuerySerializationKryoConfigurer implements Consumer<Kryo> {
 		// likewise appended at the very tail, so that nothing registered above shifts. The gap is listed before
 		// the container that holds it only because the payload nests that way - Kryo resolves both through the
 		// explicit ids given here, never through the order they were declared in
-		kryo.register(SpacingGap.class, new SpacingGapSerializer(), index++);
-		kryo.register(Spacing.class, new SpacingSerializer(), index++);
+		kryo.register(
+			SpacingGap.class,
+			new SerialVersionBasedSerializer<>(new SpacingGapSerializer(), SpacingGap.class),
+			index++
+		);
+		kryo.register(
+			Spacing.class,
+			new SerialVersionBasedSerializer<>(new SpacingSerializer(), Spacing.class),
+			index++
+		);
 
 		// appended at the very tail for the same reason as everything above it: ids are assigned positionally, so
 		// a registration added anywhere higher renumbers every one below it
@@ -218,7 +684,11 @@ public class QuerySerializationKryoConfigurer implements Consumer<Kryo> {
 
 		// appended at the very tail for the same reason as everything above it: ids are assigned positionally, so
 		// a registration added anywhere higher renumbers every one below it
-		kryo.register(QueryTelemetryPlan.class, new QueryTelemetryPlanSerializer(), index++);
+		kryo.register(
+			QueryTelemetryPlan.class,
+			new SerialVersionBasedSerializer<>(new QueryTelemetryPlanSerializer(), QueryTelemetryPlan.class),
+			index++
+		);
 
 		Assert.isPremiseValid(index < 2000, "Index count overflow.");
 	}

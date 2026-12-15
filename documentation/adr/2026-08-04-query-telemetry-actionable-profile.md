@@ -1,7 +1,7 @@
 ---
 title: Turn query telemetry into an actionable profile, and render the formula plan without ever computing it
 date: 2026-08-04
-updated: 2026-12-01 15:25
+updated: 2026-12-14 19:30
 status: superseded
 kind: feature
 issues: [1341]
@@ -9,7 +9,7 @@ prs: [1385]
 areas: [evita_query/api/query/require, evita_api/api/requestResponse/extraResult, evita_engine/core/query, evita_engine/core/query/algebra, evita_store/evita_store_server/store/query, evita_external_api]
 supersedes: []
 superseded-by: [2026-12-01-query-telemetry-parts-as-child-constraints]
-relates: [2026-07-23-query-label-prometheus-metrics, 2026-11-14-formula-cache-redesign]
+relates: [2026-07-23-query-label-prometheus-metrics, 2026-11-14-formula-cache-redesign, 2026-12-14-versioned-traffic-recording-format]
 ---
 
 # Turn query telemetry into an actionable profile, and render the formula plan without ever computing it
@@ -183,6 +183,8 @@ which point the two renderers should merge rather than coexist.
   through `SerialVersionBasedSerializer`, so there is no `serialVersionUID` to dispatch a
   backward-compatible reader on, and Kryo binds one registration id per class, so the two forms
   cannot be told apart at all. That finding is what makes the break clean rather than avoidable.
+  `2026-12-14-versioned-traffic-recording-format` later put every constraint through
+  `SerialVersionBasedSerializer`, so a change like this one now ships with a backward-compatible reader.
 
   Writing nothing was implemented first and reverted: it kept old recordings readable, but at the
   price of every recorded `queryTelemetry(PLAN)` replaying as `queryTelemetry()` — a debugging

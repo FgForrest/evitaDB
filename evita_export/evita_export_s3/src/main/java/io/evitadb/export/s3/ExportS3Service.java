@@ -42,12 +42,12 @@ import io.evitadb.utils.IOUtils;
 import io.evitadb.utils.UUIDUtil;
 import io.minio.*;
 import io.minio.BucketExistsArgs.Builder;
-import io.minio.http.HttpUtils;
-import io.minio.messages.Event;
 import io.minio.messages.EventType;
 import io.minio.messages.Item;
 import io.minio.messages.NotificationRecords;
+import io.minio.messages.NotificationRecords.Event;
 import lombok.extern.slf4j.Slf4j;
+import okhttp3.Headers;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -66,6 +66,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -75,6 +76,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Implementation of {@link ExportService} that stores exported files in S3-compatible storage
@@ -135,6 +137,16 @@ public class ExportS3Service implements ExportService {
 	private static final String USER_METADATA_PREFIX = "x-amz-meta-";
 
 	/**
+	 * Prefix of concrete creation event names. The wildcard is only a subscription filter.
+	 */
+	private static final String OBJECT_CREATED_PREFIX = "ObjectCreated:";
+
+	/**
+	 * Prefix of concrete removal event names. The wildcard is only a subscription filter.
+	 */
+	private static final String OBJECT_REMOVED_PREFIX = "ObjectRemoved:";
+
+	/**
 	 * S3-specific export configuration options containing all settings.
 	 */
 	private final S3ExportOptions s3Options;
@@ -164,6 +176,10 @@ public class ExportS3Service implements ExportService {
 	 * Future that completes when the initial loading of files is done.
 	 */
 	private final CompletableFuture<Boolean> initializationFuture = new CompletableFuture<>();
+	/**
+	 * Serializes cache upserts and notification removals.
+	 */
+	private final ReentrantLock filesLock = new ReentrantLock();
 	/**
 	 * Cached list of files to fetch, sorted by creation date (newest first).
 	 */
@@ -254,6 +270,7 @@ public class ExportS3Service implements ExportService {
 		this.fileManagementService = fileManagementService;
 
 		// Initialize MinIO async client
+		final long requestTimeout = this.s3Options.getRequestTimeoutInMillis();
 		final MinioAsyncClient.Builder clientBuilder = MinioAsyncClient.builder()
 			.endpoint(this.s3Options.getEndpointOrThrowException())
 			.credentials(
@@ -261,11 +278,7 @@ public class ExportS3Service implements ExportService {
 				this.s3Options.getSecretKeyOrThrowException()
 			)
 			.httpClient(
-				HttpUtils.newDefaultHttpClient(
-					this.s3Options.getRequestTimeoutInMillis(),
-					this.s3Options.getRequestTimeoutInMillis(),
-					this.s3Options.getRequestTimeoutInMillis()
-				),
+				Http.setTimeout(Http.newDefaultClient(), requestTimeout, requestTimeout, requestTimeout),
 				true
 			);
 
@@ -415,7 +428,7 @@ public class ExportS3Service implements ExportService {
 			fileId,
 			fileForFetchFuture
 				.thenApply(fileForFetch -> {
-					this.files.addFirst(fileForFetch);
+					upsertCachedFile(fileForFetch);
 					return fileForFetch;
 				}),
 			objectKey,
@@ -649,9 +662,9 @@ public class ExportS3Service implements ExportService {
 				if (regionSet) {
 					makeBucketBuilder.region(region);
 				}
-				this.minioClient.makeBucket(
-					makeBucketBuilder.build()
-				).get(timeout, TimeUnit.MILLISECONDS);
+				try (final S3BucketCreator bucketCreator = new S3BucketCreator(this.minioClient)) {
+					bucketCreator.makeBucket(makeBucketBuilder.build()).get(timeout, TimeUnit.MILLISECONDS);
+				}
 				log.info("Created S3 bucket: {}", bucket);
 			}
 		} catch (Exception e) {
@@ -687,6 +700,10 @@ public class ExportS3Service implements ExportService {
 
 	/**
 	 * Loads existing files from S3 bucket by listing objects and reading their metadata.
+	 *
+	 * A transport failure while the listing fetches a page is logged as a warning; the files listed up to that point
+	 * are kept and initialization completes. An S3 error response arrives as a failed result instead, and it is logged
+	 * and skipped like an entry whose metadata cannot be read.
 	 */
 	private void loadExistingFiles() {
 		final String bucket = this.s3Options.getBucketOrThrowException();
@@ -707,7 +724,20 @@ public class ExportS3Service implements ExportService {
 			);
 
 			final List<FileForFetch> result = new ArrayList<>(256);
-			for (final Result<Item> itemResult : objects) {
+			// The iterator throws IllegalStateException when a page request fails in transport.
+			// S3 error responses arrive as failed Results and are handled below.
+			final Iterator<Result<Item>> iterator = objects.iterator();
+			while (true) {
+				final Result<Item> itemResult;
+				try {
+					if (!iterator.hasNext()) {
+						break;
+					}
+					itemResult = iterator.next();
+				} catch (IllegalStateException e) {
+					log.warn("S3 listing failed for bucket {}, keeping listed files", bucket, e);
+					break;
+				}
 				try {
 					final Item item = itemResult.get();
 					final Map<String, String> userMetadata = getItemUserMetadata(item, bucket);
@@ -734,6 +764,30 @@ public class ExportS3Service implements ExportService {
 	}
 
 	/**
+	 * Classifies the S3 event name by the cache operation it triggers.
+	 * The subscription uses `*` wildcards. The server sends only concrete event names such as
+	 * `s3:ObjectCreated:Put` and `s3:ObjectRemoved:Delete`, so classification matches name prefixes.
+	 * The `s3:` qualifier is optional because AWS S3 event records omit it, as in `ObjectCreated:Put`.
+	 *
+	 * @param eventName the S3 event name, which may be `null`
+	 * @return the cache operation to perform, or `IGNORE` for a missing or unrecognized event name
+	 */
+	@Nonnull
+	static NotificationKind classifyNotification(@Nullable String eventName) {
+		if (eventName == null) {
+			return NotificationKind.IGNORE;
+		}
+		final int nameStart = eventName.startsWith("s3:") ? "s3:".length() : 0;
+		if (eventName.startsWith(OBJECT_CREATED_PREFIX, nameStart)) {
+			return NotificationKind.CREATE_OR_UPDATE;
+		}
+		if (eventName.startsWith(OBJECT_REMOVED_PREFIX, nameStart)) {
+			return NotificationKind.REMOVE;
+		}
+		return NotificationKind.IGNORE;
+	}
+
+	/**
 	 * Starts background listener that consumes S3 bucket notifications and updates local cache.
 	 * The listener auto-reconnects on failures after ~1 minute.
 	 */
@@ -748,14 +802,16 @@ public class ExportS3Service implements ExportService {
 					continue;
 				}
 				for (final Event event : records.events()) {
-					final EventType eventName = event.eventType();
-					final String objectKey = event.objectName();
-					if (eventName != null) {
-						if (eventName == EventType.OBJECT_REMOVED_ANY) {
-							onObjectRemoved(objectKey);
-						} else if (eventName == EventType.OBJECT_CREATED_ANY) {
-							onObjectCreatedOrUpdated(objectKey);
-						}
+					final Event.Object object = event.object();
+					final String objectKey = object == null ? null : object.key();
+					if (objectKey == null) {
+						continue;
+					}
+					final NotificationKind kind = classifyNotification(event.eventName());
+					if (kind == NotificationKind.REMOVE) {
+						onObjectRemoved(objectKey);
+					} else if (kind == NotificationKind.CREATE_OR_UPDATE) {
+						onObjectCreatedOrUpdated(objectKey);
 					}
 				}
 			}
@@ -813,21 +869,22 @@ public class ExportS3Service implements ExportService {
 	}
 
 	/**
-	 * Handles object removal notification by removing corresponding entry from cache.
+	 * Handles object removal notification by removing corresponding entry from cache. The removal holds `filesLock`,
+	 * so it is serialized with cache upserts.
+	 *
+	 * @param objectKey the S3 object key, which is the file ID followed by the file extension, if any; when the key
+	 *                  without its extension is not a UUID, the cache stays unchanged
 	 */
 	private void onObjectRemoved(@Nonnull String objectKey) {
 		try {
 			final int dot = objectKey.lastIndexOf('.');
 			final String uuidStr = dot > 0 ? objectKey.substring(0, dot) : objectKey;
 			final UUID fileId = UUID.fromString(uuidStr);
-			final CopyOnWriteArrayList<FileForFetch> current = this.files;
-			// Linear scan is acceptable due to relatively small cache size
-			for (int i = 0; i < current.size(); i++) {
-				final FileForFetch f = current.get(i);
-				if (f.fileId().equals(fileId)) {
-					current.remove(i);
-					break;
-				}
+			this.filesLock.lock();
+			try {
+				this.files.removeIf(file -> file.fileId().equals(fileId));
+			} finally {
+				this.filesLock.unlock();
 			}
 		} catch (Exception e) {
 			log.debug("Failed to remove cache entry for object key {}", objectKey, e);
@@ -855,22 +912,36 @@ public class ExportS3Service implements ExportService {
 			}
 			final StatObjectResponse stat = this.minioClient.statObject(statObjectArgsBuilder.build())
 				.get(timeout, TimeUnit.MILLISECONDS);
-			final Map<String, String> userMetadata = normalizeMetadataNames(stat.userMetadata());
+			final Map<String, String> userMetadata = toUserMetadataMap(stat.headers());
 			final FileForFetch file = parseFileForFetch(userMetadata, stat.size());
 			if (file == null) {
 				return;
 			}
-			// Upsert at the beginning, remove existing if present
-			final CopyOnWriteArrayList<FileForFetch> current = this.files;
-			for (int i = 0; i < current.size(); i++) {
-				if (current.get(i).fileId().equals(file.fileId())) {
-					current.remove(i);
-					break;
-				}
-			}
-			current.addFirst(file);
+			upsertCachedFile(file);
 		} catch (Exception e) {
 			log.debug("Failed to refresh cache entry for object key {}", objectKey, e);
+		}
+	}
+
+	/**
+	 * Replaces the cached entry with the same file ID in place, or adds a new entry at the front of the cache. Either
+	 * way the cache changes in a single copy-on-write step, so that lock-free readers never miss a cached export and
+	 * a refreshed export keeps its position in the newest-first order.
+	 *
+	 * @param file the entry to cache
+	 */
+	private void upsertCachedFile(@Nonnull FileForFetch file) {
+		this.filesLock.lock();
+		try {
+			final CopyOnWriteArrayList<FileForFetch> current = this.files;
+			// FileForFetch equality compares the file ID only
+			if (current.contains(file)) {
+				current.replaceAll(existing -> existing.fileId().equals(file.fileId()) ? file : existing);
+			} else {
+				current.addFirst(file);
+			}
+		} finally {
+			this.filesLock.unlock();
 		}
 	}
 
@@ -904,7 +975,7 @@ public class ExportS3Service implements ExportService {
 				final StatObjectResponse statObjectResponse = this.minioClient.statObject(
 					statObjectArgsBuilder.build()
 				).get(timeout, TimeUnit.MILLISECONDS);
-				userMetadata = normalizeMetadataNames(statObjectResponse.userMetadata());
+				userMetadata = toUserMetadataMap(statObjectResponse.headers());
 			}
 			return userMetadata;
 		} catch (Exception e) {
@@ -914,34 +985,54 @@ public class ExportS3Service implements ExportService {
 	}
 
 	/**
-	 * Normalizes the keys of the user metadata map. This method converts keys that
-	 * start with a defined prefix to lowercase and removes the prefix. If no keys
-	 * match the prefix, the input map remains unchanged.
+	 * Keeps only HEAD response headers with the case-insensitive `x-amz-meta-` prefix,
+	 * lowercases their names, and strips the prefix. A repeated header yields its last value.
+	 *
+	 * @param headers the original HEAD response headers
+	 * @return the user metadata map with lowercased keys and the S3 prefix removed
+	 */
+	@Nonnull
+	static Map<String, String> toUserMetadataMap(@Nonnull Headers headers) {
+		final Set<String> names = headers.names();
+		final Map<String, String> result = CollectionUtils.createHashMap(names.size());
+		for (final String name : names) {
+			final String key = name.toLowerCase(Locale.US);
+			if (key.startsWith(USER_METADATA_PREFIX)) {
+				result.put(key.substring(USER_METADATA_PREFIX.length()), headers.get(name));
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Lowercases the user metadata keys and removes the S3 metadata prefix where present.
 	 *
 	 * @param userMetadata a map containing user-defined metadata where the keys are
 	 *                     strings and the values represent metadata values; must not
 	 *                     be null.
-	 * @return a normalized map of metadata with processed keys, or null if no keys
-	 *         required normalization.
+	 * @return a normalized map, or the input map if all keys are already normalized
 	 */
 	@Nonnull
-	private static Map<String, String> normalizeMetadataNames(@Nonnull Map<String, String> userMetadata) {
+	static Map<String, String> normalizeMetadataNames(@Nonnull Map<String, String> userMetadata) {
 		Map<String, String> normalizedMetadata = null;
 		for (Map.Entry<String, String> entry : userMetadata.entrySet()) {
 			final String key = entry.getKey();
 			final String lowerCaseKey = key.toLowerCase(Locale.US);
-			if (lowerCaseKey.startsWith(USER_METADATA_PREFIX) || !key.equals(lowerCaseKey)) {
-				if (normalizedMetadata == null) {
-					normalizedMetadata = CollectionUtils.createHashMap(userMetadata.size());
-					// copy previous entries
-					for (Map.Entry<String, String> e : userMetadata.entrySet()) {
-						if (e.getKey().equals(key)) {
-							break;
-						}
-						normalizedMetadata.put(e.getKey().toLowerCase(Locale.US), e.getValue());
+			final boolean hasPrefix = lowerCaseKey.startsWith(USER_METADATA_PREFIX);
+			if (normalizedMetadata == null && (hasPrefix || !key.equals(lowerCaseKey))) {
+				normalizedMetadata = CollectionUtils.createHashMap(userMetadata.size());
+				// Copy the preceding entries, which already have normalized keys.
+				for (Map.Entry<String, String> e : userMetadata.entrySet()) {
+					if (e.getKey().equals(key)) {
+						break;
 					}
+					normalizedMetadata.put(e.getKey(), e.getValue());
 				}
-				normalizedMetadata.put(lowerCaseKey.substring(USER_METADATA_PREFIX.length()), entry.getValue());
+			}
+			if (normalizedMetadata != null) {
+				final String normalizedKey =
+					hasPrefix ? lowerCaseKey.substring(USER_METADATA_PREFIX.length()) : lowerCaseKey;
+				normalizedMetadata.put(normalizedKey, entry.getValue());
 			}
 		}
 		return normalizedMetadata != null ? normalizedMetadata : userMetadata;
@@ -991,6 +1082,18 @@ public class ExportS3Service implements ExportService {
 		public String toString() {
 			return "s3://" + this.objectKey + " (fileId: " + this.fileId + ")";
 		}
+	}
+
+	/**
+	 * Cache operation associated with an S3 notification.
+	 */
+	enum NotificationKind {
+		/** Adds or updates the cached entry for the object. */
+		CREATE_OR_UPDATE,
+		/** Removes the cached entry for the object. */
+		REMOVE,
+		/** Leaves the cache untouched. */
+		IGNORE
 	}
 
 	/**
