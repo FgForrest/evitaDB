@@ -54,6 +54,7 @@ import io.evitadb.store.settings.StorageSettings;
 import io.evitadb.store.shared.kryo.KryoFactory;
 import io.evitadb.test.Entities;
 import io.evitadb.test.EvitaTestSupport;
+import io.evitadb.utils.FileUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -63,6 +64,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.MockedStatic;
 
 import javax.annotation.Nonnull;
 import java.io.IOException;
@@ -85,8 +87,14 @@ import static io.evitadb.test.TestTags.WAL;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.times;
 
 /**
  * The log stays in use after an append into it failed. The client whose commit failed was told so. The clients that
@@ -326,6 +334,69 @@ class FailedAppendTest implements EvitaTestSupport {
 		}
 
 		/**
+		 * An open that fails after the header is written must still sync the directory on retry.
+		 */
+		@Test
+		@DisplayName("should sync the directory again after a failed first open")
+		void shouldRetryDirectorySyncWhenTheFirstOpenFailed() throws IOException {
+			final UnexpectedIOException failure = new UnexpectedIOException("Directory sync failed");
+			try (final MockedStatic<FileUtils> files = mockStatic(FileUtils.class, CALLS_REAL_METHODS)) {
+				files.when(() -> FileUtils.syncDirectory(this.walDirectory)).thenThrow(failure).thenCallRealMethod();
+				assertSame(failure, assertThrows(UnexpectedIOException.class, this::openLog));
+				try (final CatalogWriteAheadLog log = openLog()) {
+					writeTransactions(log, 1);
+				}
+				files.verify(() -> FileUtils.syncDirectory(this.walDirectory), times(2));
+			}
+		}
+
+		/**
+		 * A failed directory sync must remove the successor before rolling back the predecessor's trailer.
+		 */
+		@Test
+		@DisplayName("should restore the predecessor and permit retry when syncing the successor's directory fails")
+		void shouldRetryRotationWhenSyncingDirectoryFailed() throws IOException {
+			final UUID transactionId = UUID.randomUUID();
+			final OffHeapWithFileBackupReference first = writeIsolatedRemoval(1L, transactionId);
+			try (final CatalogWriteAheadLog log = openLog(first.getContentLength())) {
+				log.append(
+					new TransactionMutation(transactionId, 1L, 1, first.getContentLength(), OffsetDateTime.now()),
+					first
+				);
+				final Path predecessor = log.getWalFilePath();
+				final Path successor = predecessor.resolveSibling(getWalFileName(TEST_CATALOG, 1));
+				final byte[] before = Files.readAllBytes(predecessor);
+				final UnexpectedIOException failure = new UnexpectedIOException("Directory sync failed");
+				try (
+					final MockedStatic<FileUtils> files = mockStatic(FileUtils.class, CALLS_REAL_METHODS);
+					final OffHeapWithFileBackupReference second = writeIsolatedRemoval(2L, transactionId)
+				) {
+					files.when(() -> FileUtils.syncDirectory(this.walDirectory))
+						.thenThrow(failure).thenCallRealMethod();
+					final TransactionMutation transaction = new TransactionMutation(
+						transactionId, 2L, 1, second.getContentLength(), OffsetDateTime.now()
+					);
+					assertSame(
+						failure,
+						assertThrows(UnexpectedIOException.class, () -> log.append(transaction, second)).getCause()
+					);
+					assertFalse(Files.exists(successor));
+					assertArrayEquals(before, Files.readAllBytes(predecessor));
+				}
+				final OffHeapWithFileBackupReference retry = writeIsolatedRemoval(2L, transactionId);
+				log.append(
+					new TransactionMutation(transactionId, 2L, 1, retry.getContentLength(), OffsetDateTime.now()),
+					retry
+				);
+				assertEquals(successor, log.getWalFilePath());
+				assertEquals(2L, log.getLastWrittenVersion());
+			}
+			try (final CatalogWriteAheadLog reopened = openLog()) {
+				assertEquals(2L, reopened.getLastWrittenVersion());
+			}
+		}
+
+		/**
 		 * Rejects a wrong version before touching the write channel, even on an interrupted thread.
 		 */
 		@Test
@@ -334,17 +405,7 @@ class FailedAppendTest implements EvitaTestSupport {
 			try (final CatalogWriteAheadLog log = openLog()) {
 				writeTransactions(log, 1);
 				final UUID transactionId = UUID.randomUUID();
-				final DefaultIsolatedWalService isolatedWal = new DefaultIsolatedWalService(
-					TEST_CATALOG, transactionId, new ConflictResolution(ConflictPolicy.NONE),
-					KryoFactory.createKryo(WalKryoConfigurer.INSTANCE),
-					new WriteOnlyOffHeapWithFileBackupHandle(
-						this.walDirectory.resolve("refused.tmp"), StorageOptions.DEFAULT_OUTPUT_BUFFER_SIZE, false,
-						this.observableOutputKeeper, this.offHeapMemoryManager, Crc32CChecksumFactory.INSTANCE,
-						CompressionFactory.NO_COMPRESSION
-					)
-				);
-				isolatedWal.write(7L, new EntityRemoveMutation(Entities.PRODUCT, 1));
-				try (final OffHeapWithFileBackupReference reference = isolatedWal.getWalReference()) {
+				try (final OffHeapWithFileBackupReference reference = writeIsolatedRemoval(7L, transactionId)) {
 					final TransactionMutation transaction = new TransactionMutation(
 						transactionId, 7L, 1, reference.getContentLength(), OffsetDateTime.now()
 					);
@@ -429,16 +490,32 @@ class FailedAppendTest implements EvitaTestSupport {
 
 		/**
 		 * When the unfinished bytes cannot be removed, nothing written behind them survives the next start.
+		 *
+		 * @param unchecked whether truncation throws an unchecked exception
 		 */
-		@Test
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
 		@DisplayName("should refuse transactions when the unfinished bytes cannot be removed")
-		void shouldRefuseTransactionsWhenUnfinishedBytesCannotBeRemoved() throws IOException {
+		void shouldRefuseTransactionsWhenUnfinishedBytesCannotBeRemoved(boolean unchecked) throws IOException {
 			try (final CatalogWriteAheadLog log = openLog()) {
 				writeTransactions(log, 1);
 				final FailingWalFileChannel channel = FailingWalFileChannel.install(log);
-				channel.setTruncateFails(true);
+				if (unchecked) {
+					channel.failTruncationAtRuntime();
+				} else {
+					channel.setTruncateFails(true);
+				}
 				channel.failWritesAfter(100L);
-				assertThrows(UnexpectedIOException.class, () -> writeTransactions(log, 2));
+				final UnexpectedIOException failure =
+					assertThrows(UnexpectedIOException.class, () -> writeTransactions(log, 2));
+				final IOException originalFailure = assertInstanceOf(IOException.class, failure.getCause());
+				assertEquals("No space left on device", originalFailure.getMessage());
+				final Throwable[] cleanupFailures = originalFailure.getSuppressed();
+				assertEquals(1, cleanupFailures.length);
+				final Class<? extends Exception> expected =
+					unchecked ? UnsupportedOperationException.class : IOException.class;
+				assertInstanceOf(expected, cleanupFailures[0]);
+				assertFalse(channel.isOpen());
 				channel.allowWrites();
 
 				assertThrows(
@@ -476,15 +553,49 @@ class FailedAppendTest implements EvitaTestSupport {
 
 		@Nonnull
 		private CatalogWriteAheadLog openLog() {
+			return openLog(TransactionOptions.DEFAULT_WAL_SIZE_BYTES);
+		}
+
+		/**
+		 * @param walFileSizeBytes the file size at which the WAL should rotate
+		 * @return the active catalog WAL
+		 */
+		@Nonnull
+		private CatalogWriteAheadLog openLog(long walFileSizeBytes) {
 			return new CatalogWriteAheadLog(
 				0L, TEST_CATALOG,
 				new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)),
 				this.walDirectory, this.kryoPool,
-				new StorageSettings(StorageOptions.builder().build(), TransactionOptions.builder().build()),
+				new StorageSettings(
+					StorageOptions.builder().build(),
+					TransactionOptions.builder().walFileSizeBytes(walFileSizeBytes).build()
+				),
 				this.scheduler,
 				version -> {
 				}
 			);
+		}
+
+		/**
+		 * Writes a single removal to an isolated WAL for a direct append.
+		 *
+		 * @param version the version of the removal
+		 * @param transactionId the transaction owning the removal
+		 * @return the written removal's isolated WAL reference
+		 */
+		@Nonnull
+		private OffHeapWithFileBackupReference writeIsolatedRemoval(long version, @Nonnull UUID transactionId) {
+			final DefaultIsolatedWalService isolatedWal = new DefaultIsolatedWalService(
+				TEST_CATALOG, transactionId, new ConflictResolution(ConflictPolicy.NONE),
+				KryoFactory.createKryo(WalKryoConfigurer.INSTANCE),
+				new WriteOnlyOffHeapWithFileBackupHandle(
+					this.walDirectory.resolve("refused.tmp"), StorageOptions.DEFAULT_OUTPUT_BUFFER_SIZE, false,
+					this.observableOutputKeeper, this.offHeapMemoryManager, Crc32CChecksumFactory.INSTANCE,
+					CompressionFactory.NO_COMPRESSION
+				)
+			);
+			isolatedWal.write(version, new EntityRemoveMutation(Entities.PRODUCT, 1));
+			return isolatedWal.getWalReference();
 		}
 	}
 }

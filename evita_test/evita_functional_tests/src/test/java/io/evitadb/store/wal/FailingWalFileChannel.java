@@ -50,6 +50,7 @@ public final class FailingWalFileChannel extends FileChannel {
 	private volatile long writableBytes = -1L;
 	private volatile boolean nextForceFails;
 	private volatile boolean truncateFails;
+	private volatile boolean truncateFailsWithRuntimeException;
 
 	private FailingWalFileChannel(@Nonnull FileChannel delegate) {
 		this.delegate = delegate;
@@ -106,6 +107,13 @@ public final class FailingWalFileChannel extends FileChannel {
 		this.truncateFails = fails;
 	}
 
+	/**
+	 * Makes truncation fail with an unchecked exception.
+	 */
+	public void failTruncationAtRuntime() {
+		this.truncateFailsWithRuntimeException = true;
+	}
+
 	@Override
 	public int write(ByteBuffer src) throws IOException {
 		if (this.writableBytes < 0L || src.remaining() <= this.writableBytes) {
@@ -134,6 +142,9 @@ public final class FailingWalFileChannel extends FileChannel {
 
 	@Override
 	public FileChannel truncate(long size) throws IOException {
+		if (this.truncateFailsWithRuntimeException) {
+			throw new UnsupportedOperationException("Truncation unavailable");
+		}
 		if (this.truncateFails) {
 			throw new IOException("Input/output error");
 		}

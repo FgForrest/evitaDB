@@ -39,11 +39,14 @@ import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.executor.Scheduler;
 import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.exception.UnexpectedIOException;
 import io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService;
 import io.evitadb.spi.store.catalog.wal.VersionSource;
 import io.evitadb.spi.store.engine.exception.WriteAheadLogCorruptedException;
+import io.evitadb.spi.store.engine.exception.WriteAheadLogCorruptedException.WalKind;
 import io.evitadb.store.catalog.DefaultCatalogPersistenceService;
 import io.evitadb.store.checksum.Crc32CChecksumFactory;
+import io.evitadb.store.kryo.ObservableInput;
 import io.evitadb.store.kryo.ObservableOutputKeeper;
 import io.evitadb.store.model.reference.LogFileRecordReference;
 import io.evitadb.store.offsetIndex.io.CatalogOffHeapMemoryManager;
@@ -51,6 +54,7 @@ import io.evitadb.store.settings.StorageSettings;
 import io.evitadb.store.shared.kryo.KryoFactory;
 import io.evitadb.store.wal.AbstractMutationLog.FirstAndLastVersionsInWalFile;
 import io.evitadb.store.wal.supplier.TransactionMutationWithLocation;
+import io.evitadb.stream.RandomAccessFileInputStream;
 import io.evitadb.test.EvitaTestSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -91,6 +95,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -436,6 +441,59 @@ class DamagedWriteAheadLogTest implements EvitaTestSupport {
 	class Opening {
 
 		/**
+		 * Verifying an intact WAL must propagate a failed read without returning a truncation boundary.
+		 *
+		 * @param failedVersion the transaction whose payload encounters the read failure
+		 * @throws IOException if the WAL fixture cannot be prepared or read
+		 */
+		@ParameterizedTest
+		@ValueSource(longs = {1L, 2L})
+		@DisplayName("should propagate an I/O failure while scanning an intact WAL")
+		void shouldPropagateIoFailureWhenScanningIntactWal(long failedVersion) throws IOException {
+			final Map<Long, List<Mutation>> transactions;
+			try (final CatalogWriteAheadLog log = openLog(ROTATING_WAL_FILE_SIZE_BYTES)) {
+				transactions = writeTransactions(log, 2, 2, 2);
+			}
+			final Path file = walFile(0);
+			final byte[] original = Files.readAllBytes(file);
+			final TransactionMutationWithLocation transaction =
+				(TransactionMutationWithLocation) transactions.get(failedVersion).getFirst();
+			final long failurePosition =
+				transaction.getTransactionSpan().startingPosition() + AbstractMutationLog.TRANSACTION_PREFIX_SIZE;
+			final IOException failure = new IOException("Simulated transient WAL read failure");
+			final Crc32CChecksumFactory checksums = Crc32CChecksumFactory.INSTANCE;
+
+			// Limit prefetch so the scanner can verify every transaction before the failure position.
+			try (
+				final RandomAccessFile wal = new RandomAccessFile(file.toFile(), "r") {
+					@Override
+					public int read(@Nonnull byte[] bytes, int offset, int length) throws IOException {
+						final long available = failurePosition - getFilePointer();
+						if (available <= 0) {
+							throw failure;
+						}
+						return super.read(bytes, offset, (int) Math.min(length, available));
+					}
+				};
+				final ObservableInput<RandomAccessFileInputStream> input = new ObservableInput<>(
+					new RandomAccessFileInputStream(wal), checksums.createChecksum(), null
+				)
+			) {
+				final UnexpectedIOException propagated = assertThrows(
+					UnexpectedIOException.class,
+					() -> AbstractMutationLog.scanWalFileForLastCompleteTransaction(
+						input, checksums, original.length, file, WalKind.CATALOG
+					)
+				);
+				assertSame(failure, propagated.getCause());
+			}
+			try (final CatalogWriteAheadLog reopened = openLog(ROTATING_WAL_FILE_SIZE_BYTES)) {
+				assertEquals(3L, reopened.getLastWrittenVersion());
+			}
+			assertArrayEquals(original, Files.readAllBytes(file));
+		}
+
+		/**
 		 * The statistics hook skips a header-only WAL and reports the first transaction after appends.
 		 */
 		@Test
@@ -645,11 +703,15 @@ class DamagedWriteAheadLogTest implements EvitaTestSupport {
 		}
 
 		/**
-		 * A damaged transaction prevents repair even when the trailer checksum also fails.
+		 * A damaged transaction prevents repair. An empty successor cannot contradict a plausible but wrong
+		 * last version in the trailer.
+		 *
+		 * @param emptySuccessor whether to leave only the next file's header and corrupt the last version
 		 */
-		@Test
-		@DisplayName("should leave a finished file untouched with damage in both the trailer and a middle transaction")
-		void shouldPreserveFinishedFileWhenATransactionDoesNotVerify() throws IOException {
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("should refuse an unverifiable finalized WAL without altering it")
+		void shouldPreserveFinishedFileWhenATransactionDoesNotVerify(boolean emptySuccessor) throws IOException {
 			final long transactionPosition;
 			try (final CatalogWriteAheadLog log = openLog(ROTATING_WAL_FILE_SIZE_BYTES)) {
 				final Map<Long, List<Mutation>> transactions = writeTransactions(log, TRANSACTION_SIZES);
@@ -658,11 +720,15 @@ class DamagedWriteAheadLogTest implements EvitaTestSupport {
 			}
 			final Path file = walFile(0);
 			flipBit(file, transactionPosition + 10);
-			flipBit(file, Files.size(file) - 1);
-			final byte[] damaged = Files.readAllBytes(file);
-			try (final CatalogWriteAheadLog log = openLog(ROTATING_WAL_FILE_SIZE_BYTES)) {
-				assertEquals(LAST_VERSION, log.getLastWrittenVersion());
+			if (emptySuccessor) {
+				Files.delete(walFile(2));
+				cut(walFile(1), Files.size(walFile(1)) - AbstractMutationLog.CUMULATIVE_CRC32_SIZE);
+				flipBit(file, Files.size(file) - 2 * Long.BYTES);
+			} else {
+				flipBit(file, Files.size(file) - 1);
 			}
+			final byte[] damaged = Files.readAllBytes(file);
+			assertThrows(WriteAheadLogCorruptedException.class, () -> openLog(ROTATING_WAL_FILE_SIZE_BYTES).close());
 			assertArrayEquals(damaged, Files.readAllBytes(file));
 			assertTrue(Files.notExists(file.resolveSibling("_damaged_wal.bck")));
 		}
