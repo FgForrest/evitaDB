@@ -35,32 +35,49 @@ Known tool limitations (verify flagged mismatches by hand before "fixing" them):
 
 ## Removing deprecated backward-compatibility code
 
-A removal campaign removes what the release it ships in no longer has to read or serve: "backward compatible with
-release X" means every catalog, engine directory and client that release X wrote, upgraded or shipped. The version in
-a class name and the `since` value say nothing about that. Decide each item by what can still reach it.
+A removal campaign removes what the release it ships in no longer has to read or serve. The version in a class name
+and the `since` value say nothing about that. Decide each item by what can still reach it.
 
-**Kryo backward-compatible readers go by reachability, not vintage.** Storage is append-only, and compaction copies
+**An in-place upgrade never retires a Kryo reader. Only a rebuild does.** Storage is append-only, and compaction copies
 records raw (`OffsetIndex#copySnapshotTo` reads them with `StorageRecord.readRaw`). A record therefore keeps the
-`serialVersionUID` it was written with until its owner is modified. A catalog that the supported releases upgraded in
-place can still hold entity bodies, schemas, index parts and WAL mutations written by much older releases. A storage
-protocol upgrade does not change that: the v4→v5 WAL migration rewrites only the framing, and the other steps rewrite
-only the parts they convert. So a reader may go only when **every record of its format was rewritten by a migration
-that every accepted catalog has passed**. Name that migration in the commit; without one the reader stays.
+`serialVersionUID` it was written with until its owner is modified. No storage protocol upgrade rewrites every record:
+the v4→v5 WAL migration rewrites only the framing, and the other steps rewrite only the parts they convert. So a catalog
+that the supported releases upgraded in place can still hold entity bodies, schemas, index parts and WAL mutations
+written by much older releases.
 
-Two alternatives were rejected in the 2027.1 campaign:
+**The floor is an operating decision, and each release states it.** 2027.1 supports catalogs whose content was rebuilt
+(reindexed from its source data) by evitaDB 2026.1 or newer. Given that floor, a reader goes when its UID was already a
+backward-compatible UID at the floor release's tag and was not the live `serialVersionUID` of its class there. Read
+both at the tag (`git show v2026.1.0:<configurer>`). Code that exists only to read such a format follows the same
+test: legacy carriers, layout branches, stored-name folds. `CatalogHeaderSerializer_2025_6` has 2025.6 in its name, yet
+2026.1 still wrote its format, so it stays. A catalog upgraded in place across the floor stops loading, so the
+release's upgrade note must state the floor and say that such a catalog has to be rebuilt.
 
-- **Removing readers by the vintage in their name.** The 2026.2 removal of the 2024.5 filter-index reader did this.
-  It turns an in-place-upgraded catalog into one that fails to load, for records nobody can rewrite any more.
-- **Adding a migration that rewrites every record so the old readers can go.** That migration needs the very readers
-  it means to remove, and it runs in the next release anyway. Revisit it only if the number of retained readers starts
-  to cost something measurable.
+**The engine directory is not a catalog.** Its WAL has existed since 2025.7 and no catalog rebuild rewrites it. Its
+unrotated files keep engine-level schema mutations, which the engine change-capture streams read. A reader of a UID
+that the engine WAL can hold stays until the engine directory passes the floor too. These are the
+`WalKryoConfigurer` readers of a UID that any release from v2025.7.0 on wrote as live, such as the `*_2026_1`
+schema-mutation readers and the old-UID aliases of the `Modify*Mutation` classes.
+
+Rejected alternatives:
+
+- **Keeping every reader that a catalog upgraded in place could still need.** The 2027.1 campaign started with this
+  rule. *Rejected because:* no migration rewrites every record, so the rule keeps about sixty readers, their tests and
+  their legacy decode branches forever. It was dropped once every production catalog had been rebuilt on 2026.1.
+  Revisit it if a release has to support in-place upgrades across a format change again.
+- **Adding a migration that rewrites every record so that the old readers can go.** *Rejected because:* that migration
+  needs the very readers it means to remove, and it runs in the next release anyway. A rebuild reaches the same state
+  without new machinery. Revisit it if rebuilding stops being an option for the catalogs that a release supports.
 
 Two more rules:
 
 - **Storage protocols go by the release that wrote them, checked at the tags.** Read
   `git grep "int STORAGE_PROTOCOL_VERSION" <tag>`. For example, 2026.1 still writes protocol 4, the same as
-  2025.7.1-2025.8, so the v4→v5 path stays while 2026.x data must load. Refuse a dropped protocol with
-  `ObsoleteStorageProtocolException` before any preflight or write, so that the engine still starts.
+  2025.7.1-2025.8, so the v4→v5 path stays while 2026.x data must load.
+  - Refuse a dropped protocol with `ObsoleteStorageProtocolException`, and refuse a catalog header whose
+    `serialVersionUID` is no longer supported the same way. Do both before any preflight or write, so that the engine
+    still starts.
+  - An old format is not corruption. Neither the refusal nor the log may call it that.
 - **gRPC fields go when no supported released client needs the server to read or write them.** Check the client
   converters at the release tags, the client that the server bundles (evitaLab), and the client's write path as well as
   its read path. Reserve the number and the name of every removed field.
