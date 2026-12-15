@@ -201,13 +201,7 @@ class RestWSSubProtocol<CTX extends RestHandlingContext> {
 				}, out, this.serviceContext.eventLoop());
 
 		this.graphqlSubscriptions.put(id, executionResultSubscriber);
-		try {
-			publisher.subscribe(new EventLoopSubscriber<>(executionResultSubscriber, this.serviceContext.eventLoop()));
-		} catch (Throwable failure) {
-			this.graphqlSubscriptions.remove(id);
-			executionResultSubscriber.setCompleted();
-			writeError(out, id, failure);
-		}
+		EventLoopSubscriber.subscribe(publisher, executionResultSubscriber, this.serviceContext);
     }
 
     void cancel() {

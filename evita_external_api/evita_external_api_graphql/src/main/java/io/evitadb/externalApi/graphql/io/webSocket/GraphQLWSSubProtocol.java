@@ -313,13 +313,7 @@ class GraphQLWSSubProtocol {
         final Publisher<ExecutionResult> publisher = executionResult.getData();
 
 		this.graphqlSubscriptions.put(id, subscriber);
-		try {
-			publisher.subscribe(new EventLoopSubscriber<>(subscriber, this.ctx.eventLoop()));
-		} catch (Throwable failure) {
-			this.graphqlSubscriptions.remove(id);
-			subscriber.setCompleted();
-			writeError(out, id, failure);
-		}
+		EventLoopSubscriber.subscribe(publisher, subscriber, this.ctx);
 	}
 
 	/**

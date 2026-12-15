@@ -23,18 +23,24 @@
 
 package io.evitadb.externalApi.http;
 
+import com.linecorp.armeria.server.ServiceRequestContext;
 import io.netty.util.concurrent.EventExecutor;
 import lombok.extern.slf4j.Slf4j;
+import org.reactivestreams.Publisher;
 import org.reactivestreams.Subscriber;
 import org.reactivestreams.Subscription;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Delivers publisher signals through the socket's event loop. Every signal is enqueued because request on the loop
- * can call the publisher synchronously, and those signals must follow the ones already waiting in the queue.
+ * Delivers publisher signals through the socket event loop in publication order. Use {@link #subscribe}
+ * to connect a WebSocket operation whose publisher can perform blocking work during activation or replay.
  *
  * @param <T> the type of event published
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
@@ -48,6 +54,31 @@ public final class EventLoopSubscriber<T> implements Subscriber<T> {
 	@Nullable private volatile Subscription subscription;
 
 	/**
+	 * Connects the socket on its event loop before attaching the source on a blocking worker. CDC can read
+	 * historical mutations synchronously both during activation and on each subsequent request.
+	 *
+	 * @param publisher source of events
+	 * @param target socket operation requesting its initial window in onSubscribe
+	 * @param context socket request context
+	 * @param <T> event type
+	 */
+	public static <T> void subscribe(
+		@Nonnull Publisher<T> publisher, @Nonnull Subscriber<? super T> target, @Nonnull ServiceRequestContext context
+	) {
+		final EventLoopSubscriber<T> signals = new EventLoopSubscriber<>(target, context.eventLoop());
+		final WorkerSubscription<T> worker = new WorkerSubscription<>(signals, context.blockingTaskExecutor());
+		final Runnable connect = () -> {
+			signals.onSubscribe(worker);
+			worker.start(publisher);
+		};
+		if (signals.eventLoop.inEventLoop()) {
+			connect.run();
+		} else {
+			signals.enqueue(connect, worker);
+		}
+	}
+
+	/**
 	 * Creates a subscriber that delivers signals on the given loop.
 	 *
 	 * @param target the subscriber that processes the signals
@@ -59,16 +90,22 @@ public final class EventLoopSubscriber<T> implements Subscriber<T> {
 	}
 
 	/**
-	 * Queues the subscription so the target can accept it and request its initial demand on the loop.
+	 * Grants initial demand immediately on the loop, before the blocking worker can attach to CDC.
 	 *
 	 * @param subscription the upstream subscription
 	 */
 	@Override
 	public void onSubscribe(@Nonnull Subscription subscription) {
-		if (this.subscription == null) {
-			this.subscription = subscription;
+		if (this.subscription != null) {
+			subscription.cancel();
+			return;
 		}
-		enqueue(() -> deliver(() -> this.target.onSubscribe(subscription)), subscription);
+		this.subscription = subscription;
+		if (this.eventLoop.inEventLoop()) {
+			deliver(() -> this.target.onSubscribe(subscription));
+		} else {
+			enqueue(() -> deliver(() -> this.target.onSubscribe(subscription)), subscription);
+		}
 	}
 
 	/**
@@ -141,6 +178,171 @@ public final class EventLoopSubscriber<T> implements Subscriber<T> {
 				}
 			}
 			log.debug("Socket event loop rejected a subscription signal", e);
+		}
+	}
+
+	/**
+	 * Serializes source calls on the blocking executor. The worker attaching the publisher owns the first
+	 * drain until subscribe returns, so replenishment cannot race activation. A request arriving during
+	 * a drain increments the work counter and gets picked up before the worker releases it.
+	 * @param <T> event type
+	 */
+	private static final class WorkerSubscription<T> implements Subscription, Subscriber<T> {
+		private final EventLoopSubscriber<T> signals;
+		private final Executor executor;
+		private final AtomicReference<Subscription> upstream = new AtomicReference<>();
+		private final AtomicLong pending = new AtomicLong();
+		private final AtomicInteger work = new AtomicInteger(1);
+		private volatile boolean cancelled;
+		@Nullable private volatile Thread attaching;
+
+		/**
+		 * @param signals ordered delivery to the socket
+		 * @param executor pool for potentially blocking source calls
+		 */
+		private WorkerSubscription(@Nonnull EventLoopSubscriber<T> signals, @Nonnull Executor executor) {
+			this.signals = signals;
+			this.executor = executor;
+		}
+
+		/**
+		 * @param publisher source to attach after the socket has supplied its initial demand
+		 */
+		private void start(@Nonnull Publisher<T> publisher) {
+			try {
+				this.executor.execute(() -> {
+					if (this.cancelled) {
+						return;
+					}
+					try {
+						this.attaching = Thread.currentThread();
+						publisher.subscribe(this);
+					} catch (Throwable failure) {
+						fail(failure);
+					} finally {
+						this.attaching = null;
+					}
+					drain();
+				});
+			} catch (RejectedExecutionException failure) {
+				fail(failure);
+			}
+		}
+
+		@Override
+		public void onSubscribe(@Nonnull Subscription subscription) {
+			if (!this.upstream.compareAndSet(null, subscription)) {
+				subscription.cancel();
+			} else if (this.cancelled) {
+				cancelUpstream();
+			} else if (Thread.currentThread() == this.attaching) {
+				// CDC checks demand as soon as onSubscribe returns, before replaying any pending host event.
+				requestPending(subscription);
+			} else {
+				// Asynchronous publishers may call back on an I/O thread, even after cancellation.
+				scheduleDrain();
+			}
+		}
+
+		@Override
+		public void request(long n) {
+			if (!this.cancelled) {
+				this.pending.addAndGet(n);
+				scheduleDrain();
+			}
+		}
+
+		/** Dispatches the first request in a batch. Further requests join the running drain. */
+		private void scheduleDrain() {
+			if (this.work.getAndIncrement() == 0) {
+				try {
+					this.executor.execute(this::drain);
+				} catch (RejectedExecutionException failure) {
+					fail(failure);
+				}
+			}
+		}
+
+		/** Processes demand and cancellation serially, including work added during a blocking request. */
+		private void drain() {
+			int processed = 1;
+			do {
+				final Subscription current = this.upstream.get();
+				if (current != null) {
+					if (this.cancelled) {
+						cancelUpstream();
+					} else {
+						try {
+							requestPending(current);
+						} catch (Throwable failure) {
+							fail(failure);
+						}
+					}
+				}
+				processed = this.work.addAndGet(-processed);
+			} while (processed != 0);
+		}
+
+		/**
+		 * Forwards at most the window granted by the socket, coalescing frames consumed together.
+		 *
+		 * @param current active publisher subscription
+		 */
+		private void requestPending(@Nonnull Subscription current) {
+			final long demand = this.pending.getAndSet(0);
+			if (demand > 0) {
+				current.request(demand);
+			}
+		}
+
+		@Override
+		public void cancel() {
+			this.cancelled = true;
+			scheduleDrain();
+		}
+
+		/** Releases the source once, even when dispatch fails during cancellation. */
+		private void cancelUpstream() {
+			final Subscription current = this.upstream.getAndSet(null);
+			if (current != null) {
+				current.cancel();
+			}
+		}
+
+		/**
+		 * Releases the source before signalling failure so the client can immediately reuse its operation id.
+		 *
+		 * @param failure failure to attach or request events
+		 */
+		private void fail(@Nonnull Throwable failure) {
+			this.cancelled = true;
+			try {
+				cancelUpstream();
+			} catch (RuntimeException | Error cancellationFailure) {
+				if (failure != cancellationFailure) {
+					failure.addSuppressed(cancellationFailure);
+				}
+			}
+			this.signals.onError(failure);
+		}
+
+		@Override
+		public void onNext(@Nonnull T event) {
+			this.signals.onNext(event);
+		}
+
+		@Override
+		public void onError(@Nonnull Throwable failure) {
+			this.cancelled = true;
+			this.upstream.set(null);
+			this.signals.onError(failure);
+		}
+
+		@Override
+		public void onComplete() {
+			this.cancelled = true;
+			this.upstream.set(null);
+			this.signals.onComplete();
 		}
 	}
 }

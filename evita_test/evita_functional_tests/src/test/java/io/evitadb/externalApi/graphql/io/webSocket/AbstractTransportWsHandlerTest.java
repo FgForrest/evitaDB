@@ -45,6 +45,7 @@ import io.evitadb.externalApi.graphql.io.webSocket.ManualPublisher.ManualSubscri
 import io.evitadb.externalApi.http.WebSocketHandler;
 import io.evitadb.externalApi.rest.io.webSocket.DtoConvertingStreamProcessor;
 import io.evitadb.test.EvitaTestSupport;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -64,6 +65,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static io.evitadb.test.TestTags.CDC;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
@@ -108,6 +110,18 @@ public abstract class AbstractTransportWsHandlerTest implements EvitaTestSupport
 	void openSocket() throws Exception {
 		this.publisher = new ManualPublisher();
 		this.socket = new WebSocketConversation(createHandler(this.publisher), getSubprotocol());
+	}
+
+	/**
+	 * Releases the socket's worker even when the test ends with an open connection.
+	 *
+	 * @throws Exception when pending signals cannot drain
+	 */
+	@AfterEach
+	void closeSocket() throws Exception {
+		if (this.socket != null) {
+			this.socket.close();
+		}
 	}
 
 	@Test
@@ -204,6 +218,7 @@ public abstract class AbstractTransportWsHandlerTest implements EvitaTestSupport
 		this.socket.send(completeMessage("first"));
 		second.emit(event(3));
 		assertNext(this.socket.nextMessage(), "second", 3);
+		this.socket.settle();
 		assertFalse(first.isRunning(), "The completed operation must release its source of events");
 		assertTrue(second.isRunning(), "The other operation must go on");
 	}
@@ -351,6 +366,56 @@ public abstract class AbstractTransportWsHandlerTest implements EvitaTestSupport
 		final String reason = this.socket.awaitClose(4409);
 		assertTrue(reason.getBytes(StandardCharsets.UTF_8).length <= 123);
 		assertTrue(reason.startsWith("Subscriber for " + "x".repeat(100)));
+	}
+
+	/**
+	 * Models a subscription reading historical captures synchronously inside a demand call.
+	 *
+	 * @param initial whether to block the first request or the replenishment after one frame
+	 * @throws Exception when the client cannot exchange frames
+	 */
+	@ParameterizedTest(name = "initial request={0}")
+	@ValueSource(booleans = {true, false})
+	@DisplayName("The socket answers ping while an upstream request is blocked")
+	void shouldAnswerPingWhenUpstreamRequestBlocks(boolean initial) throws Exception {
+		final CompletableFuture<Thread> requesting = new CompletableFuture<>();
+		final CompletableFuture<Void> resume = new CompletableFuture<>();
+		final Publisher<Object> source = target -> target.onSubscribe(new Subscription() {
+			private int requests;
+
+			@Override
+			public void request(long n) {
+				if (++this.requests == (initial ? 1 : 2)) {
+					requesting.complete(Thread.currentThread());
+					// A regression must fail without deadlocking the socket that drives the test.
+					if (!AbstractTransportWsHandlerTest.this.socket.isEventLoopThread(Thread.currentThread())) {
+						resume.orTimeout(30, TimeUnit.SECONDS).join();
+						target.onComplete();
+					}
+				} else if (this.requests == 1) {
+					target.onNext(event(1));
+				}
+			}
+
+			@Override
+			public void cancel() {
+				resume.complete(null);
+			}
+		});
+		reopenSocketWithFrameBudget(createHandler(source), Long.MAX_VALUE);
+		try {
+			this.socket.send(subscribeMessage("1"));
+			if (!initial) {
+				assertNext(this.socket.nextMessage(), "1", 1);
+			}
+			assertFalse(this.socket.isEventLoopThread(requesting.get(30, TimeUnit.SECONDS)));
+			this.socket.send("{\"type\":\"ping\"}");
+			assertEquals("pong", this.socket.nextMessage().path("type").asText());
+			assertFalse(resume.isDone(), "The request must still be blocked when the pong arrives");
+		} finally {
+			resume.complete(null);
+		}
+		assertEquals("complete", this.socket.nextMessage().path("type").asText());
 	}
 
 	/** Verifies that an unread socket stops granting upstream demand after a bounded burst. */
@@ -548,6 +613,43 @@ public abstract class AbstractTransportWsHandlerTest implements EvitaTestSupport
 	}
 
 	/**
+	 * A publisher may deliver its subscription after the operation has gone away.
+	 *
+	 * @param completed whether the client completes the operation before the source responds
+	 * @throws Exception when the worker or socket does not finish
+	 */
+	@ParameterizedTest(name = "completed={0}")
+	@ValueSource(booleans = {false, true})
+	@DisplayName("A late subscription gets demand only while its operation is active")
+	void shouldCheckOperationWhenSubscriptionArrivesAsynchronously(boolean completed) throws Exception {
+		final CompletableFuture<Subscriber<? super Object>> attached = new CompletableFuture<>();
+		reopenSocketWithFrameBudget(createHandler(attached::complete), Long.MAX_VALUE);
+		this.socket.send(subscribeMessage("1"));
+		final Subscriber<? super Object> subscriber = attached.get(30, TimeUnit.SECONDS);
+		if (completed) {
+			this.socket.send(completeMessage("1"));
+		}
+		this.socket.settle();
+		final AtomicBoolean cancelled = new AtomicBoolean();
+		final AtomicLong requested = new AtomicLong();
+		this.socket.runOnEventLoop(() -> subscriber.onSubscribe(new Subscription() {
+			@Override
+			public void request(long n) {
+				assertFalse(AbstractTransportWsHandlerTest.this.socket.isEventLoopThread(Thread.currentThread()));
+				requested.addAndGet(n);
+			}
+
+			@Override
+			public void cancel() {
+				cancelled.set(true);
+			}
+		}));
+		this.socket.assertSilence();
+		assertEquals(completed, cancelled.get());
+		assertEquals(completed ? 0 : WebSocketHandler.SUBSCRIPTION_WINDOW, requested.get());
+	}
+
+	/**
 	 * Checks the protocol's error and id reuse when the publisher throws while attaching.
 	 *
 	 * @param sendSubscription whether the publisher supplied a subscription first
@@ -558,27 +660,33 @@ public abstract class AbstractTransportWsHandlerTest implements EvitaTestSupport
 	@DisplayName("A publisher that throws from subscribe releases the operation id")
 	void shouldReleaseIdWhenPublisherThrowsFromSubscribe(boolean sendSubscription) throws Exception {
 		final RuntimeException failure = new EvitaInvalidUsageException("subscribe-failure");
+		final RuntimeException cancellationFailure = new IllegalStateException("cancel-failure");
 		final AtomicBoolean first = new AtomicBoolean(true);
 		final AtomicBoolean cancelled = new AtomicBoolean();
-		final AtomicBoolean requested = new AtomicBoolean();
+		final AtomicLong requested = new AtomicLong();
+		final AtomicBoolean requestedAfterCancel = new AtomicBoolean();
 		final Publisher<Object> publisher = target -> {
 			if (first.getAndSet(false)) {
 				if (sendSubscription) {
 					target.onSubscribe(new Subscription() {
 						/**
-						 * Records demand so the test can check that the failed operation never received any.
+						 * Records any demand beyond the initial request made during registration.
 						 *
 						 * @param n the number of events requested
 						 */
 						@Override
 						public void request(long n) {
-							requested.set(true);
+							if (cancelled.get()) {
+								requestedAfterCancel.set(true);
+							}
+							requested.addAndGet(n);
 						}
 
 						/** Records cancellation of the failed operation. */
 						@Override
 						public void cancel() {
 							cancelled.set(true);
+							throw cancellationFailure;
 						}
 					});
 				}
@@ -596,7 +704,11 @@ public abstract class AbstractTransportWsHandlerTest implements EvitaTestSupport
 			assertEquals("pong", this.socket.nextMessage().path("type").asText());
 			assertEquals(List.of(Level.DEBUG), events.levelsFor(failure));
 			assertEquals(sendSubscription, cancelled.get());
-			assertFalse(requested.get());
+			if (sendSubscription) {
+				assertEquals(List.of(cancellationFailure), List.of(failure.getSuppressed()));
+			}
+			assertEquals(sendSubscription ? WebSocketHandler.SUBSCRIPTION_WINDOW : 0, requested.get());
+			assertFalse(requestedAfterCancel.get());
 			this.socket.send(subscribeMessage("1"));
 			assertNext(this.socket.nextMessage(), "1", 42);
 		}

@@ -73,6 +73,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -118,8 +119,24 @@ class RestWebSocketHandlerTest extends AbstractTransportWsHandlerTest {
 		initialiseConnection();
 		this.socket.send("{\"type\":\"subscribe\",\"id\":\"1\",\"payload\":{\"offset\":\"abc\"}}");
 
-		assertTrue(assertError(this.socket.nextMessage(), "1").contains("offset"));
+		assertEquals("Invalid value of field `offset`.", assertError(this.socket.nextMessage(), "1"));
 		assertOperationCanStart("1");
+	}
+
+	/** Checks a root-level conversion failure where Jackson cannot identify a field. */
+	@Test
+	@DisplayName("A conversion failure without a JSON path keeps diagnostics in the exception cause")
+	void shouldKeepCauseWhenPayloadHasNoFieldPath() {
+		final RestHandlingContext context = new RestHandlingContext(
+			new ObjectMapper(), this.evita, new HeaderOptions(), new OpenAPI(), Map.of(), new Operation(), false
+		);
+		final ManualExecutor executor = new ManualExecutor(context, this.publisher, this.subscribeThread);
+		final RestInvalidArgumentException error = assertThrows(
+			RestInvalidArgumentException.class,
+			() -> executor.parsePayload(Map.of("offset", 1), Integer.class)
+		);
+		assertEquals("Invalid subscription payload.", error.getPublicMessage());
+		assertInstanceOf(IllegalArgumentException.class, error.getCause());
 	}
 
 	@Test
@@ -186,7 +203,7 @@ class RestWebSocketHandlerTest extends AbstractTransportWsHandlerTest {
 	}
 
 	/**
-	 * Publishes two real live-tail captures while the socket loop is busy handling an earlier frame.
+	 * Publishes one live capture at activation and two more while the socket loop is busy.
 	 *
 	 * @throws Exception when the client cannot exchange frames or the CDC executor fails
 	 */
@@ -194,7 +211,9 @@ class RestWebSocketHandlerTest extends AbstractTransportWsHandlerTest {
 	@DisplayName("A live host event burst reaches a subscriber while its socket is busy")
 	void shouldDeliverBothHostEventsWhenSocketLoopIsBusy() throws Exception {
 		try (
-			final ExecutorService cdcExecutor = Executors.newSingleThreadExecutor();
+			final ExecutorService cdcExecutor = Executors.newSingleThreadExecutor(
+				Thread.ofPlatform().daemon().factory()
+			);
 			final SystemChangeObserver observer = new SystemChangeObserver(
 				this.evita, ChangeDataCaptureOptions.builder().build(), cdcExecutor, this.evita.getServiceExecutor()
 			);
@@ -209,20 +228,30 @@ class RestWebSocketHandlerTest extends AbstractTransportWsHandlerTest {
 			final Publisher<Object> events = FlowAdapters.toProcessor(new DtoConvertingStreamProcessor<>(
 				source, capture -> event(((CatalogSchemaUpdated) capture.body()).newSchemaVersion())
 			));
-			reopenSocketWithFrameBudget(createRestHandler(events), Long.MAX_VALUE);
+			final Publisher<Object> immediate = subscriber -> {
+				events.subscribe(subscriber);
+				// No socket-loop barrier here. A live-only event can arrive as soon as CDC has activated the source.
+				final long version = this.evita.getEngineState().version();
+				observer.processHostEvent(new CatalogSchemaUpdated("catalog", 1, version));
+				assertDoesNotThrow(() -> cdcExecutor.submit(() -> {}).get(30, TimeUnit.SECONDS));
+			};
+			reopenSocketWithFrameBudget(createRestHandler(immediate), Long.MAX_VALUE);
 			this.socket.send(subscribeMessage("1"));
 			this.socket.settle();
+			this.socket.send("{\"type\":\"ping\"}");
+			assertNext(this.socket.nextMessage(), "1", 1);
+			assertEquals("pong", this.socket.nextMessage().path("type").asText());
 
 			this.socket.runOnEventLoop(() -> {
 				final long version = this.evita.getEngineState().version();
-				observer.processHostEvent(new CatalogSchemaUpdated("catalog", 1, version));
 				observer.processHostEvent(new CatalogSchemaUpdated("catalog", 2, version));
+				observer.processHostEvent(new CatalogSchemaUpdated("catalog", 3, version));
 				// Both deliveries run before the socket loop can turn either event into a frame.
 				assertDoesNotThrow(() -> cdcExecutor.submit(() -> {}).get(30, TimeUnit.SECONDS));
 			});
 
-			assertNext(this.socket.nextMessage(), "1", 1);
 			assertNext(this.socket.nextMessage(), "1", 2);
+			assertNext(this.socket.nextMessage(), "1", 3);
 			this.socket.close();
 		}
 	}
@@ -248,13 +277,13 @@ class RestWebSocketHandlerTest extends AbstractTransportWsHandlerTest {
 			"system | sinceVersion | {\"sinceVersion\":\"9223372036854775808\"}",
 			"system | criteria | {\"criteria\":[null]}",
 			"system | sinceIndex | {\"sinceIndex\":\"abc\"}",
-			"system | area | {\"criteria\":[{\"area\":\"UNKNOWN\"}]}",
+			"system | criteria[0].area | {\"criteria\":[{\"area\":\"UNKNOWN\"}]}",
 			"system | content | {\"content\":\"UNKNOWN\"}",
 			"catalog | sinceVersion | {\"sinceVersion\":\"abc\"}",
 			"catalog | sinceVersion | {\"sinceVersion\":\"9223372036854775808\"}",
 			"catalog | criteria | {\"criteria\":[null]}",
 			"catalog | sinceIndex | {\"sinceIndex\":\"abc\"}",
-			"catalog | area | {\"criteria\":[{\"area\":\"UNKNOWN\"}]}",
+			"catalog | criteria[0].area | {\"criteria\":[{\"area\":\"UNKNOWN\"}]}",
 			"catalog | content | {\"content\":\"UNKNOWN\"}",
 			"catalog | catalogId | {\"catalogId\":\"abc\"}",
 			"catalog | operation | {\"criteria\":[{\"site\":{\"type\":\"DATA\",\"operation\":[\"UNKNOWN\"]}}]}",
@@ -296,6 +325,9 @@ class RestWebSocketHandlerTest extends AbstractTransportWsHandlerTest {
 				test.socket.send("{\"type\":\"subscribe\",\"id\":\"1\",\"payload\":" + payload + "}");
 				final String message = assertError(test.socket.nextMessage(), "1");
 				assertTrue(message.contains(field), () -> "Expected an error naming " + field + ", got " + message);
+				assertFalse(message.contains("io.evitadb."), message);
+				assertFalse(message.contains("java."), message);
+				assertFalse(message.contains("UNKNOWN"), message);
 				assertTrue(events.warningsAndErrors().isEmpty(), () -> events.warningsAndErrors().toString());
 				assertEquals(1, events.failures().size());
 				assertInstanceOf(RestInvalidArgumentException.class, events.failures().getFirst());

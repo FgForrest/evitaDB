@@ -23,9 +23,10 @@
 
 package io.evitadb.externalApi.rest.io.webSocket;
 
-
+import com.fasterxml.jackson.databind.JsonMappingException;
 import io.evitadb.externalApi.rest.exception.RestInvalidArgumentException;
 import io.evitadb.externalApi.rest.io.RestHandlingContext;
+import io.evitadb.utils.ExceptionUtils;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import org.reactivestreams.Publisher;
@@ -74,7 +75,35 @@ public abstract class RestWebSocketExecutor<CTX extends RestHandlingContext, P> 
 		try {
 			return this.restHandlingContext.getObjectMapper().convertValue(payload, dataClass);
 		} catch (IllegalArgumentException e) {
-			throw new RestInvalidArgumentException(e.getMessage(), e);
+			throw new RestInvalidArgumentException(describeInvalidPayload(e), e);
 		}
+	}
+
+	/**
+	 * Reports the JSON path without including Jackson's Java type names or the rejected value.
+	 *
+	 * @param failure conversion failure from the object mapper
+	 * @return the public message, with a generic fallback when the mapper provides no path
+	 */
+	@Nonnull
+	private static String describeInvalidPayload(@Nonnull IllegalArgumentException failure) {
+		final JsonMappingException mapping = ExceptionUtils.findInCauseChain(failure, JsonMappingException.class);
+		if (mapping != null) {
+			final StringBuilder path = new StringBuilder(48);
+			for (final JsonMappingException.Reference reference : mapping.getPath()) {
+				if (reference.getFieldName() != null) {
+					if (!path.isEmpty()) {
+						path.append('.');
+					}
+					path.append(reference.getFieldName());
+				} else if (reference.getIndex() >= 0) {
+					path.append('[').append(reference.getIndex()).append(']');
+				}
+			}
+			if (!path.isEmpty()) {
+				return "Invalid value of field `" + path + "`.";
+			}
+		}
+		return "Invalid subscription payload.";
 	}
 }

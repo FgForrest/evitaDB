@@ -43,7 +43,9 @@ import org.reactivestreams.Subscription;
 
 import javax.annotation.Nonnull;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -57,7 +59,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
-public final class WebSocketConversation {
+public final class WebSocketConversation implements AutoCloseable {
 	/** Longest wait for a frame that must arrive. */
 	private static final int TIMEOUT_SECONDS = 30;
 	/**
@@ -67,6 +69,9 @@ public final class WebSocketConversation {
 	private static final int SETTLE_ROUNDS = 10;
 	private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
+	/** One worker lets a submitted barrier await all previously scheduled subscription work. */
+	private final ScheduledExecutorService worker =
+		Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().factory());
 	/** Context of the upgrade request; its event loop processes all frames. */
 	private final ServiceRequestContext context;
 	/** Receives server frames and controls transport demand. */
@@ -98,14 +103,22 @@ public final class WebSocketConversation {
 	public WebSocketConversation(
 		@Nonnull WebSocketHandler handler, @Nonnull String subprotocol, long initialDemand
 	) throws Exception {
-		this.context = ServiceRequestContext.of(
-			HttpRequest.of(RequestHeaders.of(HttpMethod.GET, "/", HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL, subprotocol))
-		);
-		final WebSocket outgoing = this.context.eventLoop()
-			.submit(() -> handler.handle(this.context, new RoutableWebSocket(this.clientFrames, "/")))
-			.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
-		outgoing.subscribe(this.collector, this.context.eventLoop());
-		runOnEventLoop(() -> this.collector.subscription.request(initialDemand));
+		try {
+			final HttpRequest request = HttpRequest.of(
+				RequestHeaders.of(HttpMethod.GET, "/", HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL, subprotocol)
+			);
+			this.context = ServiceRequestContext.builder(request)
+				.serverConfigurator(builder -> builder.blockingTaskExecutor(this.worker, false))
+				.build();
+			final WebSocket outgoing = this.context.eventLoop()
+				.submit(() -> handler.handle(this.context, new RoutableWebSocket(this.clientFrames, "/")))
+				.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+			outgoing.subscribe(this.collector, this.context.eventLoop());
+			runOnEventLoop(() -> this.collector.subscription.request(initialDemand));
+		} catch (Exception | Error failure) {
+			this.worker.shutdownNow();
+			throw failure;
+		}
 	}
 
 	/**
@@ -176,9 +189,18 @@ public final class WebSocketConversation {
 	 *
 	 * @throws Exception when the frame cannot be processed
 	 */
+	@Override
 	public void close() throws Exception {
-		runOnEventLoop(this.clientFrames::close);
-		settle();
+		if (!this.worker.isShutdown()) {
+			try {
+				if (this.clientFrames.isOpen()) {
+					runOnEventLoop(this.clientFrames::close);
+				}
+				settle();
+			} finally {
+				this.worker.shutdownNow();
+			}
+		}
 	}
 
 	/**
@@ -246,8 +268,8 @@ public final class WebSocketConversation {
 	}
 
 	/**
-	 * Waits until the server has processed everything that has happened so far. All the work of a socket runs on its
-	 * event loop, so a task submitted there is a reliable barrier.
+	 * Drains work alternating between the event loop and the subscription worker. Neither executor alone
+	 * covers the round trip from handling an input frame through publisher registration to the next frame.
 	 *
 	 * @throws Exception when the event loop does not settle
 	 */
@@ -255,6 +277,8 @@ public final class WebSocketConversation {
 		for (int i = 0; i < SETTLE_ROUNDS; i++) {
 			runOnEventLoop(() -> {
 			});
+			this.worker.submit(() -> {
+			}).get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
 		}
 	}
 
