@@ -461,7 +461,15 @@ public class Input {
 		);
 		final Collection<Object> array = (Collection<Object>) rawProperty;
 		return array.stream()
-			.map(it -> toTargetType(propertyName, it, componentType))
+			.map(it -> {
+				Assert.isTrue(
+					it != null,
+					() -> this.exceptionFactory.createInvalidArgumentException(
+						"Property `" + propertyName + "` of mutation `" + this.mutationName + "` contains a null."
+					)
+				);
+				return toTargetType(propertyName, it, componentType);
+			})
 			.toArray(size -> (T[]) Array.newInstance(componentType, size));
 	}
 

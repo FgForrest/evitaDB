@@ -94,7 +94,11 @@ public class ObjectCoercing implements Coercing<Object, Object> {
 			return stringValue.getValue();
 		}
 		if (input instanceof IntValue intValue) {
-			return intValue.getValue().longValueExact();
+			final BigInteger integer = intValue.getValue();
+			if (integer.bitLength() >= Long.SIZE) {
+				throw new CoercingParseLiteralException("Integer `" + integer + "` is outside the long range.");
+			}
+			return integer.longValue();
 		}
 		if (input instanceof BooleanValue booleanValue) {
 			return booleanValue.isValue();
