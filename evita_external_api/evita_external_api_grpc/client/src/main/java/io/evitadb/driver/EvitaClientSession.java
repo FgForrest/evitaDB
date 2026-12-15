@@ -52,6 +52,7 @@ import io.evitadb.api.query.head.Head;
 import io.evitadb.api.query.require.DataInLocales;
 import io.evitadb.api.query.require.EntityContentRequire;
 import io.evitadb.api.query.require.EntityFetch;
+import io.evitadb.api.query.require.PriceContentMode;
 import io.evitadb.api.query.require.SeparateEntityContentRequireContainer;
 import io.evitadb.api.query.visitor.FinderVisitor;
 import io.evitadb.api.query.visitor.PrettyPrintingVisitor;
@@ -383,6 +384,20 @@ public class EvitaClientSession implements EvitaSessionContract {
 		} else {
 			return new Head(collection(entityType), head);
 		}
+	}
+
+	/**
+	 * Makes sure the requirements sent to the server ask for the entity body. The server answers a call without any
+	 * requirement with a mere entity reference, so a caller that wants the entity but none of its content has to send
+	 * a requirement that adds nothing to the body.
+	 *
+	 * @param require the content requirements of the caller
+	 * @return the requirements of the caller, or a single requirement without any effect when there are none
+	 */
+	@Nonnull
+	private static EntityContentRequire[] requireEntityBody(@Nonnull EntityContentRequire[] require) {
+		return require.length == 0 ?
+			new EntityContentRequire[]{priceContent(PriceContentMode.NONE)} : require;
 	}
 
 	/**
@@ -1721,7 +1736,8 @@ public class EvitaClientSession implements EvitaSessionContract {
 		assertActive();
 		return executeInTransactionIfPossible(session -> {
 			final GrpcEntityMutation grpcEntityMutation = DelegatingEntityMutationConverter.INSTANCE.convert(entityMutation);
-			final StringWithParameters stringWithParameters = PrettyPrintingVisitor.toStringWithParameterExtraction(require);
+			final StringWithParameters stringWithParameters =
+				PrettyPrintingVisitor.toStringWithParameterExtraction(requireEntityBody(require));
 			final GrpcUpsertEntityResponse grpcResponse = executeWithBlockingEvitaSessionService(
 				evitaSessionService ->
 					evitaSessionService.upsertEntity(
@@ -2244,20 +2260,28 @@ public class EvitaClientSession implements EvitaSessionContract {
 	@Override
 	public Optional<UUID> getOpenedTransactionId() {
 		assertActive();
+		if (isTransactionNotFetched()) {
+			createAndInitTransaction();
+		}
+		// the local object is closed by the call that created it, the transaction lives until the session is closed
 		return ofNullable(this.transactionAccessor.get())
-			.filter(EvitaClientTransaction::isClosed)
 			.map(EvitaClientTransaction::getTransactionId);
 	}
 
 	@Override
 	public boolean isRollbackOnly() {
-		return getOpenedTransactionId().isPresent() && this.transactionAccessor.get().isRollbackOnly();
+		assertActive();
+		if (isTransactionNotFetched()) {
+			return isDryRun();
+		}
+		final EvitaClientTransaction transaction = this.transactionAccessor.get();
+		return transaction != null && transaction.isRollbackOnly();
 	}
 
 	@Override
 	public void setRollbackOnly() {
 		assertActive();
-		if (this.transactionAccessor.get() == null) {
+		if (getOpenedTransactionId().isEmpty()) {
 			throw new UnexpectedTransactionStateException("No transaction has been opened!");
 		}
 		final EvitaClientTransaction transaction = this.transactionAccessor.get();
@@ -2755,7 +2779,8 @@ public class EvitaClientSession implements EvitaSessionContract {
 	) {
 		assertActive();
 		return executeInTransactionIfPossible(session -> {
-			final StringWithParameters stringWithParameters = PrettyPrintingVisitor.toStringWithParameterExtraction(require);
+			final StringWithParameters stringWithParameters =
+				PrettyPrintingVisitor.toStringWithParameterExtraction(requireEntityBody(require));
 			final GrpcDeleteEntityResponse grpcResponse = executeWithBlockingEvitaSessionService(
 				evitaSessionService ->
 					evitaSessionService.deleteEntity(
@@ -2809,7 +2834,8 @@ public class EvitaClientSession implements EvitaSessionContract {
 	) {
 		assertActive();
 		return executeInTransactionIfPossible(session -> {
-			final StringWithParameters stringWithParameters = PrettyPrintingVisitor.toStringWithParameterExtraction(require);
+			final StringWithParameters stringWithParameters =
+				PrettyPrintingVisitor.toStringWithParameterExtraction(requireEntityBody(require));
 			final GrpcArchiveEntityResponse grpcResponse = executeWithBlockingEvitaSessionService(
 				evitaSessionService ->
 					evitaSessionService.archiveEntity(
@@ -2863,7 +2889,8 @@ public class EvitaClientSession implements EvitaSessionContract {
 	) {
 		assertActive();
 		return executeInTransactionIfPossible(session -> {
-			final StringWithParameters stringWithParameters = PrettyPrintingVisitor.toStringWithParameterExtraction(require);
+			final StringWithParameters stringWithParameters =
+				PrettyPrintingVisitor.toStringWithParameterExtraction(requireEntityBody(require));
 			final GrpcRestoreEntityResponse grpcResponse = executeWithBlockingEvitaSessionService(
 				evitaSessionService ->
 					evitaSessionService.restoreEntity(
@@ -3031,6 +3058,16 @@ public class EvitaClientSession implements EvitaSessionContract {
 		} else {
 			throw new InstanceTerminatedException("session");
 		}
+	}
+
+	/**
+	 * Tells whether the server has opened a transaction for this session that the driver has not asked for yet.
+	 *
+	 * @return true when the transaction exists only on the server so far
+	 */
+	private boolean isTransactionNotFetched() {
+		return this.transactionAccessor.get() == null &&
+			this.sessionTraits.isReadWrite() && getCatalogState() == CatalogState.ALIVE;
 	}
 
 	/**
@@ -3266,6 +3303,8 @@ public class EvitaClientSession implements EvitaSessionContract {
 			try {
 				final StreamValueWrapper<ChangeCatalogCapture> valueWrapper = this.queue.take();
 				if (valueWrapper.completed()) {
+					// nothing follows the end of the stream - keep it for a consumer that asks once more
+					this.queue.add(valueWrapper);
 					if (valueWrapper.error() != null) {
 						final EvitaInvalidUsageException typedError =
 							ErrorInfoConverter.toTypedException(valueWrapper.error());

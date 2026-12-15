@@ -6,7 +6,7 @@
  *             |  __/\ V /| | || (_| | |_| | |_) |
  *              \___| \_/ |_|\__\__,_|____/|____/
  *
- *   Copyright (c) 2023-2025
+ *   Copyright (c) 2023-2026
  *
  *   Licensed under the Business Source License, Version 1.1 (the "License");
  *   you may not use this file except in compliance with the License.
@@ -83,6 +83,10 @@ public class ObjectCoercing implements Coercing<Object, Object> {
 		@Nonnull GraphQLContext graphQLContext,
 		@Nonnull Locale locale
 	) throws CoercingParseLiteralException {
+		if (input instanceof NullValue) {
+			// only a null nested in a list or an object gets here, the library handles a null argument on its own
+			return null;
+		}
 		if (input instanceof FloatValue floatValue) {
 			return floatValue.getValue();
 		}

@@ -47,7 +47,6 @@ import io.evitadb.spi.store.catalog.persistence.StoragePartPersistenceService;
 import io.evitadb.spi.store.catalog.persistence.storageParts.DeferredRemovalStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.KeyCompressor;
 import io.evitadb.spi.store.catalog.persistence.storageParts.StoragePart;
-import io.evitadb.spi.store.catalog.persistence.storageParts.StoragePartKey;
 import io.evitadb.spi.store.catalog.persistence.storageParts.entity.EntityStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIdsStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexStoragePart;
@@ -550,7 +549,7 @@ public class DataStoreChanges
 	}
 
 	/**
-	 * Returns set containing {@link StoragePartKey keys} that lead to the data structures in memory that were modified
+	 * Returns set containing keys that lead to the data structures in memory that were modified
 	 * (are dirty) and needs to be persisted into the persistent storage. This is performance optimization that minimizes
 	 * I/O operations for frequently changed data structures such as indexes and these are stored once in a while in
 	 * the moments when it has a sense.

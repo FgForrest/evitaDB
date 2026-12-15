@@ -63,8 +63,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  *
  * `getThreadAllocatedBytes` has none of that exposure: it counts bytes this thread allocated, so neither a busy
  * machine, nor a GC pause, nor a sibling test's own allocation can change that number. It is also a *faithful*
- * stand-in here rather than a loose correlate — the regression this test exists to catch was a
- * `CumulativeWeightBPlusTree` rebuilt over every distinct value, and a tree cannot be built without allocating it.
+ * stand-in here rather than a loose correlate — the regression this test exists to catch was a value-keyed rank
+ * tree rebuilt over every distinct value, and a tree cannot be built without allocating it.
  *
  * ## The one thing per-thread allocation does not survive, and what is done about it
  *
@@ -92,12 +92,13 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * | first read (this code)   | 6 088  | 6 704  | 1.10x |
  * | rebuild-on-first-touch   | 6 436 192 | 116 413 600 | **18.1x** |
  *
- * The counterfactual row is the pre-`f193d7b83` behaviour, reconstructed by building a fresh
- * `CumulativeWeightBPlusTree` over every distinct value exactly as `SortIndexChanges#getValueTree` did once per
- * transaction. It exceeds {@link #MAX_GROWTH} by six-fold, and its absolute allocation is ~300x this code's at
- * 50 000 values and ~5 900x at 200 000 — so the threshold below discriminates with enormous headroom in both
- * directions. **If this test is ever changed, re-run that counterfactual**: an assertion that no longer fails when
- * the rebuild returns is decorative, and nothing else here would reveal that.
+ * The counterfactual row is the pre-`f193d7b83` behaviour, reconstructed by building a fresh rank tree over every
+ * distinct value exactly as the sort index did once per transaction. Neither the tree nor the code that built it is
+ * in the sources any more; both are in the parent of that commit, as `CumulativeWeightBPlusTree` and
+ * `SortIndexChanges#getValueTree`. The row exceeds {@link #MAX_GROWTH} by six-fold, and its absolute allocation is
+ * ~300x this code's at 50 000 values and ~5 900x at 200 000 — so the threshold below discriminates with enormous
+ * headroom in both directions. **If this test is ever changed, re-run that counterfactual**: an assertion that no
+ * longer fails when the rebuild returns is decorative, and nothing else here would reveal that.
  *
  * ### Why the cache state has to be controlled, in numbers
  *

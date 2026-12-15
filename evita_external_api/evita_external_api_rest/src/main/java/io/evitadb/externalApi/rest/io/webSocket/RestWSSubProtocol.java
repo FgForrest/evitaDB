@@ -29,6 +29,7 @@ import com.linecorp.armeria.common.stream.StreamMessage;
 import com.linecorp.armeria.common.websocket.WebSocketCloseStatus;
 import com.linecorp.armeria.common.websocket.WebSocketWriter;
 import com.linecorp.armeria.server.ServiceRequestContext;
+import io.evitadb.exception.EvitaError;
 import io.evitadb.externalApi.rest.io.RestHandlingContext;
 import lombok.extern.slf4j.Slf4j;
 import org.reactivestreams.Publisher;
@@ -277,7 +278,12 @@ class RestWSSubProtocol<CTX extends RestHandlingContext> {
     private <T> T parseJsonString(String content, TypeReference<T> typeReference)
             throws RestWebSocketCloseException {
         try {
-            return this.restHandlingContext.getObjectMapper().readValue(content, typeReference);
+			final T value = this.restHandlingContext.getObjectMapper().readValue(content, typeReference);
+			if (value == null) {
+				// the literal `null` is a valid JSON, but not a message
+				throw new RestWebSocketCloseException(4400, "Invalid message");
+			}
+			return value;
         } catch (JsonProcessingException e) {
             throw new RestWebSocketCloseException(4400, "Invalid JSON");
         }
@@ -306,13 +312,26 @@ class RestWSSubProtocol<CTX extends RestHandlingContext> {
         out.tryWrite(event);
     }
 
+	/**
+	 * Describes the failure for the client. The private message of an evitaDB error stays on the server, it may reveal
+	 * e.g. a placement of a file.
+	 *
+	 * @param t the failure
+	 * @return the description
+	 */
+	@Nonnull
+	private static String getPublicMessage(@Nonnull Throwable t) {
+		final String message = t instanceof EvitaError evitaError ? evitaError.getPublicMessage() : t.getMessage();
+		return message == null ? "Unexpected internal Evita REST error occurred." : message;
+	}
+
     private void writeError(WebSocketWriter out, String operationId, Throwable t) {
         final Map<String, Object> errorResponse = Map.of(
                 "type", "error",
                 "id", operationId,
                 "payload", Map.of(
 					"error", Map.of(
-						"message", new RestExecutionError(t.getMessage()).message()
+						"message", new RestExecutionError(getPublicMessage(t)).message()
 					)
                 ));
         try {

@@ -582,22 +582,22 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 			} else if (Boolean.class.equals(returnType) || boolean.class.equals(returnType)) {
 				return (proxy, theMethod, args, theState, invokeSuper) -> {
 					final EntityBuilder entityBuilder = theState.entityBuilder();
-					final Collection<PriceContract> prices = entityBuilder.getPrices();
+					final boolean pricesPresent = !entityBuilder.getPrices().isEmpty();
 					entityBuilder.removeAllPrices();
-					return !prices.isEmpty();
+					return pricesPresent;
 				};
 			} else if (Collection.class.isAssignableFrom(returnType)) {
 				if (PriceContract.class.isAssignableFrom(itemType)) {
 					return (proxy, theMethod, args, theState, invokeSuper) -> {
 						final EntityBuilder entityBuilder = theState.entityBuilder();
-						final Collection<PriceContract> removedPrices = entityBuilder.getPrices();
+						final Collection<PriceContract> removedPrices = new ArrayList<>(entityBuilder.getPrices());
 						entityBuilder.removeAllPrices();
 						return removedPrices;
 					};
 				} else if (NumberUtils.isIntConvertibleNumber(itemType)) {
 					return (proxy, theMethod, args, theState, invokeSuper) -> {
 						final EntityBuilder entityBuilder = theState.entityBuilder();
-						final Collection<PriceContract> removedPrices = entityBuilder.getPrices();
+						final Collection<PriceContract> removedPrices = new ArrayList<>(entityBuilder.getPrices());
 						entityBuilder.removeAllPrices();
 						//noinspection rawtypes,unchecked
 						return removedPrices.stream()
@@ -608,7 +608,7 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 				} else if (PriceKey.class.equals(itemType)) {
 					return (proxy, theMethod, args, theState, invokeSuper) -> {
 						final EntityBuilder entityBuilder = theState.entityBuilder();
-						final Collection<PriceContract> removedPrices = entityBuilder.getPrices();
+						final Collection<PriceContract> removedPrices = new ArrayList<>(entityBuilder.getPrices());
 						entityBuilder.removeAllPrices();
 						return removedPrices.stream().map(PriceContract::priceKey).toList();
 					};
@@ -619,14 +619,14 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 				if (PriceContract.class.isAssignableFrom(itemType)) {
 					return (proxy, theMethod, args, theState, invokeSuper) -> {
 						final EntityBuilder entityBuilder = theState.entityBuilder();
-						final Collection<PriceContract> removedPrices = entityBuilder.getPrices();
+						final Collection<PriceContract> removedPrices = new ArrayList<>(entityBuilder.getPrices());
 						entityBuilder.removeAllPrices();
 						return removedPrices.toArray(new PriceContract[0]);
 					};
 				} else if (NumberUtils.isIntConvertibleNumber(itemType)) {
 					return (proxy, theMethod, args, theState, invokeSuper) -> {
 						final EntityBuilder entityBuilder = theState.entityBuilder();
-						final Collection<PriceContract> removedPrices = entityBuilder.getPrices();
+						final Collection<PriceContract> removedPrices = new ArrayList<>(entityBuilder.getPrices());
 						entityBuilder.removeAllPrices();
 						final Object result = Array.newInstance(itemType, removedPrices.size());
 						final Iterator<PriceContract> it = removedPrices.iterator();
@@ -644,7 +644,7 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 				} else if (PriceKey.class.equals(itemType)) {
 					return (proxy, theMethod, args, theState, invokeSuper) -> {
 						final EntityBuilder entityBuilder = theState.entityBuilder();
-						final Collection<PriceContract> removedPrices = entityBuilder.getPrices();
+						final Collection<PriceContract> removedPrices = new ArrayList<>(entityBuilder.getPrices());
 						entityBuilder.removeAllPrices();
 						return removedPrices.stream().map(PriceContract::priceKey).toArray(PriceKey[]::new);
 					};

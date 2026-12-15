@@ -189,13 +189,12 @@ new immutable snapshot of each modified index
 | `ReevaluateExpressionMutation` | evita_engine | Unified cross-entity re-evaluation mutation for both facets and histograms |
 | `HistogramIndex` | evita_engine | Abstract base for named histogram indexes (`SimpleHistogramIndex`, `LocalizedHistogramIndex`) |
 | `FilterIndex` / `OwnerFilterIndex` / `FilterIndexView` | evita_engine | Sealed owner/view split for filter indexes (see [bplus-tree-bucket-store.md](bplus-tree-bucket-store.md)) |
-| `SortIndex` / `OwnerSortIndex` / `SortIndexView` | evita_engine | Sealed owner/view split; owner holds the value→cardinality tree, view shares the filter tree |
+| `SortIndex` / `OwnerSortIndex` / `SortIndexView` | evita_engine | Sealed owner/view split; owner holds its own value→records `InvertedIndex`, view shares the filter tree |
 | `UniqueIndex` / `OwnerUniqueIndex` / `UniqueIndexView` | evita_engine | Sealed owner/view split; view folds uniqueness onto the filter index |
 | `TransactionalBucketBPlusTree` | evita_engine | Columnar inverted-index bucket store (B+ tree with pluggable `ValueColumn`) |
 | `TransactionalLongBPlusTree` | evita_engine | Primitive-long-keyed B+ tree backing `RangeIndex` |
-| `TransactionalObjectBPlusTree` | evita_engine | Generic comparator-ordered B+ tree backing `OwnerSortIndex` |
+| `TransactionalObjectBPlusTree` | evita_engine | Generic comparator-ordered B+ tree backing `TrafficRecordingIndex` |
 | `ValueColumn` / `ValueColumnFactory` | evita_engine | Sealed columnar key storage (`Long`/`Int`/`Range`/`FrontCodedString`/`BoxedObject`) |
-| `CumulativeWeightBPlusTree` | evita_common | Order-statistic tree powering `SortIndexChanges` rank queries |
 | `PersistentTransactionalMap` / `PersistentTransactionalProducerMap` | evita_engine | ChampMap-backed transactional maps with `O(Δ·log N)` commit |
 
 
