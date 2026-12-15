@@ -552,9 +552,8 @@ class ExportS3ServiceTest {
 
 	/**
 	 * The purge is planned once, by the constructor, and each later run is planned by the run before it, so a run
-	 * that throws stops the purge until the engine restarts. Another caller removing a listed file while the purge
-	 * walks the expired files - a client delete, a removal notification - must not make the run throw, and the purge
-	 * must not report that file as one it failed to delete: it is gone, which is what the purge wanted.
+	 * that throws stops the purge until the engine restarts. A client delete while the purge walks the expired files
+	 * should leave the purge free to delete the other candidates without logging an error for the removed file.
 	 *
 	 * @throws IOException when the files cannot be stored
 	 */
@@ -563,10 +562,10 @@ class ExportS3ServiceTest {
 	void shouldPlanTheNextPurgeWhenAFileIsRemovedDuringThePurge() throws IOException {
 		this.exportService.close();
 		this.exportOptions = S3ExportOptions.builder(this.exportOptions).historyExpirationSeconds(0).build();
-		// the recording executor also holds the refresh back, so the purge works on the list the test filled
+		// Hold reconciliation so the purge works on the list the test filled.
 		final PlanRecordingExecutor executor = new PlanRecordingExecutor();
 		this.exportService = createExportService(executor);
-		// the constructor plans the purge before the refresh
+		// The constructor plans the purge before reconciliation.
 		final Runnable purge = executor.getFirstPlanned();
 		final FileForFetch first = writeFile("first.txt", null);
 		final FileForFetch second = writeFile("second.txt", null);
@@ -928,7 +927,7 @@ class ExportS3ServiceTest {
 	 * Creates the service under test on a scheduler backed by the given executor, which the test tear-down shuts
 	 * down together with the scheduler.
 	 *
-	 * @param executor the executor the service plans its purge and refresh tasks on
+	 * @param executor the executor that holds or runs the service's purge and reconciliation tasks
 	 * @return the created service
 	 */
 	@Nonnull
