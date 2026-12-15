@@ -40,8 +40,13 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
 import org.junit.jupiter.api.Tag;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -563,9 +568,9 @@ class FileUtilsTest {
 			}
 
 			assertTrue(Files.exists(zipFile));
-			try (java.util.zip.ZipInputStream zis = new java.util.zip.ZipInputStream(Files.newInputStream(zipFile))) {
-				java.util.List<String> entryNames = new java.util.ArrayList<>();
-				java.util.zip.ZipEntry entry;
+			try (ZipInputStream zis = new ZipInputStream(Files.newInputStream(zipFile))) {
+				List<String> entryNames = new ArrayList<>();
+				ZipEntry entry;
 				while ((entry = zis.getNextEntry()) != null) {
 					entryNames.add(entry.getName());
 				}
@@ -587,7 +592,7 @@ class FileUtilsTest {
 			}
 
 			assertTrue(Files.exists(zipFile));
-			try (java.util.zip.ZipInputStream zis = new java.util.zip.ZipInputStream(Files.newInputStream(zipFile))) {
+			try (ZipInputStream zis = new ZipInputStream(Files.newInputStream(zipFile))) {
 				assertNull(zis.getNextEntry());
 			}
 		}

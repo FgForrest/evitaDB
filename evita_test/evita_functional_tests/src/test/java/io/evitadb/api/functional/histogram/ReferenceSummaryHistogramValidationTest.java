@@ -27,6 +27,7 @@ import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
+import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.extraResult.HistogramContract;
 import io.evitadb.api.requestResponse.extraResult.HistogramContract.Bucket;
 import io.evitadb.api.requestResponse.extraResult.ReferenceSummary;
@@ -667,8 +668,8 @@ public class ReferenceSummaryHistogramValidationTest extends AbstractReferenceSu
 					);
 
 					// Both boundary entities must resolve to PV #4 because that's the only candidate
-					final Optional<io.evitadb.api.requestResponse.data.SealedEntity> minEntity = histogram.getMinReferencedEntity();
-					final Optional<io.evitadb.api.requestResponse.data.SealedEntity> maxEntity = histogram.getMaxReferencedEntity();
+					final Optional<SealedEntity> minEntity = histogram.getMinReferencedEntity();
+					final Optional<SealedEntity> maxEntity = histogram.getMaxReferencedEntity();
 					assertTrue(minEntity.isPresent(), "Min boundary entity must resolve");
 					assertTrue(maxEntity.isPresent(), "Max boundary entity must resolve");
 					assertEquals(

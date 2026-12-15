@@ -64,6 +64,32 @@ class JsonArrayBuilderTest {
 	@DisplayName("Ordering and scalar values")
 	class ScalarValues {
 
+		/**
+		 * Boxed characters retain their numeric representation and null becomes a JSON null.
+		 */
+		@Test
+		@DisplayName("Appends a character code and an explicit null character")
+		void shouldAppendNumericCharacterAndNull() {
+			final ArrayNode result = jsonArray().add('A').add((Character) null).build();
+
+			assertTrue(result.get(0).isInt());
+			assertEquals('A', result.get(0).intValue());
+			assertTrue(result.get(1).isNull());
+		}
+
+		/**
+		 * Boxed bytes retain their numeric representation and null becomes a JSON null.
+		 */
+		@Test
+		@DisplayName("Appends a numeric byte and an explicit null byte")
+		void shouldAppendNumericByteAndNull() {
+			final ArrayNode result = jsonArray().add((byte) 3).add((Byte) null).build();
+
+			assertTrue(result.get(0).isShort());
+			assertEquals(3, result.get(0).intValue());
+			assertTrue(result.get(1).isNull());
+		}
+
 		@Test
 		@DisplayName("Should stringify a non-null Locale and Currency via toString")
 		void shouldStringifyLocaleAndCurrency() {

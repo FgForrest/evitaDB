@@ -28,7 +28,7 @@ import io.evitadb.dataType.Scope;
 import io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation;
 import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
 
-import static io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter.toBooleanScopes;
+import static io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter.toScopes;
 import io.evitadb.externalApi.grpc.requestResponse.schema.mutation.SchemaMutationConverter;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
@@ -47,7 +47,7 @@ public class SetAttributeSchemaFilterableMutationConverter implements SchemaMuta
 
 	@Nonnull
 	public SetAttributeSchemaFilterableMutation convert(@Nonnull GrpcSetAttributeSchemaFilterableMutation mutation) {
-		final Scope[] filterableInScopes = toBooleanScopes(mutation.getFilterableInScopesList(), mutation.getFilterable());
+		final Scope[] filterableInScopes = toScopes(mutation.getFilterableInScopesList());
 
 		return new SetAttributeSchemaFilterableMutation(
 			mutation.getName(),
@@ -59,7 +59,6 @@ public class SetAttributeSchemaFilterableMutationConverter implements SchemaMuta
 	public GrpcSetAttributeSchemaFilterableMutation convert(@Nonnull SetAttributeSchemaFilterableMutation mutation) {
 		return GrpcSetAttributeSchemaFilterableMutation.newBuilder()
 			.setName(mutation.getName())
-			.setFilterable(mutation.isFilterable())
 			.addAllFilterableInScopes(
 				Arrays.stream(mutation.getFilterableInScopes())
 					.map(EvitaEnumConverter::toGrpcScope)

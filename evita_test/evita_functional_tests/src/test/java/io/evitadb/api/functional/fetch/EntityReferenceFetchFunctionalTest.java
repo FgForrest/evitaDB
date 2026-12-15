@@ -26,8 +26,10 @@ package io.evitadb.api.functional.fetch;
 import io.evitadb.api.exception.ContextMissingException;
 import io.evitadb.api.query.Constraint;
 import io.evitadb.api.query.RequireConstraint;
+import io.evitadb.api.query.order.OrderBy;
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.query.require.EntityContentRequire;
+import io.evitadb.api.query.require.EntityGroupFetch;
 import io.evitadb.api.query.require.ManagedReferencesBehaviour;
 import io.evitadb.api.query.require.ReferenceContent;
 import io.evitadb.api.EvitaSessionContract;
@@ -68,6 +70,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.IntPredicate;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import static io.evitadb.api.query.Query.query;
@@ -2238,7 +2241,7 @@ class EntityReferenceFetchFunctionalTest extends AbstractEntityFetchingFunctiona
 	 */
 	private static int productMatching(
 		@Nonnull List<SealedEntity> originalProducts,
-		@Nonnull java.util.function.Predicate<SealedEntity> predicate,
+		@Nonnull Predicate<SealedEntity> predicate,
 		@Nonnull String expectation
 	) {
 		return originalProducts
@@ -2383,9 +2386,9 @@ class EntityReferenceFetchFunctionalTest extends AbstractEntityFetchingFunctiona
 					entityFetch(
 						referenceContent(
 							Entities.PARAMETER,
-							(io.evitadb.api.query.order.OrderBy) null,
+							(OrderBy) null,
 							entityFetchAll(),
-							withGroupBodies ? entityGroupFetchAll() : (io.evitadb.api.query.require.EntityGroupFetch) null,
+							withGroupBodies ? entityGroupFetchAll() : (EntityGroupFetch) null,
 							pageSize == null ? null : page(1, pageSize)
 						)
 					)

@@ -62,7 +62,7 @@ class JfrDocumentationStaticMetricsParityTest {
 
 	/**
 	 * The build-info metric is registered through {@link MetricHandler}'s static initializer
-	 * but the {@link io.prometheus.metrics.core.metrics.Info} instance is intentionally not
+	 * but the {@link Info} instance is intentionally not
 	 * exposed as a field (Prometheus owns the only live reference). The reflection-based
 	 * scan below cannot see it, so it is added explicitly to the expected set.
 	 */

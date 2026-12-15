@@ -10,7 +10,7 @@ areas: [evita_engine/src/main/java/io/evitadb/core/query/extraResult, evita_engi
 supersedes: []
 superseded-by: []
 relates: [2026-04-23-bucketed-histogram-indexing, 2026-05-27-range-and-multi-histogram-schema,
-  2026-11-19-one-histogram-store-per-group, 2026-11-05-nested-inscope-requested-scopes]
+  2026-11-19-one-histogram-store-per-group, 2026-11-05-nested-inscope-requested-scopes, 2026-11-14-formula-cache-redesign]
 ---
 
 # Expose reference histograms via ReferenceSummary, with a dedicated histogramHaving constraint

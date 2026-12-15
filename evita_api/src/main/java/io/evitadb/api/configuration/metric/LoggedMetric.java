@@ -101,7 +101,7 @@ import javax.annotation.Nullable;
  * @see MetricType
  * @see io.evitadb.api.observability.annotation.ExportMetric
  * @see io.evitadb.api.observability.annotation.ExportMetricLabel
- * @see io.evitadb.api.observability.annotation.HistogramSettings
+ * @see HistogramSettings
  * @author Tomáš Pozler, FG Forrest a.s. (c) 2024
  */
 public record LoggedMetric(

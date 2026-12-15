@@ -49,7 +49,8 @@ public class SetAttributeSchemaUniqueMutationConverter implements SchemaMutation
 
 	@Nonnull
 	public SetAttributeSchemaUniqueMutation convert(@Nonnull GrpcSetAttributeSchemaUniqueMutation mutation) {
-		final ScopedAttributeUniquenessType[] uniqueInScopes = toScopedAttributeUniquenessTypes(mutation.getUniqueInScopesList(), mutation.getUnique());
+		final ScopedAttributeUniquenessType[] uniqueInScopes =
+			toScopedAttributeUniquenessTypes(mutation.getUniqueInScopesList());
 		return new SetAttributeSchemaUniqueMutation(
 			mutation.getName(),
 			uniqueInScopes
@@ -60,7 +61,6 @@ public class SetAttributeSchemaUniqueMutationConverter implements SchemaMutation
 	public GrpcSetAttributeSchemaUniqueMutation convert(@Nonnull SetAttributeSchemaUniqueMutation mutation) {
 		return GrpcSetAttributeSchemaUniqueMutation.newBuilder()
 			.setName(mutation.getName())
-			.setUnique(toGrpcAttributeUniquenessType(mutation.getUnique()))
 			.addAllUniqueInScopes(
 				Arrays.stream(mutation.getUniqueInScopes())
 					.map(

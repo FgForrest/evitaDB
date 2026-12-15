@@ -42,7 +42,7 @@ import java.util.UUID;
 
 /**
  * No-op implementation of the {@link TrafficRecorder} interface. This implementation does not record any traffic and
- * is used when recording is disabled by the {@link io.evitadb.api.configuration.TrafficRecordingOptions#enabled()} option.
+ * is used when recording is disabled by the {@link TrafficRecordingOptions#enabled()} option.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2024
  */

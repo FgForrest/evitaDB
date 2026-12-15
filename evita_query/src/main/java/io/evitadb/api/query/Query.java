@@ -380,31 +380,6 @@ public class Query implements Serializable, PrettyPrintable {
 	}
 
 	/**
-	 * Returns this query or copy of this query without constraints that make no sense or are unnecessary. In other
-	 * words - all constraints that has not all required arguments (not {@link Constraint#isApplicable()}) are removed
-	 * from the query, all query containers that are {@link ConstraintContainer#isNecessary()} are removed
-	 * and their contents are propagated to their parent.
-	 *
-	 * @deprecated use {@link #normalizeQuery(UnaryOperator, UnaryOperator, UnaryOperator, UnaryOperator)}, this method
-	 * is here only to maintain backward compatibility
-	 */
-	@SuppressWarnings("rawtypes")
-	@Deprecated(since = "2025.1", forRemoval = true)
-	@Nonnull
-	public Query normalizeQuery(
-		@Nullable UnaryOperator<Constraint> filterConstraintTranslator,
-		@Nullable UnaryOperator<Constraint> orderConstraintTranslator,
-		@Nullable UnaryOperator<Constraint> requireConstraintTranslator
-	) {
-		return normalizeQuery(
-			null,
-			filterConstraintTranslator,
-			orderConstraintTranslator,
-			requireConstraintTranslator
-		);
-	}
-
-	/**
 	 * Normalizes this query with custom constraint transformation logic.
 	 *
 	 * This advanced normalization method allows callers to provide custom transformation functions for each

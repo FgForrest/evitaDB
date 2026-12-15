@@ -40,7 +40,7 @@ import java.util.OptionalInt;
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2024
  */
-public class AggregatedKeyCompressor implements io.evitadb.spi.store.catalog.persistence.storageParts.KeyCompressor {
+public class AggregatedKeyCompressor implements KeyCompressor {
 	@Serial private static final long serialVersionUID = -7472620175417905920L;
 	@Nonnull private final KeyCompressor[] compressors;
 

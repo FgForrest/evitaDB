@@ -608,7 +608,7 @@ public class ExportS3Service implements ExportService {
 	 * Stops the periodic purge and refresh, runs one last purge pass and closes the S3 client. A failure of the last
 	 * pass is logged rather than thrown, so that it cannot keep the client open.
 	 *
-	 * @throws IOException declared by the {@link java.io.Closeable} contract; this implementation absorbs the failure
+	 * @throws IOException declared by the {@link Closeable} contract; this implementation absorbs the failure
 	 * of every step
 	 */
 	@Override

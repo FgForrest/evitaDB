@@ -32,6 +32,7 @@ import io.evitadb.api.observability.trace.TracingContextProvider;
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.api.trace.Tracer;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.data.EventData;
@@ -79,7 +80,7 @@ class JsonApiTracingContextAsyncTest {
 		this.tracerProvider = SdkTracerProvider.builder()
 			.addSpanProcessor(SimpleSpanProcessor.create(this.spanExporter))
 			.build();
-		this.openTelemetry = io.opentelemetry.sdk.OpenTelemetrySdk.builder()
+		this.openTelemetry = OpenTelemetrySdk.builder()
 			.setTracerProvider(this.tracerProvider)
 			.build();
 		this.tracer = this.tracerProvider.get("test");

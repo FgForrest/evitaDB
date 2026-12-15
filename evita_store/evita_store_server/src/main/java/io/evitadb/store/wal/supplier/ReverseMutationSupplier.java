@@ -137,19 +137,20 @@ public final class ReverseMutationSupplier<T extends Mutation> extends AbstractM
 	@Nullable
 	@Override
 	public T get() {
-		if (this.transactionMutation == null) {
+		final TransactionMutationWithLocation currentTransaction = this.transactionMutation;
+		if (currentTransaction == null) {
 			return null;
 		} else {
 			final FileLocationsWithChecksums mappedPositionsWithChecksums = getMappedPositions();
 			final FileLocation[] mappedPositions = mappedPositionsWithChecksums.locations();
 			// checksum array layout: [0] = cumulative checksum before tx, [1..N] = per-mutation checksums
 			final long[] txChecksums = mappedPositionsWithChecksums.checksums();
-			if (this.mutationIndex == this.transactionMutation.getMutationCount()) {
+			if (this.mutationIndex == currentTransaction.getMutationCount()) {
 				// Phase 1: return the transaction mutation itself and capture pre-tx cumulative checksum
 				this.mutationIndex--;
 				txChecksums[0] = Objects.requireNonNull(this.cumulativeChecksum).getValue();
 				//noinspection unchecked
-				return (T) this.transactionMutation;
+				return (T) currentTransaction;
 			} else if (this.mutationIndex >= 0) {
 				// Phase 2: read individual mutations in reverse using pre-mapped positions
 				Assert.isPremiseValid(
@@ -172,14 +173,14 @@ public final class ReverseMutationSupplier<T extends Mutation> extends AbstractM
 				final ObservableInput<RandomAccessFileInputStream> theInput = getObservableInput();
 				// seek to the trailing cumulative checksum stored at end of transaction
 				theInput.seekWithUnknownLength(
-					this.transactionMutation.getTransactionSpan().endPosition() -
+					currentTransaction.getTransactionSpan().endPosition() -
 						CUMULATIVE_CRC32_SIZE
 				);
 				final long readCumulativeChecksum = theInput.simpleLongRead();
 				// reconstruct the cumulative checksum by replaying individual checksums in forward order
 				final Checksum theCumulativeChecksum = Objects.requireNonNull(this.cumulativeChecksum);
 				theCumulativeChecksum.reset(txChecksums[0]);
-				for (int i = 0; i < this.transactionMutation.getMutationCount(); i++) {
+				for (int i = 0; i < currentTransaction.getMutationCount(); i++) {
 					theCumulativeChecksum.combine(
 						txChecksums[i + 1],
 						mappedPositions[i].recordLength()
@@ -190,14 +191,14 @@ public final class ReverseMutationSupplier<T extends Mutation> extends AbstractM
 					theCumulativeChecksum.equalsTo(readCumulativeChecksum),
 					() -> new WriteAheadLogCorruptedException(this.walKind,
 						this.walFile.toPath(),
-						this.transactionMutation.getTransactionSpan().endPosition(),
+						currentTransaction.getTransactionSpan().endPosition(),
 						theCumulativeChecksum.getValue(),
 						readCumulativeChecksum
 					)
 				);
-				this.transactionMutation.withCumulativeChecksum(readCumulativeChecksum);
+				currentTransaction.withCumulativeChecksum(readCumulativeChecksum);
 				// transition to the previous transaction
-				this.transactionMutation = findPreviousTransactionMutation(this.transactionMutation);
+				this.transactionMutation = findPreviousTransactionMutation(currentTransaction);
 				this.mappedPositionsWithChecksums = null;
 				this.mutationIndex = this.transactionMutation == null ?
 					0 : this.transactionMutation.getMutationCount();

@@ -34,7 +34,7 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
 /**
- * REST API DTO for {@link io.evitadb.api.requestResponse.cdc.SchemaSite}.
+ * REST API DTO for {@link SchemaSite}.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2025
  */

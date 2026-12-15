@@ -33,6 +33,7 @@ import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import io.evitadb.api.requestResponse.data.PriceContract;
 import io.evitadb.dataType.ChainableType;
 import io.evitadb.dataType.ComplexDataObject;
+import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.dataType.Range;
 import io.evitadb.dataType.data.ComplexDataObjectToJsonConverter;
@@ -189,7 +190,7 @@ public class ObjectJsonSerializer {
 	}
 
 	/**
-	 * Serialize {@link java.lang.reflect.Array} of values into JSON {@link ArrayNode}
+	 * Serialize {@link Array} of values into JSON {@link ArrayNode}
 	 *
 	 * @param values array of values
 	 * @return values in form of JsonNode
@@ -291,12 +292,16 @@ public class ObjectJsonSerializer {
 		priceNode.putIfAbsent(PriceDescriptor.PRICE_ID.name(),serializeObject(price.priceId()));
 		priceNode.putIfAbsent(PriceDescriptor.PRICE_LIST.name(),serializeObject(price.priceList()));
 		priceNode.putIfAbsent(PriceDescriptor.CURRENCY.name(),serializeObject(price.currency()));
-		priceNode.putIfAbsent(PriceDescriptor.INNER_RECORD_ID.name(),price.innerRecordId() != null?serializeObject(price.innerRecordId()):null);
+		final Integer innerRecordId = price.innerRecordId();
+		priceNode.putIfAbsent(
+			PriceDescriptor.INNER_RECORD_ID.name(), innerRecordId == null ? null : serializeObject(innerRecordId)
+		);
 		priceNode.putIfAbsent(PriceDescriptor.INDEXED.name(),serializeObject(price.indexed()));
 		priceNode.putIfAbsent(PriceDescriptor.PRICE_WITHOUT_TAX.name(), serializeObject(price.priceWithoutTax()));
 		priceNode.putIfAbsent(PriceDescriptor.PRICE_WITH_TAX.name(),serializeObject(price.priceWithTax()));
 		priceNode.putIfAbsent(PriceDescriptor.TAX_RATE.name(),serializeObject(price.taxRate()));
-		priceNode.putIfAbsent(PriceDescriptor.VALIDITY.name(), price.validity() != null?serializeObject(price.validity()):null);
+		final DateTimeRange validity = price.validity();
+		priceNode.putIfAbsent(PriceDescriptor.VALIDITY.name(), validity == null ? null : serializeObject(validity));
 		return priceNode;
 	}
 }

@@ -184,7 +184,7 @@ final class TrigramPostingAccumulator {
 	 *
 	 * @param sharedValueTree the reloaded tree, already carrying its value ids
 	 * @return the fully populated table
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the tree carries no value ids at all, when it
+	 * @throws GenericEvitaInternalError when the tree carries no value ids at all, when it
 	 * hands out a value that is not a `String`, when the second walk yields a trigram the first never saw, or when
 	 * it leaves a buffer SHORT of the length the first counted
 	 * @throws ArrayIndexOutOfBoundsException when the second walk offers a slot MORE members than the first counted
@@ -249,7 +249,7 @@ final class TrigramPostingAccumulator {
 	 *
 	 * @param normalizedValue the normalized value the shared value tree holds
 	 * @param valueId         the id the tree allocated for it
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the value yields a trigram the counting walk
+	 * @throws GenericEvitaInternalError when the value yields a trigram the counting walk
 	 * never saw, which means the tree changed between the two walks
 	 * @throws ArrayIndexOutOfBoundsException when a slot is offered more members than the counting walk counted for
 	 * it - its countdown reaches zero and the next store indexes -1. The over-fill carries no diagnosis of its own,
@@ -291,7 +291,7 @@ final class TrigramPostingAccumulator {
 	 * Builds each posting once from its filled buffer and files it under its trigram.
 	 *
 	 * @return the fully populated table
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when a buffer was filled SHORT of the length the
+	 * @throws GenericEvitaInternalError when a buffer was filled SHORT of the length the
 	 * counting walk established, which means the tree changed between the two walks. An over-fill never reaches
 	 * here - it fails the store in {@link #collect} first
 	 */

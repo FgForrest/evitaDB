@@ -31,7 +31,7 @@ import io.evitadb.externalApi.api.model.mutation.MutationDescriptor;
 import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescriptor.nullable;
 
 /**
- * Descriptor representing {@link io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyCatalogSchemaDescriptionMutation}.
+ * Descriptor representing {@link ModifyCatalogSchemaDescriptionMutation}.
  *
  * Note: this descriptor has static structure.
  *

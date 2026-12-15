@@ -89,18 +89,6 @@ public record ClientTlsOptions(
 	}
 
 	/**
-	 * Returns the path to the server certificate.
-	 *
-	 * @return The path to the server certificate.
-	 * @deprecated Use {@link #serverCertificatePath()} instead.
-	 */
-	@Deprecated(since = "2024.11", forRemoval = true)
-	@Nullable
-	public Path rootCaCertificatePath() {
-		return this.serverCertificatePath;
-	}
-
-	/**
 	 * Builder for the TLS options. Recommended to use to avoid binary compatibility problems in the future.
 	 */
 	@Nonnull
@@ -170,20 +158,6 @@ public record ClientTlsOptions(
 		@Nonnull
 		public ClientTlsOptions.Builder trustCertificate(boolean trustCertificate) {
 			this.trustCertificate = trustCertificate;
-			return this;
-		}
-
-		/**
-		 * This setting was renamed to {@link #serverCertificatePath(Path)}.
-		 *
-		 * @deprecated Use {@link #serverCertificatePath(Path)} instead.
-		 * @param rootCaCertificatePath Path to the server certificate that should be used for the TLS connection.
-		 * @return Builder instance for chaining.
-		 */
-		@Deprecated(since = "2024.11", forRemoval = true)
-		@Nonnull
-		public ClientTlsOptions.Builder rootCaCertificatePath(@Nonnull Path rootCaCertificatePath) {
-			this.serverCertificatePath = rootCaCertificatePath;
 			return this;
 		}
 

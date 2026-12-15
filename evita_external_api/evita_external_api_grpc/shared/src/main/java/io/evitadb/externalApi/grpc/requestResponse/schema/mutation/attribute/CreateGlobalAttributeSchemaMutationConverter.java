@@ -54,13 +54,15 @@ public class CreateGlobalAttributeSchemaMutationConverter implements SchemaMutat
 
 	@Nonnull
 	public CreateGlobalAttributeSchemaMutation convert(@Nonnull GrpcCreateGlobalAttributeSchemaMutation mutation) {
-		final ScopedAttributeUniquenessType[] uniqueInScopes = toScopedAttributeUniquenessTypes(mutation.getUniqueInScopesList(), mutation.getUnique());
-		final ScopedGlobalAttributeUniquenessType[] uniqueGloballyInScopes = toScopedGlobalAttributeUniquenessTypes(mutation.getUniqueGloballyInScopesList(), mutation.getUniqueGlobally());
-		final Scope[] filterableInScopes = toBooleanScopes(mutation.getFilterableInScopesList(), mutation.getFilterable());
+		final ScopedAttributeUniquenessType[] uniqueInScopes =
+			toScopedAttributeUniquenessTypes(mutation.getUniqueInScopesList());
+		final ScopedGlobalAttributeUniquenessType[] uniqueGloballyInScopes =
+			toScopedGlobalAttributeUniquenessTypes(mutation.getUniqueGloballyInScopesList());
+		final Scope[] filterableInScopes = toScopes(mutation.getFilterableInScopesList());
 		// absent on the wire for an older client - proto3 renders that as an empty list, which converts to `null`
 		final ScopedAttributeFilterAccelerators[] acceleratorsInScopes =
 			toScopedAttributeFilterAccelerators(mutation.getAcceleratorsInScopesList());
-		final Scope[] sortableInScopes = toBooleanScopes(mutation.getSortableInScopesList(), mutation.getSortable());
+		final Scope[] sortableInScopes = toScopes(mutation.getSortableInScopesList());
 
 		return new CreateGlobalAttributeSchemaMutation(
 			mutation.getName(),
@@ -85,7 +87,6 @@ public class CreateGlobalAttributeSchemaMutationConverter implements SchemaMutat
 	public GrpcCreateGlobalAttributeSchemaMutation convert(@Nonnull CreateGlobalAttributeSchemaMutation mutation) {
 		final GrpcCreateGlobalAttributeSchemaMutation.Builder builder = GrpcCreateGlobalAttributeSchemaMutation.newBuilder()
 			.setName(mutation.getName())
-			.setUnique(toGrpcAttributeUniquenessType(mutation.getUnique()))
 			.addAllUniqueInScopes(
 				Arrays.stream(mutation.getUniqueInScopes())
 					.map(
@@ -96,7 +97,6 @@ public class CreateGlobalAttributeSchemaMutationConverter implements SchemaMutat
 					)
 					.toList()
 			)
-			.setUniqueGlobally(toGrpcGlobalAttributeUniquenessType(mutation.getUniqueGlobally()))
 			.addAllUniqueGloballyInScopes(
 				Arrays.stream(mutation.getUniqueGloballyInScopes())
 					.map(
@@ -107,7 +107,6 @@ public class CreateGlobalAttributeSchemaMutationConverter implements SchemaMutat
 					)
 					.toList()
 			)
-			.setFilterable(mutation.isFilterable())
 			.addAllFilterableInScopes(
 				Arrays.stream(mutation.getFilterableInScopes())
 					.map(EvitaEnumConverter::toGrpcScope)
@@ -116,7 +115,6 @@ public class CreateGlobalAttributeSchemaMutationConverter implements SchemaMutat
 			.addAllAcceleratorsInScopes(
 				toGrpcScopedAttributeFilterAccelerators(mutation.getAcceleratorsInScopes())
 			)
-			.setSortable(mutation.isSortable())
 			.addAllSortableInScopes(
 				Arrays.stream(mutation.getSortableInScopes())
 					.map(EvitaEnumConverter::toGrpcScope)

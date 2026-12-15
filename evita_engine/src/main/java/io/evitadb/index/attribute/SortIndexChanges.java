@@ -260,7 +260,7 @@ public class SortIndexChanges
 	 * Both are pure, rebuildable caches of {@link SortIndex} state, so the correct rollback is to drop them and let
 	 * {@link #getAscendingArrays()} rebuild them lazily from the (already-restored) authoritative
 	 * {@link SortIndex#sortedRecords} on the next access. This is O(1), always consistent given that sibling is
-	 * restored by its own {@link io.evitadb.core.transaction.memory.Snapshotable} implementation, and is safe to
+	 * restored by its own {@link Snapshotable} implementation, and is safe to
 	 * invoke repeatedly with the same memento (each call simply nulls the caches).
 	 *
 	 * @param memento a memento previously produced by {@link #snapshot()} on this same layer

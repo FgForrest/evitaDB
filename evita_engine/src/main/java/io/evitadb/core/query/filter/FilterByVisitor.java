@@ -312,7 +312,7 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	 *
 	 * The registry lives on the visitor (not on the shared {@link QueryPlanningContext}) because
 	 * {@link io.evitadb.core.query.QueryPlanner#createFilterFormula} constructs a fresh
-	 * {@link FilterByVisitor} per eligible {@link io.evitadb.core.query.indexSelection.TargetIndexes}
+	 * {@link FilterByVisitor} per eligible {@link TargetIndexes}
 	 * — every alternative plan re-translates the filter tree and would otherwise append duplicate
 	 * entries to a shared registry. Per-visitor scoping ensures each plan's extra-result phase reads
 	 * exactly its own pass's resolved tuples.
@@ -741,7 +741,7 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	 * Records a `histogramHaving` carrier resolved by {@link HistogramHavingTranslator} during this
 	 * visitor's filter translation pass. Called once per `histogramHaving` constraint in the filter
 	 * tree; alternative-plan re-walks (a fresh {@link FilterByVisitor} per
-	 * {@link io.evitadb.core.query.indexSelection.TargetIndexes}) maintain their own independent
+	 * {@link TargetIndexes}) maintain their own independent
 	 * registries, so duplicate appends are impossible.
 	 *
 	 * @param entry the fully resolved tuple describing the histogram slot and its `[from, to]` range
@@ -1294,7 +1294,7 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 		 * the object of every candidate. A route that reads virtual partitions calls {@link #resolveSplit()} instead.
 		 *
 		 * @return the resolved indexes, in candidate primary key order
-		 * @throws io.evitadb.exception.GenericEvitaInternalError when a candidate primary key resolves to no partition
+		 * @throws GenericEvitaInternalError when a candidate primary key resolves to no partition
 		 */
 		@Nonnull
 		public List<ReducedEntityIndex> resolve() {
@@ -1308,11 +1308,11 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 		 * candidate and the indexes are those {@link #resolve()} returns.
 		 *
 		 * The split costs one merge of the candidates with the registry rows (see
-		 * {@link io.evitadb.index.ReferencePartitions#split}); the resolution costs what {@link #resolve()} costs for
+		 * {@link ReferencePartitions#split}); the resolution costs what {@link #resolve()} costs for
 		 * the materialized candidates alone.
 		 *
 		 * @return the materialized candidates resolved and the split carrying the virtual ones
-		 * @throws io.evitadb.exception.GenericEvitaInternalError when a materialized candidate resolves to no partition
+		 * @throws GenericEvitaInternalError when a materialized candidate resolves to no partition
 		 */
 		@Nonnull
 		public SplitReducedIndexCandidates resolveSplit() {
@@ -1322,11 +1322,11 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 		/**
 		 * Splits the candidates by representation as {@link #resolveSplit()} does, taking the index objects of all
 		 * candidates from the given supplier when no candidate is read virtually - so a caller already holding them,
-		 * memoized in a {@link io.evitadb.core.query.indexSelection.TargetIndexes}, does not resolve them twice.
+		 * memoized in a {@link TargetIndexes}, does not resolve them twice.
 		 *
 		 * @param allIndexes supplies the resolved indexes of every candidate, as {@link #resolve()} returns them
 		 * @return the materialized candidates resolved and the split carrying the virtual ones
-		 * @throws io.evitadb.exception.GenericEvitaInternalError when a materialized candidate resolves to no partition
+		 * @throws GenericEvitaInternalError when a materialized candidate resolves to no partition
 		 */
 		@Nonnull
 		public SplitReducedIndexCandidates resolveSplit(@Nonnull Supplier<List<ReducedEntityIndex>> allIndexes) {
@@ -1722,7 +1722,7 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	 *
 	 * @param index the element of the processing scope
 	 * @return always `true`
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the element is not an entity index
+	 * @throws GenericEvitaInternalError when the element is not an entity index
 	 */
 	private static boolean requirePartitionIsEntityIndex(@Nonnull Index<?> index) {
 		isPremiseValid(
@@ -2116,7 +2116,6 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 							.filter(holder -> targetEntityType == null || holder.type().equals(targetEntityType))
 							.map(
 								holder -> (Formula) new MultipleEntityFormula(
-									new long[]{globalUniqueIndex.getId()},
 									toPrimaryKeyOfTargetCollection(holder, targetEntityType)
 								)
 							)
@@ -2339,6 +2338,9 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 				postProcessor.visit(finalFormula);
 				finalFormula = postProcessor.getPostProcessedFormula();
 			}
+		}
+		if (isConstraintCheckOnly() || !this.queryContext.isFormulaSharingEnabled()) {
+			return finalFormula;
 		}
 		final FormulaDeduplicator deduplicator = new FormulaDeduplicator(finalFormula);
 		deduplicator.visit(finalFormula);

@@ -3605,7 +3605,7 @@ class EvitaQLRequireConstraintVisitorTest {
 			COUNTS
 		);
 		assertEquals(
-			new io.evitadb.api.query.require.ReferenceSummary(
+			new ReferenceSummary(
 				COUNTS, null, null, orderBy(random()), null,
 				entityFetch(attributeContentAll())
 			),
@@ -3617,7 +3617,7 @@ class EvitaQLRequireConstraintVisitorTest {
 			"a", "b"
 		);
 		assertEquals(
-			new io.evitadb.api.query.require.ReferenceSummary(
+			new ReferenceSummary(
 				COUNTS, filterBy(attributeEquals("a", "b")), null, orderBy(random()), null,
 				entityFetch(attributeContentAll())
 			),
@@ -3765,7 +3765,7 @@ class EvitaQLRequireConstraintVisitorTest {
 			"parameter", "a", "b"
 		);
 		assertEquals(
-			new io.evitadb.api.query.require.ReferenceSummaryOfReference(
+			new ReferenceSummaryOfReference(
 				"parameter", COUNTS,
 				filterBy(attributeEquals("a", "b")), null, null, null,
 				entityFetch(attributeContentAll())

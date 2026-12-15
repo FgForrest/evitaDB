@@ -58,6 +58,7 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
@@ -129,7 +130,7 @@ class ReferencesStoragePartTest {
 	@Test
 	@DisplayName("should assign ids and maintain sorted order for new references with negative keys")
 	void shouldAssignIdsAndMaintainSortedOrderWhenInsertingNewReferencesWithNegativeOrZeroKeys() {
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(1);
+		final ReferencesStoragePart part = new ReferencesStoragePart(1);
 
 		part.replaceOrAddReference(
 			new ReferenceKey("A", 10, -5),
@@ -192,8 +193,8 @@ class ReferencesStoragePartTest {
 		// the shape where it genuinely does: a brand new reference sorts *before* its already numbered duplicates
 		// (its internal primary key is still negative), but the id it receives is drawn from the counter and is
 		// therefore *higher* than theirs - so the container comes out of the assignment loop unsorted.
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part =
-			new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(
+		final ReferencesStoragePart part =
+			new ReferencesStoragePart(
 				2, 10,
 				new Reference[]{
 					newRef("B", 1, 1, null, false),
@@ -241,8 +242,8 @@ class ReferencesStoragePartTest {
 		// ordering. The shape that genuinely skips the sort is the insertion of a reference already carrying a
 		// known positive internal key: it flips `unassignedPrimaryKeys` without triggering a single assignment,
 		// and it is not what this test covers. The observable outcome must be identical either way.
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part =
-			new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(
+		final ReferencesStoragePart part =
+			new ReferencesStoragePart(
 				3, 10,
 				new Reference[]{
 					newRef("A", 1, 1, null, false),
@@ -284,7 +285,7 @@ class ReferencesStoragePartTest {
 	@Test
 	@DisplayName("should replace existing reference when internal key known and keep order")
 	void shouldReplaceExistingReferenceWhenInternalKeyKnownAndMaintainOrder() {
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(
+		final ReferencesStoragePart part = new ReferencesStoragePart(
 			2, 10,
 			new Reference[]{
 				newRef("B", 1, 1, null, false),
@@ -353,7 +354,7 @@ class ReferencesStoragePartTest {
 	@Test
 	@DisplayName("should allow zero-key replacement when unique and throw when duplicates exist")
 	void shouldReplaceWithZeroKeyWhenSingleBusinessKeyExistsAndThrowWhenDuplicateExists() {
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(
+		final ReferencesStoragePart part = new ReferencesStoragePart(
 			2, 10,
 			new Reference[]{
 				newRef("B", 1, 1, null, false),
@@ -431,7 +432,7 @@ class ReferencesStoragePartTest {
 	@Test
 	@DisplayName("should support contains for known and unknown keys")
 	void shouldContainsWorkForKnownAndUnknownKeys() {
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(
+		final ReferencesStoragePart part = new ReferencesStoragePart(
 			2, 10,
 			new Reference[]{
 				newRef("B", 1, 1, null, false),
@@ -463,7 +464,7 @@ class ReferencesStoragePartTest {
 	@Test
 	@DisplayName("should support find for known and unknown keys")
 	void shouldFindReferenceWorkForKnownAndUnknownKeys() {
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(
+		final ReferencesStoragePart part = new ReferencesStoragePart(
 			2, 10,
 			new Reference[]{
 				newRef("B", 1, 1, null, false),
@@ -519,7 +520,7 @@ class ReferencesStoragePartTest {
 	@Test
 	@DisplayName("should return referenced ids and ignore dropped")
 	void shouldReturnReferencedIdsAndIgnoreDropped() {
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(
+		final ReferencesStoragePart part = new ReferencesStoragePart(
 			6, 0, new Reference[]{
 			newRef("A", 1, 10, group(2), false),
 			newRef("A", 1, 11, group(1), true), // dropped, ignored
@@ -540,7 +541,7 @@ class ReferencesStoragePartTest {
 	@Test
 	@DisplayName("should report locale presence across references and handle empty container")
 	void shouldReportLocalePresenceFromReferenceAttributesAndHandleEmptyContainer() {
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart empty = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(7);
+		final ReferencesStoragePart empty = new ReferencesStoragePart(7);
 		assertFalse(empty.isLocalePresent(Locale.ENGLISH));
 
 		final Reference rEn = new Reference(
@@ -572,7 +573,7 @@ class ReferencesStoragePartTest {
 			false
 		);
 
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(8, 1, new Reference[]{rEn}, -1);
+		final ReferencesStoragePart part = new ReferencesStoragePart(8, 1, new Reference[]{rEn}, -1);
 		assertTrue(part.isLocalePresent(Locale.ENGLISH));
 		assertTrue(part.isLocalePresent(Locale.GERMAN));
 		assertFalse(part.isLocalePresent(Locale.FRENCH));
@@ -583,7 +584,7 @@ class ReferencesStoragePartTest {
 	void shouldThrowWhenAssigningIdsOnUnsortedArray() {
 		final Reference b = newRef("B", 1, -1, null, false);
 		final Reference a = newRef("A", 1, -2, null, false);
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(9, 0, new Reference[]{b, a}, -1);
+		final ReferencesStoragePart part = new ReferencesStoragePart(9, 0, new Reference[]{b, a}, -1);
 		part.replaceOrAddReference(
 			new ReferenceKey("D", 1, -2),
 			existing -> newRef("D", 1, -2, null, false),
@@ -595,7 +596,7 @@ class ReferencesStoragePartTest {
 	@Test
 	@DisplayName("should be empty and return no ids when all references are dropped")
 	void shouldBeEmptyAndReturnNoIdsWhenAllReferencesAreDropped() {
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(
+		final ReferencesStoragePart part = new ReferencesStoragePart(
 			10, 0, new Reference[]{
 			newRef("A", 1, 100, group(1), true),
 			newRef("A", 2, 101, group(2), true),
@@ -618,7 +619,7 @@ class ReferencesStoragePartTest {
 			newRef(new ReferenceKey("brand", 1, 5)),
 			newRef(new ReferenceKey("brand", 2, 6))
 		};
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(123, 6, refs, -1);
+		final ReferencesStoragePart part = new ReferencesStoragePart(123, 6, refs, -1);
 
 		final ReferenceKey missing = new ReferenceKey("category", 1);
 
@@ -639,7 +640,7 @@ class ReferencesStoragePartTest {
 		final Reference refB = newRef(keyB);
 		final Reference refC = newRef(keyC);
 		final Reference[] refs = new Reference[]{refA, refB, refC};
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(123, 8, refs, -1);
+		final ReferencesStoragePart part = new ReferencesStoragePart(123, 8, refs, -1);
 
 		final List<ReferenceContract> result = part.findReferencesOrThrowException(new ReferenceKey("brand", 2));
 
@@ -659,7 +660,7 @@ class ReferencesStoragePartTest {
 		final Reference ref3 = newRef(key3);
 		// Array must be sorted by FULL comparator: brand:1/5, brand:1/6, brand:2/8
 		final Reference[] refs = new Reference[]{ref1, ref2, ref3};
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(123, 8, refs, -1);
+		final ReferencesStoragePart part = new ReferencesStoragePart(123, 8, refs, -1);
 
 		// Search with generic key (internal PK unknown) should return both brand:1 references
 		final List<ReferenceContract> result = part.findReferencesOrThrowException(new ReferenceKey("brand", 1));
@@ -674,7 +675,7 @@ class ReferencesStoragePartTest {
 	void shouldFindReferenceByRepresentativeAttributesWhenMultipleShareSameBusinessKey() {
 		final Reference r1 = newRef(new ReferenceKey("brand", 1, 5));
 		final Reference r2 = newRef(new ReferenceKey("brand", 1, 6));
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(321, 6, new Reference[]{r1, r2}, -1);
+		final ReferencesStoragePart part = new ReferencesStoragePart(321, 6, new Reference[]{r1, r2}, -1);
 
 		final ReferenceSchema schema = Mockito.mock(ReferenceSchema.class);
 		final RepresentativeAttributeDefinition rad = Mockito.mock(RepresentativeAttributeDefinition.class);
@@ -705,7 +706,7 @@ class ReferencesStoragePartTest {
 	void shouldThrowExceptionWhenNoReferenceMatchesRepresentativeAttributes() {
 		final Reference r1 = newRef(new ReferenceKey("brand", 1, 5));
 		final Reference r2 = newRef(new ReferenceKey("brand", 1, 6));
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(654, 6, new Reference[]{r1, r2}, -1);
+		final ReferencesStoragePart part = new ReferencesStoragePart(654, 6, new Reference[]{r1, r2}, -1);
 
 		final ReferenceSchema schema = Mockito.mock(ReferenceSchema.class);
 		final RepresentativeAttributeDefinition rad = Mockito.mock(RepresentativeAttributeDefinition.class);
@@ -729,7 +730,7 @@ class ReferencesStoragePartTest {
 	void shouldReplaceReferenceWhenRepresentativeAttributesMatch() {
 		final Reference r1 = newRef(new ReferenceKey("brand", 1, 5));
 		final Reference r2 = newRef(new ReferenceKey("brand", 1, 6));
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(777, 6, new Reference[]{r1, r2}, -1);
+		final ReferencesStoragePart part = new ReferencesStoragePart(777, 6, new Reference[]{r1, r2}, -1);
 
 		final ReferenceSchema schema = Mockito.mock(ReferenceSchema.class);
 		final RepresentativeAttributeDefinition rad = Mockito.mock(RepresentativeAttributeDefinition.class);
@@ -745,7 +746,7 @@ class ReferencesStoragePartTest {
 		part.replaceReferences(
 			schema,
 			new ReferenceKey("brand", 1),
-			representativeValues -> java.util.Arrays.equals(representativeValues, new Serializable[]{"beta"}) ? 0 : -1,
+			representativeValues -> Arrays.equals(representativeValues, new Serializable[]{"beta"}) ? 0 : -1,
 			(index, ref) -> replacement
 		);
 
@@ -759,7 +760,7 @@ class ReferencesStoragePartTest {
 	void shouldNotChangeReferencesWhenNoRepresentativeAttributesMatch() {
 		final Reference r1 = newRef(new ReferenceKey("brand", 1, 5));
 		final Reference r2 = newRef(new ReferenceKey("brand", 1, 6));
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(888, 6, new Reference[]{r1, r2}, -1);
+		final ReferencesStoragePart part = new ReferencesStoragePart(888, 6, new Reference[]{r1, r2}, -1);
 
 		final ReferenceSchema schema = Mockito.mock(ReferenceSchema.class);
 		final RepresentativeAttributeDefinition rad = Mockito.mock(RepresentativeAttributeDefinition.class);
@@ -771,7 +772,7 @@ class ReferencesStoragePartTest {
 		part.replaceReferences(
 			schema,
 			new ReferenceKey("brand", 1),
-			representativeValues -> java.util.Arrays.equals(representativeValues, new Serializable[]{"gamma"}) ? 0 : -1,
+			representativeValues -> Arrays.equals(representativeValues, new Serializable[]{"gamma"}) ? 0 : -1,
 			(index, ref) -> {
 				fail("Modifier should not be invoked when no reference matches representative attributes");
 				return ref;
@@ -789,7 +790,7 @@ class ReferencesStoragePartTest {
 		final Reference r1 = newRef(new ReferenceKey("brand", 1, 5));
 		final Reference r2 = newRef(new ReferenceKey("brand", 1, 6));
 		final Reference r3 = newRef(new ReferenceKey("brand", 1, 7));
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(999, 7, new Reference[]{r1, r2, r3}, -1);
+		final ReferencesStoragePart part = new ReferencesStoragePart(999, 7, new Reference[]{r1, r2, r3}, -1);
 
 		final ReferenceSchema schema = Mockito.mock(ReferenceSchema.class);
 		final RepresentativeAttributeDefinition rad = Mockito.mock(RepresentativeAttributeDefinition.class);
@@ -810,8 +811,8 @@ class ReferencesStoragePartTest {
 			schema,
 			new ReferenceKey("brand", 1),
 			representativeValues -> {
-				if (java.util.Arrays.equals(representativeValues, new Serializable[]{"alpha"})) return 0;
-				if (java.util.Arrays.equals(representativeValues, new Serializable[]{"beta"})) return 1;
+				if (Arrays.equals(representativeValues, new Serializable[]{"alpha"})) return 0;
+				if (Arrays.equals(representativeValues, new Serializable[]{"beta"})) return 1;
 				return -1;
 			},
 			(index, ref) -> index == 0 ? replacement1 : replacement2
@@ -826,7 +827,7 @@ class ReferencesStoragePartTest {
 	@Test
 	@DisplayName("shouldReturnOnlyDroppedReferencesWhenMultipleReferencesShareGenericKey")
 	void shouldReturnOnlyDroppedReferencesWhenMultipleReferencesShareGenericKey() {
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(
+		final ReferencesStoragePart part = new ReferencesStoragePart(
 			101, 10,
 			new Reference[]{
 				newRef("B", 1, 1, null, false),
@@ -850,7 +851,7 @@ class ReferencesStoragePartTest {
 	@Test
 	@DisplayName("shouldReturnSingleDroppedReferenceWhenExactlyOneExists")
 	void shouldReturnSingleDroppedReferenceWhenExactlyOneExists() {
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(
+		final ReferencesStoragePart part = new ReferencesStoragePart(
 			202, 10,
 			new Reference[]{
 				newRef("B", 1, 1, null, false),
@@ -871,7 +872,7 @@ class ReferencesStoragePartTest {
 	@Test
 	@DisplayName("shouldReturnEmptyListWhenNoDroppedReferencesExistForGenericKey")
 	void shouldReturnEmptyListWhenNoDroppedReferencesExistForGenericKey() {
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(
+		final ReferencesStoragePart part = new ReferencesStoragePart(
 			303, 10,
 			new Reference[]{
 				newRef("B", 1, 1, null, false),
@@ -891,7 +892,7 @@ class ReferencesStoragePartTest {
 	@Test
 	@DisplayName("shouldReturnEmptyListWhenGenericReferenceKeyNotFound")
 	void shouldReturnEmptyListWhenGenericReferenceKeyNotFound() {
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(
+		final ReferencesStoragePart part = new ReferencesStoragePart(
 			404, 10,
 			new Reference[]{
 				newRef("B", 1, 1, null, false),
@@ -910,7 +911,7 @@ class ReferencesStoragePartTest {
 	@Test
 	@DisplayName("shouldThrowExceptionWhenNonGenericKeyProvidedToFindDroppedReferences")
 	void shouldThrowExceptionWhenNonGenericKeyProvidedToFindDroppedReferences() {
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(
+		final ReferencesStoragePart part = new ReferencesStoragePart(
 			505, 10,
 			new Reference[]{
 				newRef("B", 1, 1, null, false),
@@ -931,7 +932,7 @@ class ReferencesStoragePartTest {
 	@DisplayName("should regenerate internal primary keys when GENERATE_NEW_INTERNAL_KEY is used")
 	void shouldRegenerateInternalPrimaryKeysWhenGenerateNewInternalKeyBehaviorIsUsed() {
 		// Create storage part with existing references
-		final io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart part = new io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart(
+		final ReferencesStoragePart part = new ReferencesStoragePart(
 			606, 10,
 			new Reference[]{
 				newRef("B", 1, 1, null, false),

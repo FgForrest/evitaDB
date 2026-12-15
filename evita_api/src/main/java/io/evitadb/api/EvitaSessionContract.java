@@ -24,6 +24,7 @@
 package io.evitadb.api;
 
 import io.evitadb.api.CommitProgress.CommitVersions;
+import io.evitadb.api.SessionTraits.SessionFlags;
 import io.evitadb.api.TransactionContract.CommitBehavior;
 import io.evitadb.api.exception.*;
 import io.evitadb.api.file.FileForFetch;
@@ -116,7 +117,7 @@ import static io.evitadb.api.query.QueryConstraints.require;
  * **Read-Only vs. Read-Write**
  *
  * - **Read-only sessions**: Fast, lightweight, no locking overhead. Reject write operations with
- * {@link io.evitadb.api.exception.ReadOnlyException}.
+ * {@link ReadOnlyException}.
  * - **Read-write sessions**: Accept mutations and schema changes. Require {@link SessionTraits.SessionFlags#READ_WRITE}
  * flag. Commit behavior controlled by {@link TransactionContract.CommitBehavior}.
  *
@@ -486,35 +487,10 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 
 	/**
 	 * Returns schema definition for entity of specified type or throws a standardized exception.
-	 *
-	 * @deprecated use {@link #getEntitySchemaOrThrowException(String)}
-	 */
-	@Nonnull
-	@Deprecated(since = "2024.10", forRemoval = true)
-	default SealedEntitySchema getEntitySchemaOrThrow(@Nonnull String entityType)
-		throws CollectionNotFoundException {
-		return getEntitySchemaOrThrowException(entityType);
-	}
-
-	/**
-	 * Returns schema definition for entity of specified type or throws a standardized exception.
 	 */
 	@Nonnull
 	SealedEntitySchema getEntitySchemaOrThrowException(@Nonnull String entityType)
 		throws CollectionNotFoundException;
-
-	/**
-	 * Returns schema definition for entity of specified type or throws a standardized exception.
-	 *
-	 * @throws EntityClassInvalidException when entity type cannot be extracted from the class
-	 * @deprecated use {@link #getEntitySchemaOrThrowException(Class)}
-	 */
-	@Deprecated(since = "2024.10", forRemoval = true)
-	@Nonnull
-	default SealedEntitySchema getEntitySchemaOrThrow(@Nonnull Class<?> modelClass)
-		throws CollectionNotFoundException, EntityClassInvalidException {
-		return getEntitySchemaOrThrowException(modelClass);
-	}
 
 	/**
 	 * Returns schema definition for entity of specified type or throws a standardized exception.
@@ -1501,7 +1477,7 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	/**
 	 * Creates a backup task whose result describes the generated zip file.
 	 *
-	 * A backup task or its future fails with {@link io.evitadb.api.exception.ExportFileTooLargeException} when the
+	 * A backup task or its future fails with {@link ExportFileTooLargeException} when the
 	 * archive would not fit in export storage. Raise the export storage size limit and restart the server to retry.
 	 *
 	 * @param pastMoment     leave null for creating backup for actual dataset, or specify past moment to create backup for
@@ -1526,7 +1502,7 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 * After restoring catalog from the full backup, the catalog will contain all the data - so you should be able to
 	 * create even point-in-time backups from it.
 	 *
-	 * A backup task or its future fails with {@link io.evitadb.api.exception.ExportFileTooLargeException} when the
+	 * A backup task or its future fails with {@link ExportFileTooLargeException} when the
 	 * archive would not fit in export storage. Raise the export storage size limit and restart the server to retry.
 	 *
 	 * @return the backup task whose result is the generated file descriptor
@@ -1573,7 +1549,7 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 * be modified within this session. Read-only sessions allow more aggressive optimizations, such as using cached
 	 * results.
 	 *
-	 * @see io.evitadb.api.SessionTraits.SessionFlags#READ_WRITE
+	 * @see SessionFlags#READ_WRITE
 	 */
 	boolean isReadOnly();
 
@@ -1589,7 +1565,7 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	/**
 	 * Returns true if session has dry run flag that means that no updates will be committed whatsoever.
 	 *
-	 * @see io.evitadb.api.SessionTraits.SessionFlags#DRY_RUN
+	 * @see SessionFlags#DRY_RUN
 	 */
 	boolean isDryRun();
 

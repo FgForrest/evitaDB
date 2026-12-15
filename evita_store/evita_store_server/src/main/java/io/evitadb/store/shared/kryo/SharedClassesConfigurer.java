@@ -38,7 +38,6 @@ import io.evitadb.store.shared.serializer.key.AssociatedDataKeySerializer;
 import io.evitadb.store.shared.serializer.key.AttributeKeySerializer;
 import io.evitadb.store.shared.serializer.key.CompressiblePriceKeySerializer;
 import io.evitadb.store.shared.serializer.key.ReferenceKeySerializer;
-import io.evitadb.store.shared.serializer.key.ReferenceKeySerializer_2025_6;
 import io.evitadb.utils.Assert;
 
 import java.util.function.Consumer;
@@ -61,8 +60,7 @@ public class SharedClassesConfigurer implements Consumer<Kryo> {
 		kryo.register(CompressiblePriceKey.class, new SerialVersionBasedSerializer<>(new CompressiblePriceKeySerializer(), CompressiblePriceKey.class), index++);
 		kryo.register(
 			ReferenceKey.class,
-			new SerialVersionBasedSerializer<>(new ReferenceKeySerializer(), ReferenceKey.class)
-				.addBackwardCompatibleSerializer(-1234554594699404014L, new ReferenceKeySerializer_2025_6()),
+			new SerialVersionBasedSerializer<>(new ReferenceKeySerializer(), ReferenceKey.class),
 			index++
 		);
 		kryo.register(PriceInnerRecordHandling.class, new EnumNameSerializer<PriceInnerRecordHandling>(), index++);

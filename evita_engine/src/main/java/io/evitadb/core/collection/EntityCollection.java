@@ -353,17 +353,13 @@ public final class EntityCollection implements
 	 */
 	private final DataStoreReader dataStoreReader;
 	/**
-	 * Formula supervisor is an entry point to the Evita cache. The idea is that each {@link Formula} can be identified
-	 * by its {@link Formula#getHash()} method and when the supervisor identifies that certain
-	 * formula is frequently used in query formulas it moves its memoized results to the cache. The non-computed formula
-	 * of the same hash will be exchanged in next query that contains it with the cached formula that already contains
-	 * memoized result.
+	 * Analysis seam for query formulas and extra-result computers. The configured supervisor returns its inputs.
 	 */
 	private final CacheSupervisor cacheSupervisor;
 	/**
 	 * Counts, per capability this collection's schema declares, how many queries **requested** it against how many
 	 * entity mutations **touched** it - the reading that says whether a `filterable()`, `sortable()` or `unique()` flag
-	 * earns the indexes it costs. Unlike {@link io.evitadb.index.IndexActivity}, which reports one physical index, an
+	 * earns the indexes it costs. Unlike {@link IndexActivity}, which reports one physical index, an
 	 * entry here aggregates every index maintaining one schema element, because the remedial action - dropping the
 	 * flag - removes all of them at once.
 	 *
@@ -417,30 +413,15 @@ public final class EntityCollection implements
 	private TransactionalReference<EntitySchemaDecorator> schema;
 
 	/**
-	 * Retrieves the last assigned internal primary key for pricing within the entity collection.
-	 * The method determines the starting sequence value based on the entity header's current
-	 * state and optionally fetches it from a global index if necessary.
+	 * Returns the value the collection's price ID sequence is seeded with: the last internal price ID its header
+	 * records. A header that records none - a newly created collection's header, for example - carries `-1`, and the
+	 * sequence is then seeded with 0.
 	 *
-	 * @param entityHeader The header of the entity collection containing information about pricing keys.
-	 * @param entityCollectionPersistenceService A service that allows fetching data from persistent storage.
-	 * @param catalogVersion The version of the catalog used for fetching the data related to pricing.
-	 * @return The last assigned internal primary key for pricing. If no key is assigned, returns 0.
+	 * @param entityHeader the header holding the collection's price ID counter
+	 * @return the last assigned internal price ID, or zero when the counter is unset
 	 */
-	private static int getLastAssignedPriceInternalPrimaryKey(
-		@Nonnull EntityCollectionHeader entityHeader,
-		@Nonnull EntityCollectionPersistenceService<StorageDescriptor, EntityCollectionHeader> entityCollectionPersistenceService,
-		long catalogVersion
-	) {
-		// if entity header has no last internal price id, initialized and there is global index available
-		final Integer globalEntityIndexPrimaryKey = entityHeader.globalEntityIndexPrimaryKey();
-		return entityHeader.lastInternalPriceId() == -1 && globalEntityIndexPrimaryKey != null ?
-			// try to initialize sequence from deprecated storage key format
-			entityCollectionPersistenceService.fetchLastAssignedInternalPriceIdFromGlobalIndex(
-				catalogVersion,
-				globalEntityIndexPrimaryKey
-			).orElse(0) :
-			// otherwise initialize from the last internal price id - when it's initialized, othewise start from 0
-			entityHeader.lastInternalPriceId() == -1 ? 0 : entityHeader.lastInternalPriceId();
+	private static int getLastAssignedPriceInternalPrimaryKey(@Nonnull EntityCollectionHeader entityHeader) {
+		return entityHeader.lastInternalPriceId() == -1 ? 0 : entityHeader.lastInternalPriceId();
 	}
 
 	/**
@@ -478,11 +459,9 @@ public final class EntityCollection implements
 			this.indexPkSequence = sequenceService.getOrCreateSequence(
 				catalogName, SequenceType.INDEX, entityType, entityHeader.lastEntityIndexPrimaryKey()
 			);
-			// we need to initialize the price sequence here, in order to initialize correctly the last internal price id
-			// from older storage format when it was stored as a part of the global index
 			this.pricePkSequence = sequenceService.getOrCreateSequence(
 				catalogName, SequenceType.PRICE, entityType,
-				getLastAssignedPriceInternalPrimaryKey(entityHeader, entityCollectionPersistenceService, catalogVersion)
+				getLastAssignedPriceInternalPrimaryKey(entityHeader)
 			);
 
 			// initialize container buffer
@@ -587,11 +566,9 @@ public final class EntityCollection implements
 		this.indexPkSequence = sequenceService.getOrCreateSequence(
 			catalogName, SequenceType.INDEX, entityType, entityHeader.lastEntityIndexPrimaryKey()
 		);
-		// we need to initialize the price sequence here, in order to initialize correctly the last internal price id
-		// from older storage format when it was stored as a part of the global index
 		this.pricePkSequence = sequenceService.getOrCreateSequence(
 			catalogName, SequenceType.PRICE, entityType,
-			getLastAssignedPriceInternalPrimaryKey(entityHeader, this.persistenceService, catalogVersion)
+			getLastAssignedPriceInternalPrimaryKey(entityHeader)
 		);
 
 		this.dataStoreBuffer = catalogState == CatalogState.WARMING_UP ?
@@ -1436,7 +1413,7 @@ public final class EntityCollection implements
 	 *
 	 * **`maxRecordSizeBytes` is *largest ever seen*, not *largest currently stored*.** It is only ever widened, so
 	 * removing the biggest record never lowers it - see
-	 * {@link io.evitadb.spi.store.catalog.persistence.EntityCollectionPersistenceService#getMaxRecordSizeBytes()}.
+	 * {@link EntityCollectionPersistenceService#getMaxRecordSizeBytes()}.
 	 *
 	 * @return the {@link CatalogStatisticsComponent#COLLECTIONS} component of this collection
 	 */
@@ -1615,13 +1592,18 @@ public final class EntityCollection implements
 	 *
 	 * @param primaryKeys an array of integer values representing the primary keys of the entities to be fetched
 	 * @param evitaRequest an instance of EvitaRequest that contains the request parameters
-	 * @param session an instance of EvitaSessionContract that represents the current session context
+	 * @param queryContext originating context whose verification state the fetch inherits
 	 *
 	 * @return a list of SealedEntity objects matching the provided primary keys and request parameters
 	 */
 	@Nonnull
-	public List<SealedEntity> fetchEntities(@Nonnull int[] primaryKeys, @Nonnull EvitaRequest evitaRequest, @Nonnull EvitaSessionContract session) {
-		final ReferenceFetcher referenceFetcher = createReferenceFetcher(evitaRequest, session);
+	public List<SealedEntity> fetchEntities(
+		@Nonnull int[] primaryKeys, @Nonnull EvitaRequest evitaRequest, @Nonnull QueryPlanningContext queryContext
+	) {
+		final EvitaSession session = Objects.requireNonNull(queryContext.getEvitaSession());
+		final ReferenceFetcher referenceFetcher = createReferenceFetcher(
+			evitaRequest, createFetchQueryContext(evitaRequest, queryContext)
+		);
 		return fetchEntities(primaryKeys, evitaRequest, session, referenceFetcher);
 	}
 
@@ -1632,12 +1614,17 @@ public final class EntityCollection implements
 	 *
 	 * @param primaryKey the unique identifier for the desired entity
 	 * @param evitaRequest the request object containing parameters and configurations for fetching the entity
-	 * @param session the session contract that manages interaction contexts for fetching entities
+	 * @param queryContext originating context whose verification state the fetch inherits
 	 * @return an {@link Optional} containing the sealed entity if found, otherwise an empty Optional
 	 */
 	@Nonnull
-	public Optional<SealedEntity> fetchEntity(int primaryKey, @Nonnull EvitaRequest evitaRequest, @Nonnull EvitaSessionContract session) {
-		final ReferenceFetcher referenceFetcher = createReferenceFetcher(evitaRequest, session);
+	public Optional<SealedEntity> fetchEntity(
+		int primaryKey, @Nonnull EvitaRequest evitaRequest, @Nonnull QueryPlanningContext queryContext
+	) {
+		final EvitaSession session = Objects.requireNonNull(queryContext.getEvitaSession());
+		final ReferenceFetcher referenceFetcher = createReferenceFetcher(
+			evitaRequest, createFetchQueryContext(evitaRequest, queryContext)
+		);
 		return fetchEntity(primaryKey, evitaRequest, session, referenceFetcher);
 	}
 
@@ -1662,7 +1649,7 @@ public final class EntityCollection implements
 	) {
 		// retrieve current version of entity
 		final List<ServerEntityDecorator> entityDecorators = Arrays.stream(primaryKeys)
-			.mapToObj(it -> fetchEntityDecorator(it, evitaRequest, session))
+			.mapToObj(it -> fetchEntityDecorator(it, evitaRequest))
 			.filter(Optional::isPresent)
 			.map(Optional::get)
 			.toList();
@@ -1675,45 +1662,32 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Returns the entity body that reflects input request object using provided session and primary key.
-	 * The method will try to fetch the entity from cache if possible, otherwise it will fetch it from the underlying
-	 * storage and registers it as an cache adept.
+	 * Returns the entity body for the primary key with the requested content.
+	 * Fetches the entity from storage, checks its locale and wraps it for the request.
 	 *
 	 * @param primaryKey the primary key of the entity to retrieve
 	 * @param evitaRequest the request context containing parameters required for fetching the entity
-	 * @param session the current session associated with the request
 	 * @return an {@link Optional} containing the {@link ServerEntityDecorator} if the entity is found and meets
 	 * the criteria, otherwise an empty {@link Optional}
 	 */
 	@Nonnull
 	public Optional<ServerEntityDecorator> fetchEntityDecorator(
 		int primaryKey,
-		@Nonnull EvitaRequest evitaRequest,
-		@Nonnull EvitaSessionContract session
+		@Nonnull EvitaRequest evitaRequest
 	) {
 		final SealedEntitySchema theSchema = getSchema();
-		return this.cacheSupervisor.analyse(
-			session,
-			primaryKey,
-			theSchema.getName(),
-			evitaRequest.getAlignedNow(),
-			evitaRequest.getEntityRequirement(),
-			() -> {
-				final EntityWithFetchCount internalEntity = getEntityById(primaryKey, evitaRequest);
-				if (internalEntity == null) {
-					return null;
-				} else if (
-					!ofNullable(evitaRequest.getRequiredOrImplicitLocale())
-						.map(it -> !theSchema.isLocalized() || internalEntity.entity().getLocales().contains(it))
-						.orElse(true)
-				) {
-					return null;
-				} else {
-					return wrapToDecorator(evitaRequest, internalEntity, null);
-				}
-			},
-			theEntity -> enrichEntityInternal(theEntity, evitaRequest)
-		);
+		final EntityWithFetchCount internalEntity = getEntityById(primaryKey, evitaRequest);
+		if (internalEntity == null) {
+			return empty();
+		} else if (
+			!ofNullable(evitaRequest.getRequiredOrImplicitLocale())
+				.map(it -> !theSchema.isLocalized() || internalEntity.entity().getLocales().contains(it))
+				.orElse(true)
+		) {
+			return empty();
+		} else {
+			return of(wrapToDecorator(evitaRequest, internalEntity, null));
+		}
 	}
 
 	/**
@@ -2255,13 +2229,18 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Method creates {@link QueryPlanningContext} that is used for read operations.
+	 * Creates a collection context inheriting the parent query's execution state.
+	 *
+	 * @param queryContext the parent context
+	 * @param evitaRequest the request for the nested query
+	 * @param session the parent session, or null during sessionless evaluation
+	 * @return the nested context for this collection
 	 */
 	@Nonnull
 	public QueryPlanningContext createQueryContext(
 		@Nonnull QueryPlanningContext queryContext,
 		@Nonnull EvitaRequest evitaRequest,
-		@Nonnull EvitaSession session
+		@Nullable EvitaSession session
 	) {
 		return new QueryPlanningContext(
 			queryContext,
@@ -2699,7 +2678,7 @@ public final class EntityCollection implements
 		@Nonnull ReferenceFetcher referenceFetcher
 	) {
 		// retrieve current version of entity
-		return fetchEntityDecorator(primaryKey, evitaRequest, session)
+		return fetchEntityDecorator(primaryKey, evitaRequest)
 			.map(it -> limitEntity(it, evitaRequest, session))
 			.map(it -> applyReferenceFetcher(evitaRequest, it, referenceFetcher));
 	}
@@ -2822,8 +2801,8 @@ public final class EntityCollection implements
 	 * reference inheritance and compound element refusals before any collection exchanges its schema.
 	 *
 	 * The first is raised here because a catalog-level change to a global attribute fans out into one
-	 * {@link io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation} per consuming
-	 * collection, and {@link io.evitadb.core.catalog.Catalog#updateSchema} applies them one at a time - each
+	 * {@link ModifyEntitySchemaMutation} per consuming
+	 * collection, and {@link Catalog#updateSchema} applies them one at a time - each
 	 * exchanging its schema and persisting a storage part in its own `finally`. A refusal raised by the *third*
 	 * collection therefore cannot undo the first two: the catalog's revert restores only the catalog schema. Running
 	 * this over every affected collection before the first exchange is what makes the cascade all-or-nothing.
@@ -2938,7 +2917,7 @@ public final class EntityCollection implements
 
 	/**
 	 * Refuses a schema change that would newly declare a
-	 * {@link io.evitadb.api.requestResponse.schema.AttributeFilterAccelerator} on a collection that already holds
+	 * {@link AttributeFilterAccelerator} on a collection that already holds
 	 * entities.
 	 *
 	 * **Why this is a refusal rather than a rebuild.** The indexes backing a filter accelerator are built incrementally
@@ -2960,7 +2939,7 @@ public final class EntityCollection implements
 	 * pipeline collapses those into.
 	 *
 	 * **Attributes are matched by name, so a rename of an attribute that carries an accelerator is refused too.**
-	 * {@link io.evitadb.api.requestResponse.schema.mutation.attribute.ModifyAttributeSchemaNameMutation} moves the
+	 * {@link ModifyAttributeSchemaNameMutation} moves the
 	 * attribute to its new name in the schema, but nothing moves its data: the values of the stored entities and the
 	 * indexes built from them stay under the old name. To this check the new name is an attribute that newly declares
 	 * the accelerator. A rename to a name that never held values would in fact be harmless - its shared value tree is
@@ -2978,8 +2957,8 @@ public final class EntityCollection implements
 	 * {@link #isEmpty()} is consulted **only when an accelerator was actually added**, because it is a storage read and
 	 * the overwhelmingly common schema change adds none. In a transactional catalog that read *does* include the open
 	 * transaction's own writes: {@link #isEmpty()} goes through the collection's {@link DataStoreReader}, which is
-	 * backed by {@link io.evitadb.core.buffer.TransactionalDataStoreMemoryBuffer} once the catalog is live, and
-	 * {@link io.evitadb.core.buffer.DataStoreChanges#countStorageParts} layers the transaction's trapped inserts and
+	 * backed by {@link TransactionalDataStoreMemoryBuffer} once the catalog is live, and
+	 * {@link DataStoreChanges#countStorageParts} layers the transaction's trapped inserts and
 	 * removals over the persisted count. An entity upserted earlier in the same transaction therefore makes the
 	 * collection non-empty here, and the accelerator is refused - proven by the `AfterGoingLive` group of
 	 * `AttributeFilterAcceleratorRefusalTest`, whose same-transaction upsert case is refused while its otherwise
@@ -3926,9 +3905,42 @@ public final class EntityCollection implements
 		@Nonnull EvitaRequest evitaRequest,
 		@Nonnull EvitaSessionContract session
 	) {
+		return createReferenceFetcher(evitaRequest, createQueryContext(evitaRequest, session));
+	}
+
+	/**
+	 * Plans body fetching as a root from its own request, preserving the ordinary fetch policy and accounting.
+	 * Verification roots share only execution state and the key-free sibling policy with the originating query.
+	 *
+	 * @param request the body-fetch request whose own policy and accounting define the fetch root
+	 * @param origin the originating query context whose session and available shared execution state are reused
+	 * @return a fresh fetch planning root sharing verification state when the origin carries it
+	 */
+	@Nonnull
+	private QueryPlanningContext createFetchQueryContext(
+		@Nonnull EvitaRequest request, @Nonnull QueryPlanningContext origin
+	) {
+		return origin.hasSharedExecutionState() ?
+			origin.createFetchContext(this, request, this.indexes, this.indexesByPrimaryKey,
+				this.cacheSupervisor) :
+			createQueryContext(request, Objects.requireNonNull(origin.getEvitaSession()));
+	}
+
+	/**
+	 * Creates the fetcher with the root context selected for this body fetch.
+	 *
+	 * @param evitaRequest the body-fetch request describing the reference and hierarchy content to load
+	 * @param queryContext the selected fetch root used to create the reference fetcher's execution context
+	 * @return a fresh reference fetcher, or {@link ReferenceFetcher#NO_IMPLEMENTATION} when no references or
+	 *     parent content are requested
+	 */
+	@Nonnull
+	private ReferenceFetcher createReferenceFetcher(
+		@Nonnull EvitaRequest evitaRequest,
+		@Nonnull QueryPlanningContext queryContext
+	) {
 		final Map<String, RequirementContext> referenceEntityFetch = evitaRequest.getReferenceEntityFetch();
 		final Map<ReferenceContentKey, RequirementContext> namedReferenceEntityFetch = evitaRequest.getNamedReferenceEntityFetch();
-		final QueryPlanningContext queryContext = createQueryContext(evitaRequest, session);
 		return referenceEntityFetch.isEmpty() &&
 			namedReferenceEntityFetch.isEmpty() &&
 			!evitaRequest.isRequiresEntityReferences() &&

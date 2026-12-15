@@ -5186,7 +5186,7 @@ public final class ContainerizedLocalMutationExecutor
 		 * Replacement mirrors with a queued discard or an attribute copy from an explicit self primary. Cleared at the
 		 * end of each {@link ContainerizedLocalMutationExecutor#popImplicitMutations(List, EnumSet)}.
 		 */
-		private Set<ReferenceKey> deferredMirrorAttributeChecks;
+		@Nullable private Set<ReferenceKey> deferredMirrorAttributeChecks;
 
 		/**
 		 * Full keys of counterpart rows whose removal is queued, grouped by the entity storing them.
@@ -5196,7 +5196,7 @@ public final class ContainerizedLocalMutationExecutor
 		/**
 		 * Replacement mirror keys mapped to primary keys, which may await assignment in a counterpart batch.
 		 */
-		private Map<ReferenceKey, ReferenceKey> mirrorReplacements;
+		@Nullable private Map<ReferenceKey, ReferenceKey> mirrorReplacements;
 
 		/**
 		 * Sequence for generated temporary primary keys, initialized on the first replacement.

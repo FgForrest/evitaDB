@@ -179,7 +179,7 @@ public class PreSortedRecordsSorter implements Sorter {
 		APPEND_ALL,
 		/**
 		 * This mode will append sorted record one by one from each {@link SortedRecordsProvider} selecting next one
-		 * using provided {@link java.util.Comparator} instance applied on first element from each provider.
+		 * using provided {@link Comparator} instance applied on first element from each provider.
 		 * Duplicate record records are eliminated from the result.
 		 */
 		APPEND_FIRST

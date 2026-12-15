@@ -89,6 +89,28 @@ class JsonObjectBuilderTest {
 	@DisplayName("Nesting raw nodes and child builders")
 	class Nesting {
 
+		/**
+		 * Writes a JSON null field when the nested object builder is absent.
+		 */
+		@Test
+		@DisplayName("Writes explicit null when a nested object builder is absent")
+		void shouldWriteNullWhenNestedObjectBuilderIsAbsent() {
+			final ObjectNode result = jsonObject().e("child", (JsonObjectBuilder) null).build();
+
+			assertTrue(result.required("child").isNull());
+		}
+
+		/**
+		 * Writes a JSON null field when the nested array builder is absent.
+		 */
+		@Test
+		@DisplayName("Writes explicit null when a nested array builder is absent")
+		void shouldWriteNullWhenNestedArrayBuilderIsAbsent() {
+			final ObjectNode result = jsonObject().e("items", (JsonArrayBuilder) null).build();
+
+			assertTrue(result.required("items").isNull());
+		}
+
 		@Test
 		@DisplayName("Should nest an object built by a child JsonObjectBuilder")
 		void shouldNestObjectBuilder() {

@@ -108,7 +108,9 @@ public class PriceValidInTranslator extends AbstractPriceRelatedConstraintTransl
 			} else {
 				return new EntityFilteringFormula(
 					"price valid in filter",
-					createCatalogWidePriceFilter(filterByVisitor, priceLists, currency, theMoment)
+					createCatalogWidePriceFilter(
+						filterByVisitor, priceLists, currency, theMoment, PricePredicate.ALL_CONTRACT_FILTER
+					)
 				);
 			}
 		}

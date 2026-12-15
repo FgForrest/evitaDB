@@ -36,7 +36,7 @@ import java.util.Arrays;
 import java.util.Optional;
 
 /**
- * REST API request DTO representing {@link io.evitadb.api.requestResponse.cdc.ChangeSystemCaptureRequest}.
+ * REST API request DTO representing {@link ChangeSystemCaptureRequest}.
  *
  * The optional `criteria` field carries the OR-ed list of {@link ChangeSystemCaptureCriteria}
  * entries the subscriber wants to receive. **Default-criteria divergence** vs the catalog

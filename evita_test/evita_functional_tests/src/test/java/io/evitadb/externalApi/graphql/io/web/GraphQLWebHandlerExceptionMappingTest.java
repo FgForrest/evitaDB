@@ -29,6 +29,7 @@ import graphql.GraphQLException;
 import graphql.execution.InputMapDefinesTooManyFieldsException;
 import graphql.execution.NonNullableValueCoercedAsNullException;
 import graphql.execution.UnknownOperationException;
+import graphql.schema.Coercing;
 import graphql.schema.CoercingParseValueException;
 import graphql.schema.CoercingSerializeException;
 import graphql.schema.GraphQLScalarType;
@@ -169,7 +170,7 @@ class GraphQLWebHandlerExceptionMappingTest {
 			// requires a GraphQLType argument
 			final GraphQLScalarType dummyType = GraphQLScalarType.newScalar()
 				.name("Dummy")
-				.coercing(mock(graphql.schema.Coercing.class))
+				.coercing(mock(Coercing.class))
 				.build();
 
 			final RuntimeException result = invokeMapToGraphQLException(
@@ -185,7 +186,7 @@ class GraphQLWebHandlerExceptionMappingTest {
 			// requires (GraphQLType, String) constructor
 			final GraphQLScalarType dummyType = GraphQLScalarType.newScalar()
 				.name("Dummy")
-				.coercing(mock(graphql.schema.Coercing.class))
+				.coercing(mock(Coercing.class))
 				.build();
 
 			final RuntimeException result = invokeMapToGraphQLException(

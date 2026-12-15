@@ -38,7 +38,7 @@ import java.util.UUID;
 /**
  * Extends {@link StoragePartPersistenceService} with catalog-specific header operations. While the base interface
  * handles generic {@link io.evitadb.spi.store.catalog.persistence.storageParts.StoragePart} read/write operations,
- * this interface adds the ability to read and write the {@link io.evitadb.spi.store.catalog.header.model.CatalogHeader}
+ * this interface adds the ability to read and write the {@link CatalogHeader}
  * — the top-level descriptor that records which entity collections exist, where the WAL file lives, and what catalog
  * state (version, primary key sequences, …) is current.
  *

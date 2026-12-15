@@ -353,8 +353,8 @@ public class EvitaDataTypesConverter {
 	 * @return converted {@link GrpcEvitaAssociatedDataValue}
 	 */
 	@Nonnull
-	public static GrpcEvitaAssociatedDataValue toGrpcEvitaAssociatedDataValue(@Nonnull Serializable value, @Nonnull AssociatedDataForm form) {
-		return toGrpcEvitaAssociatedDataValue(value, null, form);
+	public static GrpcEvitaAssociatedDataValue toGrpcEvitaAssociatedDataValue(@Nonnull Serializable value) {
+		return toGrpcEvitaAssociatedDataValue(value, null);
 	}
 
 	/**
@@ -365,16 +365,15 @@ public class EvitaDataTypesConverter {
 	 * @return converted {@link GrpcEvitaAssociatedDataValue}
 	 */
 	@Nonnull
-	public static GrpcEvitaAssociatedDataValue toGrpcEvitaAssociatedDataValue(@Nonnull Serializable value, @Nullable Integer version, @Nonnull AssociatedDataForm form) {
+	public static GrpcEvitaAssociatedDataValue toGrpcEvitaAssociatedDataValue(
+		@Nonnull Serializable value,
+		@Nullable Integer version
+	) {
 		final GrpcEvitaAssociatedDataValue.Builder builder = GrpcEvitaAssociatedDataValue.newBuilder()
 			.setType(toGrpcEvitaAssociatedDataDataType(value.getClass()));
 
 		if (value instanceof ComplexDataObject complexDataObject) {
-			// TOBEDONE #538 - remove when all clients are `2025.4` or higher
-			switch (form) {
-				case JSON -> builder.setJsonValue(ComplexDataObjectConverter.convertComplexDataObjectToJson(complexDataObject).toString());
-				case STRUCTURED_VALUE -> builder.setRoot(toGrpcDataItem(complexDataObject.root()));
-			}
+			builder.setRoot(toGrpcDataItem(complexDataObject.root()));
 		} else {
 			builder.setPrimitiveValue(toGrpcEvitaValue(value, version));
 		}
@@ -387,7 +386,9 @@ public class EvitaDataTypesConverter {
 	}
 
 	/**
-	 * Converts the provided DataItem object to a GrpcDataItem object.
+	 * Converts the provided DataItem object to a GrpcDataItem object. An array element that is null is written as an
+	 * item with no value set, so the element keeps its position. A map property that is null is omitted - only
+	 * non-null properties are carried - so the decoded map lacks its key.
 	 *
 	 * @param dataItem the DataItem to be converted; must not be null
 	 * @return the converted GrpcDataItem instance
@@ -401,7 +402,7 @@ public class EvitaDataTypesConverter {
 		} else if (dataItem instanceof DataItemArray dia) {
 			final GrpcDataItemArray.Builder arrayBuilder = GrpcDataItemArray.newBuilder();
 			for (DataItem child : dia.children()) {
-				arrayBuilder.addChildren(toGrpcDataItem(child));
+				arrayBuilder.addChildren(child == null ? GrpcDataItem.getDefaultInstance() : toGrpcDataItem(child));
 			}
 			builder.setArrayValue(arrayBuilder.build());
 		} else if (dataItem instanceof DataItemMap dim) {
@@ -420,53 +421,65 @@ public class EvitaDataTypesConverter {
 	}
 
 	/**
-	 * Converts a given GrpcDataItem into a ComplexDataObject.
+	 * Converts a given GrpcDataItem into a ComplexDataObject. Only array elements may have no value set: each of them
+	 * decodes to null in its place.
 	 *
 	 * @param root the GrpcDataItem to be converted, must not be null
 	 * @return a new ComplexDataObject created from the given GrpcDataItem, never null
+	 * @throws EvitaInvalidUsageException when the root, or a map property at any depth, has no value set
 	 */
 	@Nonnull
 	public static ComplexDataObject toComplexObject(@Nonnull GrpcDataItem root) {
 		return new ComplexDataObject(
-			toDataItem(root)
+			toRequiredDataItem(root)
 		);
+	}
+
+	/**
+	 * Decodes a structured root or map property, where a value is required.
+	 *
+	 * @param dataItem the gRPC data item to decode
+	 * @return the decoded item
+	 * @throws EvitaInvalidUsageException when the item has no value set
+	 */
+	@Nonnull
+	private static DataItem toRequiredDataItem(@Nonnull GrpcDataItem dataItem) {
+		final DataItem result = toDataItem(dataItem);
+		if (result == null) {
+			throw new EvitaInvalidUsageException("A structured associated data root or map property requires a value.");
+		}
+		return result;
 	}
 
 	/**
 	 * Converts a given {@code GrpcDataItem} into the corresponding {@code DataItem}.
 	 *
-	 * @param dataItem the gRPC data item to be converted, must not be null
-	 * @return the converted {@code DataItem} representation of the provided {@code GrpcDataItem}
-	 * @throws EvitaInvalidUsageException if the provided {@code GrpcDataItem} contains an unsupported or unrecognized type
+	 * @param dataItem the gRPC data item to decode
+	 * @return the decoded item, or null when no value is set
 	 */
-	@Nonnull
+	@Nullable
 	private static DataItem toDataItem(@Nonnull GrpcDataItem dataItem) {
-		if (dataItem.hasPrimitiveValue()) {
-			return new DataItemValue(
-				toEvitaValue(dataItem.getPrimitiveValue())
-			);
-		} else if (dataItem.hasArrayValue()) {
-			return new DataItemArray(
+		return switch (dataItem.getValueCase()) {
+			case PRIMITIVEVALUE -> new DataItemValue(toEvitaValue(dataItem.getPrimitiveValue()));
+			case ARRAYVALUE -> new DataItemArray(
 				dataItem.getArrayValue().getChildrenList()
 					.stream()
 					.map(EvitaDataTypesConverter::toDataItem)
 					.toArray(DataItem[]::new)
 			);
-		} else if (dataItem.hasMapValue()) {
-			return new DataItemMap(
+			case MAPVALUE -> new DataItemMap(
 				dataItem.getMapValue().getDataMap()
 					.entrySet()
 					.stream()
 					.collect(
 						Collectors.toMap(
 							Entry::getKey,
-							it -> toDataItem(it.getValue())
+							it -> toRequiredDataItem(it.getValue())
 						)
 					)
 			);
-		} else {
-			throw new EvitaInvalidUsageException("Unsupported Evita data type in gRPC API '" + dataItem.getClass().getName() + "'.");
-		}
+			case VALUE_NOT_SET -> null;
+		};
 	}
 
 
@@ -1832,7 +1845,6 @@ public class EvitaDataTypesConverter {
 		final CatalogIdentity identity = catalogStatistics.identity();
 		final GrpcCatalogStatistics.Builder builder = GrpcCatalogStatistics.newBuilder()
 			.setCatalogName(identity.catalogName())
-			.setCorrupted(identity.unusable())
 			.setUnusable(identity.unusable())
 			.setReadOnly(identity.readOnly())
 			.setCatalogVersion(identity.catalogVersion())
@@ -1903,20 +1915,4 @@ public class EvitaDataTypesConverter {
 			.setName(nameVariant)
 			.build();
 	}
-
-	/**
-	 * TOBEDONE #538 - remove this enum when all clients are `2025.4` or newer
-	 */
-	public enum AssociatedDataForm {
-		/**
-		 * Deprecated form of passing associated data.
-		 */
-		JSON,
-		/**
-		 * New form of passing associated data.
-		 */
-		STRUCTURED_VALUE
-
-	}
-
 }

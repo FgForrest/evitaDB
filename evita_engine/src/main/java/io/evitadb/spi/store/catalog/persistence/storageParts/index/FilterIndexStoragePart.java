@@ -68,8 +68,7 @@ public class FilterIndexStoragePart implements AttributeIndexStoragePart, Record
 	 */
 	@Getter private final AttributeIndexKey attributeIndexKey;
 	/**
-	 * Contains the type of the objects kept as values in this particular filter index. Always present: the only format
-	 * that ever stored a `null` type was the 2024.5 filter serializer, whose support has been dropped.
+	 * Type of the values stored in the filter index.
 	 */
 	@Nonnull @Getter private final Class<?> attributeType;
 	/**
@@ -340,7 +339,6 @@ public class FilterIndexStoragePart implements AttributeIndexStoragePart, Record
 				(inlineValueIds == null ? 0 : inlineValueIds.length) + " ids for " + histogramPoints.length +
 				" buckets!"
 		);
-		// the type-less 2024.5 format is unsupported: a null attributeType must fail fast at construction
 		this.attributeType = Objects.requireNonNull(attributeType);
 		this.entityIndexPrimaryKey = entityIndexPrimaryKey;
 		this.attributeIndexKey = attributeIndexKey;
