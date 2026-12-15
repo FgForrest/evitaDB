@@ -180,7 +180,7 @@ public class CreateGlobalAttributeSchemaMutation
 
 	/**
 	 * Creates a mutation that will set up a new global attribute schema with the given properties, without any
-	 * optional {@link io.evitadb.api.requestResponse.schema.AttributeFilterAccelerator filter accelerator}.
+	 * optional {@link AttributeFilterAccelerator filter accelerator}.
 	 *
 	 * This is the signature that was public before accelerators existed. It is kept as a delegating overload so that
 	 * an integration compiled against it keeps both source and binary compatibility - the accelerator argument the

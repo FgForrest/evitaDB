@@ -921,7 +921,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 *
 	 * The claim recorded here is *"the query named this element and needed this flag"*, which stays true no matter
 	 * which candidate index set the planner ends up costing cheapest. That is deliberately a different question from
-	 * the one {@link io.evitadb.index.IndexActivity} answers, and {@link SchemaCapabilityUsage} states the difference
+	 * the one {@link IndexActivity} answers, and {@link SchemaCapabilityUsage} states the difference
 	 * in full.
 	 *
 	 * # Attribution follows the owner, not the context
@@ -1014,7 +1014,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 *
 	 * The reference is the element here, so it is named by `elementName` and the container stays null. That is the
 	 * opposite arrangement from a request about an attribute *of* the reference, which names it as the container;
-	 * see {@link io.evitadb.index.usage.SchemaCapabilityKey#reference}.
+	 * see {@link SchemaCapabilityKey#reference}.
 	 *
 	 * @param owner         the entity schema declaring the reference - the request is counted on the registry of its
 	 *                      collection, see {@link #recordRequestedCapability}
@@ -1051,7 +1051,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * registry, because a global attribute's sort index belongs to each collection declaring it - and a
 	 * permanently-zero maintenance count reads as *"drop this flag"* about a flag that is actively maintained. The
 	 * filter that enforces this lives at the sole caller,
-	 * {@link io.evitadb.core.query.AttributeSchemaAccessor#recordRequestedTraits}, which is where the
+	 * {@link AttributeSchemaAccessor#recordRequestedTraits}, which is where the
 	 * `(trait, owner)` pair being translated makes the reason legible; a second caller has to honour the same rule.
 	 *
 	 * @param attributeName name of the global attribute, canonical as the catalog schema spells it
@@ -1363,7 +1363,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 *
 	 * @param groupIndexPrimaryKey primary key of the group index in the queried collection
 	 * @return the group index
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the key names no reduced group entity index
+	 * @throws GenericEvitaInternalError when the key names no reduced group entity index
 	 */
 	@Nonnull
 	public ReducedGroupEntityIndex getReducedGroupEntityIndexByPrimaryKey(int groupIndexPrimaryKey) {
@@ -1390,7 +1390,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 *
 	 * @param partitionPrimaryKey primary key of the partition
 	 * @return the partition
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the key names no reference partition
+	 * @throws GenericEvitaInternalError when the key names no reference partition
 	 */
 	@Nonnull
 	public ReferencePartition resolvePartition(int partitionPrimaryKey) {
@@ -1407,7 +1407,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @param scope                      the scope of the partition
 	 * @param representativeReferenceKey the representative reference key of the partition
 	 * @return the partition or `null` when the queried collection holds none
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the key holds an index that is not a reference
+	 * @throws GenericEvitaInternalError when the key holds an index that is not a reference
 	 *                                                         partition
 	 */
 	@Nullable
@@ -1440,7 +1440,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @throws io.evitadb.core.exception.ReferenceComponentNotIndexedException when the reference is indexed in the
 	 *         scope without the `REFERENCED_ENTITY` component - see
 	 *         {@link HavingTranslatorHelper#assertEntityComponentIndexed}
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when a listed primary key names no partition
+	 * @throws GenericEvitaInternalError when a listed primary key names no partition
 	 */
 	@Nonnull
 	public ReferencePartition[] resolvePartitionsOfTarget(
@@ -1464,7 +1464,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * Returns the reference partition of the **queried** collection with the primary key, when it is a partition of the
 	 * reference of the type index in the type index's scope, for a read - see the read resolution of
 	 * {@link ReferencePartitions}. The type index must be the queried collection's own, as
-	 * {@link #getIndexIfExists(io.evitadb.index.IndexKey, Class)} returns it: a partition its registry holds a row for
+	 * {@link #getIndexIfExists(IndexKey, Class)} returns it: a partition its registry holds a row for
 	 * answers its {@link VirtualReferencePartition}, read out of the row with one registry lookup; any other one
 	 * answers its reduced entity index.
 	 *
@@ -1498,7 +1498,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @param scope                      the scope of the partition
 	 * @param representativeReferenceKey the representative reference key of the partition
 	 * @return the partition or `null` when the collection holds none under the key
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the key holds an index that is not a reference
+	 * @throws GenericEvitaInternalError when the key holds an index that is not a reference
 	 *                                                         partition
 	 */
 	@Nullable
@@ -1532,7 +1532,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @return the partitions of the target, possibly empty
 	 * @throws io.evitadb.core.exception.ReferenceComponentNotIndexedException when the reference is indexed in the
 	 *         scope without the `REFERENCED_ENTITY` component
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when a listed primary key names no partition
+	 * @throws GenericEvitaInternalError when a listed primary key names no partition
 	 */
 	@Nonnull
 	public ReferencePartition[] resolvePartitionsOfTargetForRead(
@@ -1571,7 +1571,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @return the partitions of the targets split by representation
 	 * @throws io.evitadb.core.exception.ReferenceComponentNotIndexedException when there is a target and the reference
 	 *         is indexed in one of the scopes without the `REFERENCED_ENTITY` component
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when a listed primary key names no partition
+	 * @throws GenericEvitaInternalError when a listed primary key names no partition
 	 */
 	@Nonnull
 	public SplitTargetPartitions resolvePartitionsOfTargetsForRead(
@@ -1749,7 +1749,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @param entityType           the collection the primary key belongs to, `null` for the queried one
 	 * @param groupIndexPrimaryKey primary key of the group index
 	 * @return the group index
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the key names no reduced group entity index
+	 * @throws GenericEvitaInternalError when the key names no reduced group entity index
 	 */
 	@Nonnull
 	private ReducedGroupEntityIndex requireReducedGroupEntityIndex(

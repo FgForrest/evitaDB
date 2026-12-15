@@ -32,7 +32,7 @@ import javax.annotation.Nullable;
 import java.util.Optional;
 
 /**
- * REST API DTO for {@link io.evitadb.api.requestResponse.cdc.ChangeCatalogCaptureCriteria}.
+ * REST API DTO for {@link ChangeCatalogCaptureCriteria}.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2025
  */

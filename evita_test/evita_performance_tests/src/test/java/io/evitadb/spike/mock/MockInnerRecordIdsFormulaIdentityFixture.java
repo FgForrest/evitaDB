@@ -24,7 +24,9 @@
 package io.evitadb.spike.mock;
 
 import io.evitadb.core.query.algebra.identity.IdentityToken;
+import io.evitadb.core.query.algebra.price.filteredPriceRecords.ResolvedFilteredPriceRecords;
 import io.evitadb.index.bitmap.BaseBitmap;
+import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.test.identity.*;
 import javax.annotation.Nonnull;
 
@@ -43,18 +45,27 @@ public class MockInnerRecordIdsFormulaIdentityFixture implements IdentityFixture
 	@Nonnull
 	@Override
 	public Map<String, ConstructionMode<MockInnerRecordIdsFormula>> modes() {
-		final io.evitadb.core.query.algebra.price.filteredPriceRecords.ResolvedFilteredPriceRecords records =
-			new io.evitadb.core.query.algebra.price.filteredPriceRecords.ResolvedFilteredPriceRecords();
+		final ResolvedFilteredPriceRecords records =
+			new ResolvedFilteredPriceRecords();
 		final int[] values = new int[IdentityToken.CONTENT_LIMIT + 1];
 		for (int i = 0; i < values.length; i++) {
 			values[i] = i;
 		}
-		final io.evitadb.index.bitmap.Bitmap opaque = new BaseBitmap(values);
-		return Map.of("benchmark output", new ConstructionMode<>(null, Map.of(),
-			Map.of("price records", () -> new MockInnerRecordIdsFormula(new BaseBitmap(1), records),
-				"large bitmap", () -> new MockInnerRecordIdsFormula(opaque, records)),
-			Map.of(), Map.of("inner formulas", new ClonePath<>(
-				formula -> formula.getCloneWithInnerFormulas(), REJECTED)),
-			Set.of(), Set.of(), Set.of()));
+		final Bitmap opaque = new BaseBitmap(values);
+		return Map.of(
+			"benchmark output", new ConstructionMode<>(
+				null, Map.of(),
+				Map.of(
+					"price records", () -> new MockInnerRecordIdsFormula(new BaseBitmap(1), records),
+					"large bitmap", () -> new MockInnerRecordIdsFormula(opaque, records)
+				),
+				Map.of(),
+				Map.of(
+					"inner formulas",
+					new ClonePath<>(MockInnerRecordIdsFormula::getCloneWithInnerFormulas, REJECTED)
+				),
+				Set.of(), Set.of(), Set.of()
+			)
+		);
 	}
 }

@@ -187,7 +187,7 @@ public class ObjectJsonSerializer {
 	}
 
 	/**
-	 * Serialize {@link java.lang.reflect.Array} of values into JSON {@link ArrayNode}
+	 * Serialize {@link Array} of values into JSON {@link ArrayNode}
 	 *
 	 * @param values array of values
 	 * @return values in form of JsonNode

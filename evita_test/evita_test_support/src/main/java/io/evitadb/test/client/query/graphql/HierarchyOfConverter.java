@@ -51,7 +51,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Converts {@link HierarchyOfSelf} and {@link HierarchyOfReference} require constraints from {@link io.evitadb.api.query.Query}
+ * Converts {@link HierarchyOfSelf} and {@link HierarchyOfReference} require constraints from {@link Query}
  * into GraphQL output fields for query.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2023

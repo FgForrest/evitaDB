@@ -31,6 +31,7 @@ import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.query.order.Segments;
 import io.evitadb.api.query.require.DebugMode;
 import io.evitadb.api.query.require.FacetStatisticsDepth;
+import io.evitadb.api.query.require.HierarchyStatistics;
 import io.evitadb.api.query.require.HistogramBehavior;
 import io.evitadb.api.query.require.PriceContentMode;
 import io.evitadb.api.query.require.StatisticsBase;
@@ -111,6 +112,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.text.Collator;
 import java.text.NumberFormat;
 import java.util.*;
@@ -6929,8 +6931,8 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									"megaMenu",
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(2)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -7006,8 +7008,8 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									node(filterBy(entityPrimaryKeyInSet(2))),
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(2)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -7084,8 +7086,8 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									"megaMenu",
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(1)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -7160,8 +7162,8 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 								parents(
 									"megaMenu",
 									entityFetch(hierarchyContent(), attributeContent()),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -7239,11 +7241,11 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									siblings(
 										entityFetch(hierarchyContent(), attributeContent()),
 										stopAt(distance(2)),
-										statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-											new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+										statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+											new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 									),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -7323,8 +7325,8 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									"rootSiblings",
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(1)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -7398,15 +7400,15 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									"megaMenu",
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(2)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								),
 								siblings(
 									"rootSiblings",
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(1)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -7613,8 +7615,8 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									"megaMenu",
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(2)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -7694,8 +7696,8 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									node(filterBy(entityPrimaryKeyInSet(2))),
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(2)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -7776,8 +7778,8 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									"megaMenu",
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(1)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -7856,8 +7858,8 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 								parents(
 									"megaMenu",
 									entityFetch(hierarchyContent(), attributeContent()),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -7939,11 +7941,11 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									siblings(
 										entityFetch(hierarchyContent(), attributeContent()),
 										stopAt(distance(2)),
-										statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-											new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+										statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+											new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 									),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -8024,8 +8026,8 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									"rootSiblings",
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(1)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -8105,15 +8107,15 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									"megaMenu",
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(2)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								),
 								siblings(
 									"rootSiblings",
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(1)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -8243,8 +8245,8 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 										"megaMenu",
 										entityFetch(hierarchyContent(), attributeContent()),
 										stopAt(distance(2)),
-										statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-											new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+										statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+											new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 									)
 								)
 							)
@@ -10046,7 +10048,7 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 		final BigDecimal baselineMax = baselineHistogram.getMax();
 		final BigDecimal rangeFrom = baselineMin;
 		final BigDecimal rangeTo = baselineMin.add(
-			baselineMax.subtract(baselineMin).divide(new BigDecimal("2"), java.math.RoundingMode.HALF_UP)
+			baselineMax.subtract(baselineMin).divide(new BigDecimal("2"), RoundingMode.HALF_UP)
 		);
 
 		final EvitaResponse<EntityReference> narrowedResponse = evita.queryCatalog(
@@ -10220,7 +10222,7 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 		baselineMax = baselineHistogram.getMax();
 		rangeFrom = baselineMin;
 		rangeTo = baselineMin.add(
-			baselineMax.subtract(baselineMin).divide(new BigDecimal("2"), java.math.RoundingMode.HALF_UP)
+			baselineMax.subtract(baselineMin).divide(new BigDecimal("2"), RoundingMode.HALF_UP)
 		);
 
 		// Step 2: baseline count for `histogramHaving` WITHOUT the group selector — the upper bound.

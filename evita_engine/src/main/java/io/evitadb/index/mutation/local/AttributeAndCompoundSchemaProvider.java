@@ -53,7 +53,7 @@ import java.util.stream.Stream;
  * Within {@link AttributeIndexMutator} this provider is used in three distinct ways:
  *
  * - as a method reference `attributeSchemaProvider::getAttributeSchema` passed to
- *   `{@link io.evitadb.api.requestResponse.schema.dto.SortableAttributeCompoundSchema#isLocalized}` to determine
+ *   `{@link SortableAttributeCompoundSchema#isLocalized}` to determine
  *   whether a compound index must be maintained per-locale
  * - as a lambda `theAttributeName -> attributeSchemaProvider.getAttributeSchema(theAttributeName).getPlainType()`
  *   passed to `EntityIndex#insertSortAttributeCompound` to resolve the plain Java type of each constituent attribute

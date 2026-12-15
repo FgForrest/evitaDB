@@ -114,7 +114,7 @@ import static java.util.Optional.ofNullable;
  * Performs the heavy computation for the reference-summary (and legacy facet-summary) extra result. Instances are
  * created during the planning phase by {@link io.evitadb.core.query.extraResult.translator.reference.ReferenceSummaryTranslator}
  * and {@link io.evitadb.core.query.extraResult.translator.reference.ReferenceSummaryOfReferenceTranslator}; the
- * actual work is deferred to {@link #fabricate(io.evitadb.core.query.QueryExecutionContext)}.
+ * actual work is deferred to {@link #fabricate(QueryExecutionContext)}.
  *
  * **Facet statistics pipeline** (first phase of fabrication):
  *

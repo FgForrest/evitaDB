@@ -40,7 +40,9 @@ import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
 import io.evitadb.core.transaction.memory.VoidTransactionMemoryProducer;
 import io.evitadb.dataType.DateTimeRange;
+import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.index.attribute.AttributeIndex.UniquenessEnforcement;
 import io.evitadb.index.attribute.ReferenceAttributeIndex;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.TransactionalBitmap;
@@ -130,7 +132,7 @@ public abstract class AbstractReducedEntityIndex extends EntityIndex
 	 * @param primaryKey              the primary key of this index
 	 * @param entityType              the type of entity being indexed
 	 * @param entityIndexKey          the key identifying this index
-	 * @param usageStatisticsTracking whether to allocate an {@link io.evitadb.index.IndexActivity} holder for it
+	 * @param usageStatisticsTracking whether to allocate an {@link IndexActivity} holder for it
 	 */
 	protected AbstractReducedEntityIndex(
 		int primaryKey,
@@ -161,7 +163,7 @@ public abstract class AbstractReducedEntityIndex extends EntityIndex
 	 * @param facetIndex          the facet index
 	 * @param activity            the activity holder to keep counting into — the copied index's own instance on the
 	 *                            commit-time merge copy, a fresh one when loading from disk; see
-	 *                            {@link io.evitadb.index.IndexActivity}
+	 *                            {@link IndexActivity}
 	 */
 	protected AbstractReducedEntityIndex(
 		int primaryKey,
@@ -460,11 +462,11 @@ public abstract class AbstractReducedEntityIndex extends EntityIndex
 	 * Delegates to {@link EntityIndex#insertUniqueAttribute} bypassing any overrides in this class hierarchy.
 	 * Used by subtypes that need direct access to the base implementation.
 	 */
-	protected io.evitadb.index.attribute.AttributeIndex.UniquenessEnforcement delegateInsertUniqueAttribute(
+	protected UniquenessEnforcement delegateInsertUniqueAttribute(
 		@Nullable ReferenceSchemaContract referenceSchema,
 		@Nonnull AttributeSchemaContract attributeSchema,
 		@Nonnull Set<Locale> allowedLocales,
-		@Nonnull io.evitadb.dataType.Scope scope,
+		@Nonnull Scope scope,
 		@Nullable Locale locale,
 		@Nonnull Serializable value,
 		int recordId
@@ -480,7 +482,7 @@ public abstract class AbstractReducedEntityIndex extends EntityIndex
 		@Nullable ReferenceSchemaContract referenceSchema,
 		@Nonnull AttributeSchemaContract attributeSchema,
 		@Nonnull Set<Locale> allowedLocales,
-		@Nonnull io.evitadb.dataType.Scope scope,
+		@Nonnull Scope scope,
 		@Nullable Locale locale,
 		@Nonnull Serializable value,
 		int recordId

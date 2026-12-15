@@ -2692,7 +2692,7 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 
 	/**
 	 * Verifies that the `timeTravelSizeLimitBytes` guard reclaims history on real files, exercising the plumbing the
-	 * pure {@link io.evitadb.store.catalog.TimeTravelRetention} tests cannot reach: the directory scan, the generation
+	 * pure {@link TimeTravelRetention} tests cannot reach: the directory scan, the generation
 	 * pins read out of real catalog headers, and the seam that trims the bootstrap file and deletes the files.
 	 *
 	 * The guard is invoked synchronously here rather than through its {@link Scheduler} task, which is mocked away -

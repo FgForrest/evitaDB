@@ -33,6 +33,8 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import javax.annotation.Nonnull;
+import java.io.Serializable;
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
@@ -487,36 +489,36 @@ class StringUtilsTest {
 			@Test
 			@DisplayName("Should convert serializable array to string for empty array")
 			void shouldConvertSerializableArrayToStringForEmptyArray() {
-				final java.io.Serializable[] input = new java.io.Serializable[]{};
+				final Serializable[] input = new Serializable[]{};
 				assertEquals("", StringUtils.serializableArrayToString(input));
 			}
 
 			@Test
 			@DisplayName("Should convert serializable array to string for single element")
 			void shouldConvertSerializableArrayToStringForSingleElement() {
-				final java.io.Serializable[] input = new java.io.Serializable[]{"A"};
+				final Serializable[] input = new Serializable[]{"A"};
 				assertEquals("A", StringUtils.serializableArrayToString(input));
 			}
 
 			@Test
 			@DisplayName("Should convert serializable array to string for multiple elements")
 			void shouldConvertSerializableArrayToStringForMultipleElements() {
-				final java.io.Serializable[] input = new java.io.Serializable[]{"A", "B", "C"};
+				final Serializable[] input = new Serializable[]{"A", "B", "C"};
 				assertEquals("A, B, C", StringUtils.serializableArrayToString(input));
 			}
 
 			@Test
 			@DisplayName("Should convert serializable array to string with null elements")
 			void shouldConvertSerializableArrayToStringWithNullElements() {
-				final java.io.Serializable[] input = new java.io.Serializable[]{"A", null, "C"};
+				final Serializable[] input = new Serializable[]{"A", null, "C"};
 				assertEquals("A, NULL, C", StringUtils.serializableArrayToString(input));
 			}
 
 			@Test
 			@DisplayName("Should convert serializable array to string with mixed types")
 			void shouldConvertSerializableArrayToStringWithMixedTypes() {
-				final java.io.Serializable[] input = new java.io.Serializable[]{
-					"X", 5, new java.math.BigDecimal("3.14")
+				final Serializable[] input = new Serializable[]{
+					"X", 5, new BigDecimal("3.14")
 				};
 				assertEquals("X, 5, 3.14", StringUtils.serializableArrayToString(input));
 			}

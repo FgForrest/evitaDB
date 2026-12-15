@@ -26,6 +26,7 @@ package io.evitadb.core.cache;
 import io.evitadb.api.TransactionContract.CommitBehavior;
 import io.evitadb.api.SessionTraits;
 import io.evitadb.core.Evita;
+import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.session.EvitaSession;
 import io.evitadb.core.session.SessionRegistry;
 import io.evitadb.utils.ReflectionLookup;
@@ -60,7 +61,7 @@ public final class FormulaCacheTestSessions {
 	private static EvitaSession create(@Nonnull Evita evita, @Nonnull String catalogName, boolean writing) {
 		final SessionRegistry registry = evita.getCatalogSessionRegistry(catalogName).orElseThrow();
 		final AtomicReference<EvitaSession> session = new AtomicReference<>();
-		registry.addSession(((io.evitadb.core.catalog.Catalog) evita.getCatalogInstanceOrThrowException(catalogName))
+		registry.addSession(((Catalog) evita.getCatalogInstanceOrThrowException(catalogName))
 			.supportsTransaction(), pinnedCatalog -> {
 			final EvitaSession concrete = new EvitaSession(evita, pinnedCatalog, ReflectionLookup.NO_CACHE_INSTANCE,
 				closed -> registry.removeSession((EvitaSession) closed), CommitBehavior.defaultBehaviour(),

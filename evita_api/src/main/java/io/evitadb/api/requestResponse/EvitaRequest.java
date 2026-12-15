@@ -1424,7 +1424,7 @@ public class EvitaRequest {
 	 * is the same set as negating the group's own disjunction (`!(a || b)`). A constraint declared at one level is
 	 * consequently returned for the other one too, so that the engine reaches the same answer whichever level the
 	 * code path asking happens to be deciding. The equivalence holds while the *other* relation stays at its
-	 * system default; {@link io.evitadb.api.query.require.FacetCalculationRules} can break it, and a query that
+	 * system default; {@link FacetCalculationRules} can break it, and a query that
 	 * changes the defaults has to state the level it means.
 	 *
 	 * The three other relations are keyed by reference name **and** level, because for them the two levels are
@@ -1531,7 +1531,7 @@ public class EvitaRequest {
 
 	/**
 	 * Returns TRUE if requirement {@link QueryTelemetry} is present in the query **and** asks for the formula plan
-	 * via its {@link io.evitadb.api.query.require.QueryTelemetryPlan} child. Accessor method caches the found result
+	 * via its {@link QueryTelemetryPlan} child. Accessor method caches the found result
 	 * so that consecutive calls of this method are pretty fast.
 	 *
 	 * This is the single guard that keeps plan rendering off every query that did not ask for it - a plain

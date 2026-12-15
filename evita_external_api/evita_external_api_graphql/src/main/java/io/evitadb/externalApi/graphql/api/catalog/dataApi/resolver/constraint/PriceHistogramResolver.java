@@ -50,7 +50,7 @@ import static io.evitadb.api.query.QueryConstraints.priceHistogram;
 /**
  * Custom constraint resolver which resolves additional constraints from output fields defined by client, rather
  * than using main query.
- * Resolves {@link io.evitadb.api.query.require.PriceHistogram} based on which extra result fields client specified.
+ * Resolves {@link PriceHistogram} based on which extra result fields client specified.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2023
  */

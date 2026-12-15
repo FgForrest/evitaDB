@@ -69,6 +69,8 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+
 import org.junit.jupiter.api.Tag;
 
 import static io.evitadb.utils.StringUtils.normalizeLineEndings;
@@ -916,7 +918,7 @@ class ComplexDataObjectConverterTest {
 		@DisplayName("should throw SerializationFailedException for unsupported java.* type")
 		void shouldThrowSerializationFailedExceptionWhenPropertyHasUnsupportedJavaType() {
 			final ContainerWithUnsupportedJavaPackageType dto = new ContainerWithUnsupportedJavaPackageType(
-				"test", new java.util.concurrent.atomic.AtomicInteger(5)
+				"test", new AtomicInteger(5)
 			);
 			final SerializationFailedException ex = assertThrows(
 				SerializationFailedException.class,
@@ -1026,7 +1028,7 @@ class ComplexDataObjectConverterTest {
 				new ContainerWithSetOfUnsupported(
 					new LinkedHashSet<>(List.of(
 						new ContainerWithUnsupportedJavaPackageType(
-							"first", new java.util.concurrent.atomic.AtomicInteger(1)
+							"first", new AtomicInteger(1)
 						)
 					))
 				);
@@ -1492,7 +1494,7 @@ class ComplexDataObjectConverterTest {
 	public static class ContainerWithUnsupportedJavaPackageType implements Serializable {
 		@Serial private static final long serialVersionUID = 1L;
 		private String name;
-		private java.util.concurrent.atomic.AtomicInteger counter;
+		private AtomicInteger counter;
 	}
 
 	/**

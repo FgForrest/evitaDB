@@ -581,7 +581,7 @@ public class ExportFileService implements ExportService {
 	 * binary content. Existing metadata can be overwritten based on {@code options}.
 	 *
 	 * @param fileForFetch	 descriptor of the file whose metadata should be persisted
-	 * @param options	 optional {@link java.nio.file.StandardOpenOption} flags controlling write mode
+	 * @param options	 optional {@link StandardOpenOption} flags controlling write mode
 	 * @throws EvitaIOException if the metadata cannot be written
 	 */
 	private void writeFileMetadata(

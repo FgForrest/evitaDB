@@ -60,6 +60,7 @@ import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.traffic.TrafficRecordingEngine;
 import io.evitadb.dataType.Scope;
+import io.evitadb.index.usage.SchemaCapabilityUsageRegistry.UsageEntry;
 import io.evitadb.store.traffic.InputStreamTrafficRecordReader;
 import io.evitadb.stream.RandomAccessFileInputStream;
 import io.evitadb.test.EvitaTestSupport;
@@ -517,7 +518,7 @@ class VerificationRecordingRegressionTest implements EvitaTestSupport {
 	private Map<String, Long> capabilities() {
 		final Map<String, Long> counts = new TreeMap<>();
 		for (final String type : List.of("Product", "Category")) {
-			for (final io.evitadb.index.usage.SchemaCapabilityUsageRegistry.UsageEntry entry :
+			for (final UsageEntry entry :
 				collectionFor(type).getUsageRegistry().listUsages()) {
 				counts.put(type + ":" + entry.key(), entry.usage().getRequestedCount());
 			}

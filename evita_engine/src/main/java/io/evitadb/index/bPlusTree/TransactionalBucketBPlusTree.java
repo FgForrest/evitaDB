@@ -691,7 +691,7 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 
 	/**
 	 * Constructor to initialize the tree with explicit block sizes and an explicit {@link ValueColumnFactory}. This is
-	 * the column-aware entry point used by {@link io.evitadb.index.invertedIndex.InvertedIndex} so an integral / temporal
+	 * the column-aware entry point used by {@link InvertedIndex} so an integral / temporal
 	 * attribute under natural order stores its keys in a primitive {@link LongValueColumn} instead of a boxed array.
 	 *
 	 * @param valueBlockSize           maximum number of buckets in a leaf node
@@ -1147,7 +1147,7 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	 * then meets a root and its leaf pages disagreeing about value ids, which `AttributeIndexLoader` refuses outright
 	 * — the catalog does not open.
 	 *
-	 * That is why {@link io.evitadb.index.invertedIndex.InvertedIndex#detachValueIdConsumer(String)} reaches this
+	 * That is why {@link InvertedIndex#detachValueIdConsumer(String)} reaches this
 	 * only for an empty tree, and leaves the column of a populated one standing when its last consumer goes. Making a
 	 * populated drop actually work means re-emitting every live leaf page inside the same commit, not merely relaxing
 	 * the guard.
@@ -1329,7 +1329,7 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	 * would report "no such value" for values the collection does hold — a silent under-report, which for the
 	 * candidate-verifying consumer this exists for means quietly matching fewer entities than the query asked for.
 	 *
-	 * {@link io.evitadb.index.invertedIndex.InvertedIndex#getValueById(int)} is the guarded entry point and refuses
+	 * {@link InvertedIndex#getValueById(int)} is the guarded entry point and refuses
 	 * outright instead; it is what production callers must go through. Anything reaching this tree method directly
 	 * must make the same check, or take its scan fallback, for itself.
 	 *

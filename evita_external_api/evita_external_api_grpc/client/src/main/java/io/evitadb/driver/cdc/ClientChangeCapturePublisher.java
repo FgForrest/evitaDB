@@ -28,6 +28,7 @@ import io.evitadb.api.requestResponse.cdc.ChangeCapturePublisher;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.IOUtils;
 import io.grpc.stub.ClientResponseObserver;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
@@ -300,7 +301,7 @@ public abstract class ClientChangeCapturePublisher<C extends ChangeCapture, REQ,
 		 * Executor service used to process captures asynchronously. Bounded and fail-fast — every submission
 		 * site must tolerate a rejection; see the publisher's field of the same name.
 		 */
-		@Getter(lombok.AccessLevel.PACKAGE)
+		@Getter(AccessLevel.PACKAGE)
 		private final ExecutorService executorService;
 		/**
 		 * The internal subscriber that bridges between gRPC and Flow APIs.

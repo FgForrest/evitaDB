@@ -56,7 +56,7 @@ import static io.swagger.v3.oas.models.PathItem.HttpMethod.*;
 
 /**
  * Single REST endpoint with schema description and handler builder for building catalog-specific endpoints
- * (for specific catalog and entity type). It combines {@link io.swagger.v3.oas.models.PathItem},
+ * (for specific catalog and entity type). It combines {@link PathItem},
  * {@link Operation} and {@link HttpService} into one place with useful defaults.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2023

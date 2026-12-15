@@ -289,7 +289,7 @@ class CachedResultWeigherTest {
 		keys.add(shape("\u0100".repeat(16_000), null, null, null));
 		keys.add(shape("", null, null, keys.get(0)));
 		keys.add(shape("typed argument", null, new ValueList(
-			new java.math.BigDecimal("123456789012345678901234567890.0123456789")), keys.get(4)));
+			new BigDecimal("123456789012345678901234567890.0123456789")), keys.get(4)));
 		FormulaKey sideGraph = keys.get(0);
 		for (int i = 0; i < 100; i++) {
 			sideGraph = shape(null, null, null, sideGraph);

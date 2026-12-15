@@ -36,6 +36,7 @@ import io.evitadb.api.requestResponse.data.structure.predicate.ReferenceDecodeCo
 import io.evitadb.api.requestResponse.data.structure.predicate.ReferenceDecodeCoverage.DecodedKeys;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.schema.dto.ReferenceSchema;
+import io.evitadb.spi.store.catalog.persistence.EntitySchemaContext;
 import io.evitadb.spi.store.catalog.persistence.ReferenceDecodeCoverageContext;
 import io.evitadb.store.kryo.ObservableInput;
 import io.evitadb.utils.Assert;
@@ -247,7 +248,7 @@ public class ReferenceSerializer extends Serializer<Reference> {
 		// deliberately resolved *after* the skip decision: the accessor builds three Optionals per call and a
 		// skipped reference has no use for the schema, so hoisting it above the filter made the narrowing pay a
 		// schema lookup for every reference it was created to avoid touching
-		final EntitySchema schema = io.evitadb.spi.store.catalog.persistence.EntitySchemaContext.getEntitySchema();
+		final EntitySchema schema = EntitySchemaContext.getEntitySchema();
 		// resolved once - the schema lookup used to run twice per reference (group type plus construction),
 		// and this method decodes every reference of every entity the query touches
 		final ReferenceSchema referenceSchema;

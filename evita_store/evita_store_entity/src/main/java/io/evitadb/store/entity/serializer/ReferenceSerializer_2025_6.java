@@ -33,6 +33,7 @@ import io.evitadb.api.requestResponse.data.ReferenceContract.GroupEntityReferenc
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.data.structure.Reference;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
+import io.evitadb.spi.store.catalog.persistence.EntitySchemaContext;
 import io.evitadb.utils.CollectionUtils;
 import lombok.RequiredArgsConstructor;
 
@@ -56,7 +57,7 @@ public class ReferenceSerializer_2025_6 extends Serializer<Reference> {
 
 	@Override
 	public Reference read(Kryo kryo, Input input, Class<? extends Reference> type) {
-		final EntitySchema schema = io.evitadb.spi.store.catalog.persistence.EntitySchemaContext.getEntitySchema();
+		final EntitySchema schema = EntitySchemaContext.getEntitySchema();
 		final int version = input.readVarInt(true);
 		final String referenceName = input.readString();
 		final int entityPrimaryKey = input.readInt();

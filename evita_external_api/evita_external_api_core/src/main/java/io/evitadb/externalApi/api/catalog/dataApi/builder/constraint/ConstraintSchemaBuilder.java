@@ -1126,7 +1126,7 @@ public abstract class ConstraintSchemaBuilder<CTX extends ConstraintSchemaBuildi
 	}
 
 	/**
-	 * Checks if Evita's data type is pseudo generic i.e. it is a {@link java.io.Serializable} interface or is array
+	 * Checks if Evita's data type is pseudo generic i.e. it is a {@link Serializable} interface or is array
 	 * of pseudo generic types. {@link Serializable} is common ancestor for all Evita data types.
 	 */
 	protected boolean isJavaTypeGeneric(@Nonnull Class<?> javaType) {

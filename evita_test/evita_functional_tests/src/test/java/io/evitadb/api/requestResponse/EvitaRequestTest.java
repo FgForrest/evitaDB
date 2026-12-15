@@ -25,6 +25,7 @@ package io.evitadb.api.requestResponse;
 
 import io.evitadb.api.proxy.mock.EmptyEntitySchemaAccessor;
 import io.evitadb.api.query.Constraint;
+import io.evitadb.api.query.Query;
 import io.evitadb.api.query.QueryUtils;
 import io.evitadb.api.query.RequireConstraint;
 import io.evitadb.api.query.filter.EntityScope;
@@ -198,7 +199,7 @@ class EvitaRequestTest {
 	 */
 	@Nonnull
 	private static EvitaRequest createRequest(
-		@Nonnull io.evitadb.api.query.Query q
+		@Nonnull Query q
 	) {
 		return new EvitaRequest(
 			q, NOW, SealedEntity.class, null

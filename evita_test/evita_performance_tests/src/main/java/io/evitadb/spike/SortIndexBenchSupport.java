@@ -24,6 +24,7 @@
 package io.evitadb.spike;
 
 import com.esotericsoftware.kryo.Kryo;
+import com.esotericsoftware.kryo.Serializer;
 import com.esotericsoftware.kryo.io.Input;
 import com.esotericsoftware.kryo.io.Output;
 import io.evitadb.api.configuration.StorageOptions;
@@ -481,7 +482,7 @@ final class SortIndexBenchSupport {
 	}
 
 	static <T extends StoragePart> int writeBytes(
-		@Nonnull Kryo kryo, @Nonnull com.esotericsoftware.kryo.Serializer<T> serializer, @Nonnull T part
+		@Nonnull Kryo kryo, @Nonnull Serializer<T> serializer, @Nonnull T part
 	) {
 		final ByteArrayOutputStream os = new ByteArrayOutputStream(4_096);
 		try (final Output output = new Output(os, 4_096)) {
@@ -561,7 +562,7 @@ final class SortIndexBenchSupport {
 
 	@Nonnull
 	private static <T extends StoragePart> byte[] toBytes(
-		@Nonnull Kryo kryo, @Nonnull com.esotericsoftware.kryo.Serializer<T> serializer, @Nonnull T part
+		@Nonnull Kryo kryo, @Nonnull Serializer<T> serializer, @Nonnull T part
 	) {
 		final ByteArrayOutputStream os = new ByteArrayOutputStream(4_096);
 		try (final Output output = new Output(os, 4_096)) {

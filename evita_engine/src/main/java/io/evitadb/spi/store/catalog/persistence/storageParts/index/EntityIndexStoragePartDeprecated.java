@@ -34,6 +34,7 @@ import lombok.Getter;
 
 import javax.annotation.Nonnull;
 import java.io.Serial;
+import java.util.Collections;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -75,7 +76,7 @@ public class EntityIndexStoragePartDeprecated extends EntityIndexStoragePart {
 		super(
 			primaryKey, version, entityIndexKey,
 			entityIds, entityIdsByLanguage, attributeIndexes, priceIndexes, hierarchyIndex, facetIndexes,
-			java.util.Collections.emptySet()
+			Collections.emptySet()
 		);
 		this.internalPriceIdSequence = internalPriceIdSequence;
 		this.referenceTypeCardinalityIndex = referenceTypeCardinalityIndex;

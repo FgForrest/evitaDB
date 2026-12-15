@@ -241,9 +241,9 @@ public class FacetIndex implements FacetIndexContract, TransactionalLayerProduce
 	 * Returns collection of {@link FacetIndexStoragePart} that were modified and need persistence to the persistent
 	 * storage.
 	 *
-	 * Walks with `forEach` rather than `entrySet()`: a {@link java.util.HashMap} keeps the view object it hands out,
+	 * Walks with `forEach` rather than `entrySet()`: a {@link HashMap} keeps the view object it hands out,
 	 * so an accessor asked for on this path would stay on {@link #facetingEntities} for the lifetime of the owning
-	 * index - see {@link io.evitadb.index.map.TransactionalMap#forEach}.
+	 * index - see {@link TransactionalMap#forEach}.
 	 */
 	public void getModifiedStorageParts(int entityIndexPK, @Nonnull TrappedChanges trappedChanges) {
 		this.facetingEntities.forEach((referenceName, facetReferenceIndex) -> {

@@ -31,6 +31,7 @@ import io.evitadb.index.bitmap.TransactionalBitmap;
 import io.evitadb.roaringbitmap.IntIterator;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.roaringbitmap.RoaringBitmapWriter;
+import org.openjdk.jmh.Main;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -105,7 +106,7 @@ public class RangeCountKernelBenchmark {
 	private static final int ID_SPACE = 1_434_000;
 
 	public static void main(String[] args) throws Exception {
-		org.openjdk.jmh.Main.main(args);
+		Main.main(args);
 	}
 
 	/* =========================================================================================== */

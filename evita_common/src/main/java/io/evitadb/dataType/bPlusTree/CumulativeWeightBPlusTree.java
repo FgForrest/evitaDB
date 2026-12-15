@@ -173,7 +173,7 @@ public class CumulativeWeightBPlusTree<K> implements ConsistencySensitiveDataStr
 	 *
 	 * @param key    the key to insert
 	 * @param weight the positive weight to associate with the key
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the weight is `< 1` or the key is already present
+	 * @throws GenericEvitaInternalError when the weight is `< 1` or the key is already present
 	 */
 	public void insert(@Nonnull K key, int weight) {
 		Assert.isPremiseValid(weight >= 1, "Weight must be a positive integer!");
@@ -216,7 +216,7 @@ public class CumulativeWeightBPlusTree<K> implements ConsistencySensitiveDataStr
 	 * Removes the key from the tree. The key MUST be present.
 	 *
 	 * @param key the key to remove
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the key is not present
+	 * @throws GenericEvitaInternalError when the key is not present
 	 */
 	public void remove(@Nonnull K key) {
 		final Cursor cursor = cursorScratch();
@@ -243,7 +243,7 @@ public class CumulativeWeightBPlusTree<K> implements ConsistencySensitiveDataStr
 	 *
 	 * @param key   the present key whose weight is adjusted
 	 * @param delta the signed weight change
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the key is absent or the result would be `< 1`
+	 * @throws GenericEvitaInternalError when the key is absent or the result would be `< 1`
 	 */
 	public void updateWeight(@Nonnull K key, int delta) {
 		final Cursor cursor = cursorScratch();

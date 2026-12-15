@@ -1157,7 +1157,7 @@ class AttributeSchemaBuilderTest {
 					createEntitySchemaBuilder()
 						.withAttribute(
 							"price",
-							java.math.BigDecimal.class,
+							BigDecimal.class,
 							whichIs -> whichIs
 								.filterable()
 								.indexDecimalPlaces(4)

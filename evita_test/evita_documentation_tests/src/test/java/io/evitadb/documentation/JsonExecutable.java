@@ -66,7 +66,7 @@ public abstract class JsonExecutable {
     protected final static DefaultPrettyPrinter DEFAULT_PRETTY_PRINTER;
 
     static {
-        OBJECT_MAPPER = new com.fasterxml.jackson.databind.ObjectMapper();
+        OBJECT_MAPPER = new ObjectMapper();
         OBJECT_MAPPER.setVisibility(
                 new CustomJsonVisibilityChecker(
                         allow(EntityClassifier.class),

@@ -113,7 +113,7 @@ public class InvertedIndexSubSet {
 	 * holds those. Return `0` for buckets this subset merely slices.
 	 *
 	 * The memoized {@link Formula} is charged as scaffolding through
-	 * {@link io.evitadb.index.IndexHeapSize#memoizedFormulaSizeInBytes} plus the bitmap array the aggregation hands
+	 * {@link IndexHeapSize#memoizedFormulaSizeInBytes} plus the bitmap array the aggregation hands
 	 * it, which is one reference per bucket. The bitmaps in that array are the buckets' own and are already priced by
 	 * `bucketSizer` — or belong to the index this subset was sliced from.
 	 *

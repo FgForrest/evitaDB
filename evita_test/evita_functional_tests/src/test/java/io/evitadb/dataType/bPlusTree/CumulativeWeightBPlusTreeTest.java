@@ -34,6 +34,7 @@ import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -287,7 +288,7 @@ class CumulativeWeightBPlusTreeTest {
 			assertEquivalent(tree, oracle);
 			// remove in a scrambled order to exercise empty-leaf unlink + single-child splice
 			final List<Integer> keys = new ArrayList<>(oracle.keySet());
-			java.util.Collections.shuffle(keys, new Random(7));
+			Collections.shuffle(keys, new Random(7));
 			for (final Integer key : keys) {
 				tree.remove(key);
 				oracle.remove(key);
@@ -437,7 +438,7 @@ class CumulativeWeightBPlusTreeTest {
 				oracle.put(i * 10, 3);
 			}
 			final List<Integer> keys = new ArrayList<>(oracle.keySet());
-			java.util.Collections.shuffle(keys, new Random(13));
+			Collections.shuffle(keys, new Random(13));
 			for (int i = 0; i < 3_000; i++) {
 				final Integer key = keys.get(i);
 				tree.remove(key);

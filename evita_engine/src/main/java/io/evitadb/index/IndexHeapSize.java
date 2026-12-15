@@ -141,7 +141,7 @@ public final class IndexHeapSize {
 	}
 
 	/**
-	 * Prices an immutable {@link java.util.Set#copyOf} result — the shape every persisted-baseline manifest an
+	 * Prices an immutable {@link Set#copyOf} result — the shape every persisted-baseline manifest an
 	 * {@link EntityIndex} keeps between flushes takes.
 	 *
 	 * # Why the shape has to be modelled rather than counted

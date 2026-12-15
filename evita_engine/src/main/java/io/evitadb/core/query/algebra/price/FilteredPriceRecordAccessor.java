@@ -73,7 +73,7 @@ public interface FilteredPriceRecordAccessor {
 	 *
 	 * **Contract**: any implementation that overrides this method MUST return a
 	 * `ResolvedFilteredPriceRecords`. Downstream consumers (notably
-	 * {@link io.evitadb.core.query.algebra.price.filteredPriceRecords.FilteredPriceRecords#mergePerInnerRecordHistogramRecords})
+	 * {@link FilteredPriceRecords#mergePerInnerRecordHistogramRecords})
 	 * assume the per-inner-record records are eagerly available so the histogram baseline can be assembled
 	 * without re-running a price lookup against an index. Returning a lazy or non-resolved variant raises
 	 * a {@link io.evitadb.exception.GenericEvitaInternalError} at merge time.

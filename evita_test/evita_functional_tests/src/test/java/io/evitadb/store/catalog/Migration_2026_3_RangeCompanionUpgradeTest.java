@@ -85,6 +85,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static io.evitadb.spi.store.catalog.persistence.PersistenceService.STORAGE_PROTOCOL_VERSION;
@@ -431,7 +432,7 @@ class Migration_2026_3_RangeCompanionUpgradeTest implements EvitaTestSupport {
 					manifest.getPriceIndexes(),
 					manifest.isHierarchyIndex(), manifest.getFacetIndexes(), manifest.getHistogramIndexes()));
 				final int[] bucketSequences = bucketPaged ? new int[]{3, 9} : new int[0];
-				final int[] valueIds = java.util.stream.IntStream.range(100, 100 + buckets.size()).toArray();
+				final int[] valueIds = IntStream.range(100, 100 + buckets.size()).toArray();
 				final ValueToRecordBitmap[] rows = buckets.toArray(ValueToRecordBitmap[]::new);
 				if (bucketPaged) {
 					final int middle = rows.length / 2;

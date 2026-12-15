@@ -27,6 +27,7 @@ import io.evitadb.roaringbitmap.ArrayContainer;
 import io.evitadb.roaringbitmap.Container;
 import io.evitadb.roaringbitmap.FastAggregation;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
+import org.openjdk.jmh.Main;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -106,7 +107,7 @@ public class RoaringUnionBenchmark {
 	private static final int GUARD = 64;
 
 	public static void main(String[] args) throws Exception {
-		org.openjdk.jmh.Main.main(args);
+		Main.main(args);
 	}
 
 	/**

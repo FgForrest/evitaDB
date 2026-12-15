@@ -1105,7 +1105,7 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 	}
 
 	/**
-	 * Returns list of reserved keywords from {@link io.evitadb.utils.ClassifierUtils}.
+	 * Returns list of reserved keywords from {@link ClassifierUtils}.
 	 *
 	 * @param request          the request for reserved keywords
 	 * @param responseObserver the observer for receiving the reserved keywords response

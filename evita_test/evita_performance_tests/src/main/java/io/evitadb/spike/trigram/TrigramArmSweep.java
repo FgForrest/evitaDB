@@ -335,7 +335,7 @@ public final class TrigramArmSweep {
 				summaries.put(
 					attribute,
 					new AttributeSummary(
-						attributeRows.isEmpty() ? 0 : attributeRows.get(0).distinctValues(),
+						attributeRows.isEmpty() ? 0 : attributeRows.getFirst().distinctValues(),
 						attributeRows.size(),
 						crossoverBoundShare(attributeRows)
 					)
@@ -374,8 +374,7 @@ public final class TrigramArmSweep {
 		final Path storageDirectory = storageRoot.resolve(attribute);
 		Files.createDirectories(storageDirectory);
 		final long startedAt = System.currentTimeMillis();
-		final Evita evita = bootInstance(storageDirectory, values);
-		try {
+		try (Evita evita = bootInstance(storageDirectory, values)) {
 			final Catalog catalog = (Catalog) evita.getCatalogInstanceOrThrowException(CATALOG_NAME);
 			final EntityCollection collection = catalog.getCollectionForEntityOrThrowException(ENTITY_TYPE);
 			final GlobalEntityIndex globalIndex = collection.getGlobalIndex();
@@ -418,7 +417,6 @@ public final class TrigramArmSweep {
 				attribute, distinctValues, shapes, filterIndex, sharedValueTree, trigramIndex, exactPredicate
 			);
 		} finally {
-			evita.close();
 			deleteQuietly(storageDirectory);
 		}
 	}
@@ -756,20 +754,6 @@ public final class TrigramArmSweep {
 	}
 
 	/**
-	 * Measures everything about one pattern that does not require a clock: its trigram count, the bound the gate
-	 * reads, the candidate set the intersection nominates, how many of those candidates survive the exact predicate,
-	 * and the gate's honest verdict.
-	 *
-	 * The verdict comes from a `match` carrying the counter the translator would have supplied for a single-index
-	 * target set - `sharedValueTree.getBucketCount()` - so a `null` here is the decline a real query would take.
-	 *
-	 * @param pattern         the raw pattern, exactly as a query would supply it
-	 * @param sharedValueTree the shared value tree
-	 * @param trigramIndex    the accelerator
-	 * @param exactPredicate  the exact test both arms apply
-	 * @return the pattern's shape, or `null` when it yields no trigram and therefore has no place on this axis
-	 */
-	/**
 	 * What the timed arm tells {@link TrigramSubstringSearch#match} its exact predicate needs from an occurrence.
 	 *
 	 * The predicate is `contains` either way - this switch changes only whether `match` may SKIP verifying the
@@ -783,6 +767,20 @@ public final class TrigramArmSweep {
 		System.getProperty("evita.sweep.shape", "CONTAINMENT")
 	);
 
+	/**
+	 * Measures everything about one pattern that does not require a clock: its trigram count, the bound the gate
+	 * reads, the candidate set the intersection nominates, how many of those candidates survive the exact predicate,
+	 * and the gate's honest verdict.
+	 *
+	 * The verdict comes from a `match` carrying the counter the translator would have supplied for a single-index
+	 * target set - `sharedValueTree.getBucketCount()` - so a `null` here is the decline a real query would take.
+	 *
+	 * @param pattern         the raw pattern, exactly as a query would supply it
+	 * @param sharedValueTree the shared value tree
+	 * @param trigramIndex    the accelerator
+	 * @param exactPredicate  the exact test both arms apply
+	 * @return the pattern's shape, or `null` when it yields no trigram and therefore has no place on this axis
+	 */
 	@Nullable
 	private static PatternShape profile(
 		@Nonnull String pattern,

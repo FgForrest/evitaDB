@@ -70,6 +70,7 @@ import io.evitadb.dataType.IntegerNumberRange;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.index.GlobalEntityIndex;
+import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey;
 import io.evitadb.utils.NamingConvention;
 
 import org.junit.jupiter.api.DisplayName;
@@ -276,7 +277,7 @@ class AttributeBitmapFilterIdentityTest {
 			final AttributeInRange constraint = attributeInRange("a", 1);
 			final OffsetDateTime now = OffsetDateTime.parse("2026-01-01T00:00:00Z");
 			final SealedCatalogSchema integerCatalog = catalogSchema(Map.of("a", globalSchema(
-				io.evitadb.dataType.IntegerNumberRange.class)));
+				IntegerNumberRange.class)));
 			final SealedCatalogSchema temporalCatalog = catalogSchema(Map.of("a", globalSchema(DateTimeRange.class)));
 			final AttributeSchemaContract localSchema = schema(DateTimeRange.class);
 			final TestVisitor firstVisitor = new TestVisitor(
@@ -319,7 +320,7 @@ class AttributeBitmapFilterIdentityTest {
 		void shouldIdentifyImplicitQueryMomentFromSchema() {
 			final AttributeInRangeTranslator translator = new AttributeInRangeTranslator();
 			final AttributeSchemaContract temporal = schema(DateTimeRange.class);
-			final AttributeSchemaContract numeric = schema(io.evitadb.dataType.IntegerNumberRange.class);
+			final AttributeSchemaContract numeric = schema(IntegerNumberRange.class);
 			assertTrue(translator.readsQueryMoment(attributeInRangeNow("a"), temporal));
 			assertTrue(translator.readsQueryMoment(attributeInRange("a", 1), temporal));
 			assertTrue(translator.readsQueryMoment(attributeInRange("a", 1), null));
@@ -434,10 +435,10 @@ class AttributeBitmapFilterIdentityTest {
 		void shouldCaptureExplicitFixedMatcherSchema() {
 			final AttributeInRangeTranslator translator = new AttributeInRangeTranslator();
 			final AttributeInRange constraint = attributeInRange("a", 1);
-			final AttributeSchemaContract schema = schema(io.evitadb.dataType.IntegerNumberRange.class);
+			final AttributeSchemaContract schema = schema(IntegerNumberRange.class);
 			final TestVisitor visitor = new TestVisitor(schema, OffsetDateTime.parse("2026-01-01T00:00:00Z"));
 			final AttributeValueMatcher matcher = translator.createMatcher(
-				constraint, schema, new io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey(
+				constraint, schema, new AttributeIndexKey(
 					null, "a", null), visitor::getNow);
 			final AttributeBitmapFilter filter =
 				translator.createAlternativeBitmapFilter(constraint, visitor, schema, matcher);
@@ -462,7 +463,7 @@ class AttributeBitmapFilterIdentityTest {
 		void shouldIgnoreUnusedExecutionContext() {
 			final AttributeInRangeTranslator translator = new AttributeInRangeTranslator();
 			final AttributeInRange constraint = attributeInRange("a", 1);
-			final AttributeSchemaContract schema = schema(io.evitadb.dataType.IntegerNumberRange.class);
+			final AttributeSchemaContract schema = schema(IntegerNumberRange.class);
 			final OffsetDateTime now = OffsetDateTime.parse("2026-01-01T00:00:00Z");
 			final TestVisitor baseline = new TestVisitor(schema, now);
 			final AttributeValueMatcher matcher = translator.createMainQueryMatcher(constraint, baseline, schema);
@@ -484,7 +485,7 @@ class AttributeBitmapFilterIdentityTest {
 		void shouldIgnoreRequestScopesWithoutRequiredTraits() {
 			final AttributeInRangeTranslator translator = new AttributeInRangeTranslator();
 			final AttributeInRange constraint = attributeInRange("a", 1);
-			final AttributeSchemaContract schema = schema(io.evitadb.dataType.IntegerNumberRange.class);
+			final AttributeSchemaContract schema = schema(IntegerNumberRange.class);
 			final OffsetDateTime now = OffsetDateTime.parse("2026-01-01T00:00:00Z");
 			final TestVisitor live = new TestVisitor(schema, now);
 			final TestVisitor both = new TestVisitor(schema, now, "product", Set.of(Scope.LIVE, Scope.ARCHIVED));

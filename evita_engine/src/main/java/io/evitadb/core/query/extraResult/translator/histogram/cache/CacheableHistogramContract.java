@@ -27,6 +27,7 @@ import io.evitadb.api.query.require.AttributeHistogram;
 import io.evitadb.api.query.require.PriceHistogram;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.extraResult.HistogramContract;
+import io.evitadb.api.requestResponse.extraResult.HistogramContract.Bucket;
 import io.evitadb.utils.Functions;
 
 import javax.annotation.Nonnull;
@@ -242,7 +243,7 @@ public interface CacheableHistogramContract extends Serializable {
 	 *                          For the frequency-equalised behaviours: the smoothed value density at the bucket,
 	 *                          normalised against the maximum of the density curve so the value lies in `(0, 100]` -
 	 *                          the values do *not* sum to 100 and there is never an empty bucket. See
-	 *                          {@link io.evitadb.api.requestResponse.extraResult.HistogramContract.Bucket#relativeFrequency()}
+	 *                          {@link Bucket#relativeFrequency()}
 	 *                          for the full client rendering contract.
 	 */
 	record CacheableBucket(

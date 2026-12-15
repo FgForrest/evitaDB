@@ -35,6 +35,8 @@ import io.evitadb.api.requestResponse.schema.ReferenceSchemaEditor;
 import io.evitadb.api.requestResponse.schema.builder.InternalEntitySchemaBuilder;
 import io.evitadb.api.requestResponse.schema.dto.CatalogSchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
+import io.evitadb.dataType.BigDecimalNumberRange;
+import io.evitadb.dataType.IntegerNumberRange;
 import io.evitadb.dataType.Scope;
 import io.evitadb.dataType.expression.Expression;
 import io.evitadb.utils.NamingConvention;
@@ -818,7 +820,7 @@ class HistogramValueDescriptorFactoryTest {
 				"$reference.attributes['value'] ?? 0"
 			);
 			final ReferenceSchemaContract refSchema = buildReferenceSchemaWithRefAttribute(
-				ATTR_VALUE, io.evitadb.dataType.IntegerNumberRange.class
+				ATTR_VALUE, IntegerNumberRange.class
 			);
 
 			final InvalidSchemaMutationException ex = assertThrows(
@@ -841,7 +843,7 @@ class HistogramValueDescriptorFactoryTest {
 				"$reference.attributes['value'] ?? 0"
 			);
 			final ReferenceSchemaContract refSchema = buildReferenceSchemaWithRefAttribute(
-				ATTR_VALUE, io.evitadb.dataType.BigDecimalNumberRange.class
+				ATTR_VALUE, BigDecimalNumberRange.class
 			);
 
 			assertThrows(
@@ -857,7 +859,7 @@ class HistogramValueDescriptorFactoryTest {
 		void shouldAcceptRangeSourceAttributeWithoutDefault() {
 			final Expression expr = ExpressionFactory.parse("$reference.attributes['value']");
 			final ReferenceSchemaContract refSchema = buildReferenceSchemaWithRefAttribute(
-				ATTR_VALUE, io.evitadb.dataType.IntegerNumberRange.class
+				ATTR_VALUE, IntegerNumberRange.class
 			);
 
 			final HistogramValueDescriptor result = HistogramValueDescriptorFactory.build(
@@ -865,7 +867,7 @@ class HistogramValueDescriptorFactoryTest {
 			);
 
 			assertNotNull(result);
-			assertSame(io.evitadb.dataType.IntegerNumberRange.class, result.plainType());
+			assertSame(IntegerNumberRange.class, result.plainType());
 			assertSame(Integer.class, result.innerNumericType());
 			assertNull(result.defaultValue());
 			// an integral range carries no fractional scale
@@ -881,7 +883,7 @@ class HistogramValueDescriptorFactoryTest {
 					whichIs -> whichIs
 						.indexedForFiltering()
 						.withAttribute(
-							ATTR_VALUE, io.evitadb.dataType.BigDecimalNumberRange.class,
+							ATTR_VALUE, BigDecimalNumberRange.class,
 							thatIs -> thatIs.filterable().indexDecimalPlaces(2)
 						)
 				)
@@ -892,7 +894,7 @@ class HistogramValueDescriptorFactoryTest {
 			);
 
 			assertNotNull(result);
-			assertSame(io.evitadb.dataType.BigDecimalNumberRange.class, result.plainType());
+			assertSame(BigDecimalNumberRange.class, result.plainType());
 			assertSame(BigDecimal.class, result.innerNumericType());
 			// a BigDecimal-backed range scales to the source attribute's indexedDecimalPlaces, just like a plain
 			// BigDecimal attribute — so the histogram normalizer rebuilds its thresholds at the same scale

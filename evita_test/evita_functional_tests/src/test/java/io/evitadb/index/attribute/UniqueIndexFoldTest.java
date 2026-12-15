@@ -35,6 +35,7 @@ import io.evitadb.api.requestResponse.schema.builder.InternalEntitySchemaBuilder
 import io.evitadb.api.requestResponse.schema.dto.CatalogSchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.dataType.Scope;
+import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey;
 import io.evitadb.utils.NamingConvention;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -165,7 +166,7 @@ class UniqueIndexFoldTest {
 			final EntityAttributeSchemaContract schema = FOLDABLE_SCALAR_CODE;
 
 			insertFolded(index, schema, "ABC", 1);
-			assertTrue(index.getUniqueIndexes().contains(new io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey(null, ATTRIBUTE_CODE, null)));
+			assertTrue(index.getUniqueIndexes().contains(new AttributeIndexKey(null, ATTRIBUTE_CODE, null)));
 
 			removeFolded(index, schema, "ABC", 1);
 			assertNull(index.getUniqueIndex(null, schema, Scope.LIVE, null));

@@ -49,7 +49,7 @@ import java.util.Objects;
  * - **Suffix handling**: For constraints implementing {@link ConstraintWithSuffix}, automatically appends the suffix
  *   to the base name (e.g., `facetSummary` + `OfReference` = `facetSummaryOfReference`).
  * - **Argument storage**: Stores constraint arguments as serializable values, automatically converting unsupported
- *   types to evitaDB-supported types via {@link io.evitadb.dataType.EvitaDataTypes}.
+ *   types to evitaDB-supported types via {@link EvitaDataTypes}.
  * - **String representation**: Provides standard `toString()` implementation following EvitaQL syntax:
  *   `constraintName(arg1,arg2,...)`.
  * - **Equality and hashing**: Uses constraint name and arguments for equality checks (via Lombok's `@EqualsAndHashCode`).
@@ -58,7 +58,7 @@ import java.util.Objects;
  *
  * All arguments passed to `BaseConstraint` constructors are automatically validated and converted to evitaDB-supported
  * types if necessary. This ensures that constraints can be serialized for cross-network communication (gRPC, REST)
- * and stored in the database. Unsupported types are converted using {@link io.evitadb.dataType.EvitaDataTypes#toSupportedType(Object)}.
+ * and stored in the database. Unsupported types are converted using {@link EvitaDataTypes#toSupportedType(Object)}.
  * The conversion is performed lazily — only when at least one argument requires conversion — to avoid unnecessary
  * array allocations in the common case where all arguments are already supported types.
  *
@@ -120,7 +120,7 @@ public abstract class BaseConstraint<T extends Constraint<T>> implements Constra
 	private final String name;
 	/**
 	 * Arguments passed to this constraint. All arguments are automatically converted to evitaDB-supported types
-	 * via {@link io.evitadb.dataType.EvitaDataTypes} during construction. The array is immutable after creation.
+	 * via {@link EvitaDataTypes} during construction. The array is immutable after creation.
 	 */
 	private final Serializable[] arguments;
 
@@ -130,7 +130,7 @@ public abstract class BaseConstraint<T extends Constraint<T>> implements Constra
 	 *
 	 * Formatting rules:
 	 * - `null` values are represented as `<NULL>`
-	 * - Other values are formatted via {@link io.evitadb.dataType.EvitaDataTypes#formatValue(Serializable)},
+	 * - Other values are formatted via {@link EvitaDataTypes#formatValue(Serializable)},
 	 *   which handles proper quoting for strings, formatting for numbers, dates, etc.
 	 *
 	 * @param value the value to convert; may be null

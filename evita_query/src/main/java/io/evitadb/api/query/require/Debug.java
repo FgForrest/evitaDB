@@ -36,7 +36,7 @@ import java.util.EnumSet;
  * evitaDB API surface — it should never appear in production queries issued by end clients.
  *
  * The constraint accepts one or more {@link DebugMode} enum values. Multiple modes can be combined; they are
- * collected into an {@link java.util.EnumSet} via {@link #getDebugMode()}.
+ * collected into an {@link EnumSet} via {@link #getDebugMode()}.
  *
  * Supported modes and their effects are described in {@link DebugMode}. In summary:
  *

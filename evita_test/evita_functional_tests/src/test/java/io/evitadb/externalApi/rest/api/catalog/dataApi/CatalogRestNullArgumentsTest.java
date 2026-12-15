@@ -44,6 +44,7 @@ import io.restassured.response.ValidatableResponse;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -51,11 +52,13 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Map;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
 
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.api.query.order.OrderDirection.ASC;
@@ -175,7 +178,7 @@ class CatalogRestNullArgumentsTest extends CatalogRestDataEndpointFunctionalTest
 		 *
 		 * @param tester running REST endpoint client
 		 */
-		@org.junit.jupiter.api.Test
+		@Test
 		@UseDataSet(REST_THOUSAND_PRODUCTS)
 		@DisplayName("A null constraint field is omitted")
 		void shouldOmitConstraintWhenItsWholeValueIsNull(@Nonnull RestTester tester) {
@@ -195,7 +198,7 @@ class CatalogRestNullArgumentsTest extends CatalogRestDataEndpointFunctionalTest
 		 *
 		 * @param evita running database for schema-backed constraint resolution
 		 */
-		@org.junit.jupiter.api.Test
+		@Test
 		@UseDataSet(REST_THOUSAND_PRODUCTS)
 		@DisplayName("Absent reference attribute selection fetches all reference attributes")
 		void shouldFetchAllReferenceAttributesWhenSelectionIsAbsent(@Nonnull Evita evita) {
@@ -249,11 +252,11 @@ class CatalogRestNullArgumentsTest extends CatalogRestDataEndpointFunctionalTest
 		 * @param tester running REST endpoint client
 		 * @param evita running database for the Java factory result
 		 */
-		@org.junit.jupiter.api.Test
+		@Test
 		@UseDataSet(REST_THOUSAND_PRODUCTS)
 		@DisplayName("Traversal modes produce different HTTP result orders without explicit ordering")
 		void shouldHonorTraversalModeWhenOrderingIsAbsent(@Nonnull RestTester tester, @Nonnull Evita evita) {
-			final List<List<Integer>> results = new java.util.ArrayList<>();
+			final List<List<Integer>> results = new ArrayList<>();
 			for (final TraversalMode mode : TraversalMode.values()) {
 				final List<Integer> expected = evita.queryCatalog(TEST_CATALOG, session -> { return session.queryList(
 					Query.query(collection("PRODUCT"), orderBy(referenceProperty("CATEGORY",
@@ -353,7 +356,7 @@ class CatalogRestNullArgumentsTest extends CatalogRestDataEndpointFunctionalTest
 					+ (limit == null ? "" : limit) + "}},{\"segment\":{\"orderBy\":"
 					+ "[{\"entityPrimaryKeyNatural\":\"DESC\"}]}}]}]}")
 				.executeAndExpectOkAndThen().body("recordPage.totalRecordCount", equalTo(1000))
-				.body("recordPage.data.primaryKey", equalTo(java.util.stream.IntStream.range(0, 20)
+				.body("recordPage.data.primaryKey", equalTo(IntStream.range(0, 20)
 					.mapToObj(index -> 1000 - index).toList()));
 		}
 

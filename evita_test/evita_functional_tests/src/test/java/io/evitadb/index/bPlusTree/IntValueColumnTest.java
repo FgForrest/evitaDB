@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
+import java.math.BigDecimal;
 import java.util.Comparator;
 import java.util.Random;
 import java.util.TreeMap;
@@ -223,12 +224,12 @@ class IntValueColumnTest {
 		void shouldSelectIntColumnForBigDecimalNaturalOrder() {
 			assertInstanceOf(
 				IntValueColumn.class,
-				ValueColumnFactory.forKey(java.math.BigDecimal.class, Comparator.naturalOrder())
+				ValueColumnFactory.forKey(BigDecimal.class, Comparator.naturalOrder())
 					.create(BLOCK_SIZE)
 			);
 			assertInstanceOf(
 				IntValueColumn.class,
-				ValueColumnFactory.forKey(java.math.BigDecimal.class, null).create(BLOCK_SIZE)
+				ValueColumnFactory.forKey(BigDecimal.class, null).create(BLOCK_SIZE)
 			);
 		}
 
@@ -239,7 +240,7 @@ class IntValueColumnTest {
 			assertInstanceOf(
 				BoxedObjectColumn.class,
 				ValueColumnFactory.forKey(
-					java.math.BigDecimal.class, Comparator.<java.math.BigDecimal>reverseOrder()
+					BigDecimal.class, Comparator.<BigDecimal>reverseOrder()
 				).create(BLOCK_SIZE)
 			);
 		}
@@ -251,7 +252,7 @@ class IntValueColumnTest {
 			// build the tree via the BigDecimal factory so its leaves use the primitive IntValueColumn — proven below;
 			// the tree itself is exercised with Integer keys (the type the column stores after upstream normalization)
 			final ValueColumnFactory factory =
-				ValueColumnFactory.forKey(java.math.BigDecimal.class, Comparator.naturalOrder());
+				ValueColumnFactory.forKey(BigDecimal.class, Comparator.naturalOrder());
 			assertInstanceOf(IntValueColumn.class, factory.create(BLOCK_SIZE));
 			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
 				BLOCK_SIZE, 3, 7, 3, Integer.class, null, factory
@@ -302,7 +303,7 @@ class IntValueColumnTest {
 		@SuppressWarnings({"unchecked", "rawtypes"})
 		void shouldPreserveIntKeyedTreeAcrossCommit() {
 			final ValueColumnFactory factory =
-				ValueColumnFactory.forKey(java.math.BigDecimal.class, Comparator.naturalOrder());
+				ValueColumnFactory.forKey(BigDecimal.class, Comparator.naturalOrder());
 			assertInstanceOf(IntValueColumn.class, factory.create(BLOCK_SIZE),
 				"Factory must back the tree with the primitive int column");
 			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
@@ -356,7 +357,7 @@ class IntValueColumnTest {
 		@SuppressWarnings({"unchecked", "rawtypes"})
 		void shouldDiscardIntKeyedMutationsOnRollback() {
 			final ValueColumnFactory factory =
-				ValueColumnFactory.forKey(java.math.BigDecimal.class, Comparator.naturalOrder());
+				ValueColumnFactory.forKey(BigDecimal.class, Comparator.naturalOrder());
 			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
 				BLOCK_SIZE, 3, 7, 3, Integer.class, null, factory
 			);

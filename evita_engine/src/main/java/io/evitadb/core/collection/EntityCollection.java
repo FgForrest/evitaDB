@@ -359,7 +359,7 @@ public final class EntityCollection implements
 	/**
 	 * Counts, per capability this collection's schema declares, how many queries **requested** it against how many
 	 * entity mutations **touched** it - the reading that says whether a `filterable()`, `sortable()` or `unique()` flag
-	 * earns the indexes it costs. Unlike {@link io.evitadb.index.IndexActivity}, which reports one physical index, an
+	 * earns the indexes it costs. Unlike {@link IndexActivity}, which reports one physical index, an
 	 * entry here aggregates every index maintaining one schema element, because the remedial action - dropping the
 	 * flag - removes all of them at once.
 	 *
@@ -1432,7 +1432,7 @@ public final class EntityCollection implements
 	 *
 	 * **`maxRecordSizeBytes` is *largest ever seen*, not *largest currently stored*.** It is only ever widened, so
 	 * removing the biggest record never lowers it - see
-	 * {@link io.evitadb.spi.store.catalog.persistence.EntityCollectionPersistenceService#getMaxRecordSizeBytes()}.
+	 * {@link EntityCollectionPersistenceService#getMaxRecordSizeBytes()}.
 	 *
 	 * @return the {@link CatalogStatisticsComponent#COLLECTIONS} component of this collection
 	 */
@@ -2815,8 +2815,8 @@ public final class EntityCollection implements
 	 * reference inheritance and compound element refusals before any collection exchanges its schema.
 	 *
 	 * The first is raised here because a catalog-level change to a global attribute fans out into one
-	 * {@link io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation} per consuming
-	 * collection, and {@link io.evitadb.core.catalog.Catalog#updateSchema} applies them one at a time - each
+	 * {@link ModifyEntitySchemaMutation} per consuming
+	 * collection, and {@link Catalog#updateSchema} applies them one at a time - each
 	 * exchanging its schema and persisting a storage part in its own `finally`. A refusal raised by the *third*
 	 * collection therefore cannot undo the first two: the catalog's revert restores only the catalog schema. Running
 	 * this over every affected collection before the first exchange is what makes the cascade all-or-nothing.
@@ -2931,7 +2931,7 @@ public final class EntityCollection implements
 
 	/**
 	 * Refuses a schema change that would newly declare a
-	 * {@link io.evitadb.api.requestResponse.schema.AttributeFilterAccelerator} on a collection that already holds
+	 * {@link AttributeFilterAccelerator} on a collection that already holds
 	 * entities.
 	 *
 	 * **Why this is a refusal rather than a rebuild.** The indexes backing a filter accelerator are built incrementally
@@ -2953,7 +2953,7 @@ public final class EntityCollection implements
 	 * pipeline collapses those into.
 	 *
 	 * **Attributes are matched by name, so a rename of an attribute that carries an accelerator is refused too.**
-	 * {@link io.evitadb.api.requestResponse.schema.mutation.attribute.ModifyAttributeSchemaNameMutation} moves the
+	 * {@link ModifyAttributeSchemaNameMutation} moves the
 	 * attribute to its new name in the schema, but nothing moves its data: the values of the stored entities and the
 	 * indexes built from them stay under the old name. To this check the new name is an attribute that newly declares
 	 * the accelerator. A rename to a name that never held values would in fact be harmless - its shared value tree is
@@ -2971,8 +2971,8 @@ public final class EntityCollection implements
 	 * {@link #isEmpty()} is consulted **only when an accelerator was actually added**, because it is a storage read and
 	 * the overwhelmingly common schema change adds none. In a transactional catalog that read *does* include the open
 	 * transaction's own writes: {@link #isEmpty()} goes through the collection's {@link DataStoreReader}, which is
-	 * backed by {@link io.evitadb.core.buffer.TransactionalDataStoreMemoryBuffer} once the catalog is live, and
-	 * {@link io.evitadb.core.buffer.DataStoreChanges#countStorageParts} layers the transaction's trapped inserts and
+	 * backed by {@link TransactionalDataStoreMemoryBuffer} once the catalog is live, and
+	 * {@link DataStoreChanges#countStorageParts} layers the transaction's trapped inserts and
 	 * removals over the persisted count. An entity upserted earlier in the same transaction therefore makes the
 	 * collection non-empty here, and the accelerator is refused - proven by the `AfterGoingLive` group of
 	 * `AttributeFilterAcceleratorRefusalTest`, whose same-transaction upsert case is refused while its otherwise

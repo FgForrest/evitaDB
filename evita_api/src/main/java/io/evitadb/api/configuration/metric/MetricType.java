@@ -52,7 +52,7 @@ package io.evitadb.api.configuration.metric;
  * ```
  *
  * @see io.evitadb.api.observability.annotation.ExportMetric
- * @see io.evitadb.api.configuration.metric.LoggedMetric
+ * @see LoggedMetric
  * @author Tomáš Pozler, FG Forrest a.s. (c) 2024
  */
 public enum MetricType {

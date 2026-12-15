@@ -66,7 +66,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * cardinality estimation and the selection of the lowest price among inner records.
  *
  * The selection is computed over real price indexes wrapped in
- * {@link io.evitadb.core.query.algebra.price.priceIndex.PriceIndexContainerFormula}, which provide the price records
+ * {@link PriceIndexContainerFormula}, which provide the price records
  * per entity; the remaining contract tests need no price record resolution at all.
  *
  * @author evitaDB

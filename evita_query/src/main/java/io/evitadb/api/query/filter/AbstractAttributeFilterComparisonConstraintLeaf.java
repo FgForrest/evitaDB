@@ -84,7 +84,7 @@ import java.io.Serializable;
  * **Null Handling**
  *
  * Comparison constraints typically do not match null attribute values. Use {@link AttributeIs} with
- * {@link io.evitadb.api.query.filter.AttributeSpecialValue#NULL} to filter for null attributes explicitly.
+ * {@link AttributeSpecialValue#NULL} to filter for null attributes explicitly.
  *
  * **Usage Examples**
  *

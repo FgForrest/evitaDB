@@ -43,7 +43,7 @@ import java.util.function.Predicate;
  * Default (non-empty) implementation of {@link CacheableHistogramContract}. Holds the full set of
  * pre-computed {@link CacheableBucket}s together with the inclusive right bound of the last bucket.
  * Instances are produced by the histogram computer pipeline and converted to the query-time
- * {@link HistogramContract} DTO via {@link #convertToHistogram(java.util.function.Predicate)} or the overload that
+ * {@link HistogramContract} DTO via {@link #convertToHistogram(Predicate)} or the overload that
  * accepts boundary entities.
  *
  * The constructor enforces three structural invariants at creation time:

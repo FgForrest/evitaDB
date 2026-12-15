@@ -24,6 +24,7 @@
 package io.evitadb.spike;
 
 import com.github.javafaker.Faker;
+import com.sun.management.OperatingSystemMXBean;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.CacheOptions;
 import io.evitadb.api.configuration.EvitaConfiguration;
@@ -188,8 +189,8 @@ public class WarmUpAtomicityIngestBenchmark implements EvitaTestSupport {
 	 * `null` on a JVM that does not offer it.
 	 */
 	@Nullable
-	private static final com.sun.management.OperatingSystemMXBean SUN_OS_MX_BEAN =
-		ManagementFactory.getOperatingSystemMXBean() instanceof com.sun.management.OperatingSystemMXBean sunBean ?
+	private static final OperatingSystemMXBean SUN_OS_MX_BEAN =
+		ManagementFactory.getOperatingSystemMXBean() instanceof OperatingSystemMXBean sunBean ?
 			sunBean : null;
 
 	/**

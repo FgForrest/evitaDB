@@ -349,7 +349,7 @@ public class LowestPriceTerminationFormula extends AbstractCacheableFormula impl
 	 * Triggers {@link #compute()} lazily if it has not been called yet; the result is then memoized in
 	 * {@link #perInnerRecordPriceRecords}.
 	 *
-	 * @throws io.evitadb.exception.GenericEvitaInternalError if this LP was constructed with
+	 * @throws GenericEvitaInternalError if this LP was constructed with
 	 *   {@link #collectPerInnerRecordPrices} set to {@code false} — i.e. the filter planner did not opt this
 	 *   instance into histogram collection. Guards against the histogram computer accidentally calling this on
 	 *   an LP whose side-output funnel was never allocated.

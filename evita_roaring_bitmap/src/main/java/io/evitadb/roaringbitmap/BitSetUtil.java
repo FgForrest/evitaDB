@@ -12,7 +12,7 @@ import javax.annotation.Nonnull;
 
 /**
  * Static helpers that bridge {@link PersistentRoaringBitmap} and the flat bit representations of
- * {@link java.util.BitSet}: `long[]` word arrays, `byte[]`, and {@link java.nio.ByteBuffer}.
+ * {@link BitSet}: `long[]` word arrays, `byte[]`, and {@link ByteBuffer}.
  *
  * All conversions follow {@link BitSet}'s little-endian word convention: value `v` lives in word
  * `v >>> 6` at bit `v & 63`, so the `bitmapOf` / `toLongArray` pair round-trips through

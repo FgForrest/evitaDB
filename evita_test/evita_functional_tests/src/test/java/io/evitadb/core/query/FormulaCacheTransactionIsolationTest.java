@@ -34,6 +34,9 @@ import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.core.Evita;
 import io.evitadb.core.cache.FormulaCacheSupervisor;
+import io.evitadb.core.cache.FormulaCacheTestSessions;
+import io.evitadb.core.catalog.Catalog;
+import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.session.EvitaInternalSessionContract;
 import io.evitadb.test.EvitaTestSupport;
 import org.junit.jupiter.api.AfterEach;
@@ -165,15 +168,15 @@ class FormulaCacheTransactionIsolationTest implements EvitaTestSupport {
 			require(queryTelemetry(), debug(DebugMode.PREFER_INDEX_SCAN)));
 		final Query prefetch = Query.query(collection("product"), warm.getFilterBy(), forcePrefetch ?
 			require(queryTelemetry(), debug(DebugMode.PREFER_PREFETCHING)) : require(queryTelemetry()));
-		try (final EvitaSessionContract actual = io.evitadb.core.cache.FormulaCacheTestSessions.readOnly(
+		try (final EvitaSessionContract actual = FormulaCacheTestSessions.readOnly(
 			this.enabled, "transactionCache");
 			final EvitaSessionContract oracle = this.disabled.createReadOnlySession("transactionCache")) {
 			read(actual, warm);
 			read(actual, warm);
 			assertTrue(this.enabled.getFormulaCacheStatistics().hits() > 0);
 			final FormulaCacheSupervisor.Statistics before = this.enabled.getFormulaCacheStatistics();
-			final io.evitadb.core.collection.EntityCollection collection =
-				((io.evitadb.core.catalog.Catalog) this.enabled.getCatalogInstanceOrThrowException("transactionCache"))
+			final EntityCollection collection =
+				((Catalog) this.enabled.getCatalogInstanceOrThrowException("transactionCache"))
 					.getCollectionForEntityInternal("product").orElseThrow();
 			final QueryPlan plan = QueryPlanner.planQuery(collection.createQueryContext(new EvitaRequest(prefetch,
 				OffsetDateTime.parse("2026-01-01T00:00:00Z"), EntityReference.class, null), actual));

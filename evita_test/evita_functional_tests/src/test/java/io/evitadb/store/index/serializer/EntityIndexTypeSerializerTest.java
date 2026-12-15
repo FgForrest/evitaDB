@@ -51,7 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * reach: an index part written before 2024.12 names an entity index type the enum no longer declares.
  *
  * **Nothing produces `REFERENCED_HIERARCHY_NODE` any more**, so no fixture can reach the path that reads it. The
- * constant was dropped from {@link io.evitadb.api.index.EntityIndexType} once nothing wrote it, and from that moment
+ * constant was dropped from {@link EntityIndexType} once nothing wrote it, and from that moment
  * the legacy read path became invisible to every other assertion in the suite - a regression there would surface as
  * an unreadable catalog rather than as a failing test. This test is what keeps it covered.
  *

@@ -553,7 +553,7 @@ public class HavingTranslatorHelper {
 	 * answering with an empty result, so the absence of an index is never taken as evidence of the misconfiguration.
 	 *
 	 * A scope in which the reference is not indexed at all is not this guard's concern - the lookups handle it on
-	 * their own, and the ones that refuse it do so with {@link io.evitadb.core.exception.ReferenceNotIndexedException},
+	 * their own, and the ones that refuse it do so with {@link ReferenceNotIndexedException},
 	 * whose message names the real problem.
 	 *
 	 * @param entitySchema    schema of the entity owning the reference
@@ -606,7 +606,7 @@ public class HavingTranslatorHelper {
 	 * carry it - narrowing the query to them with `scope(...)`, or confining the constraint to them with `inScope(...)`.
 	 *
 	 * It stays silent when the reference is indexed in none of the queried scopes, leaving that case to the
-	 * {@link io.evitadb.core.exception.ReferenceNotIndexedException} the throwing stub built by
+	 * {@link ReferenceNotIndexedException} the throwing stub built by
 	 * {@link ReferencedTypeEntityIndex#createThrowingStub} already raises. That message names the real problem -
 	 * the reference is not indexed at all - and is strictly better than the one below. A queried scope that does not
 	 * index the reference is skipped for the same reason.
@@ -804,7 +804,7 @@ public class HavingTranslatorHelper {
 	}
 
 	/**
-	 * Translates a having constraint (either {@link io.evitadb.api.query.filter.EntityHaving} or
+	 * Translates a having constraint (either {@link EntityHaving} or
 	 * {@link GroupHaving}) into a formula that selects candidate partitions during discovery or computes
 	 * owner entity primary keys for matching reference rows during row evaluation.
 	 * During reduced entity index evaluation, the nested entity filter is computed when the first eligible index

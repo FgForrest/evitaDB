@@ -32,7 +32,7 @@ import java.io.Closeable;
  * lifecycle status inspection and resource release — shared across all concrete persistence service types.
  *
  * The sealed hierarchy ensures that only the two permitted branches can extend this interface:
- * - {@link io.evitadb.spi.store.engine.EnginePersistenceService} — manages the global engine state file
+ * - {@link EnginePersistenceService} — manages the global engine state file
  * - {@link RichPersistenceService} — base for catalog and entity-collection services that store rich data structures
  *
  * Implementations are `AutoCloseable` (via `Closeable`) and should be used inside try-with-resources blocks or

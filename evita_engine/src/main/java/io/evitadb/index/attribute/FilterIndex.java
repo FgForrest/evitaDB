@@ -229,7 +229,7 @@ public abstract sealed class FilterIndex implements IndexDataStructure, WarmUpTo
 	 * # Only the bitmap is memoized, never the formula wrapping it
 	 *
 	 * A {@link Formula} node carries **per-query** state:
-	 * {@link io.evitadb.core.query.algebra.AbstractFormula#initialize(io.evitadb.core.query.QueryExecutionContext)}
+	 * {@link AbstractFormula#initialize(io.evitadb.core.query.QueryExecutionContext)}
 	 * writes the executing query's context onto every node of the plan it is part of, and that context transitively
 	 * reaches the {@link io.evitadb.api.EvitaSessionContract} and the entire catalog generation the query ran
 	 * against. A formula held for the lifetime of this index would therefore pin the first session that ever used

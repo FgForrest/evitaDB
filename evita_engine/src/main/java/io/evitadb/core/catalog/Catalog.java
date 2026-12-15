@@ -1593,7 +1593,7 @@ public final class Catalog
 	 * Waits for commits in progress to finish live-view notification before a catalog handover. The contract is that
 	 * of {@link TransactionManager#waitUntilPipelineDrained()}.
 	 *
-	 * @throws io.evitadb.api.exception.TransactionTimedOutException when the commits outlast the bounded wait
+	 * @throws TransactionTimedOutException when the commits outlast the bounded wait
 	 * @throws TransactionException when the pipeline is suspended with commits still behind it
 	 */
 	public void waitUntilPipelineDrained() {
@@ -1769,7 +1769,7 @@ public final class Catalog
 	 *                                      publishing anything - even once the deactivation that failure scheduled
 	 *                                      has terminated it
 	 * @throws InstanceTerminatedException  when the termination of this instance has begun and nothing bars it
-	 * @throws io.evitadb.exception.EvitaInvalidUsageException
+	 * @throws EvitaInvalidUsageException
 	 *                                      when this catalog is already alive, or another `goLive` call is in
 	 *                                      progress on it
 	 */

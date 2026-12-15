@@ -37,6 +37,7 @@ import org.junit.platform.launcher.TestExecutionListener;
 import org.junit.platform.launcher.TestIdentifier;
 import org.junit.platform.launcher.TestPlan;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Map.Entry;
@@ -195,7 +196,7 @@ public class CleaningTestExecutionListener implements TestExecutionListener, Evi
 		final Path[] survivors = EvitaTestSupport.ALLOCATED_TEST_PATHS.toArray(new Path[0]);
 		EvitaTestSupport.ALLOCATED_TEST_PATHS.clear();
 		for (final Path path : survivors) {
-			final java.io.File file = path.toFile();
+			final File file = path.toFile();
 			if (!file.exists()) {
 				continue;
 			}

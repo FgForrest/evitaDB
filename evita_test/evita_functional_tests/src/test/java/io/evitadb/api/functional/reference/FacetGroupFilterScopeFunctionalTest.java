@@ -23,6 +23,7 @@
 
 package io.evitadb.api.functional.reference;
 
+import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.filter.FilterGroupBy;
@@ -36,6 +37,7 @@ import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.FacetSummary;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.core.Evita;
+import io.evitadb.core.exception.AttributeNotFilterableException;
 import io.evitadb.dataType.Scope;
 import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
@@ -49,8 +51,10 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import javax.annotation.Nonnull;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.BiFunction;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static io.evitadb.api.query.Query.query;
@@ -112,7 +116,7 @@ public class FacetGroupFilterScopeFunctionalTest {
 	}
 
 	private static void upsertProduct(
-		@Nonnull io.evitadb.api.EvitaSessionContract session, int pk, @Nonnull int... tags
+		@Nonnull EvitaSessionContract session, int pk, @Nonnull int... tags
 	) {
 		final var product = session.createNewEntity("Product", pk);
 		for (final int tag : tags) {
@@ -155,7 +159,7 @@ public class FacetGroupFilterScopeFunctionalTest {
 
 	/** Returns the groups a filter naming the scope can select: the live ones 1 and 2, the archived 3. */
 	private static int[] groupsOf(@Nonnull Scope... scopes) {
-		return Stream.of(scopes).flatMapToInt(it -> it == Scope.LIVE ? java.util.stream.IntStream.of(1, 2) : java.util.stream.IntStream.of(3)).toArray();
+		return Stream.of(scopes).flatMapToInt(it -> it == Scope.LIVE ? IntStream.of(1, 2) : IntStream.of(3)).toArray();
 	}
 
 	@Nested
@@ -184,7 +188,7 @@ public class FacetGroupFilterScopeFunctionalTest {
 						);
 						assertEquals(
 							oracle, named,
-							relation + " " + level + " select " + java.util.Arrays.toString(selection) + " scope " + List.of(scopes)
+							relation + " " + level + " select " + Arrays.toString(selection) + " scope " + List.of(scopes)
 						);
 					}
 				}
@@ -230,8 +234,8 @@ public class FacetGroupFilterScopeFunctionalTest {
 		@UseDataSet(DATA_SET)
 		@DisplayName("Refuse a live-only attribute when the archived scope is named")
 		void shouldRefuseLiveOnlyAttributeWhenArchivedScopeIsNamed(@Nonnull Evita evita) {
-			final io.evitadb.core.exception.AttributeNotFilterableException error = assertThrows(
-				io.evitadb.core.exception.AttributeNotFilterableException.class,
+			final AttributeNotFilterableException error = assertThrows(
+				AttributeNotFilterableException.class,
 				() -> run(
 					evita, select(31, 32),
 					facetGroupsConjunction("tags", filterBy(scope(Scope.ARCHIVED), attributeEquals("op", "AND")))
@@ -239,14 +243,14 @@ public class FacetGroupFilterScopeFunctionalTest {
 			);
 			assertTrue(error.getMessage().contains("\"unique\" in scope `ARCHIVED` and cannot be filtered by"), error.getMessage());
 			assertThrows(
-				io.evitadb.core.exception.AttributeNotFilterableException.class,
+				AttributeNotFilterableException.class,
 				() -> run(
 					evita, select(31, 32),
 					facetGroupsConjunction("tags", filterBy(scope(BOTH), attributeEquals("op", "AND")))
 				)
 			);
 			assertThrows(
-				io.evitadb.core.exception.AttributeNotFilterableException.class,
+				AttributeNotFilterableException.class,
 				() -> run(evita, select(31, 32), facetGroupsConjunction("tags", filterBy(attributeEquals("op", "AND"))))
 			);
 		}

@@ -52,6 +52,7 @@ import io.evitadb.api.requestResponse.cdc.ChangeCapturePublisher;
 import io.evitadb.api.requestResponse.cdc.ChangeSystemCapture;
 import io.evitadb.api.requestResponse.cdc.ChangeSystemCaptureRequest;
 import io.evitadb.api.requestResponse.cdc.HostSystemEvent;
+import io.evitadb.api.requestResponse.cdc.HostSystemEvent.CatalogInstalledIntoLiveView;
 import io.evitadb.api.requestResponse.data.DevelopmentConstants;
 import io.evitadb.api.requestResponse.mutation.EngineMutation;
 import io.evitadb.api.requestResponse.progress.Progress;
@@ -210,7 +211,7 @@ public final class Evita implements EvitaContract {
 	private final CacheSupervisor cacheSupervisor;
 	/**
 	 * Task that ensures that no inactive session is kept after
-	 * {@link io.evitadb.api.configuration.ServerOptions#closeSessionsAfterSecondsOfInactivity()} inactivity timeout.
+	 * {@link ServerOptions#closeSessionsAfterSecondsOfInactivity()} inactivity timeout.
 	 */
 	@SuppressWarnings({"FieldCanBeLocal", "unused"})
 	private final SessionKiller sessionKiller;
@@ -692,7 +693,7 @@ public final class Evita implements EvitaContract {
 	 * **Two-phase boot contract.** This method is the second phase of the boot sequence: it
 	 * must be called *after* any host-level observers (external API providers, change-capture
 	 * subscribers, etc.) have attached to the system CDC stream. Once invoked, host events
-	 * such as {@link io.evitadb.api.requestResponse.cdc.HostSystemEvent.CatalogInstalledIntoLiveView}
+	 * such as {@link CatalogInstalledIntoLiveView}
 	 * begin firing as catalogs settle into the live view; subscribers attached before this call
 	 * are guaranteed to receive every event.
 	 *
@@ -908,8 +909,8 @@ public final class Evita implements EvitaContract {
 	 * interval: the target may be dropped, replaced, or - if it was free - taken. Replacing on the name alone
 	 * would then discard a catalog nobody asked to be discarded, and report success.
 	 *
-	 * Deliberately absent from {@link io.evitadb.api.EvitaContract}: an expectation is stated in terms of
-	 * {@link io.evitadb.spi.store.engine.model.CatalogFolderId}, which is the engine's private way of telling one
+	 * Deliberately absent from {@link EvitaContract}: an expectation is stated in terms of
+	 * {@link CatalogFolderId}, which is the engine's private way of telling one
 	 * incarnation of a name from another, and it is only meaningful within the process that captured it. See
 	 * {@link EngineMutationPrecondition} for why the token is the identity used and what bounds that carries.
 	 *
@@ -1196,7 +1197,7 @@ public final class Evita implements EvitaContract {
 	 * the engine to the given version. The stream goes through all the mutations in this transaction and continues
 	 * forward with next transaction after that until the end of the WAL.
 	 *
-	 * BEWARE! Stream implements {@link java.io.Closeable} and needs to be closed to release resources.
+	 * BEWARE! Stream implements {@link Closeable} and needs to be closed to release resources.
 	 *
 	 * @param version version of the engine to start the stream with
 	 * @return a stream containing committed mutations
@@ -1212,7 +1213,7 @@ public final class Evita implements EvitaContract {
 	 * `requestedVersion` surfaces as an exception instead of an exhausted stream, and no transaction past it is
 	 * delivered.
 	 *
-	 * BEWARE! Stream implements {@link java.io.Closeable} and needs to be closed to release resources.
+	 * BEWARE! Stream implements {@link Closeable} and needs to be closed to release resources.
 	 *
 	 * @param startVersion     version of the engine to start the stream with
 	 * @param requestedVersion the version the stream must reach, and does not pass
@@ -1249,7 +1250,7 @@ public final class Evita implements EvitaContract {
 	 * the engine to the given version. The stream goes through all the mutations in this transaction from last to
 	 * first one and continues backward with previous transaction after that until the beginning of the WAL.
 	 *
-	 * BEWARE! Stream implements {@link java.io.Closeable} and needs to be closed to release resources.
+	 * BEWARE! Stream implements {@link Closeable} and needs to be closed to release resources.
 	 *
 	 * @param version version of the engine to start the stream with, if null is provided the stream will start
 	 *                with the last committed transaction
@@ -1370,7 +1371,7 @@ public final class Evita implements EvitaContract {
 	 * engine shuts down, open subscriptions end with `onComplete` **without** a final item - a subscriber that saw no
 	 * finished item before `onComplete` must treat the outcome as unknown. The outcome of a finished operation is
 	 * retained only for a limited time - see
-	 * {@link io.evitadb.api.configuration.ServerOptions#engineMutationProgressRetentionInSeconds()} - and in memory
+	 * {@link ServerOptions#engineMutationProgressRetentionInSeconds()} - and in memory
 	 * only.
 	 *
 	 * The method is server-side only and therefore not part of {@link EvitaContract}.

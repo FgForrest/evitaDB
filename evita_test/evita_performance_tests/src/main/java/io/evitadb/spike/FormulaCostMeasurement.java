@@ -52,6 +52,7 @@ import io.evitadb.spike.mock.InnerRecordIdsWithPriceRecordsRecordState;
 import io.evitadb.spike.mock.IntegerBitmapState;
 import io.evitadb.spike.mock.PriceBucketRecordState;
 import io.evitadb.spike.mock.PriceIdsWithPriceRecordsRecordState;
+import org.openjdk.jmh.Main;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -118,7 +119,7 @@ import java.util.concurrent.TimeUnit;
 public class FormulaCostMeasurement {
 
 	public static void main(String[] args) throws Exception {
-		org.openjdk.jmh.Main.main(args);
+		Main.main(args);
 	}
 
 	/**

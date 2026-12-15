@@ -39,6 +39,7 @@ import io.evitadb.index.range.RangePoint;
 import io.evitadb.roaringbitmap.IntIterator;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.roaringbitmap.RoaringBitmapWriter;
+import org.openjdk.jmh.Main;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -111,7 +112,7 @@ import java.util.concurrent.TimeUnit;
 public class RangeQueryBenchmark {
 
 	public static void main(String[] args) throws Exception {
-		org.openjdk.jmh.Main.main(args);
+		Main.main(args);
 	}
 
 	/* ========================================================================================== enveloping */

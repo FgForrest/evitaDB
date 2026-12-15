@@ -60,6 +60,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 /**
  * JMH state for {@link OffsetIndexCompactionBenchmark}.
@@ -399,7 +400,7 @@ public class OffsetIndexCompactionBenchmarkState {
 		}
 		// Files.walk holds an open DirectoryStream; close it via try-with-resources so the temp
 		// dir is actually deletable on platforms that lock open directory handles (Windows).
-		try (final java.util.stream.Stream<Path> walk = Files.walk(root)) {
+		try (final Stream<Path> walk = Files.walk(root)) {
 			walk.sorted((a, b) -> b.getNameCount() - a.getNameCount())
 				.forEach(p -> {
 					try {

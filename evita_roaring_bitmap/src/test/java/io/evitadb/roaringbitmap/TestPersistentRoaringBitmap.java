@@ -2393,7 +2393,7 @@ public class TestPersistentRoaringBitmap {
 			assertArrayEquals(oracle.toArray(), shifted.toArray());
 			// ...and was a genuine mutation, not a no-op.
 			assertFalse(
-				java.util.Arrays.equals(expectedBase, shifted.toArray()),
+				Arrays.equals(expectedBase, shifted.toArray()),
 				"in-place mutation should have changed the shifted bitmap"
 			);
 
@@ -3873,7 +3873,7 @@ public class TestPersistentRoaringBitmap {
 						dat[j] = rng.nextInt(8) << 16 | rng.nextInt(2000);
 					}
 					// addN requires sorted input
-					java.util.Arrays.sort(dat);
+					Arrays.sort(dat);
 					reference.addN(dat, 0, dat.length);
 					cow.addN(dat, 0, dat.length);
 					break;

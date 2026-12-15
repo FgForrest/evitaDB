@@ -55,10 +55,10 @@ import java.io.Serializable;
  *
  * **Constraint classification:**
  *
- * - Implements {@link io.evitadb.api.query.FilterConstraint} - usable in filterBy clauses
+ * - Implements {@link FilterConstraint} - usable in filterBy clauses
  * - Implements {@link io.evitadb.api.query.AttributeConstraint} - operates on named attributes
- * - Supported in: {@link io.evitadb.api.query.descriptor.ConstraintDomain#ENTITY}, {@link io.evitadb.api.query.descriptor.ConstraintDomain#REFERENCE},
- *   {@link io.evitadb.api.query.descriptor.ConstraintDomain#INLINE_REFERENCE}
+ * - Supported in: {@link ConstraintDomain#ENTITY}, {@link ConstraintDomain#REFERENCE},
+ *   {@link ConstraintDomain#INLINE_REFERENCE}
  *
  * **Array attribute handling:**
  *

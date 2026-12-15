@@ -46,7 +46,7 @@ import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.test.TestTags.ORDER;
 
 /**
- * Tests for {@link io.evitadb.externalApi.rest.api.catalog.dataApi.resolver.constraint.OrderConstraintResolver}.
+ * Tests for {@link OrderConstraintResolver}.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2022
  */
@@ -56,7 +56,7 @@ import static io.evitadb.test.TestTags.ORDER;
 @Tag(ORDER)
 class OrderConstraintResolverTest extends AbstractConstraintResolverTest {
 
-	private io.evitadb.externalApi.rest.api.catalog.dataApi.resolver.constraint.OrderConstraintResolver resolver;
+	private OrderConstraintResolver resolver;
 
 	@BeforeEach
 	void init() {

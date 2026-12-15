@@ -28,8 +28,11 @@ import io.evitadb.core.query.algebra.base.OrFormula;
 import io.evitadb.core.query.algebra.identity.IdentityToken;
 import io.evitadb.core.query.algebra.identity.TokenList;
 import io.evitadb.index.bitmap.BaseBitmap;
+import io.evitadb.index.bitmap.Bitmap;
+import io.evitadb.index.bitmap.TransactionalBitmap;
 
 import javax.annotation.Nonnull;
+import java.util.Arrays;
 
 /**
  * Formula operands shared by the identity fixtures of unrelated holders: an exact leaf, a leaf whose content exceeds
@@ -62,8 +65,8 @@ public final class FormulaIdentityFixtureSupport {
 	/** Builds exact ordered producer operands above the admission limit. */
 	@Nonnull
 	public static OrFormula oversizedFormula() {
-		final io.evitadb.index.bitmap.Bitmap[] bitmaps = new io.evitadb.index.bitmap.Bitmap[TokenList.CAP + 1];
-		java.util.Arrays.fill(bitmaps, new io.evitadb.index.bitmap.TransactionalBitmap(new BaseBitmap(1)));
+		final Bitmap[] bitmaps = new Bitmap[TokenList.CAP + 1];
+		Arrays.fill(bitmaps, new TransactionalBitmap(new BaseBitmap(1)));
 		return new OrFormula(bitmaps);
 	}
 }

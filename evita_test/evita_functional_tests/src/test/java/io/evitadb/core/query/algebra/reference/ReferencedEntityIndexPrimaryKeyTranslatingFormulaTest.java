@@ -53,6 +53,7 @@ import org.mockito.MockedStatic;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.util.Arrays;
 import java.util.Optional;
 import java.util.function.UnaryOperator;
 
@@ -532,7 +533,7 @@ class ReferencedEntityIndexPrimaryKeyTranslatingFormulaTest {
 			final ReferencedEntityIndexPrimaryKeyTranslatingFormula absent =
 				ReferencedEntityIndexPrimaryKeyTranslatingFormulaIdentityFixture.managed(index, false);
 			final long[] minusOne = new long[Scope.values().length];
-			java.util.Arrays.fill(minusOne, -1L);
+			Arrays.fill(minusOne, -1L);
 			final ReferencedEntityIndexPrimaryKeyTranslatingFormula legal =
 				ReferencedEntityIndexPrimaryKeyTranslatingFormulaIdentityFixture.internal(minusOne, index, null);
 			assertNotEquals(absent.getKey(), legal.getKey());

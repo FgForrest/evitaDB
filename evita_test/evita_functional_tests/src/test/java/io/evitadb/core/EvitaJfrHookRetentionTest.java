@@ -48,7 +48,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
  * it registered, and nothing else retains it either.
  *
  * The hooks are why this needs a test of its own rather than a line in an existing one.
- * {@link jdk.jfr.FlightRecorder#addPeriodicEvent(java.lang.Class, Runnable)} files a hook in a registry that lives
+ * {@link jdk.jfr.FlightRecorder#addPeriodicEvent(Class, Runnable)} files a hook in a registry that lives
  * for the whole JVM, and almost every hook this engine registers captures the engine (or one of its executors) in
  * order to read statistics off it. That registry is a static of the JDK, so a hook left in it is a GC root: an
  * engine that has closed every executor, terminated every catalog and released every buffer still cannot be

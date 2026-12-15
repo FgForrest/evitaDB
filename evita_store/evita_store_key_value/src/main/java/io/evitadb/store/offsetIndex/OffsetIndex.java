@@ -285,7 +285,7 @@ public class OffsetIndex {
 	private volatile OffsetIndexDescriptor fileOffsetDescriptor;
 	/**
 	 * Lazily cached read-only view over the current
-	 * {@link io.evitadb.spi.store.catalog.persistence.storageParts.compressor.ReadWriteKeyCompressor} held by
+	 * {@link ReadWriteKeyCompressor} held by
 	 * {@link #fileOffsetDescriptor}. The view delegates all read-only methods directly to the live write compressor
 	 * while preventing mutation via {@link KeyCompressor#getId(Comparable)}. This field is reset to {@code null}
 	 * whenever {@link #fileOffsetDescriptor} is reassigned. That reset is belt-and-braces rather than a correctness
@@ -626,7 +626,7 @@ public class OffsetIndex {
 	 * Returns the **live** index of compressed keys.
 	 *
 	 * The compressor does **not** synchronize this access - see the class JavaDoc of
-	 * {@link io.evitadb.spi.store.catalog.persistence.storageParts.compressor.ReadWriteKeyCompressor} for which half
+	 * {@link ReadWriteKeyCompressor} for which half
 	 * of its API is self-synchronized and which half is the caller's responsibility. Every mint originates inside an
 	 * `executeWithWriteAccess` session opened by this class, so a live view is coherent exactly as long as the caller
 	 * consumes it outside such a session or from within one. Callers that retain the map past their own consumption

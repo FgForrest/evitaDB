@@ -57,6 +57,7 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.index.ReferenceName
 import io.evitadb.core.buffer.TrappedChanges;
 import io.evitadb.spi.store.catalog.persistence.storageParts.StoragePart;
 
+import java.util.Collections;
 import java.util.Iterator;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.UniqueIndexStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.schema.EntitySchemaStoragePart;
@@ -199,7 +200,7 @@ public interface Migration_2025_6 {
 					);
 					referencedEntityIdToReducedEntityIndexPrimaryKey.computeIfAbsent(
 						referenceKey.referenceName(),
-						__ -> new java.util.HashSet<>(1024)
+						__ -> new HashSet<>(1024)
 					).add(NumberUtils.pack(referenceKey.primaryKey(), indexPrimaryKey));
 					referencedEntityToIndexIdMap.put(referenceKey.primaryKey(), indexPrimaryKey);
 				}
@@ -259,7 +260,7 @@ public interface Migration_2025_6 {
 							deprecatedIndexBody.getPriceIndexes(),
 							deprecatedIndexBody.isHierarchyIndex(),
 							deprecatedIndexBody.getFacetIndexes(),
-							java.util.Collections.emptySet()
+							Collections.emptySet()
 						)
 					);
 					// persist the evicted entity-id bitmaps as the sibling part (skip empty indexes — the

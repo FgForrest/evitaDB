@@ -1868,7 +1868,7 @@ public class HierarchyIndex
 
 	/**
 	 * Creates a {@link TraverserFactory} that produces child-visiting {@link Runnable} lambdas for
-	 * use in hierarchy traversal. The factory uses an {@link java.util.concurrent.atomic.AtomicReference}
+	 * use in hierarchy traversal. The factory uses an {@link AtomicReference}
 	 * to hold a reference to itself, enabling the produced runnables to recursively create runnables
 	 * for the next depth level without explicit recursion — each runnable retrieves the factory from
 	 * the holder at call time to generate the traversal continuation for its own children.

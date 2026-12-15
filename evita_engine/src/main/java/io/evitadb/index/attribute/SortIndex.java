@@ -386,7 +386,7 @@ public abstract sealed class SortIndex
 
 	/**
 	 * Creates a normalizer if the comparator base needs canonicalization. In addition to the {@link String} /
-	 * {@link Locale} / {@link Currency} / temporal forms, a {@link java.math.BigDecimal} element is scaled to an
+	 * {@link Locale} / {@link Currency} / temporal forms, a {@link BigDecimal} element is scaled to an
 	 * order-preserving `int` using `indexedDecimalPlaces`, matching the shared filter value tree so a both-flagged
 	 * attribute's sort keys never diverge from its filter keys. The scaled-int normalizer is idempotent (an
 	 * already-scaled `Integer` and `null` pass through unchanged).
@@ -1361,7 +1361,7 @@ public abstract sealed class SortIndex
 	/**
 	 * Returns the cardinality (number of records sharing the value, always `>= 1`) of a value known to be present.
 	 * Owner mode reads its owned tree's bucket cardinality — where every present value is stored explicitly, so an absent
-	 * value is a broken invariant and throws {@link io.evitadb.exception.GenericEvitaInternalError}. View mode reads the
+	 * value is a broken invariant and throws {@link GenericEvitaInternalError}. View mode reads the
 	 * shared inverted index in its pre-mutation state (the SORT block runs before the FILTER block updates the shared
 	 * tree), so the value may legitimately not be reflected there yet and the cardinality is floored to `1`.
 	 *
@@ -1700,7 +1700,7 @@ public abstract sealed class SortIndex
 		 * Ordering is element-wise with `null` first, falling back to array length. That is a total order across the
 		 * values of any single compound, because they all share the element types declared by the comparator base. It
 		 * is intentionally NOT consistent with {@link #equals(Object)} for element types whose own `compareTo`
-		 * disagrees with `equals` ({@link java.math.BigDecimal} scale, for one); {@link java.util.HashMap} tolerates
+		 * disagrees with `equals` ({@link BigDecimal} scale, for one); {@link java.util.HashMap} tolerates
 		 * that, resolving identity through `equals` and ties through its own fallback ordering.
 		 */
 		@Override

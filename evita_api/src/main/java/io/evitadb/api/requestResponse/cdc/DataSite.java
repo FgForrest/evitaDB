@@ -32,6 +32,7 @@ import io.evitadb.utils.Assert;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.Arrays;
+import java.util.Objects;
 
 /**
  * Record describing the location and form of the CDC event in the evitaDB that should be captured.
@@ -207,8 +208,8 @@ public record DataSite(
 	public boolean equals(Object o) {
 		if (!(o instanceof DataSite that)) return false;
 
-		return java.util.Objects.equals(this.entityType, that.entityType) &&
-			java.util.Objects.equals(this.entityPrimaryKey, that.entityPrimaryKey) &&
+		return Objects.equals(this.entityType, that.entityType) &&
+			Objects.equals(this.entityPrimaryKey, that.entityPrimaryKey) &&
 			Arrays.equals(this.operation, that.operation) &&
 			Arrays.equals(this.containerType, that.containerType) &&
 			Arrays.equals(this.containerName, that.containerName);
@@ -216,8 +217,8 @@ public record DataSite(
 
 	@Override
 	public int hashCode() {
-		int result = java.util.Objects.hashCode(this.entityType);
-		result = 31 * result + java.util.Objects.hashCode(this.entityPrimaryKey);
+		int result = Objects.hashCode(this.entityType);
+		result = 31 * result + Objects.hashCode(this.entityPrimaryKey);
 		result = 31 * result + Arrays.hashCode(this.operation);
 		result = 31 * result + Arrays.hashCode(this.containerType);
 		result = 31 * result + Arrays.hashCode(this.containerName);

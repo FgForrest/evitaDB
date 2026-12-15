@@ -65,7 +65,7 @@ import static io.evitadb.api.query.QueryConstraints.attributeContent;
  *
  * A translator of an attribute constraint that is no test of a single value (`attributeIs` asks whether a value
  * exists at all) does not implement it - the exceptions are named by the invariant
- * {@link io.evitadb.core.query.filter.FilterByVisitor} checks when it is loaded.
+ * {@link FilterByVisitor} checks when it is loaded.
  *
  * @param <T> the translated constraint
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026

@@ -29,6 +29,7 @@ import io.evitadb.api.proxy.WithEntityContract;
 import io.evitadb.api.query.Constraint;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.RequireConstraint;
+import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.query.require.DebugMode;
 import io.evitadb.api.query.require.EntityContentRequire;
 import io.evitadb.api.query.require.EntityFetch;
@@ -75,6 +76,7 @@ import io.evitadb.core.query.algebra.utils.visitor.FormulaFinder;
 import io.evitadb.core.query.extraResult.CacheableEvitaResponseExtraResultComputer;
 import io.evitadb.core.query.extraResult.EvitaResponseExtraResultComputer;
 import io.evitadb.core.query.indexSelection.IndexSelectionVisitor;
+import io.evitadb.core.query.indexSelection.TargetIndexes;
 import io.evitadb.core.session.EvitaInternalSessionContract;
 import io.evitadb.dataType.PaginatedList;
 import io.evitadb.dataType.Scope;
@@ -688,10 +690,10 @@ class FormulaSharingDifferentialTest implements EvitaTestSupport {
 				assertContentDifference(
 					fetchBody(session, entityFetch(namedReferences("selection", "categories",
 						new RequireConstraint[0], orderBy(entityPrimaryKeyNatural(
-							io.evitadb.api.query.order.OrderDirection.ASC))))).orElseThrow(),
+							OrderDirection.ASC))))).orElseThrow(),
 					fetchBody(session, entityFetch(namedReferences("selection", "categories",
 						new RequireConstraint[0], orderBy(entityPrimaryKeyNatural(
-							io.evitadb.api.query.order.OrderDirection.DESC))))).orElseThrow());
+							OrderDirection.DESC))))).orElseThrow());
 				assertContentDifference(
 					fetchBody(session, entityFetch(namedReferences("selection", "categories", new RequireConstraint[]{
 						entityFetch(referenceContent("target"))}))).orElseThrow(),
@@ -1047,7 +1049,7 @@ class FormulaSharingDifferentialTest implements EvitaTestSupport {
 				final IndexSelectionVisitor visitor = new IndexSelectionVisitor(context);
 				context.getFilterBy().accept(visitor);
 				assertTrue(visitor.getTargetIndexes().stream()
-					.filter(io.evitadb.core.query.indexSelection.TargetIndexes::isEligibleForSeparateQueryPlan)
+					.filter(TargetIndexes::isEligibleForSeparateQueryPlan)
 					.count() > 1,
 					"Alternative verification must compare multiple plans");
 			});

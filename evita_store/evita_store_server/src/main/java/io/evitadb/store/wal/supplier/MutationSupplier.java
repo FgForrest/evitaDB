@@ -71,7 +71,7 @@ import java.util.function.IntFunction;
  * **Which exception depends on who named the version**, not on what the log looks like: see
  * {@link #missingBoundedVersion(String, String)}. A bound the engine chose for itself is one it has already
  * observed to be durable, so its absence is a {@link WriteAheadLogCorruptedException}; a bound that arrived from
- * a client is an {@link io.evitadb.exception.EvitaInvalidUsageException}, because nobody promised it and no
+ * a client is an {@link EvitaInvalidUsageException}, because nobody promised it and no
  * operator can act on it.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2024

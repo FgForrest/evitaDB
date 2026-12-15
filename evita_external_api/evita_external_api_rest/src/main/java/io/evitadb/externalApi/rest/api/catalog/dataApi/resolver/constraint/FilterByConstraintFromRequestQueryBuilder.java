@@ -62,7 +62,7 @@ import static io.evitadb.externalApi.api.ExternalApiNamingConventions.ARGUMENT_N
 import static io.evitadb.utils.CollectionUtils.createHashMap;
 
 /**
- * Creates {@link io.evitadb.api.query.filter.FilterBy} constraint for Evita query from request parameters.
+ * Creates {@link FilterBy} constraint for Evita query from request parameters.
  *
  * @author Martin Veska (veska@fg.cz), FG Forrest a.s. (c) 2022
  */
