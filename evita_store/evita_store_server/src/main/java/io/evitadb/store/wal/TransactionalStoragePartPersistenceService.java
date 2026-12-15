@@ -97,6 +97,13 @@ public class TransactionalStoragePartPersistenceService implements StoragePartPe
 	 */
 	private final Set<RecordKey> removedStoragePartKeys = new HashSet<>(64);
 	/**
+	 * Set of {@link RecordKey record keys} the transactional {@link #offsetIndex} currently holds. A storage part
+	 * changed in the transaction is present in both the {@link #offsetIndex} and the {@link #delegate}, and the keys
+	 * are needed to count it only once. The index cannot provide them itself: {@link OffsetIndex#getEntries()} lists
+	 * flushed entries only, and nothing is flushed before the transaction ends.
+	 */
+	private final Set<RecordKey> writtenStoragePartKeys = new HashSet<>(64);
+	/**
 	 * Lazily initialized read-only key compressor that aggregates keys from both the transactional
 	 * {@link #offsetIndex} and the {@link #delegate}. Cached after first access to avoid repeated allocations.
 	 */
@@ -191,10 +198,12 @@ public class TransactionalStoragePartPersistenceService implements StoragePartPe
 	public <T extends StoragePart> long putStoragePart(long catalogVersion, @Nonnull T container) {
 		// put into tx offset index
 		final long storagePartPk = this.offsetIndex.put(catalogVersion, container);
-		// delete from removed keys (if present)
-		this.removedStoragePartKeys.remove(
-			new RecordKey(this.offsetIndex.getIdForRecordType(container.getClass()), storagePartPk)
+		final RecordKey recordKey = new RecordKey(
+			this.offsetIndex.getIdForRecordType(container.getClass()), storagePartPk
 		);
+		this.writtenStoragePartKeys.add(recordKey);
+		// delete from removed keys (if present)
+		this.removedStoragePartKeys.remove(recordKey);
 		return storagePartPk;
 	}
 
@@ -207,6 +216,9 @@ public class TransactionalStoragePartPersistenceService implements StoragePartPe
 				this.removedStoragePartKeys.add(new RecordKey(this.offsetIndex.getIdForRecordType(containerType), storagePartPk));
 			}
 			if (addedLayerContains) {
+				this.writtenStoragePartKeys.remove(
+					new RecordKey(this.offsetIndex.getIdForRecordType(containerType), storagePartPk)
+				);
 				return this.offsetIndex.remove(catalogVersion, storagePartPk, containerType);
 			}
 			return true;
@@ -252,9 +264,25 @@ public class TransactionalStoragePartPersistenceService implements StoragePartPe
 	@Override
 	public <T extends StoragePart> int countStorageParts(long catalogVersion, @Nonnull Class<T> containerType) {
 		final byte recType = this.offsetIndex.getIdForRecordType(containerType);
-		// this is going to be slow, but it's not used in production scenarios
-		return this.offsetIndex.count(catalogVersion, containerType) + this.delegate.countStorageParts(catalogVersion, containerType) -
-			((int) this.removedStoragePartKeys.stream().filter(it -> it.recordType() == recType).count());
+		// this is slow, because it walks the keys the transaction has touched. A session asking for the size of an
+		// entity collection it is changing ends up here
+		int count = this.offsetIndex.count(catalogVersion, containerType) +
+			this.delegate.countStorageParts(catalogVersion, containerType);
+		for (final RecordKey removedKey : this.removedStoragePartKeys) {
+			if (removedKey.recordType() == recType) {
+				count--;
+			}
+		}
+		for (final RecordKey writtenKey : this.writtenStoragePartKeys) {
+			// a part that only replaces the one in the delegate has been counted in both layers
+			if (
+				writtenKey.recordType() == recType &&
+					this.delegate.containsStoragePart(catalogVersion, writtenKey.primaryKey(), containerType)
+			) {
+				count--;
+			}
+		}
+		return count;
 	}
 
 	@Nonnull
