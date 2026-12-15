@@ -33,6 +33,7 @@ import io.evitadb.dataType.Predecessor;
 import io.evitadb.dataType.Range;
 import io.evitadb.dataType.ReferencedEntityPredecessor;
 import io.evitadb.dataType.ShortNumberRange;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.externalApi.api.model.PropertyDescriptor;
 import io.evitadb.externalApi.dataType.Any;
 import io.evitadb.utils.Assert;
@@ -99,18 +100,51 @@ public class Input {
 		return (T) this.context.get(key);
 	}
 
+	/**
+	 * Reads the whole mutation value without converting it.
+	 *
+	 * @param <T> expected type of the raw input
+	 * @return the supplied value, or an empty optional for a null input
+	 */
 	@Nonnull
-	public <T> T getRequiredValue() {
-		assertMutationObjectNonNull();
-		//noinspection unchecked,DataFlowIssue
-		return (T) this.inputMutationObject;
+	@SuppressWarnings("unchecked")
+	public <T> Optional<T> getOptionalValue() {
+		return Optional.ofNullable((T) this.inputMutationObject);
 	}
 
+	/**
+	 * Converts the whole mutation value to the requested type when present.
+	 *
+	 * @param targetType type to convert the input to
+	 * @param <T> type of the converted value
+	 * @return the converted value, or an empty optional for a null input
+	 */
+	@Nonnull
+	public <T extends Serializable> Optional<T> getOptionalValue(@Nonnull Class<T> targetType) {
+		return getOptionalValue().map(value -> toTargetType(value, targetType));
+	}
+
+	/**
+	 * Reads the whole mutation value and rejects a null input.
+	 *
+	 * @param <T> expected type of the raw input
+	 * @return the supplied value
+	 */
+	@Nonnull
+	public <T> T getRequiredValue() {
+		return this.<T>getOptionalValue().orElseThrow(this::missingMutationObject);
+	}
+
+	/**
+	 * Converts the whole mutation value and rejects a null input.
+	 *
+	 * @param targetType type to convert the input to
+	 * @param <T> type of the converted value
+	 * @return the converted value
+	 */
 	@Nonnull
 	public <T extends Serializable> T getRequiredValue(@Nonnull Class<T> targetType) {
-		assertMutationObjectNonNull();
-		//noinspection DataFlowIssue
-		return toTargetType(this.inputMutationObject, targetType);
+		return getOptionalValue(targetType).orElseThrow(this::missingMutationObject);
 	}
 
 	/**
@@ -472,15 +506,16 @@ public class Input {
 			.toArray(size -> (T[]) Array.newInstance(componentType, size));
 	}
 
-	private void assertMutationObjectNonNull() {
-		Assert.isTrue(
-			this.inputMutationObject != null,
-			() -> this.exceptionFactory.createInvalidArgumentException("Expected non-null mutation object.")
-		);
+	/**
+	 * @return the API-specific error for a missing mutation value
+	 */
+	@Nonnull
+	private EvitaInvalidUsageException missingMutationObject() {
+		return this.exceptionFactory.createInvalidArgumentException("Expected non-null mutation object.");
 	}
 
 	private void assertMutationObjectIsObject() {
-		assertMutationObjectNonNull();
+		Assert.isTrue(this.inputMutationObject != null, this::missingMutationObject);
 		Assert.isTrue(
 			this.inputMutationObject instanceof Map<?, ?>,
 			() -> this.exceptionFactory.createInvalidArgumentException(

@@ -52,6 +52,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Stream;
 
 import static io.evitadb.test.TestTags.DATA_TYPE;
@@ -189,6 +190,40 @@ class InputTest {
 				Collections.emptyMap()
 			);
 			return (Range<?>) input.getRequiredProperty(PROPERTY, (Class) type);
+		}
+	}
+
+	/** Reads a mutation value directly, without a containing property. */
+	@Nested
+	@DisplayName("Whole mutation value")
+	class MutationValues {
+
+		/** A missing value is valid only for optional reads. */
+		@Test
+		@DisplayName("A null value gives an empty optional and fails a required read")
+		void shouldReturnEmptyOnlyForOptionalReadsWhenValueIsNull() {
+			final Input input = new Input(
+				"testMutation", null, TestMutationResolvingExceptionFactory.INSTANCE, Map.of()
+			);
+
+			assertEquals(Optional.empty(), input.getOptionalValue());
+			assertEquals(Optional.empty(), input.getOptionalValue(Predecessor.class));
+			assertThrows(EvitaInvalidUsageException.class, () -> input.getRequiredValue());
+			assertThrows(EvitaInvalidUsageException.class, () -> input.getRequiredValue(Predecessor.class));
+		}
+
+		/** Only a typed read converts a predecessor primary key. */
+		@Test
+		@DisplayName("Raw and converted values agree across optional and required reads")
+		void shouldConvertOnlyTypedReadsWhenValueIsPresent() {
+			final Input input = new Input(
+				"testMutation", 42, TestMutationResolvingExceptionFactory.INSTANCE, Map.of()
+			);
+
+			assertEquals(Optional.of(42), input.getOptionalValue());
+			assertEquals(Optional.of(new Predecessor(42)), input.getOptionalValue(Predecessor.class));
+			assertEquals(42, input.<Integer>getRequiredValue());
+			assertEquals(new Predecessor(42), input.getRequiredValue(Predecessor.class));
 		}
 	}
 
