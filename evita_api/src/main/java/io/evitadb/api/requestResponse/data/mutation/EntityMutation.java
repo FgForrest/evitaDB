@@ -40,7 +40,6 @@ import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaEditor.EntitySchemaBuilder;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
-import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.SealedCatalogSchema;
 import io.evitadb.api.requestResponse.schema.SealedEntitySchema;
 import io.evitadb.api.requestResponse.schema.mutation.LocalEntitySchemaMutation;
@@ -76,7 +75,7 @@ public non-sealed interface EntityMutation extends CatalogBoundMutation {
 	 *
 	 * Because there may be multiple mutations that target the same schema settings, concept of skipToken is introduced
 	 * that allows repeated schema checks to be skipped. Attribute and associated data upserts verify every value,
-	 * including mutations that share the same token. A repeated insert of a non-reflected reference is verified again
+	 * including mutations that share the same token. A repeated reference insert is verified again
 	 * when it requests a wider cardinality than the current schema.
 	 *
 	 * @param catalogSchema the catalog schema used for validation
@@ -106,8 +105,7 @@ public non-sealed interface EntityMutation extends CatalogBoundMutation {
 					if (requested != null) {
 						final ReferenceSchemaContract referenceSchema = entitySchemaBuilder
 							.getReferenceOrThrowException(insert.getReferenceKey().referenceName());
-						if (!(referenceSchema instanceof ReflectedReferenceSchemaContract) &&
-							requested.isWiderThan(referenceSchema.getCardinality())) {
+						if (requested.isWiderThan(referenceSchema.getCardinality())) {
 							insert.verifyOrEvolveSchema(catalogSchema, entitySchemaBuilder);
 						}
 					}

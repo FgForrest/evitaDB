@@ -941,14 +941,15 @@ class ReferenceIndexingTest implements EvitaTestSupport, IndexingTestSupport {
 		}
 
 		/**
-		 * Accepts a wider request on a repeated reflected insert without changing either schema.
+		 * Accepts a wider request on either reflected insert without changing either schema.
 		 *
 		 * @param live whether writes use a live catalog
+		 * @param widerFirst whether the first insert requests the wider cardinality
 		 */
-		@ParameterizedTest
-		@ValueSource(booleans = {false, true})
+		@ParameterizedTest(name = "live: {0}, wider first: {1}")
+		@CsvSource({"false, false", "false, true", "true, false", "true, true"})
 		@DisplayName("Accepts repeated reflected inserts without widening either schema")
-		void shouldKeepSchemasWhenRepeatedReflectedInsertRequestsWidening(boolean live) {
+		void shouldKeepSchemasWhenRepeatedReflectedInsertRequestsWidening(boolean live, boolean widerFirst) {
 			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
 				defineBrands(session, true);
 				session.createNewEntity(Entities.PRODUCT, 1).upsertVia(session);
@@ -963,10 +964,12 @@ class ReferenceIndexingTest implements EvitaTestSupport, IndexingTestSupport {
 				session.upsertEntity(new EntityUpsertMutation(
 					Entities.BRAND, 1, EntityExistence.MUST_EXIST,
 					new InsertReferenceMutation(
-						new ReferenceKey(PRODUCTS, 1, -1), Cardinality.ZERO_OR_ONE, Entities.PRODUCT
+						new ReferenceKey(PRODUCTS, 1, -1),
+						widerFirst ? Cardinality.ZERO_OR_MORE : Cardinality.ZERO_OR_ONE, Entities.PRODUCT
 					),
 					new InsertReferenceMutation(
-						new ReferenceKey(PRODUCTS, 2, -2), Cardinality.ZERO_OR_MORE, Entities.PRODUCT
+						new ReferenceKey(PRODUCTS, 2, -2),
+						widerFirst ? Cardinality.ZERO_OR_ONE : Cardinality.ZERO_OR_MORE, Entities.PRODUCT
 					)
 				));
 				assertEquals(List.of(1, 2), brandProductIds(session, 1));

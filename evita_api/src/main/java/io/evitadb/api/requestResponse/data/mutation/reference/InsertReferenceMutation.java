@@ -41,6 +41,7 @@ import io.evitadb.api.requestResponse.schema.EntitySchemaEditor.EntitySchemaBuil
 import io.evitadb.api.requestResponse.schema.EvolutionMode;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaEditor;
+import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
 import io.evitadb.utils.Assert;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -166,7 +167,9 @@ public final class InsertReferenceMutation extends ReferenceMutation<ComparableR
 					)
 				);
 			}
+			// A reflected reference keeps its inherited or explicitly declared cardinality on every insert.
 			if (this.referenceCardinality != null && this.referenceCardinality != referenceSchema.getCardinality() &&
+				!(referenceSchema instanceof ReflectedReferenceSchemaContract) &&
 				entitySchemaBuilder.allows(EvolutionMode.UPDATING_REFERENCE_CARDINALITY)) {
 				if (this.referenceCardinality.isWiderThan(referenceSchema.getCardinality())) {
 					if (referenceSchema.isReferencedEntityTypeManaged()) {
