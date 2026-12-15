@@ -1675,7 +1675,8 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 			return new LogFileRecordReference(
 				this.walFileNameProvider,
 				theCurrentWalFile.getWalFileIndex(),
-				new FileLocation(currentWalFileSize, writtenLength),
+				// the current file may have rotated since its size was checked
+				new FileLocation(theCurrentWalFile.getCurrentWalFileSize() - writtenLength, writtenLength),
 				theCurrentWalFile.getCumulativeChecksum()
 			);
 

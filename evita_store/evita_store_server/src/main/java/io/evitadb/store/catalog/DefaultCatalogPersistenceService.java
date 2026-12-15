@@ -991,7 +991,8 @@ public class DefaultCatalogPersistenceService
 	 * @param comparator     a function that compares a catalog bootstrap record with the looked-up value to assist in locating the desired record (must not be null)
 	 * @param delta          an integer value indicating the offset to apply when retrieving the located record (e.g., 0for the located record, -1 for the previous record)
 	 * @return an array containing two {@code CatalogBootstrap} objects: the first is the record prior to or equal to the located record, and the second is the located record itself
-	 * @throws TemporalDataNotAvailableException if the catalog bootstrap file does not exist
+	 * @throws TemporalDataNotAvailableException if the bootstrap file is missing or no retained record covers
+	 *                                           the requested moment
 	 * @throws UnexpectedIOException             if an error occurs while accessing or reading the catalog bootstrap file
 	 */
 	@Nonnull
@@ -1027,6 +1028,12 @@ public class DefaultCatalogPersistenceService
 			);
 			final int startIndex = localizedIndex < 0 ? -1 * (localizedIndex) - 1 : localizedIndex;
 			final int alteredStartIndex = startIndex + delta;
+			if (alteredStartIndex < 0) {
+				final CatalogBootstrap oldestBootstrap = deserializeCatalogBootstrapRecord(
+					CatalogBootstrap.getPositionForRecord(0), readHandle
+				);
+				throw new TemporalDataNotAvailableException(oldestBootstrap.timestamp());
+			}
 			final CatalogBootstrap locatedBootstrap = deserializeCatalogBootstrapRecord(
 				CatalogBootstrap.getPositionForRecord(Math.min(recordCount - 1, alteredStartIndex)),
 				readHandle
@@ -1039,6 +1046,8 @@ public class DefaultCatalogPersistenceService
 			return new CatalogBootstrap[]{
 				previousBootstrap, locatedBootstrap
 			};
+		} catch (TemporalDataNotAvailableException e) {
+			throw e;
 		} catch (Exception e) {
 			throw new UnexpectedIOException(
 				"Failed to open catalog bootstrap file `" + bootstrapFilePath.toAbsolutePath() + "`!",
