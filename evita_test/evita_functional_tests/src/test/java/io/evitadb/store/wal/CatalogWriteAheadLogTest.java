@@ -1724,6 +1724,22 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 			CatalogWriteAheadLogTest.this.tested = createTestWal();
 		}
 
+		/** The append position is relative to the file that actually received the transaction. */
+		@Test
+		@DisplayName("An append that rotates the log returns its position in the new file")
+		void shouldReturnPositionInNewFileWhenAppendRotatesLog() throws IOException {
+			final CatalogWriteAheadLogTest outer = CatalogWriteAheadLogTest.this;
+			outer.tested.close();
+			final long rotationLimit = Files.size(outer.walFilePath);
+			outer.tested = createTestWalWithCustomSize(rotationLimit);
+			final TransactionWithData transaction = createTestTransaction(outer.txSizes.length, 100);
+			final LogFileRecordReference reference = outer.tested.append(transaction.mutation(), transaction.data());
+
+			assertEquals(1, reference.fileIndex());
+			assertEquals(AbstractMutationLog.CUMULATIVE_CRC32_SIZE, reference.fileLocation().startingPosition());
+			assertEquals(Files.size(outer.tested.getWalFilePath()), reference.fileLocation().endPosition());
+		}
+
 		/**
 		 * Verifies that a processed version reported after the log closed is accepted, deletes no file inline and
 		 * submits no removal to the scheduler. Files 0 and 1 are queued but not yet due when the log closes, so they

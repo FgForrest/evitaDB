@@ -81,7 +81,7 @@ public class CurrencyCoercing implements Coercing<Currency, String> {
         @Nonnull Locale locale
     ) throws CoercingParseLiteralException {
         if (!(input instanceof StringValue stringValue)) {
-            throw new CoercingParseValueException("Currency input value is not a string.");
+			throw new CoercingParseLiteralException("Currency input value is not a string.");
         }
         try {
             return Currency.getInstance(stringValue.getValue());

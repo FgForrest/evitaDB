@@ -403,9 +403,8 @@ class which handles two schema access scenarios:
 
 #### Accessing last schema versions
 
-The client maintains the last known schema versions for each catalog. This cache is invalidated each time a schema is
-changed by that particular client, the collection is renamed or deleted, or the client fetches an entity that uses
-a schema version that is newer than the one cached as the last entity schema version.
+The client maintains the last known schema versions for each catalog. It refreshes an entity's latest schema when it
+fetches an entity with a newer schema version than the one cached.
 
 #### Accessing specific schema versions
 
@@ -414,6 +413,10 @@ from the server side carries information about the schema version it refers to. 
 that particular version in its cache, and if it is not found, it fetches it from the server and caches it. The cache is
 invalidated once in a while (every minute) and the old schemas that have not been used for a long time (4 hours) are
 removed.
+
+When the client changes a schema or renames, deletes, or replaces a collection, it clears both caches for the catalog,
+and clears them again when that session closes. It also clears them when a read-write session ends without confirmed
+commit versions.
 
 <Note type="info">
 

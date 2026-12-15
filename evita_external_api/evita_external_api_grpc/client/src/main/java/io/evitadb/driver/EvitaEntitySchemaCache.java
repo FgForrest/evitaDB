@@ -163,18 +163,17 @@ class EvitaEntitySchemaCache {
 	}
 
 	/**
-	 * Method analyzes all mutations and resets locally cached values for schemas, that get modified by any of passed
-	 * mutations. Applying schema mutation ultimately leads to schema change and thus the locally cached schema
-	 * needs to be purged and re-fetched from the server again.
+	 * Invalidates cached schemas when the supplied mutations can alter them.
+	 *
+	 * @param schemaMutation the mutations applied to the catalog
 	 */
 	public void analyzeMutations(@Nonnull SchemaMutation... schemaMutation) {
 		for (SchemaMutation mutation : schemaMutation) {
-			if (mutation instanceof ModifyEntitySchemaMutation entitySchemaMutation) {
-				removeLatestEntitySchema(entitySchemaMutation.getName());
-			} else if (mutation instanceof ModifyCatalogSchemaMutation entityRelatedMutation) {
+			if (mutation instanceof ModifyCatalogSchemaMutation entityRelatedMutation) {
 				analyzeMutations(entityRelatedMutation.getSchemaMutations());
-			} else if (mutation instanceof CatalogSchemaMutation) {
-				removeLatestCatalogSchema();
+			} else if (mutation instanceof ModifyEntitySchemaMutation || mutation instanceof CatalogSchemaMutation) {
+				clearSchemaCache();
+				return;
 			}
 		}
 	}
@@ -217,12 +216,12 @@ class EvitaEntitySchemaCache {
 	}
 
 	/**
-	 * Method resets tha last known {@link CatalogSchemaContract} to NULL. This will force to fetch actual schema from
-	 * the server side next time, it's asked for it.
+	 * Clears the catalog's cached schemas. Global attributes and references can change dependent entity schemas
+	 * without incrementing their versions.
 	 */
-	public void removeLatestCatalogSchema() {
+	public void clearSchemaCache() {
 		this.schemaIndex.set(null);
-		this.cachedSchemas.remove(LatestCatalogSchema.INSTANCE);
+		this.cachedSchemas.clear();
 	}
 
 	/**
@@ -259,7 +258,8 @@ class EvitaEntitySchemaCache {
 				getLatestEntitySchema(entityType, schemaAccessor, catalogSchemaSupplier)
 					.ifPresent(latestSchema -> {
 						if (latestSchema.version() < version) {
-							removeLatestEntitySchema(entityType);
+							this.schemaIndex.set(null);
+							this.cachedSchemas.remove(new LatestEntitySchema(entityType));
 						}
 					});
 				return new EntitySchemaDecorator(catalogSchemaSupplier, it);
@@ -294,15 +294,6 @@ class EvitaEntitySchemaCache {
 			new LatestEntitySchema(entitySchema.getName()),
 			new SchemaWrapper(entitySchema, System.currentTimeMillis())
 		);
-	}
-
-	/**
-	 * Method resets tha last known {@link EntitySchemaContract} to NULL. This will force to fetch actual schema from
-	 * the server side next time, it's asked for it.
-	 */
-	public void removeLatestEntitySchema(@Nonnull String entityType) {
-		this.schemaIndex.set(null);
-		this.cachedSchemas.remove(new LatestEntitySchema(entityType));
 	}
 
 	@Nonnull
