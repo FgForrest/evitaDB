@@ -68,11 +68,6 @@ public class JsonObjectBuilder {
 		return this;
 	}
 
-	public JsonObjectBuilder e(@Nonnull String key, @Nullable Character value) {
-		this.objectNode.put(key, value);
-		return this;
-	}
-
 	public JsonObjectBuilder e(@Nonnull String key, @Nullable Boolean value) {
 		this.objectNode.put(key, value);
 		return this;
@@ -84,11 +79,6 @@ public class JsonObjectBuilder {
 	}
 
 	public JsonObjectBuilder e(@Nonnull String key, @Nullable Short value) {
-		this.objectNode.put(key, value);
-		return this;
-	}
-
-	public JsonObjectBuilder e(@Nonnull String key, @Nullable Byte value) {
 		this.objectNode.put(key, value);
 		return this;
 	}
@@ -108,12 +98,28 @@ public class JsonObjectBuilder {
 		return this;
 	}
 
+	/**
+	 * Sets a nested JSON object or an explicit JSON null.
+	 *
+	 * @param key name of the property
+	 * @param jsonObjectBuilder builder of the nested object, or null
+	 * @return this builder
+	 */
+	@Nonnull
 	public JsonObjectBuilder e(@Nonnull String key, @Nullable JsonObjectBuilder jsonObjectBuilder) {
-		return e(key, jsonObjectBuilder.build());
+		return e(key, jsonObjectBuilder == null ? null : jsonObjectBuilder.build());
 	}
 
+	/**
+	 * Sets a nested JSON array or an explicit JSON null.
+	 *
+	 * @param key name of the property
+	 * @param jsonArrayBuilder builder of the nested array, or null
+	 * @return this builder
+	 */
+	@Nonnull
 	public JsonObjectBuilder e(@Nonnull String key, @Nullable JsonArrayBuilder jsonArrayBuilder) {
-		return e(key, jsonArrayBuilder.build());
+		return e(key, jsonArrayBuilder == null ? null : jsonArrayBuilder.build());
 	}
 
 	public ObjectNode build() {

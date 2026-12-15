@@ -39,7 +39,6 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.schema.EntitySchema
 import io.evitadb.spi.store.catalog.wal.IsolatedWalPersistenceService;
 import io.evitadb.spi.store.engine.CatalogFolderOperations;
 import io.evitadb.spi.store.engine.model.CatalogFolderId;
-import io.evitadb.store.catalog.Migration_2025_6.NoChangeHeaderInfoSupplier;
 import io.evitadb.store.catalog.model.CatalogBootstrap;
 import io.evitadb.store.model.header.CollectionFileReference;
 import io.evitadb.store.model.reference.LogFileRecordReference;

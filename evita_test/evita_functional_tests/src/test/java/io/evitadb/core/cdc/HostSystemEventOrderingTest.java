@@ -60,7 +60,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Spawns multiple concurrent emitter threads that interleave host-event emissions through the
  * shared {@link SystemChangeObserver}, while a single subscriber records the arrival order. The
  * publisher serializes host-event dispatch internally (via per-subscriber lock in
- * {@link io.evitadb.core.cdc.DefaultChangeCaptureSubscription#deliverImmediate}), so even with
+ * {@link DefaultChangeCaptureSubscription#deliverImmediate}), so even with
  * heavy concurrent emission the subscriber must observe events in some total linear order — and
  * the per-emitter-thread sub-sequence (events emitted by the same thread, identified by encoding
  * thread id into the catalog name) must arrive in the same relative order they were emitted.

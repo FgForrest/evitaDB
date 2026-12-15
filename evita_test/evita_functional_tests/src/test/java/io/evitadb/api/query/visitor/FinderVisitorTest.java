@@ -53,6 +53,8 @@ import org.junit.jupiter.api.Test;
 import javax.annotation.Nonnull;
 import java.io.Serializable;
 import java.util.List;
+import java.util.function.Predicate;
+
 import org.junit.jupiter.api.Tag;
 
 import static io.evitadb.api.query.QueryConstraints.*;
@@ -1185,7 +1187,7 @@ class FinderVisitorTest {
 	@Nonnull
 	private static PredicateWithDescription<Constraint<?>> createDescribedPredicate(
 		@Nonnull String description,
-		@Nonnull java.util.function.Predicate<Constraint<?>> test
+		@Nonnull Predicate<Constraint<?>> test
 	) {
 		return new PredicateWithDescription<>() {
 			@Override

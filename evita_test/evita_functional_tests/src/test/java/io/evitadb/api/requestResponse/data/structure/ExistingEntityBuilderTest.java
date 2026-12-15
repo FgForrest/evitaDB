@@ -60,6 +60,7 @@ import io.evitadb.api.requestResponse.data.mutation.reference.RemoveReferenceMut
 import io.evitadb.api.requestResponse.data.mutation.reference.SetReferenceGroupMutation;
 import io.evitadb.api.requestResponse.data.mutation.scope.SetEntityScopeMutation;
 import io.evitadb.api.requestResponse.data.structure.Price.PriceKey;
+import io.evitadb.api.requestResponse.schema.AssociatedDataSchemaEditor;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
@@ -1678,7 +1679,7 @@ class ExistingEntityBuilderTest extends AbstractBuilderTest {
 			final EntitySchemaContract schema = new InternalEntitySchemaBuilder(
 				CATALOG_SCHEMA, PRODUCT_SCHEMA
 			)
-				.withAssociatedData("manual", String.class, io.evitadb.api.requestResponse.schema.AssociatedDataSchemaEditor::localized)
+				.withAssociatedData("manual", String.class, AssociatedDataSchemaEditor::localized)
 				.toInstance();
 
 			final SealedEntity initialEntity = new InitialEntityBuilder(schema, 1)

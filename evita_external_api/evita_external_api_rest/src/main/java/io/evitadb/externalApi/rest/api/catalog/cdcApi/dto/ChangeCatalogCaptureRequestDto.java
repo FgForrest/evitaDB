@@ -34,7 +34,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * REST API request DTO representing {@link io.evitadb.api.requestResponse.cdc.ChangeCatalogCaptureRequest}
+ * REST API request DTO representing {@link ChangeCatalogCaptureRequest}
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2025
  */

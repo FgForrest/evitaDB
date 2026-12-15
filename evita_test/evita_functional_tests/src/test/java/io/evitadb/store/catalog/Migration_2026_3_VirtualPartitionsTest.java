@@ -72,7 +72,6 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.index.SortIndexStor
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.UniqueIndexStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.schema.EntitySchemaStoragePart;
 import io.evitadb.store.catalog.LegacyOwnerSortImages.LegacySortIndex;
-import io.evitadb.store.catalog.Migration_2025_6.NoChangeHeaderInfoSupplier;
 import io.evitadb.store.catalog.Migration_2026_3_UniqueUpgradeRoundTripTest.Shape;
 import io.evitadb.store.catalog.Migration_2026_3_UniqueUpgradeRoundTripTest.Spellings;
 import io.evitadb.store.catalog.Migration_2026_3_UniqueUpgradeRoundTripTest.StoredUniqueIndex;

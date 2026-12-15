@@ -1,33 +1,20 @@
+codecov:
+  # coverage is uploaded only after all tests have passed, a failure of another job says nothing about it
+  require_ci_to_pass: false
+
 coverage:
   status:
     project:
       default:
-        target: 70%
-        threshold: 3%
+        # compare with the base commit, coverage of unchanged code varies by about 0.01 %
+        target: auto
+        threshold: 0.5%
     patch:
       default:
-        target: auto
-        threshold: 1%
+        # shows how well the changed lines are tested, a limit would only invite artificial tests
+        informational: true
 
-ignore:
-  - "evita_query/src/main/java/io/evitadb/api/query/parser/grammar/**"
-  - "evita_query/src/main/java/io/evitadb/api/query/expression/parser/grammar/**"
-  - "evita_external_api/evita_external_api_grpc/shared/src/main/java/io/evitadb/externalApi/grpc/generated/**"
-  - "evita_roaring_bitmap/src/main/java/**"
-  # evita_test_support: the pure helper packages (builder, utils, duration, client/query
-  # converters, generator, top-level helpers) are unit-tested and counted; only the
-  # integration-only glue below stays excluded (needs a live server / JUnit engine / is markup)
-  - "evita_test_support/src/main/java/io/evitadb/test/extension/**"
-  - "evita_test_support/src/main/java/io/evitadb/test/tester/**"
-  - "evita_test_support/src/main/java/io/evitadb/test/annotation/**"
-  # DataGenerator is exercised only by the full functional suite (not by unit tests); excluded
-  # until its full-suite line coverage is confirmed on CI, to avoid dragging the project number
-  - "evita_test_support/src/main/java/io/evitadb/test/generator/**"
-  - "evita_test_support/src/main/java/io/evitadb/test/client/ApiClient.java"
-  - "evita_test_support/src/main/java/io/evitadb/test/client/GraphQLClient.java"
-  - "evita_test_support/src/main/java/io/evitadb/test/client/RestClient.java"
-  - "evita_performance_tests/src/main/java/io/evitadb/performance/**"
-  - "**.*Exception.java"
+# There is no `ignore` list here on purpose: modules and packages left out of the report are defined in jacoco/pom.xml.
 
 comment:
   layout: "header, diff, files"

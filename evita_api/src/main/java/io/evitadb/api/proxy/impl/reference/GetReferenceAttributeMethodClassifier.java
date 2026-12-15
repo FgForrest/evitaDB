@@ -36,6 +36,7 @@ import io.evitadb.api.requestResponse.data.annotation.AttributeRef;
 import io.evitadb.api.requestResponse.data.annotation.CreateWhenMissing;
 import io.evitadb.api.requestResponse.data.annotation.RemoveWhenExists;
 import io.evitadb.api.requestResponse.data.structure.EntityDecorator;
+import io.evitadb.api.requestResponse.data.structure.ReferenceDecorator;
 import io.evitadb.api.requestResponse.data.structure.predicate.LocaleSerializablePredicate;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
@@ -134,41 +135,55 @@ public class GetReferenceAttributeMethodClassifier extends DirectMethodClassific
 				itemType = resolvedTypes[0];
 			}
 
+			final ExceptionRethrowingBiFunction<SealedEntity, ReferenceContract, Object> extractor;
 			if (attributeSchema.isLocalized()) {
 				if (collectionType != null && Set.class.isAssignableFrom(collectionType)) {
 					//noinspection unchecked
-					return setOfLocalizedResults(
+					extractor = setOfLocalizedResults(
 						cleanAttributeName, itemType, indexedDecimalPlaces, defaultValueProvider
 					);
 				} else if (collectionType != null) {
 					//noinspection unchecked
-					return listOfLocalizedResults(
+					extractor = listOfLocalizedResults(
 						cleanAttributeName, itemType, indexedDecimalPlaces, defaultValueProvider
 					);
 				} else {
 					//noinspection unchecked
-					return singleLocalizedResult(
+					extractor = singleLocalizedResult(
 						cleanAttributeName, itemType, indexedDecimalPlaces, defaultValueProvider
 					);
 				}
 			} else {
 				if (collectionType != null && Set.class.isAssignableFrom(collectionType)) {
 					//noinspection unchecked
-					return setOfResults(
+					extractor = setOfResults(
 						cleanAttributeName, itemType, indexedDecimalPlaces, defaultValueProvider
 					);
 				} else if (collectionType != null) {
 					//noinspection unchecked
-					return listOfResults(
+					extractor = listOfResults(
 						cleanAttributeName, itemType, indexedDecimalPlaces, defaultValueProvider
 					);
 				} else {
 					//noinspection unchecked
-					return singleResult(
+					extractor = singleResult(
 						cleanAttributeName, itemType, indexedDecimalPlaces, defaultValueProvider
 					);
 				}
 			}
+
+			// a constructor argument cannot tell that the attribute was not fetched, it looks the same as one not set
+			final Object valueWhenNotFetched;
+			if (collectionType == null) {
+				valueWhenNotFetched = null;
+			} else if (Set.class.isAssignableFrom(collectionType)) {
+				valueWhenNotFetched = Collections.emptySet();
+			} else {
+				valueWhenNotFetched = Collections.emptyList();
+			}
+			return (entity, reference) ->
+				reference instanceof ReferenceDecorator && !reference.attributeAvailable(cleanAttributeName) ?
+					valueWhenNotFetched : extractor.apply((SealedEntity) entity, reference);
 		}
 	}
 
@@ -238,7 +253,9 @@ public class GetReferenceAttributeMethodClassifier extends DirectMethodClassific
 					new AttributeNotFoundException(attributeName, referenceSchema, entitySchema)
 				);
 		if (attributeInstance != null) {
-			return schemaLocator.apply(attributeInstance.name());
+			return schemaLocator.apply(
+				attributeInstance.name().isBlank() ? parameterName : attributeInstance.name()
+			);
 		} else if (attributeRefInstance != null) {
 			return schemaLocator.apply(
 				attributeRefInstance.value().isBlank() ? parameterName : attributeRefInstance.value()

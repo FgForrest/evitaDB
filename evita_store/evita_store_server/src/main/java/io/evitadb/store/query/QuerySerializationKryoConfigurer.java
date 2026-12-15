@@ -48,7 +48,7 @@ import java.util.function.Consumer;
 
 /**
  * This {@link Consumer} implementation takes default Kryo instance and registers additional serializers that are
- * required to (de)serialize {@link io.evitadb.api.query.Query}.
+ * required to (de)serialize {@link Query}.
  *
  * Registration IDs are positional. Append new registrations at the tail.
  * Keep each registration in the literal {@code new SerialVersionBasedSerializer<>(new XSerializer(), X.class)} form,

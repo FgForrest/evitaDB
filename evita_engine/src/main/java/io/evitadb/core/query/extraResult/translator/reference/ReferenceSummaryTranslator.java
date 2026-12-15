@@ -77,7 +77,7 @@ import static io.evitadb.core.query.extraResult.translator.reference.ReferenceSu
 /**
  * Translates the all-references form of the reference-summary require constraint
  * ({@link ReferenceSummary}) into a shared {@link ReferenceSummaryProducer} instance. Because the constraint
- * can carry nested {@link io.evitadb.api.query.require.ReferenceHistogramStatistics} children, this translator
+ * can carry nested {@link ReferenceHistogramStatistics} children, this translator
  * implements {@link SelfTraversingTranslator}: the visitor skips automatic child traversal and this class is
  * responsible for dispatching histogram children manually after the producer is pre-registered.
  *
@@ -85,17 +85,17 @@ import static io.evitadb.core.query.extraResult.translator.reference.ReferenceSu
  *
  * 1. {@link #createProducer} resolves / creates the {@link ReferenceSummaryProducer} and immediately pre-registers
  *    it via {@link ExtraResultPlanningVisitor#registerProducer} so that child translators can look it up.
- * 2. Each {@link io.evitadb.api.query.require.ReferenceHistogramStatistics} child is dispatched via
+ * 2. Each {@link ReferenceHistogramStatistics} child is dispatched via
  *    {@link #dispatchHistogramToMatchingReferences}: the all-references form is **applies-where-defined**
  *    — references that don't declare a requested histogram name in every active scope are silently skipped,
  *    and the histogram constraint is narrowed per reference to the names that reference actually declares.
  *    A typo guard fires when a requested histogram name is not declared on **any** reference in the schema
- *    (in every active scope) — that case throws {@link io.evitadb.exception.EvitaInvalidUsageException} so
+ *    (in every active scope) — that case throws {@link EvitaInvalidUsageException} so
  *    user typos surface rather than silently producing no histograms. Users who want strict per-reference
  *    validation must switch to {@link ReferenceSummaryOfReferenceTranslator} (per-reference form, where
  *    every requested name must exist on the named reference in every active scope), and users who want the
  *    computation limited to a subset of scopes must wrap the histogram requirement in
- *    {@link io.evitadb.api.query.require.RequireInScope}.
+ *    {@link RequireInScope}.
  *
  * All planning operations are cheap; the heavy lifting is deferred to
  * {@link ExtraResultProducer#fabricate(io.evitadb.core.query.QueryExecutionContext)}.
@@ -574,8 +574,8 @@ public class ReferenceSummaryTranslator
 	 * schema. A name applicable to no reference (e.g. a misspelling) raises
 	 * {@link EvitaInvalidUsageException} rather than silently producing nothing — that's the only error
 	 * the broad form surfaces. Strict per-reference validation is the responsibility of the per-reference
-	 * form ({@link io.evitadb.api.query.require.ReferenceSummaryOfReference}); scope subsetting belongs
-	 * to {@link io.evitadb.api.query.require.RequireInScope}.
+	 * form ({@link ReferenceSummaryOfReference}); scope subsetting belongs
+	 * to {@link RequireInScope}.
 	 *
 	 * @param constraint the histogram requirement to dispatch
 	 * @param referenceSummary the summary that declared the histogram

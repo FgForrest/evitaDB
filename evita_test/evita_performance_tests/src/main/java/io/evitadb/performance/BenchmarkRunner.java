@@ -23,6 +23,8 @@
 
 package io.evitadb.performance;
 
+import org.openjdk.jmh.Main;
+
 /**
  * Main class for running benchmarks.
  * Touch 23/07/26 08:50
@@ -32,7 +34,7 @@ package io.evitadb.performance;
 public class BenchmarkRunner {
 
 	public static void main(String[] args) throws Exception {
-		org.openjdk.jmh.Main.main(args);
+		Main.main(args);
 	}
 
 }

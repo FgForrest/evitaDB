@@ -28,6 +28,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import java.io.Serializable;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -210,7 +211,7 @@ class TrafficRecordingCaptureRequestTest {
 					.labels(labels)
 					.build();
 
-			final Map<String, List<java.io.Serializable>> grouped =
+			final Map<String, List<Serializable>> grouped =
 				request.labelsGroupedByName();
 			assertEquals(2, grouped.size());
 			assertEquals(List.of("prod", "staging"), grouped.get("env"));
@@ -233,7 +234,7 @@ class TrafficRecordingCaptureRequestTest {
 					.labels(new Label("key", "value"))
 					.build();
 
-			final Map<String, List<java.io.Serializable>> grouped =
+			final Map<String, List<Serializable>> grouped =
 				request.labelsGroupedByName();
 			assertEquals(1, grouped.size());
 			assertEquals(List.of("value"), grouped.get("key"));

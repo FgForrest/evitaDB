@@ -32,7 +32,6 @@ import io.evitadb.api.requestResponse.schema.dto.SortableAttributeCompoundSchema
 import lombok.RequiredArgsConstructor;
 
 import javax.annotation.Nonnull;
-import javax.annotation.Nullable;
 import java.util.stream.Stream;
 
 /**
@@ -112,7 +111,7 @@ public final class ReferenceSchemaAttributeAndCompoundSchemaProvider implements 
 	 * Always the reference's name — this provider serves attributes and compounds the reference declares, and they
 	 * remain the reference's however many indexes maintain them.
 	 */
-	@Nullable
+	@Nonnull
 	@Override
 	public String getContainerName() {
 		return this.referenceSchema.getName();

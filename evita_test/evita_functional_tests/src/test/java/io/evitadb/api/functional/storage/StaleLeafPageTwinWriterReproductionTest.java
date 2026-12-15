@@ -43,6 +43,8 @@ import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.index.attribute.FilterIndex;
 import io.evitadb.index.bPlusTree.BucketBPlusTree;
 import io.evitadb.index.bPlusTree.PagedLeafHandle;
+import io.evitadb.index.bPlusTree.TransactionalBucketBPlusTree.BucketCursor;
+import io.evitadb.index.bPlusTree.TransactionalBucketBPlusTree.LeafPageHandle;
 import io.evitadb.index.invertedIndex.InvertedIndex;
 import io.evitadb.index.invertedIndex.ValueToRecord;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey;
@@ -73,6 +75,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -89,7 +92,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Writer-side reproduction harness for a stale leaf-page twin corruption: two on-disk leaf pages of a persisted
- * `PAGED` {@link io.evitadb.index.invertedIndex.InvertedIndex} bucket tree end up covering overlapping key
+ * `PAGED` {@link InvertedIndex} bucket tree end up covering overlapping key
  * ranges because a frozen snapshot of a leaf is left reachable in the persisted leaf-page list right next to
  * the page that superseded it (see {@link io.evitadb.index.attribute.StaleLeafPageTwinReproductionTest} for the
  * load-side half of the reproduction and the production failure signatures the corruption causes downstream).
@@ -362,8 +365,8 @@ class StaleLeafPageTwinWriterReproductionTest implements EvitaTestSupport {
 			boolean wentLive = false;
 			try {
 				defineSchema(session, false);
-				final java.util.concurrent.atomic.AtomicBoolean writerRunning =
-					new java.util.concurrent.atomic.AtomicBoolean(true);
+				final AtomicBoolean writerRunning =
+					new AtomicBoolean(true);
 				final Runnable writerLoop = warmUpWriter(
 					session, 0, 12_000, 0L,
 					raceExceptions, sampleExceptions, threadModels, threadCategoryPks, toleratedPks
@@ -463,7 +466,7 @@ class StaleLeafPageTwinWriterReproductionTest implements EvitaTestSupport {
 	@Nonnull
 	private Runnable splitSniper(
 		@Nonnull EvitaSessionContract session,
-		@Nonnull java.util.concurrent.atomic.AtomicBoolean writerRunning,
+		@Nonnull AtomicBoolean writerRunning,
 		@Nonnull AtomicInteger raceExceptions,
 		@Nonnull List<Throwable> sampleExceptions,
 		@Nonnull List<TreeMap<Integer, OffsetDateTime>> modelsOut,
@@ -527,11 +530,11 @@ class StaleLeafPageTwinWriterReproductionTest implements EvitaTestSupport {
 				return -1;
 			}
 			final PagedLeafHandle last = handles.getLast();
-			if (!(last instanceof io.evitadb.index.bPlusTree.TransactionalBucketBPlusTree.LeafPageHandle<?> leafHandle)) {
+			if (!(last instanceof LeafPageHandle<?> leafHandle)) {
 				return -1;
 			}
 			int count = 0;
-			final io.evitadb.index.bPlusTree.TransactionalBucketBPlusTree.BucketCursor<?> cursor =
+			final BucketCursor<?> cursor =
 				leafHandle.cursor();
 			while (cursor.next()) {
 				count++;

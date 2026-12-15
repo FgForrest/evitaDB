@@ -323,7 +323,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	/**
 	 * Memoized factory that allows to retrieve existing attribute values from the current storage part.
 	 */
-	private EntityStoragePartExistingDataFactory storagePartExistingDataFactory;
+	@Nullable private EntityStoragePartExistingDataFactory storagePartExistingDataFactory;
 	/**
 	 * Whether the prepared upsert moves an existing entity to another scope. While it does, references enter the
 	 * destination indexes under partition keys taken from their rows as they are at the move, not from the lookahead
@@ -338,7 +338,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * a reference whose current key is in this set is not migrated from its stored key. It is reset by
 	 * {@link #prepareFurtherBatch(List)}, so a further batch of this executor does not inherit the previous inserts.
 	 */
-	private Set<RepresentativeReferenceKey> createdReferences;
+	@Nullable private Set<RepresentativeReferenceKey> createdReferences;
 	/**
 	 * The partitions of references whose partitions may be virtual that this mutation left with one owner of two
 	 * (2 -> 1), each listed once, in the order they were left. Whether such a partition is a single-owner one again is
@@ -876,7 +876,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * of a reference indexed for filtering must never reach the generic write consumers.
 	 *
 	 * @param indexType the reference-index level requested by the caller
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the level is not
+	 * @throws GenericEvitaInternalError when the level is not
 	 *                                                         {@link ReferenceIndexType#FOR_FILTERING_AND_PARTITIONING}
 	 */
 	private static void assertPartitioningFanOut(@Nonnull ReferenceIndexType indexType) {
@@ -1098,7 +1098,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * The removal branch cannot be read off the container here (nothing has been applied), so the caller states
 	 * it — and the two agree by construction, not by luck: {@link #popIndexImplicitMutations} branches on
 	 * `containerAccessor.isEntityRemovedEntirely()`, which is a `final` field
-	 * {@link io.evitadb.index.mutation.storagePart.ContainerizedLocalMutationExecutor} is built with from
+	 * {@link ContainerizedLocalMutationExecutor} is built with from
 	 * `entityMutation instanceof EntityRemoveMutation` at its single construction site in `EntityCollection`.
 	 * That is the same expression the caller evaluates. **If that flag ever becomes dynamic, this peek must take
 	 * the same signal instead of inferring it** — a disagreement would make the pre-pass capture a narrower
@@ -2126,7 +2126,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * @param writeKind                  whether the write may put content into the partition or only takes content
 	 *                                   out of it
 	 * @return the existing (or, off the virtual writing, newly created) partition
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the key holds an index that is not a reference
+	 * @throws GenericEvitaInternalError when the key holds an index that is not a reference
 	 *                                                         partition, or the mutation writes the partition
 	 *                                                         virtually and neither its index object nor its
 	 *                                                         registry row exists
@@ -2185,7 +2185,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * @param writeKind                  whether the write may put content into the partition or only takes content
 	 *                                   out of it
 	 * @return the existing or newly created partition
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the key holds an index that is not a reference
+	 * @throws GenericEvitaInternalError when the key holds an index that is not a reference
 	 *                                                         partition, or the mutation writes the partition
 	 *                                                         virtually and the root mutation is finishing or the
 	 *                                                         reference has no referenced-type index in the scope
@@ -2376,7 +2376,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * @param representativeReferenceKey the representative reference key of the partition
 	 * @param writeSite                  names the write path acquiring the partition, for the error message
 	 * @return the virtual handle of the partition
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the reference has no referenced-type index in the
+	 * @throws GenericEvitaInternalError when the reference has no referenced-type index in the
 	 *                                                         scope to carry the partition's row
 	 */
 	@Nonnull
@@ -2476,7 +2476,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * @param scope                      the scope of the partition
 	 * @param representativeReferenceKey the representative reference key of the partition
 	 * @return the existing or newly created partition
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the key holds an index that is not a reference
+	 * @throws GenericEvitaInternalError when the key holds an index that is not a reference
 	 *                                                         partition
 	 */
 	@Nonnull
@@ -2530,7 +2530,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * @param partitionPrimaryKey the primary key of the partition
 	 * @param writeSite           names the write path acquiring the partition, for the error message
 	 * @return the partition
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when neither the index object nor the registry row of the
+	 * @throws GenericEvitaInternalError when neither the index object nor the registry row of the
 	 *                                                         primary key exists, or the index object is not a
 	 *                                                         partition of the type index's reference and scope
 	 */
@@ -2575,7 +2575,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * @param scope         the scope
 	 * @param referenceName the reference of this collection's entity type
 	 * @return the type index, or `null` when the collection holds none
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the key holds an index that is not a
+	 * @throws GenericEvitaInternalError when the key holds an index that is not a
 	 *                                                         referenced-type entity index
 	 */
 	@Nullable
@@ -2617,7 +2617,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * @param writeKind        whether the write may put content into the partitions or only takes content out of
 	 *                         them
 	 * @param consumer         receives each partition of the target, registered for modification
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when a primary key the type index lists names no
+	 * @throws GenericEvitaInternalError when a primary key the type index lists names no
 	 *                                                         partition of the reference in the scope
 	 * @throws ReferencePartitionReindexRequiredException     when a partition is a row of the former indexing of the
 	 *                                                         reference and the write may put content into it

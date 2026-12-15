@@ -33,6 +33,7 @@ import com.linecorp.armeria.server.ServerErrorHandler;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.utils.ExceptionUtils;
+import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -52,7 +53,7 @@ import javax.annotation.Nonnull;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2024
  */
 @Slf4j
-@RequiredArgsConstructor(access = lombok.AccessLevel.PRIVATE)
+@RequiredArgsConstructor(access = AccessLevel.PRIVATE)
 class LoggingServerErrorHandler implements ServerErrorHandler {
 	public static final ServerErrorHandler INSTANCE = new LoggingServerErrorHandler();
 

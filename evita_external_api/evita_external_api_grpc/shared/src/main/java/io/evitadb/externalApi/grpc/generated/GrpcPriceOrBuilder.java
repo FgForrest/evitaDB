@@ -246,22 +246,6 @@ public interface GrpcPriceOrBuilder extends
 
   /**
    * <pre>
-   * Controls whether price is subject to filtering / sorting logic, non-sellable prices will be fetched along with
-   * entity but won't be considered when evaluating search. These prices may be
-   * used for "informational" prices such as reference price (the crossed out price often found on e-commerce sites
-   * as "usual price") but are not considered as the "selling" price.
-   * Deprecated since 2024.10 - RENAMED TO "indexed"
-   * </pre>
-   *
-   * <code>bool sellable = 9 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcPrice.sellable is deprecated.
-   *     See GrpcPrice.proto;l=44
-   * @return The sellable.
-   */
-  @java.lang.Deprecated boolean getSellable();
-
-  /**
-   * <pre>
    * Contains version of this price and gets increased with any entity type update. Allows to execute
    * optimistic locking i.e. avoiding parallel modifications.
    * </pre>
@@ -273,7 +257,7 @@ public interface GrpcPriceOrBuilder extends
 
   /**
    * <pre>
-   * Controls whether price is subject to filtering / sorting logic, non-sellable prices will be fetched along with
+   * Controls whether price is subject to filtering / sorting logic, non-indexed prices will be fetched along with
    * entity but won't be considered when evaluating search. These prices may be
    * used for "informational" prices such as reference price (the crossed out price often found on e-commerce sites
    * as "usual price") but are not considered as the "selling" price.

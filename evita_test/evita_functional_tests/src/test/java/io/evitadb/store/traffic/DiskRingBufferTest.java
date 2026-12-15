@@ -39,12 +39,14 @@ import org.junit.jupiter.api.Timeout;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
@@ -1439,7 +1441,7 @@ class DiskRingBufferTest {
 		 * simulating a completed eviction+reuse of that physical slot by a newer session.
 		 */
 		private void overwriteOnDiskSequenceOrder(long startingPosition, long newSequenceOrder) throws IOException {
-			try (final java.io.RandomAccessFile raf = new java.io.RandomAccessFile(DiskRingBufferTest.this.tempFile.toFile(), "rw")) {
+			try (final RandomAccessFile raf = new RandomAccessFile(DiskRingBufferTest.this.tempFile.toFile(), "rw")) {
 				raf.seek(startingPosition);
 				raf.writeLong(newSequenceOrder);
 			}
@@ -1615,7 +1617,7 @@ class DiskRingBufferTest {
 	private static void closeFileChannel(DiskRingBuffer buffer) throws Exception {
 		final Field field = DiskRingBuffer.class.getDeclaredField("fileChannel");
 		field.setAccessible(true);
-		((java.nio.channels.FileChannel) field.get(buffer)).close();
+		((FileChannel) field.get(buffer)).close();
 	}
 
 	/**

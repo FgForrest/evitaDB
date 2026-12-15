@@ -62,7 +62,7 @@ import static io.evitadb.api.query.QueryConstraints.*;
 @Warmup(iterations = 3)
 @Measurement(iterations = 5)
 @Fork(1)
-@State(org.openjdk.jmh.annotations.Scope.Thread)
+@State(Scope.Thread)
 public class DirectEntityFetchBenchmark {
 	/** Explicitly names the deterministic catalog fixture; unknown fixture names fail setup. */
 	@Param({"SMALL_EMBEDDED_LOCALIZED"})

@@ -349,7 +349,7 @@ public class QueryEntitiesDataFetcher implements DataFetcher<DataFetcherResult<E
 		requireConstraints.addAll(this.hierarchyOfResolver.resolve(extraResultsSelectionSet, desiredLocale));
 		requireConstraints.add(this.queryTelemetryResolver.resolve(extraResultsSelectionSet).orElse(null));
 
-		return require(
+		return new Require(
 			requireConstraints.toArray(RequireConstraint[]::new)
 		);
 	}

@@ -1159,7 +1159,7 @@ public class ObservableThreadExecutor implements ObservableExecutorServiceWithCa
 	 *
 	 * A vanilla {@link ThreadPoolExecutor} backed by an unbounded queue never creates more than `corePoolSize`
 	 * threads, because {@link ThreadPoolExecutor#execute(Runnable)} only grows the pool past the core size once
-	 * {@link java.util.concurrent.BlockingQueue#offer(Object) offer} fails. For a predominantly *blocking*
+	 * {@link BlockingQueue#offer(Object) offer} fails. For a predominantly *blocking*
 	 * workload that starves concurrency at the core size. This queue therefore returns {@code false} from
 	 * {@link #offer(Runnable)} (forcing the executor to add a worker) whenever every existing worker is busy and
 	 * the pool has not yet reached its maximum size.
@@ -1278,7 +1278,7 @@ public class ObservableThreadExecutor implements ObservableExecutorServiceWithCa
 	/**
 	 * A {@link FutureTask} that also carries the {@link UnrejectableTask} marker.
 	 *
-	 * The {@link #submit} variants delegate to {@link java.util.concurrent.AbstractExecutorService#submit}, which
+	 * The {@link #submit} variants delegate to {@link AbstractExecutorService#submit}, which
 	 * wraps the supplied {@link ObservableRunnable}/{@link ObservableCallable} in a plain {@link FutureTask} before
 	 * it reaches the {@link TaskQueue} and {@link GrowAwareRejectionHandler}. That wrapping hides the unrejectable
 	 * marker from the rejection handler, so a system-critical task submitted via {@code submit(...)} would be

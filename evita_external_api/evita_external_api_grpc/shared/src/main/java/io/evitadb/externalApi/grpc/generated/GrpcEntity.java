@@ -126,113 +126,112 @@ public final class GrpcEntity {
       "pi.grpc.generated\032\023GrpcAttribute.proto\032\017" +
       "GrpcPrice.proto\032\030GrpcAssociatedData.prot" +
       "o\032\017GrpcEnums.proto\032\030GrpcEvitaDataTypes.p" +
-      "roto\032\036google/protobuf/wrappers.proto\"\211\001\n" +
+      "roto\032\036google/protobuf/wrappers.proto\"\203\001\n" +
       "\023GrpcEntityReference\022\022\n\nentityType\030\001 \001(\t" +
-      "\022\022\n\nprimaryKey\030\002 \001(\005\022\023\n\007version\030\003 \001(\005B\002\030" +
-      "\001\0225\n\020referenceVersion\030\004 \001(\0132\033.google.pro" +
-      "tobuf.Int32Value\"\201\002\n\035GrpcEntityReference" +
-      "WithParent\022\022\n\nentityType\030\001 \001(\t\022\022\n\nprimar" +
-      "yKey\030\002 \001(\005\022\023\n\007version\030\003 \001(\005B\002\030\001\022T\n\006paren" +
-      "t\030\004 \001(\0132D.io.evitadb.externalApi.grpc.ge" +
-      "nerated.GrpcEntityReferenceWithParent\022M\n" +
-      "\014parentEntity\030\005 \001(\01327.io.evitadb.externa" +
-      "lApi.grpc.generated.GrpcSealedEntity\"\262\001\n" +
-      "*GrpcEntityReferenceWithAssignedPrimaryK" +
-      "eys\022\022\n\nentityType\030\001 \001(\t\022\022\n\nprimaryKey\030\002 " +
-      "\001(\005\022\\\n\027reassignedReferenceKeys\030\003 \003(\0132;.i" +
-      "o.evitadb.externalApi.grpc.generated.Grp" +
-      "cReferenceKeyPair\"\213\001\n\024GrpcReferenceKeyPa" +
-      "ir\022\025\n\rreferenceName\030\001 \001(\t\022\022\n\nprimaryKey\030" +
-      "\002 \001(\005\022\"\n\032originalInternalPrimaryKey\030\003 \001(" +
-      "\005\022$\n\034reassignedInternalPrimaryKey\030\004 \001(\005\"" +
-      "\233\022\n\020GrpcSealedEntity\022\022\n\nentityType\030\001 \001(\t" +
-      "\022\022\n\nprimaryKey\030\002 \001(\005\022\017\n\007version\030\003 \001(\005\022\025\n" +
-      "\rschemaVersion\030\004 \001(\005\022+\n\006parent\030\005 \001(\0132\033.g" +
-      "oogle.protobuf.Int32Value\022]\n\017parentRefer" +
-      "ence\030\006 \001(\0132D.io.evitadb.externalApi.grpc" +
-      ".generated.GrpcEntityReferenceWithParent" +
-      "\022M\n\014parentEntity\030\007 \001(\01327.io.evitadb.exte" +
-      "rnalApi.grpc.generated.GrpcSealedEntity\022" +
-      "g\n\020globalAttributes\030\010 \003(\0132M.io.evitadb.e" +
-      "xternalApi.grpc.generated.GrpcSealedEnti" +
-      "ty.GlobalAttributesEntry\022m\n\023localizedAtt" +
-      "ributes\030\t \003(\0132P.io.evitadb.externalApi.g" +
-      "rpc.generated.GrpcSealedEntity.Localized" +
-      "AttributesEntry\022@\n\006prices\030\n \003(\01320.io.evi" +
-      "tadb.externalApi.grpc.generated.GrpcPric" +
-      "e\022F\n\014priceForSale\030\013 \001(\01320.io.evitadb.ext" +
-      "ernalApi.grpc.generated.GrpcPrice\022e\n\030pri" +
-      "ceInnerRecordHandling\030\014 \001(\0162C.io.evitadb" +
-      ".externalApi.grpc.generated.GrpcPriceInn" +
-      "erRecordHandling\022H\n\nreferences\030\r \003(\01324.i" +
-      "o.evitadb.externalApi.grpc.generated.Grp" +
-      "cReference\022o\n\024globalAssociatedData\030\016 \003(\013" +
-      "2Q.io.evitadb.externalApi.grpc.generated" +
-      ".GrpcSealedEntity.GlobalAssociatedDataEn" +
-      "try\022u\n\027localizedAssociatedData\030\017 \003(\0132T.i" +
-      "o.evitadb.externalApi.grpc.generated.Grp" +
-      "cSealedEntity.LocalizedAssociatedDataEnt" +
-      "ry\022B\n\007locales\030\020 \003(\01321.io.evitadb.externa" +
-      "lApi.grpc.generated.GrpcLocale\022E\n\005scope\030" +
-      "\021 \001(\01626.io.evitadb.externalApi.grpc.gene" +
-      "rated.GrpcEntityScope\022w\n\030referenceOffset" +
-      "AndLimits\030\022 \003(\0132U.io.evitadb.externalApi" +
-      ".grpc.generated.GrpcSealedEntity.Referen" +
-      "ceOffsetAndLimitsEntry\022k\n\022accompanyingPr" +
-      "ices\030\023 \003(\0132O.io.evitadb.externalApi.grpc" +
-      ".generated.GrpcSealedEntity.Accompanying" +
-      "PricesEntry\022I\n\017priceForSaleMin\030\024 \001(\01320.i" +
-      "o.evitadb.externalApi.grpc.generated.Grp" +
-      "cPrice\022I\n\017priceForSaleMax\030\025 \001(\01320.io.evi" +
-      "tadb.externalApi.grpc.generated.GrpcPric" +
-      "e\032n\n\025GlobalAttributesEntry\022\013\n\003key\030\001 \001(\t\022" +
-      "D\n\005value\030\002 \001(\01325.io.evitadb.externalApi." +
-      "grpc.generated.GrpcEvitaValue:\0028\001\032y\n\030Loc" +
-      "alizedAttributesEntry\022\013\n\003key\030\001 \001(\t\022L\n\005va" +
-      "lue\030\002 \001(\0132=.io.evitadb.externalApi.grpc." +
-      "generated.GrpcLocalizedAttribute:\0028\001\032\200\001\n" +
-      "\031GlobalAssociatedDataEntry\022\013\n\003key\030\001 \001(\t\022" +
-      "R\n\005value\030\002 \001(\0132C.io.evitadb.externalApi." +
-      "grpc.generated.GrpcEvitaAssociatedDataVa" +
-      "lue:\0028\001\032\202\001\n\034LocalizedAssociatedDataEntry" +
-      "\022\013\n\003key\030\001 \001(\t\022Q\n\005value\030\002 \001(\0132B.io.evitad" +
-      "b.externalApi.grpc.generated.GrpcLocaliz" +
-      "edAssociatedData:\0028\001\032z\n\035ReferenceOffsetA" +
-      "ndLimitsEntry\022\013\n\003key\030\001 \001(\t\022H\n\005value\030\002 \001(" +
-      "\01329.io.evitadb.externalApi.grpc.generate" +
-      "d.GrpcOffsetAndLimit:\0028\001\032k\n\027Accompanying" +
-      "PricesEntry\022\013\n\003key\030\001 \001(\t\022?\n\005value\030\002 \001(\0132" +
-      "0.io.evitadb.externalApi.grpc.generated." +
-      "GrpcPrice:\0028\001\"\356\007\n\rGrpcReference\022\025\n\rrefer" +
-      "enceName\030\001 \001(\t\022\017\n\007version\030\002 \001(\005\022]\n\031refer" +
-      "encedEntityReference\030\003 \001(\0132:.io.evitadb." +
-      "externalApi.grpc.generated.GrpcEntityRef" +
-      "erence\022Q\n\020referencedEntity\030\004 \001(\01327.io.ev" +
+      "\022\022\n\nprimaryKey\030\002 \001(\005\0225\n\020referenceVersion" +
+      "\030\004 \001(\0132\033.google.protobuf.Int32ValueJ\004\010\003\020" +
+      "\004R\007version\"\373\001\n\035GrpcEntityReferenceWithPa" +
+      "rent\022\022\n\nentityType\030\001 \001(\t\022\022\n\nprimaryKey\030\002" +
+      " \001(\005\022T\n\006parent\030\004 \001(\0132D.io.evitadb.extern" +
+      "alApi.grpc.generated.GrpcEntityReference" +
+      "WithParent\022M\n\014parentEntity\030\005 \001(\01327.io.ev" +
       "itadb.externalApi.grpc.generated.GrpcSea" +
-      "ledEntity\022d\n\036groupReferencedEntityRefere" +
-      "nce\030\005 \001(\0132:.io.evitadb.externalApi.grpc." +
-      "generated.GrpcEntityReferenceH\000\022X\n\025group" +
-      "ReferencedEntity\030\006 \001(\01327.io.evitadb.exte" +
-      "rnalApi.grpc.generated.GrpcSealedEntityH" +
-      "\000\022d\n\020globalAttributes\030\007 \003(\0132J.io.evitadb" +
-      ".externalApi.grpc.generated.GrpcReferenc" +
-      "e.GlobalAttributesEntry\022j\n\023localizedAttr" +
-      "ibutes\030\010 \003(\0132M.io.evitadb.externalApi.gr" +
-      "pc.generated.GrpcReference.LocalizedAttr" +
-      "ibutesEntry\022T\n\024referenceCardinality\030\t \001(" +
-      "\01626.io.evitadb.externalApi.grpc.generate" +
-      "d.GrpcCardinality\022\032\n\022internalPrimaryKey\030" +
-      "\n \001(\005\032n\n\025GlobalAttributesEntry\022\013\n\003key\030\001 " +
-      "\001(\t\022D\n\005value\030\002 \001(\01325.io.evitadb.external" +
-      "Api.grpc.generated.GrpcEvitaValue:\0028\001\032y\n" +
-      "\030LocalizedAttributesEntry\022\013\n\003key\030\001 \001(\t\022L" +
-      "\n\005value\030\002 \001(\0132=.io.evitadb.externalApi.g" +
-      "rpc.generated.GrpcLocalizedAttribute:\0028\001" +
-      "B\024\n\022groupReferenceType\"y\n\022GrpcOffsetAndL" +
-      "imit\022\016\n\006offset\030\001 \001(\005\022\r\n\005limit\030\002 \001(\005\022\022\n\np" +
-      "ageNumber\030\003 \001(\005\022\026\n\016lastPageNumber\030\004 \001(\005\022" +
-      "\030\n\020totalRecordCount\030\005 \001(\005B\014P\001\252\002\007EvitaDBb" +
-      "\006proto3"
+      "ledEntityJ\004\010\003\020\004R\007version\"\262\001\n*GrpcEntityR" +
+      "eferenceWithAssignedPrimaryKeys\022\022\n\nentit" +
+      "yType\030\001 \001(\t\022\022\n\nprimaryKey\030\002 \001(\005\022\\\n\027reass" +
+      "ignedReferenceKeys\030\003 \003(\0132;.io.evitadb.ex" +
+      "ternalApi.grpc.generated.GrpcReferenceKe" +
+      "yPair\"\213\001\n\024GrpcReferenceKeyPair\022\025\n\rrefere" +
+      "nceName\030\001 \001(\t\022\022\n\nprimaryKey\030\002 \001(\005\022\"\n\032ori" +
+      "ginalInternalPrimaryKey\030\003 \001(\005\022$\n\034reassig" +
+      "nedInternalPrimaryKey\030\004 \001(\005\"\233\022\n\020GrpcSeal" +
+      "edEntity\022\022\n\nentityType\030\001 \001(\t\022\022\n\nprimaryK" +
+      "ey\030\002 \001(\005\022\017\n\007version\030\003 \001(\005\022\025\n\rschemaVersi" +
+      "on\030\004 \001(\005\022+\n\006parent\030\005 \001(\0132\033.google.protob" +
+      "uf.Int32Value\022]\n\017parentReference\030\006 \001(\0132D" +
+      ".io.evitadb.externalApi.grpc.generated.G" +
+      "rpcEntityReferenceWithParent\022M\n\014parentEn" +
+      "tity\030\007 \001(\01327.io.evitadb.externalApi.grpc" +
+      ".generated.GrpcSealedEntity\022g\n\020globalAtt" +
+      "ributes\030\010 \003(\0132M.io.evitadb.externalApi.g" +
+      "rpc.generated.GrpcSealedEntity.GlobalAtt" +
+      "ributesEntry\022m\n\023localizedAttributes\030\t \003(" +
+      "\0132P.io.evitadb.externalApi.grpc.generate" +
+      "d.GrpcSealedEntity.LocalizedAttributesEn" +
+      "try\022@\n\006prices\030\n \003(\01320.io.evitadb.externa" +
+      "lApi.grpc.generated.GrpcPrice\022F\n\014priceFo" +
+      "rSale\030\013 \001(\01320.io.evitadb.externalApi.grp" +
+      "c.generated.GrpcPrice\022e\n\030priceInnerRecor" +
+      "dHandling\030\014 \001(\0162C.io.evitadb.externalApi" +
+      ".grpc.generated.GrpcPriceInnerRecordHand" +
+      "ling\022H\n\nreferences\030\r \003(\01324.io.evitadb.ex" +
+      "ternalApi.grpc.generated.GrpcReference\022o" +
+      "\n\024globalAssociatedData\030\016 \003(\0132Q.io.evitad" +
+      "b.externalApi.grpc.generated.GrpcSealedE" +
+      "ntity.GlobalAssociatedDataEntry\022u\n\027local" +
+      "izedAssociatedData\030\017 \003(\0132T.io.evitadb.ex" +
+      "ternalApi.grpc.generated.GrpcSealedEntit" +
+      "y.LocalizedAssociatedDataEntry\022B\n\007locale" +
+      "s\030\020 \003(\01321.io.evitadb.externalApi.grpc.ge" +
+      "nerated.GrpcLocale\022E\n\005scope\030\021 \001(\01626.io.e" +
+      "vitadb.externalApi.grpc.generated.GrpcEn" +
+      "tityScope\022w\n\030referenceOffsetAndLimits\030\022 " +
+      "\003(\0132U.io.evitadb.externalApi.grpc.genera" +
+      "ted.GrpcSealedEntity.ReferenceOffsetAndL" +
+      "imitsEntry\022k\n\022accompanyingPrices\030\023 \003(\0132O" +
+      ".io.evitadb.externalApi.grpc.generated.G" +
+      "rpcSealedEntity.AccompanyingPricesEntry\022" +
+      "I\n\017priceForSaleMin\030\024 \001(\01320.io.evitadb.ex" +
+      "ternalApi.grpc.generated.GrpcPrice\022I\n\017pr" +
+      "iceForSaleMax\030\025 \001(\01320.io.evitadb.externa" +
+      "lApi.grpc.generated.GrpcPrice\032n\n\025GlobalA" +
+      "ttributesEntry\022\013\n\003key\030\001 \001(\t\022D\n\005value\030\002 \001" +
+      "(\01325.io.evitadb.externalApi.grpc.generat" +
+      "ed.GrpcEvitaValue:\0028\001\032y\n\030LocalizedAttrib" +
+      "utesEntry\022\013\n\003key\030\001 \001(\t\022L\n\005value\030\002 \001(\0132=." +
+      "io.evitadb.externalApi.grpc.generated.Gr" +
+      "pcLocalizedAttribute:\0028\001\032\200\001\n\031GlobalAssoc" +
+      "iatedDataEntry\022\013\n\003key\030\001 \001(\t\022R\n\005value\030\002 \001" +
+      "(\0132C.io.evitadb.externalApi.grpc.generat" +
+      "ed.GrpcEvitaAssociatedDataValue:\0028\001\032\202\001\n\034" +
+      "LocalizedAssociatedDataEntry\022\013\n\003key\030\001 \001(" +
+      "\t\022Q\n\005value\030\002 \001(\0132B.io.evitadb.externalAp" +
+      "i.grpc.generated.GrpcLocalizedAssociated" +
+      "Data:\0028\001\032z\n\035ReferenceOffsetAndLimitsEntr" +
+      "y\022\013\n\003key\030\001 \001(\t\022H\n\005value\030\002 \001(\01329.io.evita" +
+      "db.externalApi.grpc.generated.GrpcOffset" +
+      "AndLimit:\0028\001\032k\n\027AccompanyingPricesEntry\022" +
+      "\013\n\003key\030\001 \001(\t\022?\n\005value\030\002 \001(\01320.io.evitadb" +
+      ".externalApi.grpc.generated.GrpcPrice:\0028" +
+      "\001\"\356\007\n\rGrpcReference\022\025\n\rreferenceName\030\001 \001" +
+      "(\t\022\017\n\007version\030\002 \001(\005\022]\n\031referencedEntityR" +
+      "eference\030\003 \001(\0132:.io.evitadb.externalApi." +
+      "grpc.generated.GrpcEntityReference\022Q\n\020re" +
+      "ferencedEntity\030\004 \001(\01327.io.evitadb.extern" +
+      "alApi.grpc.generated.GrpcSealedEntity\022d\n" +
+      "\036groupReferencedEntityReference\030\005 \001(\0132:." +
+      "io.evitadb.externalApi.grpc.generated.Gr" +
+      "pcEntityReferenceH\000\022X\n\025groupReferencedEn" +
+      "tity\030\006 \001(\01327.io.evitadb.externalApi.grpc" +
+      ".generated.GrpcSealedEntityH\000\022d\n\020globalA" +
+      "ttributes\030\007 \003(\0132J.io.evitadb.externalApi" +
+      ".grpc.generated.GrpcReference.GlobalAttr" +
+      "ibutesEntry\022j\n\023localizedAttributes\030\010 \003(\013" +
+      "2M.io.evitadb.externalApi.grpc.generated" +
+      ".GrpcReference.LocalizedAttributesEntry\022" +
+      "T\n\024referenceCardinality\030\t \001(\01626.io.evita" +
+      "db.externalApi.grpc.generated.GrpcCardin" +
+      "ality\022\032\n\022internalPrimaryKey\030\n \001(\005\032n\n\025Glo" +
+      "balAttributesEntry\022\013\n\003key\030\001 \001(\t\022D\n\005value" +
+      "\030\002 \001(\01325.io.evitadb.externalApi.grpc.gen" +
+      "erated.GrpcEvitaValue:\0028\001\032y\n\030LocalizedAt" +
+      "tributesEntry\022\013\n\003key\030\001 \001(\t\022L\n\005value\030\002 \001(" +
+      "\0132=.io.evitadb.externalApi.grpc.generate" +
+      "d.GrpcLocalizedAttribute:\0028\001B\024\n\022groupRef" +
+      "erenceType\"y\n\022GrpcOffsetAndLimit\022\016\n\006offs" +
+      "et\030\001 \001(\005\022\r\n\005limit\030\002 \001(\005\022\022\n\npageNumber\030\003 " +
+      "\001(\005\022\026\n\016lastPageNumber\030\004 \001(\005\022\030\n\020totalReco" +
+      "rdCount\030\005 \001(\005B\014P\001\252\002\007EvitaDBb\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -249,13 +248,13 @@ public final class GrpcEntity {
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcEntityReference_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcEntityReference_descriptor,
-        new java.lang.String[] { "EntityType", "PrimaryKey", "Version", "ReferenceVersion", });
+        new java.lang.String[] { "EntityType", "PrimaryKey", "ReferenceVersion", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcEntityReferenceWithParent_descriptor =
       getDescriptor().getMessageTypes().get(1);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcEntityReferenceWithParent_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcEntityReferenceWithParent_descriptor,
-        new java.lang.String[] { "EntityType", "PrimaryKey", "Version", "Parent", "ParentEntity", });
+        new java.lang.String[] { "EntityType", "PrimaryKey", "Parent", "ParentEntity", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcEntityReferenceWithAssignedPrimaryKeys_descriptor =
       getDescriptor().getMessageTypes().get(2);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcEntityReferenceWithAssignedPrimaryKeys_fieldAccessorTable = new

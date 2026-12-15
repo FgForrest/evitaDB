@@ -62,6 +62,7 @@ import io.evitadb.index.price.VoidPriceIndex;
 import io.evitadb.spi.store.catalog.persistence.storageParts.StoragePart;
 import io.evitadb.index.result.CardinalityChange;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey;
+import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexStoragePart;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.StringUtils;
@@ -113,7 +114,7 @@ import static java.util.Optional.ofNullable;
  * it stores per-reference histogram data in a `histogramIndexes` map ({@code Map<String, HistogramIndex>}). These
  * histogram indexes back the {@link io.evitadb.api.query.require.ReferenceHistogramStatistics} computation for
  * non-grouped references: the accumulator calls {@link #getHistogramFilterIndex(String, Locale)} to obtain the
- * source {@link io.evitadb.index.attribute.FilterIndex} and runs histogram bucket computation against it. Only the
+ * source {@link FilterIndex} and runs histogram bucket computation against it. Only the
  * index of a `REFERENCED_ENTITY_TYPE` key holds histograms: those of a grouped reference live in the
  * {@link GroupHistogramEntityIndex} of each group, except a contribution that carries no group, which is written here.
  *
@@ -122,7 +123,7 @@ import static java.util.Optional.ofNullable;
  * each partition belongs to, its representative attribute tuple, its sortable attribute and compound values, and
  * its chain predecessors. It is exposed by {@link #getVirtualReferencePartitionIndex()}, persisted as its own root
  * and leaf-page storage parts, and loaded back by
- * {@link io.evitadb.index.component.loader.VirtualReferencePartitionLoader}.
+ * {@link VirtualReferencePartitionLoader}.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
@@ -295,7 +296,7 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 	 * @param primaryKey              the primary key of this index
 	 * @param entityType              the type of entity being indexed
 	 * @param entityIndexKey          the key identifying this index
-	 * @param usageStatisticsTracking whether to allocate an {@link io.evitadb.index.IndexActivity} holder for it
+	 * @param usageStatisticsTracking whether to allocate an {@link IndexActivity} holder for it
 	 */
 	public ReferencedTypeEntityIndex(
 		int primaryKey,
@@ -398,7 +399,7 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 			final LoadedComponentBundle.VirtualReferencePartitions virtualReferencePartitions =
 				(LoadedComponentBundle.VirtualReferencePartitions)
 					bundles.get(LoadedComponentBundle.VirtualReferencePartitions.class);
-			final io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexStoragePart manifest =
+			final EntityIndexStoragePart manifest =
 				context.entityIndexStoragePart();
 			// the histograms of an ungrouped reference live in its referenced-type index, those of a group in the
 			// group's histogram store: no current writer lists histogram keys on a group-type manifest and the storage
@@ -879,7 +880,7 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 	/**
 	 * {@inheritDoc}
 	 *
-	 * {@link #priceIndex} is {@link io.evitadb.index.price.VoidPriceIndex#INSTANCE} — one instance for the whole JVM
+	 * {@link #priceIndex} is {@link VoidPriceIndex#INSTANCE} — one instance for the whole JVM
 	 * that this index shares with every other reference-type index — so only its slot is charged.
 	 */
 	@Override

@@ -206,7 +206,7 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 * to rewrite the bytes can recompute the checksums over them. CRC detects accidents, not tampering.
 	 *
 	 * Not to be confused with the record-level cumulative checksum in
-	 * {@link io.evitadb.store.offsetIndex.model.StorageRecord}, which covers one record and is unrelated to this.
+	 * {@link StorageRecord}, which covers one record and is unrelated to this.
 	 */
 	protected final Checksum checksum;
 	/**
@@ -709,11 +709,16 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 				transactionSize = input.simpleIntRead();
 				cumulativeChecksum.update(transactionSize);
 				final int debugTxSize = transactionSize;
+				// A transaction starts with the record of its `TransactionMutation`, and no record is shorter than its
+				// overhead. What follows the last transaction can be the trailer of a rotation that did not get to
+				// creating the next file, and a file starting with a low version makes it look like a transaction that
+				// fits: the checksums are off and accept anything, or the version is 12 and the trailer verifies.
 				Assert.isPremiseValid(
-					transactionSize > 0,
+					transactionSize > StorageRecord.OVERHEAD_SIZE,
 					() -> new WriteAheadLogCorruptedException(walKind,
-						"Transaction size must be greater than zero, but is " + debugTxSize + "!",
-						"Transaction size must be greater than zero!"
+						"Transaction size must be greater than " + StorageRecord.OVERHEAD_SIZE + ", but is " +
+							debugTxSize + "!",
+						"Transaction size is too small!"
 					)
 				);
 				// Full transaction size includes: 4 (length prefix) + content
@@ -903,7 +908,7 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 *   and nothing about the record looks wrong; the only thing that can tell a hole from valid data is
 	 *   the cumulative CRC32C, which recovery verifies per transaction and reacts to by truncating.
 	 * - **Write ordering (slow, the fallback).** With `computeCRC32C` switched off that chain degrades to
-	 *   {@link io.evitadb.store.checksum.Checksum#NO_OP}, whose comparison always answers "matches" — so a
+	 *   {@link Checksum#NO_OP}, whose comparison always answers "matches" — so a
 	 *   hole is waved straight through recovery and replayed as if it were real history. There is then no
 	 *   way to detect the damage, so the damage must be made impossible instead: `DSYNC` syncs every
 	 *   individual write, which restores the guarantee that a crash can only ever leave a clean prefix.

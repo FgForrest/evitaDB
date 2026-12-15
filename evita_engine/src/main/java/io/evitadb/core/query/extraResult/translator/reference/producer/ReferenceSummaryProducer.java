@@ -114,7 +114,7 @@ import static java.util.Optional.ofNullable;
  * Performs the heavy computation for the reference-summary (and legacy facet-summary) extra result. Instances are
  * created during the planning phase by {@link io.evitadb.core.query.extraResult.translator.reference.ReferenceSummaryTranslator}
  * and {@link io.evitadb.core.query.extraResult.translator.reference.ReferenceSummaryOfReferenceTranslator}; the
- * actual work is deferred to {@link #fabricate(io.evitadb.core.query.QueryExecutionContext)}.
+ * actual work is deferred to {@link #fabricate(QueryExecutionContext)}.
  *
  * **Facet statistics pipeline** (first phase of fabrication):
  *
@@ -255,7 +255,7 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 					entityType, filterBy(entityLocaleEquals(ownLocale)), null, enrichedEntityFetch
 				);
 				return parentContext.getEntityCollectionOrThrowException(entityType, "fetch summary bodies")
-					.fetchEntities(facetIds, bodyRequest, parentContext.getEvitaSession())
+					.fetchEntities(facetIds, bodyRequest, parentContext)
 					.toArray(EntityClassifier[]::new);
 			};
 		}

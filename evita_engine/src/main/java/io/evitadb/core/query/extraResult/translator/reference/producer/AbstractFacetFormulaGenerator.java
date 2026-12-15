@@ -656,7 +656,7 @@ public abstract class AbstractFacetFormulaGenerator implements FormulaVisitor {
 	 *
 	 * - a {@link FacetHavingFormula} with at least one positive group is a positive part of the user filter, and it
 	 *   is composed anew from its group formulas and the new one by
-	 *   {@link FacetHavingTranslator#composeFacetSelectionFormula(String, java.util.Collection, java.util.function.Function)}
+	 *   {@link FacetHavingTranslator#composeFacetSelectionFormula(String, java.util.Collection, Function)}
 	 * - a {@link FacetHavingFormula} with only negated groups is what {@link FutureNotFormula} post-processing
 	 *   subtracts from the rest of the user filter - `NOT(negated, rest)` - and the result selecting a positive facet
 	 *   along with it is `rest AND (facet AND NOT negated)`, which is the same set as `NOT(negated, rest AND facet)`,
@@ -727,7 +727,7 @@ public abstract class AbstractFacetFormulaGenerator implements FormulaVisitor {
 	 *
 	 * - a {@link FacetHavingFormula} with a positive group is composed anew from its group formulas and the new ones by
 	 *   {@link FacetHavingTranslator#composeFacetSelectionFormula(String, java.util.Collection,
-	 *   java.util.function.Function)}, which subtracts the negated groups
+	 *   Function)}, which subtracts the negated groups
 	 * - a {@link FacetHavingFormula} with only negated groups stands for the complement of the selection wherever it
 	 *   is placed - see {@link #addNewFormulasToFacetSelection} - and the selection subtracting the facet as well is
 	 *   `NOT (negated OR facet)`, so the union of the two takes its place

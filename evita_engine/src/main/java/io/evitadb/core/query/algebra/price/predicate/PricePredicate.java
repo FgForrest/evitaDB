@@ -23,6 +23,9 @@
 
 package io.evitadb.core.query.algebra.price.predicate;
 
+import io.evitadb.core.query.algebra.identity.IdentityExempt;
+import io.evitadb.core.query.algebra.identity.IdentityRecord;
+import io.evitadb.core.query.algebra.identity.KeyAccumulator;
 import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.requestResponse.data.PriceContract;
 import io.evitadb.api.requestResponse.data.structure.CumulatedPrice;
@@ -35,13 +38,12 @@ import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.price.model.priceRecord.PriceRecordContract;
 import io.evitadb.utils.NumberUtils;
 import lombok.Getter;
-import lombok.RequiredArgsConstructor;
-import net.openhft.hashing.LongHashFunction;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.math.BigDecimal;
 import java.util.Collection;
+import java.util.Objects;
 import java.util.function.IntPredicate;
 import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
@@ -51,9 +53,11 @@ import java.util.function.ToIntFunction;
  * outside. This text describes the logic hidden in the predicate so that it could be used in generic price formulas
  * {@link Formula} toString methods.
  */
-@RequiredArgsConstructor
 public sealed abstract class PricePredicate implements PricePredicateContract
 	permits NoPriceContractPredicate, NoPriceRecordPredicate, PriceContractPredicate, PriceRecordPredicate {
+	/** Identifier of the nested predicate value identity. */
+	private static final long CLASS_ID = 7335491001828446428L;
+
 	public static final io.evitadb.core.query.algebra.price.predicate.PriceContractPredicate ALL_CONTRACT_FILTER = new NoPriceContractPredicate();
 	public static final io.evitadb.core.query.algebra.price.predicate.PriceRecordPredicate ALL_RECORD_FILTER = new NoPriceRecordPredicate();
 	/**
@@ -67,19 +71,12 @@ public sealed abstract class PricePredicate implements PricePredicateContract
 	/**
 	 * Contains brief description of what predicate does.
 	 */
+	@IdentityExempt(IdentityExempt.Reason.STATE)
 	private final String description;
 	/**
 	 * Selects the with-tax or without-tax amount the predicate tests, or `null` for an unconditional predicate.
 	 */
 	@Getter private final QueryPriceMode queryPriceMode;
-	/**
-	 * Inclusive lower bound as requested, or `null` for no lower bound.
-	 */
-	@Getter private final BigDecimal from;
-	/**
-	 * Inclusive upper bound as requested, or `null` for no upper bound.
-	 */
-	@Getter private final BigDecimal to;
 	/**
 	 * Decimal places of the indexed integer amounts, taken from the entity schema.
 	 */
@@ -95,14 +92,17 @@ public sealed abstract class PricePredicate implements PricePredicateContract
 	/**
 	 * Reads the with-tax or without-tax amount of an indexed price record, according to the query price mode.
 	 */
+	@IdentityExempt(IdentityExempt.Reason.DERIVED)
 	protected final ToIntFunction<PriceRecordContract> priceRecordExtractor;
 	/**
 	 * Describes the requested bounds and tests a decimal amount by converting it to index integer units.
 	 */
+	@IdentityExempt(IdentityExempt.Reason.DERIVED)
 	protected final PriceAmountPredicate amountPredicate;
 	/**
 	 * Tests an amount already in index integer units against the bounds.
 	 */
+	@IdentityExempt(IdentityExempt.Reason.DERIVED)
 	protected final IntPredicate intAmountPredicate;
 
 	/**
@@ -143,8 +143,6 @@ public sealed abstract class PricePredicate implements PricePredicateContract
 					);
 			}
 		}
-		this.from = from;
-		this.to = to;
 		this.amountPredicate = new PriceAmountPredicate(
 			queryPriceMode, from, to, indexedPricePlaces,
 			amount ->  {
@@ -248,18 +246,6 @@ public sealed abstract class PricePredicate implements PricePredicateContract
 	@Nonnull
 	public PriceAmountPredicate getRequestedPredicate() {
 		return this.amountPredicate;
-	}
-
-	@Override
-	public long computeHash(@Nonnull LongHashFunction hashFunction) {
-		return hashFunction.hashInts(
-			new int[] {
-				this.queryPriceMode == null ? 0 : this.queryPriceMode.ordinal(),
-				this.indexedPricePlaces,
-				this.fromAsInt,
-				this.toAsInt
-			}
-		);
 	}
 
 	@Override
@@ -379,6 +365,51 @@ public sealed abstract class PricePredicate implements PricePredicateContract
 			return this.intAmountPredicate.test(this.priceRecordExtractor.applyAsInt(priceRecordContract));
 		}
 
+	}
+
+	/** Returns the detached value inputs that determine price matching and the requested range metadata. */
+	@Nonnull
+	@Override
+	public Identity identity() {
+		return new Identity(
+			this.queryPriceMode, this.indexedPricePlaces, this.fromAsInt, this.toAsInt,
+			Objects.toString(this.amountPredicate.from(), null), Objects.toString(this.amountPredicate.to(), null)
+		);
+	}
+
+	/**
+	 * Detached computation inputs.
+	 *
+	 * @param queryPriceMode tax mode used to evaluate prices
+	 * @param indexedPricePlaces number of indexed decimal places
+	 * @param fromAsInt inclusive indexed lower price bound
+	 * @param toAsInt inclusive indexed upper price bound
+	 * @param from exact decimal text of the requested lower bound, or null when unbounded
+	 * @param to exact decimal text of the requested upper bound, or null when unbounded
+	 * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
+	 */
+	public record Identity(@Nullable QueryPriceMode queryPriceMode,
+		int indexedPricePlaces,
+		int fromAsInt,
+		int toAsInt,
+		@Nullable String from,
+		@Nullable String to) implements IdentityRecord {
+		/** Returns the declaring holder identifier. */
+		@Override
+		public long classId() {
+			return CLASS_ID;
+		}
+
+		/** Includes every component in declaration order. */
+		@Override
+		public void describeTo(@Nonnull KeyAccumulator accumulator) {
+			accumulator.add(this.queryPriceMode);
+			accumulator.add(this.indexedPricePlaces);
+			accumulator.add(this.fromAsInt);
+			accumulator.add(this.toAsInt);
+			accumulator.add(this.from);
+			accumulator.add(this.to);
+		}
 	}
 
 }

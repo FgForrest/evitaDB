@@ -49,8 +49,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Generational randomized proof test for {@link ChampMap}. Each generation applies a small batch of
  * random `updated` / `removed` / `merged` operations to both a {@link ChampMap} and a reference
- * {@link java.util.HashMap} oracle, then asserts the two are equivalent in every observable way
- * (size, entries, iteration, {@link java.util.Map#equals}/{@link java.util.Map#hashCode}).
+ * {@link HashMap} oracle, then asserts the two are equivalent in every observable way
+ * (size, entries, iteration, {@link Map#equals}/{@link Map#hashCode}).
  *
  * On top of the oracle equivalence, the test keeps a ring of previously captured `(map, oracle)`
  * snapshots and re-verifies them every generation. This proves the structure's defining property:
@@ -165,7 +165,7 @@ class LongRunningChampMapTest implements TimeBoundedTestSupport {
 
 	/**
 	 * Asserts that the {@link ChampMap} and the oracle are indistinguishable through every read
-	 * surface: cardinality, bidirectional {@link java.util.Map#equals}, hash code, per-key lookups
+	 * surface: cardinality, bidirectional {@link Map#equals}, hash code, per-key lookups
 	 * and full entry-set iteration.
 	 */
 	private static void assertEquivalent(

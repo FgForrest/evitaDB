@@ -26,6 +26,7 @@ package io.evitadb.spike;
 import io.evitadb.index.array.OrderKeyConsumer;
 import io.evitadb.index.array.UnorderedLookupTree;
 import io.evitadb.index.bPlusTree.TransactionalIntToLongBPlusTree;
+import org.openjdk.jmh.Main;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -89,7 +90,7 @@ import java.util.concurrent.TimeUnit;
 public class UnorderedLookupTreeBenchmark {
 
 	public static void main(String[] args) throws Exception {
-		org.openjdk.jmh.Main.main(args);
+		Main.main(args);
 	}
 
 	/* =========================================================================================== */

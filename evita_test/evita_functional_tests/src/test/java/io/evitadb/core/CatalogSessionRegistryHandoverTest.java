@@ -67,7 +67,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Verifies what happens to a catalog's {@link io.evitadb.core.session.SessionRegistry} when the catalog changes
+ * Verifies what happens to a catalog's {@link SessionRegistry} when the catalog changes
  * the name it is reached by.
  *
  * A registry is not an accessory of the name: it carries the active sessions, the FIFO queue and the

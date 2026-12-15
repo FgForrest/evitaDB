@@ -481,7 +481,7 @@ public class AttributeExactSorter implements Sorter {
 		 * Resolved positions keyed by entity primary key, so that every entity is resolved only once, although it
 		 * takes part in many comparisons.
 		 */
-		private IntIntMap positionsByPrimaryKey;
+		@Nullable private IntIntMap positionsByPrimaryKey;
 
 		/**
 		 * Starts classification of one selection with an empty owner-position cache.

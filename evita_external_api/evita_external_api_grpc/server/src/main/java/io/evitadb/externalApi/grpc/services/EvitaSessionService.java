@@ -106,7 +106,6 @@ import io.evitadb.function.QuadriConsumer;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.UUIDUtil;
-import io.evitadb.utils.VersionUtils.SemVer;
 import io.grpc.Context;
 import io.grpc.Metadata;
 import io.grpc.Status;
@@ -258,11 +257,9 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 								.setPrimaryKey(entityReference.getPrimaryKey())
 								.build());
 					} else if (responseEntity instanceof final SealedEntity sealedEntity) {
-						final SemVer clientVersion = ServerSessionInterceptor.getClientVersion().orElse(null);
 						responseBuilder.setSealedEntity(
 							EntityConverter.toGrpcSealedEntity(
-								sealedEntity,
-								clientVersion
+								sealedEntity
 							)
 						);
 					} else {
@@ -300,12 +297,10 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 			final GrpcQueryListResponse.Builder responseBuilder = GrpcQueryListResponse.newBuilder();
 			final EntityFetch entityFetchRequirement = evitaRequest.getEntityRequirement();
 			if (entityFetchRequirement != null) {
-				final SemVer clientVersion = ServerSessionInterceptor.getClientVersion().orElse(null);
 				responseEntities.forEach(
 					entity -> responseBuilder.addSealedEntities(
 						EntityConverter.toGrpcSealedEntity(
-							(SealedEntity) entity,
-							clientVersion
+							(SealedEntity) entity
 						)
 					)
 				);
@@ -379,12 +374,11 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 
 			final EntityFetch entityRequirement = evitaRequest.getEntityRequirement();
 			if (entityRequirement != null) {
-				final SemVer clientVersion = ServerSessionInterceptor.getClientVersion().orElse(null);
 				final List<GrpcSealedEntity> sealedEntities = new ArrayList<>(recordPage.getData().size());
 				for (EntityClassifier ec : recordPage.getData()) {
 					if (ec instanceof SealedEntity sealedEntity) {
 						sealedEntities.add(
-							EntityConverter.toGrpcSealedEntity(sealedEntity, clientVersion)
+							EntityConverter.toGrpcSealedEntity(sealedEntity)
 						);
 					}
 				}
@@ -480,6 +474,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 			GrpcProvider.CODE,
 			null
 		) : null;
+		String finishedWithError = null;
 		try {
 			handler.accept(
 				responseObserver, session, parsedQuery.parsedQuery(),
@@ -488,9 +483,12 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 					sourceQueryId == null ? null : label(Label.LABEL_SOURCE_QUERY, sourceQueryId)
 				}
 			);
+		} catch (RuntimeException ex) {
+			finishedWithError = ex.getMessage() == null ? ex.getClass().getName() : ex.getMessage();
+			throw ex;
 		} finally {
 			if (trackSourceQueries) {
-				session.finalizeSourceQuery(sourceQueryId, null);
+				session.finalizeSourceQuery(sourceQueryId, finishedWithError);
 			}
 		}
 	}
@@ -1444,8 +1442,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 
 				final GrpcEntityResponse.Builder evitaEntityResponseBuilder = GrpcEntityResponse.newBuilder();
 				entity.ifPresent(it -> {
-					final SemVer clientVersion = ServerSessionInterceptor.getClientVersion().orElse(null);
-					evitaEntityResponseBuilder.setEntity(EntityConverter.toGrpcSealedEntity(it, clientVersion));
+					evitaEntityResponseBuilder.setEntity(EntityConverter.toGrpcSealedEntity(it));
 				});
 				responseObserver.onNext(evitaEntityResponseBuilder.build());
 				responseObserver.onCompleted();
@@ -1803,10 +1800,9 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						);
 					}
 				} else {
-					final SemVer clientVersion = ServerSessionInterceptor.getClientVersion().orElse(null);
 					final SealedEntity updatedEntity = session.upsertAndFetchEntity(
 						entityMutation, entityContentRequires);
-					builder.setEntity(EntityConverter.toGrpcSealedEntity(updatedEntity, clientVersion));
+					builder.setEntity(EntityConverter.toGrpcSealedEntity(updatedEntity));
 				}
 				responseObserver.onNext(builder.build());
 				responseObserver.onCompleted();
@@ -1861,8 +1857,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 					);
 				}
 				entity.ifPresent(it -> {
-					final SemVer clientVersion = ServerSessionInterceptor.getClientVersion().orElse(null);
-					response.setEntity(EntityConverter.toGrpcSealedEntity(it, clientVersion));
+					response.setEntity(EntityConverter.toGrpcSealedEntity(it));
 				});
 				responseObserver.onNext(
 					response.build()
@@ -1914,8 +1909,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 					.setDeletedEntities(deletedHierarchy.deletedEntities());
 				ofNullable(deletedHierarchy.deletedRootEntity())
 					.ifPresent(it -> {
-						final SemVer clientVersion = ServerSessionInterceptor.getClientVersion().orElse(null);
-						response.setDeletedRootEntity(EntityConverter.toGrpcSealedEntity(it, clientVersion));
+						response.setDeletedRootEntity(EntityConverter.toGrpcSealedEntity(it));
 					});
 				responseObserver.onNext(response.build());
 				responseObserver.onCompleted();
@@ -1983,13 +1977,10 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 							ofNullable(deletedEntityBodies)
 								.ifPresent(
 									it -> {
-										final SemVer clientVersion = ServerSessionInterceptor
-											.getClientVersion().orElse(null);
 										Arrays.stream(it)
 											.map(entity -> EntityConverter
 												.toGrpcSealedEntity(
-													entity,
-													clientVersion
+													entity
 												)
 											).forEach(response::addDeletedEntityBodies);
 									}
@@ -2051,8 +2042,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 				}
 				entity.ifPresent(
 					it -> {
-						final SemVer clientVersion = ServerSessionInterceptor.getClientVersion().orElse(null);
-						response.setEntity(EntityConverter.toGrpcSealedEntity(it, clientVersion));
+						response.setEntity(EntityConverter.toGrpcSealedEntity(it));
 					}
 				);
 				responseObserver.onNext(response.build());
@@ -2108,8 +2098,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 				}
 				entity.ifPresent(
 					it -> {
-						final SemVer clientVersion = ServerSessionInterceptor.getClientVersion().orElse(null);
-						response.setEntity(EntityConverter.toGrpcSealedEntity(it, clientVersion));
+						response.setEntity(EntityConverter.toGrpcSealedEntity(it));
 					}
 				);
 				responseObserver.onNext(response.build());
@@ -2178,12 +2167,10 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 	}
 
 	/**
-	 * Applies the specified mutation to an entity in the system using the provided gRPC request.
-	 * Converts the {@code GrpcEntityMutation} request to an internal format and applies it within
-	 * the session context. After successful application, the method sends an acknowledgment using
-	 * the {@code responseObserver}.
+	 * Returns the catalog version closest to the requested moment - the first one introduced after it or the last one
+	 * introduced before it, depending on the requested time flow.
 	 *
-	 * @param request          request containing the moment in time
+	 * @param request          request containing the moment in time and the time flow
 	 * @param responseObserver observer on which errors might be thrown and result returned
 	 */
 	@Override
@@ -2193,10 +2180,10 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 	) {
 		executeWithClientContext(
 			session -> {
-				final MaterializedVersionBlock catalogVersionAt = session.getFirstCatalogVersionAfter(
-					request.hasTheMoment() ?
-						toOffsetDateTime(request.getTheMoment()) : null
-				);
+				final OffsetDateTime theMoment = request.hasTheMoment() ?
+					toOffsetDateTime(request.getTheMoment()) : null;
+				final MaterializedVersionBlock catalogVersionAt = request.getTimeFlow() == GrpcTimeFlow.BEFORE ?
+					session.getLastCatalogVersionBefore(theMoment) : session.getFirstCatalogVersionAfter(theMoment);
 				responseObserver.onNext(
 					GrpcCatalogVersionAtResponse
 						.newBuilder()
@@ -2245,15 +2232,13 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 	 *                                instead of always paying the cost of skipping to the requested page first
 	 * @param firstRecordNumber      zero-based index of the first record to include on this page
 	 * @param pageSize               maximum number of records to include on this page
-	 * @param clientVersion          requesting client's protocol version, or `null` if unknown
 	 */
 	private static void populateMutationsHistoryPage(
 		@Nonnull GetMutationsHistoryPageResponse.Builder builder,
 		@Nonnull Stream<ChangeCatalogCapture> mutationsHistoryStream,
 		@Nonnull LongPredicate withinBounds,
 		int firstRecordNumber,
-		int pageSize,
-		@Nullable SemVer clientVersion
+		int pageSize
 	) {
 		try (
 			final Stream<List<ChangeCatalogCapture>> recordStream =
@@ -2272,7 +2257,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 			pageRecords.forEach(
 				changeCaptureRecord -> changeCaptureRecord.forEach(
 					cdcEvent -> builder.addChangeCapture(
-						ChangeCaptureConverter.toGrpcChangeCatalogCapture(cdcEvent, clientVersion)
+						ChangeCaptureConverter.toGrpcChangeCatalogCapture(cdcEvent)
 					)
 				)
 			);
@@ -2320,7 +2305,6 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 					firstRequestedCatalogVersion = null;
 					lastRequestedCatalogVersion = null;
 				}
-				final SemVer clientVersion = ServerSessionInterceptor.getClientVersion().orElse(null);
 				final ChangeCatalogCaptureRequest changeCaptureRequest = ChangeCaptureConverter.toChangeCaptureRequest(
 					request,
 					lastRequestedCatalogVersion != null ?
@@ -2340,8 +2324,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						mutationsHistoryStream,
 						version -> firstRequestedCatalogVersion == null || version > firstRequestedCatalogVersion,
 						firstRecordNumber,
-						pageSize,
-						clientVersion
+						pageSize
 					);
 				}
 				responseObserver.onNext(builder.build());
@@ -2408,7 +2391,6 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 					anchorCatalogVersion = null;
 					stopCatalogVersion = null;
 				}
-				final SemVer clientVersion = ServerSessionInterceptor.getClientVersion().orElse(null);
 				final ChangeCatalogCaptureRequest changeCaptureRequest = ChangeCaptureConverter.toChangeCaptureRequestForward(
 					request,
 					anchorCatalogVersion != null ?
@@ -2427,8 +2409,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						mutationsHistoryStream,
 						version -> stopCatalogVersion == null || version <= stopCatalogVersion,
 						firstRecordNumber,
-						pageSize,
-						clientVersion
+						pageSize
 					);
 				}
 				responseObserver.onNext(builder.build());
@@ -2485,7 +2466,6 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 					)
 				) {
 					mutationsHistoryStreamRef.set(capturedMutations);
-					final SemVer clientVersion = ServerSessionInterceptor.getClientVersion().orElse(null);
 
 					// pulled through an iterator rather than `forEach` so the loop can stop early when
 					// the client disappears - the captures are produced lazily, so abandoning it here
@@ -2499,7 +2479,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						final GetMutationsHistoryResponse.Builder builder = GetMutationsHistoryResponse
 							.newBuilder();
 						final GrpcChangeCatalogCapture event = ChangeCaptureConverter
-							.toGrpcChangeCatalogCapture(captureIterator.next(), clientVersion);
+							.toGrpcChangeCatalogCapture(captureIterator.next());
 						// we send mutations one by one, but we may want to send them in batches in the future
 						builder.addChangeCapture(event);
 						// the Armeria deadline is re-armed by `awaitWritable` above, per granted message -
@@ -2604,7 +2584,6 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 		final ServerCallStreamObserver<GrpcRegisterChangeCatalogCaptureResponse> serverCallObserver =
 			(ServerCallStreamObserver<GrpcRegisterChangeCatalogCaptureResponse>) responseObserver;
 		final ServiceRequestContext serviceRequestContext = ServiceRequestContext.current();
-		final SemVer clientVersion = ServerSessionInterceptor.getClientVersion().orElse(null);
 
 		// Construct the subscriber synchronously on the service-method thread so the transport
 		// lifecycle handlers can bind directly to it — gRPC's ServerCallStreamObserverImpl
@@ -2623,7 +2602,6 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 			catalogName,
 			session.getCatalogId(),
 			serverCallObserver,
-			clientVersion,
 			session.createLiveCatalogVersionSupplier(),
 			serviceRequestContext
 		);

@@ -41,6 +41,7 @@ import io.evitadb.index.component.loader.LoadedComponentBundle;
 import io.evitadb.index.facet.FacetIndex;
 import io.evitadb.index.hierarchy.HierarchyIndex;
 import io.evitadb.index.price.PriceRefIndex;
+import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexStoragePart;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.StringUtils;
 
@@ -60,7 +61,7 @@ import java.util.function.Function;
  * ({@link io.evitadb.index.price.PriceListAndCurrencyPriceRefIndex}) refers to the immutable
  * {@link io.evitadb.index.price.model.priceRecord.PriceRecordContract} instances owned by the global super index and
  * persists ids only, re-attaching them on load. Nothing else is shared: every reduced index owns its own
- * {@link io.evitadb.index.attribute.AttributeIndex}, hence its own value trees, so the attribute values fanned out
+ * {@link AttributeIndex}, hence its own value trees, so the attribute values fanned out
  * into it (every filterable and sortable entity-level attribute, for a reference marked
  * `FOR_FILTERING_AND_PARTITIONING`) are replicated per index, on heap and on disk alike. On a catalog with many
  * distinct referenced entities that replication is the single largest known value duplication in the engine —
@@ -104,7 +105,7 @@ public final class ReducedEntityIndex extends AbstractReducedEntityIndex impleme
 	 * @param primaryKey              the primary key of this index
 	 * @param entityType              the type of entity being indexed
 	 * @param entityIndexKey          the key identifying this index
-	 * @param usageStatisticsTracking whether to allocate an {@link io.evitadb.index.IndexActivity} holder for it
+	 * @param usageStatisticsTracking whether to allocate an {@link IndexActivity} holder for it
 	 */
 	public ReducedEntityIndex(
 		int primaryKey,
@@ -185,7 +186,7 @@ public final class ReducedEntityIndex extends AbstractReducedEntityIndex impleme
 				(LoadedComponentBundle.Hierarchy) bundles.get(LoadedComponentBundle.Hierarchy.class);
 			final LoadedComponentBundle.Facet facet =
 				(LoadedComponentBundle.Facet) bundles.get(LoadedComponentBundle.Facet.class);
-			final io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexStoragePart manifest =
+			final EntityIndexStoragePart manifest =
 				context.entityIndexStoragePart();
 			final Scope scope = manifest.getEntityIndexKey().scope();
 			return new ReducedEntityIndex(

@@ -49,7 +49,7 @@ import java.util.stream.Collectors;
  * {@link io.evitadb.core.query.extraResult.translator.facet.FacetSummaryOfReferenceTranslator}
  * so that requests referencing the deprecated
  * {@link io.evitadb.api.query.require.FacetSummary} /
- * {@link io.evitadb.api.query.require.FacetSummaryOfReference} constraints keep seeing
+ * {@link FacetSummaryOfReference} constraints keep seeing
  * {@link FacetSummary} under the {@link FacetSummary}{@code .class} key in
  * {@link io.evitadb.api.requestResponse.EvitaResponse#getExtraResult}.
  *
@@ -64,7 +64,7 @@ import java.util.stream.Collectors;
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  * @deprecated Remove together with {@link io.evitadb.api.query.require.FacetSummary},
- *             {@link io.evitadb.api.query.require.FacetSummaryOfReference} and
+ *             {@link FacetSummaryOfReference} and
  *             {@link FacetSummary}.
  */
 // TOBEDONE: deprecated - remove when FacetSummary constraint is removed (https://github.com/FgForrest/evitaDB/issues/538)

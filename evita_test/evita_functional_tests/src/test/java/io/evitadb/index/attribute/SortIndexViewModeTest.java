@@ -38,6 +38,7 @@ import javax.annotation.Nonnull;
 import java.io.Serializable;
 import java.time.OffsetDateTime;
 import java.util.Locale;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import static io.evitadb.test.TestTags.ATTRIBUTE;
@@ -78,7 +79,7 @@ class SortIndexViewModeTest {
 		private final SortIndex owner;
 		private final InvertedIndex shared;
 		private final SortIndex view;
-		private final java.util.function.Function<Object, java.io.Serializable> sharedNormalizer;
+		private final Function<Object, Serializable> sharedNormalizer;
 
 		Harness(@Nonnull Class<?> type) {
 			this(type, KEY);

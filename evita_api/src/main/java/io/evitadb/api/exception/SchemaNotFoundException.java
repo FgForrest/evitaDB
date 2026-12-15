@@ -32,7 +32,7 @@ import java.io.Serial;
  * Exception thrown when a schema object cannot be found in persistent storage, indicating
  * probable data corruption or incomplete catalog initialization.
  *
- * Unlike most evitaDB exceptions, this extends {@link io.evitadb.exception.EvitaInternalError}
+ * Unlike most evitaDB exceptions, this extends {@link EvitaInternalError}
  * rather than {@link io.evitadb.exception.EvitaInvalidUsageException} because missing schemas in
  * persistent storage represent an internal consistency violation, not a client error.
  *

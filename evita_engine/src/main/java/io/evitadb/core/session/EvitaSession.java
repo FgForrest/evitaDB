@@ -1312,7 +1312,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	@Override
 	public int deleteEntityAndItsHierarchy(@Nonnull String entityType, int primaryKey) {
 		return deleteEntityAndItsHierarchyInternal(
-			entityType, EntityReference.class, primaryKey
+			entityType, SealedEntity.class, primaryKey
 		).deletedEntities();
 	}
 
@@ -2499,8 +2499,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		return executeInTransactionIfPossible(session -> {
 			final EntityCollectionContract collection = this.catalog.getOrCreateCollectionForEntity(session, entityType);
 			// and return result
-			//noinspection unchecked
-			return (Optional<T>) collection.deleteEntity(
+			final Optional<SealedEntity> affectedEntity = collection.deleteEntity(
 				this, new EvitaRequest(
 					Query.query(
 						collection(entityType),
@@ -2515,6 +2514,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 						.orElse(null)
 				)
 			);
+			return affectedEntity.map(it -> toExpectedType(expectedType, it));
 		});
 	}
 
@@ -2532,15 +2532,13 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		EntityContentRequire... require
 	) {
 		assertActive();
-		//noinspection unchecked
-		return (DeletedHierarchy<T>) executeInTransactionIfPossible(session -> {
+		return executeInTransactionIfPossible(session -> {
 			final EntityCollectionContract collection = this.catalog.getOrCreateCollectionForEntity(session, entityType);
 			isTrue(
 				collection.getSchema().isWithHierarchy(),
 				"Entity type " + entityType + " doesn't represent a hierarchical entity!"
 			);
-			// and return response
-			return collection.deleteEntityAndItsHierarchy(
+			final DeletedHierarchy<SealedEntity> deletedHierarchy = collection.deleteEntityAndItsHierarchy(
 				new EvitaRequest(
 					Query.query(
 						collection(entityType),
@@ -2555,6 +2553,14 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 						.orElse(null)
 				),
 				this
+			);
+			// and return response
+			return new DeletedHierarchy<>(
+				deletedHierarchy.deletedEntities(),
+				deletedHierarchy.deletedEntityPrimaryKeys(),
+				ofNullable(deletedHierarchy.deletedRootEntity())
+					.map(it -> toExpectedType(expectedType, it))
+					.orElse(null)
 			);
 		});
 	}
@@ -2575,8 +2581,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		assertActive();
 		return executeInTransactionIfPossible(session -> {
 			final EntityCollectionContract collection = this.catalog.getOrCreateCollectionForEntity(session, entityType);
-			//noinspection unchecked
-			return (Optional<T>) collection.archiveEntity(
+			final Optional<SealedEntity> affectedEntity = collection.archiveEntity(
 				this, new EvitaRequest(
 					Query.query(
 						collection(entityType),
@@ -2591,6 +2596,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 						.orElse(null)
 				)
 			);
+			return affectedEntity.map(it -> toExpectedType(expectedType, it));
 		});
 	}
 
@@ -2610,8 +2616,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		assertActive();
 		return executeInTransactionIfPossible(session -> {
 			final EntityCollectionContract collection = this.catalog.getOrCreateCollectionForEntity(session, entityType);
-			//noinspection unchecked
-			return (Optional<T>) collection.restoreEntity(
+			final Optional<SealedEntity> affectedEntity = collection.restoreEntity(
 				this, new EvitaRequest(
 					Query.query(
 						collection(entityType),
@@ -2626,7 +2631,22 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 						.orElse(null)
 				)
 			);
+			return affectedEntity.map(it -> toExpectedType(expectedType, it));
 		});
+	}
+
+	/**
+	 * Returns the entity in the form the caller asked for - unchanged when it already has the type, otherwise wrapped
+	 * into a proxy of the custom contract.
+	 *
+	 * @param expectedType the type requested by the caller
+	 * @param entity       the entity returned by the collection
+	 * @return the entity of the requested type
+	 */
+	@Nonnull
+	private <T> T toExpectedType(@Nonnull Class<T> expectedType, @Nonnull SealedEntity entity) {
+		return expectedType.isInstance(entity) ?
+			expectedType.cast(entity) : createEntityProxy(expectedType, entity);
 	}
 
 	/**

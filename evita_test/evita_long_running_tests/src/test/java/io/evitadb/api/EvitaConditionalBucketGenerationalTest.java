@@ -51,6 +51,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ArgumentsSource;
 
@@ -641,7 +642,7 @@ class EvitaConditionalBucketGenerationalTest implements EvitaTestSupport, TimeBo
 
 	// --- Focused test for conditional histogram stale evaluateFilter after group attribute change ---
 
-	@org.junit.jupiter.api.Test
+	@Test
 	@DisplayName("Conditional histogram should not retain entries after group attribute disqualifies condition")
 	void shouldReturnEmptyWhenGroupAttributeChangedToNonMatchingValue() {
 		// Step 1: schema with conditional histogram + seed data — group 3 starts as INTERVAL

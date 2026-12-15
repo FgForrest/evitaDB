@@ -24,6 +24,7 @@
 package io.evitadb.spike;
 
 import io.evitadb.dataType.champ.ChampMap;
+import org.openjdk.jmh.Main;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -44,7 +45,7 @@ import java.util.Random;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Microbenchmark comparing {@link java.util.HashMap} against the persistent {@link ChampMap} for the
+ * Microbenchmark comparing {@link HashMap} against the persistent {@link ChampMap} for the
  * access patterns of {@code OffsetIndex#promoteNonFlushedValuesToSharedState}. The key/value types
  * mirror the real `RecordKey` (a `byte` record type + a `long` primary key) and `FileLocation`
  * (a `long` start position + an `int` length) so hash distribution and entry size are representative.
@@ -106,7 +107,7 @@ import java.util.concurrent.TimeUnit;
 public class ChampVsHashMapBenchmark {
 
 	public static void main(String[] args) throws Exception {
-		org.openjdk.jmh.Main.main(args);
+		Main.main(args);
 	}
 
 	/* =========================================================================================== */

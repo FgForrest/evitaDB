@@ -53,7 +53,7 @@ import static java.util.Optional.ofNullable;
  * @param entityTypeFileIndex         Contains index of an entity collection file where the collection contents
  *                                    are stored.
  *                                    The same fact is recorded a second time, as a
- *                                    {@link io.evitadb.store.model.header.CollectionFileReference} inside the catalog
+ *                                    {@link CollectionFileReference} inside the catalog
  *                                    header, and THAT copy is what the load path resolves from - it is written
  *                                    unconditionally and so cannot lag behind a compaction. This copy is kept anyway,
  *                                    deliberately: it is the only route to a collection's data that does not pass

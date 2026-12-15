@@ -48,15 +48,19 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * keys in conjunctive scope, which most filters - a `referenceHaving` over attributes among them - do not produce. A
  * query run merely without the index-scan preference therefore usually resolves the indexes too, and a test comparing
  * it with the index-scan arm compares the index scan with itself. {@link #PREFETCH} supplies both missing pieces, and
- * {@link #assertTaken} proves from the telemetry that the plan ran - the query must request `queryTelemetry()` for it.
+ * {@link #assertTaken} checks the returned plan's prefetch step when the query requests `queryTelemetry()`.
+ * Combining the prefetch preference with `VERIFY_ALTERNATIVE_INDEX_RESULTS` also requests an independent route
+ * comparison whenever the forced plan has a prefetch order. The top-level planning annotation reports both plan
+ * labels and indexes, how many bodies the forced plan prefetched before filtering, and whether body-side filter
+ * evaluation was observed or could be determined.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
 public enum PlanPreference {
 
 	/**
-	 * `PREFER_INDEX_SCAN` together with `VERIFY_POSSIBLE_CACHING_TREES`: the prefetch is denied, so the query
-	 * resolves the indexes, and every cacheable variant of the formula tree is checked against the main plan.
+	 * `PREFER_INDEX_SCAN` together with `VERIFY_POSSIBLE_CACHING_TREES`: both select the bitmap-favouring planning
+	 * policy, which denies the prefetch, so the query resolves the indexes.
 	 */
 	INDEX_SCAN,
 	/**

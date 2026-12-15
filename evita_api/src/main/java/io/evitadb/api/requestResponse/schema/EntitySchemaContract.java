@@ -266,8 +266,8 @@ public interface EntitySchemaContract extends
 
 	/**
 	 * Determines how many fractional places are important when entities are compared during filtering or sorting. It is
-	 * important to know that all prices will be converted to {@link java.lang.Integer}, so any of the price values
-	 * (either with or without tax) must not ever exceed maximum limits of {@link java.lang.Integer} type when scaling
+	 * important to know that all prices will be converted to {@link Integer}, so any of the price values
+	 * (either with or without tax) must not ever exceed maximum limits of {@link Integer} type when scaling
 	 * the number by the power of ten using `indexedPricePlaces` as exponent.
 	 */
 	int getIndexedPricePlaces();

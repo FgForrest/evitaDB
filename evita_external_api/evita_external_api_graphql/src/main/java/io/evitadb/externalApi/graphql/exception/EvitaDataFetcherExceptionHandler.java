@@ -68,8 +68,16 @@ import java.util.concurrent.CompletionException;
 @Slf4j
 public class EvitaDataFetcherExceptionHandler implements DataFetcherExceptionHandler {
 
+	/**
+	 * Converts a data fetcher failure to its public GraphQL error and records the request outcome.
+	 *
+	 * @param handlerParameters failure, field path and context of the GraphQL request
+	 * @return the completed error result for the failed field
+	 */
 	@Override
-	public CompletableFuture<DataFetcherExceptionHandlerResult> handleException(DataFetcherExceptionHandlerParameters handlerParameters) {
+	public CompletableFuture<DataFetcherExceptionHandlerResult> handleException(
+		DataFetcherExceptionHandlerParameters handlerParameters
+	) {
 		final Throwable exception = unwrap(handlerParameters.getException());
 		final GraphQLContext graphQlContext = handlerParameters.getDataFetchingEnvironment().getGraphQlContext();
 		final ServiceRequestContext ctx = graphQlContext.get(GraphQLContextKey.SERVICE_REQUEST_CONTEXT);
@@ -144,7 +152,9 @@ public class EvitaDataFetcherExceptionHandler implements DataFetcherExceptionHan
 		}
 
 		final TracingBlockReference operationBlockReference = graphQlContext.get(GraphQLContextKey.OPERATION_TRACING_BLOCK);
-		operationBlockReference.setError((Throwable) evitaError);
+		if (operationBlockReference != null) {
+			operationBlockReference.setError((Throwable) evitaError);
+		}
 
 		final UUID sourceQueryRecordingId = graphQlContext.get(GraphQLContextKey.TRAFFIC_SOURCE_QUERY_RECORDING_ID);
 		if (sourceQueryRecordingId != null) {
