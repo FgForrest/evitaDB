@@ -45,6 +45,7 @@ import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
+import io.evitadb.api.requestResponse.data.structure.InitialEntityBuilder;
 import io.evitadb.api.requestResponse.extraResult.AttributeHistogram;
 import io.evitadb.api.requestResponse.extraResult.Hierarchy;
 import io.evitadb.api.requestResponse.extraResult.Hierarchy.LevelInfo;
@@ -760,6 +761,55 @@ class FormulaSharingDifferentialTest implements EvitaTestSupport {
 				assertEquals(1, second.getPrices().size());
 				assertContentDifference(first, second);
 			}
+		}
+
+		/** Equal response identities can hide differences in fetched keys or in the values of shared keys. */
+		@Test
+		@DisplayName("Detects different fetched attributes and prices without fetch-context errors")
+		void shouldRejectDifferentFetchedContent() {
+			updateCatalog(session -> {
+				session.defineEntitySchema(PRODUCT).withPrice()
+					.withAttribute("code", String.class).withAttribute("name", String.class).updateVia(session);
+				session.getEntity(PRODUCT, 1, attributeContentAll(), priceContentAll()).orElseThrow().openForWrite()
+					.setAttribute("code", "one").setAttribute("name", "One")
+					.setPrice(1, "basic", Currency.getInstance("USD"),
+						BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ONE, true)
+					.setPrice(1, "basic", Currency.getInstance("EUR"),
+						BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, true)
+					.upsertVia(session);
+			});
+			try (final EvitaSessionContract session = readOnlySession()) {
+				final SealedEntity baseline = fetchPricedBody(session, "code", "USD");
+				final SealedEntity otherAttribute = fetchPricedBody(session, "name", "USD");
+				final SealedEntity otherPrice = fetchPricedBody(session, "code", "EUR");
+				final SealedEntity firstValue = new InitialEntityBuilder(PRODUCT, 1)
+					.setAttribute("code", "one").toInstance();
+				final SealedEntity secondValue = new InitialEntityBuilder(PRODUCT, 1)
+					.setAttribute("code", "two").toInstance();
+				assertAll(
+					() -> assertContentDifference(baseline, otherAttribute),
+					() -> assertContentDifference(baseline, otherPrice),
+					() -> assertContentDifference(firstValue, secondValue)
+				);
+			}
+		}
+
+		/**
+		 * Fetches one attribute and the prices for the requested currency on the stored product.
+		 *
+		 * @param session the session supplying the stored product
+		 * @param attribute the single attribute to fetch
+		 * @param currency the ISO 4217 code limiting fetched prices
+		 * @return the materialized projection of product 1
+		 */
+		@Nonnull
+		private SealedEntity fetchPricedBody(
+			@Nonnull EvitaSessionContract session, @Nonnull String attribute, @Nonnull String currency
+		) {
+			return session.query(Query.query(collection(PRODUCT),
+				filterBy(entityPrimaryKeyInSet(1), priceInCurrency(currency)),
+				require(entityFetch(attributeContent(attribute), priceContentRespectingFilter()))), SealedEntity.class)
+				.getRecordData().getFirst();
 		}
 
 		/** Histogram equality excludes both referenced anchor entities. */

@@ -24,12 +24,12 @@
 package io.evitadb.core.query;
 
 import io.evitadb.api.proxy.WithEntityContract;
-import io.evitadb.api.query.QueryUtils;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.EvitaResponseExtraResult;
+import io.evitadb.api.requestResponse.data.AssociatedDataContract.AssociatedDataKey;
 import io.evitadb.api.requestResponse.data.AssociatedDataContract.AssociatedDataValue;
-import io.evitadb.api.requestResponse.data.AttributesContract.AttributeValue;
 import io.evitadb.api.requestResponse.data.AttributesContract;
+import io.evitadb.api.requestResponse.data.AttributesContract.AttributeValue;
 import io.evitadb.api.requestResponse.data.EntityClassifierWithParent;
 import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.PriceContract;
@@ -52,13 +52,14 @@ import java.util.Collection;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 
 
 /**
- * Compares materialized verification results, including bodies hidden by public identity equality. Entity value
- * comparison uses each projection's materialized keys and values; fetched bodies are traversed recursively.
- * Telemetry, IO accounting, schema metadata and internal value versions are not semantic result content.
+ * Compares materialized verification results. The API's `differsFrom` methods compare entity and reference content.
+ * This comparator also checks fetch availability, traverses fetched nested bodies and compares chunk metadata and
+ * non-telemetry extra results.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
@@ -122,37 +123,67 @@ final class QueryResponseComparator {
 	}
 
 	/**
-	 * Matches materialized values by their own keys, without invoking getters for the opposite projection.
+	 * Checks that both projections expose the keys the API comparison will look up.
 	 *
-	 * @param <K> the identity key type used to pair values across projections
-	 * @param <V> the materialized value type whose content is compared
-	 * @param first the materialized values to match by key, independently of encounter order
-	 * @param second the materialized values indexed by their keys for comparison
+	 * @param <K> the identity key type used for lookup
+	 * @param <V> the materialized value type
+	 * @param first the materialized values in the first projection
+	 * @param second the materialized values in the second projection
 	 * @param key the function extracting the unique identity key of each materialized value
-	 * @return true when collection sizes match and each first value matches the second value with its key
+	 * @return true when both projections expose the same keys
 	 */
-	private static <K, V> boolean sameValues(
+	private static <K, V> boolean sameKeys(
 		@Nonnull Collection<V> first, @Nonnull Collection<V> second, @Nonnull Function<V, K> key
 	) {
-		if (first.size() != second.size()) return false;
-		final Map<K, V> right = CollectionUtils.createHashMap(second.size());
-		for (final V value : second) right.put(key.apply(value), value);
+		final int size = first.size();
+		if (size != second.size()) return false;
+		if (first.isEmpty()) return true;
+		final Set<K> firstKeys = CollectionUtils.createHashSet(size);
 		for (final V value : first) {
-			if (!sameContent(value, right.get(key.apply(value)))) return false;
+			firstKeys.add(key.apply(value));
 		}
-		return true;
+		final Set<K> secondKeys = CollectionUtils.createHashSet(size);
+		for (final V value : second) {
+			secondKeys.add(key.apply(value));
+		}
+		return firstKeys.equals(secondKeys);
 	}
 
 	/**
-	 * Compares attribute availability and only the values actually present in each projection.
+	 * Checks attribute availability and the keys exposed by both projections before any attribute lookup.
 	 *
 	 * @param first the projection whose attribute availability and materialized values are inspected
-	 * @param second the projection required to have matching availability and attribute content
-	 * @return true when availability matches and all available attribute values match by key
+	 * @param second the projection required to have matching availability and attribute keys
+	 * @return true when availability and exposed attribute keys match
 	 */
-	private static boolean sameAttributes(@Nonnull AttributesContract<?> first, @Nonnull AttributesContract<?> second) {
+	private static boolean sameAttributeKeys(
+		@Nonnull AttributesContract<?> first, @Nonnull AttributesContract<?> second
+	) {
 		return first.attributesAvailable() == second.attributesAvailable() && (!first.attributesAvailable() ||
-			sameValues(first.getAttributeValues(), second.getAttributeValues(), AttributeValue::key));
+			sameKeys(first.getAttributeValues(), second.getAttributeValues(), AttributeValue::key));
+	}
+
+	/**
+	 * Indexes fetched associated data by key and drop status, which the API's value comparison omits.
+	 *
+	 * @param entity the entity projection with associated data available
+	 * @return the drop status of each materialized key, including tombstones exposed by undecorated entities
+	 */
+	@Nonnull
+	private static Map<AssociatedDataKey, Boolean> associatedDataKeys(@Nonnull EntityContract entity) {
+		final Collection<AssociatedDataValue> values = entity.getAssociatedDataValues();
+		final Map<AssociatedDataKey, Boolean> keys = CollectionUtils.createHashMap(values.size());
+		for (final AssociatedDataValue value : values) {
+			final AssociatedDataKey key = value.key();
+			final boolean dropped = value.dropped();
+			final Boolean previous = keys.putIfAbsent(key, dropped);
+			if (previous != null) {
+				throw new IllegalStateException(
+					"Duplicate key %s (attempted merging values %s and %s)".formatted(key, previous, dropped)
+				);
+			}
+		}
+		return keys;
 	}
 
 	/**
@@ -194,39 +225,26 @@ final class QueryResponseComparator {
 			return sameContent(a.entity(), b.entity());
 		}
 		if (first instanceof EntityContract a && second instanceof EntityContract b) {
-			return Objects.equals(a.getPrimaryKey(), b.getPrimaryKey()) && a.getType().equals(b.getType()) &&
-				a.version() == b.version() && a.dropped() == b.dropped() && a.getScope() == b.getScope() &&
-				a.getLocales().equals(b.getLocales()) && a.getAllLocales().equals(b.getAllLocales()) &&
-				a.parentAvailable() == b.parentAvailable() && sameAttributes(a, b) &&
-				a.associatedDataAvailable() == b.associatedDataAvailable() &&
-				(!a.associatedDataAvailable() || sameValues(a.getAssociatedDataValues(), b.getAssociatedDataValues(),
-					AssociatedDataValue::key)) && a.pricesAvailable() == b.pricesAvailable() &&
-				(!a.pricesAvailable() || (a.getPriceInnerRecordHandling() == b.getPriceInnerRecordHandling() &&
-					sameValues(a.getPrices(), b.getPrices(), PriceContract::priceKey))) &&
+			// Compare the reference chunks before delegation to guard the API's row and attribute lookups.
+			return a.getScope() == b.getScope() && a.getAllLocales().equals(b.getAllLocales()) &&
+				sameAttributeKeys(a, b) && a.associatedDataAvailable() == b.associatedDataAvailable() &&
+				(!a.associatedDataAvailable() || associatedDataKeys(a).equals(associatedDataKeys(b))) &&
+				a.pricesAvailable() == b.pricesAvailable() &&
+				(!a.pricesAvailable() || sameKeys(a.getPrices(), b.getPrices(), PriceContract::priceKey)) &&
 				a.referencesAvailable() == b.referencesAvailable() &&
+				(!a.referencesAvailable() || sameReferences(a, b)) &&
+				!a.differsFrom(b) &&
 				(!a.parentAvailable() ||
 					sameContent(a.getParentEntity().orElse(null), b.getParentEntity().orElse(null))) &&
-				(!a.referencesAvailable() || sameReferences(a, b)) && sameNamedReferences(a, b);
+				sameNamedReferences(a, b);
 		}
 		if (first instanceof EntityClassifierWithParent a && second instanceof EntityClassifierWithParent b) {
 			return a.equals(b) && sameContent(a.getParentEntity().orElse(null), b.getParentEntity().orElse(null));
 		}
 		if (first instanceof ReferenceContract a && second instanceof ReferenceContract b) {
-			return a.getReferenceKey().equals(b.getReferenceKey()) && a.dropped() == b.dropped() &&
-				!a.getGroup().map(group -> group.differsFrom(b.getGroup().orElse(null)))
-					.orElseGet(() -> b.getGroup().isPresent()) && sameAttributes(a, b) &&
+			return sameAttributeKeys(a, b) && !a.differsFrom(b) &&
 				sameContent(a.getReferencedEntity().orElse(null), b.getReferencedEntity().orElse(null)) &&
 				sameContent(a.getGroupEntity().orElse(null), b.getGroupEntity().orElse(null));
-		}
-		if (first instanceof AttributeValue a && second instanceof AttributeValue b) {
-			return a.key().equals(b.key()) && a.dropped() == b.dropped() &&
-				!QueryUtils.valueDiffers(a.value(), b.value());
-		}
-		if (first instanceof AssociatedDataValue a && second instanceof AssociatedDataValue b) {
-			return !a.differsFrom(b);
-		}
-		if (first instanceof PriceContract a && second instanceof PriceContract b) {
-			return a.priceKey().equals(b.priceKey()) && !a.differsFrom(b);
 		}
 		if (first instanceof DataChunk<?> a && second instanceof DataChunk<?> b) {
 			return sameChunkMetadata(a, b) && sameContent(a.getData(), b.getData());
