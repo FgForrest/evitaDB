@@ -90,6 +90,7 @@ import static io.evitadb.test.TestTags.EXPORT;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -184,6 +185,109 @@ class ExportS3ServiceHelpersTest {
 		assertEquals(NotificationKind.CREATE_OR_UPDATE, classifyNotification(creation.eventName()));
 		assertEquals("file%2Bname+example.txt", creation.object().key());
 		assertNull(records.events().getLast().object());
+	}
+
+	/**
+	 * A missing bucket is created using the resolved region, and the service then lists it using the same client.
+	 *
+	 * @param configuredRegion the region in the export options, or {@code null} to omit it
+	 * @param signingRegion the expected region in the bucket creation request's credential scope
+	 * @param workDirectory the temporary directory used by file management
+	 * @throws IOException if the local S3 endpoint cannot be started or closed
+	 */
+	@ParameterizedTest(name = "configured region = {0}")
+	@CsvSource({"us-east-1, us-east-1", ", us-east-1", "eu-west-1, eu-west-1"})
+	@DisplayName("Should create a missing bucket with a location constraint only outside us-east-1")
+	void shouldCreateMissingBucketInResolvedRegion(
+		@Nullable String configuredRegion,
+		@Nonnull String signingRegion,
+		@TempDir @Nonnull Path workDirectory
+	) throws IOException {
+		final String bucket = "missing-bucket";
+		final String bucketPath = "/" + bucket;
+		final String locationRequest = "GET " + bucketPath + "?location=";
+		final List<String> requests = new CopyOnWriteArrayList<>();
+		final AtomicReference<String> putBody = new AtomicReference<>();
+		final AtomicReference<String> putAuthorization = new AtomicReference<>();
+		final HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+		try {
+			server.createContext("/", exchange -> {
+				try (exchange) {
+					final String method = exchange.getRequestMethod();
+					final String query = exchange.getRequestURI().getRawQuery();
+					final String request = method + " " + exchange.getRequestURI();
+					requests.add(request);
+					if (request.equals("HEAD " + bucketPath)) {
+						exchange.sendResponseHeaders(404, -1);
+					} else if (request.equals("PUT " + bucketPath)) {
+						putBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+						putAuthorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+						exchange.sendResponseHeaders(200, -1);
+					} else if (request.equals(locationRequest)) {
+						if (putBody.get() == null) {
+							sendXmlResponse(exchange, 404, """
+								<Error>
+								  <Code>NoSuchBucket</Code>
+								  <Message>The specified bucket does not exist</Message>
+								</Error>
+								""");
+						} else {
+							sendXmlResponse(exchange, 200, "<LocationConstraint/>");
+						}
+					} else if (query != null && query.contains("list-type=2")) {
+						sendXmlResponse(exchange, 200, listing(bucket, List.of()));
+					} else {
+						exchange.sendResponseHeaders(200, "HEAD".equals(method) ? -1 : 0);
+					}
+				}
+			});
+			server.start();
+			final S3ExportOptions.Builder options = S3ExportOptions.builder()
+				.endpoint("http://127.0.0.1:" + server.getAddress().getPort())
+				.accessKey("example-access-key")
+				.secretKey("example-secret-key")
+				.bucket(bucket);
+			if (configuredRegion != null) {
+				options.region(configuredRegion);
+			}
+			try (
+				final Scheduler scheduler = new Scheduler(new ImmediateScheduledThreadPoolExecutor());
+				final FileManagementService fileManagementService = new FileManagementService(
+					StorageOptions.builder().workDirectory(workDirectory).build()
+				);
+				final ExportS3Service service = new ExportS3Service(options.build(), scheduler, fileManagementService)
+			) {
+				service.awaitInitialization();
+
+				final List<String> requestsBeforeListing = configuredRegion == null ?
+					List.of(locationRequest, "PUT " + bucketPath, locationRequest) :
+					List.of("HEAD " + bucketPath, "PUT " + bucketPath);
+				final int listingIndex = requestsBeforeListing.size();
+				assertEquals(listingIndex + 2, requests.size(), requests::toString);
+				assertEquals(requestsBeforeListing, requests.subList(0, listingIndex));
+				final String listingRequest = requests.get(listingIndex);
+				assertTrue(
+					listingRequest.startsWith("GET " + bucketPath + "?") && listingRequest.contains("list-type=2"),
+					requests::toString
+				);
+				assertTrue(requests.getLast().startsWith("GET " + bucketPath + "?")
+					&& requests.getLast().contains("events="), requests::toString);
+
+				final String authorization = putAuthorization.get();
+				assertNotNull(authorization);
+				assertTrue(authorization.matches("AWS4-HMAC-SHA256 Credential=[^,]+/" + signingRegion
+					+ "/s3/aws4_request,.*"), authorization);
+				final String body = putBody.get();
+				if ("us-east-1".equals(signingRegion)) {
+					assertEquals("", body);
+				} else {
+					assertTrue(body.contains("<CreateBucketConfiguration"), body);
+					assertTrue(body.contains("<LocationConstraint>" + signingRegion + "</LocationConstraint>"), body);
+				}
+			}
+		} finally {
+			server.stop(0);
+		}
 	}
 
 	/**

@@ -662,9 +662,9 @@ public class ExportS3Service implements ExportService {
 				if (regionSet) {
 					makeBucketBuilder.region(region);
 				}
-				this.minioClient.makeBucket(
-					makeBucketBuilder.build()
-				).get(timeout, TimeUnit.MILLISECONDS);
+				try (final S3BucketCreator bucketCreator = new S3BucketCreator(this.minioClient)) {
+					bucketCreator.makeBucket(makeBucketBuilder.build()).get(timeout, TimeUnit.MILLISECONDS);
+				}
 				log.info("Created S3 bucket: {}", bucket);
 			}
 		} catch (Exception e) {
