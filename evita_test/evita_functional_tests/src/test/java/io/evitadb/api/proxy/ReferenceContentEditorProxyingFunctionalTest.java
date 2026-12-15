@@ -192,11 +192,17 @@ class ReferenceContentEditorProxyingFunctionalTest {
 			assertGroupRemoved(
 				evita, 75, parameter -> removed.add(parameter.removeParameterGroupAndTellWhetherItExisted())
 			);
+			final List<Object> removedPrimitive = new ArrayList<>(2);
+			assertGroupRemoved(
+				evita, 77,
+				parameter -> removedPrimitive.add(parameter.removeParameterGroupAndTellWhetherItExistedAsPrimitive())
+			);
 
 			// the first call removes the group, the second one finds a reference without any
 			assertEquals(Arrays.asList(1, null), primaryKeys);
 			assertEquals(Arrays.asList(1L, null), longPrimaryKeys);
 			assertEquals(List.of(true, false), removed);
+			assertEquals(List.of(true, false), removedPrimitive);
 		}
 
 		@Test
@@ -764,6 +770,15 @@ class ReferenceContentEditorProxyingFunctionalTest {
 		@RemoveWhenExists
 		@Nonnull
 		Boolean removeParameterGroupAndTellWhetherItExisted();
+
+		/**
+		 * Removes the group and tells whether there was any, as a primitive value.
+		 *
+		 * @return true when a group was removed
+		 */
+		@ReferencedEntityGroup
+		@RemoveWhenExists
+		boolean removeParameterGroupAndTellWhetherItExistedAsPrimitive();
 
 		/**
 		 * Sets the priority, null removes it.

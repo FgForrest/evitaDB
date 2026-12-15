@@ -139,16 +139,12 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 					return null;
 				}
 			};
-		} else if (Boolean.class.isAssignableFrom(returnType)) {
+		} else if (Boolean.class.equals(returnType) || boolean.class.equals(returnType)) {
 			return (proxy, theMethod, args, theState, invokeSuper) -> {
 				final ReferenceBuilder referenceBuilder = theState.getReferenceBuilder();
-				final Optional<GroupEntityReference> groupRef = referenceBuilder.getGroup();
-				if (groupRef.isPresent()) {
-					referenceBuilder.removeGroup();
-					return true;
-				} else {
-					return false;
-				}
+				final boolean groupPresent = referenceBuilder.getGroup().isPresent();
+				removeGroupIfPresent(referenceBuilder);
+				return groupPresent;
 			};
 		} else if (returnType.equals(void.class)) {
 			return (proxy, theMethod, args, theState, invokeSuper) -> {
