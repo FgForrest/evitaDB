@@ -122,7 +122,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The class asserts the behaviour matrix of
  * `documentation/adr/2026-08-03-hierarchy-content-parents-behaviour.md`, which has two columns.
  * `MATCHING` is the default - what a query gets when it names no
- * {@link io.evitadb.api.query.require.HierarchyParentsBehaviour} at all - and it cuts the chain just
+ * {@link HierarchyParentsBehaviour} at all - and it cuts the chain just
  * below the first ancestor whose *requested* body cannot be materialized, so every ancestor the caller
  * receives carries the body that was asked for. `COMPLETE` is the opt-in: such an ancestor stays in the
  * chain as a bodyless pointer and the walk continues above it, so a body may well be reported above a

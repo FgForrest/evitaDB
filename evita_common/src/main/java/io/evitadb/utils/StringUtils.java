@@ -568,7 +568,12 @@ public class StringUtils {
 	 * @see org.apache.commons.lang3.StringUtils#replaceEach(String, String[], String[])
 	 * @since 2.4
 	 */
-	public static String replaceEach(final String text, final String[] searchList, final String[] replacementList) {
+	@Nullable
+	public static String replaceEach(
+		@Nullable final String text,
+		@Nullable final String[] searchList,
+		@Nullable final String[] replacementList
+	) {
 		return replaceEach(text, searchList, replacementList, false, 0);
 	}
 

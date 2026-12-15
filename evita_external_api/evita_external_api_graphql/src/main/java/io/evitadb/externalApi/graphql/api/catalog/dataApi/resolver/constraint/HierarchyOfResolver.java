@@ -117,7 +117,7 @@ public class HierarchyOfResolver extends AbstractExtraResultConstraintResolver {
 
 	/**
 	 * Resolves a single `self` selection into a {@link HierarchyOfSelf} constraint, wrapped in
-	 * {@link io.evitadb.api.query.require.RequireInScope} when the selection sits inside an `inScope` field.
+	 * {@link RequireInScope} when the selection sits inside an `inScope` field.
 	 *
 	 * @param field         the `self` field selection to resolve
 	 * @param scope         the scope the selection was made in, `null` when it was made outside `inScope`
@@ -155,7 +155,7 @@ public class HierarchyOfResolver extends AbstractExtraResultConstraintResolver {
 
 	/**
 	 * Resolves a single reference selection into a {@link HierarchyOfReference} constraint, wrapped in
-	 * {@link io.evitadb.api.query.require.RequireInScope} when the selection sits inside an `inScope` field.
+	 * {@link RequireInScope} when the selection sits inside an `inScope` field.
 	 *
 	 * @param field         the reference field selection to resolve, named after the reference in property naming
 	 *                      convention

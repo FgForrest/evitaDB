@@ -213,7 +213,7 @@ class LongRunningPrefixRoutingPublicationTest {
 		@Nullable HttpService second, boolean missingAllowed
 	) throws Exception {
 		final HttpRequest request = HttpRequest.of(
-			com.linecorp.armeria.common.RequestHeaders.builder(HttpMethod.GET, path)
+			RequestHeaders.builder(HttpMethod.GET, path)
 			.scheme("http").authority("localhost").build());
 		final ServiceRequestContext context = ServiceRequestContext.builder(request).build();
 		final AggregatedHttpResponse response = router.serve(context, request).aggregate().get(30, TimeUnit.SECONDS);

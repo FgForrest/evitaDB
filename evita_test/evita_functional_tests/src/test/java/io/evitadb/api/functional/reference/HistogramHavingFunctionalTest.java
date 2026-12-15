@@ -24,7 +24,10 @@
 package io.evitadb.api.functional.reference;
 
 import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.configuration.EvitaConfiguration;
+import io.evitadb.api.configuration.ServerOptions;
 import io.evitadb.api.query.Query;
+import io.evitadb.api.query.QueryConstraints;
 import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.query.filter.HistogramHaving;
 import io.evitadb.api.query.filter.UserFilter;
@@ -1617,7 +1620,7 @@ public class HistogramHavingFunctionalTest implements EvitaTestSupport {
 							collection(ENTITY_PRODUCT),
 							filterBy(
 								userFilter(
-									io.evitadb.api.query.QueryConstraints.not(
+									QueryConstraints.not(
 										histogramHavingForGroup(GROUP_HEIGHT_CODE, 10, 50)
 									)
 								)
@@ -2002,9 +2005,9 @@ public class HistogramHavingFunctionalTest implements EvitaTestSupport {
 	 * @return a configured `EvitaConfiguration` with session timeouts disabled
 	 */
 	@Nonnull
-	private io.evitadb.api.configuration.EvitaConfiguration getEvitaConfiguration(@Nonnull TestPaths paths) {
+	private EvitaConfiguration getEvitaConfiguration(@Nonnull TestPaths paths) {
 		return newTestEvitaConfigurationBuilder(paths)
-			.server(io.evitadb.api.configuration.ServerOptions.builder()
+			.server(ServerOptions.builder()
 				.closeSessionsAfterSecondsOfInactivity(-1).build())
 			.build();
 	}

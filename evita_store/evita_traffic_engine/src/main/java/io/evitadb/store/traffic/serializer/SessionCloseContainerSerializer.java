@@ -30,6 +30,9 @@ import com.esotericsoftware.kryo.io.Input;
 import com.esotericsoftware.kryo.io.Output;
 import io.evitadb.api.requestResponse.trafficRecording.SessionCloseContainer;
 
+import java.time.OffsetDateTime;
+import java.util.UUID;
+
 /**
  * This {@link Serializer} implementation reads/writes {@link SessionCloseContainer} type.
  *
@@ -59,11 +62,11 @@ public class SessionCloseContainerSerializer extends Serializer<SessionCloseCont
 		final CurrentSessionRecordContext.SessionRecordContext sessionRecordContext = CurrentSessionRecordContext.get();
 		return new SessionCloseContainer(
 			sessionRecordContext == null ? null : sessionRecordContext.sessionSequenceOrder(),
-			kryo.readObject(input, java.util.UUID.class),
+			kryo.readObject(input, UUID.class),
 			input.readVarInt(true),
 			sessionRecordContext == null ? null : sessionRecordContext.sessionRecordsCount(),
 			input.readLong(),
-			kryo.readObject(input, java.time.OffsetDateTime.class),
+			kryo.readObject(input, OffsetDateTime.class),
 			input.readVarInt(true),
 			input.readVarInt(true),
 			input.readVarInt(true),

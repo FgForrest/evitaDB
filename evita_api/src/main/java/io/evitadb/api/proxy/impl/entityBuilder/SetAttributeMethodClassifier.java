@@ -384,11 +384,12 @@ public class SetAttributeMethodClassifier extends DirectMethodClassification<Obj
 	}
 
 	/**
-	 * Provides implementation for removing localized attribute value returning the proxy object return type allowing
-	 * to create a builder pattern in the model objects.
+	 * Removes the localized attribute in the requested locale and returns its previous array value as a collection.
 	 *
-	 * @param attributeName name of the attribute to be set
-	 * @return implementation of the method call
+	 * @param attributeName name of the localized attribute
+	 * @param schemaType declared array type of the attribute
+	 * @param plainType target type of collection elements
+	 * @return an invocation handler returning a collection for a stored value, or null when absent
 	 */
 	@SuppressWarnings({"rawtypes", "unchecked"})
 	@Nonnull
@@ -402,11 +403,14 @@ public class SetAttributeMethodClassifier extends DirectMethodClassification<Obj
 			"Localized attribute `" + attributeName + "` must be an array in order collection could be returned!"
 		);
 		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			final Object[] removedArray = (Object[]) removeLocalizedAttributeAndReturnIt(attributeName, args, theState);
+			final Object[] removedArray =
+				(Object[]) removeLocalizedAttributeAndReturnIt(attributeName, args, theState);
 			if (removedArray == null) {
 				return null;
 			}
-			return Arrays.stream(removedArray).map(it -> EvitaDataTypes.toTargetType((Serializable) it, plainType)).toList();
+			return Arrays.stream(removedArray)
+				.map(it -> EvitaDataTypes.toTargetType((Serializable) it, plainType))
+				.toList();
 		};
 	}
 
@@ -505,11 +509,12 @@ public class SetAttributeMethodClassifier extends DirectMethodClassification<Obj
 	}
 
 	/**
-	 * Provides implementation for removing attribute value returning the proxy object return type allowing to create
-	 * a builder pattern in the model objects.
+	 * Removes the attribute and returns its previous array value as a collection.
 	 *
-	 * @param attributeName name of the attribute to be set
-	 * @return implementation of the method call
+	 * @param attributeName name of the attribute
+	 * @param schemaType declared array type of the attribute
+	 * @param plainType target type of collection elements
+	 * @return an invocation handler returning a collection for a stored value, or null when absent
 	 */
 	@SuppressWarnings({"rawtypes", "unchecked"})
 	@Nonnull
@@ -527,7 +532,9 @@ public class SetAttributeMethodClassifier extends DirectMethodClassification<Obj
 			if (removedArray == null) {
 				return null;
 			}
-			return Arrays.stream(removedArray).map(it -> EvitaDataTypes.toTargetType((Serializable) it, plainType)).toList();
+			return Arrays.stream(removedArray)
+				.map(it -> EvitaDataTypes.toTargetType((Serializable) it, plainType))
+				.toList();
 		};
 	}
 

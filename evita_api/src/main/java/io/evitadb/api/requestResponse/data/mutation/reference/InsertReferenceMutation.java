@@ -65,14 +65,14 @@ public final class InsertReferenceMutation extends ReferenceMutation<ComparableR
 
 	/**
 	 * Contains information about reference cardinality. This value is usually NULL except the case when the reference
-	 * is created for the first time and {@link io.evitadb.api.requestResponse.schema.EvolutionMode#ADDING_REFERENCES} is allowed.
+	 * is created for the first time and {@link EvolutionMode#ADDING_REFERENCES} is allowed.
 	 */
 	@Getter
 	@Nullable
 	private final Cardinality referenceCardinality;
 	/**
 	 * Contains information about target entity type. This value is usually NULL except the case when the reference
-	 * is created for the first time and {@link io.evitadb.api.requestResponse.schema.EvolutionMode#ADDING_REFERENCES} is allowed.
+	 * is created for the first time and {@link EvolutionMode#ADDING_REFERENCES} is allowed.
 	 */
 	@Getter
 	@Nullable

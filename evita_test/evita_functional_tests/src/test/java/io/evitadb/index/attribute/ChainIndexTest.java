@@ -972,7 +972,7 @@ class ChainIndexTest {
 	 * behaviour so that any future change to the transient-window semantics is detected and consciously rebaselined
 	 * here, rather than silently regressing some other test.
 	 *
-	 * The order captured here is implementation-defined per the contract docs ({@link io.evitadb.dataType.ChainableType}
+	 * The order captured here is implementation-defined per the contract docs ({@link ChainableType}
 	 * "semi-consistent" wording and {@link ChainIndex} class JavaDoc), and is NOT a client-visible API contract.
 	 * Queries over a {@code Predecessor}-ordered attribute always observe the eventually-consistent single chain.
 	 */

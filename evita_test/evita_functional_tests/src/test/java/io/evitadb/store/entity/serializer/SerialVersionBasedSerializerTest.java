@@ -70,13 +70,15 @@ import static io.evitadb.test.TestTags.SERIALIZATION;
 @Tag(SERIALIZATION)
 class SerialVersionBasedSerializerTest {
 	private final Kryo kryo = new Kryo();
-	private io.evitadb.store.entity.serializer.SerialVersionBasedSerializer<AttributeSchema> attributeSchemaSerializer;
+	private SerialVersionBasedSerializer<AttributeSchema> attributeSchemaSerializer;
 
 	@BeforeEach
 	void setUp() {
-		this.attributeSchemaSerializer = new io.evitadb.store.entity.serializer.SerialVersionBasedSerializer<>(new AttributeSchemaSerializer(), AttributeSchema.class);
+		this.attributeSchemaSerializer = new SerialVersionBasedSerializer<>(new AttributeSchemaSerializer(),
+			AttributeSchema.class);
 		this.kryo.register(AttributeSchema.class, this.attributeSchemaSerializer);
-		this.kryo.register(OldAttributeSchema.class, new io.evitadb.store.entity.serializer.SerialVersionBasedSerializer<>(new OldAttributeSchemaSerializer(), OldAttributeSchema.class));
+		this.kryo.register(OldAttributeSchema.class,
+			new SerialVersionBasedSerializer<>(new OldAttributeSchemaSerializer(), OldAttributeSchema.class));
 	}
 
 	@Test

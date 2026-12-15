@@ -108,7 +108,7 @@ public class ReferencesStoragePart implements EntityStoragePart {
 	/**
 	 * Contains copy of the {@link #references} but only if there are any modifications in them.
 	 */
-	private Reference[] modifiedReferences;
+	@Nullable private Reference[] modifiedReferences;
 	/**
 	 * Contains true if anything changed in this container.
 	 */

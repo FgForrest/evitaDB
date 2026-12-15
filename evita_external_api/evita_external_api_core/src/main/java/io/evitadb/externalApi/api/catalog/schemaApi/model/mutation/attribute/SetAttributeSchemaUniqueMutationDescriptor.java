@@ -31,7 +31,7 @@ import io.evitadb.externalApi.api.model.PropertyDescriptor;
 import static io.evitadb.externalApi.api.model.TypePropertyDataTypeDescriptor.nullableListRef;
 
 /**
- * Descriptor representing {@link io.evitadb.api.requestResponse.schema.mutation.attribute.SetAttributeSchemaUniqueMutation}.
+ * Descriptor representing {@link SetAttributeSchemaUniqueMutation}.
  *
  * Note: this descriptor has static structure.
  *
@@ -44,11 +44,11 @@ public interface SetAttributeSchemaUniqueMutationDescriptor extends AttributeSch
 		.description("""
 			The ScopedAttributeUniquenessType class encapsulates the relationship between an attribute's
 			uniqueness type and the scope in which this uniqueness characteristic is enforced.
-			
+
 			It makes use of two parameters:
 			- scope: Defines the context or domain (live or archived) where the attribute resides.
 			- uniquenessType: Determines the uniqueness enforcement (e.g., unique within the entire collection or specific locale).
-			
+
 			The combination of these parameters allows for scoped uniqueness checks within attribute schemas,
 			providing fine-grained control over attribute constraints based on the entity's scope.
 			""")

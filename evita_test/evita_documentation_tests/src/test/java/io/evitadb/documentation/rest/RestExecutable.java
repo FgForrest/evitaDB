@@ -62,7 +62,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * The implementation of the REST source code dynamic test verifying single REST example from the documentation.
- * REST needs to be successfully parsed, executed via {@link io.evitadb.test.client.RestClient} against our demo server and its result
+ * REST needs to be successfully parsed, executed via {@link RestClient} against our demo server and its result
  * must match the previously frozen content in the MarkDown table of the same name.
  *
  * The executor can also generate {@link CreateSnippets#MARKDOWN} if requested. This

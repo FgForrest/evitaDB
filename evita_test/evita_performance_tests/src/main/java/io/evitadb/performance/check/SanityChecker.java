@@ -32,6 +32,7 @@ import io.evitadb.api.configuration.StorageOptions;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.require.EntityContentRequire;
 import io.evitadb.api.query.require.ExtraResultRequireConstraint;
+import io.evitadb.api.query.require.Require;
 import io.evitadb.api.query.visitor.FinderVisitor;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.SealedEntity;
@@ -143,10 +144,7 @@ public class SanityChecker implements EvitaTestSupport {
 				.cache(
 					CacheOptions.builder()
 						.enabled(true)
-						.reevaluateEachSeconds(60)
-						.anteroomRecordCount(10_000)
 						.minimalComplexityThreshold(50_000)
-						.minimalUsageThreshold(5)
 						.cacheSizeInBytes(1_000_000_000L)
 						.build()
 				)
@@ -196,7 +194,12 @@ public class SanityChecker implements EvitaTestSupport {
 						this.catalogName, session -> {
 							while (!this.preloadedQueries.isEmpty()) {
 								final Query theQuery = this.preloadedQueries.removeFirst();
-								final boolean pkOnly = FinderVisitor.findConstraints(theQuery.getRequire(), EntityContentRequire.class::isInstance, ExtraResultRequireConstraint.class::isInstance).isEmpty();
+								final Require require = theQuery.getRequire();
+								final boolean pkOnly = require == null || FinderVisitor.findConstraints(
+									require,
+									EntityContentRequire.class::isInstance,
+									ExtraResultRequireConstraint.class::isInstance
+								).isEmpty();
 								final long start = System.nanoTime();
 								if (pkOnly) {
 									final EvitaResponse<EntityReference> response = session.query(theQuery, EntityReference.class);

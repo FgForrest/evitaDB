@@ -86,7 +86,7 @@ package io.evitadb.api.query;
  * @see io.evitadb.api.query.head.Head
  * @see io.evitadb.api.query.head.Collection
  * @see io.evitadb.api.query.head.Label
- * @see io.evitadb.api.query.QueryConstraints
+ * @see QueryConstraints
  * @see TypeDefiningConstraint
  * @author Jan Novotný, FG Forrest a.s. (c) 2021
  */

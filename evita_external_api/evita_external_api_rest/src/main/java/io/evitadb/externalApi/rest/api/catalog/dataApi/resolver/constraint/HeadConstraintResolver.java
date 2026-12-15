@@ -40,7 +40,7 @@ import java.util.Optional;
 import static io.evitadb.utils.CollectionUtils.createHashMap;
 
 /**
- * Implementation of {@link ConstraintResolver} for resolving {@link io.evitadb.api.query.HeadConstraint} usually with {@link io.evitadb.api.query.head.Head}
+ * Implementation of {@link ConstraintResolver} for resolving {@link HeadConstraint} usually with {@link Head}
  * as root container.
  *
  * @author Lukáš Hornych (hornych@fg.cz), FG Forrest a.s. (c) 2025

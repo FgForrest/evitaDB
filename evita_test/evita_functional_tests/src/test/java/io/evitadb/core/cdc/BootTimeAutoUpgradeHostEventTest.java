@@ -32,6 +32,7 @@ import io.evitadb.api.requestResponse.cdc.ChangeSystemCaptureRequest;
 import io.evitadb.api.requestResponse.cdc.HostSystemEvent;
 import io.evitadb.api.requestResponse.schema.mutation.engine.UpgradeCatalogFormatMutation;
 import io.evitadb.core.Evita;
+import io.evitadb.spi.store.catalog.persistence.PersistenceService;
 import io.evitadb.test.EvitaTestSupport;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.AfterEach;
@@ -271,7 +272,7 @@ class BootTimeAutoUpgradeHostEventTest implements EvitaTestSupport {
 			// transition and the completion phase fires `notifyCatalogStateSettled(name, ALIVE)`
 			// because the prior catalog instance is a real `Catalog`.
 			final int currentProtocol =
-				io.evitadb.spi.store.catalog.persistence.PersistenceService.STORAGE_PROTOCOL_VERSION;
+				PersistenceService.STORAGE_PROTOCOL_VERSION;
 			try {
 				this.evita.applyMutation(
 					new UpgradeCatalogFormatMutation(CATALOG_NAME, currentProtocol, currentProtocol),

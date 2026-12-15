@@ -650,7 +650,8 @@ public class InitialEntityBuilder implements InternalEntityBuilder {
     @Override
 	public EntityBuilder setPrice(
 		int priceId, @Nonnull String priceList, @Nonnull Currency currency, @Nonnull BigDecimal priceWithoutTax,
-		@Nonnull BigDecimal taxRate, @Nonnull BigDecimal priceWithTax, DateTimeRange validity, boolean indexed
+		@Nonnull BigDecimal taxRate, @Nonnull BigDecimal priceWithTax,
+		@Nullable DateTimeRange validity, boolean indexed
 	) {
 		getPricesBuilder().setPrice(
 			priceId, priceList, currency, priceWithoutTax, taxRate, priceWithTax, validity, indexed);

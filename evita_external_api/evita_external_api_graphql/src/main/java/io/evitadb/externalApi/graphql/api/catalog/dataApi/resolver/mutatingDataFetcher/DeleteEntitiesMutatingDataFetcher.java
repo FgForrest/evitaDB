@@ -62,7 +62,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.collection;
 import static io.evitadb.api.query.QueryConstraints.entityFetch;
-import static io.evitadb.api.query.QueryConstraints.require;
 import static io.evitadb.api.query.QueryConstraints.strip;
 
 /**
@@ -178,9 +177,7 @@ public class DeleteEntitiesMutatingDataFetcher implements DataFetcher<DataFetche
 			requireConstraints.add(strip(0, arguments.limit()));
 		}
 
-		return require(
-			requireConstraints.toArray(RequireConstraint[]::new)
-		);
+		return new Require(requireConstraints.toArray(RequireConstraint[]::new));
 	}
 
 	/** Resolves only the queried entity level's own locale opinion. */

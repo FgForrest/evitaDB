@@ -39,6 +39,7 @@ import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
@@ -624,7 +625,7 @@ class ReferencedTypeEntityIndexTest extends AbstractEntityIndexTest<ReferencedTy
 		 * guarantees every test starts with pristine, independent fixture state — stale mock
 		 * interactions from a prior test cannot leak across test boundaries.
 		 */
-		@org.junit.jupiter.api.BeforeEach
+		@BeforeEach
 		void setUpAttributes() {
 			this.referenceSchema = mock(ReferenceSchemaContract.class);
 			this.stringAttrSchema = createFilterableAttributeSchema("code", String.class);

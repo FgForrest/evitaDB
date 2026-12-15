@@ -43,6 +43,7 @@ import io.evitadb.index.bitmap.SingleRecordBitmap;
 import io.evitadb.index.bitmap.TransactionalBitmap;
 import io.evitadb.index.page.PageEmission;
 import io.evitadb.index.page.PageStreamRegistry;
+import io.evitadb.utils.ArrayUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
@@ -182,7 +183,7 @@ class TransactionalBucketBPlusTreeTest {
 		for (int i = 0; i < totalKeys; i++) {
 			order.add(i);
 		}
-		java.util.Collections.shuffle(order, random);
+		Collections.shuffle(order, random);
 		final TreeSet<Integer> keys = new TreeSet<>();
 		for (final int key : order) {
 			tree.addRecord(key, key * 10);
@@ -209,7 +210,7 @@ class TransactionalBucketBPlusTreeTest {
 		for (int i = 0; i < totalKeys; i++) {
 			order.add(i);
 		}
-		java.util.Collections.shuffle(order, random);
+		Collections.shuffle(order, random);
 		final TreeSet<Integer> keys = new TreeSet<>();
 		for (final int key : order) {
 			if (key % multiStride == 0) {
@@ -426,7 +427,7 @@ class TransactionalBucketBPlusTreeTest {
 				tested -> {
 					for (int i = 1; i <= 40; i++) {
 						tested.addRecord(i, i * 10);
-						keys.set(io.evitadb.utils.ArrayUtils.insertIntIntoOrderedArray(i, keys.get()));
+						keys.set(ArrayUtils.insertIntIntoOrderedArray(i, keys.get()));
 					}
 				},
 				(original, committed) -> {
@@ -2512,7 +2513,7 @@ class TransactionalBucketBPlusTreeTest {
 			for (int i = 0; i < totalKeys; i++) {
 				order.add(i);
 			}
-			java.util.Collections.shuffle(order, random);
+			Collections.shuffle(order, random);
 			for (final int key : order) {
 				if (key % 4 == 0) {
 					tree.addRecord(key, key * 10, key * 10 + 1);

@@ -318,7 +318,7 @@ public final class OwnerSortIndex extends SortIndex {
 	}
 
 	/**
-	 * Rehydrates an owner sort index from its persisted state (typically a {@link io.evitadb.spi.store.catalog.persistence.storageParts.index.SortIndexStoragePart}
+	 * Rehydrates an owner sort index from its persisted state (typically a {@link SortIndexStoragePart}
 	 * read back from disk). Works for both single-attribute and compound indexes: the comparator/normalizer is chosen by
 	 * the length of `comparatorBase`. The presorted arrays are taken as-is, so the caller is responsible for their mutual
 	 * consistency (`sortedRecords` aligned with `sortedRecordValues`, and `cardinalities` holding only values whose

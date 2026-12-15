@@ -24,6 +24,7 @@
 package io.evitadb.core.expression.proxy;
 
 import io.evitadb.api.proxy.mock.EmptyEntitySchemaAccessor;
+import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.requestResponse.data.AssociatedDataContract.AssociatedDataKey;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeKey;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeValue;
@@ -197,7 +198,7 @@ class NestedEntityProxyWiringTest {
 	@Nonnull
 	private static ExpressionProxyDescriptor buildDescriptor(@Nonnull String expression) {
 		return ExpressionProxyFactory.buildDescriptor(
-			io.evitadb.api.query.expression.ExpressionFactory.parse(expression)
+			ExpressionFactory.parse(expression)
 		);
 	}
 

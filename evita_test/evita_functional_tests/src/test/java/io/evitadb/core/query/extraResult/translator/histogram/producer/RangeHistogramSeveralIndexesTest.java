@@ -28,6 +28,7 @@ import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverri
 import io.evitadb.api.requestResponse.schema.dto.AttributeSchema;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.ConstantFormula;
+import io.evitadb.core.query.algebra.identity.FormulaKey;
 import io.evitadb.core.query.extraResult.translator.histogram.cache.CacheableHistogramContract;
 import io.evitadb.core.query.extraResult.translator.histogram.cache.CacheableHistogramContract.CacheableBucket;
 import io.evitadb.dataType.BigDecimalNumberRange;
@@ -37,10 +38,13 @@ import io.evitadb.dataType.LongNumberRange;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.attribute.FilterIndex;
+import io.evitadb.index.attribute.FilterIndexView;
 import io.evitadb.index.attribute.OwnerFilterIndex;
 import io.evitadb.index.bitmap.BaseBitmap;
+import io.evitadb.index.invertedIndex.InvertedIndex;
 import io.evitadb.index.invertedIndex.ValueToRecord;
 import io.evitadb.index.invertedIndex.ValueToRecordBitmap;
+import io.evitadb.index.range.RangeIndex;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -70,6 +74,7 @@ import static io.evitadb.test.TestTags.HISTOGRAM;
 import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.utils.AssertionUtils.assertStateAfterCommit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -436,6 +441,21 @@ class RangeHistogramSeveralIndexesTest {
 	}
 
 	/**
+	 * Creates a range filter view with its own value tree and range companion, as supplied by an attribute index.
+	 *
+	 * @return the view over fresh, empty range index structures
+	 */
+	@Nonnull
+	private static FilterIndexView integerRangeIndexView() {
+		final InvertedIndex valueTree = new InvertedIndex(
+			IntegerNumberRange.class,
+			FilterIndex.getNormalizer(IntegerNumberRange.class, 0),
+			FilterIndex.getComparator(ATTRIBUTE_KEY, IntegerNumberRange.class)
+		);
+		return new FilterIndexView(ATTRIBUTE_KEY, valueTree, new RangeIndex(), IntegerNumberRange.class);
+	}
+
+	/**
 	 * Creates the filter indexes of the case, each holding the ranges placed into it - as many indexes as the highest
 	 * placement position requires.
 	 *
@@ -503,8 +523,29 @@ class RangeHistogramSeveralIndexesTest {
 	 * @return the computed histogram
 	 */
 	@Nonnull
-	@SuppressWarnings("rawtypes")
 	private static CacheableHistogramContract compute(
+		@Nonnull Class<? extends Serializable> attributeType,
+		int decimalPlaces,
+		@Nullable int[] filter,
+		@Nonnull HistogramBehavior behavior,
+		@Nonnull List<FilterIndex> indexes
+	) {
+		return histogramComputer(attributeType, decimalPlaces, filter, behavior, indexes).compute();
+	}
+
+	/**
+	 * Creates a fresh computer with the same inputs the attribute histogram producer supplies.
+	 *
+	 * @param attributeType the type of the attribute schema the request carries
+	 * @param decimalPlaces the indexed decimal places of the attribute
+	 * @param filter        the records the histogram is narrowed to, or `null` when it is not narrowed
+	 * @param behavior      the histogram behaviour
+	 * @param indexes       the filter indexes holding the values
+	 * @return the computer exposing the cache key and computing the histogram
+	 */
+	@Nonnull
+	@SuppressWarnings("rawtypes")
+	private static AttributeHistogramComputer histogramComputer(
 		@Nonnull Class<? extends Serializable> attributeType,
 		int decimalPlaces,
 		@Nullable int[] filter,
@@ -524,7 +565,7 @@ class RangeHistogramSeveralIndexesTest {
 				attributeSchema, BUCKET_COUNT, behavior, comparator, indexes
 			);
 		final Formula filterFormula = filter == null ? null : new ConstantFormula(new BaseBitmap(filter));
-		return new AttributeHistogramComputer(ATTRIBUTE_NAME, filterFormula, BUCKET_COUNT, behavior, request).compute();
+		return new AttributeHistogramComputer(ATTRIBUTE_NAME, filterFormula, BUCKET_COUNT, behavior, request);
 	}
 
 	/**
@@ -779,6 +820,39 @@ class RangeHistogramSeveralIndexesTest {
 			);
 
 			assertEquals(rangeIndexFirst, scalarIndexFirst);
+		}
+
+		/**
+		 * Sweeps two overlapping range indexes in both orders and checks that their histograms share a cache key.
+		 *
+		 * @param behavior the histogram behaviour
+		 */
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(HistogramBehavior.class)
+		@DisplayName("two overlapping range indexes give the same cache key and histogram in either order")
+		void shouldComputeSameHistogramAndKeyFromOverlappingRangeIndexesInEitherOrder(
+			@Nonnull HistogramBehavior behavior
+		) {
+			final FilterIndexView firstIndex = integerRangeIndexView();
+			firstIndex.addRecord(FIRST_RECORD, IntegerNumberRange.between(1, 6));
+			final FilterIndexView secondIndex = integerRangeIndexView();
+			secondIndex.addRecord(SECOND_RECORD, IntegerNumberRange.between(4, 10));
+
+			final AttributeHistogramComputer forward =
+				histogramComputer(IntegerNumberRange.class, 0, null, behavior, List.of(firstIndex, secondIndex));
+			final AttributeHistogramComputer reverse =
+				histogramComputer(IntegerNumberRange.class, 0, null, behavior, List.of(secondIndex, firstIndex));
+
+			final FormulaKey forwardKey = forward.getKey();
+			final FormulaKey reverseKey = reverse.getKey();
+			assertFalse(forwardKey.isQueryLocal(), "The forward histogram key must support cross-query reuse");
+			assertFalse(reverseKey.isQueryLocal(), "The reverse histogram key must support cross-query reuse");
+
+			final CacheableHistogramContract forwardHistogram = forward.compute();
+			final CacheableHistogramContract reverseHistogram = reverse.compute();
+			assertTrue(forwardHistogram.getOverallCount() > 0, "The overlapping ranges must produce a histogram");
+			assertEquals(forwardHistogram, reverseHistogram, "Index order must not change the histogram");
+			assertEquals(forwardKey, reverseKey, "Index order must not change the histogram cache key");
 		}
 
 		/**

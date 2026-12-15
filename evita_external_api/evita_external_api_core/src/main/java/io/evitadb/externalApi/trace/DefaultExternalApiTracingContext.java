@@ -25,6 +25,7 @@ package io.evitadb.externalApi.trace;
 
 import io.evitadb.externalApi.configuration.HeaderOptions;
 import io.evitadb.externalApi.utils.ExternalApiTracingContext;
+import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 
 import javax.annotation.Nonnull;
@@ -37,7 +38,7 @@ import java.util.function.Supplier;
  *
  * @author Tomáš Pozler, FG Forrest a.s. (c) 2024
  */
-@NoArgsConstructor(access = lombok.AccessLevel.PRIVATE)
+@NoArgsConstructor(access = AccessLevel.PRIVATE)
 public class DefaultExternalApiTracingContext implements ExternalApiTracingContext<Object> {
 	public final static DefaultExternalApiTracingContext INSTANCE = new DefaultExternalApiTracingContext();
 

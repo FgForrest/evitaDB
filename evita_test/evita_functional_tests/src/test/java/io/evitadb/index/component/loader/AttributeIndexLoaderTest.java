@@ -77,6 +77,7 @@ import javax.annotation.Nullable;
 import java.io.OutputStream;
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.EnumSet;
@@ -1329,7 +1330,7 @@ class AttributeIndexLoaderTest {
 			// a pre-change open-ended range ended on `LocalDateTime.MAX.atOffset(from.getOffset()).toEpochSecond()`,
 			// which collides with the index's own `Long.MAX_VALUE` border point once rescaled - the collision the
 			// repair has to MERGE rather than trip over
-			final long legacyOpenTo = java.time.LocalDateTime.MAX.atOffset(ZoneOffset.UTC).toEpochSecond();
+			final long legacyOpenTo = LocalDateTime.MAX.atOffset(ZoneOffset.UTC).toEpochSecond();
 			final SeededStorage storage = new SeededStorage();
 			storage.seedLegacySecondGranularityFilter(
 				key, DateTimeRange.class,

@@ -57,6 +57,7 @@ import io.evitadb.api.requestResponse.schema.dto.ReferenceSchema;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedReferenceIndexType;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.Scope;
+import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
 import io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithParent;
 import io.evitadb.externalApi.grpc.generated.GrpcPrice;
 import io.evitadb.externalApi.grpc.generated.GrpcPriceInnerRecordHandling;
@@ -478,7 +479,7 @@ class EntityConverterTest {
 	 */
 	@Nonnull
 	private static BigDecimal priceWithoutTax(@Nonnull GrpcPrice grpcPrice) {
-		return io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter
+		return EvitaDataTypesConverter
 			.toBigDecimal(grpcPrice.getPriceWithoutTax());
 	}
 

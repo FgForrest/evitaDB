@@ -29,6 +29,7 @@ import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.store.checksum.Crc32CChecksumFactory;
 import io.evitadb.store.compression.ZipCompressionFactory;
 import io.evitadb.store.offsetIndex.model.StorageRecord;
+import io.evitadb.store.shared.model.FileLocation;
 import io.evitadb.stream.RandomAccessFileInputStream;
 import io.evitadb.utils.BitUtils;
 import io.evitadb.utils.Crc32CWrapper;
@@ -408,7 +409,7 @@ class ObservableInputTest extends AbstractObservableInputOutputTest {
 	@Nonnull
 	private static byte[] writeRecordsAndGetBytes(
 		int bufferSize,
-		@Nonnull java.util.function.Consumer<Output> recordWriter
+		@Nonnull Consumer<Output> recordWriter
 	) {
 		final ByteArrayOutputStream baos = new ByteArrayOutputStream(bufferSize);
 		final Output output = new Output(baos, bufferSize);
@@ -907,7 +908,7 @@ class ObservableInputTest extends AbstractObservableInputOutputTest {
 
 					// read in reverse order (2, 0, 1)
 					for (int idx : new int[]{2, 0, 1}) {
-						input.seek(new io.evitadb.store.shared.model.FileLocation(startPositions[idx], payloadSizes[idx]));
+						input.seek(new FileLocation(startPositions[idx], payloadSizes[idx]));
 						input.markStart();
 						final int length = input.readInt();
 						final byte controlByte = input.readByte();

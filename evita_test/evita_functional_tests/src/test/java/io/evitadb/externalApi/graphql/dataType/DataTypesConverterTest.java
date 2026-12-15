@@ -31,7 +31,6 @@ import graphql.schema.GraphQLNonNull;
 import graphql.schema.GraphQLScalarType;
 import graphql.schema.GraphQLType;
 import graphql.schema.GraphQLTypeReference;
-import io.evitadb.dataType.trie.Trie;
 import io.evitadb.exception.EvitaInternalError;
 import io.evitadb.externalApi.graphql.api.dataType.DataTypesConverter;
 import io.evitadb.externalApi.graphql.api.dataType.DataTypesConverter.ConvertedEnum;
@@ -133,7 +132,7 @@ class DataTypesConverterTest {
 
 	@Test
 	void shouldNotConvertUnsupportedJavaType() {
-		assertThrows(EvitaInternalError.class, () -> DataTypesConverter.getGraphQLScalarType(Trie.class));
+		assertThrows(EvitaInternalError.class, () -> DataTypesConverter.getGraphQLScalarType(StringBuilder.class));
 	}
 
 	private void assertScalarType(@Nonnull GraphQLScalarType expectedScalarType, @Nonnull GraphQLScalarType actualScalarType) {

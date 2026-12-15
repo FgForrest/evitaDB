@@ -140,7 +140,7 @@ public class RepresentativeAttributeDefinition implements Serializable {
 	 * Two definitions are equal when they contain the same ordered names and the same ordered default values.
 	 */
 	@Override
-	public final boolean equals(@javax.annotation.Nullable Object o) {
+	public final boolean equals(@Nullable Object o) {
 		if (!(o instanceof final RepresentativeAttributeDefinition that)) return false;
 
 		return this.representativeAttributeNames.equals(that.representativeAttributeNames) && Arrays.equals(

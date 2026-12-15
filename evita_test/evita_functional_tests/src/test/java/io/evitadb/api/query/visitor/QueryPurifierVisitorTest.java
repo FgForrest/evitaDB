@@ -23,8 +23,11 @@
 
 package io.evitadb.api.query.visitor;
 
+import io.evitadb.api.query.ConstraintContainer;
+import io.evitadb.api.query.ConstraintLeaf;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.filter.AttributeBetween;
+import io.evitadb.api.query.filter.AttributeEquals;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -54,7 +57,7 @@ class QueryPurifierVisitorTest {
 		@DisplayName("Should return null when purifying non-applicable leaf")
 		void shouldReturnNullWhenPurifyingNonApplicableLeaf() {
 			// Create a non-applicable constraint using AttributeBetween with both null values
-			final FilterConstraint nonApplicableConstraint = new io.evitadb.api.query.filter.AttributeBetween("name", null, null);
+			final FilterConstraint nonApplicableConstraint = new AttributeBetween("name", null, null);
 			assertFalse(nonApplicableConstraint.isApplicable(), "Constraint should not be applicable");
 
 			final FilterConstraint purified = QueryPurifierVisitor.purify(nonApplicableConstraint);
@@ -155,7 +158,7 @@ class QueryPurifierVisitorTest {
 			final FilterConstraint purified = QueryPurifierVisitor.purify(
 				original,
 				constraint -> {
-					if (constraint instanceof final io.evitadb.api.query.filter.AttributeEquals ae &&
+					if (constraint instanceof final AttributeEquals ae &&
 						"old".equals(ae.getAttributeValue())) {
 						return attributeEquals(ae.getAttributeName(), "new");
 					}
@@ -185,7 +188,7 @@ class QueryPurifierVisitorTest {
 			final FilterConstraint purified = QueryPurifierVisitor.purify(
 				original,
 				constraint -> {
-					if (constraint instanceof final io.evitadb.api.query.filter.AttributeEquals ae &&
+					if (constraint instanceof final AttributeEquals ae &&
 						"remove".equals(ae.getAttributeName())) {
 						return null;
 					}
@@ -230,9 +233,9 @@ class QueryPurifierVisitorTest {
 			QueryPurifierVisitor.purify(
 				original,
 				constraint -> {
-					if (constraint instanceof io.evitadb.api.query.ConstraintContainer) {
+					if (constraint instanceof ConstraintContainer) {
 						containerCount[0]++;
-					} else if (constraint instanceof io.evitadb.api.query.ConstraintLeaf) {
+					} else if (constraint instanceof ConstraintLeaf) {
 						leafCount[0]++;
 					}
 					return constraint;

@@ -27,6 +27,7 @@ package io.evitadb.dataType;
 import javax.annotation.Nonnull;
 import java.io.Serial;
 import java.io.Serializable;
+import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
 
@@ -47,7 +48,7 @@ public final class PlainChunk<T extends Serializable> implements DataChunk<T> {
 	 *
 	 * @param data the collection of elements to wrap
 	 */
-	public PlainChunk(@Nonnull java.util.Collection<T> data) {
+	public PlainChunk(@Nonnull Collection<T> data) {
 		this.dataList = data instanceof List<T> ?
 			(List<T>) data : List.copyOf(data);
 	}

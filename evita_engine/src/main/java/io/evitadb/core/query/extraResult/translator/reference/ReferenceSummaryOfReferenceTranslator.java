@@ -84,7 +84,7 @@ import static io.evitadb.utils.Assert.isTrue;
 /**
  * Translates the per-reference form of the reference-summary require constraint
  * ({@link ReferenceSummaryOfReference}) into a shared {@link ReferenceSummaryProducer} instance. Because the
- * constraint can carry nested {@link io.evitadb.api.query.require.ReferenceHistogramStatistics} children, this
+ * constraint can carry nested {@link ReferenceHistogramStatistics} children, this
  * translator implements {@link SelfTraversingTranslator}: the visitor skips automatic child traversal and this
  * class is responsible for dispatching histogram children manually after the producer is pre-registered.
  *
@@ -95,7 +95,7 @@ import static io.evitadb.utils.Assert.isTrue;
  *    idempotent, so the planner's own post-return registration becomes a no-op. This must happen before children
  *    are dispatched so that {@link ReferenceHistogramStatisticsTranslator} can look the producer up via
  *    `findExistingProducer`.
- * 3. Each {@link io.evitadb.api.query.require.ReferenceHistogramStatistics} child is dispatched inside a
+ * 3. Each {@link ReferenceHistogramStatistics} child is dispatched inside a
  *    reference-scoped context (created via `executeInContext`) that exposes the concrete reference schema. The
  *    child translator validates the histogram index name strictly — it throws if the name is not defined on the
  *    target reference in every active scope (strict, not lenient).
@@ -470,7 +470,7 @@ public class ReferenceSummaryOfReferenceTranslator
 
 	/**
 	 * Creates or retrieves the shared {@link ReferenceSummaryProducer} for the named reference, then pre-registers
-	 * it and manually dispatches any nested {@link io.evitadb.api.query.require.ReferenceHistogramStatistics}
+	 * it and manually dispatches any nested {@link ReferenceHistogramStatistics}
 	 * children.
 	 *
 	 * The pre-registration dance is necessary because this class is a {@link SelfTraversingTranslator}: the

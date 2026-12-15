@@ -39,7 +39,7 @@ import java.util.UUID;
  * {@link ExpandedEngineState}.
  *
  * The stored metadata is consumed by
- * {@link io.evitadb.core.transaction.engine.EngineTransactionManager} in the post-mutation phase to
+ * {@link EngineTransactionManager} in the post-mutation phase to
  * append the WAL entry, notify observers and persist the new engine state.
  *
  * This class is immutable and thread-safe; fields are final and exposed via getters.

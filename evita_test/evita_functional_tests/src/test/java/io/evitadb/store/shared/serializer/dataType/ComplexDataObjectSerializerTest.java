@@ -30,7 +30,6 @@ import io.evitadb.dataType.ComplexDataObject;
 import io.evitadb.dataType.data.ComplexDataObjectConverter;
 import io.evitadb.dataType.data.ReflectionCachingBehaviour;
 import io.evitadb.store.shared.kryo.KryoFactory;
-import io.evitadb.store.shared.serializer.trie.TrieSerializer;
 import io.evitadb.utils.ReflectionLookup;
 import lombok.Data;
 import org.junit.jupiter.api.Test;
@@ -52,7 +51,7 @@ import static io.evitadb.test.TestTags.STORAGE;
 import static io.evitadb.test.TestTags.SERIALIZATION;
 
 /**
- * This test verifies contract of {@link ComplexDataObjectSerializer} and {@link TrieSerializer}.
+ * This test verifies the contract of {@link ComplexDataObjectSerializer}.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */

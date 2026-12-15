@@ -179,6 +179,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.Serializable;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -421,8 +422,8 @@ public class DefaultCatalogPersistenceService
 	 * performs it on an interval instead, together with the bootstrap record that points at those files.
 	 *
 	 * Null when checkpointing happens at the end of every round - either because
-	 * {@link io.evitadb.api.configuration.TransactionOptions#checkpointIntervalInMillis()} is zero, or because
-	 * {@link io.evitadb.api.configuration.StorageOptions#syncWrites()} is off and there is consequently no device
+	 * {@link TransactionOptions#checkpointIntervalInMillis()} is zero, or because
+	 * {@link StorageOptions#syncWrites()} is off and there is consequently no device
 	 * flush to defer in the first place.
 	 */
 	@Getter(AccessLevel.PACKAGE)
@@ -2328,7 +2329,7 @@ public class DefaultCatalogPersistenceService
 						new GlobalUniqueLeafStreamKey(scope, attributeKey)
 					);
 					final int[] orderedPageSequences = sharedUniqueIndexStoragePart.getLeafPageSequences();
-					final java.io.Serializable[][] perPageValues = new java.io.Serializable[orderedPageSequences.length][];
+					final Serializable[][] perPageValues = new Serializable[orderedPageSequences.length][];
 					final long[][] perPagePayloads = new long[orderedPageSequences.length][];
 					for (int i = 0; i < orderedPageSequences.length; i++) {
 						final int pageSequence = orderedPageSequences[i];
@@ -2362,11 +2363,11 @@ public class DefaultCatalogPersistenceService
 						attributeKey,
 						attributeSchema.getPlainType(),
 						attributeSchema.getIndexedDecimalPlaces(),
-						java.util.Objects.requireNonNull(
+						Objects.requireNonNull(
 							sharedUniqueIndexStoragePart.getValues(),
 							"A SINGLE global unique part must carry the inline value column!"
 						),
-						java.util.Objects.requireNonNull(
+						Objects.requireNonNull(
 							sharedUniqueIndexStoragePart.getPayloads(),
 							"A SINGLE global unique part must carry the inline payload column!"
 						),

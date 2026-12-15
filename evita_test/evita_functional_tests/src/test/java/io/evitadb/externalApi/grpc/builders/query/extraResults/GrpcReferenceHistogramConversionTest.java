@@ -24,6 +24,7 @@
 package io.evitadb.externalApi.grpc.builders.query.extraResults;
 
 import io.evitadb.api.requestResponse.data.SealedEntity;
+import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.Histogram;
 import io.evitadb.api.requestResponse.extraResult.HistogramContract;
 import io.evitadb.api.requestResponse.extraResult.HistogramContract.Bucket;
@@ -259,7 +260,7 @@ class GrpcReferenceHistogramConversionTest {
 	) {
 		return new ReferenceGroupStatistics(
 			schema,
-			new io.evitadb.api.requestResponse.data.structure.EntityReference(TYPE_PARAMETER_GROUP, groupPk),
+			new EntityReference(TYPE_PARAMETER_GROUP, groupPk),
 			0,
 			List.of(),
 			histograms

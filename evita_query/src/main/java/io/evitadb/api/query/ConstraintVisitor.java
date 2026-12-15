@@ -83,7 +83,7 @@ import javax.annotation.Nonnull;
  *
  * **Traversal Pattern**
  *
- * Typical visitor traversal for a {@link io.evitadb.api.query.ConstraintContainer}:
+ * Typical visitor traversal for a {@link ConstraintContainer}:
  *
  * ```java
  * @Override
@@ -210,7 +210,7 @@ public interface ConstraintVisitor {
 	 * 1. **Process the constraint**: Perform the operation this visitor is designed for (collect, transform, validate,
 	 *    format, count, etc.)
 	 *
-	 * 2. **Control recursion**: If the constraint is a {@link io.evitadb.api.query.ConstraintContainer}, decide
+	 * 2. **Control recursion**: If the constraint is a {@link ConstraintContainer}, decide
 	 *    whether to visit its children by calling `child.accept(this)` on each child. The constraint itself does NOT
 	 *    recurse — the visitor controls traversal.
 	 *

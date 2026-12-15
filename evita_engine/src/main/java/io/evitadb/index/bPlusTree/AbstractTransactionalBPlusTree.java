@@ -55,7 +55,7 @@ import java.util.Objects;
  *
  * The typed parts deliberately stay in the concrete subclasses: the public key-typed API, the {@code createCursor(key)}
  * descent (the hot {@code searchIndex(key)}), the node split family (it allocates the typed key / value arrays), the
- * {@link io.evitadb.core.transaction.memory.TransactionalLayerProducer} surface (its self type and the leaf
+ * {@link TransactionalLayerProducer} surface (its self type and the leaf
  * producer-value cleanup are value-typed), the key-typed verifiers, the iterators (their per-element reads index the
  * cached typed leaf arrays) and the typed node classes themselves. The only typed seam the base reaches back through is
  * {@link #newEmptyLeaf()}, used when a collapsing root must be replaced by a fresh empty leaf.

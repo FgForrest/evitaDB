@@ -78,7 +78,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 /**
- * Converts {@link EntityFetch} or {@link EntityGroupFetch} require constraint from {@link io.evitadb.api.query.Query} into
+ * Converts {@link EntityFetch} or {@link EntityGroupFetch} require constraint from {@link Query} into
  * GraphQL output fields for query.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2023

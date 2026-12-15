@@ -336,6 +336,26 @@ public interface ProductInterfaceEditor extends ProductInterface, WithEntityBuil
 	@RemoveWhenExists
 	ProductInterfaceEditor removePricesById(int priceId);
 
+	/**
+	 * Removes prices matching the supplied ID.
+	 *
+	 * @param id price identifier
+	 * @return whether a price was removed
+	 */
+	@Price
+	@RemoveWhenExists
+	boolean removePricesWithId(@Nullable Integer id);
+
+	/**
+	 * Removes prices matching the supplied price ID.
+	 *
+	 * @param priceId price identifier
+	 * @return whether a price was removed
+	 */
+	@Price
+	@RemoveWhenExists
+	boolean removePricesWithPriceId(@Nullable Integer priceId);
+
 	@Price
 	@RemoveWhenExists
 	PriceContract removePriceByIdAndReturnIt(int priceId, String priceList, Currency currency);

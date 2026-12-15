@@ -447,7 +447,7 @@ public class TransactionalMap<K, V> implements Map<K, V>,
 	 * Walks every entry of the map, handing each to `action`.
 	 *
 	 * **Overridden to stay allocation-free outside a transaction**, which the {@link Map} default is not. That default
-	 * iterates {@link #entrySet()}, and a {@link java.util.HashMap} allocates its `keySet` / `values` / `entrySet` view
+	 * iterates {@link #entrySet()}, and a {@link HashMap} allocates its `keySet` / `values` / `entrySet` view
 	 * on first request and then **caches it in the map** - so every accessor a flush path happens to reach a map
 	 * through parks one more permanent object on that map, for the lifetime of the index holding it. Sixteen bytes is
 	 * nothing until it is multiplied by the half-million indexes a large catalog carries. Delegating straight to the

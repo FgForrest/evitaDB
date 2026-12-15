@@ -86,7 +86,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * the test a parity test rather than a restatement of whatever the accelerated path happens to produce.
  *
  * Every corpus here is deliberately sized past the whole gate - not merely past
- * {@link io.evitadb.index.trigram.TrigramSubstringSearch#MINIMAL_ACCELERATED_DISTINCT_VALUE_COUNT} but past the
+ * {@link TrigramSubstringSearch#MINIMAL_ACCELERATED_DISTINCT_VALUE_COUNT} but past the
  * selectivity ratio the searched bound is priced against - because below either the accelerated collection declines
  * and quietly compares the scan against itself. Since the two paths agree by construction, nothing here would fail
  * if that happened; `shouldStayAboveTheGate` is what turns it from a silent pass into a loud one.

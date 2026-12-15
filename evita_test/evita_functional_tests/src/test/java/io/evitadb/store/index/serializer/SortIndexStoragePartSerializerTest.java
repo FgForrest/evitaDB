@@ -28,6 +28,7 @@ import com.esotericsoftware.kryo.io.Input;
 import com.esotericsoftware.kryo.io.Output;
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.requestResponse.schema.OrderBehaviour;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.attribute.SortIndex.ComparableArray;
 import io.evitadb.index.attribute.SortIndex.ComparatorSource;
 import io.evitadb.spi.store.catalog.persistence.storageParts.compressor.ReadWriteKeyCompressor;
@@ -556,7 +557,7 @@ class SortIndexStoragePartSerializerTest {
 			);
 
 			assertThrows(
-				io.evitadb.exception.GenericEvitaInternalError.class,
+				GenericEvitaInternalError.class,
 				() -> serialize(part)
 			);
 		}

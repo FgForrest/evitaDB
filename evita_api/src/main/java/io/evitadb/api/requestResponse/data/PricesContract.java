@@ -2175,7 +2175,7 @@ public interface PricesContract extends Versioned, Serializable {
 	 * each fetched entity via {@link PricesContract#getPriceForSaleContext()}. Calls to the no-arg
 	 * {@link PricesContract#getPriceForSale()} / {@link PricesContract#getPriceRangeForSale()} family read
 	 * their parameters from this context; absence of the context is what triggers
-	 * {@link io.evitadb.api.exception.ContextMissingException} on those methods.
+	 * {@link ContextMissingException} on those methods.
 	 *
 	 * Implementations are expected to be value-like: equal context inputs must produce equal results across
 	 * repeated reads. {@link PriceForSaleContextWithCachedResult} is the canonical implementation — it adds

@@ -32,6 +32,7 @@ import com.linecorp.armeria.common.websocket.WebSocketWriter;
 import io.evitadb.externalApi.http.MimeTypes;
 import io.evitadb.test.tester.RestTester.Request;
 import io.restassured.http.Header;
+import io.restassured.http.Headers;
 import io.restassured.response.Response;
 import io.restassured.response.ValidatableResponse;
 import io.restassured.specification.RequestSpecification;
@@ -280,7 +281,7 @@ public class RestTester extends JsonExternalApiTester<Request> {
 	private ValidatableResponse executeAndThen(@Nonnull Request request) {
 		final RequestSpecification requestSpecification = given()
 			.relaxedHTTPSValidation()
-			.headers(new io.restassured.http.Headers(new ArrayList<>(request.getHeaders().values())))
+			.headers(new Headers(new ArrayList<>(request.getHeaders().values())))
 			.log()
 			.ifValidationFails();
 

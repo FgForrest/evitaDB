@@ -871,7 +871,7 @@ public class DefaultEntityCollectionPersistenceService
 		if (versionDiffers) {
 			// build the enriched entity from scratch
 			return new EntityWithFetchCount(
-				io.evitadb.store.entity.EntityFactory.createEntityFrom(
+				EntityFactory.createEntityFrom(
 					entityDecorator.getDelegate().getSchema(),
 					bodyPart,
 					attributesStorageContainers,
