@@ -33,8 +33,12 @@ import javax.annotation.Nonnull;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * Creates buckets without a request body in {@code us-east-1}. MinIO 9.0.4 always sends a
- * {@code LocationConstraint}, and Amazon S3 rejects {@code us-east-1} as its value.
+ * Creates buckets without a request body in `us-east-1`. MinIO 9.0.4 always sends a `LocationConstraint`, and Amazon
+ * S3 rejects `us-east-1` as its value; MinIO 8 sent no body for `us-east-1`. Every other region is delegated to the
+ * wrapped `MinioAsyncClient`.
+ *
+ * An instance is a copy of that client sharing its HTTP client, so it is created for each use, and its `close()`
+ * leaves the shared HTTP client open.
  *
  * @author Jan Novotný
  */
@@ -53,11 +57,16 @@ final class S3BucketCreator extends BaseS3Client {
 	}
 
 	/**
-	 * Creates a bucket in the requested region, falling back to the client region and then {@code us-east-1}.
+	 * Creates a bucket in the client's region when the client has one, otherwise in the region given in `args`, and
+	 * otherwise in `us-east-1`. In `us-east-1` it sends a `PUT` without a request body, signed for `us-east-1`. That
+	 * request carries the object-lock and force-create headers when `args` asks for them, but not the tags, location
+	 * configuration or bucket configuration in `args`. For every other region the unchanged `args` go to
+	 * `MinioAsyncClient#makeBucket`.
 	 *
 	 * @param args the bucket creation arguments
 	 * @return the future containing the bucket creation response
-	 * @throws IllegalArgumentException if the requested region differs from the client region
+	 * @throws IllegalArgumentException if `args` names a region other than the client's region; it is thrown
+	 * directly, not through the returned future, because the check runs before any request is sent
 	 */
 	@Nonnull
 	CompletableFuture<GenericResponse> makeBucket(@Nonnull MakeBucketArgs args) {

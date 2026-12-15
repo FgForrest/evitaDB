@@ -190,7 +190,7 @@ class ExportS3ServiceHelpersTest {
 	/**
 	 * A missing bucket is created using the resolved region, and the service then lists it using the same client.
 	 *
-	 * @param configuredRegion the region in the export options, or {@code null} to omit it
+	 * @param configuredRegion the region in the export options, or `null` to omit it
 	 * @param signingRegion the expected region in the bucket creation request's credential scope
 	 * @param workDirectory the temporary directory used by file management
 	 * @throws IOException if the local S3 endpoint cannot be started or closed
