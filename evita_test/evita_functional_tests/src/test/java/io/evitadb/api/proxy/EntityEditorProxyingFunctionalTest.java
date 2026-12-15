@@ -59,6 +59,8 @@ import org.junit.jupiter.api.MethodOrderer.OrderAnnotation;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -77,12 +79,14 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.test.generator.DataGenerator.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static io.evitadb.test.TestTags.ATTRIBUTE;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.PROXY;
 
@@ -3328,7 +3332,43 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 		);
 	}
 
+	/**
+	 * Validates either supported name for a boxed price ID before removing any matching price.
+	 *
+	 * @param usePriceIdName whether the editor method calls its parameter priceId rather than id
+	 * @param session session that creates the product editor
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = {false, true})
+	@UseDataSet(HUNDRED_PRODUCTS)
+	@Order(42)
+	@DisplayName("Rejects a null boxed price ID and preserves the price")
+	void shouldRejectNullBoxedPriceId(boolean usePriceIdName, @Nonnull EvitaSessionContract session) {
+		final ProductInterfaceEditor product = session.createNewEntity(ProductInterfaceEditor.class);
+		product.setBasicPrice(BigDecimal.ONE, BigDecimal.TEN, BigDecimal.ONE, CURRENCY_CZK, 1);
+
+		final Predicate<Integer> removePrices =
+			usePriceIdName ? product::removePricesWithPriceId : product::removePricesWithId;
+		final EvitaInvalidUsageException failure =
+			assertThrows(EvitaInvalidUsageException.class, () -> removePrices.test(null));
+		assertTrue(failure.getMessage().contains("Price ID"));
+		assertNotNull(product.getPrice("basic", CURRENCY_CZK, 1));
+
+		assertTrue(removePrices.test(1));
+		assertNull(product.getPrice("basic", CURRENCY_CZK, 1));
+		assertEquals(
+			failure.getMessage(),
+			assertThrows(EvitaInvalidUsageException.class, () -> removePrices.test(null)).getMessage()
+		);
+	}
+
+	/**
+	 * Removes the stored attributes and associated data and checks the resulting mutation list.
+	 *
+	 * @param evita engine hosting the test catalog
+	 */
 	@DisplayName("Should set and remove attributes and associated data")
+	@Tag(ATTRIBUTE)
 	@Order(42)
 	@Test
 	@UseDataSet(HUNDRED_PRODUCTS)
@@ -3376,6 +3416,7 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 					new String[]{"market-1", "market-2"},
 					loadedProduct.removeMarketsAttribute().toArray(new String[0])
 				);
+				assertNull(loadedProduct.removeMarketsAttribute());
 				assertEquals(new ReferencedFileSet(), loadedProduct.removeReferencedFileSet());
 				assertEquals(new Labels(), loadedProduct.removeLabels(CZECH_LOCALE));
 				assertArrayEquals(
