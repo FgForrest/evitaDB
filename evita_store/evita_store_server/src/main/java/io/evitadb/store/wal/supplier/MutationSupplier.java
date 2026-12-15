@@ -65,14 +65,11 @@ import java.util.function.IntFunction;
  * has already been durably written. Until it has actually been delivered, any inability to advance — a truncated
  * read, a next record that is not there, or running out of WAL files — is surfaced as an exception rather than a
  * silent {@code null}, so such a caller cannot mistake "not there" for "nothing left to process". Once the
- * requested version has been delivered, or when none was named (a greedy read), the same conditions are treated
- * as a normal, graceful end of the stream.
+ * requested version has been delivered, or when none was named (a greedy read), an exhausted WAL ends the stream.
  *
- * **Which exception depends on who named the version**, not on what the log looks like: see
- * {@link #missingBoundedVersion(String, String)}. A bound the engine chose for itself is one it has already
- * observed to be durable, so its absence is a {@link WriteAheadLogCorruptedException}; a bound that arrived from
- * a client is an {@link io.evitadb.exception.EvitaInvalidUsageException}, because nobody promised it and no
- * operator can act on it.
+ * A missing version or WAL file raises {@link WriteAheadLogCorruptedException} for an internal bound.
+ * A gap between WAL files raises the same exception during a greedy read. For a client-supplied bound,
+ * the exception is {@link io.evitadb.exception.EvitaInvalidUsageException}.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2024
  */
@@ -167,11 +164,13 @@ public final class MutationSupplier<T extends Mutation> extends AbstractMutation
 				final Long theRequestedVersion = this.requestedVersion;
 				final boolean mayEndGracefully = theRequestedVersion == null
 					|| lastDeliveredVersion >= theRequestedVersion;
+				boolean missingNextWalFile = false;
 				try {
 					final long readCumulativeChecksum = getObservableInput().simpleLongRead();
 					final Checksum checksum = Objects.requireNonNull(this.cumulativeChecksum);
 					Assert.isPremiseValid(
-						checksum.equalsTo(readCumulativeChecksum),
+						checksum.equalsTo(readCumulativeChecksum) ||
+							acceptUncheckedTransaction(checksum, readCumulativeChecksum),
 						() -> new WriteAheadLogCorruptedException(
 							this.walKind,
 							this.walFile.toPath(),
@@ -186,10 +185,16 @@ public final class MutationSupplier<T extends Mutation> extends AbstractMutation
 					checksum.update(readCumulativeChecksum);
 
 					this.filePosition = this.transactionMutation.getTransactionSpan().endPosition();
-					long currentFileLength = this.walFile.length();
+					long currentFileLength = this.observableInput.getInputStream().getLength();
 					// check if there is enough room for another transaction (content + WAL tail marker)
 					if (currentFileLength <= this.filePosition + AbstractMutationLog.WAL_TAIL_LENGTH) {
 						if (!moveToNextWalFile(1)) {
+							if (theRequestedVersion == null || !mayEndGracefully) {
+								missingNextWalFile = hasMissingNextWalFile();
+								if (missingNextWalFile) {
+									throw missingNextWalFile();
+								}
+							}
 							if (mayEndGracefully) {
 								return null;
 							}
@@ -209,7 +214,7 @@ public final class MutationSupplier<T extends Mutation> extends AbstractMutation
 						// rotation threshold. Left stale, it is handed to readAndRecordTransactionMutation and to
 						// the canProceed test below as the new file's size, which disables both of their
 						// end-of-file guards for the first record of every rotated file.
-						currentFileLength = this.walFile.length();
+						currentFileLength = this.observableInput.getInputStream().getLength();
 					}
 					this.transactionMutation = readAndRecordTransactionMutation(
 						this.filePosition, currentFileLength
@@ -265,7 +270,7 @@ public final class MutationSupplier<T extends Mutation> extends AbstractMutation
 					// (UnsupportedDataTypeException among them) from deeper in the read path, and for a reader
 					// that named no version those are simply where the data stops making sense. So the graceful
 					// arm still wins wherever it applies, and only a caller still owed a version sees this.
-					if (mayEndGracefully) {
+					if (mayEndGracefully && !missingNextWalFile) {
 						return null;
 					}
 					throw ex;

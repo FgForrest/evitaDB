@@ -3554,8 +3554,8 @@ public class DefaultCatalogPersistenceService
 						if (name.equals(getCatalogBootstrapTempFileName(this.storagePrefix))) {
 							return false;
 						}
-						// WAL is never removed
-						if (name.endsWith(WAL_FILE_SUFFIX)) {
+						// Keep the WAL and any original copies made during recovery.
+						if (name.endsWith(WAL_FILE_SUFFIX) || AbstractMutationLog.isDamagedWalBackup(name)) {
 							return false;
 						}
 						// actual catalog data file is not removed
@@ -3788,7 +3788,11 @@ public class DefaultCatalogPersistenceService
 				this.bootstrapUsed.catalogVersion()).version() + "`!"
 		);
 		final CatalogWriteAheadLog theCatalogWal = this.catalogWal;
-		if (theCatalogWal != null) {
+		// a log without a transaction says nothing about the version as long as the published state has not processed
+		// any either - the process died before the first commit after going live was written
+		final boolean logNotUsedYet = theCatalogWal != null && theCatalogWal.getLastWrittenVersion() == -1L &&
+			getCatalogHeader(this.bootstrapUsed.catalogVersion()).walFileReference() == null;
+		if (theCatalogWal != null && !logNotUsedYet) {
 			Assert.isPremiseValid(
 				theCatalogWal.getLastWrittenVersion() == this.bootstrapUsed.catalogVersion(),
 				"Catalog WAL version mismatch! Expected `" + this.bootstrapUsed.catalogVersion() + "` but found `" + theCatalogWal.getLastWrittenVersion() + "`!"

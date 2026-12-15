@@ -40,6 +40,7 @@ import io.evitadb.core.executor.Scheduler;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.spi.store.catalog.wal.model.EngineTransactionChanges;
 import io.evitadb.spi.store.engine.EnginePersistenceService;
+import io.evitadb.spi.store.engine.exception.WriteAheadLogCorruptedException.WalKind;
 import io.evitadb.store.catalog.DefaultIsolatedWalService;
 import io.evitadb.store.checksum.Checksum;
 import io.evitadb.store.checksum.Crc32CChecksumFactory;
@@ -531,6 +532,31 @@ class EngineMutationLogTest implements EvitaTestSupport {
 	@Nested
 	@DisplayName("WAL Descriptor Tests")
 	class WalDescriptorTests {
+
+		/**
+		 * A descriptor read needs only the engine WAL file containing its block.
+		 *
+		 * @throws IOException if the WAL cannot be closed
+		 */
+		@Test
+		@DisplayName("should describe the block after retention removes the open engine WAL file and its successor")
+		void shouldDescribeBlockWhenRetentionRemovesOpenWalFileAndSuccessor() throws IOException {
+			final EngineMutationLogTest outer = EngineMutationLogTest.this;
+			outer.wal.close();
+			outer.wal = createEngineWalWithCustomSize(400L);
+			writeEngineWal(new int[]{1, 2, 4, 5}, null);
+			assertEquals(2, outer.wal.getWalFileIndex());
+			final Path firstFile = outer.walDirectory.resolve(EnginePersistenceService.getWalFileName(0));
+			final Path secondFile = outer.walDirectory.resolve(EnginePersistenceService.getWalFileName(1));
+			final MaterializedVersionBlock block = new MaterializedVersionBlock(1L, 2L, OffsetDateTime.now());
+			assertEquals(2L, AbstractMutationLog.getFirstAndLastVersionsFromWalFile(firstFile.toFile(), WalKind.ENGINE)
+				.lastVersion());
+			final List<WriteAheadLogVersionDescriptor> descriptors = outer.wal.getWriteAheadLogVersionDescriptor(
+				WalRetentionTestSupport.lookUpVersionsWhileRemovingFiles(block, firstFile, secondFile), block
+			);
+			assertEquals(List.of(1L, 2L), descriptors.stream().map(WriteAheadLogVersionDescriptor::version).toList());
+			assertEquals(2, ((EngineTransactionChanges) descriptors.getLast().transactionChanges()).changes().length);
+		}
 
 		@Test
 		@DisplayName("should return valid engine WAL description")
