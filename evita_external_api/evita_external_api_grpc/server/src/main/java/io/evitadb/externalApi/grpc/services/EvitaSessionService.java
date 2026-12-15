@@ -480,6 +480,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 			GrpcProvider.CODE,
 			null
 		) : null;
+		String finishedWithError = null;
 		try {
 			handler.accept(
 				responseObserver, session, parsedQuery.parsedQuery(),
@@ -488,9 +489,12 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 					sourceQueryId == null ? null : label(Label.LABEL_SOURCE_QUERY, sourceQueryId)
 				}
 			);
+		} catch (RuntimeException ex) {
+			finishedWithError = ex.getMessage() == null ? ex.getClass().getName() : ex.getMessage();
+			throw ex;
 		} finally {
 			if (trackSourceQueries) {
-				session.finalizeSourceQuery(sourceQueryId, null);
+				session.finalizeSourceQuery(sourceQueryId, finishedWithError);
 			}
 		}
 	}

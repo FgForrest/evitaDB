@@ -376,8 +376,17 @@ public class TrafficRecordingIndex implements
 				Stream.of(
 						request.sinceSessionSequenceId() == null ? null : this.sessionSequenceOrderIndex.lesserOrEqualValueIterator(request.sinceSessionSequenceId()),
 						request.since() == null ? null : this.sessionCreationIndex.lesserOrEqualValueIterator(request.since()),
-						request.longerThan() == null ? null : this.sessionDurationIndex.lesserOrEqualValueIterator(Math.toIntExact(request.longerThan().toMillis())),
-						request.fetchingMoreBytesThan() == null ? null : this.sessionBytesFetchedIndex.lesserOrEqualValueIterator(request.fetchingMoreBytesThan())
+						// these two are minimal values, they do not depend on the direction of the reading
+						request.longerThan() == null ?
+							null :
+							this.sessionDurationIndex.greaterOrEqualValueIterator(
+								Math.toIntExact(request.longerThan().toMillis())
+							),
+						request.fetchingMoreBytesThan() == null ?
+							null :
+							this.sessionBytesFetchedIndex.greaterOrEqualValueIterator(
+								request.fetchingMoreBytesThan()
+							)
 					)
 					.filter(Objects::nonNull)
 					.map(TrafficRecordingIndex::toRoaringBitmap),
