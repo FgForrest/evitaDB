@@ -30,6 +30,7 @@ import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.core.buffer.TrappedChanges;
 import io.evitadb.core.query.algebra.facet.FacetGroupFormula;
+import io.evitadb.core.query.algebra.facet.FacetGroupFormulaFactory;
 import io.evitadb.core.transaction.Transaction;
 import io.evitadb.core.transaction.memory.Snapshotable;
 import io.evitadb.core.transaction.memory.TransactionalContainerChanges;
@@ -37,7 +38,6 @@ import io.evitadb.core.transaction.memory.TransactionalContainerChanges.Containe
 import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
 import io.evitadb.core.transaction.memory.TransactionalLayerProducer;
 import io.evitadb.core.transaction.memory.TransactionalObjectVersion;
-import io.evitadb.function.TriFunction;
 import io.evitadb.index.IndexDataStructure;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.component.EntityIndexManifest;
@@ -203,7 +203,7 @@ public class FacetIndex implements FacetIndexContract, TransactionalLayerProduce
 	@Override
 	public List<FacetGroupFormula> getFacetReferencingEntityIdsFormula(
 		@Nonnull String referenceName,
-		@Nonnull TriFunction<Integer, Bitmap, Bitmap[], FacetGroupFormula> formulaFactory,
+		@Nonnull FacetGroupFormulaFactory formulaFactory,
 		@Nonnull Bitmap facetId
 	) {
 		// fetch index for referenced entity type
