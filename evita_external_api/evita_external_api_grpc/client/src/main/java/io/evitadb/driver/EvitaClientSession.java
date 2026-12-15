@@ -153,6 +153,7 @@ import java.util.*;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -548,6 +549,22 @@ public class EvitaClientSession implements EvitaSessionContract {
 	/**
 	 * {@inheritDoc}
 	 *
+	 * The expected rollback of a dry-run session is quiet.
+	 */
+	@Override
+	public void close() {
+		try {
+			closeWhen(getCommitBehavior());
+		} catch (CompletionException ex) {
+			if (!isDryRun() || !(ex.getCause() instanceof RollbackException)) {
+				throw ex;
+			}
+		}
+	}
+
+	/**
+	 * {@inheritDoc}
+	 *
 	 * Overridden to route through {@link #closeNowWithProgress()} rather than the
 	 * single-response {@link #closeNow(CommitBehavior)}. The progress variant
 	 * streams intermediate milestone messages from the server, and every received
@@ -613,10 +630,6 @@ public class EvitaClientSession implements EvitaSessionContract {
 							this.catalogVersion = grpcResponse.getCatalogVersion();
 							this.catalogSchemaVersion = grpcResponse.getCatalogSchemaVersion();
 
-							if (progressObserver != null) {
-								progressObserver.accept(grpcResponse.getProgressInPercent());
-							}
-
 							// restart the response deadline from now so a silent stream unblocks the
 							// caller within `streamingTimeout` of the last event, regardless of how
 							// many events have already been received
@@ -625,8 +638,9 @@ public class EvitaClientSession implements EvitaSessionContract {
 
 						@Override
 						public void onError(Throwable throwable) {
-							closeFuture.completeExceptionally(throwable);
-							goLiveProgress.completeExceptionally(throwable);
+							final Throwable failure = mapCloseFailure(throwable);
+							closeFuture.completeExceptionally(failure);
+							goLiveProgress.completeExceptionally(failure);
 						}
 
 						@Override
@@ -694,9 +708,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 	@Override
 	public CompletionStage<CommitVersions> closeNow(@Nonnull CommitBehavior commitBehaviour) {
 		if (isActive()) {
-			// capture the rollback decision while the session is still active — closeInternally() sets closedFuture
-			// (flipping isActive() to false), after which isRollbackOnly() would fail its assertActive() check
-			final boolean rollback = isRollbackOnly();
+			final boolean rollback = isLocallyRollbackOnly();
 			final CompletableFuture<CommitVersions> result = closeInternally();
 			final Duration timeout = this.streamingTimeout;
 
@@ -852,9 +864,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 	@Override
 	public CommitProgress closeNowWithProgress() {
 		if (isActive()) {
-			// capture the rollback decision while the session is still active — closeInternally() sets closedFuture
-			// (flipping isActive() to false), after which isRollbackOnly() would fail its assertActive() check
-			final boolean rollback = isRollbackOnly();
+			final boolean rollback = isLocallyRollbackOnly();
 			final CompletableFuture<CommitVersions> result = closeInternally();
 			this.commitProgress = new CommitProgressRecord(
 				(commitVersions, throwable) -> {
@@ -963,6 +973,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 	@Override
 	public int updateCatalogSchema(@Nonnull CatalogSchemaBuilder catalogSchemaBuilder) throws SchemaAlteringException {
 		assertActive();
+		assertTargetsThisCatalog(catalogSchemaBuilder);
 		return catalogSchemaBuilder
 			.toMutation()
 			.map(
@@ -1001,6 +1012,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 		@Nonnull CatalogSchemaBuilder catalogSchemaBuilder
 	) throws SchemaAlteringException {
 		assertActive();
+		assertTargetsThisCatalog(catalogSchemaBuilder);
 		return catalogSchemaBuilder
 			.toMutation()
 			.map(
@@ -2286,11 +2298,24 @@ public class EvitaClientSession implements EvitaSessionContract {
 	@Override
 	public boolean isRollbackOnly() {
 		assertActive();
-		if (isTransactionNotFetched()) {
-			return isDryRun();
-		}
 		final EvitaClientTransaction transaction = this.transactionAccessor.get();
-		return transaction != null && transaction.isRollbackOnly();
+		if (transaction == null) {
+			return isTransactionNotFetched() && isDryRun();
+		}
+		if (!transaction.isRollbackOnly() && fetchTransaction().getRollbackOnly()) {
+			transaction.setRollbackOnly();
+		}
+		return transaction.isRollbackOnly();
+	}
+
+	/**
+	 * Reads the rollback decision for close without contacting the server.
+	 *
+	 * @return whether the driver already knows the transaction will roll back
+	 */
+	private boolean isLocallyRollbackOnly() {
+		final EvitaClientTransaction transaction = this.transactionAccessor.get();
+		return transaction == null ? isTransactionNotFetched() && isDryRun() : transaction.isRollbackOnly();
 	}
 
 	@Override
@@ -2349,11 +2374,10 @@ public class EvitaClientSession implements EvitaSessionContract {
 	}
 
 	/**
-	 * Translates `UNAUTHENTICATED` on close into {@link InstanceTerminatedException}. The server returns this
-	 * status when the session is missing or inactive, for example after it suspends the catalog.
+	 * Restores a typed rollback failure or an {@link InstanceTerminatedException} for a missing server session.
 	 *
 	 * @param failure the failure reported by the close RPC
-	 * @return the session termination exception or the original failure
+	 * @return the restored exception or the original failure when no mapping applies
 	 */
 	@Nonnull
 	private static Throwable mapCloseFailure(@Nonnull Throwable failure) {
@@ -2361,7 +2385,8 @@ public class EvitaClientSession implements EvitaSessionContract {
 			status.getStatus().getCode() == Status.Code.UNAUTHENTICATED) {
 			return EvitaClient.transformStatusRuntimeException(status, () -> {});
 		}
-		return failure;
+		final EvitaInvalidUsageException typedFailure = ErrorInfoConverter.toTypedException(failure);
+		return typedFailure == null ? failure : typedFailure;
 	}
 
 	/**
@@ -3081,6 +3106,20 @@ public class EvitaClientSession implements EvitaSessionContract {
 	}
 
 	/**
+	 * Verifies that the builder was opened from the schema of the catalog this session is bound to.
+	 *
+	 * @param catalogSchemaBuilder the builder with the changes to apply
+	 * @throws EvitaInvalidUsageException when the builder targets another catalog
+	 */
+	private void assertTargetsThisCatalog(@Nonnull CatalogSchemaBuilder catalogSchemaBuilder) {
+		isTrue(
+			catalogSchemaBuilder.getName().equals(getCatalogName()),
+			() -> "Schema builder targets `" + catalogSchemaBuilder.getName() + "` catalog, " +
+				"but the session targets `" + getCatalogName() + "` catalog!"
+		);
+	}
+
+	/**
 	 * Verifies this instance is still active.
 	 */
 	private void assertActive() {
@@ -3103,20 +3142,18 @@ public class EvitaClientSession implements EvitaSessionContract {
 
 	/**
 	 * Initializes transaction reference.
+	 *
+	 * @return the transaction of this session
+	 * @throws ReadOnlyException when opening a transaction in a read-only session
 	 */
 	@Nonnull
 	private EvitaClientTransaction createAndInitTransaction() {
-		if (!this.sessionTraits.isReadWrite()) {
-			throw new TransactionNotSupportedException("Transaction cannot be opened in read only session!");
-		}
+		isTrue(!isReadOnly(), ReadOnlyException::sessionReadOnly);
 		if (getCatalogState() == CatalogState.WARMING_UP) {
 			throw new TransactionNotSupportedException("Catalog " + getCatalogName() + " doesn't support transaction yet. Call `goLiveAndClose()` method first!");
 		}
 
-		final GrpcTransactionResponse grpcResponse = executeWithBlockingEvitaSessionService(
-			evitaSessionService ->
-				evitaSessionService.getTransactionId(Empty.newBuilder().build())
-		);
+		final GrpcTransactionResponse grpcResponse = fetchTransaction();
 
 		final EvitaClientTransaction tx = new EvitaClientTransaction(
 			toUuid(grpcResponse.getTransactionId()),
@@ -3127,7 +3164,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 
 		this.transactionAccessor.getAndUpdate(transaction -> {
 			isPremiseValid(transaction == null, "Transaction unexpectedly found!");
-			if (this.sessionTraits.isDryRun()) {
+			if (grpcResponse.getRollbackOnly() || isDryRun()) {
 				tx.setRollbackOnly();
 			}
 			return tx;
@@ -3136,11 +3173,26 @@ public class EvitaClientSession implements EvitaSessionContract {
 	}
 
 	/**
-	 * Executes passed lambda in existing transaction or throws exception.
+	 * Fetches the transaction ID and rollback status of this session.
 	 *
-	 * @throws UnexpectedTransactionStateException if transaction is not open
+	 * @return the server's view of the transaction
 	 */
-	private <T> T executeInTransactionIfPossible(Function<EvitaSessionContract, T> logic) {
+	@Nonnull
+	private GrpcTransactionResponse fetchTransaction() {
+		return executeWithBlockingEvitaSessionService(
+			evitaSessionService -> evitaSessionService.getTransactionId(Empty.getDefaultInstance())
+		);
+	}
+
+	/**
+	 * Executes the logic in the session's transaction when the catalog supports transactions.
+	 *
+	 * @param logic logic to execute in this session
+	 * @param <T> type of the logic's result
+	 * @return the result of the logic
+	 * @throws ReadOnlyException if the call requires a transaction and the session is read-only
+	 */
+	private <T> T executeInTransactionIfPossible(@Nonnull Function<EvitaSessionContract, T> logic) {
 		if (this.transactionAccessor.get() == null && getCatalogState() == CatalogState.ALIVE) {
 			//noinspection unused
 			try (final EvitaClientTransaction newTransaction = createAndInitTransaction()) {
@@ -3327,6 +3379,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 		 *
 		 * @return next mutation or empty if the stream has been completed
 		 * @throws EvitaInvalidUsageException when the server terminated the stream with a recognised exception
+		 * @throws EvitaClientServerCallException when the reading thread is interrupted
 		 * @throws GenericEvitaInternalError  when the stream failed for any other reason
 		 */
 		@Nonnull
@@ -3353,8 +3406,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 				}
 			} catch (InterruptedException e) {
 				Thread.currentThread().interrupt();
-				// finalize stream
-				return Optional.empty();
+				throw new EvitaClientServerCallException("Server call interrupted.", e);
 			}
 		}
 
