@@ -536,7 +536,6 @@ public class DiskRingBuffer {
 	 * @param durationInMillis  the duration of the session in milliseconds
 	 * @param recordingTypes    the set of recording types associated with the session
 	 * @param labels            the set of labels associated with the session
-	 * @param fetchCount        the number of fetch operations that occurred during the session
 	 * @param bytesFetchedTotal the total number of bytes fetched during the session
 	 */
 	public void sessionWritten(
@@ -546,7 +545,6 @@ public class DiskRingBuffer {
 		int durationInMillis,
 		@Nonnull Set<TrafficRecordingType> recordingTypes,
 		@Nonnull Set<Label> labels,
-		int fetchCount,
 		int bytesFetchedTotal
 	) {
 		// update index if present
@@ -558,7 +556,6 @@ public class DiskRingBuffer {
 				sessionId,
 				created,
 				durationInMillis,
-				fetchCount,
 				bytesFetchedTotal,
 				recordingTypes,
 				labels
@@ -572,7 +569,6 @@ public class DiskRingBuffer {
 							sessionId,
 							created,
 							durationInMillis,
-							fetchCount,
 							bytesFetchedTotal,
 							recordingTypes,
 							labels
