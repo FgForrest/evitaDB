@@ -28,6 +28,7 @@ import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.SessionTraits;
 import io.evitadb.api.SessionTraits.SessionFlags;
 import io.evitadb.api.TransactionContract.CommitBehavior;
+import io.evitadb.api.exception.TemporalDataNotAvailableException;
 import io.evitadb.api.query.require.EntityContentRequire;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCapture;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCaptureRequest;
@@ -50,6 +51,9 @@ import io.evitadb.api.requestResponse.data.mutation.EntityRemoveMutation;
 import io.evitadb.api.requestResponse.data.mutation.EntityUpsertMutation;
 import io.evitadb.api.requestResponse.data.mutation.attribute.UpsertAttributeMutation;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
+import io.evitadb.api.requestResponse.schema.Cardinality;
+import io.evitadb.api.requestResponse.schema.ReferenceSchemaEditor;
+import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaEditor;
 import io.evitadb.api.requestResponse.schema.SealedCatalogSchema;
 import io.evitadb.api.requestResponse.schema.SealedEntitySchema;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyCatalogSchemaDescriptionMutation;
@@ -67,6 +71,8 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -807,6 +813,233 @@ class EvitaClientEmbeddedParityTest implements EvitaTestSupport {
 			);
 		}
 
+		/**
+		 * A rolled back schema change is absent from the schema seen by a new session.
+		 *
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to it
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("A rolled back schema change is absent from the schema")
+		void shouldForgetSchemaWhenTransactionRollsBack(
+			@Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient
+		) {
+			assertSameBehaviour(
+				evitaServer, evitaClient,
+				(evita, catalogName) -> {
+					assertThrows(
+						IllegalStateException.class,
+						() -> evita.updateCatalog(
+							catalogName,
+							(Consumer<EvitaSessionContract>) session -> {
+								session.getEntitySchemaOrThrowException(ENTITY_PRODUCT)
+									.openForWrite()
+									.withAttribute("barcode", String.class, AttributeSchemaEditor::nullable)
+									.updateVia(session);
+								assertTrue(
+									session.getEntitySchemaOrThrowException(ENTITY_PRODUCT)
+										.getAttribute("barcode")
+										.isPresent()
+								);
+								throw new IllegalStateException("The application failed after changing the schema.");
+							}
+						)
+					);
+					evita.queryCatalog(
+						catalogName,
+						session -> {
+							assertTrue(
+								session.getEntitySchemaOrThrowException(ENTITY_PRODUCT)
+									.getAttribute("barcode")
+									.isEmpty()
+							);
+						}
+					);
+				}
+			);
+		}
+
+		/**
+		 * Renaming a collection changes also the schemas of the collections that refer to it.
+		 *
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to it
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("should refer to the renamed collection by its new name")
+		void shouldRefreshReferencesWhenCollectionIsRenamed(
+			@Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient
+		) {
+			assertSameBehaviour(
+				evitaServer, evitaClient,
+				(evita, catalogName) -> evita.updateCatalog(
+					catalogName,
+					session -> {
+						assertEquals(
+							ENTITY_BRAND,
+							session.getEntitySchemaOrThrowException(ENTITY_PRODUCT)
+								.getReferenceOrThrowException(REFERENCE_BRAND)
+								.getReferencedEntityType()
+						);
+						assertTrue(session.renameCollection(ENTITY_BRAND, "Producer"));
+						assertEquals(
+							"Producer",
+							session.getEntitySchemaOrThrowException(ENTITY_PRODUCT)
+								.getReferenceOrThrowException(REFERENCE_BRAND)
+								.getReferencedEntityType()
+						);
+					}
+				)
+			);
+		}
+
+		/**
+		 * A reflected reference inherits its attributes from the reference it reflects, which lives in another schema.
+		 *
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to it
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("should contain the attributes a reflected reference inherits from a changed reference")
+		void shouldRefreshReflectedAttributesWhenTargetSchemaChanges(
+			@Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient
+		) {
+			assertSameBehaviour(
+				evitaServer, evitaClient,
+				(evita, catalogName) -> evita.updateCatalog(
+					catalogName,
+					session -> {
+						session.getEntitySchemaOrThrowException(ENTITY_PRODUCT)
+							.openForWrite()
+							.withReferenceToEntity(
+								REFERENCE_BRAND, ENTITY_BRAND, Cardinality.ZERO_OR_ONE,
+								ReferenceSchemaEditor::indexedForFilteringAndPartitioning
+							)
+							.updateVia(session);
+						session.getEntitySchemaOrThrowException(ENTITY_BRAND)
+							.openForWrite()
+							.withReflectedReferenceToEntity(
+								"products", ENTITY_PRODUCT, REFERENCE_BRAND,
+								ReflectedReferenceSchemaEditor::withAttributesInherited
+							)
+							.updateVia(session);
+						assertTrue(
+							session.getEntitySchemaOrThrowException(ENTITY_BRAND)
+								.getReferenceOrThrowException("products")
+								.getAttributes()
+								.isEmpty()
+						);
+						session.getEntitySchemaOrThrowException(ENTITY_PRODUCT)
+							.openForWrite()
+							.withReferenceToEntity(
+								REFERENCE_BRAND, ENTITY_BRAND, Cardinality.ZERO_OR_ONE,
+								whichIs -> whichIs.withAttribute(
+									"since", Integer.class, AttributeSchemaEditor::nullable
+								)
+							)
+							.updateVia(session);
+						assertTrue(
+							session.getEntitySchemaOrThrowException(ENTITY_BRAND)
+								.getReferenceOrThrowException("products")
+								.getAttribute("since")
+								.isPresent()
+						);
+					}
+				)
+			);
+		}
+
+		/**
+		 * A change of a global attribute changes the schema of every collection that uses it.
+		 *
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to it
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("should contain the changed definition of a global attribute")
+		void shouldRefreshEntitySchemaWhenGlobalAttributeChanges(
+			@Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient
+		) {
+			assertSameBehaviour(
+				evitaServer, evitaClient,
+				(evita, catalogName) -> evita.updateCatalog(
+					catalogName,
+					session -> {
+						session.getCatalogSchema()
+							.openForWrite()
+							.withAttribute("url", String.class, AttributeSchemaEditor::nullable)
+							.updateVia(session);
+						session.getEntitySchemaOrThrowException(ENTITY_PRODUCT)
+							.openForWrite()
+							.withGlobalAttribute("url")
+							.updateVia(session);
+						assertTrue(
+							session.getEntitySchemaOrThrowException(ENTITY_PRODUCT).getAttribute("url").isPresent()
+						);
+						session.getCatalogSchema()
+							.openForWrite()
+							.withAttribute(
+								"url", String.class, whichIs -> whichIs.withDescription("Address of the page.")
+							)
+							.updateVia(session);
+						assertEquals(
+							"Address of the page.",
+							session.getEntitySchemaOrThrowException(ENTITY_PRODUCT)
+								.getAttribute("url")
+								.orElseThrow()
+								.getDescription()
+						);
+					}
+				)
+			);
+		}
+
+		/**
+		 * A reader can fetch the old schema while a global attribute change is awaiting commit.
+		 *
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to it
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("Readers see the committed global attribute definition")
+		void shouldRefreshEntitySchemaWhenGlobalAttributeCommitsAfterRead(
+			@Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient
+		) {
+			assertSameBehaviour(
+				evitaServer, evitaClient,
+				(evita, catalogName) -> {
+					evita.updateCatalog(
+						catalogName,
+						session -> {
+							session.getCatalogSchema().openForWrite()
+								.withAttribute("url", String.class, whichIs -> whichIs.withDescription("Old address"))
+								.updateVia(session);
+							session.getEntitySchemaOrThrowException(ENTITY_PRODUCT).openForWrite()
+								.withGlobalAttribute("url")
+								.updateVia(session);
+						}
+					);
+					try (final EvitaSessionContract writer = evita.createReadWriteSession(catalogName)) {
+						writer.getCatalogSchema().openForWrite()
+							.withAttribute("url", String.class, whichIs -> whichIs.withDescription("New address"))
+							.updateVia(writer);
+						try (final EvitaSessionContract reader = evita.createReadOnlySession(catalogName)) {
+							final SealedEntitySchema schema = reader.getEntitySchemaOrThrowException(ENTITY_PRODUCT);
+							assertEquals("Old address", schema.getAttribute("url").orElseThrow().getDescription());
+						}
+					}
+					try (final EvitaSessionContract reader = evita.createReadOnlySession(catalogName)) {
+						final SealedEntitySchema schema = reader.getEntitySchemaOrThrowException(ENTITY_PRODUCT);
+						assertEquals("New address", schema.getAttribute("url").orElseThrow().getDescription());
+					}
+				}
+			);
+		}
 	}
 
 	/**
@@ -816,6 +1049,38 @@ class EvitaClientEmbeddedParityTest implements EvitaTestSupport {
 	@DisplayName("Catalog history")
 	@Tag(CDC)
 	class CatalogHistory {
+
+		/**
+		 * Requests a version before the catalog existed using either session implementation.
+		 *
+		 * @param remote whether to use the driver
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to it
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(DATA_SET)
+		@DisplayName("An older moment reports the start of the available history")
+		void shouldReportOldestDataWhenMomentPredatesCatalog(
+			boolean remote, @Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient
+		) {
+			final OffsetDateTime moment = OffsetDateTime.now().minusDays(1);
+			final EvitaContract evita = remote ? evitaClient : evitaServer.getEvita();
+			final String catalog = "catalogHistory" + CATALOG_SEQUENCE.incrementAndGet();
+			runScenario(
+				remote ? "driver" : "embedded database", evita, catalog,
+				(engine, catalogName) -> engine.queryCatalog(
+					catalogName,
+					session -> {
+						final TemporalDataNotAvailableException failure = assertThrows(
+							TemporalDataNotAvailableException.class, () -> session.getLastCatalogVersionBefore(moment)
+						);
+						assertNotNull(failure.getOffsetDateTime());
+						assertTrue(failure.getOffsetDateTime().isAfter(moment));
+					}
+				)
+			);
+		}
 
 		/**
 		 * Both calls are used to pick the version for a point-in-time backup, so the two sides of the moment must not

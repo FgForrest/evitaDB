@@ -96,6 +96,7 @@ import io.evitadb.api.requestResponse.schema.dto.CatalogSchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchemaProvider;
 import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.SchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
 import io.evitadb.api.requestResponse.system.MaterializedVersionBlock;
 import io.evitadb.api.task.Task;
@@ -214,6 +215,10 @@ public class EvitaClientSession implements EvitaSessionContract {
 	 * we avoid frequent re-fetching from the server side. See {@link EvitaEntitySchemaCache} for more details.
 	 */
 	private final EvitaEntitySchemaCache schemaCache;
+	/**
+	 * Whether this session changed a schema and must invalidate entries cached before its commit.
+	 */
+	private boolean schemaChanged;
 	/**
 	 * Entity session service that works with futures.
 	 */
@@ -681,8 +686,8 @@ public class EvitaClientSession implements EvitaSessionContract {
 	 * not copy the shape into a call that leaves the session usable; see
 	 * {@link #registerChangeCatalogCapture(ChangeCatalogCaptureRequest)} for the serialization invariant.
 	 *
-	 * When the server answers the close with `UNAUTHENTICATED` - it has already terminated the session while
-	 * suspending its catalog - the returned stage fails with {@link InstanceTerminatedException}.
+	 * The server answers `UNAUTHENTICATED` when the session is missing or inactive, for example after it
+	 * suspends the catalog. The returned stage then fails with {@link InstanceTerminatedException}.
 	 */
 	@Nonnull
 	@Override
@@ -838,8 +843,8 @@ public class EvitaClientSession implements EvitaSessionContract {
 	 * {@link #registerChangeCatalogCapture(ChangeCatalogCaptureRequest)} for the serialization invariant that
 	 * any new asynchronous session API must respect.
 	 *
-	 * When the server answers the close with `UNAUTHENTICATED` - it has already terminated the session while
-	 * suspending its catalog - every milestone of the returned progress fails with
+	 * The server answers `UNAUTHENTICATED` when the session is missing or inactive, for example after it
+	 * suspends the catalog. Every milestone of the returned progress then fails with
 	 * {@link InstanceTerminatedException}.
 	 */
 	@Nonnull
@@ -976,7 +981,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 							final GrpcUpdateCatalogSchemaResponse response = executeWithBlockingEvitaSessionService(
 								evitaSessionService -> evitaSessionService.updateCatalogSchema(request)
 							);
-							this.schemaCache.analyzeMutations(schemaMutations);
+							recordSchemaMutations(schemaMutations);
 							return response.getVersion();
 						}
 					)
@@ -1014,7 +1019,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 							final GrpcUpdateAndFetchCatalogSchemaResponse response = executeWithBlockingEvitaSessionService(
 								evitaSessionService -> evitaSessionService.updateAndFetchCatalogSchema(request)
 							);
-							this.schemaCache.analyzeMutations(schemaMutations);
+							recordSchemaMutations(schemaMutations);
 							return (SealedCatalogSchema) new ClientCatalogSchemaDecorator(
 								CatalogSchemaConverter.convert(response.getCatalogSchema(), this.clientEntitySchemaAccessor),
 								this.clientEntitySchemaAccessor
@@ -1043,6 +1048,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 				evitaSessionService.defineEntitySchema(request)
 			);
 
+			this.schemaChanged = true;
 			final EntitySchema theSchema = EntitySchemaConverter.convert(response.getEntitySchema());
 			this.schemaCache.setLatestEntitySchema(theSchema);
 			return new EntitySchemaDecorator(this::getCatalogSchema, theSchema);
@@ -1366,7 +1372,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 				evitaSessionService -> evitaSessionService.updateCatalogSchema(request)
 			);
 
-			this.schemaCache.analyzeMutations(schemaMutation);
+			recordSchemaMutations(schemaMutation);
 			return response.getVersion();
 		});
 
@@ -1393,7 +1399,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 				response.getCatalogSchema(), this.clientEntitySchemaAccessor
 			);
 			final SealedCatalogSchema updatedSchema = new ClientCatalogSchemaDecorator(updatedCatalogSchema, this.clientEntitySchemaAccessor);
-			this.schemaCache.analyzeMutations(schemaMutation);
+			recordSchemaMutations(schemaMutation);
 			this.schemaCache.setLatestCatalogSchema(updatedCatalogSchema);
 			return updatedSchema;
 		});
@@ -1410,7 +1416,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 			final GrpcUpdateEntitySchemaResponse response = executeWithBlockingEvitaSessionService(
 				evitaSessionService -> evitaSessionService.updateEntitySchema(request)
 			);
-			this.schemaCache.analyzeMutations(schemaMutation);
+			recordSchemaMutations(schemaMutation);
 			return response.getVersion();
 		});
 	}
@@ -1430,7 +1436,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 			);
 
 			final EntitySchema updatedSchema = EntitySchemaConverter.convert(response.getEntitySchema());
-			this.schemaCache.analyzeMutations(schemaMutation);
+			recordSchemaMutations(schemaMutation);
 			this.schemaCache.setLatestEntitySchema(updatedSchema);
 			return new EntitySchemaDecorator(this::getCatalogSchema, updatedSchema);
 		});
@@ -1449,7 +1455,8 @@ public class EvitaClientSession implements EvitaSessionContract {
 							.build()
 						)
 				);
-				this.schemaCache.removeLatestEntitySchema(entityType);
+				this.schemaChanged |= grpcResponse.getDeleted();
+				this.schemaCache.clearSchemaCache();
 				return grpcResponse.getDeleted();
 			}
 		);
@@ -1477,7 +1484,8 @@ public class EvitaClientSession implements EvitaSessionContract {
 								.build()
 						)
 				);
-				this.schemaCache.removeLatestEntitySchema(entityType);
+				this.schemaChanged |= grpcResponse.getRenamed();
+				this.schemaCache.clearSchemaCache();
 				return grpcResponse.getRenamed();
 			}
 		);
@@ -1497,8 +1505,8 @@ public class EvitaClientSession implements EvitaSessionContract {
 								.build()
 						)
 				);
-				this.schemaCache.removeLatestEntitySchema(entityTypeToBeReplaced);
-				this.schemaCache.removeLatestEntitySchema(entityTypeToBeReplacedWith);
+				this.schemaChanged |= grpcResponse.getReplaced();
+				this.schemaCache.clearSchemaCache();
 				return grpcResponse.getReplaced();
 			}
 		);
@@ -2334,9 +2342,8 @@ public class EvitaClientSession implements EvitaSessionContract {
 	}
 
 	/**
-	 * Translates the failure of a close RPC. The server answers `UNAUTHENTICATED` to the close of a session it has
-	 * already terminated while suspending its catalog, so no commit result exists; the caller then sees
-	 * {@link InstanceTerminatedException} rather than a raw transport status. Any other failure passes unchanged.
+	 * Translates `UNAUTHENTICATED` on close into {@link InstanceTerminatedException}. The server returns this
+	 * status when the session is missing or inactive, for example after it suspends the catalog.
 	 *
 	 * @param failure the failure reported by the close RPC
 	 * @return the session termination exception or the original failure
@@ -2351,6 +2358,16 @@ public class EvitaClientSession implements EvitaSessionContract {
 	}
 
 	/**
+	 * Records schema mutations so the cache is invalidated when the session closes, as well as during the session.
+	 *
+	 * @param mutations successfully applied schema mutations
+	 */
+	private void recordSchemaMutations(@Nonnull SchemaMutation... mutations) {
+		this.schemaChanged |= mutations.length > 0;
+		this.schemaCache.analyzeMutations(mutations);
+	}
+
+	/**
 	 * Marks this session as closing and arranges local termination when its close completes.
 	 *
 	 * @return the future for the caller to complete, or the existing close future if the session is already closing
@@ -2361,6 +2378,11 @@ public class EvitaClientSession implements EvitaSessionContract {
 			final CompletableFuture<CommitVersions> closeFuture = new CompletableFuture<>();
 			// join both futures together and apply termination callback
 			this.closedFuture = closeFuture.whenComplete((newCatalogVersion, throwable) -> {
+				// Another session can cache the old schema before the commit. An unconfirmed write can also
+				// leave uncommitted schemas in the cache.
+				if (this.schemaChanged || (newCatalogVersion == null && !isReadOnly())) {
+					this.schemaCache.clearSchemaCache();
+				}
 				// then apply termination callbacks
 				ofNullable(this.onTerminationCallback)
 					.ifPresent(it -> it.accept(this));
