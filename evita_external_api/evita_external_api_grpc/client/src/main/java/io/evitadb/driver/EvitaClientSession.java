@@ -216,9 +216,10 @@ public class EvitaClientSession implements EvitaSessionContract {
 	 */
 	private final EvitaEntitySchemaCache schemaCache;
 	/**
-	 * Whether this session changed a schema and must invalidate entries cached before its commit.
+	 * Whether this session changed a schema and must invalidate entries cached before its commit. The close callback
+	 * reads it on a transport thread.
 	 */
-	private boolean schemaChanged;
+	private volatile boolean schemaChanged;
 	/**
 	 * Entity session service that works with futures.
 	 */
@@ -1455,7 +1456,9 @@ public class EvitaClientSession implements EvitaSessionContract {
 							.build()
 						)
 				);
-				this.schemaChanged |= grpcResponse.getDeleted();
+				if (grpcResponse.getDeleted()) {
+					this.schemaChanged = true;
+				}
 				this.schemaCache.clearSchemaCache();
 				return grpcResponse.getDeleted();
 			}
@@ -1484,7 +1487,9 @@ public class EvitaClientSession implements EvitaSessionContract {
 								.build()
 						)
 				);
-				this.schemaChanged |= grpcResponse.getRenamed();
+				if (grpcResponse.getRenamed()) {
+					this.schemaChanged = true;
+				}
 				this.schemaCache.clearSchemaCache();
 				return grpcResponse.getRenamed();
 			}
@@ -1505,7 +1510,9 @@ public class EvitaClientSession implements EvitaSessionContract {
 								.build()
 						)
 				);
-				this.schemaChanged |= grpcResponse.getReplaced();
+				if (grpcResponse.getReplaced()) {
+					this.schemaChanged = true;
+				}
 				this.schemaCache.clearSchemaCache();
 				return grpcResponse.getReplaced();
 			}
@@ -2363,7 +2370,9 @@ public class EvitaClientSession implements EvitaSessionContract {
 	 * @param mutations successfully applied schema mutations
 	 */
 	private void recordSchemaMutations(@Nonnull SchemaMutation... mutations) {
-		this.schemaChanged |= mutations.length > 0;
+		if (mutations.length > 0) {
+			this.schemaChanged = true;
+		}
 		this.schemaCache.analyzeMutations(mutations);
 	}
 
