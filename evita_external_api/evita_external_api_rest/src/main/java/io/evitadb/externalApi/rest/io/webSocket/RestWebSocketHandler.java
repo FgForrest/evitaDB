@@ -76,7 +76,7 @@ public class RestWebSocketHandler<CTX extends RestHandlingContext>
 
 		final WebSocketWriter outgoing = WebSocket.streaming();
 		final RestWSSubProtocol<CTX> protocol = new RestWSSubProtocol<>(ctx, this.restHandlingContext, this.restWebSocketExecutor);
-		in.incomingWebSocket().subscribe(new RestWebSocketSubscriber(protocol, outgoing));
+		in.incomingWebSocket().subscribe(new RestWebSocketSubscriber(protocol, outgoing), ctx.eventLoop());
 		return outgoing;
 	}
 

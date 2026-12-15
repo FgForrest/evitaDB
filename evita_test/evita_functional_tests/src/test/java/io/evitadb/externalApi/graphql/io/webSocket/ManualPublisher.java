@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
@@ -106,6 +107,10 @@ public final class ManualPublisher implements Publisher<Object> {
 		private final Subscriber<? super Object> subscriber;
 		/** Set once the subscriber cancels or the source terminates the subscription. */
 		private volatile boolean ended;
+		/** Outstanding demand available for the next event. */
+		private final AtomicLong demand = new AtomicLong();
+		/** Total demand granted across all requests. */
+		private final AtomicLong requested = new AtomicLong();
 
 		/**
 		 * Creates the subscription.
@@ -118,7 +123,8 @@ public final class ManualPublisher implements Publisher<Object> {
 
 		@Override
 		public void request(long n) {
-			// the tests send at most one event at a time, so the demand needs no tracking
+			this.demand.addAndGet(n);
+			this.requested.addAndGet(n);
 		}
 
 		@Override
@@ -133,6 +139,29 @@ public final class ManualPublisher implements Publisher<Object> {
 		 */
 		public boolean isRunning() {
 			return !this.ended;
+		}
+
+		/**
+		 * Returns the total demand signalled to this source, including demand already fulfilled.
+		 *
+		 * @return total requested events
+		 */
+		public long requested() {
+			return this.requested.get();
+		}
+
+		/**
+		 * Sends an event only when the subscriber has requested one.
+		 *
+		 * @param event the event
+		 * @return whether the event was sent
+		 */
+		public boolean tryEmit(@Nonnull Object event) {
+			if (this.demand.getAndUpdate(value -> Math.max(0, value - 1)) == 0) {
+				return false;
+			}
+			emit(event);
+			return true;
 		}
 
 		/**

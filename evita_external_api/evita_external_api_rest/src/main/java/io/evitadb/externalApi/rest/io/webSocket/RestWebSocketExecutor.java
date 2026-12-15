@@ -24,6 +24,7 @@
 package io.evitadb.externalApi.rest.io.webSocket;
 
 
+import io.evitadb.externalApi.rest.exception.RestInvalidArgumentException;
 import io.evitadb.externalApi.rest.io.RestHandlingContext;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
@@ -57,13 +58,23 @@ public abstract class RestWebSocketExecutor<CTX extends RestHandlingContext, P> 
 	protected abstract Class<P> getPayloadType();
 
 	/**
-	 * Tries to parse input payload into data class.
+	 * Converts the payload to the requested type.
+	 *
+	 * @param payload the input payload
+	 * @param dataClass the target class
+	 * @param <T> the target type
+	 * @return the converted payload, or `null` for `Void` or an empty payload
+	 * @throws RestInvalidArgumentException when the payload cannot be converted to the target type
 	 */
 	@Nullable
 	protected <T> T parsePayload(@Nonnull Map<String, Object> payload, @Nonnull Class<T> dataClass) {
 		if (Void.class.equals(dataClass) || payload.isEmpty()) {
 			return null;
 		}
-		return this.restHandlingContext.getObjectMapper().convertValue(payload, dataClass);
+		try {
+			return this.restHandlingContext.getObjectMapper().convertValue(payload, dataClass);
+		} catch (IllegalArgumentException e) {
+			throw new RestInvalidArgumentException(e.getMessage(), e);
+		}
 	}
 }

@@ -27,7 +27,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.linecorp.armeria.common.annotation.Nullable;
-import com.linecorp.armeria.common.stream.StreamMessage;
 import com.linecorp.armeria.common.websocket.WebSocketCloseStatus;
 import com.linecorp.armeria.common.websocket.WebSocketWriter;
 import com.linecorp.armeria.server.ServiceRequestContext;
@@ -37,11 +36,21 @@ import graphql.ExecutionInput;
 import graphql.ExecutionResult;
 import graphql.GraphQL;
 import graphql.GraphQLError;
+import graphql.GraphqlErrorBuilder;
+import graphql.execution.UnknownOperationException;
+import graphql.execution.preparsed.PreparsedDocumentEntry;
+import graphql.execution.preparsed.PreparsedDocumentProvider;
+import graphql.language.NodeUtil;
+import graphql.language.OperationDefinition;
 import graphql.language.SourceLocation;
 import io.evitadb.exception.EvitaError;
+import io.evitadb.exception.EvitaInternalError;
+import io.evitadb.externalApi.graphql.GraphQLProvider;
 import io.evitadb.externalApi.graphql.api.catalog.GraphQLContextKey;
 import io.evitadb.externalApi.graphql.io.GraphQLInstanceType;
 import io.evitadb.externalApi.graphql.metric.event.request.ExecutedEvent;
+import io.evitadb.externalApi.http.EventLoopSubscriber;
+import io.evitadb.utils.ExceptionUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.reactivestreams.Publisher;
 
@@ -50,12 +59,11 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
-import static com.linecorp.armeria.internal.common.websocket.WebSocketUtil.maybeTruncate;
+import static io.evitadb.externalApi.http.WebSocketHandler.privateUseCloseStatus;
 import static java.util.Collections.emptyList;
 
 /**
@@ -72,6 +80,10 @@ class GraphQLWSSubProtocol {
 	 */
     private final HashMap<String, ExecutionResultSubscriber> graphqlSubscriptions = new HashMap<>();
 
+	/** Public fallback that keeps internal failure details on the server. */
+	private static final String UNEXPECTED_ERROR_MESSAGE =
+		"Unexpected internal Evita " + GraphQLProvider.CODE + " error occurred.";
+
     private static final TypeReference<Map<String, Object>> JSON_MAP = new TypeReference<>() {};
 
     private boolean connectionInitiated;
@@ -81,7 +93,6 @@ class GraphQLWSSubProtocol {
 	@Nonnull private final GraphQLInstanceType instanceType;
     @Nonnull private final ObjectMapper objectMapper;
     @Nonnull private final Map<String, Object> upgradeCtx;
-    @Nonnull private Map<String, Object> connectionCtx = Map.of();
 
     public GraphQLWSSubProtocol(
         @Nonnull ServiceRequestContext ctx,
@@ -124,15 +135,10 @@ class GraphQLWSSubProtocol {
                 case "connection_init":
                     if (this.connectionInitiated) {
                         // Already initiated, that's an error
-                        throw new GraphqlWebSocketCloseException(4429, "Already initiated");
+						throw new GraphqlWebSocketCloseException(4429, "Too many initialisation requests");
                     }
-                    final Object rawPayload = eventMap.get("payload");
-                    if (rawPayload != null) {
-						final Map<String, Object> connectionPayload = new HashMap<>(toMapFromJson(rawPayload));
-						// GraphQL context refuses null values, and it reads a missing one as null anyway
-						connectionPayload.values().removeIf(Objects::isNull);
-						this.connectionCtx = connectionPayload;
-                    }
+					// Validate the optional payload without exposing client keys to the execution context.
+					toMapFromJson(eventMap.get("payload"));
 	                this.connectionInitiated = true;
                     writeConnectionAck(out);
                     break;
@@ -149,11 +155,14 @@ class GraphQLWSSubProtocol {
                     }
                     final Map<String, Object> payload = toMapFromJson(eventMap.get("payload"));
 					if (this.graphqlSubscriptions.containsKey(id)) {
-						throw new GraphqlWebSocketCloseException(4409, "Already subscribed");
+						throw new GraphqlWebSocketCloseException(4409, "Subscriber for " + id + " already exists");
 					}
 
 					final String operationName = toStringFromJson(payload.get("operationName"));
 					final String query = toStringFromJson(payload.get("query"));
+					if (query == null) {
+						throw new GraphqlWebSocketCloseException(4400, "query is required");
+					}
 					final Map<String, Object> variables = toMapFromJson(payload.get("variables"));
 					final Map<String, Object> extensions = toMapFromJson(payload.get("extensions"));
 					try {
@@ -162,7 +171,6 @@ class GraphQLWSSubProtocol {
 
                         final ExecutionInput executionInput =
                                 ExecutionInput.newExecutionInput()
-                                              .graphQLContext(this.connectionCtx)
                                               .graphQLContext(this.upgradeCtx)
                                               .graphQLContext(Map.of(
                                                   GraphQLContextKey.METRIC_EXECUTED_EVENT, executedEvent,
@@ -179,7 +187,7 @@ class GraphQLWSSubProtocol {
 						this.graphqlSubscriptions.put(id, subscriber);
 
                         final CompletableFuture<ExecutionResult> future =
-	                        this.graphQL.get().executeAsync(executionInput);
+	                        subscriptionGraphQL(this.graphQL.get()).executeAsync(executionInput);
 
                         future.handleAsync((executionResult, throwable) -> {
 							handleExecutionResult(out, id, subscriber, executionResult, throwable);
@@ -187,7 +195,6 @@ class GraphQLWSSubProtocol {
                             return null;
                         }, this.ctx.eventLoop());
                     } catch (Exception e) {
-                        log.debug("Error handling subscription", e);
                         // Unknown but possibly recoverable error
 						this.graphqlSubscriptions.remove(id);
                         writeError(out, id, e);
@@ -207,20 +214,55 @@ class GraphQLWSSubProtocol {
                     }
                     return;
                 default:
-                    final String reasonPhrase = maybeTruncate("Unknown event type: " + type);
-                    assert reasonPhrase != null;
-                    throw new GraphqlWebSocketCloseException(4400, reasonPhrase);
+					throw new GraphqlWebSocketCloseException(4400, "Unknown event type: " + type);
             }
         } catch (GraphqlWebSocketCloseException e) {
             log.debug("Error while handling event", e);
 			cancel();
             out.close(e.getWebSocketCloseStatus());
         } catch (Exception e) {
-            log.debug("Error while handling event", e);
+			log.error("Error while handling event", e);
 			cancel();
-            out.close(e);
+			out.close(WebSocketCloseStatus.INTERNAL_SERVER_ERROR, UNEXPECTED_ERROR_MESSAGE);
         }
     }
+
+	/**
+	 * Reuses graphql-java's parsed document and operation selection before any data fetcher can run.
+	 * The check wraps the provider so its cache stays shared with HTTP and stores only normal validation results.
+	 *
+	 * @param graphQL the current GraphQL instance
+	 * @return GraphQL limited to WebSocket subscription operations
+	 */
+	@Nonnull
+	private static GraphQL subscriptionGraphQL(@Nonnull GraphQL graphQL) {
+		final PreparsedDocumentProvider provider = graphQL.getPreparsedDocumentProvider();
+		return graphQL.transform(builder -> {
+			builder.valueUnboxer(graphQL.getValueUnboxer());
+			if (graphQL.isDoNotAutomaticallyDispatchDataLoader()) {
+				builder.doNotAutomaticallyDispatchDataLoader();
+			}
+			builder.preparsedDocumentProvider((input, compute) -> provider.getDocumentAsync(input, compute)
+				.thenApply(entry -> {
+					if (!entry.hasErrors()) {
+						try {
+							final NodeUtil.GetOperationResult selected =
+								NodeUtil.getOperation(entry.getDocument(), input.getOperationName());
+							final OperationDefinition operation = selected.operationDefinition;
+							if (operation.getOperation() != OperationDefinition.Operation.SUBSCRIPTION) {
+								return new PreparsedDocumentEntry(GraphqlErrorBuilder.newError()
+									.errorType(ErrorType.OperationNotSupported)
+									.message("Use HTTP for GraphQL queries and mutations.")
+									.build());
+							}
+						} catch (UnknownOperationException ignored) {
+							// Let graphql-java report the operation selection error.
+						}
+					}
+					return entry;
+				}));
+		});
+	}
 
 	/**
 	 * Delivers the outcome of an operation if it still owns the id.
@@ -243,7 +285,6 @@ class GraphQLWSSubProtocol {
 		}
 
         if (t != null) {
-            log.debug("Error handling subscription", t);
             writeError(out, id, t);
             return;
         }
@@ -258,8 +299,8 @@ class GraphQLWSSubProtocol {
             try {
                 writeError(out, id, executionResult.getErrors());
             } catch (JsonProcessingException e) {
-                log.warn("Error serializing error event", e);
-                out.close(e);
+				log.error("Error serializing error event", e);
+				out.close(WebSocketCloseStatus.INTERNAL_SERVER_ERROR, UNEXPECTED_ERROR_MESSAGE);
             }
             return;
         }
@@ -270,10 +311,15 @@ class GraphQLWSSubProtocol {
         }
 
         final Publisher<ExecutionResult> publisher = executionResult.getData();
-        final StreamMessage<ExecutionResult> streamMessage = StreamMessage.of(publisher);
 
 		this.graphqlSubscriptions.put(id, subscriber);
-		streamMessage.subscribe(subscriber, this.ctx.eventLoop());
+		try {
+			publisher.subscribe(new EventLoopSubscriber<>(subscriber, this.ctx.eventLoop()));
+		} catch (Throwable failure) {
+			this.graphqlSubscriptions.remove(id);
+			subscriber.setCompleted();
+			writeError(out, id, failure);
+		}
 	}
 
 	/**
@@ -323,7 +369,7 @@ class GraphQLWSSubProtocol {
 				writeComplete(out, id);
 				GraphQLWSSubProtocol.this.graphqlSubscriptions.remove(id);
 			}
-		});
+		}, out, this.ctx.eventLoop());
 	}
 
     void cancel() {
@@ -425,19 +471,30 @@ class GraphQLWSSubProtocol {
     }
 
 	/**
-	 * Describes the failure for the client. The private message of an evitaDB error stays on the server, it may reveal
-	 * e.g. a placement of a file.
+	 * Logs the cause and sends the public evitaDB error message or a generic failure to the client.
+	 * An unknown operation also exposes its message.
 	 *
-	 * @param t the failure
-	 * @return the description
+	 * @param out the client socket
+	 * @param operationId the operation that failed
+	 * @param t the failure to report
 	 */
-	@Nonnull
-	private static String getPublicMessage(@Nonnull Throwable t) {
-		final String message = t instanceof EvitaError evitaError ? evitaError.getPublicMessage() : t.getMessage();
-		return message == null ? "Unexpected internal evitaDB GraphQL API error occurred." : message;
-	}
-
-    private void writeError(WebSocketWriter out, String operationId, Throwable t) {
+	private void writeError(WebSocketWriter out, String operationId, Throwable t) {
+		final Throwable cause = ExceptionUtils.unwrapCompletionWrappers(t);
+		final String message;
+		if (cause instanceof UnknownOperationException) {
+			log.debug("Error handling subscription", cause);
+			message = cause.getMessage();
+		} else if (cause instanceof EvitaError evitaError) {
+			if (cause instanceof EvitaInternalError) {
+				log.error("Error handling subscription", cause);
+			} else {
+				log.debug("Error handling subscription", cause);
+			}
+			message = evitaError.getPublicMessage();
+		} else {
+			log.error("Unexpected failure handling subscription", cause);
+			message = UNEXPECTED_ERROR_MESSAGE;
+		}
         final Map<String, Object> errorResponse = Map.of(
                 "type", "error",
                 "id", operationId,
@@ -445,7 +502,7 @@ class GraphQLWSSubProtocol {
                         new GraphQLError() {
                             @Override
                             public String getMessage() {
-								return getPublicMessage(t);
+								return message;
                             }
 
                             @Override
@@ -464,8 +521,8 @@ class GraphQLWSSubProtocol {
             log.trace("ERROR: {}", event);
             out.tryWrite(event);
         } catch (JsonProcessingException e) {
-            log.warn("Error serializing error event", e);
-            out.close(e);
+			log.error("Error serializing error event", e);
+			out.close(WebSocketCloseStatus.INTERNAL_SERVER_ERROR, UNEXPECTED_ERROR_MESSAGE);
         }
     }
 
@@ -474,9 +531,9 @@ class GraphQLWSSubProtocol {
             final String json = serializeToJson(Map.of("type", "complete", "id", operationId));
             out.tryWrite(json);
         } catch (JsonProcessingException e) {
-            log.warn("Unexpected exception while serializing complete event. operationId: {}",
+			log.error("Unexpected exception while serializing complete event. operationId: {}",
                         operationId, e);
-            out.close(e);
+			out.close(WebSocketCloseStatus.INTERNAL_SERVER_ERROR, UNEXPECTED_ERROR_MESSAGE);
         }
     }
 
@@ -486,7 +543,7 @@ class GraphQLWSSubProtocol {
         private final WebSocketCloseStatus webSocketCloseStatus;
 
         GraphqlWebSocketCloseException(int code, String reason) {
-	        this.webSocketCloseStatus = WebSocketCloseStatus.ofPrivateUse(code, reason);
+	        this.webSocketCloseStatus = privateUseCloseStatus(code, reason);
         }
 
         WebSocketCloseStatus getWebSocketCloseStatus() {
