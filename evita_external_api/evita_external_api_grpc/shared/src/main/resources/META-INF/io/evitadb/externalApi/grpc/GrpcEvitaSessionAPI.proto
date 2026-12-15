@@ -949,6 +949,9 @@ message GrpcTransactionResponse {
   int64 catalogVersion = 1;
   // The id of the opened transaction.
   GrpcUuid transactionId = 2;
+  // True when the transaction can only be rolled back: the client asked for it, or a failure made the transaction
+  // impossible to commit. Further writes are lost when the session is closed.
+  bool rollbackOnly = 3;
 }
 
 // This service contains RPCs that could be called by gRPC clients on evitaDB's catalog by usage of a before created session.

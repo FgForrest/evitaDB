@@ -23,6 +23,10 @@
 
 package io.evitadb.core.transaction;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.evitadb.api.CommitProgress;
 import io.evitadb.api.CommitProgress.CommitVersions;
 import io.evitadb.api.CommitProgressRecord;
@@ -46,7 +50,9 @@ import io.evitadb.dataType.data.ReflectionCachingBehaviour;
 import io.evitadb.exception.UnexpectedIOException;
 import io.evitadb.function.Functions;
 import io.evitadb.index.mutation.local.MissingHistogramValueBehavior;
+import io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService;
 import io.evitadb.spi.store.catalog.wal.VersionSource;
+import io.evitadb.store.wal.AbstractMutationLog;
 import io.evitadb.test.Entities;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.test.utils.ReflectionUtils;
@@ -55,14 +61,18 @@ import io.evitadb.utils.ReflectionLookup;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Future;
@@ -71,6 +81,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.stream.Stream;
 
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.TRANSACTION;
@@ -363,6 +374,70 @@ class TransactionManagerPublicationRetryTest implements EvitaTestSupport {
 		);
 		assertTrue(progress.onChangesVisible().toCompletableFuture().isCompletedExceptionally());
 		assertSame(failure, progress.onChangesVisible().toCompletableFuture().exceptionNow());
+	}
+
+	@Nested
+	@DisplayName("Durable log failures")
+	class DurableLogFailures {
+
+		/**
+		 * Repairs a durable transaction after repeated drain failures while the trunk worker is occupied.
+		 *
+		 * @throws Exception if a commit stage or a WAL byte cannot be accessed
+		 */
+		@Test
+		@DisplayName("should report a repeated WAL failure once and recover after the checksum is repaired")
+		void shouldRecoverWhenTheDamagedWalChecksumIsRepaired() throws Exception {
+			final TransactionManagerPublicationRetryTest fixture = TransactionManagerPublicationRetryTest.this;
+			fixture.holdFirstTrunkTask();
+			final CommitProgress secondCommit = fixture.commitProduct(2, null);
+			final long version = awaitWal(secondCommit).catalogVersion();
+			fixture.releasePublication.countDown();
+			assertTrue(fixture.terminationEntered.await(WAIT_SECONDS, TimeUnit.SECONDS));
+
+			final Path walPath;
+			try (final Stream<Path> paths = Files.walk(fixture.paths.storage())) {
+				walPath = paths.filter(path -> path.getFileName().toString().equals(
+					CatalogPersistenceService.getWalFileName(CATALOG_NAME, 0)
+				)).findFirst().orElseThrow();
+			}
+			final Logger logger = (Logger) LoggerFactory.getLogger(TransactionManager.class);
+			final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+			appender.start();
+			logger.addAppender(appender);
+			try (final RandomAccessFile wal = new RandomAccessFile(walPath.toFile(), "rw")) {
+				final long checksumPosition = wal.length() - AbstractMutationLog.CUMULATIVE_CRC32_SIZE;
+				wal.seek(checksumPosition);
+				final int original = wal.readUnsignedByte();
+				wal.seek(checksumPosition);
+				wal.write(original ^ 1);
+				try {
+					assertEquals(0, fixture.transactionManager.drainWal());
+					// Observe the report and two retry ticks while the checksum is still damaged.
+					for (int tick = 0; tick < 21; tick++) {
+						assertEquals(0, fixture.transactionManager.drainWal(), "The drainer must stay scheduled");
+					}
+					assertEquals(
+						1L, appender.list.stream()
+							.filter(event -> event.getLevel() == Level.ERROR)
+							.filter(event -> event.getFormattedMessage().contains(CATALOG_NAME))
+							.count()
+					);
+					assertEquals(fixture.firstVersion, fixture.liveVersion());
+				} finally {
+					wal.seek(checksumPosition);
+					wal.write(original);
+				}
+			} finally {
+				logger.detachAppender(appender);
+				appender.stop();
+			}
+			assertEquals(0, fixture.transactionManager.drainWal(), "The failed version should still be backed off");
+			for (int tick = 1; tick < 10 && fixture.liveVersion() < version; tick++) {
+				fixture.transactionManager.drainWal();
+			}
+			assertEquals(version, fixture.liveVersion());
+		}
 	}
 
 	/**

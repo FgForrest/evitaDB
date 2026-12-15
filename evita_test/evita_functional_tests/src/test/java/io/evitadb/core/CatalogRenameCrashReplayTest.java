@@ -27,7 +27,11 @@ import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.configuration.StorageOptions;
 import io.evitadb.api.configuration.TransactionOptions;
+import io.evitadb.api.exception.ReadOnlyException;
+import io.evitadb.api.requestResponse.schema.mutation.TopLevelCatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.engine.ModifyCatalogSchemaNameMutation;
+import io.evitadb.api.requestResponse.schema.mutation.engine.SetCatalogMutabilityMutation;
+import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.executor.ImmediateScheduledThreadPoolExecutor;
 import io.evitadb.core.executor.Scheduler;
 import io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService;
@@ -43,6 +47,8 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import java.io.IOException;
@@ -63,6 +69,7 @@ import static io.evitadb.test.TestTags.WAL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -280,7 +287,7 @@ class CatalogRenameCrashReplayTest implements EvitaTestSupport {
 	 *
 	 * @param mutation the completion record to append
 	 */
-	private void appendUncommittedEngineMutation(@Nonnull ModifyCatalogSchemaNameMutation mutation) {
+	private void appendUncommittedEngineMutation(@Nonnull TopLevelCatalogSchemaMutation<?> mutation) {
 		final long stateVersion;
 		try (final DefaultEnginePersistenceService service = new DefaultEnginePersistenceService(
 			storageOptions(), transactionOptions(), new Scheduler(new ImmediateScheduledThreadPoolExecutor())
@@ -327,6 +334,81 @@ class CatalogRenameCrashReplayTest implements EvitaTestSupport {
 		try (final Evita evita = new Evita(getEvitaConfiguration())) {
 			evita.waitUntilFullyInitialized();
 			assertions.accept(evita);
+		}
+	}
+
+	@Nested
+	@DisplayName("Replay of catalog mutability")
+	class MutabilityReplay {
+
+		/**
+		 * Reopens the engine with a mutability update in the log beyond the published engine state.
+		 */
+		@Test
+		@DisplayName("should restore read-only mode when the log contains an unapplied mutability update")
+		void shouldRestoreReadOnlyModeWhenMutabilityUpdateIsReplayed() {
+			final String catalogName = "inactiveMutability";
+			CatalogRenameCrashReplayTest.this.bootAndAssert(evita -> {
+				evita.defineCatalog(catalogName);
+				evita.makeCatalogAlive(catalogName);
+				evita.deactivateCatalog(catalogName);
+			});
+			CatalogRenameCrashReplayTest.this.appendUncommittedEngineMutation(
+				new SetCatalogMutabilityMutation(catalogName, false)
+			);
+			CatalogRenameCrashReplayTest.this.bootAndAssert(evita -> {
+				assertTrue(evita.getEngineState().isReadOnly(catalogName));
+				evita.activateCatalog(catalogName);
+				assertThrows(ReadOnlyException.class, () -> evita.createReadWriteSession(catalogName));
+			});
+		}
+
+		/**
+		 * Replays either mutability value before loading an active catalog.
+		 *
+		 * @param mutable whether the replay should enable writes
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("should load an active catalog with the replayed mutability and allow a further change")
+		void shouldRestoreActiveCatalogMutabilityWhenUpdateIsReplayed(boolean mutable) {
+			bootAndAssert(evita -> {
+				createCatalogWithBrands(evita, SOURCE_CATALOG, BRANDS_IN_SOURCE);
+				if (mutable) {
+					evita.makeCatalogImmutable(SOURCE_CATALOG);
+				}
+			});
+			appendUncommittedEngineMutation(new SetCatalogMutabilityMutation(SOURCE_CATALOG, mutable));
+
+			bootAndAssert(evita -> {
+				assertCatalogReadOnly(evita, SOURCE_CATALOG, !mutable);
+				if (mutable) {
+					evita.makeCatalogImmutable(SOURCE_CATALOG);
+				} else {
+					evita.makeCatalogMutable(SOURCE_CATALOG);
+				}
+				assertCatalogReadOnly(evita, SOURCE_CATALOG, mutable);
+			});
+		}
+	}
+
+	/**
+	 * Verifies the engine flag, the loaded catalog flag and write session admission agree.
+	 *
+	 * @param evita the running engine
+	 * @param catalogName the catalog to check
+	 * @param readOnly whether the catalog should refuse writes
+	 */
+	private static void assertCatalogReadOnly(@Nonnull Evita evita, @Nonnull String catalogName, boolean readOnly) {
+		assertEquals(readOnly, evita.getEngineState().isReadOnly(catalogName), "Engine state");
+		final Catalog catalog = (Catalog) evita.getCatalogInstanceOrThrowException(catalogName);
+		assertEquals(readOnly, catalog.getIdentity().readOnly(), "Loaded catalog");
+		if (readOnly) {
+			assertThrows(ReadOnlyException.class, () -> evita.createReadWriteSession(catalogName).close());
+		} else {
+			try (final EvitaSessionContract session = evita.createReadWriteSession(catalogName)) {
+				assertFalse(session.isReadOnly());
+			}
 		}
 	}
 
@@ -414,6 +496,35 @@ class CatalogRenameCrashReplayTest implements EvitaTestSupport {
 	@Nested
 	@DisplayName("Rename")
 	class Rename {
+
+		/** A rename carries the read-only flag through the handover and the next boot. */
+		@Test
+		@DisplayName("should keep a renamed catalog read-only during handover and after restart")
+		void shouldKeepCatalogReadOnlyWhenRenamed() {
+			bootAndAssert(evita -> {
+				createCatalogWithBrands(evita, SOURCE_CATALOG, BRANDS_IN_SOURCE);
+				evita.makeCatalogImmutable(SOURCE_CATALOG);
+				evita.renameCatalog(SOURCE_CATALOG, TARGET_CATALOG);
+				assertFalse(evita.getEngineState().isReadOnly(SOURCE_CATALOG));
+				assertCatalogReadOnly(evita, TARGET_CATALOG, true);
+			});
+			bootAndAssert(evita -> assertCatalogReadOnly(evita, TARGET_CATALOG, true));
+		}
+
+		/** Replaying a rename carries the flag to the name that will be loaded. */
+		@Test
+		@DisplayName("should keep a renamed catalog read-only when replaying the rename")
+		void shouldKeepCatalogReadOnlyWhenRenameIsReplayed() {
+			bootAndAssert(evita -> {
+				createCatalogWithBrands(evita, SOURCE_CATALOG, BRANDS_IN_SOURCE);
+				evita.makeCatalogImmutable(SOURCE_CATALOG);
+			});
+			appendUncommittedEngineMutation(new ModifyCatalogSchemaNameMutation(SOURCE_CATALOG, TARGET_CATALOG, false));
+			bootAndAssert(evita -> {
+				assertFalse(evita.getEngineState().isReadOnly(SOURCE_CATALOG));
+				assertCatalogReadOnly(evita, TARGET_CATALOG, true);
+			});
+		}
 
 		@Test
 		@DisplayName("Boots, replays the rename forward and stays usable")
@@ -519,6 +630,32 @@ class CatalogRenameCrashReplayTest implements EvitaTestSupport {
 	@Nested
 	@DisplayName("Replace")
 	class Replace {
+
+		/**
+		 * Replaces a read-only target with a writable source.
+		 *
+		 * @param replay whether the handover should be completed by replay
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("should make a read-only target writable when it is replaced by a writable catalog")
+		void shouldUseWritableSourceFlagWhenReplacingReadOnlyTarget(boolean replay) {
+			bootAndAssert(evita -> {
+				createCatalogWithBrands(evita, SOURCE_CATALOG, BRANDS_IN_SOURCE);
+				createCatalogWithBrands(evita, TARGET_CATALOG, BRANDS_IN_TARGET);
+				evita.makeCatalogImmutable(TARGET_CATALOG);
+				if (!replay) {
+					evita.replaceCatalog(SOURCE_CATALOG, TARGET_CATALOG);
+					assertCatalogReadOnly(evita, TARGET_CATALOG, false);
+				}
+			});
+			if (replay) {
+				appendUncommittedEngineMutation(
+					new ModifyCatalogSchemaNameMutation(SOURCE_CATALOG, TARGET_CATALOG, true)
+				);
+			}
+			bootAndAssert(evita -> assertCatalogReadOnly(evita, TARGET_CATALOG, false));
+		}
 
 		@Test
 		@DisplayName("Boots, replays the replace forward and retires the superseded folder")

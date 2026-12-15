@@ -23,9 +23,19 @@
 
 package io.evitadb.externalApi.graphql.traffic;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import graphql.GraphQL;
+import graphql.Scalars;
+import graphql.schema.GraphQLFieldDefinition;
+import graphql.schema.GraphQLObjectType;
+import graphql.schema.GraphQLSchema;
+import io.evitadb.api.CatalogState;
+import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.configuration.ServerOptions;
+import io.evitadb.api.configuration.ThreadPoolOptions;
 import io.evitadb.api.configuration.TrafficRecordingOptions;
 import io.evitadb.api.exception.IndexNotReady;
 import io.evitadb.api.query.head.Label;
@@ -39,6 +49,7 @@ import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingContent;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.session.EvitaInternalSessionContract;
+import io.evitadb.core.traffic.TrafficRecordingEngine;
 import io.evitadb.externalApi.configuration.ApiOptions;
 import io.evitadb.externalApi.graphql.GraphQLProvider;
 import io.evitadb.externalApi.system.SystemProvider;
@@ -48,8 +59,8 @@ import io.evitadb.test.extension.EvitaParameterResolver;
 import io.evitadb.test.tester.GraphQLTester;
 import io.evitadb.utils.FileUtils;
 import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -62,6 +73,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
@@ -72,6 +84,7 @@ import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -80,8 +93,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Verifies what the traffic recording keeps about a GraphQL request: the request itself, the evitaDB queries it was
  * translated to and the summary that closes it.
  *
- * Source query tracking has to be enabled before the server starts and no shared data set does that, hence the class
- * runs its own engine and server.
+ * The HTTP cases use a dedicated server with source query tracking enabled. The embedded cases exercise refusals
+ * with a warming-up catalog.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
@@ -128,8 +141,10 @@ class SourceQueryRecordingInstrumentationTest implements EvitaTestSupport {
 	/**
 	 * Starts the engine with three entities and opens the GraphQL API over it.
 	 */
-	@BeforeAll
-	void setUp() {
+	private void setUpServer() {
+		if (this.evitaServer != null) {
+			return;
+		}
 		this.paths = createTestPaths(DATA_SET_NAME);
 		this.evita = new Evita(
 			newTestEvitaConfigurationBuilder(this.paths)
@@ -206,6 +221,7 @@ class SourceQueryRecordingInstrumentationTest implements EvitaTestSupport {
 	@Test
 	@DisplayName("Should record the request, all queries it was translated to and their summary")
 	void shouldRecordRequestWithItsQueriesAndSummaryWhenRequestSucceeds() throws Exception {
+		setUpServer();
 		final String document = """
 			query FindByCode($code: String!) {
 				one: queryProduct(filterBy: { attributeCodeEquals: $code }) {
@@ -262,6 +278,7 @@ class SourceQueryRecordingInstrumentationTest implements EvitaTestSupport {
 	@Test
 	@DisplayName("Should record the error the client received when the request fails")
 	void shouldRecordErrorWhenRequestFails() {
+		setUpServer();
 		final String error = this.tester.test(TEST_CATALOG)
 			.document("query FailInEngine { queryProduct { recordPage(number: -1) { data { primaryKey } } } }")
 			.executeAndThen()
@@ -277,6 +294,160 @@ class SourceQueryRecordingInstrumentationTest implements EvitaTestSupport {
 			.orElseThrow();
 		assertNotNull(summary.finishedWithError());
 		assertTrue(summary.finishedWithError().contains(error), summary.finishedWithError());
+	}
+
+	@Nested
+	@DisplayName("Refused requests")
+	class RefusedRequests {
+
+		/** A parser error is recorded even though no operation runs. */
+		@Test
+		@DisplayName("should record the reason when the request cannot be parsed")
+		void shouldRecordReasonWhenRequestCannotBeParsed() throws IOException {
+			assertRecordedRefusal("query BadSyntax {", "BadSyntax");
+		}
+
+		/** A validation error is recorded even though no operation runs. */
+		@Test
+		@DisplayName("should record the reason when validation fails")
+		void shouldRecordReasonWhenValidationFails() throws IOException {
+			assertRecordedRefusal("query BadField { unknownField }", "BadField");
+		}
+
+		/**
+		 * Checks the source record of a request rejected by GraphQL.
+		 *
+		 * @param document the refused request
+		 * @param requestName an identifier unique to the request
+		 * @throws IOException if the recorded request cannot be decoded
+		 */
+		private void assertRecordedRefusal(@Nonnull String document, @Nonnull String requestName) throws IOException {
+			setUpServer();
+			SourceQueryRecordingInstrumentationTest.this.tester.test(TEST_CATALOG).document(document)
+				.variable("code", "sample-code").executeAndThen().statusCode(200).body("errors", hasSize(1));
+			final List<TrafficRecording> records = awaitSessionOf(requestName);
+			final SourceQueryContainer source = records.stream()
+				.filter(SourceQueryContainer.class::isInstance)
+				.map(SourceQueryContainer.class::cast)
+				.findFirst().orElseThrow();
+			final JsonNode request = new ObjectMapper().readTree(source.sourceQuery());
+			assertEquals("sample-code", request.path("variables").path("code").asText());
+			assertNotNull(source.finishedWithError());
+			assertFalse(source.finishedWithError().isBlank());
+			assertTrue(records.stream().anyMatch(record -> record.type() == TrafficRecordingType.SESSION_CLOSE));
+		}
+	}
+
+	/** Exercises refusals independently of the HTTP listener. */
+	@Nested
+	@DisplayName("Refusals before opening an engine session")
+	class EmbeddedRefusals {
+
+		/**
+		 * Exercises recording while the warm-up session holds the only admission slot.
+		 *
+		 * @throws Exception if recording cannot be drained or exported
+		 */
+		@Test
+		@DisplayName("should record a refusal when a warm-up session already holds the slot")
+		void shouldRecordRefusalWhenWarmUpSessionIsOpen() throws Exception {
+			final TestPaths paths = createTestPaths("graphQLRefusalDuringWarmUp");
+			final AtomicInteger opened = new AtomicInteger();
+			try (final Evita evita = new Evita(
+				embeddedConfiguration(paths), true, session -> opened.incrementAndGet(), null, false
+			)) {
+				evita.defineCatalog(TEST_CATALOG);
+				final Catalog catalog = (Catalog) evita.getCatalogInstanceOrThrowException(TEST_CATALOG);
+				assertEquals(CatalogState.WARMING_UP, catalog.getCatalogState());
+				final TrafficRecordingEngine recorder = catalog.getTrafficRecordingEngine();
+				recorder.startRecording(100, null);
+				try (final EvitaSessionContract warmUp = evita.createReadWriteSession(TEST_CATALOG)) {
+					final int before = opened.get();
+					assertFalse(graphQL(evita, new ObjectMapper()).execute("{ unknownField }").getErrors().isEmpty());
+					evita.getRequestExecutor().submit(() -> {}).get(TIMEOUT_IN_SECONDS, TimeUnit.SECONDS);
+
+					assertTrue(warmUp.isActive());
+					assertEquals(before, opened.get());
+					assertEquals(
+						1, recorder.exportTrafficRecording((sequence, output) -> {}, (done, total) -> {})
+							.exportedSessionCount()
+					);
+				}
+			} finally {
+				cleanupTestPaths(paths);
+			}
+		}
+
+		/**
+		 * Exercises the no-recorder path with source tracking enabled.
+		 *
+		 * @throws Exception if the request executor cannot be drained
+		 */
+		@Test
+		@DisplayName("should skip serialization and session admission when no recorder is active")
+		void shouldSkipRecordingWhenNoRecorderIsActive() throws Exception {
+			final TestPaths paths = createTestPaths("graphQLRefusalWithoutRecorder");
+			final AtomicInteger opened = new AtomicInteger();
+			final AtomicInteger serialized = new AtomicInteger();
+			final ObjectMapper mapper = new ObjectMapper() {
+				@Override
+				public String writeValueAsString(Object value) throws JsonProcessingException {
+					serialized.incrementAndGet();
+					return super.writeValueAsString(value);
+				}
+			};
+			try (final Evita evita = new Evita(
+				embeddedConfiguration(paths), true, session -> opened.incrementAndGet(), null, false
+			)) {
+				evita.defineCatalog(TEST_CATALOG);
+				final Catalog catalog = (Catalog) evita.getCatalogInstanceOrThrowException(TEST_CATALOG);
+				assertFalse(catalog.getTrafficRecordingEngine().isRecordingActive());
+				final int before = opened.get();
+				assertFalse(graphQL(evita, mapper).execute("query Refused {").getErrors().isEmpty());
+				evita.getRequestExecutor().submit(() -> {}).get(TIMEOUT_IN_SECONDS, TimeUnit.SECONDS);
+
+				assertEquals(0, serialized.get());
+				assertEquals(before, opened.get());
+			} finally {
+				cleanupTestPaths(paths);
+			}
+		}
+
+		/**
+		 * Builds the embedded engine configuration with one request worker to allow draining preceding tasks.
+		 *
+		 * @param paths isolated storage and work paths
+		 * @return configuration with source query recording enabled
+		 */
+		@Nonnull
+		private EvitaConfiguration embeddedConfiguration(@Nonnull TestPaths paths) {
+			return newTestEvitaConfigurationBuilder(paths)
+				.server(ServerOptions.builder()
+					.requestThreadPool(
+						ThreadPoolOptions.requestThreadPoolBuilder().minThreadCount(1).maxThreadCount(1).build()
+					)
+					.trafficRecording(TrafficRecordingOptions.builder()
+						.enabled(true).sourceQueryTracking(true).trafficSamplingPercentage(100).build())
+					.build())
+				.build();
+		}
+
+		/**
+		 * Builds a schema that can reject a request before any operation runs.
+		 *
+		 * @param evita the catalog's engine
+		 * @param mapper the request serializer
+		 * @return the embedded GraphQL executor
+		 */
+		@Nonnull
+		private GraphQL graphQL(@Nonnull Evita evita, @Nonnull ObjectMapper mapper) {
+			return GraphQL.newGraphQL(GraphQLSchema.newSchema()
+					.query(GraphQLObjectType.newObject().name("Query")
+						.field(GraphQLFieldDefinition.newFieldDefinition().name("name").type(Scalars.GraphQLString)))
+					.build())
+				.instrumentation(new SourceQueryRecordingInstrumentation(mapper, evita, TEST_CATALOG))
+				.build();
+		}
 	}
 
 	/**

@@ -74,6 +74,7 @@ private static final long serialVersionUID = 0L;
           com.google.protobuf.AbstractMessage.InternalOneOfEnum {
     ENTITYMUTATION(1),
     SCHEMAMUTATION(2),
+    CATALOGSCHEMAMUTATION(3),
     MUTATION_NOT_SET(0);
     private final int value;
     private MutationCase(int value) {
@@ -93,6 +94,7 @@ private static final long serialVersionUID = 0L;
       switch (value) {
         case 1: return ENTITYMUTATION;
         case 2: return SCHEMAMUTATION;
+        case 3: return CATALOGSCHEMAMUTATION;
         case 0: return MUTATION_NOT_SET;
         default: return null;
       }
@@ -154,7 +156,7 @@ private static final long serialVersionUID = 0L;
   public static final int SCHEMAMUTATION_FIELD_NUMBER = 2;
   /**
    * <pre>
-   * The schema mutation operation.
+   * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -166,7 +168,7 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * The schema mutation operation.
+   * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -181,7 +183,7 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * The schema mutation operation.
+   * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -192,6 +194,49 @@ private static final long serialVersionUID = 0L;
        return (io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation) mutation_;
     }
     return io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation.getDefaultInstance();
+  }
+
+  public static final int CATALOGSCHEMAMUTATION_FIELD_NUMBER = 3;
+  /**
+   * <pre>
+   * Any other catalog schema mutation operation.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+   * @return Whether the catalogSchemaMutation field is set.
+   */
+  @java.lang.Override
+  public boolean hasCatalogSchemaMutation() {
+    return mutationCase_ == 3;
+  }
+  /**
+   * <pre>
+   * Any other catalog schema mutation operation.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+   * @return The catalogSchemaMutation.
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation getCatalogSchemaMutation() {
+    if (mutationCase_ == 3) {
+       return (io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation) mutation_;
+    }
+    return io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Any other catalog schema mutation operation.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutationOrBuilder getCatalogSchemaMutationOrBuilder() {
+    if (mutationCase_ == 3) {
+       return (io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation) mutation_;
+    }
+    return io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.getDefaultInstance();
   }
 
   private byte memoizedIsInitialized = -1;
@@ -214,6 +259,9 @@ private static final long serialVersionUID = 0L;
     if (mutationCase_ == 2) {
       output.writeMessage(2, (io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation) mutation_);
     }
+    if (mutationCase_ == 3) {
+      output.writeMessage(3, (io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation) mutation_);
+    }
     getUnknownFields().writeTo(output);
   }
 
@@ -230,6 +278,10 @@ private static final long serialVersionUID = 0L;
     if (mutationCase_ == 2) {
       size += com.google.protobuf.CodedOutputStream
         .computeMessageSize(2, (io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation) mutation_);
+    }
+    if (mutationCase_ == 3) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeMessageSize(3, (io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation) mutation_);
     }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
@@ -256,6 +308,10 @@ private static final long serialVersionUID = 0L;
         if (!getSchemaMutation()
             .equals(other.getSchemaMutation())) return false;
         break;
+      case 3:
+        if (!getCatalogSchemaMutation()
+            .equals(other.getCatalogSchemaMutation())) return false;
+        break;
       case 0:
       default:
     }
@@ -278,6 +334,10 @@ private static final long serialVersionUID = 0L;
       case 2:
         hash = (37 * hash) + SCHEMAMUTATION_FIELD_NUMBER;
         hash = (53 * hash) + getSchemaMutation().hashCode();
+        break;
+      case 3:
+        hash = (37 * hash) + CATALOGSCHEMAMUTATION_FIELD_NUMBER;
+        hash = (53 * hash) + getCatalogSchemaMutation().hashCode();
         break;
       case 0:
       default:
@@ -423,6 +483,9 @@ private static final long serialVersionUID = 0L;
       if (schemaMutationBuilder_ != null) {
         schemaMutationBuilder_.clear();
       }
+      if (catalogSchemaMutationBuilder_ != null) {
+        catalogSchemaMutationBuilder_.clear();
+      }
       mutationCase_ = 0;
       mutation_ = null;
       return this;
@@ -471,6 +534,10 @@ private static final long serialVersionUID = 0L;
       if (mutationCase_ == 2 &&
           schemaMutationBuilder_ != null) {
         result.mutation_ = schemaMutationBuilder_.build();
+      }
+      if (mutationCase_ == 3 &&
+          catalogSchemaMutationBuilder_ != null) {
+        result.mutation_ = catalogSchemaMutationBuilder_.build();
       }
     }
 
@@ -527,6 +594,10 @@ private static final long serialVersionUID = 0L;
           mergeSchemaMutation(other.getSchemaMutation());
           break;
         }
+        case CATALOGSCHEMAMUTATION: {
+          mergeCatalogSchemaMutation(other.getCatalogSchemaMutation());
+          break;
+        }
         case MUTATION_NOT_SET: {
           break;
         }
@@ -571,6 +642,13 @@ private static final long serialVersionUID = 0L;
               mutationCase_ = 2;
               break;
             } // case 18
+            case 26: {
+              input.readMessage(
+                  getCatalogSchemaMutationFieldBuilder().getBuilder(),
+                  extensionRegistry);
+              mutationCase_ = 3;
+              break;
+            } // case 26
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -785,7 +863,7 @@ private static final long serialVersionUID = 0L;
         io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation, io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation.Builder, io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutationOrBuilder> schemaMutationBuilder_;
     /**
      * <pre>
-     * The schema mutation operation.
+     * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -797,7 +875,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The schema mutation operation.
+     * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -819,7 +897,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The schema mutation operation.
+     * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -839,7 +917,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The schema mutation operation.
+     * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -857,7 +935,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The schema mutation operation.
+     * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -884,7 +962,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The schema mutation operation.
+     * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -907,7 +985,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The schema mutation operation.
+     * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -917,7 +995,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The schema mutation operation.
+     * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -935,7 +1013,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The schema mutation operation.
+     * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -957,6 +1035,184 @@ private static final long serialVersionUID = 0L;
       mutationCase_ = 2;
       onChanged();
       return schemaMutationBuilder_;
+    }
+
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation, io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.Builder, io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutationOrBuilder> catalogSchemaMutationBuilder_;
+    /**
+     * <pre>
+     * Any other catalog schema mutation operation.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+     * @return Whether the catalogSchemaMutation field is set.
+     */
+    @java.lang.Override
+    public boolean hasCatalogSchemaMutation() {
+      return mutationCase_ == 3;
+    }
+    /**
+     * <pre>
+     * Any other catalog schema mutation operation.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+     * @return The catalogSchemaMutation.
+     */
+    @java.lang.Override
+    public io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation getCatalogSchemaMutation() {
+      if (catalogSchemaMutationBuilder_ == null) {
+        if (mutationCase_ == 3) {
+          return (io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation) mutation_;
+        }
+        return io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.getDefaultInstance();
+      } else {
+        if (mutationCase_ == 3) {
+          return catalogSchemaMutationBuilder_.getMessage();
+        }
+        return io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.getDefaultInstance();
+      }
+    }
+    /**
+     * <pre>
+     * Any other catalog schema mutation operation.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+     */
+    public Builder setCatalogSchemaMutation(io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation value) {
+      if (catalogSchemaMutationBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        mutation_ = value;
+        onChanged();
+      } else {
+        catalogSchemaMutationBuilder_.setMessage(value);
+      }
+      mutationCase_ = 3;
+      return this;
+    }
+    /**
+     * <pre>
+     * Any other catalog schema mutation operation.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+     */
+    public Builder setCatalogSchemaMutation(
+        io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.Builder builderForValue) {
+      if (catalogSchemaMutationBuilder_ == null) {
+        mutation_ = builderForValue.build();
+        onChanged();
+      } else {
+        catalogSchemaMutationBuilder_.setMessage(builderForValue.build());
+      }
+      mutationCase_ = 3;
+      return this;
+    }
+    /**
+     * <pre>
+     * Any other catalog schema mutation operation.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+     */
+    public Builder mergeCatalogSchemaMutation(io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation value) {
+      if (catalogSchemaMutationBuilder_ == null) {
+        if (mutationCase_ == 3 &&
+            mutation_ != io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.getDefaultInstance()) {
+          mutation_ = io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.newBuilder((io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation) mutation_)
+              .mergeFrom(value).buildPartial();
+        } else {
+          mutation_ = value;
+        }
+        onChanged();
+      } else {
+        if (mutationCase_ == 3) {
+          catalogSchemaMutationBuilder_.mergeFrom(value);
+        } else {
+          catalogSchemaMutationBuilder_.setMessage(value);
+        }
+      }
+      mutationCase_ = 3;
+      return this;
+    }
+    /**
+     * <pre>
+     * Any other catalog schema mutation operation.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+     */
+    public Builder clearCatalogSchemaMutation() {
+      if (catalogSchemaMutationBuilder_ == null) {
+        if (mutationCase_ == 3) {
+          mutationCase_ = 0;
+          mutation_ = null;
+          onChanged();
+        }
+      } else {
+        if (mutationCase_ == 3) {
+          mutationCase_ = 0;
+          mutation_ = null;
+        }
+        catalogSchemaMutationBuilder_.clear();
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Any other catalog schema mutation operation.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.Builder getCatalogSchemaMutationBuilder() {
+      return getCatalogSchemaMutationFieldBuilder().getBuilder();
+    }
+    /**
+     * <pre>
+     * Any other catalog schema mutation operation.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+     */
+    @java.lang.Override
+    public io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutationOrBuilder getCatalogSchemaMutationOrBuilder() {
+      if ((mutationCase_ == 3) && (catalogSchemaMutationBuilder_ != null)) {
+        return catalogSchemaMutationBuilder_.getMessageOrBuilder();
+      } else {
+        if (mutationCase_ == 3) {
+          return (io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation) mutation_;
+        }
+        return io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.getDefaultInstance();
+      }
+    }
+    /**
+     * <pre>
+     * Any other catalog schema mutation operation.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+     */
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation, io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.Builder, io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutationOrBuilder> 
+        getCatalogSchemaMutationFieldBuilder() {
+      if (catalogSchemaMutationBuilder_ == null) {
+        if (!(mutationCase_ == 3)) {
+          mutation_ = io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.getDefaultInstance();
+        }
+        catalogSchemaMutationBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+            io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation, io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.Builder, io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutationOrBuilder>(
+                (io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation) mutation_,
+                getParentForChildren(),
+                isClean());
+        mutation_ = null;
+      }
+      mutationCase_ = 3;
+      onChanged();
+      return catalogSchemaMutationBuilder_;
     }
     @java.lang.Override
     public final Builder setUnknownFields(

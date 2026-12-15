@@ -23,10 +23,13 @@
 
 package io.evitadb.externalApi.grpc.services;
 
+import com.google.protobuf.Descriptors.FieldDescriptor;
 import com.google.protobuf.Int32Value;
+import com.google.protobuf.InvalidProtocolBufferException;
 import com.google.protobuf.Int64Value;
 import com.google.protobuf.StringValue;
 import com.linecorp.armeria.client.grpc.GrpcClientBuilder;
+import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.ServerOptions;
 import io.evitadb.api.configuration.TrafficRecordingOptions;
 import io.evitadb.api.exception.IndexNotReady;
@@ -35,6 +38,8 @@ import io.evitadb.api.query.QueryUtils;
 import io.evitadb.api.query.head.Label;
 import io.evitadb.api.query.parser.DefaultQueryParser;
 import io.evitadb.api.query.require.AttributeContent;
+import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
+import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
 import io.evitadb.api.requestResponse.trafficRecording.TrafficRecording;
 import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingCaptureRequest;
 import io.evitadb.core.Evita;
@@ -70,14 +75,16 @@ import javax.annotation.Nonnull;
 import java.io.IOException;
 import java.io.Serializable;
 import java.nio.file.Path;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static io.evitadb.api.query.QueryConstraints.*;
@@ -89,6 +96,7 @@ import static io.evitadb.test.TestTags.TRAFFIC_ENGINE;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -279,8 +287,105 @@ class EvitaTrafficRecordingServiceHistoryTest implements EvitaTestSupport {
 	 * What a client learns about the recorded operations.
 	 */
 	@Nested
+	@DisplayName("Wire format")
+	class WireFormat {
+
+		/**
+		 * Verifies that a catalog schema mutation has its own field in the mutation body.
+		 *
+		 * @throws InvalidProtocolBufferException if the encoded mutation cannot be parsed
+		 */
+		@Test
+		@DisplayName("should decode a catalog schema mutation as field three")
+		void shouldDecodeCatalogSchemaMutationWhenFieldThreeIsPresent() throws InvalidProtocolBufferException {
+			final GrpcTrafficMutationContainer decoded =
+				GrpcTrafficMutationContainer.parseFrom(new byte[]{26, 0});
+			final FieldDescriptor field = decoded.getDescriptorForType().findFieldByName("catalogSchemaMutation");
+			assertNotNull(field);
+			assertEquals(3, field.getNumber());
+			assertEquals(GrpcLocalCatalogSchemaMutation.getDefaultInstance(), decoded.getField(field));
+			assertTrue(decoded.hasField(field));
+		}
+
+		/**
+		 * Verifies that the transaction response reads the rollback flag from field three.
+		 *
+		 * @throws InvalidProtocolBufferException if the encoded response cannot be parsed
+		 */
+		@Test
+		@DisplayName("should decode the rollback flag as field three")
+		void shouldDecodeRollbackOnlyWhenFieldThreeIsPresent() throws InvalidProtocolBufferException {
+			final GrpcTransactionResponse decoded = GrpcTransactionResponse.parseFrom(new byte[]{24, 1});
+			final FieldDescriptor field = decoded.getDescriptorForType().findFieldByName("rollbackOnly");
+			assertNotNull(field);
+			assertEquals(3, field.getNumber());
+			assertEquals(true, decoded.getField(field));
+			assertEquals(false, GrpcTransactionResponse.getDefaultInstance().getField(field));
+		}
+	}
+
+	@Nested
 	@DisplayName("Contents of the history")
 	class Contents {
+
+		/**
+		 * Records catalog-wide settings, a global attribute and collection lifecycle operations.
+		 */
+		@Test
+		@DisplayName("should return every recorded schema mutation of the catalog with its body")
+		void shouldReturnCatalogSchemaMutationsWhenReadingBodies() {
+			final UUID sessionId;
+			try (final EvitaSessionContract session = EvitaTrafficRecordingServiceHistoryTest.this.evita
+				.createReadWriteSession(TEST_CATALOG)) {
+				sessionId = session.getId();
+				session.updateCatalogSchema(session.getCatalogSchema().openForWrite()
+					.withDescription("Product catalog")
+					.verifyCatalogSchemaStrictly()
+					.withConflictResolution(new ConflictResolution(ConflictPolicy.CATALOG))
+					.withAttribute("manufacturer", String.class));
+				session.defineEntitySchema("Accessory").updateVia(session);
+				assertTrue(session.renameCollection("Accessory", "Component"));
+				assertTrue(session.deleteCollection("Component"));
+			}
+			await()
+				.atMost(TIMEOUT_IN_SECONDS, TimeUnit.SECONDS)
+				.until(() -> {
+					moveClosedSessionsToHistory();
+					return isInHistory(TrafficRecordingCaptureRequest.builder().sessionId(sessionId).build());
+				});
+
+			final List<GrpcTrafficRecord> mutations = list(
+				bodiesOf(EvitaDataTypesConverter.toGrpcUuid(sessionId))
+					.addType(GrpcTrafficRecordingType.TRAFFIC_RECORDING_MUTATION).build(),
+				NO_LIMIT
+			);
+			final List<GrpcTrafficMutationContainer> bodies = mutations.stream()
+				.map(GrpcTrafficRecord::getMutation)
+				.toList();
+			assertEquals(
+				Set.of(
+					GrpcLocalCatalogSchemaMutation.MutationCase.MODIFYCATALOGSCHEMADESCRIPTIONMUTATION,
+					GrpcLocalCatalogSchemaMutation.MutationCase.DISALLOWEVOLUTIONMODEINCATALOGSCHEMAMUTATION,
+					GrpcLocalCatalogSchemaMutation.MutationCase.MODIFYCATALOGSCHEMACONFLICTRESOLUTIONMUTATION,
+					GrpcLocalCatalogSchemaMutation.MutationCase.CREATEGLOBALATTRIBUTESCHEMAMUTATION
+				),
+				bodies.stream()
+					.filter(GrpcTrafficMutationContainer::hasCatalogSchemaMutation)
+					.map(body -> body.getCatalogSchemaMutation().getMutationCase())
+					.collect(Collectors.toSet())
+			);
+			assertEquals(
+				Set.of(
+					GrpcEntitySchemaMutation.MutationCase.CREATEENTITYSCHEMAMUTATION,
+					GrpcEntitySchemaMutation.MutationCase.MODIFYENTITYSCHEMANAMEMUTATION,
+					GrpcEntitySchemaMutation.MutationCase.REMOVEENTITYSCHEMAMUTATION
+				),
+				bodies.stream()
+					.filter(GrpcTrafficMutationContainer::hasSchemaMutation)
+					.map(body -> body.getSchemaMutation().getMutationCase())
+					.collect(Collectors.toSet())
+			);
+		}
 
 		@Test
 		@DisplayName("Should return everything the session did in the order it did it")
@@ -492,6 +597,28 @@ class EvitaTrafficRecordingServiceHistoryTest implements EvitaTestSupport {
 	@DisplayName("Traversal of the history")
 	class Traversal {
 
+		/**
+		 * Starts both reads at the recorded fetch timestamp inside its session.
+		 */
+		@Test
+		@DisplayName("should include a record at the time bound when its session started earlier")
+		void shouldIncludeRecordAtTimeBoundWhenSessionStartedEarlier() {
+			final List<GrpcTrafficRecord> session = list(criteriaOfRecordedSession(), NO_LIMIT);
+			final GrpcTrafficRecord fetch = session.stream()
+				.filter(record -> record.getType() == GrpcTrafficRecordingType.TRAFFIC_RECORDING_FETCH)
+				.findFirst().orElseThrow();
+			final OffsetDateTime fetchTime = EvitaDataTypesConverter.toOffsetDateTime(fetch.getCreated());
+			assertTrue(fetchTime.isAfter(EvitaDataTypesConverter.toOffsetDateTime(session.getFirst().getCreated())));
+			final GrpcTrafficRecordingCaptureCriteria request = criteriaOfRecordedSession().toBuilder()
+				.addType(GrpcTrafficRecordingType.TRAFFIC_RECORDING_FETCH)
+				.setSince(fetch.getCreated()).build();
+
+			assertEquals(List.of(fetch), list(request, NO_LIMIT));
+			assertEquals(List.of(fetch), listReversed(request, NO_LIMIT));
+			assertEquals(List.of(), list(request.toBuilder()
+				.setSince(EvitaDataTypesConverter.toGrpcOffsetDateTime(fetchTime.plusNanos(1))).build(), NO_LIMIT));
+		}
+
 		@Test
 		@DisplayName("Should list the newest records first when reversed")
 		void shouldMirrorForwardOrderWhenReversed() {
@@ -517,10 +644,7 @@ class EvitaTrafficRecordingServiceHistoryTest implements EvitaTestSupport {
 
 			assertEquals(
 				list(criteriaOfRecordedSession(), NO_LIMIT),
-				// the records identify their position themselves, the test does not depend on their order
-				streamed.stream()
-					.sorted(Comparator.comparingInt(GrpcTrafficRecord::getRecordSessionOffset))
-					.toList()
+				streamed
 			);
 		}
 
@@ -751,6 +875,28 @@ class EvitaTrafficRecordingServiceHistoryTest implements EvitaTestSupport {
 	@Nested
 	@DisplayName("Overview of the recorded labels")
 	class Labels {
+
+		/**
+		 * A parse refusal produces a source query without an executed query carrying its labels.
+		 */
+		@Test
+		@DisplayName("should find a refused source query by its protocol in both directions")
+		void shouldFindRefusedSourceQueryWhenFilteredByProtocol() {
+			final GrpcUuid sessionId = recordSession(stub -> assertThrows(
+				StatusRuntimeException.class,
+				() -> stub.queryOne(GrpcQueryRequest.newBuilder().setQuery("query(invalid(").build())
+			));
+			final GrpcTrafficRecordingCaptureCriteria request = bodiesOf(sessionId)
+				.addType(GrpcTrafficRecordingType.TRAFFIC_RECORDING_SOURCE_QUERY).build();
+			final GrpcTrafficRecord sourceQuery = list(request, NO_LIMIT).getFirst();
+			final GrpcQueryLabel protocol = sourceQuery.getSourceQuery().getLabelsList().stream()
+				.filter(label -> Label.LABEL_SOURCE_TYPE.equals(label.getName()))
+				.findFirst().orElseThrow();
+			final GrpcTrafficRecordingCaptureCriteria byProtocol = request.toBuilder().addLabels(protocol).build();
+			assertEquals(List.of(sourceQuery), list(byProtocol, NO_LIMIT));
+			assertEquals(List.of(sourceQuery), listReversed(byProtocol, NO_LIMIT));
+			assertTrue(listLabelValues(Label.LABEL_SOURCE_TYPE, NO_LIMIT).contains(protocol.getValue()));
+		}
 
 		@Test
 		@DisplayName("Should offer the most frequent names and values first")

@@ -30,6 +30,7 @@ import io.evitadb.api.requestResponse.trafficRecording.MutationContainer;
 import io.evitadb.api.requestResponse.trafficRecording.QueryContainer;
 import io.evitadb.api.requestResponse.trafficRecording.SourceQueryStatisticsContainer;
 import io.evitadb.api.requestResponse.trafficRecording.TrafficRecording;
+import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingWithLabels;
 import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingCaptureRequest.TrafficRecordingType;
 import io.evitadb.api.requestResponse.trafficRecording.TransientTrafficRecording;
 import io.evitadb.dataType.array.CompositeIntArray;
@@ -474,6 +475,9 @@ public class SessionTraffic implements Closeable {
 			this.fetchCount += container.ioFetchCount();
 			this.bytesFetchedTotal += container.ioFetchedSizeBytes();
 		}
+		if (container instanceof TrafficRecordingWithLabels labeledRecording) {
+			this.labels.addAll(Arrays.asList(labeledRecording.labels()));
+		}
 		if (container instanceof QueryContainer queryContainer) {
 			this.queryCounter.incrementAndGet();
 			final UUID sourceQueryId = this.sourceQueryCounterIndex == null ?
@@ -492,7 +496,6 @@ public class SessionTraffic implements Closeable {
 				}
 			}
 
-			this.labels.addAll(Arrays.asList(queryContainer.labels()));
 		} else if (container instanceof MutationContainer) {
 			this.mutationCounter.incrementAndGet();
 		} else if (container instanceof EntityFetchContainer) {

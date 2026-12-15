@@ -60,7 +60,7 @@ public interface GrpcTrafficMutationContainerOrBuilder extends
 
   /**
    * <pre>
-   * The schema mutation operation.
+   * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -69,7 +69,7 @@ public interface GrpcTrafficMutationContainerOrBuilder extends
   boolean hasSchemaMutation();
   /**
    * <pre>
-   * The schema mutation operation.
+   * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -78,12 +78,39 @@ public interface GrpcTrafficMutationContainerOrBuilder extends
   io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation getSchemaMutation();
   /**
    * <pre>
-   * The schema mutation operation.
+   * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
    */
   io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutationOrBuilder getSchemaMutationOrBuilder();
+
+  /**
+   * <pre>
+   * Any other catalog schema mutation operation.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+   * @return Whether the catalogSchemaMutation field is set.
+   */
+  boolean hasCatalogSchemaMutation();
+  /**
+   * <pre>
+   * Any other catalog schema mutation operation.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+   * @return The catalogSchemaMutation.
+   */
+  io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation getCatalogSchemaMutation();
+  /**
+   * <pre>
+   * Any other catalog schema mutation operation.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+   */
+  io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutationOrBuilder getCatalogSchemaMutationOrBuilder();
 
   io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer.MutationCase getMutationCase();
 }

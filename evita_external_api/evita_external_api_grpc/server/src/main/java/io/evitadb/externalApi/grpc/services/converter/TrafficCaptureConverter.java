@@ -27,6 +27,7 @@ import com.google.protobuf.StringValue;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation;
 import io.evitadb.api.requestResponse.mutation.Mutation;
 import io.evitadb.api.requestResponse.schema.mutation.EntitySchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
 import io.evitadb.api.requestResponse.trafficRecording.*;
 import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingCaptureRequest.TrafficRecordingType;
 import io.evitadb.dataType.EvitaDataTypes;
@@ -36,6 +37,7 @@ import io.evitadb.externalApi.grpc.generated.*;
 import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
 import io.evitadb.externalApi.grpc.requestResponse.data.mutation.DelegatingEntityMutationConverter;
 import io.evitadb.externalApi.grpc.requestResponse.schema.mutation.DelegatingEntitySchemaMutationConverter;
+import io.evitadb.externalApi.grpc.requestResponse.schema.mutation.DelegatingLocalCatalogSchemaMutationConverter;
 
 import javax.annotation.Nonnull;
 import java.time.Duration;
@@ -322,9 +324,18 @@ public class TrafficCaptureConverter {
 						.build()
 				);
 			} else if (mutation instanceof EntitySchemaMutation schemaMutation) {
+				// includes creating, renaming and removing a collection, which are catalog schema mutations as well
 				builder.setMutation(
 					GrpcTrafficMutationContainer.newBuilder()
 						.setSchemaMutation(DelegatingEntitySchemaMutationConverter.INSTANCE.convert(schemaMutation))
+						.build()
+				);
+			} else if (mutation instanceof LocalCatalogSchemaMutation catalogSchemaMutation) {
+				builder.setMutation(
+					GrpcTrafficMutationContainer.newBuilder()
+						.setCatalogSchemaMutation(
+							DelegatingLocalCatalogSchemaMutationConverter.INSTANCE.convert(catalogSchemaMutation)
+						)
 						.build()
 				);
 			} else {

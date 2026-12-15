@@ -32,9 +32,12 @@ import com.linecorp.armeria.common.HttpMethod;
 import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.common.stream.ClosedStreamException;
 import com.linecorp.armeria.server.ServiceRequestContext;
+import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.ThreadPoolOptions;
 import io.evitadb.api.exception.InterruptedSessionCallException;
 import io.evitadb.api.file.FileForFetch;
+import io.evitadb.api.requestResponse.cdc.ChangeCatalogCapture;
+import io.evitadb.api.requestResponse.cdc.ChangeCatalogCaptureRequest;
 import io.evitadb.core.Evita;
 import io.evitadb.core.executor.ClientCallableTask;
 import io.evitadb.core.executor.ObservableThreadExecutor;
@@ -42,6 +45,8 @@ import io.evitadb.core.session.EvitaInternalSessionContract;
 import io.evitadb.externalApi.configuration.HeaderOptions;
 import io.evitadb.externalApi.grpc.generated.EvitaServiceGrpc;
 import io.evitadb.externalApi.grpc.generated.EvitaSessionServiceGrpc;
+import io.evitadb.externalApi.grpc.generated.GetMutationsHistoryRequest;
+import io.evitadb.externalApi.grpc.generated.GetMutationsHistoryResponse;
 import io.evitadb.externalApi.grpc.generated.GrpcFullBackupCatalogResponse;
 import io.evitadb.externalApi.grpc.generated.GrpcReadyResponse;
 import io.evitadb.externalApi.grpc.services.interceptors.GlobalExceptionHandlerInterceptor;
@@ -57,6 +62,7 @@ import io.grpc.Status.Code;
 import io.grpc.stub.ServerCalls;
 import lombok.SneakyThrows;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -64,11 +70,14 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nonnull;
+import java.lang.reflect.Proxy;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
+import java.util.stream.Stream;
 
+import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static io.evitadb.test.TestTags.GRPC;
 import static io.evitadb.test.TestTags.SESSION;
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -111,7 +120,7 @@ class GrpcWorkerInterruptionTest implements EvitaTestSupport {
 			ServiceRequestContext.builder(HttpRequest.of(HttpMethod.POST, "/grpc")).build();
 		final CompletableFuture<Thread> workerStarted = new CompletableFuture<>();
 		final Metadata metadata = new Metadata();
-		final RecordingServerCall<GrpcReadyResponse> call = new RecordingServerCall<>(
+		final RecordingServerCall<Empty, GrpcReadyResponse> call = new RecordingServerCall<>(
 			EvitaServiceGrpc.getIsReadyMethod()
 		);
 		final Logger interceptorLogger = (Logger) LoggerFactory.getLogger(GlobalExceptionHandlerInterceptor.class);
@@ -200,7 +209,7 @@ class GrpcWorkerInterruptionTest implements EvitaTestSupport {
 			ServiceRequestContext.builder(HttpRequest.of(HttpMethod.POST, "/grpc")).build();
 		ctx.timeoutNow();
 		ctx.whenRequestCancelling().get(30, SECONDS);
-		final RecordingServerCall<GrpcReadyResponse> call = new RecordingServerCall<>(
+		final RecordingServerCall<Empty, GrpcReadyResponse> call = new RecordingServerCall<>(
 			EvitaServiceGrpc.getIsReadyMethod()
 		);
 		final ServerCall.Listener<Empty> listener = ServerCalls.<Empty, GrpcReadyResponse>asyncUnaryCall(
@@ -236,7 +245,7 @@ class GrpcWorkerInterruptionTest implements EvitaTestSupport {
 		doReturn(backup).when(session).fullBackupCatalog();
 		try (final Evita evita = new Evita(newTestEvitaConfigurationBuilder(paths).build(), true, null, null, false)) {
 			final EvitaSessionService service = new EvitaSessionService(evita, new HeaderOptions(), 30_000);
-			final RecordingServerCall<GrpcFullBackupCatalogResponse> call = new RecordingServerCall<>(
+			final RecordingServerCall<Empty, GrpcFullBackupCatalogResponse> call = new RecordingServerCall<>(
 				EvitaSessionServiceGrpc.getFullBackupCatalogWithProgressMethod()
 			);
 			final ServerCall.Listener<Empty> listener =
@@ -255,6 +264,92 @@ class GrpcWorkerInterruptionTest implements EvitaTestSupport {
 		} finally {
 			backup.cancel();
 			cleanupTestPaths(paths);
+		}
+	}
+
+	@Nested
+	@DisplayName("Mutation history cancellation")
+	class MutationHistoryCancellation {
+
+		/**
+		 * Cancels a call while its worker is pulling from a real history stream.
+		 *
+		 * @throws Exception if the worker does not reach either gate or close the stream
+		 */
+		@Test
+		@DisplayName("should let the history worker close its stream when the client cancels")
+		void shouldLetHistoryWorkerCloseItsStreamWhenClientCancels() throws Exception {
+			final TestPaths paths = createTestPaths("grpc-history-cancellation");
+			final CompletableFuture<Thread> reading = new CompletableFuture<>();
+			final CompletableFuture<Thread> closed = new CompletableFuture<>();
+			final CountDownLatch release = new CountDownLatch(1);
+			final ServiceRequestContext ctx =
+				ServiceRequestContext.builder(HttpRequest.of(HttpMethod.POST, "/grpc")).build();
+			final Metadata metadata = new Metadata();
+			try (final Evita evita = new Evita(
+				newTestEvitaConfigurationBuilder(paths).build(), true, null, null, false
+			)) {
+				evita.defineCatalog(TEST_CATALOG);
+				evita.makeCatalogAlive(TEST_CATALOG);
+				evita.updateCatalog(TEST_CATALOG, session -> {
+					session.defineEntitySchema("Product").updateVia(session);
+				});
+				try (final EvitaSessionContract session = evita.createReadOnlySession(TEST_CATALOG)) {
+					final Stream<ChangeCatalogCapture> history = session.getMutationsHistoryForward(
+						ChangeCatalogCaptureRequest.builder().build()
+					).peek(capture -> pauseHistoryRead(reading, release))
+						.onClose(() -> closed.complete(Thread.currentThread()));
+					final EvitaInternalSessionContract observedSession = (EvitaInternalSessionContract)
+						Proxy.newProxyInstance(
+							EvitaInternalSessionContract.class.getClassLoader(),
+							new Class<?>[]{EvitaInternalSessionContract.class},
+							(proxy, method, args) -> method.getName().equals("getMutationsHistoryForward") ?
+								history : method.invoke(session, args)
+						);
+					final EvitaSessionService service = new EvitaSessionService(evita, new HeaderOptions(), 30_000);
+					final RecordingServerCall<GetMutationsHistoryRequest, GetMutationsHistoryResponse> call =
+						new RecordingServerCall<>(EvitaSessionServiceGrpc.getGetMutationsHistoryForwardMethod());
+					final ServerCall.Listener<GetMutationsHistoryRequest> listener =
+						ServerCalls.<GetMutationsHistoryRequest, GetMutationsHistoryResponse>asyncServerStreamingCall(
+							service::getMutationsHistoryForward
+						).startCall(call, metadata);
+					Context.current().withValues(
+						ServerSessionInterceptor.METADATA, metadata, ServerSessionInterceptor.SESSION, observedSession
+					).run(() -> ctx.run(() -> {
+						listener.onMessage(GetMutationsHistoryRequest.getDefaultInstance());
+						listener.onHalfClose();
+					}));
+					final Thread worker;
+					try {
+						worker = reading.get(30, SECONDS);
+						listener.onCancel();
+						assertFalse(closed.isDone(), "The worker still owns the history stream");
+					} finally {
+						release.countDown();
+					}
+					assertSame(worker, closed.get(30, SECONDS));
+					assertFalse(call.message.isDone());
+				}
+			} finally {
+				release.countDown();
+				cleanupTestPaths(paths);
+			}
+		}
+
+		/**
+		 * Holds the iteration open until the test has fired the transport callback.
+		 *
+		 * @param reading records the worker that is reading the stream
+		 * @param release releases the worker
+		 */
+		private void pauseHistoryRead(@Nonnull CompletableFuture<Thread> reading, @Nonnull CountDownLatch release) {
+			reading.complete(Thread.currentThread());
+			try {
+				assertTrue(release.await(30, SECONDS));
+			} catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+				throw new AssertionError(ex);
+			}
 		}
 	}
 
@@ -317,11 +412,12 @@ class GrpcWorkerInterruptionTest implements EvitaTestSupport {
 	/**
 	 * Captures messages and the status from gRPC's server-call observer.
 	 *
+	 * @param <R> the request message type
 	 * @param <T> the response message type
 	 * @author Jan Novotný, FG Forrest a.s. (c) 2026
 	 */
-	private static class RecordingServerCall<T> extends ServerCall<Empty, T> {
-		private final MethodDescriptor<Empty, T> methodDescriptor;
+	private static class RecordingServerCall<R, T> extends ServerCall<R, T> {
+		private final MethodDescriptor<R, T> methodDescriptor;
 		private final CompletableFuture<T> message = new CompletableFuture<>();
 		private final CompletableFuture<Status> status = new CompletableFuture<>();
 
@@ -330,7 +426,7 @@ class GrpcWorkerInterruptionTest implements EvitaTestSupport {
 		 *
 		 * @param methodDescriptor the gRPC method descriptor
 		 */
-		private RecordingServerCall(@Nonnull MethodDescriptor<Empty, T> methodDescriptor) {
+		private RecordingServerCall(@Nonnull MethodDescriptor<R, T> methodDescriptor) {
 			this.methodDescriptor = methodDescriptor;
 		}
 
@@ -390,7 +486,7 @@ class GrpcWorkerInterruptionTest implements EvitaTestSupport {
 		 */
 		@Nonnull
 		@Override
-		public MethodDescriptor<Empty, T> getMethodDescriptor() {
+		public MethodDescriptor<R, T> getMethodDescriptor() {
 			return this.methodDescriptor;
 		}
 	}

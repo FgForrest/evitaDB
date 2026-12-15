@@ -106,96 +106,99 @@ public final class GrpcTrafficRecording {
       ".externalApi.grpc.generated\032\036google/prot" +
       "obuf/wrappers.proto\032\030GrpcEvitaDataTypes." +
       "proto\032\030GrpcEntityMutation.proto\032\036GrpcEnt" +
-      "itySchemaMutation.proto\"\223\005\n#GrpcTrafficR" +
-      "ecordingCaptureCriteria\022S\n\007content\030\001 \001(\016" +
-      "2B.io.evitadb.externalApi.grpc.generated" +
-      ".GrpcTrafficRecordingContent\022H\n\005since\030\002 " +
-      "\001(\01329.io.evitadb.externalApi.grpc.genera" +
-      "ted.GrpcOffsetDateTime\022;\n\026sinceSessionSe" +
-      "quenceId\030\003 \001(\0132\033.google.protobuf.Int64Va" +
-      "lue\022=\n\030sinceRecordSessionOffset\030\004 \001(\0132\033." +
-      "google.protobuf.Int32Value\022M\n\004type\030\005 \003(\016" +
-      "2?.io.evitadb.externalApi.grpc.generated" +
-      ".GrpcTrafficRecordingType\022B\n\tsessionId\030\006" +
-      " \003(\0132/.io.evitadb.externalApi.grpc.gener" +
-      "ated.GrpcUuid\022;\n\026longerThanMilliseconds\030" +
-      "\007 \001(\0132\033.google.protobuf.Int32Value\022:\n\025fe" +
-      "tchingMoreBytesThan\030\010 \001(\0132\033.google.proto" +
-      "buf.Int32Value\022E\n\006labels\030\t \003(\01325.io.evit" +
-      "adb.externalApi.grpc.generated.GrpcQuery" +
-      "Label\"\331\t\n\021GrpcTrafficRecord\022\034\n\024sessionSe" +
-      "quenceOrder\030\001 \001(\003\022B\n\tsessionId\030\002 \001(\0132/.i" +
+      "itySchemaMutation.proto\032\037GrpcCatalogSche" +
+      "maMutation.proto\"\223\005\n#GrpcTrafficRecordin" +
+      "gCaptureCriteria\022S\n\007content\030\001 \001(\0162B.io.e" +
+      "vitadb.externalApi.grpc.generated.GrpcTr" +
+      "afficRecordingContent\022H\n\005since\030\002 \001(\01329.i" +
       "o.evitadb.externalApi.grpc.generated.Grp" +
-      "cUuid\022\033\n\023recordSessionOffset\030\003 \001(\005\022\033\n\023se" +
-      "ssionRecordsCount\030\004 \001(\005\022M\n\004type\030\005 \001(\0162?." +
+      "cOffsetDateTime\022;\n\026sinceSessionSequenceI" +
+      "d\030\003 \001(\0132\033.google.protobuf.Int64Value\022=\n\030" +
+      "sinceRecordSessionOffset\030\004 \001(\0132\033.google." +
+      "protobuf.Int32Value\022M\n\004type\030\005 \003(\0162?.io.e" +
+      "vitadb.externalApi.grpc.generated.GrpcTr" +
+      "afficRecordingType\022B\n\tsessionId\030\006 \003(\0132/." +
       "io.evitadb.externalApi.grpc.generated.Gr" +
-      "pcTrafficRecordingType\022J\n\007created\030\006 \001(\0132" +
-      "9.io.evitadb.externalApi.grpc.generated." +
-      "GrpcOffsetDateTime\022\036\n\026durationInMillisec" +
-      "onds\030\007 \001(\005\022\032\n\022ioFetchedSizeBytes\030\010 \001(\005\022\024" +
-      "\n\014ioFetchCount\030\t \001(\005\0227\n\021finishedWithErro" +
-      "r\030\n \001(\0132\034.google.protobuf.StringValue\022W\n" +
-      "\010mutation\030e \001(\0132C.io.evitadb.externalApi" +
-      ".grpc.generated.GrpcTrafficMutationConta" +
-      "inerH\000\022Q\n\005query\030f \001(\0132@.io.evitadb.exter" +
-      "nalApi.grpc.generated.GrpcTrafficQueryCo" +
-      "ntainerH\000\022a\n\nenrichment\030g \001(\0132K.io.evita" +
+      "pcUuid\022;\n\026longerThanMilliseconds\030\007 \001(\0132\033" +
+      ".google.protobuf.Int32Value\022:\n\025fetchingM" +
+      "oreBytesThan\030\010 \001(\0132\033.google.protobuf.Int" +
+      "32Value\022E\n\006labels\030\t \003(\01325.io.evitadb.ext" +
+      "ernalApi.grpc.generated.GrpcQueryLabel\"\331" +
+      "\t\n\021GrpcTrafficRecord\022\034\n\024sessionSequenceO" +
+      "rder\030\001 \001(\003\022B\n\tsessionId\030\002 \001(\0132/.io.evita" +
+      "db.externalApi.grpc.generated.GrpcUuid\022\033" +
+      "\n\023recordSessionOffset\030\003 \001(\005\022\033\n\023sessionRe" +
+      "cordsCount\030\004 \001(\005\022M\n\004type\030\005 \001(\0162?.io.evit" +
+      "adb.externalApi.grpc.generated.GrpcTraff" +
+      "icRecordingType\022J\n\007created\030\006 \001(\01329.io.ev" +
+      "itadb.externalApi.grpc.generated.GrpcOff" +
+      "setDateTime\022\036\n\026durationInMilliseconds\030\007 " +
+      "\001(\005\022\032\n\022ioFetchedSizeBytes\030\010 \001(\005\022\024\n\014ioFet" +
+      "chCount\030\t \001(\005\0227\n\021finishedWithError\030\n \001(\013" +
+      "2\034.google.protobuf.StringValue\022W\n\010mutati" +
+      "on\030e \001(\0132C.io.evitadb.externalApi.grpc.g" +
+      "enerated.GrpcTrafficMutationContainerH\000\022" +
+      "Q\n\005query\030f \001(\0132@.io.evitadb.externalApi." +
+      "grpc.generated.GrpcTrafficQueryContainer" +
+      "H\000\022a\n\nenrichment\030g \001(\0132K.io.evitadb.exte" +
+      "rnalApi.grpc.generated.GrpcTrafficEntity" +
+      "EnrichmentContainerH\000\022W\n\005fetch\030h \001(\0132F.i" +
+      "o.evitadb.externalApi.grpc.generated.Grp" +
+      "cTrafficEntityFetchContainerH\000\022_\n\014sessio" +
+      "nClose\030i \001(\0132G.io.evitadb.externalApi.gr" +
+      "pc.generated.GrpcTrafficSessionCloseCont" +
+      "ainerH\000\022_\n\014sessionStart\030j \001(\0132G.io.evita" +
       "db.externalApi.grpc.generated.GrpcTraffi" +
-      "cEntityEnrichmentContainerH\000\022W\n\005fetch\030h " +
-      "\001(\0132F.io.evitadb.externalApi.grpc.genera" +
-      "ted.GrpcTrafficEntityFetchContainerH\000\022_\n" +
-      "\014sessionClose\030i \001(\0132G.io.evitadb.externa" +
-      "lApi.grpc.generated.GrpcTrafficSessionCl" +
-      "oseContainerH\000\022_\n\014sessionStart\030j \001(\0132G.i" +
-      "o.evitadb.externalApi.grpc.generated.Grp" +
-      "cTrafficSessionStartContainerH\000\022]\n\013sourc" +
-      "eQuery\030k \001(\0132F.io.evitadb.externalApi.gr" +
-      "pc.generated.GrpcTrafficSourceQueryConta" +
-      "inerH\000\022q\n\025sourceQueryStatistics\030l \001(\0132P." +
-      "io.evitadb.externalApi.grpc.generated.Gr" +
-      "pcTrafficSourceQueryStatisticsContainerH" +
-      "\000B\006\n\004body\"\332\001\n\034GrpcTrafficMutationContain" +
-      "er\022S\n\016entityMutation\030\001 \001(\01329.io.evitadb." +
-      "externalApi.grpc.generated.GrpcEntityMut" +
-      "ationH\000\022Y\n\016schemaMutation\030\002 \001(\0132?.io.evi" +
-      "tadb.externalApi.grpc.generated.GrpcEnti" +
-      "tySchemaMutationH\000B\n\n\010mutation\"\272\001\n\031GrpcT" +
-      "rafficQueryContainer\022\030\n\020queryDescription" +
-      "\030\001 \001(\t\022\r\n\005query\030\002 \001(\t\022\030\n\020totalRecordCoun" +
-      "t\030\003 \001(\005\022\023\n\013primaryKeys\030\004 \003(\005\022E\n\006labels\030\005" +
-      " \003(\01325.io.evitadb.externalApi.grpc.gener" +
-      "ated.GrpcQueryLabel\"I\n$GrpcTrafficEntity" +
-      "EnrichmentContainer\022\r\n\005query\030\001 \001(\t\022\022\n\npr" +
-      "imaryKey\030\002 \001(\005\"D\n\037GrpcTrafficEntityFetch" +
-      "Container\022\r\n\005query\030\001 \001(\t\022\022\n\nprimaryKey\030\002" +
-      " \001(\005\":\n GrpcTrafficSessionStartContainer" +
-      "\022\026\n\016catalogVersion\030\001 \001(\003\"\274\001\n GrpcTraffic" +
-      "SessionCloseContainer\022\026\n\016catalogVersion\030" +
-      "\001 \001(\003\022\032\n\022trafficRecordCount\030\002 \001(\005\022\022\n\nque" +
-      "ryCount\030\003 \001(\005\022\030\n\020entityFetchCount\030\004 \001(\005\022" +
-      "\025\n\rmutationCount\030\005 \001(\005\022\037\n\027trafficRecords" +
-      "MissedOut\030\006 \001(\005\"\305\001\n\037GrpcTrafficSourceQue" +
-      "ryContainer\022F\n\rsourceQueryId\030\001 \001(\0132/.io." +
-      "evitadb.externalApi.grpc.generated.GrpcU" +
-      "uid\022\023\n\013sourceQuery\030\002 \001(\t\022E\n\006labels\030\003 \003(\013" +
-      "25.io.evitadb.externalApi.grpc.generated" +
-      ".GrpcQueryLabel\"\252\001\n)GrpcTrafficSourceQue" +
-      "ryStatisticsContainer\022F\n\rsourceQueryId\030\001" +
-      " \001(\0132/.io.evitadb.externalApi.grpc.gener" +
-      "ated.GrpcUuid\022\033\n\023returnedRecordCount\030\002 \001" +
-      "(\005\022\030\n\020totalRecordCount\030\003 \001(\005\"-\n\016GrpcQuer" +
-      "yLabel\022\014\n\004name\030\001 \001(\t\022\r\n\005value\030\002 \001(\t*W\n\033G" +
-      "rpcTrafficRecordingContent\022\034\n\030TRAFFIC_RE" +
-      "CORDING_HEADER\020\000\022\032\n\026TRAFFIC_RECORDING_BO" +
-      "DY\020\001*\264\002\n\030GrpcTrafficRecordingType\022#\n\037TRA" +
-      "FFIC_RECORDING_SESSION_START\020\000\022$\n TRAFFI" +
-      "C_RECORDING_SESSION_FINISH\020\001\022\"\n\036TRAFFIC_" +
-      "RECORDING_SOURCE_QUERY\020\002\022-\n)TRAFFIC_RECO" +
-      "RDING_SOURCE_QUERY_STATISTICS\020\003\022\033\n\027TRAFF" +
-      "IC_RECORDING_QUERY\020\004\022\033\n\027TRAFFIC_RECORDIN" +
-      "G_FETCH\020\005\022 \n\034TRAFFIC_RECORDING_ENRICHMEN" +
-      "T\020\006\022\036\n\032TRAFFIC_RECORDING_MUTATION\020\007B\014P\001\252" +
-      "\002\007EvitaDBb\006proto3"
+      "cSessionStartContainerH\000\022]\n\013sourceQuery\030" +
+      "k \001(\0132F.io.evitadb.externalApi.grpc.gene" +
+      "rated.GrpcTrafficSourceQueryContainerH\000\022" +
+      "q\n\025sourceQueryStatistics\030l \001(\0132P.io.evit" +
+      "adb.externalApi.grpc.generated.GrpcTraff" +
+      "icSourceQueryStatisticsContainerH\000B\006\n\004bo" +
+      "dy\"\302\002\n\034GrpcTrafficMutationContainer\022S\n\016e" +
+      "ntityMutation\030\001 \001(\01329.io.evitadb.externa" +
+      "lApi.grpc.generated.GrpcEntityMutationH\000" +
+      "\022Y\n\016schemaMutation\030\002 \001(\0132?.io.evitadb.ex" +
+      "ternalApi.grpc.generated.GrpcEntitySchem" +
+      "aMutationH\000\022f\n\025catalogSchemaMutation\030\003 \001" +
+      "(\0132E.io.evitadb.externalApi.grpc.generat" +
+      "ed.GrpcLocalCatalogSchemaMutationH\000B\n\n\010m" +
+      "utation\"\272\001\n\031GrpcTrafficQueryContainer\022\030\n" +
+      "\020queryDescription\030\001 \001(\t\022\r\n\005query\030\002 \001(\t\022\030" +
+      "\n\020totalRecordCount\030\003 \001(\005\022\023\n\013primaryKeys\030" +
+      "\004 \003(\005\022E\n\006labels\030\005 \003(\01325.io.evitadb.exter" +
+      "nalApi.grpc.generated.GrpcQueryLabel\"I\n$" +
+      "GrpcTrafficEntityEnrichmentContainer\022\r\n\005" +
+      "query\030\001 \001(\t\022\022\n\nprimaryKey\030\002 \001(\005\"D\n\037GrpcT" +
+      "rafficEntityFetchContainer\022\r\n\005query\030\001 \001(" +
+      "\t\022\022\n\nprimaryKey\030\002 \001(\005\":\n GrpcTrafficSess" +
+      "ionStartContainer\022\026\n\016catalogVersion\030\001 \001(" +
+      "\003\"\274\001\n GrpcTrafficSessionCloseContainer\022\026" +
+      "\n\016catalogVersion\030\001 \001(\003\022\032\n\022trafficRecordC" +
+      "ount\030\002 \001(\005\022\022\n\nqueryCount\030\003 \001(\005\022\030\n\020entity" +
+      "FetchCount\030\004 \001(\005\022\025\n\rmutationCount\030\005 \001(\005\022" +
+      "\037\n\027trafficRecordsMissedOut\030\006 \001(\005\"\305\001\n\037Grp" +
+      "cTrafficSourceQueryContainer\022F\n\rsourceQu" +
+      "eryId\030\001 \001(\0132/.io.evitadb.externalApi.grp" +
+      "c.generated.GrpcUuid\022\023\n\013sourceQuery\030\002 \001(" +
+      "\t\022E\n\006labels\030\003 \003(\01325.io.evitadb.externalA" +
+      "pi.grpc.generated.GrpcQueryLabel\"\252\001\n)Grp" +
+      "cTrafficSourceQueryStatisticsContainer\022F" +
+      "\n\rsourceQueryId\030\001 \001(\0132/.io.evitadb.exter" +
+      "nalApi.grpc.generated.GrpcUuid\022\033\n\023return" +
+      "edRecordCount\030\002 \001(\005\022\030\n\020totalRecordCount\030" +
+      "\003 \001(\005\"-\n\016GrpcQueryLabel\022\014\n\004name\030\001 \001(\t\022\r\n" +
+      "\005value\030\002 \001(\t*W\n\033GrpcTrafficRecordingCont" +
+      "ent\022\034\n\030TRAFFIC_RECORDING_HEADER\020\000\022\032\n\026TRA" +
+      "FFIC_RECORDING_BODY\020\001*\264\002\n\030GrpcTrafficRec" +
+      "ordingType\022#\n\037TRAFFIC_RECORDING_SESSION_" +
+      "START\020\000\022$\n TRAFFIC_RECORDING_SESSION_FIN" +
+      "ISH\020\001\022\"\n\036TRAFFIC_RECORDING_SOURCE_QUERY\020" +
+      "\002\022-\n)TRAFFIC_RECORDING_SOURCE_QUERY_STAT" +
+      "ISTICS\020\003\022\033\n\027TRAFFIC_RECORDING_QUERY\020\004\022\033\n" +
+      "\027TRAFFIC_RECORDING_FETCH\020\005\022 \n\034TRAFFIC_RE" +
+      "CORDING_ENRICHMENT\020\006\022\036\n\032TRAFFIC_RECORDIN" +
+      "G_MUTATION\020\007B\014P\001\252\002\007EvitaDBb\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -204,6 +207,7 @@ public final class GrpcTrafficRecording {
           io.evitadb.externalApi.grpc.generated.GrpcEvitaDataTypes.getDescriptor(),
           io.evitadb.externalApi.grpc.generated.GrpcEntityMutationOuterClass.getDescriptor(),
           io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutationOuterClass.getDescriptor(),
+          io.evitadb.externalApi.grpc.generated.GrpcCatalogSchemaMutation.getDescriptor(),
         });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcTrafficRecordingCaptureCriteria_descriptor =
       getDescriptor().getMessageTypes().get(0);
@@ -222,7 +226,7 @@ public final class GrpcTrafficRecording {
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcTrafficMutationContainer_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcTrafficMutationContainer_descriptor,
-        new java.lang.String[] { "EntityMutation", "SchemaMutation", "Mutation", });
+        new java.lang.String[] { "EntityMutation", "SchemaMutation", "CatalogSchemaMutation", "Mutation", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcTrafficQueryContainer_descriptor =
       getDescriptor().getMessageTypes().get(3);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcTrafficQueryContainer_fieldAccessorTable = new
@@ -275,6 +279,7 @@ public final class GrpcTrafficRecording {
     io.evitadb.externalApi.grpc.generated.GrpcEvitaDataTypes.getDescriptor();
     io.evitadb.externalApi.grpc.generated.GrpcEntityMutationOuterClass.getDescriptor();
     io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutationOuterClass.getDescriptor();
+    io.evitadb.externalApi.grpc.generated.GrpcCatalogSchemaMutation.getDescriptor();
   }
 
   // @@protoc_insertion_point(outer_class_scope)
