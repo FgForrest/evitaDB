@@ -96,6 +96,18 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 	}
 
 	/**
+	 * Removes the group of the reference. A reference without a group is left as it is, because the mutation that
+	 * removes a group fails when there is none.
+	 *
+	 * @param referenceBuilder the builder of the reference
+	 */
+	private static void removeGroupIfPresent(@Nonnull ReferenceBuilder referenceBuilder) {
+		if (referenceBuilder.getGroup().isPresent()) {
+			referenceBuilder.removeGroup();
+		}
+	}
+
+	/**
 	 * Return a method implementation that removes the single reference if exists.
 	 *
 	 * @param referenceSchema the reference schema to use
@@ -110,7 +122,7 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 	) {
 		if (returnType.equals(proxyState.getProxyClass())) {
 			return (proxy, theMethod, args, theState, invokeSuper) -> {
-				theState.getReferenceBuilder().removeGroup();
+				removeGroupIfPresent(theState.getReferenceBuilder());
 				return proxy;
 			};
 		} else if (Number.class.isAssignableFrom(returnType)) {
@@ -119,25 +131,24 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 				final Optional<GroupEntityReference> groupRef = referenceBuilder.getGroup();
 				if (groupRef.isPresent()) {
 					referenceBuilder.removeGroup();
-					return true;
-				} else {
-					return false;
-				}
-			};
-		} else if (Boolean.class.isAssignableFrom(returnType)) {
-			return (proxy, theMethod, args, theState, invokeSuper) -> {
-				final ReferenceBuilder referenceBuilder = theState.getReferenceBuilder();
-				final Optional<GroupEntityReference> groupRef = referenceBuilder.getGroup();
-				if (groupRef.isPresent()) {
-					referenceBuilder.removeGroup();
-					return groupRef.get().getPrimaryKey();
+					//noinspection unchecked
+					return EvitaDataTypes.toTargetType(
+						groupRef.get().getPrimaryKey(), (Class<? extends Serializable>) returnType
+					);
 				} else {
 					return null;
 				}
 			};
+		} else if (Boolean.class.equals(returnType) || boolean.class.equals(returnType)) {
+			return (proxy, theMethod, args, theState, invokeSuper) -> {
+				final ReferenceBuilder referenceBuilder = theState.getReferenceBuilder();
+				final boolean groupPresent = referenceBuilder.getGroup().isPresent();
+				removeGroupIfPresent(referenceBuilder);
+				return groupPresent;
+			};
 		} else if (returnType.equals(void.class)) {
 			return (proxy, theMethod, args, theState, invokeSuper) -> {
-				theState.getReferenceBuilder().removeGroup();
+				removeGroupIfPresent(theState.getReferenceBuilder());
 				return null;
 			};
 		} else if (entityRecognizedInReturnType) {
@@ -305,6 +316,10 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 	) {
 		final ReferenceBuilder referenceBuilder = theState.getReferenceBuilder();
 		final SealedEntityProxy referencedEntity = (SealedEntityProxy) args[0];
+		if (referencedEntity == null) {
+			removeGroupIfPresent(referenceBuilder);
+			return;
+		}
 		final EntityContract sealedEntity = referencedEntity.entity();
 		Assert.isTrue(
 			expectedEntityType.equals(sealedEntity.getType()),
@@ -604,7 +619,11 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 		@Nonnull SealedEntityReferenceProxyState theState
 	) {
 		final ReferenceBuilder referenceBuilder = theState.getReferenceBuilder();
-		final Serializable referencedPrimaryKey = Objects.requireNonNull((Serializable) args[0]);
+		final Serializable referencedPrimaryKey = (Serializable) args[0];
+		if (referencedPrimaryKey == null) {
+			removeGroupIfPresent(referenceBuilder);
+			return;
+		}
 		referenceBuilder.setGroup(
 			Objects.requireNonNull(EvitaDataTypes.toTargetType(referencedPrimaryKey, int.class))
 		);
@@ -705,7 +724,11 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 		@Nonnull SealedEntityReferenceProxyState theState
 	) {
 		final ReferenceBuilder referenceBuilder = theState.getReferenceBuilder();
-		final EntityClassifier referencedClassifier = Objects.requireNonNull((EntityClassifier) args[0]);
+		final EntityClassifier referencedClassifier = (EntityClassifier) args[0];
+		if (referencedClassifier == null) {
+			removeGroupIfPresent(referenceBuilder);
+			return;
+		}
 		Assert.isTrue(
 			Objects.equals(expectedEntityType, referencedClassifier.getType()),
 			"Entity type `" + referencedClassifier.getType() + "` in passed argument " +

@@ -403,6 +403,9 @@ public class SetAttributeMethodClassifier extends DirectMethodClassification<Obj
 		);
 		return (proxy, theMethod, args, theState, invokeSuper) -> {
 			final Object[] removedArray = (Object[]) removeLocalizedAttributeAndReturnIt(attributeName, args, theState);
+			if (removedArray == null) {
+				return null;
+			}
 			return Arrays.stream(removedArray).map(it -> EvitaDataTypes.toTargetType((Serializable) it, plainType)).toList();
 		};
 	}
@@ -521,6 +524,9 @@ public class SetAttributeMethodClassifier extends DirectMethodClassification<Obj
 		);
 		return (proxy, theMethod, args, theState, invokeSuper) -> {
 			final Object[] removedArray = (Object[]) removeAttributeAndReturnIt(attributeName, theState);
+			if (removedArray == null) {
+				return null;
+			}
 			return Arrays.stream(removedArray).map(it -> EvitaDataTypes.toTargetType((Serializable) it, plainType)).toList();
 		};
 	}

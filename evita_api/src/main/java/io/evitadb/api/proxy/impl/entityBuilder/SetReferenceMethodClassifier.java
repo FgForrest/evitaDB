@@ -54,6 +54,7 @@ import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.ClassUtils;
 import io.evitadb.utils.Functions;
 import io.evitadb.utils.NumberUtils;
 import io.evitadb.utils.ReflectionLookup;
@@ -1755,6 +1756,9 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 						theState.unregisterReferencedEntityObject(referenceName, referenceKey.primaryKey(), ReferencedObjectType.TARGET);
 					}
 				}
+			} else if (!entityBuilder.getReferences(referenceName, newReferencedPrimaryKey).isEmpty()) {
+				// do nothing the reference is already set - setting it again would drop its attributes and group
+				return;
 			}
 
 			entityBuilder.setReference(
@@ -1958,7 +1962,9 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 					final ReferenceKey referenceKey = singleReference.getReferenceKey();
 					if (singleReference.getReferencedPrimaryKey() == referencedEntity.getPrimaryKeyOrThrowException()) {
 						// just exchange registered object - the set entity and existing reference share same primary key
-						theState.registerReferenceObject(referenceKey, referencedEntity);
+						theState.registerReferencedEntityObject(
+							referenceName, referenceKey.primaryKey(), ReferencedObjectType.TARGET, referencedEntity
+						);
 						return;
 					} else {
 						// remove existing reference and registered object
@@ -2915,6 +2921,16 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 								parsedArguments.predicateIndex().orElse(-1),
 								parsedArguments.predicateType().map(ResolvedParameter::resolvedType).orElse(null),
 								parsedArguments.constantPredicate().orElse(null)
+							);
+						} else if (
+							noDirectlyReferencedEntityRecognized && ClassUtils.isAbstract(method) &&
+								!method.isAnnotationPresent(RemoveWhenExists.class) &&
+								EntityClassifier.class.isAssignableFrom(method.getParameterTypes()[0]) &&
+								(void.class.equals(method.getReturnType()) ||
+									method.getReturnType().equals(proxyState.getProxyClass()))
+						) {
+							return setReferenceByEntityClassifier(
+								proxyState, null, parsedArguments.returnType(), referenceSchema
 							);
 						} else if (resolvedTypeIs(parsedArguments.referencedType(), EntityClassifier.class) && noDirectlyReferencedEntityRecognized) {
 							return setReferenceByEntityClassifier(

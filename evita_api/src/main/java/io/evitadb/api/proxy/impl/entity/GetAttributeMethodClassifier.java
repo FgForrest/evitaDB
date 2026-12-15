@@ -409,6 +409,8 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 							itemType, indexedDecimalPlaces
 						)
 					);
+				} else if (resultWrapper instanceof OptionalProducingOperator) {
+					return resultWrapper.wrap(() -> null);
 				} else {
 					return defaultValueProvider.apply(null);
 				}
@@ -483,6 +485,11 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 							.map(it -> arrayToSet((Object[]) it))
 							.orElse(Collections.emptySet())
 					);
+				} else if (
+					resultWrapper instanceof OptionalProducingOperator &&
+						!sealedEntity.attributeAvailable(cleanAttributeName)
+				) {
+					return resultWrapper.wrap(Collections::emptySet);
 				} else {
 					return sealedEntity.getLocales()
 						.stream()
@@ -556,6 +563,11 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 							.map(it -> List.of((Object[]) it))
 							.orElse(Collections.emptyList())
 					);
+				} else if (
+					resultWrapper instanceof OptionalProducingOperator &&
+						!sealedEntity.attributeAvailable(cleanAttributeName)
+				) {
+					return resultWrapper.wrap(Collections::emptyList);
 				} else {
 					return sealedEntity.getLocales()
 						.stream()
@@ -717,7 +729,7 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 					.map(AttributeValue::value)
 					.orElse(null)
 			);
-			return Arrays.stream(value)
+			return value == null ? Collections.emptySet() : Arrays.stream(value)
 				.map(
 					theValue -> EvitaDataTypes.toTargetType(
 						theValue,
@@ -778,7 +790,7 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 			return Collections.emptySet();
 		}
 
-		return Arrays.stream(value)
+		return value == null ? Collections.emptySet() : Arrays.stream(value)
 			.map(
 				theValue -> EvitaDataTypes.toTargetType(
 					theValue,
@@ -815,7 +827,7 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 					.map(AttributeValue::value)
 					.orElse(null)
 			);
-			return Arrays.stream(value)
+			return value == null ? Collections.emptyList() : Arrays.stream(value)
 				.map(
 					theValue -> EvitaDataTypes.toTargetType(
 						theValue,
@@ -876,7 +888,7 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 			return Collections.emptyList();
 		}
 
-		return Arrays.stream(value)
+		return value == null ? Collections.emptyList() : Arrays.stream(value)
 			.map(
 				theValue -> EvitaDataTypes.toTargetType(
 					theValue,
@@ -905,16 +917,13 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull UnaryOperator<Serializable> defaultValueProvider
 	) {
 		if (entity.attributeAvailable(attributeName)) {
-			//noinspection unchecked
-			return Enum.valueOf(
-				parameterType,
-				(String) defaultValueProvider.apply(
-					entity.getAttributeValue(attributeName)
-						.filter(Droppable::exists)
-						.map(AttributeValue::value)
-						.orElse(null)
-				)
+			final String enumName = (String) defaultValueProvider.apply(
+				entity.getAttributeValue(attributeName)
+					.filter(Droppable::exists)
+					.map(AttributeValue::value)
+					.orElse(null)
 			);
+			return enumName == null ? null : Enum.valueOf(parameterType, enumName);
 		} else {
 			return (Enum<?>) defaultValueProvider.apply(null);
 		}
@@ -944,19 +953,16 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 					"it could be localized to multiple locales, and none or multiple locales was requested when fetching the entity!"
 			);
 		} else if (locale != null && entity.attributeAvailable(attributeName, locale)) {
-			//noinspection unchecked
-			return Enum.valueOf(
-				parameterType,
-				(String) defaultValueProvider.apply(
-					entity.getAttributeValue(
-							attributeName,
-							locale
-						)
-						.filter(Droppable::exists)
-						.map(AttributeValue::value)
-						.orElse(null)
-				)
+			final String enumName = (String) defaultValueProvider.apply(
+				entity.getAttributeValue(
+						attributeName,
+						locale
+					)
+					.filter(Droppable::exists)
+					.map(AttributeValue::value)
+					.orElse(null)
 			);
+			return enumName == null ? null : Enum.valueOf(parameterType, enumName);
 		} else {
 			return (Enum<?>) defaultValueProvider.apply(null);
 		}

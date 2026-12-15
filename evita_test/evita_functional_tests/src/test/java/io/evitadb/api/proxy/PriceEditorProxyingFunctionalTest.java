@@ -1,0 +1,494 @@
+/*
+ *
+ *                         _ _        ____  ____
+ *               _____   _(_) |_ __ _|  _ \| __ )
+ *              / _ \ \ / / | __/ _` | | | |  _ \
+ *             |  __/\ V /| | || (_| | |_| | |_) |
+ *              \___| \_/ |_|\__\__,_|____/|____/
+ *
+ *   Copyright (c) 2026
+ *
+ *   Licensed under the Business Source License, Version 1.1 (the "License");
+ *   you may not use this file except in compliance with the License.
+ *   You may obtain a copy of the License at
+ *
+ *   https://github.com/FgForrest/evitaDB/blob/master/LICENSE
+ *
+ *   Unless required by applicable law or agreed to in writing, software
+ *   distributed under the License is distributed on an "AS IS" BASIS,
+ *   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *   See the License for the specific language governing permissions and
+ *   limitations under the License.
+ */
+
+package io.evitadb.api.proxy;
+
+import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.requestResponse.data.EntityClassifier;
+import io.evitadb.api.requestResponse.data.InstanceEditor;
+import io.evitadb.api.requestResponse.data.PriceContract;
+import io.evitadb.api.requestResponse.data.SealedEntity;
+import io.evitadb.api.requestResponse.data.SealedInstance;
+import io.evitadb.api.requestResponse.data.annotation.EntityRef;
+import io.evitadb.api.requestResponse.data.annotation.Price;
+import io.evitadb.api.requestResponse.data.annotation.RemoveWhenExists;
+import io.evitadb.api.requestResponse.data.structure.Price.PriceKey;
+import io.evitadb.core.Evita;
+import io.evitadb.dataType.DateTimeRange;
+import io.evitadb.test.annotation.DataSet;
+import io.evitadb.test.annotation.UseDataSet;
+import io.evitadb.test.extension.EvitaParameterResolver;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+
+import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
+import java.math.BigDecimal;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Currency;
+import java.util.List;
+import java.util.function.Consumer;
+
+import static io.evitadb.api.query.QueryConstraints.entityFetchAllContent;
+import static io.evitadb.test.TestConstants.TEST_CATALOG;
+import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.PRICE;
+import static io.evitadb.test.TestTags.PROXY;
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Verifies what is stored when prices of an entity are written through a custom editor contract: rewriting all the
+ * prices at once, setting a price from method arguments and removing prices both from a stored entity and from an
+ * entity that was not stored yet.
+ *
+ * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
+ */
+@DisplayName("Entity editor proxy writing prices")
+@ExtendWith(EvitaParameterResolver.class)
+@Tag(CONTRACT)
+@Tag(PROXY)
+@Tag(PRICE)
+class PriceEditorProxyingFunctionalTest {
+	private static final String PRICE_EDITOR_DATA_SET = "priceEditorDataSet";
+	private static final String PRODUCT = "product";
+	private static final String BASIC = "basic";
+	private static final String VIP = "vip";
+	private static final String DISCOUNT = "discount";
+	private static final Currency EUR = Currency.getInstance("EUR");
+	private static final Currency CZK = Currency.getInstance("CZK");
+
+	/**
+	 * Defines the schema of the product. Every test creates its own product.
+	 *
+	 * @param evita the evitaDB instance
+	 */
+	@DataSet(value = PRICE_EDITOR_DATA_SET, destroyAfterClass = true, readOnly = false)
+	void setUp(Evita evita) {
+		evita.updateCatalog(
+			TEST_CATALOG,
+			session -> {
+				session.defineEntitySchema(PRODUCT)
+					.withoutGeneratedPrimaryKey()
+					.withPriceInCurrency(EUR, CZK)
+					.updateVia(session);
+			}
+		);
+	}
+
+	@Nested
+	@DisplayName("Setting prices")
+	class SettersTest {
+
+		@Test
+		@UseDataSet(PRICE_EDITOR_DATA_SET)
+		@DisplayName("should rewrite all prices of a stored product")
+		void shouldRewriteAllPricesOfStoredProduct(Evita evita) {
+			final SealedEntity byList = editProduct(
+				evita, 1,
+				editor -> assertSame(
+					editor, editor.setAllPricesAsList(List.of(price(1, BASIC, EUR, "10"), price(9, VIP, EUR, "90")))
+				)
+			);
+			final SealedEntity byArray = editProduct(
+				evita, 2,
+				editor -> editor.setAllPricesAsArray(price(1, BASIC, EUR, "10"), price(9, VIP, EUR, "90"))
+			);
+			final SealedEntity byEmptyList = editProduct(evita, 3, editor -> editor.setAllPricesAsList(List.of()));
+
+			assertAll(
+				() -> assertEquals(List.of("1:basic:EUR:10", "9:vip:EUR:90"), describePrices(byList)),
+				() -> assertEquals(List.of("1:basic:EUR:10", "9:vip:EUR:90"), describePrices(byArray)),
+				() -> assertEquals(List.of(), describePrices(byEmptyList))
+			);
+		}
+
+		@Test
+		@UseDataSet(PRICE_EDITOR_DATA_SET)
+		@DisplayName("should add or update a single price and keep the others")
+		void shouldAddOrUpdateSinglePrice(Evita evita) {
+			final SealedEntity product = editProduct(
+				evita, 11,
+				editor -> {
+					// the first one updates the price stored under the same key, the others are new
+					editor.setPrice(price(1, BASIC, EUR, "11"));
+					editor.setDiscountPrice(
+						new BigDecimal("40"), new BigDecimal("48.4"), new BigDecimal("21"), "EUR", 4, null, 100
+					);
+					editor.setPrice(
+						new BigDecimal("50"), new BigDecimal("60.5"), new BigDecimal("21"), VIP, CZK, 5
+					);
+				}
+			);
+
+			final PriceContract fromArguments = product.getPrice(4, DISCOUNT, EUR).orElseThrow();
+			assertAll(
+				() -> assertEquals(
+					List.of(
+						"1:basic:EUR:11", "2:vip:EUR:20", "3:basic:CZK:30", "4:discount:EUR:40", "5:vip:CZK:50"
+					),
+					describePrices(product)
+				),
+				() -> assertEquals(new BigDecimal("48.4"), fromArguments.priceWithTax()),
+				() -> assertEquals(new BigDecimal("21"), fromArguments.taxRate()),
+				() -> assertEquals(100, fromArguments.innerRecordId()),
+				() -> assertNull(fromArguments.validity()),
+				() -> assertTrue(fromArguments.indexed())
+			);
+		}
+	}
+
+	@Nested
+	@DisplayName("Removing prices")
+	class RemovalTest {
+
+		@Test
+		@UseDataSet(PRICE_EDITOR_DATA_SET)
+		@DisplayName("should return the removed prices of a product that was not stored yet")
+		void shouldReturnRemovedPricesOfNewProduct(Evita evita) {
+			evita.updateCatalog(
+				TEST_CATALOG,
+				session -> {
+					final PriceContract price = price(1, BASIC, EUR, "10");
+					final ProductEditor editor = session.createNewEntity(ProductEditor.class, 21);
+
+					editor.setPrice(price);
+					assertTrue(editor.removeAllPrices());
+					assertFalse(editor.removeAllPrices());
+					editor.setPrice(price);
+					assertEquals(
+						List.of(price.priceKey()),
+						editor.removeAllPricesAndReturnTheirCollection().stream().map(PriceContract::priceKey).toList()
+					);
+					editor.setPrice(price);
+					assertEquals(
+						List.of(price.priceKey()),
+						Arrays.stream(editor.removeAllPricesAndReturnThem()).map(PriceContract::priceKey).toList()
+					);
+					editor.setPrice(price);
+					assertArrayEquals(new int[]{1}, editor.removeAllPricesAndReturnTheirIds());
+					editor.setPrice(price);
+					assertArrayEquals(
+						new PriceKey[]{price.priceKey()}, editor.removeAllPricesAndReturnTheirPriceKeys()
+					);
+
+					editor.upsertVia(session);
+					assertEquals(List.of(), describePrices(fetchProduct(session, 21)));
+				}
+			);
+		}
+
+		@Test
+		@UseDataSet(PRICE_EDITOR_DATA_SET)
+		@DisplayName("should remove prices in the passed currency")
+		void shouldRemovePricesByCurrency(Evita evita) {
+			final SealedEntity product = editProduct(evita, 31, editor -> editor.removePricesByCurrency(EUR));
+
+			assertEquals(List.of("3:basic:CZK:30"), describePrices(product));
+		}
+
+		@Test
+		@UseDataSet(PRICE_EDITOR_DATA_SET)
+		@DisplayName("should tell whether the price was removed and do nothing when the product has no such price")
+		void shouldTellWhetherPriceWasRemoved(Evita evita) {
+			final SealedEntity product = editProduct(
+				evita, 41,
+				editor -> {
+					// the same id and currency, but a price list the product has no price in
+					assertFalse(editor.removePrice(price(1, VIP, EUR, "10")));
+					assertNull(editor.removePriceAndReturnIt(1, VIP, EUR));
+
+					assertTrue(editor.removePrice(price(1, BASIC, EUR, "10")));
+					final PriceContract removedPrice = editor.removePriceAndReturnIt(2, VIP, EUR);
+					assertNotNull(removedPrice);
+					assertEquals(new BigDecimal("20"), removedPrice.priceWithoutTax());
+				}
+			);
+
+			assertEquals(List.of("3:basic:CZK:30"), describePrices(product));
+		}
+	}
+
+	/**
+	 * Stores a product with three prices - 1 (basic, EUR, 10), 2 (vip, EUR, 20) and 3 (basic, CZK, 30), edits it and
+	 * returns the stored product.
+	 *
+	 * @param evita     the evitaDB instance
+	 * @param productId the primary key of the product
+	 * @param edit      the modification made through the editor
+	 * @return the product as stored in the database
+	 */
+	@Nonnull
+	private static SealedEntity editProduct(
+		@Nonnull Evita evita,
+		int productId,
+		@Nonnull Consumer<ProductEditor> edit
+	) {
+		return evita.updateCatalog(
+			TEST_CATALOG,
+			session -> {
+				session.createNewEntity(PRODUCT, productId)
+					.setPrice(price(1, BASIC, EUR, "10"))
+					.setPrice(price(2, VIP, EUR, "20"))
+					.setPrice(price(3, BASIC, CZK, "30"))
+					.upsertVia(session);
+				final ProductEditor editor = session.getEntity(SealedProduct.class, productId, entityFetchAllContent())
+					.orElseThrow()
+					.openForWrite();
+				edit.accept(editor);
+				editor.upsertVia(session);
+				return fetchProduct(session, productId);
+			}
+		);
+	}
+
+	/**
+	 * Creates a price without tax.
+	 *
+	 * @param priceId   the external id of the price
+	 * @param priceList the price list
+	 * @param currency  the currency
+	 * @param amount    the amount
+	 * @return the price
+	 */
+	@Nonnull
+	private static PriceContract price(
+		int priceId,
+		@Nonnull String priceList,
+		@Nonnull Currency currency,
+		@Nonnull String amount
+	) {
+		final BigDecimal price = new BigDecimal(amount);
+		return new io.evitadb.api.requestResponse.data.structure.Price(
+			priceId, priceList, currency, null, price, BigDecimal.ZERO, price, null, true
+		);
+	}
+
+	/**
+	 * Reads the stored product without any proxy.
+	 *
+	 * @param session   the session to read from
+	 * @param productId the primary key of the product
+	 * @return the stored product
+	 */
+	@Nonnull
+	private static SealedEntity fetchProduct(@Nonnull EvitaSessionContract session, int productId) {
+		return session.getEntity(PRODUCT, productId, entityFetchAllContent()).orElseThrow();
+	}
+
+	/**
+	 * Describes the prices of the product by their id, price list, currency and amount without tax.
+	 *
+	 * @param product the stored product
+	 * @return ordered descriptions of the prices
+	 */
+	@Nonnull
+	private static List<String> describePrices(@Nonnull SealedEntity product) {
+		return product.getPrices()
+			.stream()
+			.map(
+				it -> it.priceId() + ":" + it.priceList() + ":" + it.currency().getCurrencyCode() + ":" +
+					it.priceWithoutTax().toPlainString()
+			)
+			.sorted()
+			.toList();
+	}
+
+	/**
+	 * Read contract of the product.
+	 */
+	@EntityRef(PRODUCT)
+	public interface Product extends EntityClassifier {
+	}
+
+	/**
+	 * Stored product that can be opened for write.
+	 */
+	public interface SealedProduct extends Product, SealedInstance<Product, ProductEditor> {
+	}
+
+	/**
+	 * Write contract of the product.
+	 */
+	public interface ProductEditor extends Product, InstanceEditor<Product> {
+
+		/**
+		 * Adds or updates the price.
+		 *
+		 * @param price the price
+		 */
+		@Price
+		void setPrice(@Nonnull PriceContract price);
+
+		/**
+		 * Adds or updates the price composed of the arguments.
+		 *
+		 * @param priceWithoutTax the amount without tax
+		 * @param priceWithTax the amount with tax
+		 * @param taxRate the tax rate
+		 * @param priceList the price list
+		 * @param currency the currency
+		 * @param priceId the external id of the price
+		 */
+		@Price
+		void setPrice(
+			@Nonnull BigDecimal priceWithoutTax,
+			@Nonnull BigDecimal priceWithTax,
+			@Nonnull BigDecimal taxRate,
+			@Nonnull String priceList,
+			@Nonnull Currency currency,
+			int priceId
+		);
+
+		/**
+		 * Adds or updates the price in the discount price list composed of the arguments.
+		 *
+		 * @param priceWithoutTax the amount without tax
+		 * @param priceWithTax the amount with tax
+		 * @param taxRate the tax rate
+		 * @param currencyCode the ISO code of the currency
+		 * @param priceId the external id of the price
+		 * @param validIn the validity of the price, null when unlimited
+		 * @param innerRecordId the inner record id, null when there is none
+		 */
+		@Price(priceList = DISCOUNT)
+		void setDiscountPrice(
+			@Nonnull BigDecimal priceWithoutTax,
+			@Nonnull BigDecimal priceWithTax,
+			@Nonnull BigDecimal taxRate,
+			@Nonnull String currencyCode,
+			int priceId,
+			@Nullable DateTimeRange validIn,
+			@Nullable Integer innerRecordId
+		);
+
+		/**
+		 * Rewrites all prices.
+		 *
+		 * @param allPrices the prices the product should have
+		 * @return the editor itself
+		 */
+		@Price
+		@Nonnull
+		ProductEditor setAllPricesAsList(@Nonnull List<PriceContract> allPrices);
+
+		/**
+		 * Rewrites all prices and returns nothing.
+		 *
+		 * @param allPrices the prices the product should have
+		 */
+		@Price
+		void setAllPricesAsArray(PriceContract... allPrices);
+
+		/**
+		 * Removes all prices and returns true when there were any.
+		 *
+		 * @return true when a price was removed
+		 */
+		@Price
+		@RemoveWhenExists
+		boolean removeAllPrices();
+
+		/**
+		 * Removes all prices and returns them as a collection.
+		 *
+		 * @return the removed prices
+		 */
+		@Price
+		@RemoveWhenExists
+		@Nonnull
+		Collection<PriceContract> removeAllPricesAndReturnTheirCollection();
+
+		/**
+		 * Removes all prices and returns them as an array.
+		 *
+		 * @return the removed prices
+		 */
+		@Price
+		@RemoveWhenExists
+		@Nonnull
+		PriceContract[] removeAllPricesAndReturnThem();
+
+		/**
+		 * Removes all prices and returns their external ids.
+		 *
+		 * @return the ids of the removed prices
+		 */
+		@Price
+		@RemoveWhenExists
+		@Nonnull
+		int[] removeAllPricesAndReturnTheirIds();
+
+		/**
+		 * Removes all prices and returns their business keys.
+		 *
+		 * @return the business keys of the removed prices
+		 */
+		@Price
+		@RemoveWhenExists
+		@Nonnull
+		PriceKey[] removeAllPricesAndReturnTheirPriceKeys();
+
+		/**
+		 * Removes all prices in the currency.
+		 *
+		 * @param currency the currency
+		 */
+		@Price
+		@RemoveWhenExists
+		void removePricesByCurrency(@Nonnull Currency currency);
+
+		/**
+		 * Removes the price with the same business key and returns true when there was any.
+		 *
+		 * @param price the price
+		 * @return true when a price was removed
+		 */
+		@Price
+		@RemoveWhenExists
+		boolean removePrice(@Nonnull PriceContract price);
+
+		/**
+		 * Removes the price of the passed business key and returns it.
+		 *
+		 * @param priceId the external id of the price
+		 * @param priceList the price list
+		 * @param currency the currency
+		 * @return the removed value, or null when there was none
+		 */
+		@Price
+		@RemoveWhenExists
+		@Nullable
+		PriceContract removePriceAndReturnIt(int priceId, @Nonnull String priceList, @Nonnull Currency currency);
+	}
+}

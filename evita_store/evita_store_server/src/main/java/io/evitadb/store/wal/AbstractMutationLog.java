@@ -709,11 +709,16 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 				transactionSize = input.simpleIntRead();
 				cumulativeChecksum.update(transactionSize);
 				final int debugTxSize = transactionSize;
+				// A transaction starts with the record of its `TransactionMutation`, and no record is shorter than its
+				// overhead. What follows the last transaction can be the trailer of a rotation that did not get to
+				// creating the next file, and a file starting with a low version makes it look like a transaction that
+				// fits: the checksums are off and accept anything, or the version is 12 and the trailer verifies.
 				Assert.isPremiseValid(
-					transactionSize > 0,
+					transactionSize > StorageRecord.OVERHEAD_SIZE,
 					() -> new WriteAheadLogCorruptedException(walKind,
-						"Transaction size must be greater than zero, but is " + debugTxSize + "!",
-						"Transaction size must be greater than zero!"
+						"Transaction size must be greater than " + StorageRecord.OVERHEAD_SIZE + ", but is " +
+							debugTxSize + "!",
+						"Transaction size is too small!"
 					)
 				);
 				// Full transaction size includes: 4 (length prefix) + content

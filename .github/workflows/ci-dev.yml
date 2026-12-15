@@ -132,6 +132,9 @@ jobs:
       uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
       with:
         token: ${{ secrets.CODECOV_TOKEN }}
+        # `jacoco:report-aggregate` leaves a report in every module, only this one covers what jacoco/pom.xml defines
+        files: jacoco/target/site/jacoco-aggregate/jacoco.xml
+        disable_search: true
 
     # Optional: Uploads the full dependency graph to GitHub to improve the quality of Dependabot alerts this repository can receive
     - name: Update dependency graph
