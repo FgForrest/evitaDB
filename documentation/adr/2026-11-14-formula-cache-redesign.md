@@ -1,7 +1,7 @@
 ---
 title: Reuse formula results by declared value identity, inject complete tuples at execution, and disable the owning cache on a verified mismatch
 date: 2026-11-14
-updated: 2026-12-14 17:33
+updated: 2026-12-15 16:24
 status: accepted
 kind: refactor
 issues: [37]
@@ -66,6 +66,33 @@ that would never reach the cache. Marker interfaces protected structure that sub
 | Purge on each commit; maintain a reverse invalidation index | Reclaims dead entries immediately | **Rejected because** a purge discards unaffected operands' entries and adds cache work to the write path; a reverse index adds shared bookkeeping on every store. Expiry and weighted eviction reclaim unused entries. Revisit with measured dead retained weight. |
 | Allow-list source/bytecode guards | Fails on unapproved structural sites | **Rejected because** harmless refactors break the list and an added list entry can clear a failure without proving behavior. Keep abstract identity contracts, runtime class-id checks, field-driven contract fixtures and counterfactual behavioral tests. |
 | Deprecate obsolete cache options for one release | Preserves builder source compatibility temporarily | **Rejected because** the owner chose one configuration break instead of accepted-but-ignored options followed by another removal. The three anteroom options are removed; strict YAML rejects them and non-strict YAML warns and ignores them. |
+
+- **Replace oversized keys with a 128-bit digest.** **Rejected because** a finite hash would decide equality
+  for distinct inputs that collide. Revisit compact keys at factories that can supply an exact, proven-fresh selector.
+- **Reuse a planned tree or its selected-index recipe.** **Rejected because** literals and nested results select
+  indexes and fold branches, retained trees keep query state, and hits skip planning accounting. Full-value and
+  catalog-generation keys limit reuse. Measure cheaper translation and pure validation or schema resolution first.
+- **Gate verification on predicted body use.** **Rejected because** it skipped required-order fallbacks above
+  the body cap and mistook segment content registration for body sorting. Keeping folded empty delegates changed
+  the forced route. Revisit with coverage of required fallbacks and actual body use under the ordinary optimizer.
+- **Change zero-budget semantics or keep a primitive budget.** **Rejected because** a zero default removes
+  the GraphQL document cache's only off switch and rejecting formula zero splits the contracts. A Jackson creator
+  adds a dependency to `evita_api`, a server mix-in splits null handling by loader, a negative sentinel breaks
+  explicit `null`, and dropping `enabled` breaks configs. Revisit with consistent loaders and a compatible migration.
+- **Keep request-decorated entity bodies.** **Rejected because** entity visibility and requested projections
+  require their own rules. If fetch cost warrants a cache, first verify that file identity and offset identify
+  immutable decoded storage parts across the file lifecycle and formats in `evita_store`.
+- **Use weak keys or soft values.** **Rejected because** `Caffeine.weakKeys()` compares references and
+  `Caffeine.softValues()` reclaims under GC pressure. Revisit with value equality and predictable weighted retention.
+- **Load recursively through a cache mapping function.** **Rejected because** computing a parent can admit its
+  children into the same cache, which the mapping function forbids. `FormulaCacheSupervisor.lookup()` and `admit()`
+  separate lookup and publication. Revisit future-valued loading (#226) if duplicate work warrants it and
+  single-threaded depth-first evaluation, complete keys and completion on every exit guarantee strict-subtree waits.
+- **Evict only the mismatching key or disable only the reporting class.** **Rejected because** other keys can
+  carry the same bad identity and a descendant can be the source under another holder. Revisit narrower shutdown
+  once the detector can locate the defective identity and contain every affected entry.
+- **Purge on catalog replace or drop.** **Rejected because** idle expiry can reclaim those entries without a
+  catalog ID per value, a full scan or a lifecycle hook. Revisit if those entries depress hit rate beyond idle expiry.
 
 ## Decision
 
@@ -163,14 +190,22 @@ not benchmarks; the measurements follow below.
 
 **Conditions.** A production e-commerce catalog (4.2 GiB on disk, written by the previous release) restored from a
 backup, and 132,848 recorded read queries in 160 shapes replayed against it on one thread. Timing passes ran as JMH
-single shots, one JVM per pass, with arms alternated; the correctness census ran both of its arms in one JVM. 4,700
-recorded queries (3.4 %) are excluded because the recorder of the previous release did not keep reference aliases.
+single shots, one JVM per pass, with arms alternated. The correctness census ran both arms in one JVM.
 The harness is a local one-off measurement branch, not part of the repository.
+The 2026.2.21-compatible decoder read all segments (384,337 records across 121,576 sessions) after 2026.2.0
+failed in `FilterBySerializer`. The replay skipped 18 fetches lacking primary keys and 3,619 enrichments lacking
+original entity state. The restored catalog reached `ALIVE` in about 76 s in the setup smoke run.
+
+Plain EvitaQL lost values in 7,186 of 137,548 decoded queries, with overlapping counts of 5 losing typed decimals
+in `attributeBetween`, 2 losing fractional `OffsetDateTime` in a greater-than-or-equal bound and 7,184 losing it in
+`attributeInRange`. A typed TSV sidecar restored equality for all queries before exclusions. All 176,901 decoded
+reference-content constraints lacked aliases, and 51,421 conflicting sibling pairs led to 4,700 exclusions (3.4 %).
 
 **Correctness.** In the census, cost floor 10,000 and scalar bitmap kernels, the arm with the cache off and the arm
 with every hit recomputed (`verifyOneHitIn = 1`) answered all 132,848 queries without a failure and returned the
 same ordered primary keys and total counts; complete responses were not compared. 12,414 hits were verified against
-their recomputation with 0 mismatches; the cache held 11,451 entries and evicted none.
+their recomputation with 0 mismatches. The cache admitted 11,451 entries, evicted none and counted 12,459 prefetch
+bypasses as events. The cache-off probe observed 12,830 opaque-key computations out of 6,027,494 computations.
 
 **Cross-query cache.** Alternating series, two passes per arm, `verifyOneHitIn = 1000`:
 
@@ -181,11 +216,19 @@ their recomputation with 0 mismatches; the cache held 11,451 entries and evicted
 | cost floor 0 | 114.2 s | 117.4 s | 106,696 |
 
 The two uncached passes differ by 3 %, so the cache is about 3 to 5 % faster on this traffic, at the edge of the
-noise. By its own size accounting it held 874 MB at floor 10,000 and 882 MB at floor 0, against a cap of about
+noise. The cache charged 874 MB at floor 10,000 and 882 MB for 12,386 entries at floor 0, against a cap of about
 6 GB; one pass lasts two minutes, so neither the cap nor the inactivity drop engaged. An earlier series of seven
 passes was confounded by a disturbed first pass and drift with run order, and is not used. A JFR profile of an
 uncached pass puts formula computation at 12 to 18 % of query CPU and decoding of reference storage parts during
 entity fetch at 42 %, which bounds what any formula cache can gain on this traffic.
+
+**Weight calibration.** For one side-key graph measured at 7,408 bytes with JOL, the 48-byte unit charged
+5,064 bytes. The 128-byte unit in `CachedResultWeigher.baseCharge()` charges 13,304 bytes for that graph.
+
+**Repeat work by query.** In the cache-off replay, 18,884 queries (14.2 %) repeated a key, with per-query repeat
+shares of 0 at p50, 0.05 % at p90, 1.5 % at p99 and 8.5 % at max. The 3,535 queries at or above 1 % spent
+227 ms on repeat work across 15.5 s, and the shape with the most repeat time spent 211 ms of 18.5 s (1.14 %).
+The exclusive repeat timings include constants and use the uninstrumented 121 s pass for total query time.
 
 **Declared keys against hash identity.** The branch with the cache off against its parent on `dev`
 (`97d877ca77`), one thread, order A B B A A B:
@@ -249,11 +292,11 @@ See [admitting-arm price ordering](2026-12-08-price-sorting-by-admitting-filter-
   fallback can evaluate both operands and still subtract to empty. A shared descendant can also be evaluated
   through a different parent.
 
-**Two prefetch divergences remain open.** #2177 is an internal error for a prefetched plan narrowed to a partition
-after a raise to partitioning. A symptom of #1951 drops entities on the prefetch route when a locale is below
-`or`. Queries of these shapes can reach the divergences through a globally unique lookup next to the key set or
-through data volume. A query of either shape that sets both `VERIFY_ALTERNATIVE_INDEX_RESULTS` and
-`PREFER_PREFETCHING` fails until that divergence is fixed.
+**Prefetch divergence #1951 remains open.** PR #2190 fixed #2177 by checking the matched partitions when discovery
+is available in `PrefetchFormulaVisitor.hasNoVirtualPartition()`. A locale below `or` can still drop entities on the
+prefetch route via a globally unique lookup next to the key set or through data volume. Comparing those routes with
+`VERIFY_ALTERNATIVE_INDEX_RESULTS` and `PREFER_PREFETCHING` exposes the difference. A query of that shape with both
+flags fails until the divergence is fixed.
 
 **Query-scoped result sharing: measured and declined.** Per-instance memoization and plan deduplication exist;
 there is no additional table sharing results across separately built trees. A measurement-only counter on the
@@ -298,9 +341,18 @@ node accounting and may omit work subsequently requested below it; it is not a m
 Sampling can reuse existing query memos and cannot retract injected results in other queries already in progress.
 
 **Not done:** coarse index-id keys for wide lookup results; a planner cache peek before choosing prefetch;
-replay counters for prefetch choice, warm index paths and storage read/deserialization time; per-class probe events. A referenced-type index ID alone is unsound for a whole `referenceHaving`: changes in
-reduced indexes or referenced/group collections need not change that ID. Any composite coarse identity needs its
-own freshness proof. Existing direct and named derived producer tokens do not implement that postponed proposal.
+replay counters for prefetch choice, warm index paths and storage read/deserialization time; per-class probe events.
+A referenced-type index ID alone is unsound for a whole `referenceHaving`: changes in reduced indexes or
+referenced/group collections need not change that ID. Direct and named derived producer tokens leave this open.
+
+**Coarse-key acceptance.** Test owner-locale and target/group-only reference writes, filter bound and bucket changes,
+clock crossings without range-owner writes, facet group moves, price changes with equal membership and hierarchy
+filter changes with stable topology. Use the producing factory's owner tokens, exact selector and bounded
+dependencies, keeping unbounded shapes query-local. `FormulaKey.of()` propagates child refusal through an owner wrapper.
+
+**Fractional YAML budgets.** The Jackson mapper in `EvitaServer.parseConfiguration()` truncates `0.4` and
+`-0.5` to zero before `CacheOptions` validates the budget. A stricter rule belongs in the general numeric
+configuration policy because the coercion applies across options.
 
 The measurement obligation also covers interleaved no-cache/default-floor/zero-floor/100,000-floor arms, read-only
 and commit-stream runs, on a production corpus and never on the demo dataset. The baseline for the cache comparison
@@ -311,8 +363,10 @@ payload sizes, refusal causes, duplicate work, eviction/dead retained weight, qu
 cost. The replay above covers the read-only, single-thread part of this obligation: interleaved no-cache, default
 floor and zero floor arms, a verify-every-hit arm, the disabled path against `dev` and wide `referenceHaving`
 planning. Not covered: commit-stream runs, concurrency, throughput, latency distributions, a clean 100,000-floor
-arm, and eviction or dead retained weight over a long run. **Decided 2026-11-16: the cache ships disabled by
-default.**
+arm, and eviction or dead retained weight over a long run. For #226, use `TrafficRecording.created()` and
+`durationInMilliseconds()` to estimate overlap between equal query shapes in the recording. Use those candidates
+to measure duplicate work with full cache keys in a concurrent commit-stream replay. **Decided 2026-11-16: the
+cache ships disabled by default.**
 
 **Known test limit:** lifecycle hit assertions read the statistics surface. A cache that counts a hit but serves
 nothing is caught only by the plan-inspecting `shouldRestoreSharedSubtree`, `shouldAccountForConcurrentQueries` and
@@ -320,6 +374,14 @@ the oracle comparison, not by those lifecycle counters alone.
 
 Open inspection findings are retained as **Suspected, not proven**, rather than silently promoted to defects:
 
+- **Formula-sharing traversal order.** `QueryPlanner.planQuery()` and `verifyKeyFreeBaseline()` plan the preferred
+  and baseline trees before execution applies the frozen state. `QueryPlanner.planPrefetchVerificationSibling()`
+  seeds forced and denied planning. Confirm with an ordered-response mismatch from planning-time traversal that
+  disappears under a shared planning seed. **Suspected, not proven.**
+- **Capability accounting.** The drain and count in `QueryPlanBuilder.empty()` sit outside the verification guards
+  in `QueryPlanBuilder.build()`. `QueryPlanningContext.recordRequestedCapability()` can resolve and accumulate
+  holders in the preferred context. Confirm by reaching the nested empty-plan shortcut during verification and
+  comparing capability counts with the same query without verification. **Suspected, not proven.**
 - **Named-module deployment:** `MetricHandler` reflects on private event fields via `ReflectionLookup`, which calls
   `setAccessible(true)`. On the module path an event package not opened to `evita.common` would fail that access.
   The new cache event package opens only to `jdk.jfr`, as existing transaction/storage event packages do; the cache
