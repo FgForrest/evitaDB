@@ -30,6 +30,7 @@ import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.query.require.DebugMode;
 import io.evitadb.api.requestResponse.EvitaResponse;
+import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
@@ -54,11 +55,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static io.evitadb.api.query.QueryConstraints.*;
+import static io.evitadb.api.query.require.DebugMode.PREFER_INDEX_SCAN;
 import static io.evitadb.api.query.require.DebugMode.PREFER_PREFETCHING;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS;
 import static io.evitadb.test.TestTags.ENGINE;
@@ -110,6 +113,7 @@ class PrefetchRouteVerificationTest implements EvitaTestSupport {
 			session.upsertEntity(session.createNewEntity(CATEGORY, 3).setParent(1));
 			session.defineEntitySchema(ITEM).withoutGeneratedPrimaryKey().withGlobalAttribute(SKU)
 				.withLocale(Locale.ENGLISH)
+				.withAttribute(RANK, Integer.class, attribute -> attribute.sortable().nullable())
 				.withAttribute(AMOUNT, Integer.class,
 					attribute -> attribute.filterable().sortableInScope(Scope.LIVE, Scope.ARCHIVED))
 				.withReferenceToEntity(RELATED, ITEM, Cardinality.ZERO_OR_MORE,
@@ -130,6 +134,25 @@ class PrefetchRouteVerificationTest implements EvitaTestSupport {
 				session.createNewEntity(ITEM, id).setAttribute(SKU, "sku-" + id).setAttribute(AMOUNT, 50)
 			));
 		});
+	}
+
+	/**
+	 * Uses the next ordering for every row when no row has a value for the exact ordering.
+	 */
+	@Test
+	@DisplayName("Uses the next ordering when a sortable attribute has no stored values")
+	void shouldUseNextOrderingWhenExactAttributeHasNoValues() {
+		try (final EvitaSessionContract session = this.evita.createReadOnlySession(CATALOG)) {
+			assertEquals(
+				List.of(2, 1),
+				session.queryListOfEntityReferences(Query.query(
+					collection(ITEM),
+					filterBy(entityPrimaryKeyInSet(1, 2)),
+					orderBy(attributeSetExact(RANK, 1), entityPrimaryKeyNatural(OrderDirection.DESC)),
+					require(debug(PREFER_INDEX_SCAN))
+				)).stream().map(EntityReferenceContract::getPrimaryKey).toList()
+			);
+		}
 	}
 
 	/**
