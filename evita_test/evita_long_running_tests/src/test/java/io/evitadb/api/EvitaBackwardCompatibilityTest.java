@@ -425,7 +425,7 @@ public class EvitaBackwardCompatibilityTest implements EvitaTestSupport {
 				assertTrue(message.contains("storage protocol 3"), message);
 				assertTrue(message.contains("written by evitaDB 2025.7.0 or older"), message);
 			}
-			assertTrue(message.contains("evitaDB 2026.x release first"), message);
+			assertTrue(message.contains("Rebuild it from source data with evitaDB 2026.1 or newer"), message);
 
 			assertTrue(evita.isActive());
 			final SystemStatus status = evita.management().getSystemStatus();

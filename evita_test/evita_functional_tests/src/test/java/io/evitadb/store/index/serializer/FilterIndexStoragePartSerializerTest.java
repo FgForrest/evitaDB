@@ -51,9 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
- * Round-trip coverage for {@link FilterIndexStoragePartSerializer}. Since support for the type-less 2024.5 filter
- * format was dropped, the `attributeType` is a non-null invariant: a concrete type round-trips, and an attempt
- * to write a part with a null type fails fast at the write boundary rather than producing a part that cannot be read.
+ * Round-trip coverage for {@link FilterIndexStoragePartSerializer}. The storage part requires a concrete type.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
@@ -191,14 +189,14 @@ class FilterIndexStoragePartSerializerTest {
 	}
 
 	@Test
-	@DisplayName("the constructor rejects a null attributeType (the dropped 2024.5 type-less format)")
+	@DisplayName("the constructor rejects a null attributeType")
 	void shouldRejectNullAttributeTypeAtConstruction() {
 		final AttributeIndexKey key = new AttributeIndexKey(null, "code", null);
 		final ValueToRecordBitmap[] histogramPoints = {new ValueToRecordBitmap("apple", 1)};
 		assertThrows(
 			NullPointerException.class,
 			() -> new FilterIndexStoragePart(42, key, null, histogramPoints, null, 1L),
-			"a null attributeType must be rejected at construction — the type-less 2024.5 format is unsupported"
+			"a null attributeType must be rejected at construction"
 		);
 	}
 }

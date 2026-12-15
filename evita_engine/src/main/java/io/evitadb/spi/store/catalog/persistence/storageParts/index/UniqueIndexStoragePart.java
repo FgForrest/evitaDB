@@ -193,8 +193,6 @@ public class UniqueIndexStoragePart implements AttributeIndexStoragePart, Record
 	) {
 		this.entityIndexPrimaryKey = entityIndexPrimaryKey;
 		this.attributeIndexKey = attributeIndexKey;
-		// the attribute type is a non-null invariant: the only format that ever stored a `null` type was the dropped
-		// legacy unique serializer, so a part can no longer be built without a concrete type
 		this.type = Objects.requireNonNull(type, "attributeType is marked non-null but is null");
 		this.dataPresent = dataPresent;
 		this.values = values;
@@ -228,8 +226,6 @@ public class UniqueIndexStoragePart implements AttributeIndexStoragePart, Record
 	) {
 		this.entityIndexPrimaryKey = entityIndexPrimaryKey;
 		this.attributeIndexKey = attributeIndexKey;
-		// the attribute type is a non-null invariant even for slim view parts: the only format that ever stored a
-		// `null` type was the dropped legacy unique serializer
 		this.type = Objects.requireNonNull(type, "attributeType is marked non-null but is null");
 		this.dataPresent = false;
 		this.values = null;

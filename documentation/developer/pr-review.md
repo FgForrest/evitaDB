@@ -258,15 +258,17 @@ Structure your review as follows:
 - off by one errors in range handling
 - thread safety and variable scope
 - backward compatibility
-  - regarding Kryo serialization — old structures must be preserved and marked as deprecated, backward compatibility
-    is handled by maintaining old deserializers tied to old serialUuids:
+  - For Kryo serialization, retain readers keyed to the serial version UIDs written by supported releases.
+    Catalogs must have been written by evitaDB 2026.1 or newer. The engine WAL can also contain engine-level schema
+    mutations written since evitaDB 2025.7.
     ```java
     kryo.register(
-			FilterIndexStoragePart.class,
-			new SerialVersionBasedSerializer<>(new FilterIndexStoragePartSerializer(this.keyCompressor), FilterIndexStoragePart.class)
-				.addBackwardCompatibleSerializer(6163295675316818632L, new FilterIndexStoragePartSerializer_2024_5(this.keyCompressor))
-				.addBackwardCompatibleSerializer(-3363238752052021735L, new FilterIndexStoragePartSerializer_2025_5(this.keyCompressor)),
-			index++
+        FilterIndexStoragePart.class,
+        new SerialVersionBasedSerializer<>(new FilterIndexStoragePartSerializer(this.keyCompressor), FilterIndexStoragePart.class)
+            .addBackwardCompatibleSerializer(
+                942367579256351640L, new FilterIndexStoragePartSerializer_2026_1(this.keyCompressor)
+            ),
+        index++
     );
     ```
 - when top level storage structure is changed we need to increment `PersistenceService#STORAGE_PROTOCOL_VERSION`

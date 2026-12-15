@@ -1224,7 +1224,7 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 		final int internalReferenceKey = referenceKey.internalPrimaryKey();
 		Assert.isPremiseValid(
 			internalReferenceKey != 0 ||
-				// Stored reflected references may still lack an internal primary key until they are reassigned.
+				// Only a reflected reference may arrive here without an internal primary key.
 				getReferenceSchemaOrThrowException(referenceName) instanceof ReflectedReferenceSchemaContract,
 			"Internal primary key must be known or locally assigned here!"
 		);

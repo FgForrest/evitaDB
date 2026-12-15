@@ -1828,7 +1828,10 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 			assertTrue(cause.getMessage().contains("Invalid checksum"), cause.getMessage());
 			assertTrue(failure.getMessage().contains(cause.getMessage()), failure.getMessage());
 			assertTrue(failure.getMessage().contains("older than 2025.4"), failure.getMessage());
-			assertTrue(failure.getMessage().contains("evitaDB 2026.x release first"), failure.getMessage());
+			assertTrue(
+				failure.getMessage().contains("Rebuild it from source data with evitaDB 2026.1 or newer"),
+				failure.getMessage()
+			);
 			assertArrayEquals(corruptedBytes, Files.readAllBytes(bootstrapFile));
 		}
 

@@ -62,12 +62,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * index that is folded into the shared `value→ValueToRecord` tree owned by the filter index runs in VIEW mode and
  * re-derives its value-to-record map and record-id bitmap from that shared tree on load, so its storage part omits
  * both sections behind a single boolean marker ({@code dataPresent}). Standalone (OWNER) unique indexes still carry
- * the full map + bitmap. The legacy always-present layout is read by the dropped legacy serializer (exercised by the
- * end-to-end backward-compatibility test on real old catalogs) and is intentionally out of scope here.
+ * the full map and bitmap.
  *
- * Since the type-less legacy format was dropped, the `attributeType` is a non-null invariant: a concrete type
- * round-trips, and constructing a part with a null type fails fast at construction rather than producing a part that
- * cannot be read.
+ * The storage part requires a concrete `attributeType`.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
@@ -77,9 +74,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Tag(SERIALIZATION)
 class UniqueIndexStoragePartSerializerTest {
 	private static final AttributeIndexKey ATTRIBUTE_KEY = new AttributeIndexKey(null, "code", null);
-	// the 2025.5 format used a different (bridge-encoded) attribute-key layout and a throwing write(); it is read only
-	// by the end-to-end backward-compatibility test on real old catalogs, so it is intentionally out of scope here.
-	/** The 2026.1 serial-version-uid of {@link UniqueIndexStoragePart} (kept registered for old catalogs). */
+	/**
+	 * The 2026.1 serial-version-uid of {@link UniqueIndexStoragePart} (kept registered for catalogs written by 2026.1).
+	 */
 	private static final long LEGACY_2026_1_UID = -3921198859032670410L;
 
 	private Kryo kryo;
@@ -388,7 +385,7 @@ class UniqueIndexStoragePartSerializerTest {
 			assertThrows(
 				NullPointerException.class,
 				() -> new UniqueIndexStoragePart(42, ATTRIBUTE_KEY, null, values, recordIds),
-				"a null attributeType must be rejected — the type-less legacy format is unsupported"
+				"a null attributeType must be rejected"
 			);
 		}
 
@@ -398,7 +395,7 @@ class UniqueIndexStoragePartSerializerTest {
 			assertThrows(
 				NullPointerException.class,
 				() -> new UniqueIndexStoragePart(42, ATTRIBUTE_KEY, null),
-				"a null attributeType must be rejected — the type-less legacy format is unsupported"
+				"a null attributeType must be rejected"
 			);
 		}
 	}

@@ -21,7 +21,7 @@
  *   limitations under the License.
  */
 
-package io.evitadb.store.entity.exception;
+package io.evitadb.exception;
 
 import lombok.Getter;
 
@@ -43,11 +43,19 @@ public class StoredVersionNotSupportedException extends SerializationException {
 	@Getter private final long encounteredVersion;
 	@Getter private final Set<Long> currentlySupportedVersions;
 
-	public StoredVersionNotSupportedException(@Nonnull Class<?> serializedClass, long encounteredVersion, @Nonnull Set<Long> currentlySupportedVersions) {
+	/**
+	 * Identifies the persisted type, the version read from storage and the available backward-compatible versions.
+	 */
+	public StoredVersionNotSupportedException(
+		@Nonnull Class<?> serializedClass,
+		long encounteredVersion,
+		@Nonnull Set<Long> currentlySupportedVersions
+	) {
 		super(
-				"Cannot deserialize class " + serializedClass.getName() + " with serial version UID " + encounteredVersion + ". " +
-					"Supported backward compatible versions for this class are: " +
-					(currentlySupportedVersions.isEmpty() ? "none" : currentlySupportedVersions.stream().map(Object::toString).collect(Collectors.joining(", ")))
+			"Cannot deserialize class " + serializedClass.getName() + " with serial version UID " +
+				encounteredVersion + ". Supported backward compatible versions for this class are: " +
+				(currentlySupportedVersions.isEmpty() ? "none" :
+					currentlySupportedVersions.stream().map(Object::toString).collect(Collectors.joining(", ")))
 		);
 		this.serializedClass = serializedClass;
 		this.encounteredVersion = encounteredVersion;

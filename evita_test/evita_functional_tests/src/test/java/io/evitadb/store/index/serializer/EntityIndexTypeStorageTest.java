@@ -47,27 +47,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
- * Coverage for {@link EntityIndexTypeSerializer}, and specifically for the one thing nothing else in the suite can
- * reach: an index part written before 2024.12 names an entity index type the enum no longer declares.
- *
- * **Nothing produces `REFERENCED_HIERARCHY_NODE` any more**, so no fixture can reach the path that reads it. The
- * constant was dropped from {@link io.evitadb.api.index.EntityIndexType} once nothing wrote it, and from that moment
- * the legacy read path became invisible to every other assertion in the suite - a regression there would surface as
- * an unreadable catalog rather than as a failing test. This test is what keeps it covered.
- *
- * The name is spelled out as a literal here on purpose, and `EntityIndexTypeSerializer` holds its own copy for the
- * same reason: it is a wire constant that pre-2024.12 catalogs carry on disk, so it must not follow a rename of any
- * symbol. The duplication is the point - a shared constant would let one edit move both sides at once.
+ * Verifies the enum-name encoding used to store entity index types.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
-@DisplayName("EntityIndexTypeSerializer (retired type name folded on read)")
+@DisplayName("Stored entity index type names")
 @Tag(STORAGE)
 @Tag(SERIALIZATION)
-class EntityIndexTypeSerializerTest {
-	/** The entity index type retired in 2024.12, exactly as pre-2024.12 catalogs spell it on disk. */
-	private static final String RETIRED_REFERENCED_HIERARCHY_NODE = "REFERENCED_HIERARCHY_NODE";
-
+class EntityIndexTypeStorageTest {
 	private Kryo kryo;
 
 	@BeforeEach
@@ -91,23 +78,8 @@ class EntityIndexTypeSerializerTest {
 	}
 
 	@Test
-	@DisplayName("a pre-2024.12 REFERENCED_HIERARCHY_NODE reads back as REFERENCED_ENTITY")
-	void shouldFoldTheRetiredHierarchyNodeType() {
-		final byte[] legacyBytes = encodeTypeName(RETIRED_REFERENCED_HIERARCHY_NODE);
-
-		try (final Input input = new Input(legacyBytes)) {
-			assertEquals(
-				EntityIndexType.REFERENCED_ENTITY, this.kryo.readObject(input, EntityIndexType.class),
-				"An index part written before the 2024.12 merge must still load, under the type it was merged into"
-			);
-		}
-	}
-
-	@Test
-	@DisplayName("a name that is neither declared nor retired still fails loudly")
+	@DisplayName("an undeclared name is refused")
 	void shouldRejectAnUnknownTypeName() {
-		// the fold must stay a fold - if it degraded into a catch-all it would turn a corrupted or
-		// future-format part into a silently mis-typed index rather than a failed load
 		final byte[] bogusBytes = encodeTypeName("REFERENCED_SOMETHING_ELSE");
 
 		try (final Input input = new Input(bogusBytes)) {
@@ -118,8 +90,7 @@ class EntityIndexTypeSerializerTest {
 	}
 
 	/**
-	 * Hand-encodes an entity index type the way the enum-name wire format carries it - the class registration followed
-	 * by the constant's name - so a name the enum no longer declares can be fed to the reader.
+	 * Writes the enum class registration followed by the constant name, as the production serializer does.
 	 *
 	 * @param typeName the constant name to write, declared or not
 	 * @return the encoded bytes

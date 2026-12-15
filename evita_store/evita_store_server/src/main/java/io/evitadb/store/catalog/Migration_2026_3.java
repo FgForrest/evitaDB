@@ -631,8 +631,7 @@ public interface Migration_2026_3 {
 				final EntityIndexStoragePart indexPart = requireEntityIndexPart(
 					collectionStoragePartService, catalogVersion, indexPrimaryKey
 				);
-				// the reference scope comes from the OWNING index key - a legacy-rehydrated AttributeIndexKey
-				// carries a null reference name, so a reference attribute would otherwise be looked up at entity level
+				// Resolve the reference scope from the entity index that owns the cardinality counter.
 				final String referenceName = indexPart.getEntityIndexKey().referenceName();
 				for (final AttributeIndexStorageKey attributeIndexKey : indexPart.getAttributeIndexes()) {
 					if (attributeIndexKey.indexType() != AttributeIndexType.CARDINALITY) {
@@ -985,8 +984,8 @@ public interface Migration_2026_3 {
 	 *    that has since changed.
 	 *
 	 *    Read this as "the scale the part reports", NOT as "the scale the keys were written at": for a part still
-	 *    in a pre-freeze layout the two differ. `FilterIndexStoragePartSerializer_2025_5` and `…_2026_1` read
-	 *    formats that persisted no scale at all and hand back a part defaulted to `0`. That is harmless here
+	 *    in a pre-freeze layout the two differ. `FilterIndexStoragePartSerializer_2026_1` reads a format with no
+	 *    stored scale and hands back a part defaulted to `0`. That is harmless here
 	 *    precisely BECAUSE the preference is defined against the loader rather than against the bytes — the loader
 	 *    reads the same `0` and builds the same normalizer, so counter and tree still agree. (Such a blob can only
 	 *    be a non-`BigDecimal` part — `Migration_2026_2` re-keys and rewrites every `BigDecimal` filter part with

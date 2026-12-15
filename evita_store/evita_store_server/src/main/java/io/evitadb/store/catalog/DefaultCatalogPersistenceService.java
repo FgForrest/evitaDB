@@ -73,6 +73,7 @@ import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.exception.InvalidClassifierFormatException;
 import io.evitadb.exception.ObsoleteStorageProtocolException;
+import io.evitadb.exception.StoredVersionNotSupportedException;
 import io.evitadb.exception.UnexpectedIOException;
 import io.evitadb.function.BiIntConsumer;
 import io.evitadb.index.CatalogIndex;
@@ -161,6 +162,7 @@ import io.evitadb.utils.ArrayUtils.InsertionPosition;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.ClassifierUtils;
 import io.evitadb.utils.CollectionUtils;
+import io.evitadb.utils.ExceptionUtils;
 import io.evitadb.utils.FileUtils;
 import io.evitadb.utils.IOUtils;
 import io.evitadb.utils.IOUtils.ExceptionThrowingRunnable;
@@ -204,6 +206,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import static io.evitadb.exception.ObsoleteStorageProtocolException.CATALOG_REBUILD_ADVICE;
 import static io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService.getCatalogBootstrapFileName;
 import static io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService.getCatalogDataStoreFileName;
 import static io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService.getEntityCollectionDataStoreFileName;
@@ -1497,7 +1500,7 @@ public class DefaultCatalogPersistenceService
 			} catch (CorruptedRecordException ex) {
 				throw new CorruptedRecordException(
 					ex.getMessage() + " The file may also be a bootstrap written by evitaDB older than 2025.4, " +
-						"which this version no longer reads. Open such a catalog with an evitaDB 2026.x release first.",
+						"which this version no longer reads. " + CATALOG_REBUILD_ADVICE,
 					ex
 				);
 			}
@@ -5867,9 +5870,9 @@ public class DefaultCatalogPersistenceService
 	 * {@link #runStorageProtocolUpgrade} explicitly permits the inline v4→v5 rewrite. The v5→v6 and v6→v9
 	 * migrations run inline.
 	 *
-	 * **Refusals:** protocols 1–3 require an intermediate upgrade with a 2026.x release. Protocols 7 and 8 are
-	 * 2026.3 development formats and require recreating the catalog. Both refusals happen before any preflight
-	 * or migration writes. An unknown protocol also fails immediately because no migration can advance it.
+	 * **Refusals:** protocols 1–3 and unsupported catalog header formats require rebuilding from source data.
+	 * Protocols 7 and 8 are 2026.3 development formats and require recreating the catalog. These refusals happen
+	 * before any preflight or migration writes. An unknown protocol also fails immediately.
 	 *
 	 * **Ownership:** every storage part service this method opens is its own until it returns one - none of them is in
 	 * the constructor's service map yet, so the constructor's cleanup cannot reach them. A failure of any kind - a
@@ -5940,17 +5943,42 @@ public class DefaultCatalogPersistenceService
 		long catalogVersion,
 		boolean allowInlineV4ToV5Upgrade
 	) throws ObsoleteStorageProtocolException {
-		CatalogOffsetIndexStoragePartPersistenceService storagePartPersistenceService = openService.get();
-		CatalogHeader<LogFileRecordReference, CollectionFileReference> catalogHeader = storagePartPersistenceService.getCatalogHeader(
-			catalogVersion);
+		CatalogOffsetIndexStoragePartPersistenceService storagePartPersistenceService;
+		CatalogHeader<LogFileRecordReference, CollectionFileReference> catalogHeader;
+		try {
+			// Opening the offset index reads the header that supplies the storage protocol.
+			storagePartPersistenceService = openService.get();
+			catalogHeader = storagePartPersistenceService.getCatalogHeader(catalogVersion);
+		} catch (RuntimeException ex) {
+			if (ExceptionUtils.causeChainContains(ex, StoredVersionNotSupportedException.class)) {
+				final int bootstrapProtocol = this.bootstrapUsed.storageProtocolVersion();
+				if (bootstrapProtocol > STORAGE_PROTOCOL_VERSION) {
+					// the header was never read, so only the bootstrap record tells which release wrote the catalog
+					throw new ObsoleteStorageProtocolException(
+						"Catalog `" + this.catalogName + "` is published by a bootstrap record of storage protocol " +
+							bootstrapProtocol + ", newer than this version's " + STORAGE_PROTOCOL_VERSION + ", and " +
+							"its catalog header uses a format this version does not read. A catalog written by a " +
+							"newer version of evitaDB must be opened by that version.",
+						"Catalog `" + this.catalogName + "` was written by a newer version of evitaDB.",
+						ex
+					);
+				}
+				throw new ObsoleteStorageProtocolException(
+					"Catalog `" + this.catalogName + "` uses an unsupported header format. " +
+						CATALOG_REBUILD_ADVICE,
+					CATALOG_REBUILD_ADVICE,
+					ex
+				);
+			}
+			throw ex;
+		}
 		final int initialProtocol = catalogHeader.storageProtocolVersion();
 		if (initialProtocol >= 1 && initialProtocol <= 3) {
 			throw new ObsoleteStorageProtocolException(
 				"Catalog `" + catalogHeader.catalogName() + "` uses storage protocol " + initialProtocol +
-					", written by evitaDB 2025.7.0 or older. Open it with an evitaDB 2026.x release first so that " +
-					"release can upgrade it.",
-				"Catalog `" + catalogHeader.catalogName() + "` uses obsolete storage protocol " + initialProtocol +
-					". Open it with an evitaDB 2026.x release first."
+					", written by evitaDB 2025.7.0 or older. " + CATALOG_REBUILD_ADVICE,
+				"Obsolete storage protocol " + initialProtocol + ". " +
+					CATALOG_REBUILD_ADVICE
 			);
 		}
 		if (catalogHeader.storageProtocolVersion() == 7 || catalogHeader.storageProtocolVersion() == 8) {

@@ -23,6 +23,8 @@
 
 package io.evitadb.store.entity.exception;
 
+import io.evitadb.exception.SerializationException;
+
 import java.io.Serial;
 
 /**

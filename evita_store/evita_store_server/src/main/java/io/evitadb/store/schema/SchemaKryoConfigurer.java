@@ -71,8 +71,6 @@ public class SchemaKryoConfigurer implements Consumer<Kryo> {
 		kryo.register(
 			EntitySchema.class,
 			new SerialVersionBasedSerializer<>(new EntitySchemaSerializer(), EntitySchema.class)
-				.addBackwardCompatibleSerializer(-209500573660545111L, new EntitySchemaSerializer_2024_11())
-				.addBackwardCompatibleSerializer(-7519764827214964135L, new EntitySchemaSerializer_2025_6())
 				.addBackwardCompatibleSerializer(8694215716025515883L, new EntitySchemaSerializer_2026_1()),
 			index++
 		);
@@ -80,8 +78,6 @@ public class SchemaKryoConfigurer implements Consumer<Kryo> {
 		kryo.register(
 			AttributeSchema.class,
 			new SerialVersionBasedSerializer<>(new AttributeSchemaSerializer(), AttributeSchema.class)
-				.addBackwardCompatibleSerializer(-4646684142378649904L, new AttributeSchemaSerializer_2025_6())
-				.addBackwardCompatibleSerializer(1340876688998990217L, new AttributeSchemaSerializer_2024_11())
 				.addBackwardCompatibleSerializer(-4825670975814791474L, new AttributeSchemaSerializer_2026_1())
 				.addBackwardCompatibleSerializer(-4825670975814791473L, new AttributeSchemaSerializer_2026_2()),
 			index++
@@ -89,7 +85,6 @@ public class SchemaKryoConfigurer implements Consumer<Kryo> {
 		kryo.register(
 			GlobalAttributeSchema.class,
 			new SerialVersionBasedSerializer<>(new GlobalAttributeSchemaSerializer(), GlobalAttributeSchema.class)
-				.addBackwardCompatibleSerializer(-4016156218004708457L, new GlobalAttributeSchemaSerializer_2024_11())
 				.addBackwardCompatibleSerializer(-6027390261318420826L, new GlobalAttributeSchemaSerializer_2026_1())
 				.addBackwardCompatibleSerializer(-6027390261318420825L, new GlobalAttributeSchemaSerializer_2026_2()),
 			index++
@@ -97,7 +92,6 @@ public class SchemaKryoConfigurer implements Consumer<Kryo> {
 		kryo.register(
 			EntityAttributeSchema.class,
 			new SerialVersionBasedSerializer<>(new EntityAttributeSchemaSerializer(), EntityAttributeSchema.class)
-				.addBackwardCompatibleSerializer(8204057625761013999L, new EntityAttributeSchemaSerializer_2024_11())
 				.addBackwardCompatibleSerializer(8168305590483159082L, new EntityAttributeSchemaSerializer_2026_1())
 				.addBackwardCompatibleSerializer(8168305590483159083L, new EntityAttributeSchemaSerializer_2026_2()),
 			index++
@@ -111,16 +105,15 @@ public class SchemaKryoConfigurer implements Consumer<Kryo> {
 		kryo.register(
 			ReferenceSchema.class,
 			new SerialVersionBasedSerializer<>(new ReferenceSchemaSerializer(), ReferenceSchema.class)
-				.addBackwardCompatibleSerializer(2018566260261489037L, new ReferenceSchemaSerializer_2024_11())
-				.addBackwardCompatibleSerializer(-5640763435228403921L, new ReferenceSchemaSerializer_2025_5())
 				.addBackwardCompatibleSerializer(6899584103779653340L, new ReferenceSchemaSerializer_2026_1())
 				.addBackwardCompatibleSerializer(5443565766311111159L, new ReferenceSchemaSerializer_2026_2()),
 			index++
 		);
 		kryo.register(
 			SortableAttributeCompoundSchema.class,
-			new SerialVersionBasedSerializer<>(new SortableAttributeCompoundSchemaSerializer(), SortableAttributeCompoundSchema.class)
-				.addBackwardCompatibleSerializer(1640604843846015381L, new SortableAttributeCompoundSchemaSerializer_2024_11()),
+			new SerialVersionBasedSerializer<>(
+				new SortableAttributeCompoundSchemaSerializer(), SortableAttributeCompoundSchema.class
+			),
 			index++
 		);
 		kryo.register(EvolutionMode.class, new EnumNameSerializer<>(), index++);
@@ -131,8 +124,6 @@ public class SchemaKryoConfigurer implements Consumer<Kryo> {
 		kryo.register(
 			ReflectedReferenceSchema.class,
 			new SerialVersionBasedSerializer<>(new ReflectedReferenceSchemaSerializer(), ReflectedReferenceSchema.class)
-				.addBackwardCompatibleSerializer(4857683151308476440L, new ReflectedReferenceSchemaSerializer_2024_11())
-				.addBackwardCompatibleSerializer(-9183685599546687429L, new ReflectedReferenceSchemaSerializer_2025_5())
 				.addBackwardCompatibleSerializer(4085419144686064539L, new ReflectedReferenceSchemaSerializer_2026_1()),
 			index++
 		);

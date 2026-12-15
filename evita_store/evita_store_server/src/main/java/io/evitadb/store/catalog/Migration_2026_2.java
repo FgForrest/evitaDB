@@ -208,10 +208,7 @@ public interface Migration_2026_2 {
 						"Entity index storage part for primary key " + indexPrimaryKey + " is missing!"
 					);
 				}
-				// the reference scope of every attribute indexed under this index is carried by the OWNING index key,
-				// not by the per-attribute key: a legacy-rehydrated AttributeIndexKey has a null reference name (the old
-				// AttributeKey form carried none), so a reference attribute would otherwise be looked up at entity level
-				// and missed. Resolved once per index and threaded into the scale resolver below.
+				// Resolve the reference scope once from the owning entity index and pass it to the scale resolver.
 				final String referenceName = indexPart.getEntityIndexKey().referenceName();
 				// the FILTER attribute keys of this index, used to tell sort-only BigDecimal parts (owner mode, persisted
 				// values read back on load) from both-flagged ones (view mode, persisted values ignored on load)
@@ -509,15 +506,10 @@ public interface Migration_2026_2 {
 	 * `indexedDecimalPlaces`, the steady-state loader reads that scale verbatim from the storage part instead of
 	 * re-resolving it from the schema.
 	 *
-	 * The `referenceName` is the scope of the OWNING entity index (see
-	 * {@link io.evitadb.index.EntityIndexKey#referenceName()}), not the per-attribute storage key — a legacy-rehydrated
-	 * `AttributeIndexKey` carries a `null` reference name, so the scope must be taken from the owning index. A
-	 * reference-scoped entity index (`REFERENCED_ENTITY_TYPE` / `REFERENCED_ENTITY` / `…_GROUP_…`) holds BOTH the
-	 * reference's own attributes AND copies of the source entity's entity-level attributes; once the per-attribute key
-	 * has lost its reference name the two are indistinguishable, so the lookup tries the **reference scope first** and
-	 * **falls back to the entity level**. A reflected reference whose target is not wired up yet at migration time cannot
-	 * answer attribute queries (its inherited attributes come from the unavailable target), so its reference-scope lookup
-	 * is skipped and the resolution falls back to the entity level.
+	 * The `referenceName` comes from {@link io.evitadb.index.EntityIndexKey#referenceName()}. Reference-scoped entity
+	 * indexes hold the reference's attributes and copies of the source entity's attributes. The lookup checks the
+	 * reference scope first and falls back to the entity scope. When a reflected reference's target is unavailable
+	 * during migration, the lookup goes directly to the entity scope.
 	 *
 	 * Package-private rather than private because {@link Migration_2026_3} re-keys the cardinality counters sitting
 	 * beside these very indexes and needs the same lookup. It uses this only as a FALLBACK — it prefers the scale
