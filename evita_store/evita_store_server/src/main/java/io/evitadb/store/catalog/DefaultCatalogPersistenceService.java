@@ -73,6 +73,7 @@ import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.exception.InvalidClassifierFormatException;
 import io.evitadb.exception.ObsoleteStorageProtocolException;
+import io.evitadb.exception.StoredVersionNotSupportedException;
 import io.evitadb.exception.UnexpectedIOException;
 import io.evitadb.function.BiIntConsumer;
 import io.evitadb.index.CatalogIndex;
@@ -161,8 +162,7 @@ import io.evitadb.utils.ArrayUtils.InsertionPosition;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.ClassifierUtils;
 import io.evitadb.utils.CollectionUtils;
-import io.evitadb.utils.ConsoleWriter;
-import io.evitadb.utils.ConsoleWriter.ConsoleColor;
+import io.evitadb.utils.ExceptionUtils;
 import io.evitadb.utils.FileUtils;
 import io.evitadb.utils.IOUtils;
 import io.evitadb.utils.IOUtils.ExceptionThrowingRunnable;
@@ -179,6 +179,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.Serializable;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -193,7 +194,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
 import java.util.function.IntFunction;
@@ -207,6 +207,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import static io.evitadb.exception.ObsoleteStorageProtocolException.CATALOG_REBUILD_ADVICE;
 import static io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService.getCatalogBootstrapFileName;
 import static io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService.getCatalogDataStoreFileName;
 import static io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService.getEntityCollectionDataStoreFileName;
@@ -421,8 +422,8 @@ public class DefaultCatalogPersistenceService
 	 * performs it on an interval instead, together with the bootstrap record that points at those files.
 	 *
 	 * Null when checkpointing happens at the end of every round - either because
-	 * {@link io.evitadb.api.configuration.TransactionOptions#checkpointIntervalInMillis()} is zero, or because
-	 * {@link io.evitadb.api.configuration.StorageOptions#syncWrites()} is off and there is consequently no device
+	 * {@link TransactionOptions#checkpointIntervalInMillis()} is zero, or because
+	 * {@link StorageOptions#syncWrites()} is off and there is consequently no device
 	 * flush to defer in the first place.
 	 */
 	@Getter(AccessLevel.PACKAGE)
@@ -1062,33 +1063,12 @@ public class DefaultCatalogPersistenceService
 		@Nonnull Path bootstrapFilePath,
 		long fromPosition
 	) {
-		return deserializeCatalogBootstrapRecord(
-			storageSettings, bootstrapFilePath, fromPosition,
-			DefaultCatalogPersistenceService::deserializeCatalogBootstrapRecord
-		);
-	}
-
-	/**
-	 * Deserializes the catalog bootstrap record from the file on specified position.
-	 *
-	 * @param storageSettings   the storage options
-	 * @param bootstrapFilePath the path to the catalog bootstrap file
-	 * @param fromPosition      the position in the file to read the record from
-	 * @return the catalog bootstrap record
-	 */
-	@Nonnull
-	private static CatalogBootstrap deserializeCatalogBootstrapRecord(
-		@Nonnull StorageSettings storageSettings,
-		@Nonnull Path bootstrapFilePath,
-		long fromPosition,
-		@Nonnull BiFunction<Long, ReadOnlyFileHandle, CatalogBootstrap> reader
-	) {
 		try (
 			final ReadOnlyFileHandle readHandle = new ReadOnlyFileHandle(
 				bootstrapFilePath, storageSettings, storageSettings
 			)
 		) {
-			return reader.apply(fromPosition, readHandle);
+			return deserializeCatalogBootstrapRecord(fromPosition, readHandle);
 		} catch (CorruptedRecordException e) {
 			throw e;
 		} catch (Exception e) {
@@ -1495,50 +1475,35 @@ public class DefaultCatalogPersistenceService
 	}
 
 	/**
-	 * Retrieves last catalog bootstrap from the bootstrap file and returns it if the file is not empty.
-	 * When the bootstrap file is in old format, it performs automatic upgrade on it and all catalog files.
+	 * Reads the latest complete record from the bootstrap file named by the folder's storage prefix.
 	 *
-	 * @param catalogName    name of the catalog
-	 * @param bootstrapStorageSettings storage settings with correct configuration for bootstrap file
-	 * @param storageSettings storage settings with correct configuration for catalog files
-	 * @param exportService  the export service
-	 * @return the last catalog bootstrap after the upgrade has been performed, otherwise exception is thrown
+	 * @param storagePrefix            the prefix discovered in the catalog folder
+	 * @param catalogStoragePath       the catalog folder
+	 * @param bootstrapStorageSettings the settings for reading bootstrap records
+	 * @return the latest complete bootstrap record
+	 * @throws CorruptedRecordException if the bootstrap record cannot be verified
+	 * @throws BootstrapFileNotFound    if the catalog has no bootstrap file
 	 */
 	@Nonnull
-	private static CatalogBootstrap getLastCatalogBootstrapWithAutomaticUpgrade(
-		@Nonnull String catalogName,
+	private static CatalogBootstrap getLastCatalogBootstrap(
+		@Nonnull String storagePrefix,
 		@Nonnull Path catalogStoragePath,
-		@Nonnull StorageSettings bootstrapStorageSettings,
-		@Nonnull StorageSettings storageSettings,
-		@Nonnull ExportService exportService
+		@Nonnull StorageSettings bootstrapStorageSettings
 	) {
-		final String storagePrefix = discoverStoragePrefix(catalogStoragePath, catalogName);
-		final String bootstrapFileName = getCatalogBootstrapFileName(storagePrefix);
-		final Path bootstrapFilePath = catalogStoragePath.resolve(bootstrapFileName);
+		final Path bootstrapFilePath = catalogStoragePath.resolve(getCatalogBootstrapFileName(storagePrefix));
 		final File bootstrapFile = bootstrapFilePath.toFile();
 		if (bootstrapFile.exists()) {
-			final long length = bootstrapFile.length();
-			final long lastMeaningfulPosition = CatalogBootstrap.getLastMeaningfulPosition(length);
+			final long lastMeaningfulPosition = CatalogBootstrap.getLastMeaningfulPosition(bootstrapFile.length());
 			try {
 				return deserializeCatalogBootstrapRecord(
 					bootstrapStorageSettings, bootstrapFilePath, lastMeaningfulPosition
 				);
 			} catch (CorruptedRecordException ex) {
-				// corruption may signalize old format
-				final long lastMeaningfulOldPosition = Migration_2025_1.getOldLastMeaningfulPosition(length);
-				// this will either read old bootstrap and verify CRC32C checksum or throw exception
-				final CatalogBootstrap oldBootstrap = deserializeCatalogBootstrapRecord(
-					bootstrapStorageSettings, bootstrapFilePath, lastMeaningfulOldPosition,
-					Migration_2025_1::deserializeOldCatalogBootstrapRecord
+				throw new CorruptedRecordException(
+					ex.getMessage() + " The file may also be a bootstrap written by evitaDB older than 2025.4, " +
+						"which this version no longer reads. " + CATALOG_REBUILD_ADVICE,
+					ex
 				);
-				// upgrade the bootstrap file and all catalog files
-				Migration_2025_1.upgradeCatalogFiles(
-					catalogName, bootstrapStorageSettings, storageSettings,
-					catalogStoragePath, bootstrapFilePath,
-					exportService
-				);
-				// return the last old bootstrap which is now in new format
-				return oldBootstrap;
 			}
 		} else {
 			// Every path that reaches here is *loading* a catalog that is supposed to exist, and none of them can
@@ -1936,12 +1901,8 @@ public class DefaultCatalogPersistenceService
 			// once catalogs became bound to opaque folder tokens - a folder that outlives a rename keeps its
 			// old name. Deriving the prefix from the directory sends the lookup after a `<folder>.boot` that does not
 			// exist, which surfaces far downstream as "no schema found, the data are probably corrupted".
-			// TOBEDONE #538 - introduced with #650 and could be removed later when no version prior to 2025.2 is used
-			// TOBEDONE #538 - original contents:
-			// getLastCatalogBootstrap(<directory name>, this.bootstrapStorageSettings);
-			this.bootstrapUsed = getLastCatalogBootstrapWithAutomaticUpgrade(
-				this.storagePrefix, this.catalogStoragePath, this.bootstrapStorageSettings, this.storageSettings,
-				exportService
+			this.bootstrapUsed = getLastCatalogBootstrap(
+				this.storagePrefix, this.catalogStoragePath, this.bootstrapStorageSettings
 			);
 			this.bootstrapWriteHandle = new AtomicReference<>(
 				createBootstrapWriteOnlyHandle(
@@ -2120,12 +2081,8 @@ public class DefaultCatalogPersistenceService
 		verifyDirectory(this.catalogStoragePath, false);
 		// see the sibling constructor above: the bootstrap is found through the folder's storage prefix, never
 		// through the directory name, which is no longer guaranteed to be the catalog's name
-		// TOBEDONE #538 - introduced with #650 and could be removed later when no version prior to 2025.2 is used
-		// TOBEDONE #538 - original contents:
-		// getLastCatalogBootstrap(<directory name>, this.bootstrapStorageSettings);
-		this.bootstrapUsed = getLastCatalogBootstrapWithAutomaticUpgrade(
-			this.storagePrefix, this.catalogStoragePath, this.bootstrapStorageSettings, this.storageSettings,
-			this.exportService
+		this.bootstrapUsed = getLastCatalogBootstrap(
+			this.storagePrefix, this.catalogStoragePath, this.bootstrapStorageSettings
 		);
 		this.bootstrapWriteHandle = new AtomicReference<>(
 			createBootstrapWriteOnlyHandle(
@@ -2372,7 +2329,7 @@ public class DefaultCatalogPersistenceService
 						new GlobalUniqueLeafStreamKey(scope, attributeKey)
 					);
 					final int[] orderedPageSequences = sharedUniqueIndexStoragePart.getLeafPageSequences();
-					final java.io.Serializable[][] perPageValues = new java.io.Serializable[orderedPageSequences.length][];
+					final Serializable[][] perPageValues = new Serializable[orderedPageSequences.length][];
 					final long[][] perPagePayloads = new long[orderedPageSequences.length][];
 					for (int i = 0; i < orderedPageSequences.length; i++) {
 						final int pageSequence = orderedPageSequences[i];
@@ -2406,11 +2363,11 @@ public class DefaultCatalogPersistenceService
 						attributeKey,
 						attributeSchema.getPlainType(),
 						attributeSchema.getIndexedDecimalPlaces(),
-						java.util.Objects.requireNonNull(
+						Objects.requireNonNull(
 							sharedUniqueIndexStoragePart.getValues(),
 							"A SINGLE global unique part must carry the inline value column!"
 						),
-						java.util.Objects.requireNonNull(
+						Objects.requireNonNull(
 							sharedUniqueIndexStoragePart.getPayloads(),
 							"A SINGLE global unique part must carry the inline payload column!"
 						),
@@ -4544,7 +4501,7 @@ public class DefaultCatalogPersistenceService
 
 			// A checkpoint owed by an earlier round still holds a prepared record addressing the root as it was BEFORE
 			// the header written above, and the `close()` in `replaceWith` publishes whatever is owed. The bootstrap
-			// file is read back by position - `getLastCatalogBootstrapWithAutomaticUpgrade` takes the last record in
+			// file is read back by position - `getLastCatalogBootstrap` takes the last record in
 			// the file, whatever version it names - so that older pointer would land after the one just written and
 			// the service reopened at the end of `replaceWith` would load the catalog under the name it had before the
 			// rename. Discarding it is right on the merits rather than merely expedient: the record written above
@@ -5910,19 +5867,17 @@ public class DefaultCatalogPersistenceService
 	 * Verifies the storage protocol version of the current {@link CatalogHeader} and either upgrades
 	 * it in place or signals that a deferred upgrade is required.
 	 *
-	 * **Eager vs deferred migrations:** the early migrations (v1→v2, v2→v3, v3→v4) are trivial header-level
-	 * rewrites, so they run inline here whenever an old-protocol catalog is opened. The v4→v5 migration, however,
-	 * rewrites every WAL file on disk and can fail partway through; to make that failure mode visible and crash-safe
-	 * it is driven by {@link io.evitadb.api.requestResponse.schema.mutation.engine.UpgradeCatalogFormatMutation}
-	 * through the engine WAL. This method therefore throws {@link CatalogRequiresUpgradeException} on a v4 catalog
-	 * unless {@code allowInlineV4ToV5Upgrade} explicitly permits the inline upgrade (used only by the mutation
-	 * operator's work phase via {@link #runStorageProtocolUpgrade}). The v5→v6 and v6→v9 migrations run inline
-	 * again.
+	 * **Eager vs deferred migrations:** v4→v5 rewrites every WAL file on disk and can fail partway through.
+	 * The engine drives it through the WAL with
+	 * {@link io.evitadb.api.requestResponse.schema.mutation.engine.UpgradeCatalogFormatMutation} so a failure
+	 * is observable and the next boot can retry it. A normal open of a v4 catalog throws
+	 * {@link CatalogRequiresUpgradeException}. The mutation operator's work phase via
+	 * {@link #runStorageProtocolUpgrade} explicitly permits the inline v4→v5 rewrite. The v5→v6 and v6→v9
+	 * migrations run inline.
 	 *
-	 * **Refusals:** a header of any protocol no migration starts from is refused as unknown - without the refusal the
-	 * loop would read the same header again and again. A header of protocol 7 or 8 - development formats of 2026.3,
-	 * which this version neither reads nor upgrades - is refused before any migration step runs or anything is
-	 * written.
+	 * **Refusals:** protocols 1–3 and unsupported catalog header formats require rebuilding from source data.
+	 * Protocols 7 and 8 are 2026.3 development formats and require recreating the catalog. These refusals happen
+	 * before any preflight or migration writes. An unknown protocol also fails immediately.
 	 *
 	 * **Ownership:** every storage part service this method opens is its own until it returns one - none of them is in
 	 * the constructor's service map yet, so the constructor's cleanup cannot reach them. A failure of any kind - a
@@ -5938,8 +5893,7 @@ public class DefaultCatalogPersistenceService
 	 *                                      inline; when {@code false} (default for normal loads) it
 	 *                                      throws {@link CatalogRequiresUpgradeException}
 	 * @return the storage part persistence service
-	 * @throws ObsoleteStorageProtocolException if the storage protocol is one no migration starts from, or the
-	 *                                          development protocol 7 or 8
+	 * @throws ObsoleteStorageProtocolException if the storage protocol is obsolete or unknown
 	 * @throws CatalogRequiresUpgradeException  when the catalog is on v4 and inline v4→v5 is not permitted
 	 */
 	@Nonnull
@@ -5985,8 +5939,7 @@ public class DefaultCatalogPersistenceService
 	 * @param catalogVersion           the version of the catalog
 	 * @param allowInlineV4ToV5Upgrade TRUE to run the v4→v5 WAL rewrite inline
 	 * @return the storage part persistence service of the catalog at the current protocol
-	 * @throws ObsoleteStorageProtocolException if the storage protocol is one no migration starts from, or the
-	 *                                          development protocol 7 or 8
+	 * @throws ObsoleteStorageProtocolException if the storage protocol is obsolete or unknown
 	 * @throws CatalogRequiresUpgradeException  when the catalog is on v4 and inline v4→v5 is not permitted
 	 */
 	@Nonnull
@@ -5995,9 +5948,44 @@ public class DefaultCatalogPersistenceService
 		long catalogVersion,
 		boolean allowInlineV4ToV5Upgrade
 	) throws ObsoleteStorageProtocolException {
-		CatalogOffsetIndexStoragePartPersistenceService storagePartPersistenceService = openService.get();
-		CatalogHeader<LogFileRecordReference, CollectionFileReference> catalogHeader = storagePartPersistenceService.getCatalogHeader(
-			catalogVersion);
+		CatalogOffsetIndexStoragePartPersistenceService storagePartPersistenceService;
+		CatalogHeader<LogFileRecordReference, CollectionFileReference> catalogHeader;
+		try {
+			// Opening the offset index reads the header that supplies the storage protocol.
+			storagePartPersistenceService = openService.get();
+			catalogHeader = storagePartPersistenceService.getCatalogHeader(catalogVersion);
+		} catch (RuntimeException ex) {
+			if (ExceptionUtils.causeChainContains(ex, StoredVersionNotSupportedException.class)) {
+				final int bootstrapProtocol = this.bootstrapUsed.storageProtocolVersion();
+				if (bootstrapProtocol > STORAGE_PROTOCOL_VERSION) {
+					// the header was never read, so only the bootstrap record tells which release wrote the catalog
+					throw new ObsoleteStorageProtocolException(
+						"Catalog `" + this.catalogName + "` is published by a bootstrap record of storage protocol " +
+							bootstrapProtocol + ", newer than this version's " + STORAGE_PROTOCOL_VERSION + ", and " +
+							"its catalog header uses a format this version does not read. A catalog written by a " +
+							"newer version of evitaDB must be opened by that version.",
+						"Catalog `" + this.catalogName + "` was written by a newer version of evitaDB.",
+						ex
+					);
+				}
+				throw new ObsoleteStorageProtocolException(
+					"Catalog `" + this.catalogName + "` uses an unsupported header format. " +
+						CATALOG_REBUILD_ADVICE,
+					CATALOG_REBUILD_ADVICE,
+					ex
+				);
+			}
+			throw ex;
+		}
+		final int initialProtocol = catalogHeader.storageProtocolVersion();
+		if (initialProtocol >= 1 && initialProtocol <= 3) {
+			throw new ObsoleteStorageProtocolException(
+				"Catalog `" + catalogHeader.catalogName() + "` uses storage protocol " + initialProtocol +
+					", written by evitaDB 2025.7.0 or older. " + CATALOG_REBUILD_ADVICE,
+				"Obsolete storage protocol " + initialProtocol + ". " +
+					CATALOG_REBUILD_ADVICE
+			);
+		}
 		if (catalogHeader.storageProtocolVersion() == 7 || catalogHeader.storageProtocolVersion() == 8) {
 			throw new ObsoleteStorageProtocolException(
 				"Catalog `" + catalogHeader.catalogName() + "` carries storage protocol " +
@@ -6019,33 +6007,7 @@ public class DefaultCatalogPersistenceService
 			do {
 				final int catalogStorageProtocolVersion = catalogHeader.storageProtocolVersion();
 				final CatalogHeader<LogFileRecordReference, CollectionFileReference> currentCatalogHeader = catalogHeader;
-				if (catalogStorageProtocolVersion == 1) {
-					Migration_2024_11.upgradeFromStorageProtocolVersion_1_to_2(
-						catalogHeader,
-						this.catalogStoragePath,
-						() -> updateStorageProtocolInCatalogHeader(
-							currentCatalogHeader, currentService, 2
-						)
-					);
-				} else if (catalogStorageProtocolVersion == 2) {
-					// upgrade storage protocol version 2 to 3
-					ConsoleWriter.writeLine(
-						"Catalog `" + catalogHeader.catalogName() + "` contains storage protocol version 2 in its header, updating.",
-						ConsoleColor.BRIGHT_BLUE
-					);
-					updateStorageProtocolInCatalogHeader(catalogHeader, storagePartPersistenceService, 3);
-					ConsoleWriter.writeLine(
-						"Catalog `" + catalogHeader.catalogName() + "` catalog header updated.",
-						ConsoleColor.BRIGHT_BLUE
-					);
-				} else if (catalogStorageProtocolVersion == 3) {
-					Migration_2025_6.upgradeFromStorageProtocolVersion_3_to_4(
-						catalogHeader,
-						currentService,
-						this::createEntityCollectionPersistenceService,
-						newCatalogHeader -> updateStorageProtocolInCatalogHeader(newCatalogHeader, currentService, 4)
-					);
-				} else if (catalogStorageProtocolVersion == 4) {
+				if (catalogStorageProtocolVersion == 4) {
 					if (!allowInlineV4ToV5Upgrade) {
 						// v4→v5 rewrites every WAL file; defer to the engine-level mutation flow so
 						// a partial failure is observable in the WAL and the next boot can auto-retry.

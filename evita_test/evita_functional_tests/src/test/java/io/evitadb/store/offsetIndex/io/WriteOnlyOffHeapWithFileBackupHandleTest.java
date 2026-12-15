@@ -27,6 +27,8 @@ import java.util.zip.Deflater;
 import java.util.Optional;
 import java.util.ArrayList;
 import java.util.List;
+
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.ParameterizedTest;
 import io.evitadb.api.configuration.StorageOptions;
@@ -113,7 +115,7 @@ class WriteOnlyOffHeapWithFileBackupHandleTest implements EvitaTestSupport {
 			} else {
 				if (disposal.equals("failedSpill")) {
 					Files.createDirectories(target);
-					org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class,
+					Assertions.assertThrows(RuntimeException.class,
 						() -> handle.checkAndExecuteAndSync("spill", () -> {},
 							output -> output.writeBytes(new byte[64])));
 				} else {

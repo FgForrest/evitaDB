@@ -94,7 +94,7 @@ abstract sealed class AbstractMutationSupplier<T extends Mutation> implements Su
 	 *
 	 * It is a promise, not a filter. A caller that names a version is telling the supplier the transaction is on
 	 * disk, and the supplier holds it to that: failing to reach the named version is reported as a
-	 * {@link io.evitadb.spi.store.engine.exception.WriteAheadLogCorruptedException} rather than as an exhausted
+	 * {@link WriteAheadLogCorruptedException} rather than as an exhausted
 	 * stream (see {@code MutationSupplier#get()}), because a caller that already believes the version was written
 	 * cannot tell a silent end-of-stream apart from "nothing left to process". A greedy read gets no such
 	 * treatment - for it a torn tail is simply where the data ends. The version is additionally an upper bound:

@@ -173,7 +173,7 @@ In order to render the product tiles, the query also includes the following cont
 
 1. <LS to="e,j,c">**`attributeContent("name")`**</LS><LS to="r">**`attributeContent: ["name"]`**</LS><LS to="g">**`attributes { name }`**</LS> - retrieves product name
 2. <LS to="e,j,c">**`referenceContentWithAttributes("stocks", attributeContent("quantityOnStock"))`**</LS><LS to="r">**`referenceStocksContentWithAttributes: { attributeContent: ["quantityOnStock"] }`**</LS><LS to="g">**`stocks { attributes { quantityOnStock } }`**</LS> - retrieves the quantity on stock
-3. <LS to="e,j,c">**`priceContentRespectingFilter("reference")`**</LS><LS to="r">**`priceContentRespectingFilter: ["reference"]`**</LS><LS to="g">**`priceForSale { ... }, price(priceList: "reference") { ... }`**</LS> - retrieves the price for sale and reference price to calculate the discount
+3. <LS to="e,j,c">**`priceContentRespectingFilter("reference")`**</LS><LS to="r">**`priceContentRespectingFilter: ["reference"]`**</LS><LS to="g">**`priceForSale { ... reference: accompanyingPrice(priceLists: ["reference"]) { ... } }`**</LS> - retrieves the price for sale and reference price to calculate the discount
 
 The query also requests only the first page with 16 products using the requirement `page(1, 16)`.
 

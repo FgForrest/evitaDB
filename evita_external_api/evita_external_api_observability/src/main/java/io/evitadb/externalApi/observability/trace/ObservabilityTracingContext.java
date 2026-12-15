@@ -60,8 +60,11 @@ public class ObservabilityTracingContext implements TracingContext {
 
 	/**
 	 * Initializes MDC with the given client ID and trace ID. It is used for logging purposes.
+	 *
+	 * @param clientId the client identifier, or null if the context has none
+	 * @param traceId the identifier of the active span's trace
 	 */
-	private static void initMdc(@Nonnull String clientId, @Nonnull String traceId) {
+	private static void initMdc(@Nullable String clientId, @Nonnull String traceId) {
 		MDC.put(MDC_CLIENT_ID_PROPERTY, clientId);
 		MDC.put(MDC_TRACE_ID_PROPERTY, traceId);
 	}
@@ -654,7 +657,7 @@ public class ObservabilityTracingContext implements TracingContext {
 	 * @param attributeSupplier a supplier function that provides an array of SpanAttribute objects representing additional attributes to set in the span (optional)
 	 * @return the new block, must be manually closed after all client is executed
 	 */
-	@Nullable
+	@Nonnull
 	private TracingBlockReference createAndActivateBlockInternal(@Nonnull String taskName,
 	                                                             @Nullable SpanAttribute[] attributes,
 	                                                             @Nullable Supplier<SpanAttribute[]> attributeSupplier,

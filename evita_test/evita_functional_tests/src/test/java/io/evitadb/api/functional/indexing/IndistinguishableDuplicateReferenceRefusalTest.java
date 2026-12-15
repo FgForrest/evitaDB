@@ -521,7 +521,7 @@ class IndistinguishableDuplicateReferenceRefusalTest implements EvitaTestSupport
 		return EntityConverter.toEntity(
 			wire -> schema,
 			new EvitaRequest(query, OffsetDateTime.now(), SealedEntity.class, null),
-			EntityConverter.toGrpcSealedEntity(owner, null),
+			EntityConverter.toGrpcSealedEntity(owner),
 			SealedEntity.class,
 			EntityConverter.SEALED_ENTITY_TYPE_CONVERTER
 		);

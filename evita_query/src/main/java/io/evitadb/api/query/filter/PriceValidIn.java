@@ -58,7 +58,7 @@ import static java.util.Optional.of;
  *
  * **Constraint variants:**
  *
- * This constraint supports two forms via the suffix mechanism defined by {@link io.evitadb.api.query.ConstraintWithSuffix}:
+ * This constraint supports two forms via the suffix mechanism defined by {@link ConstraintWithSuffix}:
  *
  * 1. **Explicit datetime variant** — checks validity at a specific moment:
  * ```

@@ -823,7 +823,7 @@ public class MapChanges<K, V>
 
 	/**
 	 * Iterator wrapper that journals removals done through {@link #getCreatedOrModifiedValuesIterator()} while a
-	 * savepoint is open. A caller (see {@link io.evitadb.index.map.TransactionalMap}'s entry-set iterator) removes
+	 * savepoint is open. A caller (see {@link TransactionalMap}'s entry-set iterator) removes
 	 * directly from {@link #modifiedKeys}, bypassing the {@code remove*} primitives - this captures each removed entry's
 	 * inverse so a savepoint rollback reinstates it. The removal is journaled BEFORE it is applied.
 	 */

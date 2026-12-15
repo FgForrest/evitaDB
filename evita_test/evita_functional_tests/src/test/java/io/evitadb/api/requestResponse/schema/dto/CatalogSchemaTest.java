@@ -28,6 +28,7 @@ import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.requestResponse.schema.AttributeFilterAccelerator;
 import io.evitadb.api.requestResponse.schema.AttributeUniquenessType;
 import io.evitadb.api.requestResponse.schema.CatalogEvolutionMode;
+import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.GlobalAttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.GlobalAttributeUniquenessType;
@@ -447,6 +448,23 @@ class CatalogSchemaTest {
 			);
 
 			assertFalse(schema.differsFrom(schema));
+		}
+
+		/**
+		 * A missing peer differs from the current schema under the public comparison contract.
+		 */
+		@Test
+		@DisplayName("should differ from a missing schema")
+		void shouldDifferFromMissingSchema() {
+			final CatalogSchemaContract schema = CatalogSchema._internalBuild(
+				"catalog",
+				NamingConvention.generate("catalog"),
+				null,
+				EnumSet.noneOf(CatalogEvolutionMode.class),
+				EMPTY_PROVIDER
+			);
+
+			assertTrue(schema.differsFrom(null));
 		}
 
 		@Test

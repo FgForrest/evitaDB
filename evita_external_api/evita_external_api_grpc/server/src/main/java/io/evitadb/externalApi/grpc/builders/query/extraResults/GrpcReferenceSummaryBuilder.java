@@ -42,7 +42,6 @@ import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 
 import javax.annotation.Nonnull;
-import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -50,8 +49,6 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
-
-import static io.evitadb.utils.VersionUtils.SemVer;
 
 /**
  * This class is used to build {@link GrpcFacetStatistics} from {@link ReferenceSummary} (or its deprecated
@@ -75,12 +72,10 @@ public class GrpcReferenceSummaryBuilder {
 	 * @param extraResults     the builder where the built result should be placed in
 	 * @param referenceSummary {@link ReferenceSummary} returned by evita response (or its
 	 *                         deprecated {@link FacetSummary} subclass for backward compatibility)
-	 * @param clientVersion    version of the client so that the server can adjust the response
 	 */
 	public static void buildReferenceSummary(
 		@Nonnull Builder extraResults,
-		@Nonnull ReferenceSummary referenceSummary,
-		@Nullable SemVer clientVersion
+		@Nonnull ReferenceSummary referenceSummary
 	) {
 		final Collection<? extends ReferenceSummary.ReferenceGroupStatistics> originalGroupStatistics =
 			referenceSummary.getReferenceStatistics();
@@ -94,7 +89,6 @@ public class GrpcReferenceSummaryBuilder {
 					GrpcFacetGroupStatistics.newBuilder();
 				populateCommonFields(
 					groupStatistics,
-					clientVersion,
 					new BuilderAdapter(
 						groupStatisticBuilder::setReferenceName,
 						groupStatisticBuilder::setCount,
@@ -115,7 +109,6 @@ public class GrpcReferenceSummaryBuilder {
 					GrpcReferenceGroupStatistics.newBuilder();
 				populateCommonFields(
 					groupStatistics,
-					clientVersion,
 					new BuilderAdapter(
 						groupStatisticBuilder::setReferenceName,
 						groupStatisticBuilder::setCount,
@@ -130,7 +123,7 @@ public class GrpcReferenceSummaryBuilder {
 				for (Entry<String, HistogramContract> entry : histogramStatistics.entrySet()) {
 					groupStatisticBuilder.putHistogramStatistics(
 						entry.getKey(),
-						GrpcHistogramBuilder.buildHistogram(entry.getValue(), clientVersion)
+						GrpcHistogramBuilder.buildHistogram(entry.getValue())
 					);
 				}
 
@@ -148,11 +141,9 @@ public class GrpcReferenceSummaryBuilder {
 	 */
 	private static void populateCommonFields(
 		@Nonnull ReferenceSummary.ReferenceGroupStatistics groupStatistics,
-		@Nullable SemVer clientVersion,
 		@Nonnull BuilderAdapter adapter
 	) {
 		final List<GrpcFacetStatistics> facetStatistics = buildGrpcFacetStatistics(
-			clientVersion,
 			groupStatistics.getFacetStatistics()
 		);
 		adapter.setReferenceName.accept(groupStatistics.getReferenceName());
@@ -166,13 +157,12 @@ public class GrpcReferenceSummaryBuilder {
 					.setPrimaryKey(entityReference.getPrimaryKey())
 			);
 		} else if (groupStatistics.getGroupEntity() instanceof SealedEntity entity) {
-			adapter.setGroupEntity.accept(EntityConverter.toGrpcSealedEntity(entity, clientVersion));
+			adapter.setGroupEntity.accept(EntityConverter.toGrpcSealedEntity(entity));
 		}
 	}
 
 	@Nonnull
 	private static List<GrpcFacetStatistics> buildGrpcFacetStatistics(
-		@Nullable SemVer clientVersion,
 		@Nonnull Collection<FacetStatistics> originalFacetStatistics
 	) {
 		final List<GrpcFacetStatistics> facetStatistics = new ArrayList<>(originalFacetStatistics.size());
@@ -189,7 +179,7 @@ public class GrpcReferenceSummaryBuilder {
 						.setPrimaryKey(entityReference.getPrimaryKey())
 				);
 			} else if (facetStatistic.getFacetEntity() instanceof final SealedEntity entity) {
-				statisticsBuilder.setFacetEntity(EntityConverter.toGrpcSealedEntity(entity, clientVersion));
+				statisticsBuilder.setFacetEntity(EntityConverter.toGrpcSealedEntity(entity));
 			}
 
 			final RequestImpact impact = facetStatistic.getImpact();

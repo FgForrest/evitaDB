@@ -56,7 +56,6 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.index.ChainIndexLea
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.ChainIndexStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIdsStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexStoragePart;
-import io.evitadb.store.catalog.Migration_2025_6.NoChangeHeaderInfoSupplier;
 import io.evitadb.store.model.header.EntityCollectionFileHeader;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;

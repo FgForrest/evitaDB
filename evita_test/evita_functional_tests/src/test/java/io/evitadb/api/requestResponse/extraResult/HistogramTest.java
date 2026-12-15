@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.math.BigDecimal;
 import java.util.Optional;
 import org.junit.jupiter.api.Tag;
@@ -343,8 +344,8 @@ class HistogramTest implements EvitaTestSupport {
 
 		@Nonnull
 		private Histogram createHistogramWithAnchors(
-			@javax.annotation.Nullable SealedEntity minEntity,
-			@javax.annotation.Nullable SealedEntity maxEntity
+			@Nullable SealedEntity minEntity,
+			@Nullable SealedEntity maxEntity
 		) {
 			final Bucket[] buckets = new Bucket[]{
 				new Bucket(BigDecimal.ONE, 5, false, new BigDecimal("50")),

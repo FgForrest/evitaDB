@@ -23,6 +23,7 @@
 
 package io.evitadb.spike.roaring;
 
+import org.openjdk.jmh.Main;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -124,7 +125,7 @@ public class RoaringScatterShapeBenchmark {
 	 */
 	private static final int DESTINATION_CARDINALITY = 4308;
 	public static void main(String[] args) throws Exception {
-		org.openjdk.jmh.Main.main(args);
+		Main.main(args);
 	}
 
 	/**

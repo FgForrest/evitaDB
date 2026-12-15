@@ -82,7 +82,7 @@ import java.util.stream.Stream;
  * {@link CatalogContract} engine layer interacts with the underlying durable storage.
  *
  * Responsibilities of this interface include:
- * - Reading and writing the {@link io.evitadb.spi.store.catalog.header.model.CatalogHeader} (the root metadata record)
+ * - Reading and writing the {@link CatalogHeader} (the root metadata record)
  * - Managing the catalog-level offset-index file (via {@link #getStoragePartPersistenceService(long)})
  * - Creating and providing access to per-collection {@link EntityCollectionPersistenceService} instances
  * - Appending to and reading from the Write-Ahead-Log (WAL) via {@link #appendWalAndDiscardDeferringSync} and the

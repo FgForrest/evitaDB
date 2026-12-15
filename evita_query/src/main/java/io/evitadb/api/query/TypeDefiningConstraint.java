@@ -41,14 +41,14 @@ package io.evitadb.api.query;
  *
  * This interface has exactly four direct descendants, each representing a distinct query purpose:
  *
- * **1. {@link io.evitadb.api.query.HeadConstraint}** — Query Metadata and Collection Targeting
+ * **1. {@link HeadConstraint}** — Query Metadata and Collection Targeting
  *
  * Head constraints specify which entity collection to query and attach metadata labels for debugging or monitoring.
  * Every query targeting a specific entity collection must include a `collection` head constraint.
  *
  * Examples: `collection("Product")`, `label("source", "homepage")`
  *
- * **2. {@link io.evitadb.api.query.FilterConstraint}** — Entity Filtering (WHERE clause)
+ * **2. {@link FilterConstraint}** — Entity Filtering (WHERE clause)
  *
  * Filter constraints define logical conditions that determine which entities match the query. They form boolean
  * expressions using comparison operators, logical combinators, and specialized filters for prices, hierarchies,
@@ -57,7 +57,7 @@ package io.evitadb.api.query;
  * Examples: `attributeEquals("visible", true)`, `priceBetween(100, 1000)`, `hierarchyWithin("categories", 5)`,
  * `and(...)`, `or(...)`
  *
- * **3. {@link io.evitadb.api.query.OrderConstraint}** — Result Ordering (ORDER BY clause)
+ * **3. {@link OrderConstraint}** — Result Ordering (ORDER BY clause)
  *
  * Order constraints specify how matched entities should be sorted in the result set. evitaDB uses pre-built sort
  * indexes for efficient ordering, so queries can only sort by attributes and compounds marked as sortable in the
@@ -65,7 +65,7 @@ package io.evitadb.api.query;
  *
  * Examples: `attributeNatural("name", ASC)`, `priceNatural(ASC)`, `random()`, `referenceProperty(...)`
  *
- * **4. {@link io.evitadb.api.query.RequireConstraint}** — Data Requirements and Extra Computations
+ * **4. {@link RequireConstraint}** — Data Requirements and Extra Computations
  *
  * Require constraints control what data is fetched for matched entities, configure pagination, and request extra
  * computations (histograms, statistics, facet summaries). They never affect which entities match or their order —
@@ -136,10 +136,10 @@ package io.evitadb.api.query;
  * concurrent query executions.
  *
  * @param <T> the specific constraint type, enabling self-referential typing for type-safe constraint operations
- * @see io.evitadb.api.query.HeadConstraint
- * @see io.evitadb.api.query.FilterConstraint
- * @see io.evitadb.api.query.OrderConstraint
- * @see io.evitadb.api.query.RequireConstraint
+ * @see HeadConstraint
+ * @see FilterConstraint
+ * @see OrderConstraint
+ * @see RequireConstraint
  * @see PropertyTypeDefiningConstraint
  * @see Constraint
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2022

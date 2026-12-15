@@ -46,6 +46,8 @@ import org.junit.jupiter.api.Test;
 import javax.annotation.Nonnull;
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
@@ -514,8 +516,8 @@ class ObjectAccessTest {
 					42,
 					Map.of(
 						"list",
-						new java.util.ArrayList<>(
-							java.util.Arrays.asList(1, null, 3)
+						new ArrayList<>(
+							Arrays.asList(1, null, 3)
 						)
 					)
 				);

@@ -36,6 +36,15 @@ import java.io.Serial;
 public class ConfigurationParseException extends EvitaInvalidUsageException {
 	@Serial private static final long serialVersionUID = 5053576314218501221L;
 
+	/**
+	 * Reports a validation error found in the YAML configuration.
+	 *
+	 * @param message details of the invalid setting
+	 */
+	public ConfigurationParseException(@Nonnull String message) {
+		super(message);
+	}
+
 	public ConfigurationParseException(@Nonnull String privateMessage, @Nonnull String publicMessage, @Nonnull Throwable cause) {
 		super(privateMessage, publicMessage, cause);
 	}

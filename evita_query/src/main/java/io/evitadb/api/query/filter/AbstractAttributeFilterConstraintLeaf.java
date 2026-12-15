@@ -37,7 +37,7 @@ import java.io.Serializable;
  *
  * **Design Purpose**
  *
- * This class implements {@link io.evitadb.api.query.AttributeConstraint} and serves as the foundation for all
+ * This class implements {@link AttributeConstraint} and serves as the foundation for all
  * attribute-based filtering operations in evitaDB. Attributes are user-defined key-value properties attached to
  * entities (analogous to columns in relational databases), and this class hierarchy provides type-safe access to
  * attribute filtering capabilities.
@@ -123,7 +123,7 @@ import java.io.Serializable;
  * @see AbstractAttributeFilterComparisonConstraintLeaf
  * @see AbstractAttributeFilterStringSearchConstraintLeaf
  * @see AbstractFilterConstraintLeaf
- * @see io.evitadb.api.query.AttributeConstraint
+ * @see AttributeConstraint
  */
 public abstract class AbstractAttributeFilterConstraintLeaf extends AbstractFilterConstraintLeaf
 	implements AttributeConstraint<FilterConstraint>, FilterConstraint {

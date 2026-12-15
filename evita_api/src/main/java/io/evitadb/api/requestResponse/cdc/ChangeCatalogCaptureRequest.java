@@ -131,7 +131,7 @@ public record ChangeCatalogCaptureRequest(
 	 * Builder class for {@link ChangeCatalogCaptureRequest}.
 	 */
 	public static class Builder {
-		private UUID catalogId;
+		@Nullable private UUID catalogId;
 		private Long sinceVersion;
 		private Integer sinceIndex;
 		private ChangeCatalogCaptureCriteria[] criteria;

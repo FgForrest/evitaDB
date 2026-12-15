@@ -59,7 +59,7 @@ import static org.junit.jupiter.api.Assertions.fail;
  * is what made this leak grow monotonically in production rather than plateau.
  *
  * The remedy applied across the index layer is to memoize the **bitmap** (the part that is expensive to produce) and
- * to build a fresh, cheap {@link io.evitadb.core.query.algebra.base.ConstantFormula} wrapper per call. This test
+ * to build a fresh, cheap {@link ConstantFormula} wrapper per call. This test
  * exists because per-class discipline is not self-enforcing: it walks the declared fields of the index types that
  * carry such caches and fails if any of them retains a formula, so the next memoization added to an index cannot
  * silently reintroduce the leak.

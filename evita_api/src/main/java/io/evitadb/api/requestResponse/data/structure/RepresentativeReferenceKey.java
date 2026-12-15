@@ -33,6 +33,7 @@ import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.StringUtils;
+import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 
 import javax.annotation.Nonnull;
@@ -367,7 +368,7 @@ public record RepresentativeReferenceKey(
 	 * When both match, it compares the {@link #representativeAttributeValues()} lexicographically.
 	 * Implements {@link Serializable} to allow usage in serialization contexts.
 	 */
-	@NoArgsConstructor(access = lombok.AccessLevel.PRIVATE)
+	@NoArgsConstructor(access = AccessLevel.PRIVATE)
 	public static class GenericReferenceKeyComparator implements Comparator<RepresentativeReferenceKey>, Serializable {
 		@Serial private static final long serialVersionUID = -8844802046787394781L;
 
@@ -400,7 +401,7 @@ public record RepresentativeReferenceKey(
 		"order keys by `GENERIC_COMPARATOR` or their natural order - the strict order is internal to the reference " +
 			"ordering of the query engine"
 	)
-	@NoArgsConstructor(access = lombok.AccessLevel.PRIVATE)
+	@NoArgsConstructor(access = AccessLevel.PRIVATE)
 	public static class StrictReferenceKeyComparator implements Comparator<RepresentativeReferenceKey>, Serializable {
 		@Serial private static final long serialVersionUID = -5538878296073886621L;
 

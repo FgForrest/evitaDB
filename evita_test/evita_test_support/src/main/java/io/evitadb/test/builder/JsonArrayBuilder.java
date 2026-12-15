@@ -115,8 +115,19 @@ public class JsonArrayBuilder {
 		return this;
 	}
 
+	/**
+	 * Appends a numeric value or an explicit JSON null.
+	 *
+	 * @param value character whose numeric code is appended, or null
+	 * @return this builder
+	 */
+	@Nonnull
 	public JsonArrayBuilder add(@Nullable Character value) {
-		this.arrayNode.add(value);
+		if (value == null) {
+			this.arrayNode.addNull();
+		} else {
+			this.arrayNode.add((int) value);
+		}
 		return this;
 	}
 
@@ -135,8 +146,19 @@ public class JsonArrayBuilder {
 		return this;
 	}
 
+	/**
+	 * Appends a numeric value or an explicit JSON null.
+	 *
+	 * @param value byte whose numeric value is appended, or null
+	 * @return this builder
+	 */
+	@Nonnull
 	public JsonArrayBuilder add(@Nullable Byte value) {
-		this.arrayNode.add(value);
+		if (value == null) {
+			this.arrayNode.addNull();
+		} else {
+			this.arrayNode.add((short) value);
+		}
 		return this;
 	}
 

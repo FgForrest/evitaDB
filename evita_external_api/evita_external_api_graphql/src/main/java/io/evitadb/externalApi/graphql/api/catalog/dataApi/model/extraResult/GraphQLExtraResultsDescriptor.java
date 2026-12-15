@@ -27,7 +27,7 @@ import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ExtraResults
 import io.evitadb.externalApi.api.model.PropertyDescriptor;
 
 /**
- * Extension of {@link io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ExtraResultsDescriptor}
+ * Extension of {@link ExtraResultsDescriptor}
  * for GraphQL specific fields.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2025

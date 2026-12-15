@@ -32,6 +32,7 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeInde
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.FilterIndexStoragePart;
 import io.evitadb.store.index.IndexStoragePartConfigurer;
 import io.evitadb.store.shared.kryo.KryoFactory;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -39,6 +40,7 @@ import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
 import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
 import java.util.Collections;
 import java.util.Locale;
 
@@ -51,9 +53,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
- * Round-trip coverage for {@link FilterIndexStoragePartSerializer}. Since support for the type-less 2024.5 filter
- * format was dropped, the `attributeType` is a non-null invariant: a concrete type round-trips, and an attempt
- * to write a part with a null type fails fast at the write boundary rather than producing a part that cannot be read.
+ * Round-trip coverage for {@link FilterIndexStoragePartSerializer}. The storage part requires a concrete type.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
@@ -134,11 +134,11 @@ class FilterIndexStoragePartSerializerTest {
 		final ValueToRecordBitmap[] histogramPoints = {new ValueToRecordBitmap(150, 1)};
 		// 150 == 1.50 at the frozen scale of 2 — the scale must survive the round-trip so the reloaded index keeps it
 		final FilterIndexStoragePart part =
-			new FilterIndexStoragePart(42, key, java.math.BigDecimal.class, histogramPoints, null, 2, 1L);
+			new FilterIndexStoragePart(42, key, BigDecimal.class, histogramPoints, null, 2, 1L);
 
 		final FilterIndexStoragePart deserialized = roundTrip(part);
 
-		assertSame(java.math.BigDecimal.class, deserialized.getAttributeType());
+		assertSame(BigDecimal.class, deserialized.getAttributeType());
 		assertEquals(1, deserialized.getHistogramPoints().length);
 		assertEquals(150, deserialized.getHistogramPoints()[0].getValue());
 		assertEquals(2, deserialized.getIndexedDecimalPlaces(), "The frozen indexedDecimalPlaces must round-trip");
@@ -150,7 +150,7 @@ class FilterIndexStoragePartSerializerTest {
 		final AttributeIndexKey key = new AttributeIndexKey(null, "code", null);
 		final FilterIndexStoragePart deserialized = roundTrip(part(key, String.class));
 
-		org.junit.jupiter.api.Assertions.assertFalse(deserialized.isPaged(), "A legacy/single part must not be paged.");
+		Assertions.assertFalse(deserialized.isPaged(), "A legacy/single part must not be paged.");
 		assertEquals(0, deserialized.getLeafPageSequences().length, "A single part carries no leaf pages.");
 		assertEquals(2, deserialized.getHistogramPoints().length, "A single part carries its buckets inline.");
 	}
@@ -166,7 +166,7 @@ class FilterIndexStoragePartSerializerTest {
 
 		final FilterIndexStoragePart deserialized = roundTrip(paged);
 
-		org.junit.jupiter.api.Assertions.assertTrue(deserialized.isPaged(), "The part must round-trip as paged.");
+		Assertions.assertTrue(deserialized.isPaged(), "The part must round-trip as paged.");
 		assertEquals(9, deserialized.getHighWaterPageSequence(), "High-water pageSequence must survive the round-trip.");
 		assertArrayEquals(leafPageSequences, deserialized.getLeafPageSequences(), "Ordered leaf-page list must survive the round-trip.");
 		assertEquals(0, deserialized.getHistogramPoints().length, "A paged part carries no inline buckets.");
@@ -179,26 +179,26 @@ class FilterIndexStoragePartSerializerTest {
 	void shouldRoundTripPagedBigDecimalPart() {
 		final AttributeIndexKey key = new AttributeIndexKey(null, "price", null);
 		final FilterIndexStoragePart paged = FilterIndexStoragePart.paged(
-			42, key, java.math.BigDecimal.class, null, 2, 0, new int[]{0}, 1L
+			42, key, BigDecimal.class, null, 2, 0, new int[]{0}, 1L
 		);
 
 		final FilterIndexStoragePart deserialized = roundTrip(paged);
 
-		org.junit.jupiter.api.Assertions.assertTrue(deserialized.isPaged());
+		Assertions.assertTrue(deserialized.isPaged());
 		assertEquals(2, deserialized.getIndexedDecimalPlaces(), "The frozen scale must round-trip on a paged part too.");
 		assertEquals(0, deserialized.getHighWaterPageSequence());
 		assertArrayEquals(new int[]{0}, deserialized.getLeafPageSequences());
 	}
 
 	@Test
-	@DisplayName("the constructor rejects a null attributeType (the dropped 2024.5 type-less format)")
+	@DisplayName("the constructor rejects a null attributeType")
 	void shouldRejectNullAttributeTypeAtConstruction() {
 		final AttributeIndexKey key = new AttributeIndexKey(null, "code", null);
 		final ValueToRecordBitmap[] histogramPoints = {new ValueToRecordBitmap("apple", 1)};
 		assertThrows(
 			NullPointerException.class,
 			() -> new FilterIndexStoragePart(42, key, null, histogramPoints, null, 1L),
-			"a null attributeType must be rejected at construction — the type-less 2024.5 format is unsupported"
+			"a null attributeType must be rejected at construction"
 		);
 	}
 }

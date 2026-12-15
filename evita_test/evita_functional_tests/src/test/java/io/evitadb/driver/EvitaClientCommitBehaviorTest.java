@@ -66,6 +66,7 @@ import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.EvitaParameterResolver;
 import io.evitadb.utils.CertificateUtils;
+import io.evitadb.utils.ExceptionUtils;
 import io.evitadb.utils.FileUtils;
 import io.evitadb.utils.StringUtils;
 import io.evitadb.utils.UUIDUtil;
@@ -104,6 +105,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 
@@ -136,9 +138,10 @@ class EvitaClientCommitBehaviorTest implements TestConstants, EvitaTestSupport {
 	private static final String DATA_SET_COMMIT_BEHAVIOR = "clientSessionCommitBehavior";
 	private static final String ATTRIBUTE_CODE = "code";
 	/**
-	 * Upper bound of every wait for an asynchronous signal - a positive wait returns as soon as the signal arrives.
+	 * Upper bound for an asynchronous signal, in seconds. It must exceed the client's one-minute call timeout so
+	 * a stalled call can surface its own error through the commit before the test times out.
 	 */
-	private static final long AWAIT_TIMEOUT_SECONDS = 30L;
+	private static final long AWAIT_TIMEOUT_SECONDS = 120L;
 	/**
 	 * How long the control waits for an implicit close that must not return while its phase is withheld. The close
 	 * cannot return in that state at all, so the window only bounds how long the test looks.
@@ -166,16 +169,25 @@ class EvitaClientCommitBehaviorTest implements TestConstants, EvitaTestSupport {
 			clientConfiguration(evitaServer), builder -> builder.intercept(new DefaultCommitBehaviorEchoInterceptor())
 		);
 		setupClient.defineCatalog(TEST_CATALOG);
-		setupClient.updateCatalog(
-			TEST_CATALOG,
-			session -> {
-				session.defineEntitySchema(Entities.PRODUCT)
-					.withoutGeneratedPrimaryKey()
-					.withAttribute(ATTRIBUTE_CODE, String.class)
-					.updateVia(session);
-				session.goLiveAndClose();
-			}
-		);
+		try {
+			setupClient.updateCatalog(
+				TEST_CATALOG,
+				session -> {
+					session.defineEntitySchema(Entities.PRODUCT)
+						.withoutGeneratedPrimaryKey()
+						.withAttribute(ATTRIBUTE_CODE, String.class)
+						.updateVia(session);
+					session.goLiveAndClose();
+				}
+			);
+		} catch (RuntimeException ex) {
+			final String catalogState = evitaServer.getEvita().getCatalogState(TEST_CATALOG)
+				.map(CatalogState::name)
+				.orElse("absent");
+			throw new IllegalStateException(
+				"Failed to go live for catalog `" + TEST_CATALOG + "`. Server-side catalog state: " + catalogState, ex
+			);
+		}
 		return setupClient;
 	}
 
@@ -838,34 +850,47 @@ class EvitaClientCommitBehaviorTest implements TestConstants, EvitaTestSupport {
 		@Nonnull GrpcTransactionPhase requestedPhase,
 		@Nullable GrpcTransactionPhase nextPhase
 	) throws Exception {
-		final PhaseWithholdingInterceptor requested = new PhaseWithholdingInterceptor(requestedPhase);
-		final PhaseWithholdingInterceptor next = nextPhase == null ? null : new PhaseWithholdingInterceptor(nextPhase);
-		final ExecutorService committer = Executors.newSingleThreadExecutor(
-			Thread.ofPlatform().daemon().name("test-committer").factory()
-		);
+		final CompletableFuture<Void> commitResult = new CompletableFuture<>();
+		final PhaseWithholdingInterceptor requested =
+			new PhaseWithholdingInterceptor(requestedPhase, commitResult, nextPhase != null);
+		final PhaseWithholdingInterceptor next =
+			nextPhase == null ? null : new PhaseWithholdingInterceptor(nextPhase, commitResult, false);
+		final PhaseWithholdingInterceptor stream = next == null ? requested : next;
+		final AtomicReference<Thread> committerThread = new AtomicReference<>();
+		final ExecutorService committer = Executors.newSingleThreadExecutor(task -> {
+			final Thread thread = Thread.ofPlatform().daemon().name("test-committer").unstarted(task);
+			committerThread.set(thread);
+			return thread;
+		});
 		try (
 			final EvitaClient client = new EvitaClient(
 				clientConfiguration(evitaServer),
 				builder -> {
-					builder.intercept(new DefaultCommitBehaviorEchoInterceptor(), requested);
+					builder.intercept(new DefaultCommitBehaviorEchoInterceptor());
+					// Inbound callbacks reach the first registered gate first.
 					if (next != null) {
 						builder.intercept(next);
 					}
+					builder.intercept(requested);
 				}
 			)
 		) {
-			final Future<?> commitResult = committer.submit(() -> commit.accept(client));
+			commitResult.completeAsync(() -> {
+				commit.accept(client);
+				return null;
+			}, committer);
+			final Thread thread = committerThread.get();
 			try {
-				requested.awaitWithheld();
+				requested.awaitWithheld(stream, thread);
 				assertThrows(
 					TimeoutException.class,
 					() -> commitResult.get(CONTROL_WINDOW_MILLIS, TimeUnit.MILLISECONDS),
 					() -> "close returned before " + requestedPhase + " was delivered"
 				);
-				requested.release();
 				if (next != null) {
-					next.awaitWithheld();
+					next.awaitWithheld(stream, thread);
 				}
+				requested.release();
 				try {
 					commitResult.get(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
 				} catch (TimeoutException ex) {
@@ -1002,13 +1027,33 @@ class EvitaClientCommitBehaviorTest implements TestConstants, EvitaTestSupport {
 		 */
 		private final GrpcTransactionPhase phase;
 		/**
-		 * Guards {@link #heldEvents} and {@link #released}, which the transport thread and the test thread both touch.
+		 * Whether to request an extra message so the next phase can arrive while this phase is withheld.
+		 */
+		private final boolean requestAhead;
+		/**
+		 * Guards the withheld deliveries and stream observations shared by the transport and test threads.
 		 */
 		private final ReentrantLock lock = new ReentrantLock();
 		/**
-		 * Opened once the message carrying {@link #phase} has been withheld.
+		 * Completes with {@link #phase} once its message is withheld.
 		 */
-		private final CountDownLatch withheld = new CountDownLatch(1);
+		private final CompletableFuture<GrpcTransactionPhase> withheld = new CompletableFuture<>();
+		/**
+		 * Completes when the worker running the synchronous commit returns or throws.
+		 */
+		private final CompletableFuture<Void> commitResult;
+		/**
+		 * Resolves to the withheld phase or the commit's outcome, whichever occurs first.
+		 */
+		private final CompletableFuture<Object> withheldOrCommit;
+		/**
+		 * All progress phases received by this gate in order, guarded by {@link #lock}.
+		 */
+		private final List<GrpcTransactionPhase> receivedPhases = new ArrayList<>(3);
+		/**
+		 * The stream's final status, or `null` until it arrives. Guarded by {@link #lock}.
+		 */
+		@Nullable private Status closeStatus;
 		/**
 		 * Deliveries withheld so far, in arrival order; guarded by {@link #lock}.
 		 */
@@ -1022,21 +1067,67 @@ class EvitaClientCommitBehaviorTest implements TestConstants, EvitaTestSupport {
 		 * Creates a gate for one message in the progress stream.
 		 *
 		 * @param phase the phase to withhold
+		 * @param commitResult completion of the synchronous commit
+		 * @param requestAhead whether to permit one more message while this phase is withheld
 		 */
-		PhaseWithholdingInterceptor(@Nonnull GrpcTransactionPhase phase) {
+		PhaseWithholdingInterceptor(
+			@Nonnull GrpcTransactionPhase phase, @Nonnull CompletableFuture<Void> commitResult, boolean requestAhead
+		) {
 			this.phase = phase;
+			this.commitResult = commitResult;
+			this.requestAhead = requestAhead;
+			this.withheldOrCommit = CompletableFuture.anyOf(this.withheld, this.commitResult);
 		}
 
 		/**
-		 * Waits until the configured phase has been withheld.
+		 * Waits for the configured phase to be withheld, reporting an early commit or a timeout.
 		 *
-		 * @throws InterruptedException if interrupted while waiting for the phase
+		 * @param stream first gate to receive stream events, providing the full stream observations
+		 * @param committer worker running the synchronous commit
+		 * @throws InterruptedException if interrupted while waiting
+		 * @throws AssertionError if the commit completes first or the wait times out
 		 */
-		void awaitWithheld() throws InterruptedException {
-			assertTrue(
-				this.withheld.await(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS),
-				() -> "the server never streamed " + this.phase
-			);
+		void awaitWithheld(@Nonnull PhaseWithholdingInterceptor stream, @Nonnull Thread committer)
+			throws InterruptedException {
+			try {
+				if (this.withheldOrCommit.get(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS) == null) {
+					throw new AssertionError(
+						"close returned before " + this.phase + " was delivered. " + stream.describeStream()
+					);
+				}
+			} catch (ExecutionException ex) {
+				throw new AssertionError(
+					"commit failed while waiting for " + this.phase + ". " + stream.describeStream(),
+					ExceptionUtils.unwrapCompletionWrappers(ex)
+				);
+			} catch (TimeoutException ex) {
+				final boolean commitRunning = !this.commitResult.isDone();
+				final StringBuilder stack = new StringBuilder(512);
+				for (final StackTraceElement frame : committer.getStackTrace()) {
+					stack.append("\n\tat ").append(frame);
+				}
+				throw new AssertionError(
+					"timed out waiting for " + this.phase + ". " + stream.describeStream() +
+						" Commit still running: " + commitRunning + ". " + committer.getName() + " stack:" + stack,
+					ex
+				);
+			}
+		}
+
+		/**
+		 * Takes a snapshot of the stream observations for an assertion message.
+		 *
+		 * @return the received phases and the close status, including whether it has arrived
+		 */
+		@Nonnull
+		private String describeStream() {
+			this.lock.lock();
+			try {
+				return "Phases received: " + this.receivedPhases + ". Stream close status: " +
+					(this.closeStatus == null ? "not received" : this.closeStatus) + ".";
+			} finally {
+				this.lock.unlock();
+			}
 		}
 
 		/**
@@ -1086,6 +1177,10 @@ class EvitaClientCommitBehaviorTest implements TestConstants, EvitaTestSupport {
 				@Override
 				public void start(@Nonnull Listener<RespT> responseListener, @Nonnull Metadata headers) {
 					super.start(new WithholdingListener<>(responseListener), headers);
+					if (PhaseWithholdingInterceptor.this.requestAhead) {
+						// The stub ordinarily requests its next message only after the listener gets this one.
+						super.request(1);
+					}
 				}
 			};
 		}
@@ -1094,14 +1189,24 @@ class EvitaClientCommitBehaviorTest implements TestConstants, EvitaTestSupport {
 		 * Either queues the event - when it carries the selected phase or follows an event already queued - or
 		 * delivers it at once.
 		 *
-		 * @param startsWithholding whether the event carries the selected phase
-		 * @param delivery          the delivery of the event to the original listener
+		 * @param receivedPhase the progress phase, or null for an event without a phase
+		 * @param status the stream's final status, or null for a message event
+		 * @param delivery the delivery of the event to the original listener
 		 */
-		private void withholdOrDeliver(boolean startsWithholding, @Nonnull Runnable delivery) {
+		private void withholdOrDeliver(
+			@Nullable GrpcTransactionPhase receivedPhase, @Nullable Status status, @Nonnull Runnable delivery
+		) {
 			final ClientRequestContext context = ClientRequestContext.currentOrNull();
+			final boolean startsWithholding = receivedPhase == this.phase;
 			final boolean deliverNow;
 			this.lock.lock();
 			try {
+				if (receivedPhase != null) {
+					this.receivedPhases.add(receivedPhase);
+				}
+				if (status != null) {
+					this.closeStatus = status;
+				}
 				if (!this.released && (startsWithholding || !this.heldEvents.isEmpty())) {
 					this.heldEvents.add(
 						() -> {
@@ -1124,13 +1229,13 @@ class EvitaClientCommitBehaviorTest implements TestConstants, EvitaTestSupport {
 			if (deliverNow) {
 				delivery.run();
 			} else if (startsWithholding) {
-				this.withheld.countDown();
+				this.withheld.complete(this.phase);
 			}
 		}
 
 		/**
 		 * Listener routing every message and the close of the stream through
-		 * {@link #withholdOrDeliver(boolean, Runnable)}.
+		 * {@link #withholdOrDeliver(GrpcTransactionPhase, Status, Runnable)}.
 		 *
 		 * @param <RespT> type of the stream messages
 		 */
@@ -1153,8 +1258,8 @@ class EvitaClientCommitBehaviorTest implements TestConstants, EvitaTestSupport {
 			@Override
 			public void onMessage(@Nonnull RespT message) {
 				withholdOrDeliver(
-					message instanceof GrpcCloseWithProgressResponse response &&
-						response.getFinishedPhase() == PhaseWithholdingInterceptor.this.phase,
+					message instanceof GrpcCloseWithProgressResponse response ? response.getFinishedPhase() : null,
+					null,
 					() -> delegate().onMessage(message)
 				);
 			}
@@ -1167,7 +1272,7 @@ class EvitaClientCommitBehaviorTest implements TestConstants, EvitaTestSupport {
 			 */
 			@Override
 			public void onClose(@Nonnull Status status, @Nonnull Metadata trailers) {
-				withholdOrDeliver(false, () -> delegate().onClose(status, trailers));
+				withholdOrDeliver(null, status, () -> delegate().onClose(status, trailers));
 			}
 		}
 	}

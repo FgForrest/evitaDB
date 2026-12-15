@@ -56,7 +56,7 @@ public class SuspensionInformation {
 	 * **CALIBRATION - `LongRunningSuspensionInformationConcurrencyTest` is what proves this**, and its
 	 * counterfactual is a plain {@link java.util.HashSet} here: with one, 8 threads adding 200 distinct ids each
 	 * lost at least one of them in 436 rounds out of 1 000, the first loss landing in round 0. Making an
-	 * {@link #addForcefullyClosedSession(java.util.UUID)} CHEAPER narrows that window as effectively as making it
+	 * {@link #addForcefullyClosedSession(UUID)} CHEAPER narrows that window as effectively as making it
 	 * safer widens it, so a sweep that stops observing losses on its counterfactual has gone blunt rather than
 	 * been fixed - re-measure before believing it. Run it with:
 	 *

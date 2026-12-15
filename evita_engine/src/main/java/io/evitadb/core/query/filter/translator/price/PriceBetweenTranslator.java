@@ -37,7 +37,6 @@ import io.evitadb.core.query.algebra.price.predicate.PricePredicate.PriceContrac
 import io.evitadb.core.query.algebra.price.predicate.PricePredicate.PriceRecordPredicate;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.translator.FilteringConstraintTranslator;
-import io.evitadb.core.query.filter.translator.price.alternative.SellingPriceAvailableBitmapFilter;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -142,8 +141,8 @@ public class PriceBetweenTranslator extends AbstractPriceRelatedConstraintTransl
 			// irrelevant here since no concrete price-filter formula is produced on this branch
 			return new EntityFilteringFormula(
 				"price between filter",
-				new SellingPriceAvailableBitmapFilter(
-					filterByVisitor.getEvitaRequest().getFetchesAdditionalPriceLists(),
+				createCatalogWidePriceFilter(
+					filterByVisitor, priceLists, currency, theMoment,
 					new PriceContractPredicate(
 						priceBetween.getFrom(), priceBetween.getTo(), queryPriceMode, indexedPricePlaces
 					)

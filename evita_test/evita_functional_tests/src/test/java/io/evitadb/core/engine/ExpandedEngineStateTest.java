@@ -227,7 +227,7 @@ class ExpandedEngineStateTest {
 
 	/**
 	 * Verifies that the staging API keeps the engine state's catalog-to-folder mapping in step with the catalog
-	 * buckets it moves names between — see {@link io.evitadb.spi.store.engine.model.CatalogFolderBinding}.
+	 * buckets it moves names between — see {@link CatalogFolderBinding}.
 	 */
 	@Nested
 	@DisplayName("Catalog folder binding staging")

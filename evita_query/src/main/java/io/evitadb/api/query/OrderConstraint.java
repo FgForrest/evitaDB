@@ -80,7 +80,7 @@ package io.evitadb.api.query;
  * designed to be safely shared across multiple queries and threads without synchronization.
  *
  * @see io.evitadb.api.query.order.OrderBy
- * @see io.evitadb.api.query.QueryConstraints
+ * @see QueryConstraints
  * @see TypeDefiningConstraint
  * @author Jan Novotný, FG Forrest a.s. (c) 2021
  */

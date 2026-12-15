@@ -29,6 +29,7 @@ import io.evitadb.exception.ExpressionEvaluationException;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serializable;
+import java.lang.reflect.Array;
 
 /**
  * Element accessor implementation for `Object[]` arrays (and all object array subtypes like `String[]`,
@@ -96,7 +97,7 @@ public class ArrayElementAccessor implements ObjectElementAccessor {
 				);
 			}
 		} catch (ArrayIndexOutOfBoundsException e) {
-			final int length = java.lang.reflect.Array.getLength(object);
+			final int length = Array.getLength(object);
 			throw new ExpressionEvaluationException(
 				"Index `" + elementIndex + "` is out of bounds for array of length `" + length + "`: " + e.getMessage(),
 				"Index `" + elementIndex + "` is out of bounds for array of length `" + length + "`.",

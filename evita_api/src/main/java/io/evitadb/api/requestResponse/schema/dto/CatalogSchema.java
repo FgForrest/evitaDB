@@ -430,9 +430,16 @@ public final class CatalogSchema implements CatalogSchemaContract {
 			.map(it -> it[namingConvention.ordinal()]);
 	}
 
+	/**
+	 * Compares this catalog schema to another schema under the content comparison contract.
+	 *
+	 * @param otherObject schema to compare against, or null when the other schema is missing
+	 * @return whether the schemas differ
+	 */
 	@Override
-	public boolean differsFrom(CatalogSchemaContract otherObject) {
+	public boolean differsFrom(@Nullable CatalogSchemaContract otherObject) {
 		if (this == otherObject) return false;
+		if (otherObject == null) return true;
 		return !(
 			this.version == otherObject.version() &&
 				this.name.equals(otherObject.getName()) &&

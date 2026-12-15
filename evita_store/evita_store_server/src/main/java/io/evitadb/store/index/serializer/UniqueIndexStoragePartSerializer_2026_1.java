@@ -43,10 +43,10 @@ import java.io.Serializable;
  * The 2026.1 format **always** wrote the record-id bitmap followed by the value-to-record map immediately after the
  * attribute type. The current serializer made those two sections optional — a unique attribute that is folded
  * into the shared filter tree (view mode) derives its values and record ids from the shared `FilterIndexStoragePart`
- * and therefore omits them, writing a single boolean marker instead. This serializer reads the legacy always-present
- * layout so catalogs written by 2026.1 (and earlier catalogs that share its `serialVersionUID`) keep loading; the
- * loaded part is always a full (owner) part.
+ * and therefore omits them, writing a single boolean marker instead. This reader reconstructs the full (owner)
+ * part written by 2026.1.
  *
+ * @deprecated evitaDB 2026.1 wrote this format. Remove this reader when 2026.1 support ends.
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
 @Deprecated(since = "2026.2", forRemoval = true)

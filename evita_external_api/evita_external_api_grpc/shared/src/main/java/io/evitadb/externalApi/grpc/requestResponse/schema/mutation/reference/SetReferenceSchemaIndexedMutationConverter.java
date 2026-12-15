@@ -120,16 +120,7 @@ public class SetReferenceSchemaIndexedMutationConverter
 		@Nonnull ScopedReferenceIndexType[] fallback
 	) {
 		if (!scopedIndexTypes.isEmpty()) {
-			return scopedIndexTypes.stream()
-				.map(
-					scopedType -> new ScopedReferenceIndexType(
-						EvitaEnumConverter.toScope(scopedType.getScope()),
-						EvitaEnumConverter.toReferenceIndexType(
-							scopedType.getIndexType()
-						)
-					)
-				)
-				.toArray(ScopedReferenceIndexType[]::new);
+			return EvitaEnumConverter.toScopedReferenceIndexTypes(scopedIndexTypes);
 		} else if (!legacyIndexedInScopes.isEmpty()) {
 			return legacyIndexedInScopes.stream()
 				.map(
@@ -148,34 +139,20 @@ public class SetReferenceSchemaIndexedMutationConverter
 	public GrpcSetReferenceSchemaIndexedMutation convert(@Nonnull SetReferenceSchemaIndexedMutation mutation) {
 		final Builder builder = GrpcSetReferenceSchemaIndexedMutation.newBuilder()
 			.setName(mutation.getName());
-		final boolean indexedInherited = mutation.getIndexedInScopes() == null;
-		builder.setInherited(indexedInherited);
-		if (!indexedInherited) {
-			ofNullable(mutation.getIndexedInScopes())
-				.ifPresentOrElse(
-					scopedIndexTypes -> {
-						// Populate new scopedIndexTypes field
-						builder.addAllScopedIndexTypes(
-							Arrays.stream(scopedIndexTypes)
-								.map(
-									scopedType -> GrpcScopedReferenceIndexType.newBuilder()
-										.setScope(EvitaEnumConverter.toGrpcScope(scopedType.scope()))
-										.setIndexType(
-											EvitaEnumConverter.toGrpcReferenceIndexType(scopedType.indexType()))
-										.build())
-								.toList()
-						);
-						// Populate old indexedInScopes field for backward compatibility
-						builder.addAllIndexedInScopes(
-							Arrays.stream(scopedIndexTypes)
-								.filter(it -> it.indexType() != ReferenceIndexType.NONE)
-								.map(scopedType -> EvitaEnumConverter.toGrpcScope(scopedType.scope()))
-								.toList()
-						);
-					},
-					() -> builder.setInherited(true)
-				);
+		final ScopedReferenceIndexType[] indexedInScopes = mutation.getIndexedInScopes();
+		if (indexedInScopes == null) {
+			builder.setInherited(true);
+		} else {
+			builder.addAllScopedIndexTypes(
+				Arrays.stream(indexedInScopes)
+					.map(it -> GrpcScopedReferenceIndexType.newBuilder()
+						.setScope(EvitaEnumConverter.toGrpcScope(it.scope()))
+						.setIndexType(EvitaEnumConverter.toGrpcReferenceIndexType(it.indexType()))
+						.build())
+					.toList()
+			);
 		}
+
 		// Handle indexed components
 		ofNullable(mutation.getIndexedComponentsInScopes())
 			.ifPresent(components -> builder.addAllScopedIndexedComponents(
@@ -194,11 +171,8 @@ public class SetReferenceSchemaIndexedMutationConverter
 			);
 		}
 
-		final ScopedReferenceIndexType[] indexedInScopes = resolveIndexedInScopes(
-			mutation.getScopedIndexTypesList(),
-			mutation.getIndexedInScopesList(),
-			ScopedReferenceIndexType.EMPTY
-		);
+		final ScopedReferenceIndexType[] indexedInScopes =
+			EvitaEnumConverter.toScopedReferenceIndexTypes(mutation.getScopedIndexTypesList());
 
 		// Handle indexed components
 		final ScopedReferenceIndexedComponents[] indexedComponentsInScopes =
