@@ -33,6 +33,7 @@ import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.core.Evita;
+import io.evitadb.core.FormulaCacheStatisticsAccess;
 import io.evitadb.core.cache.FormulaCacheSupervisor;
 import io.evitadb.core.cache.FormulaCacheTestSessions;
 import io.evitadb.core.catalog.Catalog;
@@ -134,8 +135,8 @@ class FormulaCacheTransactionIsolationTest implements EvitaTestSupport {
 			if (warm) {
 				read(actualSession, query);
 				read(actualSession, query);
-				assertTrue(this.enabled.getFormulaCacheStatistics().admissions() > 0);
-				assertTrue(this.enabled.getFormulaCacheStatistics().hits() > 0);
+				assertTrue(FormulaCacheStatisticsAccess.of(this.enabled).admissions() > 0);
+				assertTrue(FormulaCacheStatisticsAccess.of(this.enabled).hits() > 0);
 			}
 			final NestedResult oracle = nested(this.disabled, oracleSession, query);
 			final NestedResult actual = nested(this.enabled, actualSession, query);
@@ -153,7 +154,7 @@ class FormulaCacheTransactionIsolationTest implements EvitaTestSupport {
 			assertEquals(actual.before().misses(), actual.after().misses());
 			assertEquals(actual.before().admissions(), actual.after().admissions());
 			assertTrue(actual.after().transactionBypasses() > actual.before().transactionBypasses());
-			assertTrue(this.enabled.getFormulaCacheStatistics().hits() > actual.after().hits());
+			assertTrue(FormulaCacheStatisticsAccess.of(this.enabled).hits() > actual.after().hits());
 		}
 	}
 
@@ -173,20 +174,20 @@ class FormulaCacheTransactionIsolationTest implements EvitaTestSupport {
 			final EvitaSessionContract oracle = this.disabled.createReadOnlySession("transactionCache")) {
 			read(actual, warm);
 			read(actual, warm);
-			assertTrue(this.enabled.getFormulaCacheStatistics().hits() > 0);
-			final FormulaCacheSupervisor.Statistics before = this.enabled.getFormulaCacheStatistics();
+			assertTrue(FormulaCacheStatisticsAccess.of(this.enabled).hits() > 0);
+			final FormulaCacheSupervisor.Statistics before = FormulaCacheStatisticsAccess.of(this.enabled);
 			final EntityCollection collection =
 				((Catalog) this.enabled.getCatalogInstanceOrThrowException("transactionCache"))
 					.getCollectionForEntityInternal("product").orElseThrow();
 			final QueryPlan plan = QueryPlanner.planQuery(collection.createQueryContext(new EvitaRequest(prefetch,
 				OffsetDateTime.parse("2026-01-01T00:00:00Z"), EntityReference.class, null), actual));
-			final FormulaCacheSupervisor.Statistics after = this.enabled.getFormulaCacheStatistics();
+			final FormulaCacheSupervisor.Statistics after = FormulaCacheStatisticsAccess.of(this.enabled);
 			assertEquals(before.hits(), after.hits());
 			assertEquals(before.misses(), after.misses());
 			assertEquals(before.admissions(), after.admissions());
 			final EvitaResponse<EntityReference> expected = read(oracle, prefetch);
 			final EvitaResponse<EntityReference> response = plan.execute();
-			final FormulaCacheSupervisor.Statistics executed = this.enabled.getFormulaCacheStatistics();
+			final FormulaCacheSupervisor.Statistics executed = FormulaCacheStatisticsAccess.of(this.enabled);
 			assertEquals(after.hits(), executed.hits(), "Prefetch filtering must not look up");
 			assertEquals(after.misses(), executed.misses());
 			assertEquals(after.admissions(), executed.admissions(), "Prefetch filtering must not admit");
@@ -207,14 +208,14 @@ class FormulaCacheTransactionIsolationTest implements EvitaTestSupport {
 	) {
 		final AtomicReference<NestedResult> result = new AtomicReference<>();
 		assertThrows(RollbackException.class, () -> evita.updateCatalog("transactionCache", writer -> {
-			final FormulaCacheSupervisor.Statistics before = evita.getFormulaCacheStatistics();
+			final FormulaCacheSupervisor.Statistics before = FormulaCacheStatisticsAccess.of(evita);
 			writer.upsertEntity(writer.getEntity("product", 7, attributeContentAll(), priceContentAll())
 				.orElseThrow().openForWrite().setAttribute("amount", 300)
 				.setPrice(
 					1, "basic", CURRENCY, BigDecimal.valueOf(300), BigDecimal.ZERO, BigDecimal.valueOf(300), true
 				));
 			final EvitaResponse<EntityReference> response = read(reader, query);
-			result.set(new NestedResult(response, before, evita.getFormulaCacheStatistics()));
+			result.set(new NestedResult(response, before, FormulaCacheStatisticsAccess.of(evita)));
 			writer.setRollbackOnly();
 		}));
 		return result.get();

@@ -59,6 +59,7 @@ import io.evitadb.api.requestResponse.extraResult.ReferenceSummary.ReferenceGrou
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.configuration.CacheOptions;
 import io.evitadb.core.Evita;
+import io.evitadb.core.FormulaCacheStatisticsAccess;
 import io.evitadb.core.cache.CacheSupervisor;
 import io.evitadb.core.cache.FormulaCacheSupervisor;
 import io.evitadb.core.cache.FormulaCacheTestSessions;
@@ -197,7 +198,7 @@ class FormulaSharingDifferentialTest implements EvitaTestSupport {
 	/** Returns the counters of the test-owned engine's formula result cache. */
 	@Nonnull
 	private FormulaCacheSupervisor.Statistics cacheStatistics() {
-		final FormulaCacheSupervisor.Statistics statistics = this.evita.getFormulaCacheStatistics();
+		final FormulaCacheSupervisor.Statistics statistics = FormulaCacheStatisticsAccess.of(this.evita);
 		assertNotNull(statistics);
 		return statistics;
 	}

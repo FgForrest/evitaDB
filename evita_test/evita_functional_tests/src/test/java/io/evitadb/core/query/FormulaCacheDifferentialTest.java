@@ -43,6 +43,7 @@ import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.core.Evita;
+import io.evitadb.core.FormulaCacheStatisticsAccess;
 import io.evitadb.core.cache.FormulaCacheSupervisor;
 import io.evitadb.core.session.EvitaInternalSessionContract;
 import io.evitadb.test.EvitaTestSupport;
@@ -172,7 +173,7 @@ class FormulaCacheDifferentialTest implements EvitaTestSupport {
 	/** Returns the counters of the enabled engine's cache. */
 	@Nonnull
 	private FormulaCacheSupervisor.Statistics cacheStatistics() {
-		final FormulaCacheSupervisor.Statistics statistics = this.enabled.getFormulaCacheStatistics();
+		final FormulaCacheSupervisor.Statistics statistics = FormulaCacheStatisticsAccess.of(this.enabled);
 		assertNotNull(statistics);
 		return statistics;
 	}

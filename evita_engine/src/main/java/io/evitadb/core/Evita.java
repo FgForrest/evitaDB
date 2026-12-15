@@ -2569,7 +2569,7 @@ public final class Evita implements EvitaContract {
 	 * @return a snapshot of the supervisor counters and state, or null when no formula cache is configured
 	 */
 	@Nullable
-	public FormulaCacheSupervisor.Statistics getFormulaCacheStatistics() {
+	FormulaCacheSupervisor.Statistics getFormulaCacheStatistics() {
 		return this.cacheSupervisor instanceof FormulaCacheSupervisor cache ?
 			cache.getStatistics() : null;
 	}

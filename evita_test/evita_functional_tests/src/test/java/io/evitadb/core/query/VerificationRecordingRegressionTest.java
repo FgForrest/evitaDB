@@ -55,6 +55,7 @@ import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingCaptureRe
 import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingCaptureRequest.TrafficRecordingType;
 import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingContent;
 import io.evitadb.core.Evita;
+import io.evitadb.core.FormulaCacheStatisticsAccess;
 import io.evitadb.core.cache.FormulaCacheSupervisor;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.collection.EntityCollection;
@@ -288,7 +289,7 @@ class VerificationRecordingRegressionTest implements EvitaTestSupport {
 		}
 		final String fingerprint = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
 			.digest(recording.toString().getBytes(StandardCharsets.UTF_8)));
-		final FormulaCacheSupervisor.Statistics statistics = this.evita.getFormulaCacheStatistics();
+		final FormulaCacheSupervisor.Statistics statistics = FormulaCacheStatisticsAccess.of(this.evita);
 		assertAll(
 			() -> assertEquals("7e9a8d7b289352752e882f0caf6d66f1873bfb3f1f827d3671e79f55332437fc",
 				fingerprint, recording.toString()),
@@ -345,11 +346,11 @@ class VerificationRecordingRegressionTest implements EvitaTestSupport {
 		final EvitaResponse<SealedEntity> controlResponse;
 		try (final EvitaSessionContract session = this.evita.createReadOnlySession(CATALOG)) {
 			session.query(control, SealedEntity.class);
-			beforeControl = this.evita.getFormulaCacheStatistics();
+			beforeControl = FormulaCacheStatisticsAccess.of(this.evita);
 			final Map<String, Long> beforeCapabilities = capabilities();
 			final Map<String, Long> beforeActivity = activity();
 			controlResponse = session.query(control, SealedEntity.class);
-			afterControl = this.evita.getFormulaCacheStatistics();
+			afterControl = FormulaCacheStatisticsAccess.of(this.evita);
 			expectedCapabilities = delta(capabilities(), beforeCapabilities);
 			expectedActivity = delta(activity(), beforeActivity);
 			assertFalse(expectedCapabilities.isEmpty());
@@ -393,7 +394,7 @@ class VerificationRecordingRegressionTest implements EvitaTestSupport {
 			assertEquals(expectedCapabilities, delta(capabilities(), beforeCapabilities));
 			assertEquals(expectedActivity, delta(activity(), beforeActivity));
 
-			final FormulaCacheSupervisor.Statistics afterVerified = this.evita.getFormulaCacheStatistics();
+			final FormulaCacheSupervisor.Statistics afterVerified = FormulaCacheStatisticsAccess.of(this.evita);
 			if (cacheEnabled) {
 				assertEquals(cacheActivity(beforeControl, afterControl), cacheActivity(afterControl, afterVerified));
 			} else {

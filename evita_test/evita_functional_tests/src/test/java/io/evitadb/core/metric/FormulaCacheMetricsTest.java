@@ -29,6 +29,7 @@ import io.evitadb.api.query.Query;
 import io.evitadb.api.query.require.DebugMode;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.core.Evita;
+import io.evitadb.core.FormulaCacheStatisticsAccess;
 import io.evitadb.core.cache.FormulaCacheSupervisor.Statistics;
 import io.evitadb.core.cache.FormulaCacheTestSessions;
 import io.evitadb.core.metric.event.CustomMetricsExecutionEvent;
@@ -263,7 +264,7 @@ class FormulaCacheMetricsTest implements EvitaTestSupport {
 			try (final EvitaSessionContract reader = FormulaCacheTestSessions.readOnly(engine, CATALOG)) {
 				for (int i = 0; i < 4; i++) read(reader);
 			}
-			assertNull(engine.getFormulaCacheStatistics());
+			assertNull(FormulaCacheStatisticsAccess.of(engine));
 			// the engine's own periodic hooks keep firing, so the silence of the cache events is not vacuous
 			controls.await(events -> events.size() >= 2, "JFR must invoke the engine's periodic hooks");
 		}
@@ -388,7 +389,7 @@ class FormulaCacheMetricsTest implements EvitaTestSupport {
 	/** Returns the statistics of an engine configured with the cache enabled. */
 	@Nonnull
 	private static Statistics cacheStatistics(@Nonnull Evita engine) {
-		final Statistics statistics = engine.getFormulaCacheStatistics();
+		final Statistics statistics = FormulaCacheStatisticsAccess.of(engine);
 		assertNotNull(statistics);
 		return statistics;
 	}

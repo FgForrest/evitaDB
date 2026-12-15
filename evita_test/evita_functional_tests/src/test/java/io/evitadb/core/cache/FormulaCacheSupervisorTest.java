@@ -33,6 +33,7 @@ import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.core.Evita;
+import io.evitadb.core.FormulaCacheStatisticsAccess;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.executor.Scheduler;
@@ -480,7 +481,7 @@ class FormulaCacheSupervisorTest implements EvitaTestSupport {
 		@Test
 		@DisplayName("Installs no formula result cache with the default configuration")
 		void shouldInstallNoCacheByDefault() {
-			assertNull(FormulaCacheSupervisorTest.this.evita.getFormulaCacheStatistics());
+			assertNull(FormulaCacheStatisticsAccess.of(FormulaCacheSupervisorTest.this.evita));
 			assertFalse(FormulaCacheSupervisorTest.this.evita.management().getEngineSettings().queryCacheEnabled());
 			assertFalse(FormulaCacheSupervisorTest.this.collection
 				.createQueryContext(request(), FormulaCacheSupervisorTest.this.session).isFormulaCacheEnabled());
@@ -498,7 +499,7 @@ class FormulaCacheSupervisorTest implements EvitaTestSupport {
 			)) {
 				assertFalse(zeroBudgetEvita.management().getEngineSettings().queryCacheEnabled(),
 					"queryCacheEnabled must be false for a zero budget");
-				assertNull(zeroBudgetEvita.getFormulaCacheStatistics());
+				assertNull(FormulaCacheStatisticsAccess.of(zeroBudgetEvita));
 			} finally {
 				cleanupTestPaths(zeroBudgetPaths);
 			}
@@ -1092,11 +1093,11 @@ class FormulaCacheSupervisorTest implements EvitaTestSupport {
 						if (result == 1) formula.compute();
 						else assertThrows(GenericEvitaInternalError.class, formula::compute);
 					}
-					assertFalse(owning.getFormulaCacheStatistics().active());
-					assertEquals(0, owning.getFormulaCacheStatistics().entries());
+					assertFalse(FormulaCacheStatisticsAccess.of(owning).active());
+					assertEquals(0, FormulaCacheStatisticsAccess.of(owning).entries());
 					assertFalse(owning.management().getEngineSettings().queryCacheEnabled());
 					assertTrue(other.management().getEngineSettings().queryCacheEnabled());
-					assertTrue(other.getFormulaCacheStatistics().active());
+					assertTrue(FormulaCacheStatisticsAccess.of(other).active());
 				}
 			} finally {
 				cleanupTestPaths(owningPaths);

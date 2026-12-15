@@ -38,6 +38,7 @@ import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.EntityAttributeSchemaEditor.EntityAttributeSchemaBuilder;
 import io.evitadb.core.Evita;
+import io.evitadb.core.FormulaCacheStatisticsAccess;
 import io.evitadb.core.cache.FormulaCacheSupervisor;
 import io.evitadb.core.session.EvitaInternalSessionContract;
 import io.evitadb.dataType.DateTimeRange;
@@ -186,7 +187,7 @@ abstract class FormulaCacheScenarioSupport implements EvitaTestSupport {
 	/** Returns the production statistics surface of the engine configured with the cache enabled. */
 	@Nonnull
 	protected FormulaCacheSupervisor.Statistics cacheStatistics() {
-		final FormulaCacheSupervisor.Statistics statistics = this.enabled.getFormulaCacheStatistics();
+		final FormulaCacheSupervisor.Statistics statistics = FormulaCacheStatisticsAccess.of(this.enabled);
 		assertNotNull(statistics);
 		return statistics;
 	}
