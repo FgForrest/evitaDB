@@ -474,6 +474,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 			GrpcProvider.CODE,
 			null
 		) : null;
+		String finishedWithError = null;
 		try {
 			handler.accept(
 				responseObserver, session, parsedQuery.parsedQuery(),
@@ -482,9 +483,12 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 					sourceQueryId == null ? null : label(Label.LABEL_SOURCE_QUERY, sourceQueryId)
 				}
 			);
+		} catch (RuntimeException ex) {
+			finishedWithError = ex.getMessage() == null ? ex.getClass().getName() : ex.getMessage();
+			throw ex;
 		} finally {
 			if (trackSourceQueries) {
-				session.finalizeSourceQuery(sourceQueryId, null);
+				session.finalizeSourceQuery(sourceQueryId, finishedWithError);
 			}
 		}
 	}
@@ -2163,12 +2167,10 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 	}
 
 	/**
-	 * Applies the specified mutation to an entity in the system using the provided gRPC request.
-	 * Converts the {@code GrpcEntityMutation} request to an internal format and applies it within
-	 * the session context. After successful application, the method sends an acknowledgment using
-	 * the {@code responseObserver}.
+	 * Returns the catalog version closest to the requested moment - the first one introduced after it or the last one
+	 * introduced before it, depending on the requested time flow.
 	 *
-	 * @param request          request containing the moment in time
+	 * @param request          request containing the moment in time and the time flow
 	 * @param responseObserver observer on which errors might be thrown and result returned
 	 */
 	@Override
@@ -2178,10 +2180,10 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 	) {
 		executeWithClientContext(
 			session -> {
-				final MaterializedVersionBlock catalogVersionAt = session.getFirstCatalogVersionAfter(
-					request.hasTheMoment() ?
-						toOffsetDateTime(request.getTheMoment()) : null
-				);
+				final OffsetDateTime theMoment = request.hasTheMoment() ?
+					toOffsetDateTime(request.getTheMoment()) : null;
+				final MaterializedVersionBlock catalogVersionAt = request.getTimeFlow() == GrpcTimeFlow.BEFORE ?
+					session.getLastCatalogVersionBefore(theMoment) : session.getFirstCatalogVersionAfter(theMoment);
 				responseObserver.onNext(
 					GrpcCatalogVersionAtResponse
 						.newBuilder()

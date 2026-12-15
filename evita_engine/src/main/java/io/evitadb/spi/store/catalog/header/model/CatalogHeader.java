@@ -31,7 +31,6 @@ import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.spi.store.catalog.persistence.PersistenceService;
 import io.evitadb.spi.store.catalog.persistence.storageParts.KeyCompressor;
 import io.evitadb.spi.store.catalog.persistence.storageParts.StoragePart;
-import io.evitadb.spi.store.catalog.persistence.storageParts.StoragePartKey;
 import io.evitadb.spi.store.catalog.shared.model.LogRecordReference;
 
 import javax.annotation.Nonnull;
@@ -58,7 +57,7 @@ import static java.util.Optional.ofNullable;
  *                                       processed transaction
  * @param collectionFileIndex            contains the mapping of entity type to {@link CollectionReference} that
  *                                       contains the information about the entity collection file
- * @param compressedKeys                 contains mapping of certain parts of {@link StoragePartKey} to an integer id
+ * @param compressedKeys                 contains mapping of certain parts of the storage part key to an integer id
  *                                       that is used for compress of the original storage key
  * @param catalogId                      contains the unique identifier of the catalog that doesn't change with catalog rename
  * @param catalogName                    contains name of the catalog that originates in {@link CatalogSchema#getName()}

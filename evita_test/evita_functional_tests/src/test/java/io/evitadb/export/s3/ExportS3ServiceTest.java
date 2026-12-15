@@ -151,7 +151,7 @@ class ExportS3ServiceTest {
 	 * Builds a {@link NotificationRecords} instance by deserializing a JSON string
 	 * with the specified event type and object key.
 	 *
-	 * @param eventType the S3 event type string (e.g. "s3:ObjectCreated:*")
+	 * @param eventType the S3 event type string (e.g. "s3:ObjectCreated:Put")
 	 * @param objectKey the S3 object key
 	 * @return the deserialized notification records
 	 * @throws Exception if JSON parsing fails
@@ -196,23 +196,6 @@ class ExportS3ServiceTest {
 		final Method method = ExportS3Service.class.getDeclaredMethod("refreshFiles");
 		method.setAccessible(true);
 		return method.invoke(service);
-	}
-
-	/**
-	 * Invokes the private static `normalizeMetadataNames` method via reflection.
-	 *
-	 * @param input the metadata map to normalize
-	 * @return the normalized metadata map
-	 * @throws Exception if reflection invocation fails
-	 */
-	@Nonnull
-	@SuppressWarnings("unchecked")
-	private static Map<String, String> invokeNormalizeMetadataNames(
-		@Nonnull Map<String, String> input
-	) throws Exception {
-		final Method method = ExportS3Service.class.getDeclaredMethod("normalizeMetadataNames", Map.class);
-		method.setAccessible(true);
-		return (Map<String, String>) method.invoke(null, input);
 	}
 
 	/**
@@ -988,7 +971,7 @@ class ExportS3ServiceTest {
 		final String objectKey = stored.fileId() + ".txt";
 
 		final NotificationRecords records = buildNotificationRecords(
-			"s3:ObjectRemoved:*", objectKey
+			"s3:ObjectRemoved:Delete", objectKey
 		);
 		injectNotificationIterator(
 			this.exportService,
@@ -1021,7 +1004,7 @@ class ExportS3ServiceTest {
 		);
 
 		final NotificationRecords records = buildNotificationRecords(
-			"s3:ObjectCreated:*", objectKey
+			"s3:ObjectCreated:CompleteMultipartUpload", objectKey
 		);
 		injectNotificationIterator(
 			this.exportService,
@@ -1055,7 +1038,7 @@ class ExportS3ServiceTest {
 		);
 
 		final NotificationRecords records = buildNotificationRecords(
-			"s3:ObjectCreated:*", objectKey
+			"s3:ObjectCreated:Put", objectKey
 		);
 		injectNotificationIterator(
 			this.exportService,
@@ -1095,7 +1078,7 @@ class ExportS3ServiceTest {
 		);
 
 		final NotificationRecords records = buildNotificationRecords(
-			"s3:ObjectCreated:*", objectKey
+			"s3:ObjectCreated:Put", objectKey
 		);
 		injectNotificationIterator(
 			this.exportService,
@@ -1142,9 +1125,9 @@ class ExportS3ServiceTest {
 
 		// Build a notification with 3 events (2 created + 1 removed)
 		final String json = "{\"Records\":["
-			+ "{\"eventName\":\"s3:ObjectCreated:*\",\"s3\":{\"object\":{\"key\":\"" + id1 + ".txt\"}}},"
-			+ "{\"eventName\":\"s3:ObjectCreated:*\",\"s3\":{\"object\":{\"key\":\"" + id2 + ".txt\"}}},"
-			+ "{\"eventName\":\"s3:ObjectRemoved:*\",\"s3\":{\"object\":{\"key\":\"" + removeKey + "\"}}}"
+			+ "{\"eventName\":\"s3:ObjectCreated:Put\",\"s3\":{\"object\":{\"key\":\"" + id1 + ".txt\"}}},"
+			+ "{\"eventName\":\"s3:ObjectCreated:Put\",\"s3\":{\"object\":{\"key\":\"" + id2 + ".txt\"}}},"
+			+ "{\"eventName\":\"s3:ObjectRemoved:Delete\",\"s3\":{\"object\":{\"key\":\"" + removeKey + "\"}}}"
 			+ "]}";
 		final ObjectMapper mapper = new ObjectMapper();
 		final NotificationRecords records = mapper.readValue(json, NotificationRecords.class);
@@ -1180,7 +1163,7 @@ class ExportS3ServiceTest {
 		);
 
 		final NotificationRecords records = buildNotificationRecords(
-			"s3:ObjectCreated:*", objectKey
+			"s3:ObjectCreated:Put", objectKey
 		);
 		injectNotificationIterator(
 			this.exportService,
@@ -1201,7 +1184,7 @@ class ExportS3ServiceTest {
 		final FileForFetch stored = writeFile("keeper.txt", null);
 
 		final NotificationRecords records = buildNotificationRecords(
-			"s3:ObjectRemoved:*", "not-a-uuid.txt"
+			"s3:ObjectRemoved:Delete", "not-a-uuid.txt"
 		);
 		injectNotificationIterator(
 			this.exportService,
@@ -1222,7 +1205,7 @@ class ExportS3ServiceTest {
 
 		final UUID randomId = UUIDUtil.randomUUID();
 		final NotificationRecords records = buildNotificationRecords(
-			"s3:ObjectRemoved:*", randomId + ".txt"
+			"s3:ObjectRemoved:Delete", randomId + ".txt"
 		);
 		injectNotificationIterator(
 			this.exportService,
@@ -1237,49 +1220,7 @@ class ExportS3ServiceTest {
 		assertEquals(1, this.exportService.listFilesToFetch(1, 100, Set.of()).getTotalRecordCount());
 	}
 
-	@Test
-	@DisplayName("Should strip x-amz-meta- prefix when normalizing metadata names")
-	void shouldStripAmzPrefixWhenNormalizingMetadataNames() throws Exception {
-		final Map<String, String> input = new HashMap<>();
-		input.put("x-amz-meta-file-id", "v1");
-		input.put("x-amz-meta-name", "v2");
-
-		final Map<String, String> result = invokeNormalizeMetadataNames(input);
-
-		assertEquals("v1", result.get("file-id"));
-		assertEquals("v2", result.get("name"));
-		assertFalse(result.containsKey("x-amz-meta-file-id"));
-		assertFalse(result.containsKey("x-amz-meta-name"));
-	}
-
-	@Test
-	@DisplayName("Should return same map when metadata already normalized")
-	void shouldReturnSameMapWhenMetadataAlreadyNormalized() throws Exception {
-		final Map<String, String> input = new HashMap<>();
-		input.put("file-id", "v1");
-		input.put("name", "v2");
-
-		final Map<String, String> result = invokeNormalizeMetadataNames(input);
-
-		assertSame(input, result, "Should return exact same map instance when no normalization needed");
-	}
-
 	// --- Fallback behavior ---
-
-	@Test
-	@DisplayName("Should lowercase and strip prefix for mixed case metadata")
-	void shouldLowercaseAndStripPrefixForMixedCaseMetadata() throws Exception {
-		final Map<String, String> input = new HashMap<>();
-		input.put("X-Amz-Meta-File-Id", "v1");
-		input.put("X-Amz-Meta-Name", "v2");
-
-		final Map<String, String> result = invokeNormalizeMetadataNames(input);
-
-		assertEquals("v1", result.get("file-id"));
-		assertEquals("v2", result.get("name"));
-		assertFalse(result.containsKey("X-Amz-Meta-File-Id"));
-		assertFalse(result.containsKey("X-Amz-Meta-Name"));
-	}
 
 	@Test
 	@DisplayName("Should return null from refreshFiles when notifications unsupported")

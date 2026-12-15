@@ -578,18 +578,20 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 			final Locale locale = entityDecorator.getRequestedLocale();
 			if (locale == null && entityDecorator.isMultipleLocalesRequested()) {
 				if (requestedType.isArray()) {
-					return entity.getAttributeLocales()
+					return entity.getAssociatedDataLocales()
 						.stream()
 						.filter(entityDecorator::isLocaleRequested)
 						.map(it -> {
-							//noinspection DataFlowIssue,unchecked
+							//noinspection unchecked
 							return entity.getAssociatedDataValue(
 									associatedDataName,
-									locale
+									it
 								)
 								.filter(Droppable::exists)
 								.map(AssociatedDataValue::value)
 								.map(value -> getOriginalForm(value, requestedType.getComponentType(), reflectionLookup))
+								// an array value cannot become an item of the array of the same type
+								.filter(requestedType.getComponentType()::isInstance)
 								.orElse(null);
 						})
 						.toArray(count -> (Serializable[]) Array.newInstance(requestedType.getComponentType(), count));

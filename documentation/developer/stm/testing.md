@@ -235,7 +235,6 @@ Every generational test class lives in `evita_test/evita_long_running_tests` and
 | `TransactionalObjectBPlusTree`  | `LongRunningTransactionalObjectBPlusTreeTest` | Insert/upsert/delete → value order |
 | `TransactionalElementBPlusTree` | `LongRunningTransactionalElementBPlusTreeTest` | Insert/delete → both ID orders |
 | `TransactionalIntToLongBPlusTree` | `LongRunningTransactionalIntToLongBPlusTreeTest` | Insert/overwrite/remove → ordered keys and value lookups |
-| `CumulativeWeightBPlusTree`  | `LongRunningCumulativeWeightBPlusTreeTest` | Insert/remove/reweight → order and ranks |
 | `PersistentTransactionalMap`      | `LongRunningPersistentTransactionalMapTest` | Put/rm, edit/rm entries → ChampMap |
 | `PersistentTransactionalProducerMap` | `LongRunningPersistentTransactionalProducerMapTest` | Put/rm, edit+mark → map |
 

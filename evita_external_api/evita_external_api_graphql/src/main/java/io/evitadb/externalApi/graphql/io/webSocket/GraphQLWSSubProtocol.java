@@ -38,6 +38,7 @@ import graphql.ExecutionResult;
 import graphql.GraphQL;
 import graphql.GraphQLError;
 import graphql.language.SourceLocation;
+import io.evitadb.exception.EvitaError;
 import io.evitadb.externalApi.graphql.api.catalog.GraphQLContextKey;
 import io.evitadb.externalApi.graphql.io.GraphQLInstanceType;
 import io.evitadb.externalApi.graphql.metric.event.request.ExecutedEvent;
@@ -49,6 +50,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
@@ -122,7 +124,10 @@ class GraphQLWSSubProtocol {
                     }
                     final Object rawPayload = eventMap.get("payload");
                     if (rawPayload != null) {
-	                    this.connectionCtx = toMapFromJson(rawPayload);
+						final Map<String, Object> connectionPayload = new HashMap<>(toMapFromJson(rawPayload));
+						// GraphQL context refuses null values, and it reads a missing one as null anyway
+						connectionPayload.values().removeIf(Objects::isNull);
+						this.connectionCtx = connectionPayload;
                     }
 	                this.connectionInitiated = true;
                     writeConnectionAck(out);
@@ -261,6 +266,9 @@ class GraphQLWSSubProtocol {
                     @Override
                     public void sendGraphqlErrors(List<GraphQLError> errors) throws JsonProcessingException {
                         writeError(out, id, errors);
+						// the error ends the operation, so its id is free again
+						this.completed = true;
+						GraphQLWSSubProtocol.this.graphqlSubscriptions.remove(id);
                     }
 
                     @Override
@@ -343,7 +351,12 @@ class GraphQLWSSubProtocol {
     private <T> T parseJsonString(String content, TypeReference<T> typeReference)
             throws GraphqlWebSocketCloseException {
         try {
-            return this.objectMapper.readValue(content, typeReference);
+			final T value = this.objectMapper.readValue(content, typeReference);
+			if (value == null) {
+				// the literal `null` is a valid JSON, but not a message
+				throw new GraphqlWebSocketCloseException(4400, "Invalid message");
+			}
+			return value;
         } catch (JsonProcessingException e) {
             throw new GraphqlWebSocketCloseException(4400, "Invalid JSON");
         }
@@ -381,16 +394,28 @@ class GraphQLWSSubProtocol {
         out.tryWrite(event);
     }
 
+	/**
+	 * Describes the failure for the client. The private message of an evitaDB error stays on the server, it may reveal
+	 * e.g. a placement of a file.
+	 *
+	 * @param t the failure
+	 * @return the description
+	 */
+	@Nonnull
+	private static String getPublicMessage(@Nonnull Throwable t) {
+		final String message = t instanceof EvitaError evitaError ? evitaError.getPublicMessage() : t.getMessage();
+		return message == null ? "Unexpected internal evitaDB GraphQL API error occurred." : message;
+	}
+
     private void writeError(WebSocketWriter out, String operationId, Throwable t) {
         final Map<String, Object> errorResponse = Map.of(
                 "type", "error",
                 "id", operationId,
                 "payload", List.of(
                         new GraphQLError() {
-                            @Nullable
                             @Override
                             public String getMessage() {
-                                return t.getMessage();
+								return getPublicMessage(t);
                             }
 
                             @Override

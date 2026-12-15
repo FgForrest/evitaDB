@@ -6,7 +6,7 @@
  *             |  __/\ V /| | || (_| | |_| | |_) |
  *              \___| \_/ |_|\__\__,_|____/|____/
  *
- *   Copyright (c) 2023-2025
+ *   Copyright (c) 2023-2026
  *
  *   Licensed under the Business Source License, Version 1.1 (the "License");
  *   you may not use this file except in compliance with the License.
@@ -341,8 +341,15 @@ public class Input {
 			return (E) rawProperty;
 		}
 		if (rawProperty instanceof String s) {
-			//noinspection unchecked
-			return Enum.valueOf((Class<E>) targetType, s);
+			try {
+				//noinspection unchecked
+				return Enum.valueOf((Class<E>) targetType, s);
+			} catch (IllegalArgumentException ex) {
+				throw this.exceptionFactory.createInvalidArgumentException(
+					"Unknown value `" + s + "` of property `" + propertyName + "` in mutation `" +
+						this.mutationName + "`."
+				);
+			}
 		}
 		throw this.exceptionFactory.createInvalidArgumentException("Unsupported data type for property `" + propertyName + "`.");
 	}
@@ -467,10 +474,11 @@ public class Input {
 
 	private void assertMutationObjectIsObject() {
 		assertMutationObjectNonNull();
-		//noinspection DataFlowIssue
-		Assert.isPremiseValid(
+		Assert.isTrue(
 			this.inputMutationObject instanceof Map<?, ?>,
-			() -> this.exceptionFactory.createInternalError("Expected map for mutation but found `" + this.inputMutationObject.getClass().getName() + "`.")
+			() -> this.exceptionFactory.createInvalidArgumentException(
+				"Mutation `" + this.mutationName + "` is expected to be an object."
+			)
 		);
 	}
 

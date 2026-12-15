@@ -25,7 +25,6 @@ package io.evitadb.test.diagnostics;
 
 import io.evitadb.api.task.ServerTask;
 import io.evitadb.core.executor.ClientCallableTask;
-import io.evitadb.core.executor.EmptySettings;
 import io.evitadb.core.executor.Scheduler;
 
 import javax.annotation.Nonnull;
