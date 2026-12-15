@@ -188,7 +188,8 @@ public class FacetGroupFilterScopeFunctionalTest {
 						);
 						assertEquals(
 							oracle, named,
-							relation + " " + level + " select " + Arrays.toString(selection) + " scope " + List.of(scopes)
+							relation + " " + level + " select " + Arrays.toString(selection)
+								+ " scope " + List.of(scopes)
 						);
 					}
 				}

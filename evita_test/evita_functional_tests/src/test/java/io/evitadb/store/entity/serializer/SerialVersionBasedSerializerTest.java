@@ -74,9 +74,11 @@ class SerialVersionBasedSerializerTest {
 
 	@BeforeEach
 	void setUp() {
-		this.attributeSchemaSerializer = new SerialVersionBasedSerializer<>(new AttributeSchemaSerializer(), AttributeSchema.class);
+		this.attributeSchemaSerializer = new SerialVersionBasedSerializer<>(new AttributeSchemaSerializer(),
+			AttributeSchema.class);
 		this.kryo.register(AttributeSchema.class, this.attributeSchemaSerializer);
-		this.kryo.register(OldAttributeSchema.class, new SerialVersionBasedSerializer<>(new OldAttributeSchemaSerializer(), OldAttributeSchema.class));
+		this.kryo.register(OldAttributeSchema.class,
+			new SerialVersionBasedSerializer<>(new OldAttributeSchemaSerializer(), OldAttributeSchema.class));
 	}
 
 	@Test

@@ -56,79 +56,81 @@ import static io.evitadb.documentation.evitaql.CustomJsonVisibilityChecker.allow
  * Base class for all executable classes that needs to have JSON serialization capabilities.
  */
 public abstract class JsonExecutable {
-    /**
-     * Object mapper used to serialize unknown objects to JSON output.
-     */
-    protected final static ObjectMapper OBJECT_MAPPER;
-    /**
-     * Pretty printer used to format JSON output.
-     */
-    protected final static DefaultPrettyPrinter DEFAULT_PRETTY_PRINTER;
+	/**
+	 * Object mapper used to serialize unknown objects to JSON output.
+	 */
+	protected final static ObjectMapper OBJECT_MAPPER;
+	/**
+	 * Pretty printer used to format JSON output.
+	 */
+	protected final static DefaultPrettyPrinter DEFAULT_PRETTY_PRINTER;
 
-    static {
-        OBJECT_MAPPER = new ObjectMapper();
-        OBJECT_MAPPER.setVisibility(
-                new CustomJsonVisibilityChecker(
-                        allow(EntityClassifier.class),
-                        allow(EntityClassifierWithParent.class),
-                        allow(Hierarchy.class),
-                        allow(Hierarchy.LevelInfo.class),
-                        allow(PaginatedList.class),
-                        allow(Histogram.class),
-                        allow(AttributeHistogram.class),
-                        allow(PriceHistogram.class),
-                        allow(Bucket.class),
-                        allow(StripList.class),
-                        allow(QueryTelemetry.class),
-                        allow(FormulaPlan.class)
-                )
-        );
-        OBJECT_MAPPER.registerModule(new Jdk8Module());
-        // `QueryTelemetry#startedAt` is an `OffsetDateTime`, which Jackson refuses to serialize without the module;
-        // it is rendered in ISO-8601, the same form the GraphQL and REST examples show
-        OBJECT_MAPPER.registerModule(new JavaTimeModule());
-        OBJECT_MAPPER.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-        OBJECT_MAPPER.registerModule(
-                new SimpleModule()
-                        .addSerializer(EntityContract.class, new EntityDocumentationJsonSerializer()));
+	static {
+		OBJECT_MAPPER = new ObjectMapper();
+		OBJECT_MAPPER.setVisibility(
+				new CustomJsonVisibilityChecker(
+						allow(EntityClassifier.class),
+						allow(EntityClassifierWithParent.class),
+						allow(Hierarchy.class),
+						allow(Hierarchy.LevelInfo.class),
+						allow(PaginatedList.class),
+						allow(Histogram.class),
+						allow(AttributeHistogram.class),
+						allow(PriceHistogram.class),
+						allow(Bucket.class),
+						allow(StripList.class),
+						allow(QueryTelemetry.class),
+						allow(FormulaPlan.class)
+				)
+		);
+		OBJECT_MAPPER.registerModule(new Jdk8Module());
+		// `QueryTelemetry#startedAt` is an `OffsetDateTime`, which Jackson refuses to serialize without the module;
+		// it is rendered in ISO-8601, the same form the GraphQL and REST examples show
+		OBJECT_MAPPER.registerModule(new JavaTimeModule());
+		OBJECT_MAPPER.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+		OBJECT_MAPPER.registerModule(
+				new SimpleModule()
+						.addSerializer(EntityContract.class, new EntityDocumentationJsonSerializer()));
 
-        OBJECT_MAPPER.setSerializationInclusion(JsonInclude.Include.NON_DEFAULT);
-        OBJECT_MAPPER.enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
-        OBJECT_MAPPER.enable(SerializationFeature.WRITE_DATE_KEYS_AS_TIMESTAMPS);
-        OBJECT_MAPPER.setConfig(OBJECT_MAPPER.getSerializationConfig().with(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY));
+		OBJECT_MAPPER.setSerializationInclusion(JsonInclude.Include.NON_DEFAULT);
+		OBJECT_MAPPER.enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
+		OBJECT_MAPPER.enable(SerializationFeature.WRITE_DATE_KEYS_AS_TIMESTAMPS);
+		OBJECT_MAPPER.setConfig(
+			OBJECT_MAPPER.getSerializationConfig().with(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY)
+		);
 
-        DEFAULT_PRETTY_PRINTER = new CustomPrettyPrinter();
-    }
+		DEFAULT_PRETTY_PRINTER = new CustomPrettyPrinter();
+	}
 
-    /**
-     * Custom pretty printer that leaves space before colon and properly indents arrays and objects.
-     */
-    private static class CustomPrettyPrinter extends DefaultPrettyPrinter {
-        @Serial
-        private static final long serialVersionUID = 5382128008653605263L;
-        private static final DefaultIndenter INDENTER = new DefaultIndenter("  ", "\n");
+	/**
+	 * Custom pretty printer that leaves space before colon and properly indents arrays and objects.
+	 */
+	private static class CustomPrettyPrinter extends DefaultPrettyPrinter {
+		@Serial
+		private static final long serialVersionUID = 5382128008653605263L;
+		private static final DefaultIndenter INDENTER = new DefaultIndenter("  ", "\n");
 
-        public CustomPrettyPrinter() {
-            this.indentArraysWith(INDENTER);
-            this.indentObjectsWith(INDENTER);
-        }
+		public CustomPrettyPrinter() {
+			this.indentArraysWith(INDENTER);
+			this.indentObjectsWith(INDENTER);
+		}
 
-        public CustomPrettyPrinter(CustomPrettyPrinter basePrettyPrinter) {
-            super(basePrettyPrinter);
-            this.indentArraysWith(INDENTER);
-            this.indentObjectsWith(INDENTER);
-        }
+		public CustomPrettyPrinter(CustomPrettyPrinter basePrettyPrinter) {
+			super(basePrettyPrinter);
+			this.indentArraysWith(INDENTER);
+			this.indentObjectsWith(INDENTER);
+		}
 
-        @Override
-        public DefaultPrettyPrinter createInstance() {
-            return new CustomPrettyPrinter(this);
-        }
+		@Override
+		public DefaultPrettyPrinter createInstance() {
+			return new CustomPrettyPrinter(this);
+		}
 
-        @Override
-        public DefaultPrettyPrinter withSeparators(Separators separators) {
-            final DefaultPrettyPrinter instance = super.withSeparators(separators);
-	        this._objectFieldValueSeparatorWithSpaces = separators.getObjectFieldValueSeparator() + " ";
-            return instance;
-        }
-    }
+		@Override
+		public DefaultPrettyPrinter withSeparators(Separators separators) {
+			final DefaultPrettyPrinter instance = super.withSeparators(separators);
+			this._objectFieldValueSeparatorWithSpaces = separators.getObjectFieldValueSeparator() + " ";
+			return instance;
+		}
+	}
 }

@@ -51,7 +51,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 
 /**
- * Implementation of {@link GraphQLConstraintSchemaBuilder} for building require query tree starting from {@link Require}.
+ * Implementation of {@link GraphQLConstraintSchemaBuilder} for building require query tree
+ * starting from {@link Require}.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2022
  */

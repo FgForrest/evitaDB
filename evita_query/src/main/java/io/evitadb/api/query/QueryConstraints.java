@@ -377,7 +377,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Separates user-controlled filters (e.g., selected facets, price ranges) from mandatory system constraints, enabling EvitaDB to temporarily relax or exclude these conditions during facet summary and histogram computations for broader result statistics. Forbids nesting of certain context-defining constraints inside.
+	 * Separates user-controlled filters (e.g., selected facets, price ranges) from mandatory system constraints,
+	 * enabling EvitaDB to temporarily relax or exclude these conditions during facet summary and histogram computations
+	 * for broader result statistics. Forbids nesting of certain context-defining constraints inside.
 	 *
 	 * ```evitaql
 	 * userFilter(
@@ -2320,7 +2322,10 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Computes a value-distribution histogram for one or more numeric filterable attributes, returning the result in the extra-results section for use in range-filter UI widgets (e.g., price sliders). Only entities matching the mandatory filter (outside any `userFilter`) are considered, ensuring the histogram remains useful even as users narrow ranges. At least one attribute name must be provided; the default bucket behavior is `STANDARD`.
+	 * Computes a value-distribution histogram for one or more numeric filterable attributes, returning the result in
+	 * the extra-results section for use in range-filter UI widgets (e.g., price sliders). Only entities matching the
+	 * mandatory filter (outside any `userFilter`) are considered, ensuring the histogram remains useful even as users
+	 * narrow ranges. At least one attribute name must be provided; the default bucket behavior is `STANDARD`.
 	 * ```evitaql
 	 * attributeHistogram(20, "price")
 	 * ```
@@ -2555,7 +2560,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Overrides the default AND logic between different facet groups of the specified reference, applying OR (disjunction) instead for groups matching the given filter. Entities matching any targeted group will be included, expanding result sets compared to the default.
+	 * Overrides the default AND logic between different facet groups of the specified reference, applying OR
+	 * (disjunction) instead for groups matching the given filter. Entities matching any targeted group will be
+	 * included, expanding result sets compared to the default.
 	 * ```evitaql
 	 * facetGroupsDisjunction(
 	 *     "parameterValues",
@@ -2587,7 +2594,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Overrides the default AND logic between different facet groups of a reference, applying OR (disjunction) at the specified relation level and for optionally filtered groups. This makes entities matching any targeted group sufficient, expanding result sets versus the default.
+	 * Overrides the default AND logic between different facet groups of a reference, applying OR (disjunction) at the
+	 * specified relation level and for optionally filtered groups. This makes entities matching any targeted group
+	 * sufficient, expanding result sets versus the default.
 	 * ```evitaql
 	 * facetGroupsDisjunction(
 	 *     "parameterValues",
@@ -2608,7 +2617,10 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Overrides the default AND logic between different facet groups of the specified reference, applying OR (disjunction) instead. This means entities matching any selected group (e.g., *blue* **or** *large*) are returned, rather than requiring all. Applies only to the given reference; other references still combine with AND.
+	 * Overrides the default AND logic between different facet groups of the specified reference, applying OR
+	 * (disjunction) instead. This means entities matching any selected group (e.g., *blue* **or** *large*) are
+	 * returned, rather than requiring all. Applies only to the given reference; other references still combine with
+	 * AND.
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/facet#facet-groups-disjunction)
 	 *
 	 * @see FacetGroupsDisjunction
@@ -3825,7 +3837,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches all references of all types from the entity, returning the primary keys of referenced entities and any nested entity/group bodies if specified. Reference attributes are not included—use `referenceContentAllWithAttributes()` for those. Must be used inside `entityFetch`.
+	 * Fetches all references of all types from the entity, returning the primary keys of referenced entities and any
+	 * nested entity/group bodies if specified. Reference attributes are not included—use
+	 * `referenceContentAllWithAttributes()` for those. Must be used inside `entityFetch`.
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/fetching#reference-content)
 	 *
 	 * @see ReferenceContent
@@ -4067,7 +4081,11 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches references of the specified type from an entity, including both the primary keys and all attributes stored on the reference record, plus the full body of the referenced entity as defined by the nested `entityFetch`. Use inside `entityFetch` to retrieve associations (e.g., product → category) along with reference-level metadata and referenced entity details. Reference filtering, ordering, and chunking can be applied via nested constraints.
+	 * Fetches references of the specified type from an entity, including both the primary keys and all attributes
+	 * stored on the reference record, plus the full body of the referenced entity as defined by the nested
+	 * `entityFetch`. Use inside `entityFetch` to retrieve associations (e.g., product → category) along with
+	 * reference-level metadata and referenced entity details. Reference filtering, ordering, and chunking can be
+	 * applied via nested constraints.
 	 * ```evitaql
 	 * entityFetch(
 	 *     referenceContentWithAttributes(
@@ -4347,7 +4365,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches references of the specified type from an entity, including only those that match the provided filter on reference-level attributes or metadata. Returns the primary keys of the referenced entities and, if nested, their bodies. Place inside `entityFetch`.
+	 * Fetches references of the specified type from an entity, including only those that match the provided filter on
+	 * reference-level attributes or metadata. Returns the primary keys of the referenced entities and, if nested, their
+	 * bodies. Place inside `entityFetch`.
 	 * ```evitaql
 	 * entityFetch(
 	 *     referenceContent(
@@ -4368,7 +4388,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches references of the specified type from an entity, including both the referenced entity primary keys and all attributes stored on the reference record itself. Allows filtering references by reference-level attributes using the provided `filterBy` constraint. Must be used within `entityFetch`.
+	 * Fetches references of the specified type from an entity, including both the referenced entity primary keys and
+	 * all attributes stored on the reference record itself. Allows filtering references by reference-level attributes
+	 * using the provided `filterBy` constraint. Must be used within `entityFetch`.
 	 * ```evitaql
 	 * entityFetch(
 	 *     referenceContentWithAttributes(
@@ -4774,7 +4796,10 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches the specified reference group by name, returning reference primary keys and, optionally, the full bodies of referenced entities as defined by the nested `entityFetch`. References are ordered according to the provided `orderBy` constraint, which operates on reference attributes by default; use `entityProperty` to sort by referenced entity attributes. Must be used within `entityFetch`.
+	 * Fetches the specified reference group by name, returning reference primary keys and, optionally, the full bodies
+	 * of referenced entities as defined by the nested `entityFetch`. References are ordered according to the provided
+	 * `orderBy` constraint, which operates on reference attributes by default; use `entityProperty` to sort by
+	 * referenced entity attributes. Must be used within `entityFetch`.
 	 *
 	 * ```evitaql
 	 * entityFetch(
@@ -4830,7 +4855,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches references of the specified type, returning their primary keys, reference-level attributes, and optionally the bodies of referenced entities. Allows custom ordering of references and inclusion of specific reference attributes. Must be used inside `entityFetch`.
+	 * Fetches references of the specified type, returning their primary keys, reference-level attributes, and
+	 * optionally the bodies of referenced entities. Allows custom ordering of references and inclusion of specific
+	 * reference attributes. Must be used inside `entityFetch`.
 	 * ```evitaql
 	 * entityFetch(
 	 *     referenceContentWithAttributes(
@@ -4887,7 +4914,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches references of the specified type, including their reference-level attributes and optionally the full bodies of referenced group entities. Allows custom ordering of references by reference attributes or group entity properties. Must be used within `entityFetch`.
+	 * Fetches references of the specified type, including their reference-level attributes and optionally the full
+	 * bodies of referenced group entities. Allows custom ordering of references by reference attributes or group entity
+	 * properties. Must be used within `entityFetch`.
 	 *
 	 * ```evitaql
 	 * entityFetch(
@@ -5131,7 +5160,10 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches references of the specified type from an entity, allowing you to filter and order the reference set, and to fetch the full bodies of referenced entities. Filtering applies to reference attributes; use `entityHaving` to filter by referenced entity data. Returns only reference primary keys and any nested entity bodies, not reference attributes—use `referenceContentWithAttributes` for those.
+	 * Fetches references of the specified type from an entity, allowing you to filter and order the reference set, and
+	 * to fetch the full bodies of referenced entities. Filtering applies to reference attributes; use `entityHaving` to
+	 * filter by referenced entity data. Returns only reference primary keys and any nested entity bodies, not reference
+	 * attributes—use `referenceContentWithAttributes` for those.
 	 *
 	 * ```evitaql
 	 * entityFetch(
@@ -5417,7 +5449,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Retrieves all references of all types for each entity, returning the primary keys of referenced entities and, if specified, their full bodies via the nested `EntityFetch` constraint. Reference attributes are not included; use `referenceContentAllWithAttributes()` to fetch those as well. Must be used inside `entityFetch`.
+	 * Retrieves all references of all types for each entity, returning the primary keys of referenced entities and, if
+	 * specified, their full bodies via the nested `EntityFetch` constraint. Reference attributes are not included; use
+	 * `referenceContentAllWithAttributes()` to fetch those as well. Must be used inside `entityFetch`.
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/fetching#reference-content)
 	 *
 	 * @see ReferenceContent
@@ -5480,7 +5514,10 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches all references of all types for each entity, returning their primary keys and, if specified, the full bodies of their group entities according to the provided `EntityGroupFetch` constraint. Reference attributes are not included; use `referenceContentAllWithAttributes()` to fetch those as well. Must be used inside `entityFetch`.
+	 * Fetches all references of all types for each entity, returning their primary keys and, if specified, the full
+	 * bodies of their group entities according to the provided `EntityGroupFetch` constraint. Reference attributes are
+	 * not included; use `referenceContentAllWithAttributes()` to fetch those as well. Must be used inside
+	 * `entityFetch`.
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/fetching#reference-content)
 	 *
 	 * @see ReferenceContent
@@ -5517,7 +5554,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches all references of all types from the entity, including the primary keys of referenced entities, all reference-level attributes (using the provided attribute content), and optionally the full bodies of referenced group entities. Use inside `entityFetch` to retrieve complete reference information for all associations.
+	 * Fetches all references of all types from the entity, including the primary keys of referenced entities, all
+	 * reference-level attributes (using the provided attribute content), and optionally the full bodies of referenced
+	 * group entities. Use inside `entityFetch` to retrieve complete reference information for all associations.
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/fetching#reference-content)
 	 *
 	 * @see ReferenceContent
@@ -5533,7 +5572,10 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches all references of all types for each entity, returning their primary keys and, optionally, the full bodies of referenced entities and their groups as specified by nested `entityFetch` and `entityGroupFetch` constraints. Reference attributes are not included; use `referenceContentAllWithAttributes()` to fetch those. Must be placed inside `entityFetch`.
+	 * Fetches all references of all types for each entity, returning their primary keys and, optionally, the full
+	 * bodies of referenced entities and their groups as specified by nested `entityFetch` and `entityGroupFetch`
+	 * constraints. Reference attributes are not included; use `referenceContentAllWithAttributes()` to fetch those.
+	 * Must be placed inside `entityFetch`.
 	 * ```evitaql
 	 * entityFetch(
 	 *     referenceContentAll(
@@ -6543,7 +6585,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches references of the specified type from an entity, returning their primary keys and, optionally, referenced entity bodies. The `managedReferencesBehaviour` controls whether only references to existing entities are included. Use nested constraints for ordering, filtering, or fetching referenced entity data.
+	 * Fetches references of the specified type from an entity, returning their primary keys and, optionally, referenced
+	 * entity bodies. The `managedReferencesBehaviour` controls whether only references to existing entities are
+	 * included. Use nested constraints for ordering, filtering, or fetching referenced entity data.
 	 *
 	 * ```evitaql
 	 * entityFetch(
@@ -6907,7 +6951,10 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches references of the specified type from an entity, including their primary keys and all reference-level attributes, with optional filtering and ordering. Controls whether to include only references to existing entities or all, based on `managedReferencesBehaviour`. Filtering and ordering operate on reference attributes; to target referenced entity data, use `entityHaving`. Must be used inside `entityFetch`.
+	 * Fetches references of the specified type from an entity, including their primary keys and all reference-level
+	 * attributes, with optional filtering and ordering. Controls whether to include only references to existing
+	 * entities or all, based on `managedReferencesBehaviour`. Filtering and ordering operate on reference attributes;
+	 * to target referenced entity data, use `entityHaving`. Must be used inside `entityFetch`.
 	 * ```evitaql
 	 * entityFetch(
 	 *     referenceContentWithAttributes(EXISTING, "brand", filterBy(attributeEquals("isPrimary", true)), orderBy(attributeNatural("sortOrder", ASC)))
@@ -7019,7 +7066,10 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches references of the specified type from an entity, returning both the referenced entity primary keys and all reference-level attributes. Supports filtering and ordering references (by their attributes or referenced entity properties), and can load full referenced entity bodies. The `managedReferencesBehaviour` controls whether references to missing entities are included. Must be used inside `entityFetch`.
+	 * Fetches references of the specified type from an entity, returning both the referenced entity primary keys and
+	 * all reference-level attributes. Supports filtering and ordering references (by their attributes or referenced
+	 * entity properties), and can load full referenced entity bodies. The `managedReferencesBehaviour` controls whether
+	 * references to missing entities are included. Must be used inside `entityFetch`.
 	 *
 	 * ```evitaql
 	 * entityFetch(
@@ -7231,7 +7281,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches all references of all types from the entity, returning the primary keys of referenced entities and, optionally, their full bodies as specified by the nested `entityRequirement`. The `managedReferencesBehaviour` parameter controls whether to include references to non-existent entities. Must be used within `entityFetch`.
+	 * Fetches all references of all types from the entity, returning the primary keys of referenced entities and,
+	 * optionally, their full bodies as specified by the nested `entityRequirement`. The `managedReferencesBehaviour`
+	 * parameter controls whether to include references to non-existent entities. Must be used within `entityFetch`.
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/fetching#reference-content)
 	 *
 	 * @see ReferenceContent
@@ -7363,7 +7415,10 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches all references of all types for each entity, returning the primary keys of referenced entities and, optionally, their full bodies and group entities. Use `managedReferencesBehaviour` to control whether to include references to non-existent entities. Nested `entityRequirement` and `groupEntityRequirement` allow fetching referenced entity and group bodies.
+	 * Fetches all references of all types for each entity, returning the primary keys of referenced entities and,
+	 * optionally, their full bodies and group entities. Use `managedReferencesBehaviour` to control whether to include
+	 * references to non-existent entities. Nested `entityRequirement` and `groupEntityRequirement` allow fetching
+	 * referenced entity and group bodies.
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/fetching#reference-content)
 	 *
 	 * @see ReferenceContent
@@ -7379,7 +7434,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Retrieves all references of all types from the entity, including their reference-level attributes and, optionally, the full bodies of referenced and group entities. Use `managedReferencesBehaviour` to control whether only existing referenced entities are included.
+	 * Retrieves all references of all types from the entity, including their reference-level attributes and,
+	 * optionally, the full bodies of referenced and group entities. Use `managedReferencesBehaviour` to control whether
+	 * only existing referenced entities are included.
 	 *
 	 * ```evitaql
 	 * entityFetch(
@@ -7404,7 +7461,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches all references of all types from the entity, including all reference-level attributes, with optional filtering for only existing referenced entities. Also allows fetching full bodies of referenced entities and their groups, plus reference attributes.
+	 * Fetches all references of all types from the entity, including all reference-level attributes, with optional
+	 * filtering for only existing referenced entities. Also allows fetching full bodies of referenced entities and
+	 * their groups, plus reference attributes.
 	 * ```evitaql
 	 * entityFetch(
 	 *     referenceContentAllWithAttributes(EXISTING, attributeContent("sortOrder"), entityFetch(attributeContent("code")), entityGroupFetch(attributeContent("code")))
@@ -7589,7 +7648,10 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches references of the specified type from an entity, including both the primary keys and all reference-level attributes, and loads the full bodies of referenced entities as defined by the nested `entityRequirement`. Supports chunking large reference sets via the `chunk` parameter. Use inside `entityFetch` to retrieve associated entities and their metadata.
+	 * Fetches references of the specified type from an entity, including both the primary keys and all reference-level
+	 * attributes, and loads the full bodies of referenced entities as defined by the nested `entityRequirement`.
+	 * Supports chunking large reference sets via the `chunk` parameter. Use inside `entityFetch` to retrieve associated
+	 * entities and their metadata.
 	 *
 	 * ```evitaql
 	 * entityFetch(
@@ -8019,7 +8081,10 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches references of the specified type from an entity, returning their primary keys and, optionally, full referenced entity bodies. Supports filtering references (by reference attributes or referenced entity properties), paginating large sets, and combining with nested `entityFetch` for referenced entity data. Reference attributes are not included; use `referenceContentWithAttributes` for those.
+	 * Fetches references of the specified type from an entity, returning their primary keys and, optionally, full
+	 * referenced entity bodies. Supports filtering references (by reference attributes or referenced entity
+	 * properties), paginating large sets, and combining with nested `entityFetch` for referenced entity data. Reference
+	 * attributes are not included; use `referenceContentWithAttributes` for those.
 	 *
 	 * ```evitaql
 	 * entityFetch(
@@ -8207,7 +8272,10 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches references of the given type from an entity, returning referenced entity primary keys and optionally their full bodies, filtered and paginated as specified. Supports filtering on reference attributes, loading referenced/group entity data, and chunking large reference sets. Reference attributes are not included; use `referenceContentWithAttributes` to fetch them.
+	 * Fetches references of the given type from an entity, returning referenced entity primary keys and optionally
+	 * their full bodies, filtered and paginated as specified. Supports filtering on reference attributes, loading
+	 * referenced/group entity data, and chunking large reference sets. Reference attributes are not included; use
+	 * `referenceContentWithAttributes` to fetch them.
 	 * ```evitaql
 	 * referenceContent(
 	 *     "categories",
@@ -8386,7 +8454,10 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches references of the specified type from an entity, returning referenced entity primary keys and, if requested, their full bodies. Allows ordering references via `orderBy` (on reference attributes or referenced entity properties), and paginating large sets with chunking. Place inside `entityFetch` to include references in results; without it, references are omitted. For reference attributes, use `referenceContentWithAttributes`.
+	 * Fetches references of the specified type from an entity, returning referenced entity primary keys and, if
+	 * requested, their full bodies. Allows ordering references via `orderBy` (on reference attributes or referenced
+	 * entity properties), and paginating large sets with chunking. Place inside `entityFetch` to include references in
+	 * results; without it, references are omitted. For reference attributes, use `referenceContentWithAttributes`.
 	 * ```evitaql
 	 * entityFetch(
 	 *     referenceContent(
@@ -8443,7 +8514,10 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches references of the specified type from an entity, including both the primary keys and all reference-level attributes, with optional ordering, nested referenced entity fetch, and chunking (pagination). Use inside `entityFetch` to retrieve associations like product → categories, including metadata about the relationship itself. Ordering applies to reference attributes; chunking limits the number of references returned.
+	 * Fetches references of the specified type from an entity, including both the primary keys and all reference-level
+	 * attributes, with optional ordering, nested referenced entity fetch, and chunking (pagination). Use inside
+	 * `entityFetch` to retrieve associations like product → categories, including metadata about the relationship
+	 * itself. Ordering applies to reference attributes; chunking limits the number of references returned.
 	 *
 	 * ```evitaql
 	 * entityFetch(
@@ -8573,7 +8647,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches references of the specified type from an entity, returning their primary keys and optionally the full bodies of referenced and group entities. Supports custom ordering via `orderBy` and chunking for pagination. Place inside `entityFetch`.
+	 * Fetches references of the specified type from an entity, returning their primary keys and optionally the full
+	 * bodies of referenced and group entities. Supports custom ordering via `orderBy` and chunking for pagination.
+	 * Place inside `entityFetch`.
 	 * ```evitaql
 	 * entityFetch(
 	 *     referenceContent(
@@ -8719,7 +8795,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches all references of all types for each entity, returning both the primary keys and all reference-level attributes, and optionally the full bodies of referenced entities and their groups. Supports filtering, ordering, and chunking of large reference sets.
+	 * Fetches all references of all types for each entity, returning both the primary keys and all reference-level
+	 * attributes, and optionally the full bodies of referenced entities and their groups. Supports filtering, ordering,
+	 * and chunking of large reference sets.
 	 * ```evitaql
 	 * entityFetch(
 	 *     referenceContentAllWithAttributes(
@@ -8830,7 +8908,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches all references of all types for each entity, including both the primary keys and all reference-level attributes, and optionally loads the full bodies of referenced entities and their groups. Supports chunking for large reference sets.
+	 * Fetches all references of all types for each entity, including both the primary keys and all reference-level
+	 * attributes, and optionally loads the full bodies of referenced entities and their groups. Supports chunking for
+	 * large reference sets.
 	 * ```evitaql
 	 * entityFetch(
 	 *     referenceContentAllWithAttributes(
@@ -9089,7 +9169,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches references of the specified type from an entity, including their primary keys, reference-level attributes, and optionally the full bodies of referenced entities. You can control whether to include only references to existing entities, and paginate large reference sets. Place inside `entityFetch`.
+	 * Fetches references of the specified type from an entity, including their primary keys, reference-level
+	 * attributes, and optionally the full bodies of referenced entities. You can control whether to include only
+	 * references to existing entities, and paginate large reference sets. Place inside `entityFetch`.
 	 *
 	 * ```evitaql
 	 * entityFetch(
@@ -9373,7 +9455,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches references of the specified type from an entity, including reference-level attributes, with optional filtering, ordering, and pagination. Filtering and ordering apply to reference attributes unless wrapped for referenced entity fields. Only references matching the filter are returned, ordered and chunked as specified.
+	 * Fetches references of the specified type from an entity, including reference-level attributes, with optional
+	 * filtering, ordering, and pagination. Filtering and ordering apply to reference attributes unless wrapped for
+	 * referenced entity fields. Only references matching the filter are returned, ordered and chunked as specified.
 	 * ```evitaql
 	 * referenceContentWithAttributes(
 	 *     "categories",
@@ -9405,7 +9489,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches references of the specified type from an entity, returning their primary keys and, optionally, referenced entity bodies, filtered, ordered, and paginated as requested. Filtering and ordering operate on reference attributes unless wrapped for entity/group properties. Use inside `entityFetch`.
+	 * Fetches references of the specified type from an entity, returning their primary keys and, optionally, referenced
+	 * entity bodies, filtered, ordered, and paginated as requested. Filtering and ordering operate on reference
+	 * attributes unless wrapped for entity/group properties. Use inside `entityFetch`.
 	 * ```evitaql
 	 * entityFetch(
 	 *     referenceContent(
@@ -9430,7 +9516,11 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches references of the specified type from an entity, including both the referenced entity primary keys and all attributes stored on the reference record itself. Supports filtering, ordering, and chunking of references, and can nest entity/group fetches to retrieve full referenced bodies. Filtering and ordering operate on reference attributes unless wrapped for referenced entity properties. Returns only references matching all criteria, with merging rules for multiple requirements.
+	 * Fetches references of the specified type from an entity, including both the referenced entity primary keys and
+	 * all attributes stored on the reference record itself. Supports filtering, ordering, and chunking of references,
+	 * and can nest entity/group fetches to retrieve full referenced bodies. Filtering and ordering operate on reference
+	 * attributes unless wrapped for referenced entity properties. Returns only references matching all criteria, with
+	 * merging rules for multiple requirements.
 	 * ```evitaql
 	 * entityFetch(
 	 *     referenceContentWithAttributes(
@@ -9700,7 +9790,10 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches all references of all types for each entity, returning the primary keys of referenced entities and, optionally, their full bodies via nested `entityFetch`. The `managedReferencesBehaviour` controls whether to include references to missing entities. Supports pagination with a chunking constraint. For reference-level attributes, use `referenceContentAllWithAttributes()`.
+	 * Fetches all references of all types for each entity, returning the primary keys of referenced entities and,
+	 * optionally, their full bodies via nested `entityFetch`. The `managedReferencesBehaviour` controls whether to
+	 * include references to missing entities. Supports pagination with a chunking constraint. For reference-level
+	 * attributes, use `referenceContentAllWithAttributes()`.
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/fetching#reference-content)
 	 *
 	 * @see ReferenceContent
@@ -9766,7 +9859,10 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches all references of all types for each entity, returning the primary keys of referenced entities and, optionally, their group entity bodies and paginated chunks. The `managedReferencesBehaviour` controls whether only existing references are included. Use this to retrieve all references with optional group fetching and paging in a single call.
+	 * Fetches all references of all types for each entity, returning the primary keys of referenced entities and,
+	 * optionally, their group entity bodies and paginated chunks. The `managedReferencesBehaviour` controls whether
+	 * only existing references are included. Use this to retrieve all references with optional group fetching and
+	 * paging in a single call.
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/fetching#reference-content)
 	 *
 	 * @see ReferenceContent
@@ -9851,7 +9947,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches all references of all types from entities, including their primary keys, all reference-level attributes, and optionally the full bodies of referenced entities and groups. Honors the specified managed references behavior, supports chunking, and can nest entity/group fetches for richer results.
+	 * Fetches all references of all types from entities, including their primary keys, all reference-level attributes,
+	 * and optionally the full bodies of referenced entities and groups. Honors the specified managed references
+	 * behavior, supports chunking, and can nest entity/group fetches for richer results.
 	 *
 	 * ```evitaql
 	 * entityFetch(
@@ -9994,7 +10092,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Fetches the full ancestor chain (parent primary keys) for a hierarchical entity, controlling how traversal behaves if an ancestor's body can't be loaded. Use `MATCHING` (default) to cut the chain below unmaterializable ancestors, or `COMPLETE` to include them as bodyless pointers.
+	 * Fetches the full ancestor chain (parent primary keys) for a hierarchical entity, controlling how traversal
+	 * behaves if an ancestor's body can't be loaded. Use `MATCHING` (default) to cut the chain below unmaterializable
+	 * ancestors, or `COMPLETE` to include them as bodyless pointers.
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/fetching#hierarchy-content)
 	 *
 	 * @see HierarchyContent
@@ -10163,7 +10263,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Requests calculation of an accompanying price labeled `"default"` using the price-list sequence defined by the `DefaultAccompanyingPriceLists` constraint in the same query. This constraint must be used together with a selling price calculation and cannot be combined with explicit price-list forms for the same name.
+	 * Requests calculation of an accompanying price labeled `"default"` using the price-list sequence defined by the
+	 * `DefaultAccompanyingPriceLists` constraint in the same query. This constraint must be used together with a
+	 * selling price calculation and cannot be combined with explicit price-list forms for the same name.
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/price#accompanying-price)
 	 *
 	 * @see AccompanyingPriceContent
@@ -10358,7 +10460,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Triggers calculation of facet statistics for all faceted references in the entity schema, returning counts of matching entities per facet option (excluding the `userFilter` part of the query). By default, computes only counts; use additional arguments for impact prediction, filtering, ordering, or fetching related entity data.
+	 * Triggers calculation of facet statistics for all faceted references in the entity schema, returning counts of
+	 * matching entities per facet option (excluding the `userFilter` part of the query). By default, computes only
+	 * counts; use additional arguments for impact prediction, filtering, ordering, or fetching related entity data.
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/facet#facet-summary)
 	 *
 	 * @see FacetSummary
@@ -10371,7 +10475,11 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Triggers calculation of a facet summary with statistics for all faceted references in the entity schema, reflecting the current query scope except for the `userFilter` part. The `statisticsDepth` controls whether only counts or also impact predictions are computed. You can attach one `EntityFetch` and/or one `EntityGroupFetch` to control which data is loaded for facet and group entities. Use filters or ordering to limit or sort the summary, but these apply uniformly across all references. For per-reference customization, use `facetSummaryOfReference`.
+	 * Triggers calculation of a facet summary with statistics for all faceted references in the entity schema,
+	 * reflecting the current query scope except for the `userFilter` part. The `statisticsDepth` controls whether only
+	 * counts or also impact predictions are computed. You can attach one `EntityFetch` and/or one `EntityGroupFetch` to
+	 * control which data is loaded for facet and group entities. Use filters or ordering to limit or sort the summary,
+	 * but these apply uniformly across all references. For per-reference customization, use `facetSummaryOfReference`.
 	 * ```evitaql
 	 * require(
 	 *     facetSummary(
@@ -10485,7 +10593,11 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Triggers calculation of a facet summary for all faceted references, returning statistics for each facet option and group, based on the current query scope (excluding `userFilter`). Use `statisticsDepth` to control whether only counts or also impact predictions are computed. You may filter or order facets/groups, and specify which data to fetch for facet entities and their groups. For reference-specific customization, use `facetSummaryOfReference`.
+	 * Triggers calculation of a facet summary for all faceted references, returning statistics for each facet option
+	 * and group, based on the current query scope (excluding `userFilter`). Use `statisticsDepth` to control whether
+	 * only counts or also impact predictions are computed. You may filter or order facets/groups, and specify which
+	 * data to fetch for facet entities and their groups. For reference-specific customization, use
+	 * `facetSummaryOfReference`.
 	 * ```evitaql
 	 * require(
 	 *     facetSummary(
@@ -10515,7 +10627,11 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Triggers calculation of a facet summary extra result for all faceted references, providing counts (or impact predictions) for each facet option and group, based on the current query scope minus the `userFilter`. Supports filtering, ordering, and fetch customization for facets and groups. Only one entity and one group fetch constraint allowed; filters/orderings apply across all references. For reference-specific logic, use `facetSummaryOfReference`.
+	 * Triggers calculation of a facet summary extra result for all faceted references, providing counts (or impact
+	 * predictions) for each facet option and group, based on the current query scope minus the `userFilter`. Supports
+	 * filtering, ordering, and fetch customization for facets and groups. Only one entity and one group fetch
+	 * constraint allowed; filters/orderings apply across all references. For reference-specific logic, use
+	 * `facetSummaryOfReference`.
 	 * ```evitaql
 	 * require(
 	 *     facetSummary(
@@ -10657,7 +10773,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Triggers calculation of a multi-level facet summary for all faceted references, reporting counts (or impact predictions) for each facet option and group, based on the current query minus its `userFilter`. Allows filtering facet groups and fetching extra data for facet/group entities.
+	 * Triggers calculation of a multi-level facet summary for all faceted references, reporting counts (or impact
+	 * predictions) for each facet option and group, based on the current query minus its `userFilter`. Allows filtering
+	 * facet groups and fetching extra data for facet/group entities.
 	 * ```evitaql
 	 * require(
 	 *     facetSummary(
@@ -10683,7 +10801,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Triggers calculation of a facet summary for all faceted references, providing counts or impact predictions for each facet option and group, ordered by the specified group ordering. Only one entity/group fetch constraint each is allowed; filters and ordering apply globally.
+	 * Triggers calculation of a facet summary for all faceted references, providing counts or impact predictions for
+	 * each facet option and group, ordered by the specified group ordering. Only one entity/group fetch constraint each
+	 * is allowed; filters and ordering apply globally.
 	 * ```evitaql
 	 * require(
 	 *     facetSummary(
@@ -10709,7 +10829,10 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Triggers calculation of facet statistics for all faceted references in the entity schema, organizing results by reference, group, and facet. The `statisticsDepth` controls whether only counts or also impact predictions are computed. You can filter groups, order facets, and specify fetch requirements for returned facet and group entities. Used for building faceted navigation UIs reflecting the current query scope (excluding `userFilter`).
+	 * Triggers calculation of facet statistics for all faceted references in the entity schema, organizing results by
+	 * reference, group, and facet. The `statisticsDepth` controls whether only counts or also impact predictions are
+	 * computed. You can filter groups, order facets, and specify fetch requirements for returned facet and group
+	 * entities. Used for building faceted navigation UIs reflecting the current query scope (excluding `userFilter`).
 	 *
 	 * ```evitaql
 	 * facetSummary(
@@ -10737,7 +10860,10 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Triggers calculation of facet statistics for all faceted references in the entity schema, returning counts (or impact predictions) for each facet/group, based on the current query minus its `userFilter`. Supports filtering, ordering, and entity fetch customization for facets and groups. Use filters to limit summary size; only one fetch constraint per type allowed.
+	 * Triggers calculation of facet statistics for all faceted references in the entity schema, returning counts (or
+	 * impact predictions) for each facet/group, based on the current query minus its `userFilter`. Supports filtering,
+	 * ordering, and entity fetch customization for facets and groups. Use filters to limit summary size; only one fetch
+	 * constraint per type allowed.
 	 * ```evitaql
 	 * require(
 	 *     facetSummary(
@@ -10858,7 +10984,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Triggers calculation of a facet summary with statistics for all faceted references, applying the given filter and order to which facet options appear in the summary (not to counted entities). Attach at most one entityFetch and one entityGroupFetch; using more throws an error.
+	 * Triggers calculation of a facet summary with statistics for all faceted references, applying the given filter and
+	 * order to which facet options appear in the summary (not to counted entities). Attach at most one entityFetch and
+	 * one entityGroupFetch; using more throws an error.
 	 * ```evitaql
 	 * require(
 	 *     facetSummary(
@@ -10944,7 +11072,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Triggers calculation of facet statistics for all faceted references, organizing results by reference, group, and facet option. Counts reflect entities matching the query minus any `userFilter`. You can filter and order which facets and groups appear, and fetch extra data for facet/group entities.
+	 * Triggers calculation of facet statistics for all faceted references, organizing results by reference, group, and
+	 * facet option. Counts reflect entities matching the query minus any `userFilter`. You can filter and order which
+	 * facets and groups appear, and fetch extra data for facet/group entities.
 	 * ```evitaql
 	 * require(
 	 *     facetSummary(
@@ -11029,7 +11159,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Triggers calculation of facet statistics for all faceted references, organizing results by reference, group, and facet option. Allows sorting facet options and groups via `orderBy` and `orderGroupBy`, and supports entity/group fetch customization. Only one fetch constraint per type is allowed.
+	 * Triggers calculation of facet statistics for all faceted references, organizing results by reference, group, and
+	 * facet option. Allows sorting facet options and groups via `orderBy` and `orderGroupBy`, and supports entity/group
+	 * fetch customization. Only one fetch constraint per type is allowed.
 	 * ```evitaql
 	 * require(
 	 *     facetSummary(
@@ -11081,7 +11213,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Triggers calculation of facet statistics for all faceted references, organizing results by reference, group, and facet option. This variant lets you specify ordering of facet options and optionally attach fetch or filtering constraints to control which facet/group data is loaded.
+	 * Triggers calculation of facet statistics for all faceted references, organizing results by reference, group, and
+	 * facet option. This variant lets you specify ordering of facet options and optionally attach fetch or filtering
+	 * constraints to control which facet/group data is loaded.
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/facet#facet-summary)
 	 *
 	 * @see FacetSummary
@@ -11123,7 +11257,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Triggers calculation of a facet summary with statistics for all faceted references, organizing results by reference, group, and facet. You can control the ordering of facet groups and specify fetch requirements for facet entities or groups. The summary reflects the current query scope (excluding `userFilter`).
+	 * Triggers calculation of a facet summary with statistics for all faceted references, organizing results by
+	 * reference, group, and facet. You can control the ordering of facet groups and specify fetch requirements for
+	 * facet entities or groups. The summary reflects the current query scope (excluding `userFilter`).
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/facet#facet-summary)
 	 *
 	 * @see FacetSummary
@@ -11157,7 +11293,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Triggers calculation of facet statistics for all faceted references, grouping options by reference and group, and counting matching entities as if the `userFilter` were omitted. You can filter or order facet groups, and fetch extra data for facets or groups.
+	 * Triggers calculation of facet statistics for all faceted references, grouping options by reference and group, and
+	 * counting matching entities as if the `userFilter` were omitted. You can filter or order facet groups, and fetch
+	 * extra data for facets or groups.
 	 * ```evitaql
 	 * require(
 	 *     facetSummary(
@@ -11183,7 +11321,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Triggers calculation of a facet summary extra result for all faceted references, grouping facet options by reference and group, and including only those groups and options matching the provided group filter and order. Use to control which facet groups appear and their order in the summary.
+	 * Triggers calculation of a facet summary extra result for all faceted references, grouping facet options by
+	 * reference and group, and including only those groups and options matching the provided group filter and order.
+	 * Use to control which facet groups appear and their order in the summary.
 	 * ```evitaql
 	 * require(
 	 *     facetSummary(
@@ -11209,7 +11349,12 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Calculates a facet summary with statistics for all faceted references, organizing results by reference, group, and facet option. You can filter or sort which facets and groups appear in the summary using `FilterBy`, `FilterGroupBy`, `OrderBy`, and `OrderGroupBy`. These filters only affect the summary's content, not the entity counts, and must use properties shared across all referenced types. Attach at most one `EntityFetch` and one `EntityGroupFetch` to control loaded data for facets and groups. For reference-specific customization, use `facetSummaryOfReference`.
+	 * Calculates a facet summary with statistics for all faceted references, organizing results by reference, group,
+	 * and facet option. You can filter or sort which facets and groups appear in the summary using `FilterBy`,
+	 * `FilterGroupBy`, `OrderBy`, and `OrderGroupBy`. These filters only affect the summary's content, not the entity
+	 * counts, and must use properties shared across all referenced types. Attach at most one `EntityFetch` and one
+	 * `EntityGroupFetch` to control loaded data for facets and groups. For reference-specific customization, use
+	 * `facetSummaryOfReference`.
 	 * ```evitaql
 	 * require(
 	 *     facetSummary(
@@ -12275,7 +12420,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Calculates a summary of all faceted references in the result set, providing counts (and optionally impact predictions) for each selectable reference option and group, based on the current query scope excluding the `userFilter`. Use for building faceted navigation UIs.
+	 * Calculates a summary of all faceted references in the result set, providing counts (and optionally impact
+	 * predictions) for each selectable reference option and group, based on the current query scope excluding the
+	 * `userFilter`. Use for building faceted navigation UIs.
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/facet#facet-summary)
 	 *
 	 * @see ReferenceSummary
@@ -12287,7 +12434,11 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Triggers calculation of a reference summary extra result, providing statistics for all faceted references in the entity schema. Counts are computed for entities matching the query, omitting the `userFilter` part, with configurable detail level (`COUNTS` or `IMPACT`). Supports filtering, sorting, and fetching of referenced entities and groups; only one fetch constraint per type is allowed. For reference-specific customization, use `referenceSummaryOfReference`.
+	 * Triggers calculation of a reference summary extra result, providing statistics for all faceted references in the
+	 * entity schema. Counts are computed for entities matching the query, omitting the `userFilter` part, with
+	 * configurable detail level (`COUNTS` or `IMPACT`). Supports filtering, sorting, and fetching of referenced
+	 * entities and groups; only one fetch constraint per type is allowed. For reference-specific customization, use
+	 * `referenceSummaryOfReference`.
 	 * ```evitaql
 	 * require(
 	 *     referenceSummary(
@@ -12541,7 +12692,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Calculates a summary of all faceted references in the result set, providing counts (or impact predictions) for each selectable option, grouped by reference and group, based on the query scope excluding the `userFilter`. Supports ordering of reference options and attaching fetch requirements for referenced entities or groups.
+	 * Calculates a summary of all faceted references in the result set, providing counts (or impact predictions) for
+	 * each selectable option, grouped by reference and group, based on the query scope excluding the `userFilter`.
+	 * Supports ordering of reference options and attaching fetch requirements for referenced entities or groups.
 	 * ```evitaql
 	 * require(
 	 *     referenceSummary(IMPACT, orderBy(attributeNatural("name", ASC)), entityFetch(attributeContent("name")))
@@ -12663,7 +12816,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Triggers calculation of a reference summary with the specified statistics depth (`COUNTS` or `IMPACT`), applying group-level filtering and ordering to faceted references. Attach entity/group fetches to control loaded data. Filters/orderings only affect summary display, not entity counts.
+	 * Triggers calculation of a reference summary with the specified statistics depth (`COUNTS` or `IMPACT`), applying
+	 * group-level filtering and ordering to faceted references. Attach entity/group fetches to control loaded data.
+	 * Filters/orderings only affect summary display, not entity counts.
 	 * ```evitaql
 	 * require(
 	 *     referenceSummary(
@@ -12751,7 +12906,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Calculates a summary of all faceted references in the result set, showing counts (or impact predictions) for each reference option and group, based on the current query scope minus any `userFilter`. Use filters and ordering to limit or sort the summary; attach entity fetch requirements for reference and group details.
+	 * Calculates a summary of all faceted references in the result set, showing counts (or impact predictions) for each
+	 * reference option and group, based on the current query scope minus any `userFilter`. Use filters and ordering to
+	 * limit or sort the summary; attach entity fetch requirements for reference and group details.
 	 * ```evitaql
 	 * require(
 	 *     referenceSummary(
@@ -12776,7 +12933,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Triggers calculation of a summary of all faceted references, showing counts (or impact predictions) for each option and group, filtered and ordered by the provided constraints. Filters only affect which options appear, not entity counts; fetches control loaded data.
+	 * Triggers calculation of a summary of all faceted references, showing counts (or impact predictions) for each
+	 * option and group, filtered and ordered by the provided constraints. Filters only affect which options appear, not
+	 * entity counts; fetches control loaded data.
 	 * ```evitaql
 	 * require(
 	 *     referenceSummary(
@@ -12957,7 +13116,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Triggers calculation of a summary of all faceted references, providing counts (and optionally impact predictions) for each reference option and group, based on the current query scope minus the `userFilter`. You can specify ordering for reference options and fetch requirements for referenced entities or groups.
+	 * Triggers calculation of a summary of all faceted references, providing counts (and optionally impact predictions)
+	 * for each reference option and group, based on the current query scope minus the `userFilter`. You can specify
+	 * ordering for reference options and fetch requirements for referenced entities or groups.
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/facet#facet-summary)
 	 *
 	 * @see ReferenceSummary
@@ -12997,7 +13158,11 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Triggers calculation of a summary of all faceted references in the result set, returning counts (and optionally impact predictions) for each reference option and group, based on the current query scope minus any `userFilter`. Allows ordering of reference groups and fine-grained control over which reference/group data is fetched. Use filters and ordering constraints to limit or sort the summary; for reference-specific needs, use `referenceSummaryOfReference`.
+	 * Triggers calculation of a summary of all faceted references in the result set, returning counts (and optionally
+	 * impact predictions) for each reference option and group, based on the current query scope minus any `userFilter`.
+	 * Allows ordering of reference groups and fine-grained control over which reference/group data is fetched. Use
+	 * filters and ordering constraints to limit or sort the summary; for reference-specific needs, use
+	 * `referenceSummaryOfReference`.
 	 * ```evitaql
 	 * require(
 	 *     referenceSummary(
@@ -13073,7 +13238,11 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Produces a reference summary extra result for all faceted references, grouping and ordering reference groups according to the provided filters and sorters. Entity fetch requirements can be attached for reference and group entities. Only one fetch constraint of each type may be included. Filtering and ordering apply to which reference options and groups are shown, but do not affect entity counts. For reference-specific filtering or overrides, use `referenceSummaryOfReference`.
+	 * Produces a reference summary extra result for all faceted references, grouping and ordering reference groups
+	 * according to the provided filters and sorters. Entity fetch requirements can be attached for reference and group
+	 * entities. Only one fetch constraint of each type may be included. Filtering and ordering apply to which reference
+	 * options and groups are shown, but do not affect entity counts. For reference-specific filtering or overrides, use
+	 * `referenceSummaryOfReference`.
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/facet#facet-summary)
 	 *
 	 * @see ReferenceSummary
@@ -13089,7 +13258,10 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Triggers calculation of the reference summary extra result, providing counts and optional impact predictions for all faceted references in the current query scope (excluding `userFilter`). Supports filtering, ordering, and fetch customization for reference options and groups. Use filters to limit summary size; for reference-specific logic, prefer `referenceSummaryOfReference`.
+	 * Triggers calculation of the reference summary extra result, providing counts and optional impact predictions for
+	 * all faceted references in the current query scope (excluding `userFilter`). Supports filtering, ordering, and
+	 * fetch customization for reference options and groups. Use filters to limit summary size; for reference-specific
+	 * logic, prefer `referenceSummaryOfReference`.
 	 * ```evitaql
 	 * require(
 	 *     referenceSummary(
@@ -13128,7 +13300,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Triggers calculation of reference summary statistics for all faceted references, including entity and group fetches, with the specified statistics depth (`COUNTS` or `IMPACT`). Also computes histograms for reference options if histogram statistics are provided.
+	 * Triggers calculation of reference summary statistics for all faceted references, including entity and group
+	 * fetches, with the specified statistics depth (`COUNTS` or `IMPACT`). Also computes histograms for reference
+	 * options if histogram statistics are provided.
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/facet#facet-summary)
 	 *
 	 * @see ReferenceSummary
@@ -14394,7 +14568,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Triggers loading of the full entity body, including all attributes, associated data, prices, references, and hierarchy information, for each matched entity. Use with care, as fetching all data increases I/O and network load.
+	 * Triggers loading of the full entity body, including all attributes, associated data, prices, references, and
+	 * hierarchy information, for each matched entity. Use with care, as fetching all data increases I/O and network
+	 * load.
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/fetching#entity-fetch)
 	 *
 	 * @see EntityFetch

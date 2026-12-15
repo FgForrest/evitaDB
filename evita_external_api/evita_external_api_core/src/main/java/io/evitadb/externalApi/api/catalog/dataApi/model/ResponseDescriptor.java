@@ -32,7 +32,8 @@ import io.evitadb.externalApi.api.model.ObjectDescriptor;
 import io.evitadb.externalApi.api.model.PropertyDescriptor;
 
 /**
- * Descriptor of {@link EvitaResponse} for schema-based external APIs. It describes what response data are supported in API
+ * Descriptor of {@link EvitaResponse} for schema-based external APIs.
+ * It describes what response data are supported in API
  * for better field names maintainability.
  *
  * Note: this descriptor has static structure.
