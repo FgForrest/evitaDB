@@ -82,7 +82,7 @@ public class LongCoercing implements Coercing<Long, String> {
         @Nonnull Locale locale
     ) throws CoercingParseLiteralException {
         if (!(input instanceof StringValue stringValue)) {
-            throw new CoercingParseValueException("Long input value is not a string.");
+			throw new CoercingParseLiteralException("Long input value is not a string.");
         }
         try {
             return Long.parseLong(stringValue.getValue());

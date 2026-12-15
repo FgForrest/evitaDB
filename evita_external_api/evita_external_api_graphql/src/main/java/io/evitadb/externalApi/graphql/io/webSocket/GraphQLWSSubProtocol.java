@@ -67,6 +67,9 @@ import static java.util.Collections.emptyList;
 @Slf4j
 class GraphQLWSSubProtocol {
 
+	/**
+	 * Operations by id, including those awaiting their execution result. Accessed only from the event loop.
+	 */
     private final HashMap<String, ExecutionResultSubscriber> graphqlSubscriptions = new HashMap<>();
 
     private static final TypeReference<Map<String, Object>> JSON_MAP = new TypeReference<>() {};
@@ -97,6 +100,7 @@ class GraphQLWSSubProtocol {
      * Called when a binary frame is received. Binary frames are not supported by the graphql-ws protocol.
      */
     public void handleBinary(WebSocketWriter out) {
+		cancel();
         out.close(WebSocketCloseStatus.INVALID_MESSAGE_TYPE, "Binary frames are not supported");
     }
 
@@ -144,17 +148,16 @@ class GraphQLWSSubProtocol {
                         throw new GraphqlWebSocketCloseException(4400, "id is required");
                     }
                     final Map<String, Object> payload = toMapFromJson(eventMap.get("payload"));
-                    try {
-                        if (this.graphqlSubscriptions.containsKey(id)) {
-                            // Subscription already exists
-                            throw new GraphqlWebSocketCloseException(4409, "Already subscribed");
-                        }
+					if (this.graphqlSubscriptions.containsKey(id)) {
+						throw new GraphqlWebSocketCloseException(4409, "Already subscribed");
+					}
 
-                        final ExecutedEvent executedEvent = new ExecutedEvent(this.instanceType);
-                        final String operationName = toStringFromJson(payload.get("operationName"));
-                        final String query = toStringFromJson(payload.get("query"));
-                        final Map<String, Object> variables = toMapFromJson(payload.get("variables"));
-                        final Map<String, Object> extensions = toMapFromJson(payload.get("extensions"));
+					final String operationName = toStringFromJson(payload.get("operationName"));
+					final String query = toStringFromJson(payload.get("query"));
+					final Map<String, Object> variables = toMapFromJson(payload.get("variables"));
+					final Map<String, Object> extensions = toMapFromJson(payload.get("extensions"));
+					try {
+						final ExecutedEvent executedEvent = new ExecutedEvent(this.instanceType);
                         executedEvent.finishInputDeserialization();
 
                         final ExecutionInput executionInput =
@@ -172,25 +175,21 @@ class GraphQLWSSubProtocol {
                                               .extensions(extensions)
                                               .build();
 
+						final ExecutionResultSubscriber subscriber = createExecutionResultSubscriber(out, id);
+						this.graphqlSubscriptions.put(id, subscriber);
+
                         final CompletableFuture<ExecutionResult> future =
 	                        this.graphQL.get().executeAsync(executionInput);
 
                         future.handleAsync((executionResult, throwable) -> {
-                            handleExecutionResult(out, id, executionResult, throwable);
+							handleExecutionResult(out, id, subscriber, executionResult, throwable);
                             executedEvent.finishResultSerialization();
                             return null;
                         }, this.ctx.eventLoop());
-                    } catch (GraphqlWebSocketCloseException e) {
-                        log.debug("Error handling subscription", e);
-                        // Also cancel subscription if present before closing websocket
-                        final ExecutionResultSubscriber s = this.graphqlSubscriptions.remove(id);
-                        if (s != null) {
-                            s.setCompleted();
-                        }
-                        out.close(e.getWebSocketCloseStatus());
                     } catch (Exception e) {
                         log.debug("Error handling subscription", e);
                         // Unknown but possibly recoverable error
+						this.graphqlSubscriptions.remove(id);
                         writeError(out, id, e);
                         return;
                     }
@@ -214,15 +213,35 @@ class GraphQLWSSubProtocol {
             }
         } catch (GraphqlWebSocketCloseException e) {
             log.debug("Error while handling event", e);
+			cancel();
             out.close(e.getWebSocketCloseStatus());
         } catch (Exception e) {
             log.debug("Error while handling event", e);
+			cancel();
             out.close(e);
         }
     }
 
-    private void handleExecutionResult(WebSocketWriter out, String id,
-                                       @Nullable ExecutionResult executionResult, @Nullable Throwable t) {
+	/**
+	 * Delivers the outcome of an operation if it still owns the id.
+	 *
+	 * @param out the client's socket
+	 * @param id the operation id
+	 * @param subscriber the subscriber registered for the operation
+	 * @param executionResult the result of execution, if available
+	 * @param t the failure of execution, if any
+	 */
+	private void handleExecutionResult(
+		@Nonnull WebSocketWriter out,
+		@Nonnull String id,
+		@Nonnull ExecutionResultSubscriber subscriber,
+		@Nullable ExecutionResult executionResult,
+		@Nullable Throwable t
+	) {
+		if (!this.graphqlSubscriptions.remove(id, subscriber) || !out.isOpen()) {
+			return;
+		}
+
         if (t != null) {
             log.debug("Error handling subscription", t);
             writeError(out, id, t);
@@ -253,48 +272,59 @@ class GraphQLWSSubProtocol {
         final Publisher<ExecutionResult> publisher = executionResult.getData();
         final StreamMessage<ExecutionResult> streamMessage = StreamMessage.of(publisher);
 
-        final ExecutionResultSubscriber executionResultSubscriber =
-                new ExecutionResultSubscriber(id, new GraphQLSubProtocol() {
-                    boolean completed;
+		this.graphqlSubscriptions.put(id, subscriber);
+		streamMessage.subscribe(subscriber, this.ctx.eventLoop());
+	}
 
-                    @Override
-                    public void sendResult(String operationId, ExecutionResult executionResult)
-                            throws JsonProcessingException {
-                        writeNext(out, operationId, executionResult);
-                    }
+	/**
+	 * Creates the subscriber that passes the events of an operation to the client. It can be cancelled even before it
+	 * is subscribed to them.
+	 *
+	 * @param out socket of the client
+	 * @param id  id of the operation
+	 * @return the subscriber
+	 */
+	@Nonnull
+	private ExecutionResultSubscriber createExecutionResultSubscriber(
+		@Nonnull WebSocketWriter out, @Nonnull String id
+	) {
+		return new ExecutionResultSubscriber(id, new GraphQLSubProtocol() {
+			private boolean completed;
 
-                    @Override
-                    public void sendGraphqlErrors(List<GraphQLError> errors) throws JsonProcessingException {
-                        writeError(out, id, errors);
-						// the error ends the operation, so its id is free again
-						this.completed = true;
-						GraphQLWSSubProtocol.this.graphqlSubscriptions.remove(id);
-                    }
+			@Override
+			public void sendResult(@Nonnull String operationId, @Nonnull ExecutionResult executionResult)
+					throws JsonProcessingException {
+				writeNext(out, operationId, executionResult);
+			}
 
-                    @Override
-                    public void completeWithError(Throwable cause) {
-                        if (this.completed) {
-                            return;
-                        }
-	                    this.completed = true;
-                        writeError(out, id, cause);
-	                    GraphQLWSSubProtocol.this.graphqlSubscriptions.remove(id);
-                    }
+			@Override
+			public void sendGraphqlErrors(@Nonnull List<GraphQLError> errors) throws JsonProcessingException {
+				writeError(out, id, errors);
+				this.completed = true;
+				GraphQLWSSubProtocol.this.graphqlSubscriptions.remove(id);
+			}
 
-                    @Override
-                    public void complete() {
-                        if (this.completed) {
-                            return;
-                        }
-	                    this.completed = true;
-                        writeComplete(out, id);
-	                    GraphQLWSSubProtocol.this.graphqlSubscriptions.remove(id);
-                    }
-                });
+			@Override
+			public void completeWithError(@Nonnull Throwable cause) {
+				if (this.completed) {
+					return;
+				}
+				this.completed = true;
+				writeError(out, id, cause);
+				GraphQLWSSubProtocol.this.graphqlSubscriptions.remove(id);
+			}
 
-	    this.graphqlSubscriptions.put(id, executionResultSubscriber);
-        streamMessage.subscribe(executionResultSubscriber, this.ctx.eventLoop());
-    }
+			@Override
+			public void complete() {
+				if (this.completed) {
+					return;
+				}
+				this.completed = true;
+				writeComplete(out, id);
+				GraphQLWSSubProtocol.this.graphqlSubscriptions.remove(id);
+			}
+		});
+	}
 
     void cancel() {
         for (ExecutionResultSubscriber subscriber : this.graphqlSubscriptions.values()) {

@@ -27,8 +27,10 @@ import io.evitadb.api.CommitProgress;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.SessionTraits;
 import io.evitadb.api.TransactionContract.CommitBehavior;
+import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCapture;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCaptureRequest;
+import io.evitadb.core.Evita;
 import io.evitadb.driver.config.ClientTimeoutOptions;
 import io.evitadb.driver.config.ClientTlsOptions;
 import io.evitadb.driver.config.EvitaClientConfiguration;
@@ -59,6 +61,8 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -85,6 +89,7 @@ import static io.evitadb.test.TestTags.GRPC;
 import static io.evitadb.test.TestTags.SESSION;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -375,6 +380,34 @@ class EvitaClientSessionFailureTest implements EvitaTestSupport {
 	@Nested
 	@DisplayName("Session close")
 	class SessionClose {
+
+		/**
+		 * Exercises both close RPCs after the server lost the session while the client still held it.
+		 *
+		 * @param progress whether to use the streaming close
+		 * @param evita the embedded engine behind the server
+		 * @param client the driver connected to the server
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(DATA_SET)
+		@DisplayName("Closing a session removed by the server reports that it terminated")
+		void shouldReportTerminationWhenServerAlreadyClosedSession(
+			boolean progress, @Nonnull Evita evita, @Nonnull EvitaClient client
+		) {
+			final EvitaSessionContract session = client.createReadOnlySession(TEST_CATALOG);
+			evita.terminateSession(evita.getSessionById(session.getId()).orElseThrow());
+
+			final CompletionException failure = assertThrows(CompletionException.class, () -> {
+				if (progress) {
+					session.closeNowWithProgress().onChangesVisible().toCompletableFuture().join();
+				} else {
+					session.closeNow(CommitBehavior.WAIT_FOR_CHANGES_VISIBLE).toCompletableFuture().join();
+				}
+			});
+			assertInstanceOf(InstanceTerminatedException.class, failure.getCause());
+			assertFalse(session.isActive());
+		}
 
 		/**
 		 * The application has to learn that the outcome of its transaction is not known.

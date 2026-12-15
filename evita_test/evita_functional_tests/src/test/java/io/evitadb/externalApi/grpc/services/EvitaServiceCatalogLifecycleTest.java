@@ -23,16 +23,21 @@
 
 package io.evitadb.externalApi.grpc.services;
 
+import com.google.protobuf.Empty;
 import com.linecorp.armeria.client.grpc.GrpcClientBuilder;
 import io.evitadb.api.CatalogContract;
 import io.evitadb.core.Evita;
+import io.evitadb.core.catalog.Catalog;
 import io.evitadb.driver.config.EvitaClientConfiguration;
 import io.evitadb.driver.interceptor.ClientSessionInterceptor;
+import io.evitadb.driver.interceptor.ClientSessionInterceptor.SessionIdHolder;
 import io.evitadb.externalApi.grpc.GrpcProvider;
 import io.evitadb.externalApi.grpc.TestGrpcClientBuilderCreator;
 import io.evitadb.externalApi.grpc.generated.*;
 import io.evitadb.externalApi.grpc.generated.EvitaServiceGrpc.EvitaServiceBlockingStub;
 import io.evitadb.externalApi.grpc.generated.EvitaServiceGrpc.EvitaServiceStub;
+import io.evitadb.externalApi.grpc.generated.EvitaSessionServiceGrpc.EvitaSessionServiceBlockingStub;
+import io.evitadb.externalApi.grpc.generated.EvitaSessionServiceGrpc.EvitaSessionServiceStub;
 import io.evitadb.externalApi.system.SystemProvider;
 import io.evitadb.server.EvitaServer;
 import io.evitadb.test.Entities;
@@ -52,8 +57,10 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -355,6 +362,135 @@ class EvitaServiceCatalogLifecycleTest {
 			}
 		}
 
+	}
+
+	/** Exercises session lifecycle calls that are exempt from the interceptor's session check. */
+	@Nested
+	@DisplayName("Session lifecycle")
+	class SessionLifecycle {
+
+		/**
+		 * Requires a descriptive unauthenticated status from both unary and streaming teardown calls.
+		 *
+		 * @param progress whether to call the streaming RPC
+		 * @param clientBuilder the builder for clients connected to the server
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(LIFECYCLE_SERVER)
+		@DisplayName("Go-live without a session reports why it was refused")
+		void shouldRefuseGoLiveWhenSessionIsMissing(boolean progress, @Nonnull GrpcClientBuilder clientBuilder) {
+			SessionIdHolder.reset();
+			final EvitaSessionServiceBlockingStub service = clientBuilder.build(EvitaSessionServiceBlockingStub.class);
+			assertUnauthenticated(() -> {
+				if (progress) {
+					service.goLiveAndCloseWithProgress(Empty.getDefaultInstance()).hasNext();
+				} else {
+					service.goLiveAndClose(Empty.getDefaultInstance());
+				}
+			});
+		}
+
+		/**
+		 * Requires the same status from close and close with progress.
+		 *
+		 * @param progress whether to call the streaming RPC
+		 * @param clientBuilder the builder for clients connected to the server
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(LIFECYCLE_SERVER)
+		@DisplayName("Close without a session reports why it was refused")
+		void shouldRefuseCloseWhenSessionIsMissing(boolean progress, @Nonnull GrpcClientBuilder clientBuilder) {
+			SessionIdHolder.reset();
+			final EvitaSessionServiceBlockingStub service = clientBuilder.build(EvitaSessionServiceBlockingStub.class);
+			assertUnauthenticated(() -> {
+				if (progress) {
+					service.closeWithProgress(GrpcCloseWithProgressRequest.getDefaultInstance()).hasNext();
+				} else {
+					service.close(GrpcCloseRequest.getDefaultInstance());
+				}
+			});
+		}
+
+		/**
+		 * Terminates the warming-up instance after the engine has accepted the mutation but before it executes it.
+		 *
+		 * @param progress whether to call the streaming RPC
+		 * @param evita the engine behind the server
+		 * @param clientBuilder the builder for clients connected to the server
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(LIFECYCLE_SERVER)
+		@DisplayName("An accepted go-live reports the failure of its underlying operation")
+		void shouldReportFailureWhenAcceptedGoLiveFails(
+			boolean progress, @Nonnull Evita evita, @Nonnull GrpcClientBuilder clientBuilder
+		) {
+			final String catalogName = progress ? "failedStreamingGoLive" : "failedUnaryGoLive";
+			createCatalogWithOneBrand(evita, catalogName);
+			final Catalog catalog = (Catalog) evita.getCatalogInstanceOrThrowException(catalogName);
+			final String sessionId = openWriter(clientBuilder, catalogName);
+			final EvitaSessionServiceStub service = clientBuilder.build(EvitaSessionServiceStub.class);
+			final StreamRecorder<?> recorder;
+			try (final StalledEngine ignored = new StalledEngine(evita)) {
+				if (progress) {
+					final StreamRecorder<GrpcGoLiveAndCloseWithProgressResponse> stream = new StreamRecorder<>();
+					SessionIdHolder.executeInSession(sessionId, () -> {
+						service.goLiveAndCloseWithProgress(Empty.getDefaultInstance(), stream);
+					});
+					recorder = stream;
+				} else {
+					final StreamRecorder<GrpcGoLiveAndCloseResponse> unary = new StreamRecorder<>();
+					SessionIdHolder.executeInSession(sessionId, () -> {
+						service.goLiveAndClose(Empty.getDefaultInstance(), unary);
+					});
+					recorder = unary;
+				}
+				await().atMost(AWAIT_TIMEOUT_SECONDS, SECONDS)
+					.until(() -> evita.getEngineMutationProgress(catalogName).isPresent());
+				catalog.terminate();
+			}
+
+			final Status failure = recorder.awaitEnd();
+			assertEquals(Code.INVALID_ARGUMENT, failure.getCode());
+			assertHasDescription(failure);
+		}
+
+		/**
+		 * Opens a read-write session through gRPC.
+		 *
+		 * @param clientBuilder the builder for clients connected to the server
+		 * @param catalogName the catalog to open
+		 * @return the session id from the server
+		 */
+		@Nonnull
+		private static String openWriter(@Nonnull GrpcClientBuilder clientBuilder, @Nonnull String catalogName) {
+			return clientBuilder.build(EvitaServiceBlockingStub.class).createReadWriteSession(
+				GrpcEvitaSessionRequest.newBuilder().setCatalogName(catalogName).build()
+			).getSessionId();
+		}
+
+		/**
+		 * Checks the status sent for a missing session.
+		 *
+		 * @param request the call made without a session
+		 */
+		private static void assertUnauthenticated(@Nonnull Executable request) {
+			final Status status = assertThrows(StatusRuntimeException.class, request).getStatus();
+			assertEquals(Code.UNAUTHENTICATED, status.getCode());
+			assertHasDescription(status);
+		}
+
+		/**
+		 * Checks that an error status explains why the request failed.
+		 *
+		 * @param status the status returned by the server
+		 */
+		private static void assertHasDescription(@Nonnull Status status) {
+			assertNotNull(status.getDescription());
+			assertFalse(status.getDescription().isBlank());
+		}
 	}
 
 	/**
