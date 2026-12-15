@@ -459,6 +459,24 @@ class ComplexDataObjectConverterTest {
 		}
 
 		/**
+		 * Chooses between equally long bean constructors by their signature, not by declaration order.
+		 */
+		@Test
+		@DisplayName("chooses between equally long bean constructors by their signature")
+		void shouldChooseBeanConstructorBySignatureWhenParameterCountsTie() {
+			final ComplexDataObject serialized = new ComplexDataObject(
+				new DataItemMap(Map.of("a", new DataItemValue("x")))
+			);
+
+			final BeanWithEquallyLongConstructors restored = ComplexDataObjectConverter.getOriginalForm(
+				serialized, BeanWithEquallyLongConstructors.class, reflectionLookup
+			);
+			assertEquals("x", restored.getA());
+			assertEquals("dflt", restored.getB());
+			assertNull(restored.getC());
+		}
+
+		/**
 		 * Requires a diagnostic that identifies the primitive component absent from the serialized data.
 		 */
 		@Test
@@ -1555,6 +1573,35 @@ class ComplexDataObjectConverterTest {
 		 */
 		public BeanWithTags(@Nonnull String tags, @Nullable String note, @Nullable String locale) {
 			this(List.of(locale == null ? tags : locale + ":" + tags), note);
+		}
+	}
+
+	/**
+	 * Immutable bean with two constructors of the same length, each defaulting the value the other one takes.
+	 */
+	@Getter
+	public static class BeanWithEquallyLongConstructors implements Serializable {
+		@Serial private static final long serialVersionUID = 1L;
+		private final String a;
+		private final String b;
+		private final Integer c;
+
+		/**
+		 * Creates a bean with the default value of `c`.
+		 */
+		public BeanWithEquallyLongConstructors(@Nonnull String a, @Nullable String b) {
+			this.a = a;
+			this.b = b;
+			this.c = -1;
+		}
+
+		/**
+		 * Creates a bean with the default value of `b`.
+		 */
+		public BeanWithEquallyLongConstructors(@Nonnull String a, @Nullable Integer c) {
+			this.a = a;
+			this.b = "dflt";
+			this.c = c;
 		}
 	}
 
