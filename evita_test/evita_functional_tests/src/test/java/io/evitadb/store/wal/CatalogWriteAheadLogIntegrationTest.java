@@ -43,6 +43,7 @@ import io.evitadb.api.requestResponse.schema.dto.CatalogSchema;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.core.executor.Scheduler;
 import io.evitadb.core.session.EvitaSession;
+import io.evitadb.exception.EvitaInternalError;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService;
@@ -62,6 +63,7 @@ import io.evitadb.store.settings.StorageSettings;
 import io.evitadb.store.shared.kryo.KryoFactory;
 import io.evitadb.store.shared.model.FileLocation;
 import io.evitadb.store.wal.AbstractMutationLog.FirstAndLastVersionsInWalFile;
+import io.evitadb.store.wal.WalRotationCrashTestSupport.RotationCrash;
 import io.evitadb.store.wal.supplier.MutationSupplier;
 import io.evitadb.store.wal.supplier.TransactionMutationWithLocation;
 import io.evitadb.test.EvitaTestSupport;
@@ -78,6 +80,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
 import javax.annotation.Nonnull;
@@ -87,6 +91,7 @@ import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -203,22 +208,7 @@ public class CatalogWriteAheadLogIntegrationTest implements EvitaTestSupport {
 		final EvitaSession mockSession = Mockito.mock(EvitaSession.class);
 		Mockito.when(mockSession.getCatalogSchema()).thenReturn(new CatalogSchemaDecorator(catalogSchema));
 
-		final DefaultIsolatedWalService walPersistenceService = new DefaultIsolatedWalService(
-			TEST_CATALOG,
-			UUID.randomUUID(),
-			new ConflictResolution(ConflictPolicy.NONE),
-			KryoFactory.createKryo(WalKryoConfigurer.INSTANCE),
-			new WriteOnlyOffHeapWithFileBackupHandle(
-				isolatedWalFilePath,
-				StorageOptions.DEFAULT_OUTPUT_BUFFER_SIZE,
-				false,
-				observableOutputKeeper,
-				offHeapMemoryManager,
-				Crc32CChecksumFactory.INSTANCE,
-				CompressionFactory.NO_COMPRESSION
-			)
-		);
-
+		final Kryo writeKryo = KryoFactory.createKryo(WalKryoConfigurer.INSTANCE);
 		final long lastWrittenCatalogVersion = wal.getLastWrittenVersion();
 		OffsetDateTime timestamp = initialTimestamp == null ? OffsetDateTime.now() : initialTimestamp;
 		final Map<Long, List<Mutation>> txInMutations = CollectionUtils.createHashMap(transactionSizes.length);
@@ -239,6 +229,24 @@ public class CatalogWriteAheadLogIntegrationTest implements EvitaTestSupport {
 				.collect(Collectors.toCollection(LinkedList::new));
 
 			final long catalogVersion = Math.max(0, lastWrittenCatalogVersion) + i + 1;
+			// one isolated log per transaction, as the engine does it - a handle used for two transactions of the same
+			// length keeps the checksum of the first one, and the shared log then holds a transaction that does not
+			// verify
+			final DefaultIsolatedWalService walPersistenceService = new DefaultIsolatedWalService(
+				TEST_CATALOG,
+				UUID.randomUUID(),
+				new ConflictResolution(ConflictPolicy.NONE),
+				writeKryo,
+				new WriteOnlyOffHeapWithFileBackupHandle(
+					isolatedWalFilePath,
+					StorageOptions.DEFAULT_OUTPUT_BUFFER_SIZE,
+					false,
+					observableOutputKeeper,
+					offHeapMemoryManager,
+					Crc32CChecksumFactory.INSTANCE,
+					CompressionFactory.NO_COMPRESSION
+				)
+			);
 			for (Mutation mutation : mutations) {
 				walPersistenceService.write(catalogVersion, mutation);
 			}
@@ -338,6 +346,49 @@ public class CatalogWriteAheadLogIntegrationTest implements EvitaTestSupport {
 				TransactionOptions.builder()
 					.walFileCountKept(5)
 					.walFileSizeBytes(16_384)
+					.build()
+			),
+			Mockito.mock(Scheduler.class),
+			this.offsetConsumer
+		);
+	}
+
+	/**
+	 * Opens the log over the files in the test directory at their beginning.
+	 *
+	 * @param walFileSizeBytes size a file may reach before it is rotated away
+	 * @return the opened log
+	 */
+	@Nonnull
+	private CatalogWriteAheadLog createCatalogWriteAheadLog(long walFileSizeBytes) {
+		return createCatalogWriteAheadLog(this.walDirectory, walFileSizeBytes, true);
+	}
+
+	/**
+	 * Opens the log over the files in the passed folder at their beginning.
+	 *
+	 * @param storageFolder    folder with the log files
+	 * @param walFileSizeBytes size a file may reach before it is rotated away
+	 * @param computeChecksums whether the log computes and verifies checksums
+	 * @return the opened log
+	 */
+	@Nonnull
+	private CatalogWriteAheadLog createCatalogWriteAheadLog(
+		@Nonnull Path storageFolder, long walFileSizeBytes, boolean computeChecksums
+	) {
+		return new CatalogWriteAheadLog(
+			0L,
+			TEST_CATALOG,
+			new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)),
+			storageFolder,
+			this.catalogKryoPool,
+			new StorageSettings(
+				StorageOptions.builder()
+					.compress(false)
+					.computeCRC32(computeChecksums)
+					.build(),
+				TransactionOptions.builder()
+					.walFileSizeBytes(walFileSizeBytes)
 					.build()
 			),
 			Mockito.mock(Scheduler.class),
@@ -1104,6 +1155,243 @@ public class CatalogWriteAheadLogIntegrationTest implements EvitaTestSupport {
 			assertTrue(exception.getMessage().contains("index 3"), exception.getMessage());
 		}
 
+	}
+
+	/**
+	 * The process can die while rotation finalizes the active file. Rotation makes the trailer durable before it
+	 * creates the next file, so the file with the unfinished trailer is still the newest one, and no transaction
+	 * was promised to anyone after the last one it holds.
+	 */
+	@Nested
+	@DisplayName("Crash while rotation finalizes the active file")
+	class CrashInsideRotationTests {
+
+		/**
+		 * The three lengths are told apart by the scan in three different ways: two bytes are not enough for the
+		 * length prefix the scan expects after a transaction, eight bytes promise a transaction that does not fit
+		 * the file, and the whole trailer fits, but its bytes do not verify.
+		 *
+		 * @param trailerBytes how many of the 24 bytes of the trailer reached the file
+		 */
+		@ParameterizedTest(name = "{0} bytes of the trailer written")
+		@ValueSource(ints = {2, 8, AbstractMutationLog.WAL_TAIL_LENGTH})
+		@DisplayName("should cut the unfinished trailer, keep every transaction and continue the log")
+		void shouldCutUnfinishedTrailerAndContinueWhenProcessDiesInsideRotation(int trailerBytes) throws IOException {
+			final CatalogWriteAheadLogIntegrationTest outer = CatalogWriteAheadLogIntegrationTest.this;
+			final int[] committedSizes = {2, 3, 1};
+			final Map<Long, List<Mutation>> txInMutations = writeWal(outer.bigOffHeapMemoryManager, committedSizes);
+			final RotationCrash rotationCrash = WalRotationCrashTestSupport.captureRotationCrash(outer.wal);
+			outer.wal.close();
+
+			final Path walFile = rotationCrash.activeWalFile();
+			final byte[] committedContent = Files.readAllBytes(walFile);
+			rotationCrash.writeTrailer(trailerBytes);
+			final byte[] contentAfterCrash = Files.readAllBytes(walFile);
+
+			outer.wal = assertDoesNotThrow(
+				() -> createCatalogWriteAheadLog(Long.MAX_VALUE),
+				"Every transaction in the file is complete - a start that refuses it turns an ordinary crash into an " +
+					"unusable catalog."
+			);
+			assertArrayEquals(
+				committedContent, Files.readAllBytes(walFile),
+				"The start must remove the bytes of the unfinished trailer and nothing else."
+			);
+			assertArrayEquals(
+				contentAfterCrash, Files.readAllBytes(walFile.resolveSibling("_damaged_wal.bck")),
+				"The bytes that were cut off must remain available for inspection."
+			);
+			assertEquals(committedSizes.length, outer.wal.getLastWrittenVersion());
+			readAndVerifyWal(txInMutations, committedSizes, 0);
+			readAndVerifyWalInReverse(txInMutations, committedSizes, committedSizes.length - 1);
+
+			txInMutations.putAll(writeWal(outer.bigOffHeapMemoryManager, new int[]{4}));
+			outer.wal.close();
+			final byte[] continuedContent = Files.readAllBytes(walFile);
+
+			// the limit is the size of the file, so the next append has to rotate it away again
+			outer.wal = createCatalogWriteAheadLog(continuedContent.length);
+			assertArrayEquals(
+				continuedContent, Files.readAllBytes(walFile),
+				"The transaction appended after the recovery must verify on the next start - one written with a " +
+					"wrong checksum is cut off as damage."
+			);
+			txInMutations.putAll(writeWal(outer.bigOffHeapMemoryManager, new int[]{2}));
+			assertEquals(1, outer.wal.getWalFileIndex(), "Precondition: the append must have rotated the file away.");
+			final FirstAndLastVersionsInWalFile finishedVersions = getFirstAndLastVersionsFromWalFile(
+				walFile.toFile(), WriteAheadLogCorruptedException.WalKind.CATALOG
+			);
+			assertEquals(1L, finishedVersions.firstVersion());
+			assertEquals(4L, finishedVersions.lastVersion());
+			outer.wal.close();
+
+			outer.wal = createCatalogWriteAheadLog(continuedContent.length);
+			final int[] allSizes = {2, 3, 1, 4, 2};
+			readAndVerifyWal(txInMutations, allSizes, 0);
+			readAndVerifyWalInReverse(txInMutations, allSizes, allSizes.length - 1);
+		}
+
+		/**
+		 * The scan reads the bytes following the last transaction as the length of another one. In a trailer these
+		 * are the first version of the file, and a low version makes a length that fits into the trailer. Checksums
+		 * expose all of them except for version twelve: twelve bytes are the whole rest of the trailer up to its
+		 * checksum, which is valid.
+		 *
+		 * @param computeChecksums whether the log computes and verifies checksums
+		 * @throws IOException if the files cannot be prepared
+		 */
+		@ParameterizedTest(name = "checksums computed: {0}")
+		@ValueSource(booleans = {true, false})
+		@DisplayName("should not take the trailer for one more transaction, whatever version the file starts with")
+		void shouldNotTakeTrailerForTransactionWhenFileStartsWithLowVersion(
+			boolean computeChecksums
+		) throws IOException {
+			final CatalogWriteAheadLogIntegrationTest outer = CatalogWriteAheadLogIntegrationTest.this;
+			final List<Integer> refusedFirstVersions = new ArrayList<>();
+			for (int firstVersion = 1; firstVersion <= 2 * Long.BYTES; firstVersion++) {
+				final Path folder = Files.createDirectory(outer.walDirectory.resolve("first-version-" + firstVersion));
+				long walFileSizeBytes = Long.MAX_VALUE;
+				if (firstVersion > 1) {
+					final int[] precedingSizes = new int[firstVersion - 1];
+					Arrays.fill(precedingSizes, 1);
+					try (
+						final CatalogWriteAheadLog log = createCatalogWriteAheadLog(
+							folder, Long.MAX_VALUE, computeChecksums
+						)
+					) {
+						writeWal(
+							outer.bigOffHeapMemoryManager, precedingSizes, null, outer.isolatedWalFilePath,
+							outer.observableOutputKeeper, log
+						);
+					}
+					// the file is full, so the next transaction starts another one
+					walFileSizeBytes = Files.size(folder.resolve(getWalFileName(TEST_CATALOG, 0)));
+				}
+				final RotationCrash rotationCrash;
+				try (
+					final CatalogWriteAheadLog log = createCatalogWriteAheadLog(
+						folder, walFileSizeBytes, computeChecksums
+					)
+				) {
+					writeWal(
+						outer.bigOffHeapMemoryManager, new int[]{1}, null, outer.isolatedWalFilePath,
+						outer.observableOutputKeeper, log
+					);
+					assertEquals(firstVersion, log.getFirstVersionOfCurrentWalFile(), "Precondition.");
+					rotationCrash = WalRotationCrashTestSupport.captureRotationCrash(log);
+				}
+				final byte[] committedContent = Files.readAllBytes(rotationCrash.activeWalFile());
+				rotationCrash.writeTrailer(AbstractMutationLog.WAL_TAIL_LENGTH);
+
+				try (
+					final CatalogWriteAheadLog log = createCatalogWriteAheadLog(
+						folder, walFileSizeBytes, computeChecksums
+					)
+				) {
+					assertEquals(firstVersion, log.getLastWrittenVersion());
+					assertArrayEquals(committedContent, Files.readAllBytes(rotationCrash.activeWalFile()));
+				} catch (WriteAheadLogCorruptedException e) {
+					refusedFirstVersions.add(firstVersion);
+				}
+			}
+			assertEquals(
+				List.of(), refusedFirstVersions,
+				"The start refused intact logs whose newest file begins with these versions."
+			);
+		}
+	}
+
+	/**
+	 * A finished file is never scanned when the log opens, so damage inside it waits for the first read. The log may
+	 * not react the way it does to an interrupted append in its newest file: transactions after the damage were
+	 * acknowledged long ago, and cutting them off would lose them.
+	 */
+	@Nested
+	@DisplayName("Damage inside a finished WAL file")
+	class DamagedFinishedFileTests {
+
+		@Test
+		@DisplayName("should fail the read that reaches the damaged transaction and leave the file alone")
+		void shouldFailReadAndKeepFileWhenTransactionInFinishedFileIsDamaged() throws IOException {
+			final CatalogWriteAheadLogIntegrationTest outer = CatalogWriteAheadLogIntegrationTest.this;
+			outer.wal.close();
+			outer.wal = createCatalogWriteAheadLogOfSmallSize();
+			final int[] transactionSizes = {2, 2, 2, 10, 15, 20, 15, 10};
+			final Map<Long, List<Mutation>> txInMutations = writeWal(outer.bigOffHeapMemoryManager, transactionSizes);
+			final long damagedVersion = 2L;
+			final long lastVersion = transactionSizes.length;
+			final TransactionMutationWithLocation damagedTransaction =
+				(TransactionMutationWithLocation) txInMutations.get(damagedVersion).getFirst();
+			assertEquals(0, damagedTransaction.getWalFileIndex(), "Precondition: it is in the first file.");
+			assertTrue(outer.wal.getWalFileIndex() > 0, "Precondition: the first file was rotated away.");
+			outer.wal.close();
+
+			final Path finishedFile = outer.walDirectory.resolve(getWalFileName(TEST_CATALOG, 0));
+			try (final RandomAccessFile raf = new RandomAccessFile(finishedFile.toFile(), "rw")) {
+				// the first byte of the checksum closing the last mutation of the transaction: behind it is only the
+				// cumulative checksum of the transaction. Damage in the payload would fail the read as well, but
+				// with an exception that depends on what the damaged bytes happen to decode to
+				final long damagedPosition = damagedTransaction.getTransactionSpan().endPosition()
+					- AbstractMutationLog.CUMULATIVE_CRC32_SIZE - Long.BYTES;
+				raf.seek(damagedPosition);
+				final int originalByte = raf.read();
+				raf.seek(damagedPosition);
+				raf.write(originalByte ^ 0x10);
+			}
+			final byte[] damagedContent = Files.readAllBytes(finishedFile);
+
+			outer.wal = createCatalogWriteAheadLogOfSmallSize();
+			assertArrayEquals(
+				damagedContent, Files.readAllBytes(finishedFile),
+				"The start must not shorten a finished file - transactions after the damage are intact and committed."
+			);
+
+			final List<Long> readForward = new ArrayList<>();
+			assertThrows(
+				EvitaInternalError.class,
+				() -> collectVersions(
+					outer.wal.getCommittedLiveMutationStream(1L, lastVersion, VersionSource.INTERNAL), readForward
+				),
+				"A read that ends quietly at the damage is taken for the end of the log."
+			);
+			assertEquals(List.of(1L), readForward);
+
+			final List<Long> readBackward = new ArrayList<>();
+			assertThrows(
+				EvitaInternalError.class,
+				() -> collectVersions(outer.wal.getCommittedReversedMutationStream(lastVersion), readBackward)
+			);
+			assertEquals(List.of(8L, 7L, 6L, 5L, 4L, 3L), readBackward);
+
+			final List<Long> readBehindDamage = new ArrayList<>();
+			collectVersions(
+				outer.wal.getCommittedLiveMutationStream(damagedVersion + 1, lastVersion, VersionSource.INTERNAL),
+				readBehindDamage
+			);
+			assertEquals(
+				List.of(3L, 4L, 5L, 6L, 7L, 8L), readBehindDamage,
+				"Transactions after the damaged one must stay readable."
+			);
+		}
+
+		/**
+		 * Reads the stream to its end and records the version of every transaction all mutations of which were read.
+		 *
+		 * @param stream   the stream to read, closed by this method
+		 * @param versions receives the versions in the order the transactions were completed
+		 */
+		private void collectVersions(@Nonnull Stream<CatalogBoundMutation> stream, @Nonnull List<Long> versions) {
+			try (stream) {
+				final Iterator<CatalogBoundMutation> iterator = stream.iterator();
+				while (iterator.hasNext()) {
+					final TransactionMutation transaction = (TransactionMutation) iterator.next();
+					for (int i = 0; i < transaction.getMutationCount(); i++) {
+						iterator.next();
+					}
+					versions.add(transaction.getVersion());
+				}
+			}
+		}
 	}
 
 	/**
