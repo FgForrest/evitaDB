@@ -37,6 +37,7 @@ import org.junit.platform.launcher.TestExecutionListener;
 import org.junit.platform.launcher.TestIdentifier;
 import org.junit.platform.launcher.TestPlan;
 
+import javax.annotation.Nullable;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -103,7 +104,7 @@ public class CleaningTestExecutionListener implements TestExecutionListener, Evi
 	};
 	private final ConcurrentSkipListSet<String> failedTests = new ConcurrentSkipListSet<>();
 	private long testsStarted;
-	private Thread shutdownHook;
+	@Nullable private Thread shutdownHook;
 
 	@Override
 	public void testPlanExecutionStarted(TestPlan testPlan) {

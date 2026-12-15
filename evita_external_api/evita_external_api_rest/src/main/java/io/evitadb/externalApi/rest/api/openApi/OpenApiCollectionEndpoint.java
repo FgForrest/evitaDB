@@ -88,7 +88,7 @@ public class OpenApiCollectionEndpoint extends OpenApiEndpoint<CollectionRestHan
 		@Nullable String deprecationNotice,
 		@Nonnull List<OpenApiEndpointParameter> parameters,
 		@Nullable OpenApiSimpleType requestBody,
-		@Nonnull OpenApiSimpleType successResponse,
+		@Nullable OpenApiSimpleType successResponse,
 		@Nonnull Function<CollectionRestHandlingContext, RestEndpointHandler<CollectionRestHandlingContext>> handlerBuilder
 	) {
 		super(

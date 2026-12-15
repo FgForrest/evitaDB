@@ -42,6 +42,7 @@ import io.evitadb.store.offsetIndex.model.OffsetIndexRecordTypeRegistry;
 import io.evitadb.store.schema.SchemaKryoConfigurer;
 import io.evitadb.store.settings.StorageSettings;
 import io.evitadb.store.shared.kryo.VersionedKryoFactory;
+import io.evitadb.utils.Assert;
 import io.evitadb.utils.IOUtils;
 import org.openjdk.jmh.annotations.Level;
 import org.openjdk.jmh.annotations.Param;
@@ -51,6 +52,7 @@ import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.annotations.TearDown;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -146,13 +148,13 @@ public class OffsetIndexCompactionBenchmarkState {
 	@Param({"true"})
 	public boolean crc32;
 
-	private Path benchmarkRoot;
+	@Nullable private Path benchmarkRoot;
 	private Path sourceFile;
 	private OffsetIndexRecordTypeRegistry recordTypeRegistry;
 	private StorageSettings storageSettings;
-	private ObservableOutputKeeper observableOutputKeeper;
-	private ScheduledThreadPoolExecutor schedulerExecutor;
-	private WriteOnlyFileHandle sourceWriteHandle;
+	@Nullable private ObservableOutputKeeper observableOutputKeeper;
+	@Nullable private ScheduledThreadPoolExecutor schedulerExecutor;
+	@Nullable private WriteOnlyFileHandle sourceWriteHandle;
 	private OffsetIndex sourceOffsetIndex;
 	private long catalogVersion;
 	private long sourceFileSize;
@@ -165,8 +167,9 @@ public class OffsetIndexCompactionBenchmarkState {
 	 */
 	@Setup(Level.Trial)
 	public void setUpTrial() throws IOException {
-		this.benchmarkRoot = Files.createTempDirectory("evita-offsetIndex-compaction-bench");
-		this.sourceFile = this.benchmarkRoot.resolve("source.kryo");
+		final Path root = Files.createTempDirectory("evita-offsetIndex-compaction-bench");
+		this.benchmarkRoot = root;
+		this.sourceFile = root.resolve("source.kryo");
 
 		this.recordTypeRegistry = new OffsetIndexRecordTypeRegistry();
 		// `RawBytesStoragePart` is a benchmark-only type unknown to the production
@@ -188,14 +191,15 @@ public class OffsetIndexCompactionBenchmarkState {
 		// real (non-mocked) scheduler so we don't drag Mockito into JMH measurement overhead;
 		// the lifecycle flags are required so `shutdownNow()` actually evicts the cut-task delayed
 		// in the queue — without them JMH's forked VM hangs for 30s on every trial teardown.
-		this.schedulerExecutor = new ScheduledThreadPoolExecutor(1);
-		this.schedulerExecutor.setContinueExistingPeriodicTasksAfterShutdownPolicy(false);
-		this.schedulerExecutor.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
-		this.schedulerExecutor.setRemoveOnCancelPolicy(true);
-		this.observableOutputKeeper = ObservableOutputKeeper._internalBuild(
-			new Scheduler(this.schedulerExecutor)
-		);
-		this.sourceWriteHandle = createWriteHandle(this.sourceFile);
+		final ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1);
+		this.schedulerExecutor = executor;
+		executor.setContinueExistingPeriodicTasksAfterShutdownPolicy(false);
+		executor.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+		executor.setRemoveOnCancelPolicy(true);
+		final ObservableOutputKeeper outputKeeper = ObservableOutputKeeper._internalBuild(new Scheduler(executor));
+		this.observableOutputKeeper = outputKeeper;
+		final WriteOnlyFileHandle writeHandle = createWriteHandle(this.sourceFile, outputKeeper);
+		this.sourceWriteHandle = writeHandle;
 		this.sourceOffsetIndex = new OffsetIndex(
 			0L,
 			createInitialDescriptor(),
@@ -206,7 +210,7 @@ public class OffsetIndexCompactionBenchmarkState {
 			this.storageSettings,
 			this.storageSettings,
 			this.recordTypeRegistry,
-			this.sourceWriteHandle,
+			writeHandle,
 			null,
 			null
 		);
@@ -236,7 +240,9 @@ public class OffsetIndexCompactionBenchmarkState {
 	 */
 	@Setup(Level.Invocation)
 	public void setUpInvocation() {
-		this.targetFile = this.benchmarkRoot.resolve(
+		final Path root = this.benchmarkRoot;
+		Assert.isPremiseValid(root != null, "Trial setup must create the benchmark directory.");
+		this.targetFile = root.resolve(
 			"compacted-" + System.nanoTime() + ".kryo"
 		);
 	}
@@ -315,15 +321,22 @@ public class OffsetIndexCompactionBenchmarkState {
 		return this.sourceFileSize;
 	}
 
+	/**
+	 * Opens the source file with the trial's output keeper.
+	 *
+	 * @param target the source file path
+	 * @param outputKeeper the initialized keeper for this trial
+	 * @return the write handle for the source file
+	 */
 	@Nonnull
-	private WriteOnlyFileHandle createWriteHandle(@Nonnull Path target) {
+	private WriteOnlyFileHandle createWriteHandle(@Nonnull Path target, @Nonnull ObservableOutputKeeper outputKeeper) {
 		return new WriteOnlyFileHandle(
 			target,
 			this.storageSettings.outputBufferSize(),
 			this.storageSettings.syncWrites(),
 			this.storageSettings,
 			this.storageSettings,
-			this.observableOutputKeeper
+			outputKeeper
 		);
 	}
 

@@ -31,6 +31,7 @@ import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.util.Objects;
 
 /**
@@ -52,7 +53,7 @@ public class TaskSettingsDataFetcher implements DataFetcher<String> {
 		return INSTANCE;
 	}
 
-	@Nonnull
+	@Nullable
 	@Override
 	public String get(DataFetchingEnvironment environment) {
 		final TaskStatus<?, ?> status = Objects.requireNonNull(environment.getSource());

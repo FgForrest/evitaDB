@@ -130,27 +130,37 @@ public class Output {
 
 	@Nonnull
 	private List<Object> getOutputValuesBuilder() {
-		if (this.outputMutationObject == null) {
-			this.outputMutationObject = new LinkedList<>();
+		final Object output = this.outputMutationObject;
+		if (output == null) {
+			final List<Object> values = new LinkedList<>();
+			this.outputMutationObject = values;
+			return values;
 		}
 		Assert.isPremiseValid(
-			this.outputMutationObject instanceof List<?>,
-			() -> this.exceptionFactory.createInternalError("Output mutation `" + this.mutationName + "` is already set to a `" + this.outputMutationObject.getClass().getName() + "`.")
+			output instanceof List<?>,
+			() -> this.exceptionFactory.createInternalError(
+				"Output mutation `" + this.mutationName + "` is already set to a `" + output.getClass().getName() + "`."
+			)
 		);
 		//noinspection unchecked
-		return (List<Object>) this.outputMutationObject;
+		return (List<Object>) output;
 	}
 
 	@Nonnull
 	private MapBuilder getOutputPropertiesBuilder() {
-		if (this.outputMutationObject == null) {
-			this.outputMutationObject = map();
+		final Object output = this.outputMutationObject;
+		if (output == null) {
+			final MapBuilder properties = map();
+			this.outputMutationObject = properties;
+			return properties;
 		}
 		Assert.isPremiseValid(
-			this.outputMutationObject instanceof MapBuilder,
-			() -> this.exceptionFactory.createInternalError("Output mutation `" + this.mutationName + "` is already set to a `" + this.outputMutationObject.getClass().getName() + "`.")
+			output instanceof MapBuilder,
+			() -> this.exceptionFactory.createInternalError(
+				"Output mutation `" + this.mutationName + "` is already set to a `" + output.getClass().getName() + "`."
+			)
 		);
-		return (MapBuilder) this.outputMutationObject;
+		return (MapBuilder) output;
 	}
 
 	/**

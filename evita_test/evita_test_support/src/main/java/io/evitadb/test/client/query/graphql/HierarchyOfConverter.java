@@ -84,7 +84,9 @@ public class HierarchyOfConverter extends RequireConverter {
 							HierarchyHeaderDescriptor.ORDER_BY,
 							offset,
 							multipleArguments,
-							convertOrderConstraint(new EntityDataLocator(new ManagedEntityTypePointer(entityType)), orderBy).orElse(null)
+							convertOrderConstraint(
+								new EntityDataLocator(new ManagedEntityTypePointer(entityType)), orderBy
+							).orElseThrow()
 						)
 					})
 					.orElse(new ArgumentSupplier[0]);
@@ -122,8 +124,7 @@ public class HierarchyOfConverter extends RequireConverter {
 									convertOrderConstraint(
 										new EntityDataLocator(new ManagedEntityTypePointer(referencedEntityType)),
 										hierarchyOfReference.getOrderBy().get()
-									)
-										.orElse(null)
+									).orElseThrow()
 								)
 							);
 						}
@@ -351,7 +352,7 @@ public class HierarchyOfConverter extends RequireConverter {
 			HierarchyRequireHeaderDescriptor.STOP_AT,
 			offset,
 			multipleArguments,
-			convertRequireConstraint(hierarchyDataLocator, stopAt).orElse(null)
+			convertRequireConstraint(hierarchyDataLocator, stopAt).orElseThrow()
 		);
 	}
 

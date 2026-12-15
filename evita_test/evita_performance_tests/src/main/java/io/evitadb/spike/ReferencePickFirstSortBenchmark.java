@@ -48,6 +48,7 @@ import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.collection.EntityCollection;
+import io.evitadb.dataType.Scope;
 import io.evitadb.index.EntityIndexKey;
 import io.evitadb.index.GlobalEntityIndex;
 import io.evitadb.index.ReferencedTypeEntityIndex;
@@ -63,7 +64,6 @@ import org.openjdk.jmh.annotations.Measurement;
 import org.openjdk.jmh.annotations.Mode;
 import org.openjdk.jmh.annotations.OutputTimeUnit;
 import org.openjdk.jmh.annotations.Param;
-import org.openjdk.jmh.annotations.Scope;
 import org.openjdk.jmh.annotations.Setup;
 import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.annotations.TearDown;
@@ -143,7 +143,7 @@ public class ReferencePickFirstSortBenchmark {
 	/**
 	 * The loaded production catalog, shared by every benchmark of the fork.
 	 */
-	@State(Scope.Benchmark)
+	@State(org.openjdk.jmh.annotations.Scope.Benchmark)
 	public static class CorpusState {
 		/**
 		 * Storage directory holding the restored catalog. Mandatory.
@@ -228,25 +228,31 @@ public class ReferencePickFirstSortBenchmark {
 					"Entity `" + this.entityType + "` has no reference `" + this.referenceName + "`!"
 				));
 			reference.getAttribute(this.sortAttribute)
-				.filter(it -> it.isSortableInScope(io.evitadb.dataType.Scope.LIVE))
+				.filter(it -> it.isSortableInScope(Scope.LIVE))
 				.orElseThrow(() -> new IllegalArgumentException(
 					"Reference `" + this.referenceName + "` has no sortable attribute `" + this.sortAttribute + "`!"
 				));
-			this.typeIndex = (ReferencedTypeEntityIndex) this.collection.getIndexByKeyIfExists(
-				new EntityIndexKey(EntityIndexType.REFERENCED_ENTITY_TYPE, io.evitadb.dataType.Scope.LIVE, this.referenceName)
-			);
-			if (this.typeIndex == null) {
+			final ReferencedTypeEntityIndex referenceIndex =
+				(ReferencedTypeEntityIndex) this.collection.getIndexByKeyIfExists(
+					new EntityIndexKey(
+						EntityIndexType.REFERENCED_ENTITY_TYPE, Scope.LIVE, this.referenceName
+					)
+				);
+			if (referenceIndex == null) {
 				throw new IllegalArgumentException("Reference `" + this.referenceName + "` has no LIVE type index!");
 			}
+			this.typeIndex = referenceIndex;
 			final GlobalEntityIndex globalIndex = (GlobalEntityIndex) this.collection.getIndexByKeyIfExists(
-				new EntityIndexKey(EntityIndexType.GLOBAL, io.evitadb.dataType.Scope.LIVE)
+				new EntityIndexKey(EntityIndexType.GLOBAL, Scope.LIVE)
 			);
-			this.membership = globalIndex == null ? null : globalIndex.getReducedIndexMembership(this.referenceName);
-			if (this.membership == null) {
+			final ReducedIndexMembership indexMembership =
+				globalIndex == null ? null : globalIndex.getReducedIndexMembership(this.referenceName);
+			if (indexMembership == null) {
 				throw new IllegalArgumentException(
 					"Reference `" + this.referenceName + "` maintains no reduced index membership in LIVE!"
 				);
 			}
+			this.membership = indexMembership;
 			final int[] family = {0};
 			this.typeIndex.forEachReferenceIndexPrimaryKey(pk -> family[0]++);
 			this.familySize = family[0];
@@ -276,7 +282,7 @@ public class ReferencePickFirstSortBenchmark {
 	/**
 	 * The selection derived from `seedTargets` evenly spaced targets.
 	 */
-	@State(Scope.Benchmark)
+	@State(org.openjdk.jmh.annotations.Scope.Benchmark)
 	public static class SelectionState {
 		/**
 		 * How many targets seed the selection.
@@ -339,7 +345,7 @@ public class ReferencePickFirstSortBenchmark {
 	/**
 	 * One measured query: an arm, with or without the ordering.
 	 */
-	@State(Scope.Benchmark)
+	@State(org.openjdk.jmh.annotations.Scope.Benchmark)
 	public static class QueryState {
 		/**
 		 * The partition set the sorter is handed.

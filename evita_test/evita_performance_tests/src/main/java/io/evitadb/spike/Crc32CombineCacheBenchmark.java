@@ -38,6 +38,7 @@ import org.openjdk.jmh.annotations.Setup;
 import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.annotations.Warmup;
 
+import javax.annotation.Nullable;
 import java.util.HashMap;
 import java.util.Random;
 import java.util.concurrent.ConcurrentHashMap;
@@ -330,6 +331,7 @@ public class Crc32CombineCacheBenchmark {
 			this.values[i] = value;
 		}
 
+		@Nullable
 		int[] get(int key) {
 			int i = key & this.mask;
 			int k;

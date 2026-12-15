@@ -69,7 +69,7 @@ public class ScopeContainerFormula extends AbstractCacheableFormula {
 	 * short-circuit AND evaluation starting from the cheapest formula.
 	 */
 	@IdentityExempt(IdentityExempt.Reason.STATE)
-	private List<Formula> sortedFormulasByComplexity;
+	@Nullable private List<Formula> sortedFormulasByComplexity;
 
 	/**
 	 * Creates the container with the formula an emptied clone stands for.

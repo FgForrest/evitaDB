@@ -2248,13 +2248,18 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Method creates {@link QueryPlanningContext} that is used for read operations.
+	 * Creates a collection context inheriting the parent query's execution state.
+	 *
+	 * @param queryContext the parent context
+	 * @param evitaRequest the request for the nested query
+	 * @param session the parent session, or null during sessionless evaluation
+	 * @return the nested context for this collection
 	 */
 	@Nonnull
 	public QueryPlanningContext createQueryContext(
 		@Nonnull QueryPlanningContext queryContext,
 		@Nonnull EvitaRequest evitaRequest,
-		@Nonnull EvitaSession session
+		@Nullable EvitaSession session
 	) {
 		return new QueryPlanningContext(
 			queryContext,

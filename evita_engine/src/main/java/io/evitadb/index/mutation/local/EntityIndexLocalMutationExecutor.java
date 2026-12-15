@@ -323,7 +323,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	/**
 	 * Memoized factory that allows to retrieve existing attribute values from the current storage part.
 	 */
-	private EntityStoragePartExistingDataFactory storagePartExistingDataFactory;
+	@Nullable private EntityStoragePartExistingDataFactory storagePartExistingDataFactory;
 	/**
 	 * Whether the prepared upsert moves an existing entity to another scope. While it does, references enter the
 	 * destination indexes under partition keys taken from their rows as they are at the move, not from the lookahead
@@ -338,7 +338,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * a reference whose current key is in this set is not migrated from its stored key. It is reset by
 	 * {@link #prepareFurtherBatch(List)}, so a further batch of this executor does not inherit the previous inserts.
 	 */
-	private Set<RepresentativeReferenceKey> createdReferences;
+	@Nullable private Set<RepresentativeReferenceKey> createdReferences;
 	/**
 	 * The partitions of references whose partitions may be virtual that this mutation left with one owner of two
 	 * (2 -> 1), each listed once, in the order they were left. Whether such a partition is a single-owner one again is

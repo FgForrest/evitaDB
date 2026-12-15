@@ -168,7 +168,7 @@ public class FilterByConstraintFromRequestQueryBuilder {
 		return filterBy(filterConstraints.toArray(FilterConstraint[]::new));
 	}
 
-	@Nonnull
+	@Nullable
 	private static <A extends Serializable & Comparable<A>> FilterConstraint buildAttributeFilterContainerForSingleEntity(
 		@Nonnull Map<GlobalAttributeSchemaContract, Object> uniqueAttributes,
 		@Nonnull QueryHeaderFilterArgumentsJoinType filterJoin
@@ -236,7 +236,7 @@ public class FilterByConstraintFromRequestQueryBuilder {
 		return filterBy(filterConstraints.toArray(FilterConstraint[]::new));
 	}
 
-	@Nonnull
+	@Nullable
 	private static <A extends Serializable & Comparable<A>> FilterConstraint buildAttributeFilterContainerForEntityList(
 		@Nonnull Map<GlobalAttributeSchemaContract, Object> uniqueAttributes,
 		@Nonnull QueryHeaderFilterArgumentsJoinType filterJoin

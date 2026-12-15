@@ -32,6 +32,7 @@ import io.evitadb.api.query.OrderConstraint;
 import io.evitadb.api.query.QueryConstraints;
 import io.evitadb.api.query.QueryUtils;
 import io.evitadb.api.query.RequireConstraint;
+import io.evitadb.api.query.filter.And;
 import io.evitadb.api.query.filter.FacetHaving;
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.filter.HierarchyFilterConstraint;
@@ -680,7 +681,7 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 	 */
 	@Nonnull
 	private static FilterConstraint combine(@Nonnull FilterConstraint[] children) {
-		return children.length == 1 ? children[0] : and(children);
+		return children.length == 1 ? children[0] : new And(children);
 	}
 
 	/**

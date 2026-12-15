@@ -176,7 +176,8 @@ public class InitialPricesBuilder implements PricesBuilder {
     @Override
 	public PricesBuilder setPrice(
 		int priceId, @Nonnull String priceList, @Nonnull Currency currency, @Nonnull BigDecimal priceWithoutTax,
-		@Nonnull BigDecimal taxRate, @Nonnull BigDecimal priceWithTax, DateTimeRange validity, boolean indexed
+		@Nonnull BigDecimal taxRate, @Nonnull BigDecimal priceWithTax,
+		@Nullable DateTimeRange validity, boolean indexed
 	) {
 		assertPricesAllowed(this.entitySchema, currency);
 		final PriceKey priceKey = new PriceKey(priceId, priceList, currency);

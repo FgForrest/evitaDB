@@ -370,7 +370,7 @@ public interface QueryConstraints {
 	 * @see ReferenceHaving
 	 */
 	@SourceHash("39c0a65a0262d45fbcfe542cbbaf496e")
-	@Nullable
+	@Nonnull
 	static ReferenceHaving referenceHaving(@Nonnull String referenceName, @Nullable FilterConstraint... constraint) {
 		requireName(referenceName, "referenceName");
 		return new ReferenceHaving(referenceName, constraint == null ? FilterConstraint.EMPTY_ARRAY : constraint);
@@ -1014,7 +1014,7 @@ public interface QueryConstraints {
 	 * @see AttributeInRange
 	 */
 	@SourceHash("1680966ff5b72dfe18a0151c75b17b25")
-	@Nullable
+	@Nonnull
 	static AttributeInRange attributeInRangeNow(@Nonnull String attributeName) {
 		requireName(attributeName, "attributeName");
 		return new AttributeInRange(attributeName);
@@ -1081,7 +1081,7 @@ public interface QueryConstraints {
 	 * @see AttributeEquals
 	 */
 	@SourceHash("718d0813b4684b02b33966c8c37912a8")
-	@Nullable
+	@Nonnull
 	static AttributeEquals attributeEqualsFalse(@Nonnull String attributeName) {
 		requireName(attributeName, "attributeName");
 		return new AttributeEquals(attributeName, Boolean.FALSE);
@@ -1101,7 +1101,7 @@ public interface QueryConstraints {
 	 * @see AttributeEquals
 	 */
 	@SourceHash("57684834e13ce6bca64390d8b531a18a")
-	@Nullable
+	@Nonnull
 	static AttributeEquals attributeEqualsTrue(@Nonnull String attributeName) {
 		requireName(attributeName, "attributeName");
 		return new AttributeEquals(attributeName, Boolean.TRUE);
@@ -1121,7 +1121,7 @@ public interface QueryConstraints {
 	 * @see AttributeIs
 	 */
 	@SourceHash("abd10daf6d7cc006c5b08b117d3ba9d7")
-	@Nullable
+	@Nonnull
 	static AttributeIs attributeIs(@Nonnull String attributeName, @Nonnull AttributeSpecialValue specialValue) {
 		requireName(attributeName, "attributeName");
 		Assert.notNull(specialValue, "Argument `specialValue` must not be null: it has no default.");
@@ -1141,7 +1141,7 @@ public interface QueryConstraints {
 	 * @see AttributeIs
 	 */
 	@SourceHash("273f0d3bec4d5835408ece12065370ce")
-	@Nullable
+	@Nonnull
 	static AttributeIs attributeIsNull(@Nonnull String attributeName) {
 		requireName(attributeName, "attributeName");
 		return new AttributeIs(attributeName, AttributeSpecialValue.NULL);
@@ -1161,7 +1161,7 @@ public interface QueryConstraints {
 	 * @see AttributeIs
 	 */
 	@SourceHash("8b7fcc95cba8ba7a66f4f4bc49196e40")
-	@Nullable
+	@Nonnull
 	static AttributeIs attributeIsNotNull(@Nonnull String attributeName) {
 		requireName(attributeName, "attributeName");
 		return new AttributeIs(attributeName, AttributeSpecialValue.NOT_NULL);
@@ -1737,11 +1737,13 @@ public interface QueryConstraints {
 	 *
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/ordering/segment)
 	 *
+	 * @param orderBy ordering within the segment. If null, the segment is omitted.
+	 * @return the segment, or null if the ordering is omitted
 	 * @see Segment
 	 */
 	@SourceHash("ee321b89a0e2fabd719bc73047624ef9")
 	@Nullable
-	static Segment segment(@Nonnull OrderBy orderBy) {
+	static Segment segment(@Nullable OrderBy orderBy) {
 		if (orderBy == null) {
 			return null;
 		}
@@ -1760,12 +1762,15 @@ public interface QueryConstraints {
 	 *
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/ordering/segment)
 	 *
+	 * @param orderBy ordering within the segment. If null, the segment is omitted.
+	 * @param limit maximum number of entities to select, or null to select all matches
+	 * @return the segment, or null if the ordering is omitted
 	 * @see Segment
 	 */
 	@SourceHash("11e88b0577dba622bd32223063eceff4")
 	@Nullable
 	static Segment segment(
-		@Nonnull OrderBy orderBy,
+		@Nullable OrderBy orderBy,
 		@Nullable SegmentLimit limit
 	) {
 		if (orderBy == null) {
@@ -1786,13 +1791,16 @@ public interface QueryConstraints {
 	 *
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/ordering/segment)
 	 *
+	 * @param entityHaving filter for selecting entities in the segment, or null to use no filter
+	 * @param orderBy ordering within the segment. If null, the segment is omitted.
+	 * @return the segment, or null if the ordering is omitted
 	 * @see Segment
 	 */
 	@SourceHash("91d5d48f3dfeb5ab2f4598852f688c9a")
 	@Nullable
 	static Segment segment(
 		@Nullable EntityHaving entityHaving,
-		@Nonnull OrderBy orderBy
+		@Nullable OrderBy orderBy
 	) {
 		if (orderBy == null) {
 			return null;
@@ -1813,13 +1821,17 @@ public interface QueryConstraints {
 	 *
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/ordering/segment)
 	 *
+	 * @param entityHaving filter for selecting entities in the segment, or null to use no filter
+	 * @param orderBy ordering within the segment. If null, the segment is omitted.
+	 * @param limit maximum number of entities to select, or null to select all matches
+	 * @return the segment, or null if the ordering is omitted
 	 * @see Segment
 	 */
 	@SourceHash("78565374f635be54fd083021e6e9d089")
 	@Nullable
 	static Segment segment(
 		@Nullable EntityHaving entityHaving,
-		@Nonnull OrderBy orderBy,
+		@Nullable OrderBy orderBy,
 		@Nullable SegmentLimit limit
 	) {
 		if (orderBy == null) {
@@ -1924,7 +1936,7 @@ public interface QueryConstraints {
 	 * @see AttributeSetInFilter
 	 */
 	@SourceHash("6a1f1d0e0e14e291cd7ba46c471afafd")
-	@Nullable
+	@Nonnull
 	static AttributeSetInFilter attributeSetInFilter(@Nonnull String attributeName) {
 		requireName(attributeName, "attributeName");
 		return new AttributeSetInFilter(attributeName);
@@ -2126,7 +2138,7 @@ public interface QueryConstraints {
 	 * @see AttributeNatural
 	 */
 	@SourceHash("e9d7a89057f43a84b3cad06f973a10db")
-	@Nullable
+	@Nonnull
 	static AttributeNatural attributeNatural(@Nonnull String attributeName) {
 		requireName(attributeName, "attributeName");
 		return new AttributeNatural(attributeName);
@@ -2148,7 +2160,7 @@ public interface QueryConstraints {
 	 * @see AttributeNatural
 	 */
 	@SourceHash("2e1fef792a0c51a5bbe09f744acaae76")
-	@Nullable
+	@Nonnull
 	static AttributeNatural attributeNatural(@Nonnull String attributeName, @Nullable OrderDirection orderDirection) {
 		requireName(attributeName, "attributeName");
 		return new AttributeNatural(attributeName, orderDirection == null ? OrderDirection.ASC : orderDirection);
@@ -2485,7 +2497,7 @@ public interface QueryConstraints {
 	 * @see FacetGroupsConjunction
 	 */
 	@SourceHash("a3874513915da07db96ac36c2c74508a")
-	@Nullable
+	@Nonnull
 	static FacetGroupsConjunction facetGroupsConjunction(@Nonnull String referenceName, @Nullable FilterBy filterBy) {
 		requireName(referenceName, "referenceName");
 		return new FacetGroupsConjunction(referenceName, filterBy);
@@ -2498,7 +2510,7 @@ public interface QueryConstraints {
 	 * @see FacetGroupsConjunction
 	 */
 	@SourceHash("bdc69fa75d4a6a4a79785a5af218a77b")
-	@Nullable
+	@Nonnull
 	static FacetGroupsConjunction facetGroupsConjunction(@Nonnull String referenceName,
 		@Nullable FacetGroupRelationLevel facetGroupRelationLevel) {
 		requireName(referenceName, "referenceName");
@@ -2523,7 +2535,7 @@ public interface QueryConstraints {
 	 * @see FacetGroupsConjunction
 	 */
 	@SourceHash("6b107b1fe3d5d85c9128c1a5308f66da")
-	@Nullable
+	@Nonnull
 	static FacetGroupsConjunction facetGroupsConjunction(@Nonnull String referenceName,
 		@Nullable FacetGroupRelationLevel facetGroupRelationLevel, @Nullable FilterBy filterBy) {
 		requireName(referenceName, "referenceName");
@@ -2536,7 +2548,7 @@ public interface QueryConstraints {
 	 * @see FacetGroupsConjunction
 	 */
 	@SourceHash("89f57658f87561389a844c4c53cad9fd")
-	@Nullable
+	@Nonnull
 	static FacetGroupsConjunction facetGroupsConjunction(@Nonnull String referenceName) {
 		requireName(referenceName, "referenceName");
 		return new FacetGroupsConjunction(referenceName, null);
@@ -2555,7 +2567,7 @@ public interface QueryConstraints {
 	 * @see FacetGroupsDisjunction
 	 */
 	@SourceHash("73eed23390309e4ee0bf16376bfd48ad")
-	@Nullable
+	@Nonnull
 	static FacetGroupsDisjunction facetGroupsDisjunction(@Nonnull String referenceName, @Nullable FilterBy filterBy) {
 		requireName(referenceName, "referenceName");
 		return new FacetGroupsDisjunction(referenceName, filterBy);
@@ -2567,7 +2579,7 @@ public interface QueryConstraints {
 	 * @see FacetGroupsDisjunction
 	 */
 	@SourceHash("d10bd3845949f63dd52ebe894d84b668")
-	@Nullable
+	@Nonnull
 	static FacetGroupsDisjunction facetGroupsDisjunction(@Nonnull String referenceName,
 		@Nullable FacetGroupRelationLevel facetGroupRelationLevel) {
 		requireName(referenceName, "referenceName");
@@ -2588,7 +2600,7 @@ public interface QueryConstraints {
 	 * @see FacetGroupsDisjunction
 	 */
 	@SourceHash("36e4c211c96381e665044193b51a1be2")
-	@Nullable
+	@Nonnull
 	static FacetGroupsDisjunction facetGroupsDisjunction(@Nonnull String referenceName,
 		@Nullable FacetGroupRelationLevel facetGroupRelationLevel, @Nullable FilterBy filterBy) {
 		requireName(referenceName, "referenceName");
@@ -2602,7 +2614,7 @@ public interface QueryConstraints {
 	 * @see FacetGroupsDisjunction
 	 */
 	@SourceHash("527f2d4129d05881a2440f82e42322ed")
-	@Nullable
+	@Nonnull
 	static FacetGroupsDisjunction facetGroupsDisjunction(@Nonnull String referenceName) {
 		requireName(referenceName, "referenceName");
 		return new FacetGroupsDisjunction(referenceName, null);
@@ -2623,7 +2635,7 @@ public interface QueryConstraints {
 	 * @see FacetGroupsNegation
 	 */
 	@SourceHash("cdda2305fab0a379b1b2aef26d15768f")
-	@Nullable
+	@Nonnull
 	static FacetGroupsNegation facetGroupsNegation(@Nonnull String referenceName, @Nullable FilterBy filterBy) {
 		requireName(referenceName, "referenceName");
 		return new FacetGroupsNegation(referenceName, filterBy);
@@ -2645,7 +2657,7 @@ public interface QueryConstraints {
 	 * @see FacetGroupsNegation
 	 */
 	@SourceHash("b987423ddd533743e88dcb9d38e67be8")
-	@Nullable
+	@Nonnull
 	static FacetGroupsNegation facetGroupsNegation(@Nonnull String referenceName,
 		@Nullable FacetGroupRelationLevel facetGroupRelationLevel, @Nullable FilterBy filterBy) {
 		requireName(referenceName, "referenceName");
@@ -2666,7 +2678,7 @@ public interface QueryConstraints {
 	 * @see FacetGroupsNegation
 	 */
 	@SourceHash("c196cc0af05c5164e7ef9325e88c4b35")
-	@Nullable
+	@Nonnull
 	static FacetGroupsNegation facetGroupsNegation(@Nonnull String referenceName,
 		@Nullable FacetGroupRelationLevel facetGroupRelationLevel) {
 		requireName(referenceName, "referenceName");
@@ -2681,7 +2693,7 @@ public interface QueryConstraints {
 	 * @see FacetGroupsNegation
 	 */
 	@SourceHash("e4b491e077b6b572a0759dc88311fd79")
-	@Nullable
+	@Nonnull
 	static FacetGroupsNegation facetGroupsNegation(@Nonnull String referenceName) {
 		requireName(referenceName, "referenceName");
 		return new FacetGroupsNegation(referenceName, null);
@@ -2702,7 +2714,7 @@ public interface QueryConstraints {
 	 * @see FacetGroupsExclusivity
 	 */
 	@SourceHash("90be13a342915b94280a1dc9bbccd569")
-	@Nullable
+	@Nonnull
 	static FacetGroupsExclusivity facetGroupsExclusivity(@Nonnull String referenceName, @Nullable FilterBy filterBy) {
 		requireName(referenceName, "referenceName");
 		return new FacetGroupsExclusivity(referenceName, filterBy);
@@ -2724,7 +2736,7 @@ public interface QueryConstraints {
 	 * @see FacetGroupsExclusivity
 	 */
 	@SourceHash("262638a488fef9fa5aa0b2b32c94fe6b")
-	@Nullable
+	@Nonnull
 	static FacetGroupsExclusivity facetGroupsExclusivity(@Nonnull String referenceName,
 		@Nullable FacetGroupRelationLevel facetGroupRelationLevel, @Nullable FilterBy filterBy) {
 		requireName(referenceName, "referenceName");
@@ -2739,7 +2751,7 @@ public interface QueryConstraints {
 	 * @see FacetGroupsExclusivity
 	 */
 	@SourceHash("d1b8d3224e7ce06f7512d07800d2a5b1")
-	@Nullable
+	@Nonnull
 	static FacetGroupsExclusivity facetGroupsExclusivity(@Nonnull String referenceName,
 		@Nullable FacetGroupRelationLevel facetGroupRelationLevel) {
 		requireName(referenceName, "referenceName");
@@ -2752,7 +2764,7 @@ public interface QueryConstraints {
 	 * @see FacetGroupsExclusivity
 	 */
 	@SourceHash("6f9d77baeecfe25986dd6ddb9be910ad")
-	@Nullable
+	@Nonnull
 	static FacetGroupsExclusivity facetGroupsExclusivity(@Nonnull String referenceName) {
 		requireName(referenceName, "referenceName");
 		return new FacetGroupsExclusivity(referenceName, null);
@@ -3120,7 +3132,7 @@ public interface QueryConstraints {
 	 * @see HierarchyFromRoot
 	 */
 	@SourceHash("950d45c1c66f284be1bcfd2f313c723f")
-	@Nullable
+	@Nonnull
 	static HierarchyFromRoot fromRoot(
 		@Nonnull String outputName,
 		@Nullable HierarchyOutputRequireConstraint... requirement
@@ -3152,7 +3164,7 @@ public interface QueryConstraints {
 	 * @see HierarchyFromRoot
 	 */
 	@SourceHash("a6640ad0ea61a9f8f40e17cb0a2c54fd")
-	@Nullable
+	@Nonnull
 	static HierarchyFromRoot fromRoot(
 		@Nonnull String outputName,
 		@Nullable EntityFetch entityFetch,
@@ -3257,7 +3269,7 @@ public interface QueryConstraints {
 	 * @see HierarchyChildren
 	 */
 	@SourceHash("1a61ef93b40789667e6bb231f3668ba2")
-	@Nullable
+	@Nonnull
 	static HierarchyChildren children(
 		@Nonnull String outputName,
 		@Nullable EntityFetch entityFetch,
@@ -3282,7 +3294,7 @@ public interface QueryConstraints {
 	 * @see HierarchyChildren
 	 */
 	@SourceHash("f92836d074794751d614118d21cb26d1")
-	@Nullable
+	@Nonnull
 	static HierarchyChildren children(
 		@Nonnull String outputName,
 		@Nullable HierarchyOutputRequireConstraint... requirement
@@ -3312,7 +3324,7 @@ public interface QueryConstraints {
 	 * @see HierarchySiblings
 	 */
 	@SourceHash("5e151fed54c550759f6aa1351b86c889")
-	@Nullable
+	@Nonnull
 	static HierarchySiblings siblings(
 		@Nonnull String outputName,
 		@Nullable EntityFetch entityFetch,
@@ -3338,7 +3350,7 @@ public interface QueryConstraints {
 	 * @see HierarchySiblings
 	 */
 	@SourceHash("ef82fc9745d38665d844a4787324a86a")
-	@Nullable
+	@Nonnull
 	static HierarchySiblings siblings(
 		@Nonnull String outputName,
 		@Nullable HierarchyOutputRequireConstraint... requirements
@@ -3355,7 +3367,7 @@ public interface QueryConstraints {
 	 * @see HierarchySiblings
 	 */
 	@SourceHash("9b1240a31969df2c6cb5ea669226b69c")
-	@Nullable
+	@Nonnull
 	static HierarchySiblings siblings(
 		@Nullable EntityFetch entityFetch,
 		@Nullable HierarchyOutputRequireConstraint... requirements
@@ -3371,7 +3383,7 @@ public interface QueryConstraints {
 	 * @see HierarchySiblings
 	 */
 	@SourceHash("143ac8f9eb2aa9ccdc128fd7c47484af")
-	@Nullable
+	@Nonnull
 	static HierarchySiblings siblings(@Nullable HierarchyOutputRequireConstraint... requirements) {
 		return new HierarchySiblings(null, emptyHierarchyRequirementsIfNull(requirements));
 	}
@@ -3392,7 +3404,7 @@ public interface QueryConstraints {
 	 * @see HierarchyParents
 	 */
 	@SourceHash("a03d1663d9ad6b546eeae2e89f917b0f")
-	@Nullable
+	@Nonnull
 	static HierarchyParents parents(
 		@Nonnull String outputName,
 		@Nullable EntityFetch entityFetch,
@@ -3419,7 +3431,7 @@ public interface QueryConstraints {
 	 * @see HierarchyParents
 	 */
 	@SourceHash("13357119d16db7acff66fec847f95b1a")
-	@Nullable
+	@Nonnull
 	static HierarchyParents parents(
 		@Nonnull String outputName,
 		@Nullable EntityFetch entityFetch,
@@ -3460,7 +3472,7 @@ public interface QueryConstraints {
 	 * @see HierarchyParents
 	 */
 	@SourceHash("1542498957921e8d652d2727f6415088")
-	@Nullable
+	@Nonnull
 	static HierarchyParents parents(
 		@Nonnull String outputName,
 		@Nullable HierarchyOutputRequireConstraint... requirements
@@ -3486,7 +3498,7 @@ public interface QueryConstraints {
 	 * @see HierarchyParents
 	 */
 	@SourceHash("b3b341aec4acd349df4ccccc000a7a54")
-	@Nullable
+	@Nonnull
 	static HierarchyParents parents(
 		@Nonnull String outputName,
 		@Nullable HierarchySiblings siblings,
@@ -3609,7 +3621,7 @@ public interface QueryConstraints {
 	 * @see HierarchyStatistics
 	 */
 	@SourceHash("db327f34664ff059c739ccc2c2c1104b")
-	@Nullable
+	@Nonnull
 	static HierarchyStatistics statistics(@Nullable StatisticsType... type) {
 		requireNonNullItems(type, "type");
 		return type == null ?
@@ -3637,7 +3649,7 @@ public interface QueryConstraints {
 	 * @see HierarchyStatistics
 	 */
 	@SourceHash("7725fc357ae1b50e7682bcf3814f6440")
-	@Nullable
+	@Nonnull
 	static HierarchyStatistics statistics(@Nullable StatisticsBase base, @Nullable StatisticsType... type) {
 		requireNonNullItems(type, "type");
 		return new HierarchyStatistics(base == null ? StatisticsBase.WITHOUT_USER_FILTER : base,
@@ -3920,7 +3932,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("d9a977489f250f66eebbf4691b807c74")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(@Nonnull String referenceName,
 		@Nullable String... attributeNames) {
 		requireName(referenceName, "referenceName");
@@ -3945,7 +3957,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("9dfc88d7ce3a35f9f3601691731e819c")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(@Nonnull String referenceName) {
 		requireName(referenceName, "referenceName");
 		return new ReferenceContent(referenceName, AttributeContent.ALL_ATTRIBUTES);
@@ -3969,7 +3981,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("230e1dfc177b458300825af84f6f5999")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(@Nonnull String referenceName,
 		@Nullable AttributeContent attributeContent) {
 		requireName(referenceName, "referenceName");
@@ -4044,7 +4056,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("d674dcd31bb29a6eca89db0d2fd220a1")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(@Nonnull String referenceName,
 		@Nullable EntityFetch entityRequirement) {
 		requireName(referenceName, "referenceName");
@@ -4070,7 +4082,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("6e0e4ad1d170b4e4a0099ea93e15dc3a")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(@Nonnull String referenceName,
 		@Nullable AttributeContent attributeContent, @Nullable EntityFetch entityRequirement) {
 		requireName(referenceName, "referenceName");
@@ -4119,7 +4131,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("5aff16e0dc994d4e01d86e1c29eb1798")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(@Nonnull String referenceName,
 		@Nullable EntityGroupFetch groupEntityRequirement) {
 		requireName(referenceName, "referenceName");
@@ -4147,7 +4159,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("b847f5eab24c4027fbc4a9590e5aa3c5")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(@Nonnull String referenceName,
 		@Nullable AttributeContent attributeContent, @Nullable EntityGroupFetch groupEntityRequirement) {
 		requireName(referenceName, "referenceName");
@@ -4201,7 +4213,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("c0b415cfa16bdbec3f815f07262852e4")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable EntityFetch entityRequirement,
@@ -4232,7 +4244,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("9a7a7d82bd4982f21b8bcacc6f3d7e37")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable AttributeContent attributeContent,
@@ -4349,7 +4361,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("143477f4fea0f674009149e134b2a3d2")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable FilterBy filterBy) {
 		requireName(referenceName, "referenceName");
 		return new ReferenceContent(referenceName, filterBy, null, null, null, null);
@@ -4370,7 +4382,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("cb453b0863a39a63ff9c815de7b6cc69")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy
@@ -4400,7 +4412,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("d510a20a549e8354fdaf0b273fffc615")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -4431,7 +4443,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("cc54589597865a8be2f5cc1a743fe362")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable FilterBy filterBy,
 		@Nullable EntityFetch entityRequirement) {
 		requireName(referenceName, "referenceName");
@@ -4455,7 +4467,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("56daafc6e6e65dfd28b14c69c53f4407")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -4486,7 +4498,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("a65b4806afe5df63f51b8eb6ed7785c8")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -4519,7 +4531,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("db85f8bc682a257877265fc47bb76ca5")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable FilterBy filterBy,
 		@Nullable EntityGroupFetch groupEntityRequirement) {
 		requireName(referenceName, "referenceName");
@@ -4543,7 +4555,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("5b0f76d7f577ec314660a08c733cedd2")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -4575,7 +4587,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("a700df424a28da37b80b703341ff8ccb")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -4608,7 +4620,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("c5a3d2eb5e15be56af2902e34ace16f3")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable FilterBy filterBy,
 		@Nullable EntityFetch entityRequirement, @Nullable EntityGroupFetch groupEntityRequirement) {
 		requireName(referenceName, "referenceName");
@@ -4633,7 +4645,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("d16714dab18f20fca70389be3224240b")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -4666,7 +4678,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("ff525ec330efa859d1f7c6333f36ec73")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -4695,7 +4707,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("763a9456d90942087af35db8499f8a28")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable OrderBy orderBy) {
 		requireName(referenceName, "referenceName");
 		return new ReferenceContent(referenceName, null, orderBy, null, null, null);
@@ -4718,7 +4730,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("4bca106c9bf082505952d12aa7b37c27")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable OrderBy orderBy
@@ -4747,7 +4759,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("f143d0bc94e22d228a88aca2183f31b7")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable OrderBy orderBy,
@@ -4779,7 +4791,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("14b666606090d366b7957a1ee24c5ea0")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable OrderBy orderBy,
 		@Nullable EntityFetch entityRequirement) {
 		requireName(referenceName, "referenceName");
@@ -4804,7 +4816,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("da8b97f2434dba70f1e2e44e7da499b3")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable OrderBy orderBy,
@@ -4834,7 +4846,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("0e7cb7b1f4618d8d0722ff8ffa5be6af")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable OrderBy orderBy,
@@ -4867,7 +4879,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("71124e64b0e36be514cee4450debebf1")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable OrderBy orderBy,
 		@Nullable EntityGroupFetch groupEntityRequirement) {
 		requireName(referenceName, "referenceName");
@@ -4892,7 +4904,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("41f417ea4caf9d2a9793f4bb70ba89c7")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable OrderBy orderBy,
@@ -4923,7 +4935,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("e333c69ecf8d76e35d62d5ac63e19654")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable OrderBy orderBy,
@@ -4957,7 +4969,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("dfe535492433b8d8b91a418bc73ce9e3")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable OrderBy orderBy,
 		@Nullable EntityFetch entityRequirement, @Nullable EntityGroupFetch groupEntityRequirement) {
 		requireName(referenceName, "referenceName");
@@ -4980,7 +4992,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("27b76000d9e58285bfd9edd37eb9e4a8")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable OrderBy orderBy,
@@ -5013,7 +5025,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("86cf5a18da80e16bdcfc9d525e976e83")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable OrderBy orderBy,
@@ -5046,7 +5058,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("bba89aacf1e166a4e95d69303ae336a5")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable FilterBy filterBy,
 		@Nullable OrderBy orderBy) {
 		requireName(referenceName, "referenceName");
@@ -5071,7 +5083,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("d26a6533ab7e6f3feddee733a92ba8ce")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -5103,7 +5115,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("5083b8e9b429c0498bd26bf100eac70e")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -5137,7 +5149,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("881676b44bdb43fe5ff2986eaba35155")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable FilterBy filterBy,
 		@Nullable OrderBy orderBy, @Nullable EntityFetch entityRequirement) {
 		requireName(referenceName, "referenceName");
@@ -5162,7 +5174,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("092fb3d3498c37a7ff620db966ec3e5f")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -5195,7 +5207,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("cb1d4f13f2d0670e2fd9f8b86b35f870")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -5230,7 +5242,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("2b5d266428c826d1c8cf12cc69c0bad7")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable FilterBy filterBy,
 		@Nullable OrderBy orderBy, @Nullable EntityGroupFetch groupEntityRequirement) {
 		requireName(referenceName, "referenceName");
@@ -5255,7 +5267,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("b43842091083f4d9ec4b1464aed1091b")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -5288,7 +5300,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("9fe92bb6fed5421444eb55c674eaf4f6")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -5324,7 +5336,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("57d685f0774a63b12aec1cdf8ab80969")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable FilterBy filterBy,
 		@Nullable OrderBy orderBy, @Nullable EntityFetch entityRequirement,
 		@Nullable EntityGroupFetch groupEntityRequirement) {
@@ -5352,7 +5364,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("ace25254b599f4e4595425ac121aa2ad")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -5387,7 +5399,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("0585662696e7127de261992d72d1825d")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -5730,7 +5742,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("84c0cd18d545586ad2fb6a79bd988a0f")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -5758,7 +5770,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("224570660c768ee1941847b63e976658")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName
@@ -5785,7 +5797,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("76ba2d0070c2ad1da043e2f4c5e799ba")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -5865,7 +5877,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("8c348e190b1ab5d61e8a1e2b4a75d97d")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -5892,7 +5904,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("c2b55b414a5515c914e4ca6150e2570f")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -5947,7 +5959,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("96cf143994bf5c0d7bf9aec9f0d06260")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -5974,7 +5986,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("79d8d2959439859c79b74caffe7aaac4")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6033,7 +6045,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("acbbf59c2a91c308b0e8dbeb8acc3568")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6061,7 +6073,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("ad5aa0c3a591968ff648685b9f49d675")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6191,7 +6203,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("6bbd96b5a4939bd6d4820fc4305c9754")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6217,7 +6229,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("4e23254dfbf8be561edc4f7f10218f35")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6244,7 +6256,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("1a60400a92780c1e8155c149db3af6d7")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6273,7 +6285,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("69a49e17561fdf2db760003f6ff3b8b7")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6300,7 +6312,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("5d3c6ab488168d9df8c5f2fbe812f51e")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6332,7 +6344,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("998484156da210f0db9713aa264a3ad7")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6361,7 +6373,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("c4a6b99dcfa9805302bf0eefabf6a4d3")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6388,7 +6400,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("901797cc4aabf27a19c3cb5c99e950c8")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6416,7 +6428,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("57a97a179f7cea6839e5f202ac2d780f")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6446,7 +6458,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("fb1d6f20af1a1d27f2603a5d1c863d3a")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6479,7 +6491,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("153422f1c73d4ed1cfaaab2e33215337")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6513,7 +6525,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("5cb65bba1afff3ba7db5d91797d1591e")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6544,7 +6556,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("e9e32458aba362743805dfa180458e55")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6569,7 +6581,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("2e5fc409621e87fd94ea9d3831bcd884")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6596,7 +6608,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("7c5e1ed17781a9bf9e0a29fe271dba80")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6625,7 +6637,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("f806f28744f099bec6a4f57def247654")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6652,7 +6664,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("8f6e88867d89d9d87ddb0a384f62db42")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6679,7 +6691,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("5d6b8f60e706f99cfe697d1a7479f644")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6709,7 +6721,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("6ad9cf29d38f7af849c48c96db087382")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6736,7 +6748,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("479223a3aec01214e384f27d1b19c71e")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6764,7 +6776,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("cf98caae1af3cce13da939733b185ba2")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6793,7 +6805,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("ef1587c3b10ec2a5ad691557324abb0b")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6822,7 +6834,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("abd9577b5d2c0ad224d441c9878ec9f9")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6851,7 +6863,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("ece6ed823eb5e80c98b7d7c51bc0a9fe")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6881,7 +6893,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("7cdafd5156f35ac75ee2985eac420af5")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6906,7 +6918,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("8d4260ba35e9d92f5deba62441dad057")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6934,7 +6946,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("e49659f6b6734cf68d044b55496b10f6")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6963,7 +6975,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("d2c2cbf5b79a2cf78e5f0c58b5fa0e54")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -6991,7 +7003,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("7a2cc927117929da0193804dcab12fae")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -7020,7 +7032,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("95c05565f06d8046644447d79ed9927e")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -7050,7 +7062,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("899e4175f6dcad6de46e2ceda711646e")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -7077,7 +7089,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("067c3078a4fc0a612a19bd4c1698d829")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -7105,7 +7117,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("7399497fd0130e41e02ce959d111a370")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -7136,7 +7148,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("63540f1c78b3917dd0226befbfd48df2")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -7170,7 +7182,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("5c9f9bdae997ef9715aae9569a44c975")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -7200,7 +7212,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("122ecdba4edf517591df7f136a7019bf")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -7455,7 +7467,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("2b1d8b87165bd075fcaaffc6b729c12c")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable ChunkingRequireConstraint chunk,
@@ -7483,7 +7495,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("dbff503150815f1fdd6447ca8d8539fe")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable ChunkingRequireConstraint chunk
@@ -7513,7 +7525,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("bb389cabbb4489c424146def2579e571")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable AttributeContent attributeContent,
@@ -7594,7 +7606,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("0aa41279d763eb508b49604236b09f5e")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable EntityFetch entityRequirement,
@@ -7626,7 +7638,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("fd22fd716ee4c469ee9600167914841b")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable AttributeContent attributeContent,
@@ -7684,7 +7696,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("ae9fe1773bd370b3acb0474e77cfc9a0")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable EntityGroupFetch groupEntityRequirement,
@@ -7716,7 +7728,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("10c766d5a7e4a24c0311490bfc5980b4")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable AttributeContent attributeContent,
@@ -7776,7 +7788,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("fc20e1ff28773fae3dba8b7106eea1aa")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable EntityFetch entityRequirement,
@@ -7809,7 +7821,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("236f2397f15511006874a4cf842a2bd2")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable AttributeContent attributeContent,
@@ -7935,7 +7947,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("674a59aef39cd7c25fcc9c6686d84d83")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable FilterBy filterBy,
 		@Nullable ChunkingRequireConstraint chunk) {
 		requireName(referenceName, "referenceName");
@@ -7960,7 +7972,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("78badeaf50ef0178751f524b75786cc9")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -7991,7 +8003,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("55635ba21a67862e4424f1b32ca81f6b")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -8025,7 +8037,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("780c07bf46a5f6dd35d5d6a7d061a0d8")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable FilterBy filterBy,
 		@Nullable EntityFetch entityRequirement, @Nullable ChunkingRequireConstraint chunk) {
 		requireName(referenceName, "referenceName");
@@ -8050,7 +8062,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("a4ee600610fac745a541a2724e6fe388")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -8084,7 +8096,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("39f05cdf7acd389bd818d331f2b78287")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -8119,7 +8131,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("2b1a0a142751238c3745c830a660e0c2")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable FilterBy filterBy,
 		@Nullable EntityGroupFetch groupEntityRequirement, @Nullable ChunkingRequireConstraint chunk) {
 		requireName(referenceName, "referenceName");
@@ -8145,7 +8157,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("7a9816f3d6b2249744d24feaf08248fb")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -8178,7 +8190,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("dc6a7dff339d881bc1dcb15840d53af0")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -8210,7 +8222,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("7a9cc065c8513259e65186ef67de8c3d")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable FilterBy filterBy,
 		@Nullable EntityFetch entityRequirement, @Nullable EntityGroupFetch groupEntityRequirement,
 		@Nullable ChunkingRequireConstraint chunk) {
@@ -8237,7 +8249,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("e4baafad8033fcc1336db85987883a6b")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -8273,7 +8285,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("813d4603c30d8ac7d53f0aae3ce62508")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -8303,7 +8315,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("8c5f9f25a228073b1942aafa3d5e0048")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable OrderBy orderBy,
 		@Nullable ChunkingRequireConstraint chunk) {
 		requireName(referenceName, "referenceName");
@@ -8328,7 +8340,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("c789153635cf61d3d65ac0234e0bdee5")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable OrderBy orderBy,
@@ -8358,7 +8370,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("4dc2ab7af92600d95ec55bc778c4811b")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable OrderBy orderBy,
@@ -8390,7 +8402,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("0f6d7f298e94868f759496ac2ae55c82")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable OrderBy orderBy,
 		@Nullable EntityFetch entityRequirement, @Nullable ChunkingRequireConstraint chunk) {
 		requireName(referenceName, "referenceName");
@@ -8416,7 +8428,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("abc0a3d4e75705273174bb6724bf914f")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable OrderBy orderBy,
@@ -8449,7 +8461,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("3646f15207beb61c42b3ce10484b4bbc")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable OrderBy orderBy,
@@ -8484,7 +8496,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("19e4d46e241598f172beb999ee5f1090")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable OrderBy orderBy,
 		@Nullable EntityGroupFetch groupEntityRequirement, @Nullable ChunkingRequireConstraint chunk) {
 		requireName(referenceName, "referenceName");
@@ -8510,7 +8522,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("781d4d04317784407285118786743174")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable OrderBy orderBy,
@@ -8544,7 +8556,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("d1869482f8fea1337256c205c2bf11a9")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable OrderBy orderBy,
@@ -8578,7 +8590,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("59e155af15d25d8ed84dfbcfdf9afb92")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable OrderBy orderBy,
 		@Nullable EntityFetch entityRequirement, @Nullable EntityGroupFetch groupEntityRequirement,
 		@Nullable ChunkingRequireConstraint chunk) {
@@ -8605,7 +8617,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("8edba9e1afa0fdf461273fbc73df6f67")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable OrderBy orderBy,
@@ -8642,7 +8654,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("0d6696c920c5d1bdcb56ceac6e968cab")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable OrderBy orderBy,
@@ -8966,7 +8978,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("e16ef398f5c291dd70579ff6d328833a")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -8987,7 +8999,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("63ac32902d41567a49afc13421379810")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -9014,7 +9026,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("e3e4242ce5a46bea5cdbc836a0e189d0")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -9090,7 +9102,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("f205a7c14621d88c2e2b198c30b29453")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -9118,7 +9130,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("28be01a69cb5c82e1531a7c4d6121825")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -9172,7 +9184,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("06f7de41b1d58d0b3c4df9e06b8e805e")
 
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -9199,7 +9211,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("5ce82eb4039487b24d6838e70316ccea")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -9251,7 +9263,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("2696d6fe8b77c0c9ca138c2fadca9a24")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -9285,7 +9297,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("e8e8126b90ba3d1717e97cf11cd8392b")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nullable ManagedReferencesBehaviour managedReferencesBehaviour,
 		@Nonnull String referenceName,
@@ -9320,7 +9332,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("98e9af8fd41b1a48d0afb076f91d391f")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable FilterBy filterBy,
 		@Nullable OrderBy orderBy, @Nullable ChunkingRequireConstraint chunk) {
 		requireName(referenceName, "referenceName");
@@ -9346,7 +9358,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("854d548dea518ffeba24793fc210aa6c")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -9376,7 +9388,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("ca28f09eb19ee64057bc6ead562ee71d")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -9410,7 +9422,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("fb350f8fd287b71561f094dadde6bc00")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable FilterBy filterBy,
 		@Nullable OrderBy orderBy, @Nullable EntityFetch entityRequirement, @Nullable ChunkingRequireConstraint chunk) {
 		requireName(referenceName, "referenceName");
@@ -9435,7 +9447,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("275f13543187dfd86ebf899e554af3e3")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -9471,7 +9483,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("0869ad6d60287ce860edc55350f0b10c")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -9507,7 +9519,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("65eecfe31cd6cf7ce5b04cac2719ac95")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable FilterBy filterBy,
 		@Nullable OrderBy orderBy, @Nullable EntityGroupFetch groupEntityRequirement,
 		@Nullable ChunkingRequireConstraint chunk) {
@@ -9533,7 +9545,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("81d9b75f3cfa47566cb7c47f9528ac1b")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -9568,7 +9580,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("60b535d56b3e982a52c38f6e14c45140")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -9606,7 +9618,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("a0b3193a8ebefb717758445d429b9ed6")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContent(@Nonnull String referenceName, @Nullable FilterBy filterBy,
 		@Nullable OrderBy orderBy, @Nullable EntityFetch entityRequirement,
 		@Nullable EntityGroupFetch groupEntityRequirement, @Nullable ChunkingRequireConstraint chunk) {
@@ -9634,7 +9646,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("cc0b1e628b14fe90a3f0dbf77a0634d2")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -9669,7 +9681,7 @@ public interface QueryConstraints {
 	 * @see ReferenceContent
 	 */
 	@SourceHash("28fbd9dd23e50cee402e09627b4e95ec")
-	@Nullable
+	@Nonnull
 	static ReferenceContent referenceContentWithAttributes(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -10079,7 +10091,7 @@ public interface QueryConstraints {
 	 * @see PriceContent
 	 */
 	@SourceHash("cc753b21aa1bddabcb6e85700ab316f4")
-	@Nullable
+	@Nonnull
 	static PriceContent priceContent(@Nonnull PriceContentMode contentMode, @Nullable String... priceLists) {
 		Assert.notNull(contentMode, "Argument `contentMode` must not be null: it has no default.");
 		final String[] normalizedPriceLists = withoutUndefinedPriceLists(priceLists);
@@ -10157,7 +10169,7 @@ public interface QueryConstraints {
 	 * @see AccompanyingPriceContent
 	 */
 	@SourceHash("ef031aafb5c70d1679c7ad7e8f9c4cea")
-	@Nullable
+	@Nonnull
 	static AccompanyingPriceContent accompanyingPriceContentDefault() {
 		return new AccompanyingPriceContent();
 	}
@@ -10178,7 +10190,7 @@ public interface QueryConstraints {
 	 * @see AccompanyingPriceContent
 	 */
 	@SourceHash("7b8e86cfad3463e699fe1d18dbe20da8")
-	@Nullable
+	@Nonnull
 	static AccompanyingPriceContent accompanyingPriceContent(@Nonnull String name, @Nullable String... priceList) {
 		requireName(name, "name");
 		final String[] normalizedPriceList = withoutUndefinedPriceLists(priceList);
@@ -11256,7 +11268,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("50b8e80409b415fe0e1375dbd2e5c082")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(@Nonnull String referenceName,
 		@Nullable EntityFetchRequire... requirements) {
 		return facetSummaryOfReference(referenceName, FacetStatisticsDepth.COUNTS, requirements);
@@ -11281,7 +11293,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("62de85c336578d85663ee7d5fc31ca94")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth, @Nullable EntityFetchRequire... requirements) {
 		requireName(referenceName, "referenceName");
@@ -11311,7 +11323,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("82fdc0595cba97a54353e031d6d8fc19")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -11344,7 +11356,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("b821b05704b8842d8819b4d10c01c7c6")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -11380,7 +11392,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("e7e6ab07f28232a72a0319224f9265b5")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -11414,7 +11426,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("c2e07561c9aa6a6bd201f3e9b1105439")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -11448,7 +11460,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("e8ccaa491d57944440faef85cb35ccfe")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -11483,7 +11495,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("b7323272c19a2488605568877e61e306")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -11517,7 +11529,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("9499b53fa8ba28df9c39a5f8a50595f2")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -11550,7 +11562,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("60b6213b6ff103c3086c157b8c21a983")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -11581,7 +11593,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("aedb66b3ddd54bad3add01ac1369292d")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -11610,7 +11622,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("7fa8108674505f49d7fb666922d4b100")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -11631,7 +11643,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("9ce08388ce44d6f4cbef900b8fa2fb8b")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -11664,7 +11676,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("275f1cfe3fc6278196e267a82bc0d7b8")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -11698,7 +11710,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("e678b3aef6c11b268953311c29055fa1")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -11732,7 +11744,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("5cc11eaba481ec6f231bfdacf0ea59f5")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -11767,7 +11779,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("51e9448764580ef9515a9fdd9fecee4b")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -11817,7 +11829,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("d062211a817eac1c8276f9d7f50559ce")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterBy facetFilterBy,
@@ -11848,7 +11860,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("608e73b1263fdbfd5ce2bc4ece67d1f9")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -11882,7 +11894,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("f6dce78b9f36e679d7034e8605dd30b8")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterGroupBy facetGroupFilterBy,
@@ -11916,7 +11928,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("3ce1b5ad8232bbc03944031901d5b4c6")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -11947,7 +11959,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("a706457701a5f92d96a82866a2f27064")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -11978,7 +11990,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("f8f484481be449f95bedfa84bf00a48f")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -12008,7 +12020,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("9aa36fd0c61f5df3f3ae5e8b8833b7d8")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable OrderBy orderBy,
@@ -12039,7 +12051,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("ef9cf5d137001123cd5c3287217ee0a2")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -12059,7 +12071,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("ca40fc3deea5fc3da0542e66fb4d1fef")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable OrderBy orderBy,
@@ -12089,7 +12101,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("907beab72b81a7f6dfbf322cb47798a7")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterGroupBy facetGroupFilterBy,
@@ -12119,7 +12131,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("b808b8cd2d28b26c43f889fd4aab158f")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable OrderGroupBy facetGroupOrderBy,
@@ -12150,7 +12162,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("f782d613c26e3e04a28ac22c8d3011a1")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterGroupBy facetGroupFilterBy,
@@ -12182,7 +12194,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("ba3e01798257b7ffc401c9d925dfef96")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -12203,7 +12215,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("6d552923dab1e32289da904da1f96ccd")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterGroupBy facetGroupFilterBy,
@@ -12236,7 +12248,7 @@ public interface QueryConstraints {
 	 */
 	@SourceHash("07805e517b66a4414a1ee89f69852ac8")
 	@Deprecated(since = "2026.2", forRemoval = true)
-	@Nullable
+	@Nonnull
 	static FacetSummaryOfReference facetSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterBy facetFilterBy,
@@ -13224,7 +13236,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("44a7a7dce5463e1ae0ee74e1ee4f67d9")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(@Nonnull String referenceName,
 		@Nullable EntityFetchRequire... requirements) {
 		return referenceSummaryOfReference(referenceName, FacetStatisticsDepth.COUNTS, requirements);
@@ -13249,7 +13261,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("3049a97819704990c90a0428dd875ee2")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth, @Nullable EntityFetchRequire... requirements) {
 		requireName(referenceName, "referenceName");
@@ -13278,7 +13290,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("35d14a6006e2f03b5a930e583cf9c859")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -13312,7 +13324,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("892a13e3baff2966f9ef30fa763a5ef8")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -13347,7 +13359,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("9d981632b6ce7fb6bec21a6d84b87fc7")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -13383,7 +13395,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("6c9c3e3b981d77f0200e22708f3fa606")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -13415,7 +13427,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("75bd52d94c40c95d0468b1c81ae9b35c")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -13449,7 +13461,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("b96578ce67c0707d19c6dd0f540bf19c")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -13482,7 +13494,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("89c6b4b6740d51617d6368ae895506a4")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -13514,7 +13526,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("0db8ebe1f25216ed4a20a9a09b950320")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -13544,7 +13556,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("cfea356ceaa4b2d9adf6f499b91f2ea4")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -13574,7 +13586,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("5b818ba92548a7f1da2ff2041894cfeb")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -13594,7 +13606,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("640b0f332096fca7d4298aa00575d6d3")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -13626,7 +13638,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("94f98ed4164e7ebdc981ff13c1df7efb")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -13659,7 +13671,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("007bac32004d0a0b50b85f9a9c179ae2")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -13692,7 +13704,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("c216a349ab6950db0af3803f6f7623a9")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -13728,7 +13740,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("d23a6d76817b0cf29d4e193969875f8d")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -13777,7 +13789,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("544c1ae91cdef3b0a6980ac9e45f7900")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterBy facetFilterBy,
@@ -13809,7 +13821,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("a4a06ce3cefc714d7cb3cdaed4b19a10")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -13842,7 +13854,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("5f014b422ad9401c117905660d0a4de9")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterGroupBy facetGroupFilterBy,
@@ -13875,7 +13887,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("0a45337668159531240f6d9d0f3d7f4d")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -13908,7 +13920,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("554dbe7c3c08603f4b5e9765425a47c5")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -13940,7 +13952,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("0f165dee22607c63e6eb0e124d930e1e")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -13971,7 +13983,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("7893e10308613fe28fbcc0e2124665d1")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable OrderBy orderBy,
@@ -14001,7 +14013,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("77f73625bc143b2e30c20aaedaa398f9")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -14030,7 +14042,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("97f729221fcbe0e28053d255c3d238f3")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable OrderBy orderBy,
@@ -14059,7 +14071,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("f37d1988e2206d7ae4ca1cdf9ff8591b")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterGroupBy facetGroupFilterBy,
@@ -14088,7 +14100,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("e7c5991d1055710fab059bade9dc1842")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable OrderGroupBy facetGroupOrderBy,
@@ -14118,7 +14130,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("29a12049ae2097130a743a614f901516")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterGroupBy facetGroupFilterBy,
@@ -14147,7 +14159,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("33fcb9e381c9c475a94d50d80f090c67")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterBy filterBy,
@@ -14178,7 +14190,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("ec07606833677e919f9c795908a2084d")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterGroupBy facetGroupFilterBy,
@@ -14209,7 +14221,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("b042675011fd6c9815b30c8bab585c98")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReference(
 		@Nonnull String referenceName,
 		@Nullable FilterBy facetFilterBy,
@@ -14255,7 +14267,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("e36eee1e6618ab86a08f0ff6577722f2")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReferenceWithHistograms(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,
@@ -14295,7 +14307,7 @@ public interface QueryConstraints {
 	 * @see ReferenceSummaryOfReference
 	 */
 	@SourceHash("a403cd7e0cbe8d8448147b42c94c95a5")
-	@Nullable
+	@Nonnull
 	static ReferenceSummaryOfReference referenceSummaryOfReferenceWithHistograms(
 		@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth,

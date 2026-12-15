@@ -41,6 +41,7 @@ import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.annotations.Warmup;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.util.Arrays;
 import java.util.Random;
 import java.util.TreeSet;
@@ -212,7 +213,8 @@ public class RoaringUnionBenchmark {
 	 */
 	@Nonnull
 	private static Container todayFrom(
-		@Nonnull final Unions unions, final int from, final Container accumulator) {
+		@Nonnull final Unions unions, final int from, @Nullable final Container accumulator
+	) {
 		Container answer = accumulator;
 		for (int i = from; i < unions.inputs.length; i++) {
 			final ArrayContainer input = new ArrayContainer(unions.lengths[i], unions.inputs[i]);

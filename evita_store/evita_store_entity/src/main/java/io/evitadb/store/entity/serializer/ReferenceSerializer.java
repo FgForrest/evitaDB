@@ -92,7 +92,7 @@ public class ReferenceSerializer extends Serializer<Reference> {
 	 * The coverage the {@link #memoizedNameAdmission} decision was taken under, compared by identity - a different
 	 * coverage instance invalidates the decision even when the name repeats.
 	 */
-	private ReferenceDecodeCoverage memoizedCoverage;
+	@Nullable private ReferenceDecodeCoverage memoizedCoverage;
 	/**
 	 * What the {@link #memoizedCoverage} lets through for {@link #memoizedReferenceName}. Resolved once per run of
 	 * same-named references rather than per reference, which is what makes the narrowing cheap on a record holding
@@ -106,16 +106,16 @@ public class ReferenceSerializer extends Serializer<Reference> {
 	 * Held as the coverage's own immutable value rather than a bare array so that memoizing it across a run of
 	 * references cannot alias mutable state the coverage is hashed on.
 	 */
-	private DecodedKeys memoizedAdmittedKeys;
+	@Nullable private DecodedKeys memoizedAdmittedKeys;
 	/**
 	 * The entity schema {@link #memoizedReferenceSchema} was resolved from, compared by identity - a schema change
 	 * invalidates the resolution.
 	 */
-	private EntitySchema memoizedEntitySchema;
+	@Nullable private EntitySchema memoizedEntitySchema;
 	/**
 	 * The reference schema of {@link #memoizedReferenceName}, valid while {@link #memoizedEntitySchema} still matches.
 	 */
-	private ReferenceSchema memoizedReferenceSchema;
+	@Nullable private ReferenceSchema memoizedReferenceSchema;
 
 	@Override
 	public void write(Kryo kryo, Output output, Reference reference) {
@@ -207,8 +207,13 @@ public class ReferenceSerializer extends Serializer<Reference> {
 	/**
 	 * Supplies coverage resolved once by the enclosing part, restoring the previous binding even after
 	 * an exception. Direct reads retain the thread-context fallback. Kryo and its serializers are thread confined.
+	 *
+	 * @param coverage the bound coverage, or null for unrestricted decoding
+	 * @param reader supplies a non-null decoded result
+	 * @param <T> decoded result type
+	 * @return the result supplied by the reader
 	 */
-	@Nullable
+	@Nonnull
 	<T> T withDecodeCoverage(@Nullable ReferenceDecodeCoverage coverage, @Nonnull Supplier<T> reader) {
 		final boolean previousBound = this.partCoverageBound;
 		final ReferenceDecodeCoverage previousCoverage = this.partCoverage;

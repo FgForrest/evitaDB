@@ -374,14 +374,14 @@ public class EvitaClientSession implements EvitaSessionContract {
 		if (head == null) {
 			return collection(entityType);
 		} else if (head instanceof Head headContainer) {
-			return head(
+			return new Head(
 				ArrayUtils.mergeArrays(
 					new HeadConstraint[]{collection(entityType)},
 					headContainer.getChildren()
 				)
 			);
 		} else {
-			return head(collection(entityType), head);
+			return new Head(collection(entityType), head);
 		}
 	}
 

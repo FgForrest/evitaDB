@@ -566,7 +566,7 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 	@Nullable
 	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removeAllPrices(
 		@Nonnull Class<?> returnType,
-		@Nonnull Class<?> itemType,
+		@Nullable Class<?> itemType,
 		@Nonnull Class<?> proxyClass,
 		@Nonnull Price priceAnnotation
 	) {
@@ -677,7 +677,7 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removeMultiplePrices(
 		@Nonnull Method method,
 		@Nonnull Class<?> returnType,
-		@Nonnull Class<?> itemType,
+		@Nullable Class<?> itemType,
 		@Nonnull Class<?> proxyClass,
 		@Nonnull Price priceAnnotation
 	) {
@@ -695,12 +695,12 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 	 * @param returnType       method return type for recognizing builder pattern
 	 * @param proxyClass       proxy class
 	 * @param removalPredicate the predicate that matches the prices to be removed
-	 * @return invocation handler
+	 * @return invocation handler, or `null` if the return type is unsupported
 	 */
-	@Nonnull
+	@Nullable
 	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removeAllMatchingPrices(
 		@Nonnull Class<?> returnType,
-		@Nonnull Class<?> itemType,
+		@Nullable Class<?> itemType,
 		@Nonnull Class<?> proxyClass,
 		@Nonnull BiPredicate<Object[], PriceContract> removalPredicate
 	) {

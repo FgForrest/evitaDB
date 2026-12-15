@@ -533,8 +533,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @param parentQueryContext context of the enclosing query, NULL for a standalone internal evaluation
 	 * @param catalog            the catalog the query is executed against
 	 * @param entityCollection   collection targeted by the query, NULL for catalog-wide queries
-	 * @param evitaSession       the enveloping session, must be an {@link EvitaSession} instance whenever
-	 *                           the parent has one
+	 * @param evitaSession       the enveloping session, null when the parent runs without a session
 	 * @param evitaRequest       the request describing the query
 	 * @param telemetry          root telemetry node of this nested tree, NULL when telemetry is not collected
 	 * @param indexes            indexes available for the query, keyed by their {@link IndexKey}
@@ -546,7 +545,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		@Nullable QueryPlanningContext parentQueryContext,
 		@Nonnull Catalog catalog,
 		@Nullable EntityCollection entityCollection,
-		@Nonnull EvitaSessionContract evitaSession,
+		@Nullable EvitaSessionContract evitaSession,
 		@Nonnull EvitaRequest evitaRequest,
 		@Nullable QueryTelemetry telemetry,
 		@Nonnull Map<S, T> indexes,
@@ -1869,7 +1868,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	public void pushStep(@Nonnull QueryPhase phase) {
 		if (isTelemetryRecording()) {
 			this.telemetryStack.push(
-				this.telemetryStack.peek().addStep(phase)
+				this.telemetryStack.getFirst().addStep(phase)
 			);
 		}
 	}
@@ -1888,7 +1887,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	public void pushStep(@Nonnull QueryPhase phase, @Nonnull Supplier<String> messageSupplier) {
 		if (isTelemetryRecording()) {
 			this.telemetryStack.push(
-				this.telemetryStack.peek().addStep(phase, messageSupplier.get())
+				this.telemetryStack.getFirst().addStep(phase, messageSupplier.get())
 			);
 		}
 	}
@@ -2198,7 +2197,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * override. The locale becomes context only - no predicate is added to the filter. A nested context collects
 	 * the schema capabilities its planning requests on its own; the caller drains them into this context.
 	 *
-	 * @param entityType the entity type the nested context plans
+	 * @param entityType the entity type for the nested context. A null type triggers
+	 *                   {@link EntityCollectionRequiredException} when a nested context is needed.
 	 * @param filterBy   the filter of the nested request, NULL when it has none
 	 * @param locale     the locale to plan in, NULL to keep the locale of this context
 	 * @param scopes     the scopes of the nested request
@@ -2207,7 +2207,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 */
 	@Nonnull
 	public QueryPlanningContext getContextInLocale(
-		@Nonnull String entityType,
+		@Nullable String entityType,
 		@Nullable FilterBy filterBy,
 		@Nullable Locale locale,
 		@Nonnull Set<Scope> scopes,
@@ -2216,9 +2216,10 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		if (locale == null || locale.equals(getLocale())) {
 			return this;
 		}
-		return getEntityCollectionOrThrowException(entityType, reason).createQueryContext(
+		final EntityCollection collection = getEntityCollectionOrThrowException(entityType, reason);
+		return collection.createQueryContext(
 			this,
-			this.evitaRequest.deriveCopyWith(entityType, filterBy, null, locale, scopes),
+			this.evitaRequest.deriveCopyWith(collection.getEntityType(), filterBy, null, locale, scopes),
 			this.evitaSession
 		);
 	}

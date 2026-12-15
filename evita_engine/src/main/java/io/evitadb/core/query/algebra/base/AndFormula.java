@@ -63,7 +63,7 @@ public class AndFormula extends AbstractBitmapCacheableFormula {
 	 * short-circuit evaluation during AND computation.
 	 */
 	@IdentityExempt(IdentityExempt.Reason.STATE)
-	private List<Formula> sortedFormulasByComplexity;
+	@Nullable private List<Formula> sortedFormulasByComplexity;
 
 	public AndFormula(@Nonnull Formula... innerFormulas) {
 		super(null);

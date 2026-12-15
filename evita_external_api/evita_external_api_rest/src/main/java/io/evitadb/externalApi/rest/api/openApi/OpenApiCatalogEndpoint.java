@@ -83,7 +83,7 @@ public class OpenApiCatalogEndpoint extends OpenApiEndpoint<CatalogRestHandlingC
 		@Nullable String deprecationNotice,
 		@Nonnull List<OpenApiEndpointParameter> parameters,
 		@Nullable OpenApiSimpleType requestBody,
-		@Nonnull OpenApiSimpleType successResponse,
+		@Nullable OpenApiSimpleType successResponse,
 		@Nonnull Function<CatalogRestHandlingContext, RestEndpointHandler<CatalogRestHandlingContext>> handlerBuilder
 	) {
 		super(

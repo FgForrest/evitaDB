@@ -42,6 +42,7 @@ import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.annotations.Warmup;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
@@ -252,7 +253,8 @@ public class RoaringUnionReplayBenchmark {
 	 */
 	@Nonnull
 	private static Container foldFrom(
-		@Nonnull final KeyFold fold, final int from, final Container accumulator) {
+		@Nonnull final KeyFold fold, final int from, @Nullable final Container accumulator
+	) {
 		Container answer = accumulator;
 		for (int i = from; i < fold.types.length; i++) {
 			final Container input = fold.container(i);

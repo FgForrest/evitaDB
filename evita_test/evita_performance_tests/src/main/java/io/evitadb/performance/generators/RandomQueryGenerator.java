@@ -29,8 +29,10 @@ import io.evitadb.api.query.Query;
 import io.evitadb.api.query.RequireConstraint;
 import io.evitadb.api.query.filter.EntityPrimaryKeyInSet;
 import io.evitadb.api.query.filter.FacetHaving;
+import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.filter.HierarchySpecificationFilterConstraint;
 import io.evitadb.api.query.require.FacetStatisticsDepth;
+import io.evitadb.api.query.require.Require;
 import io.evitadb.api.query.visitor.FinderVisitor;
 import io.evitadb.api.requestResponse.data.PriceContract;
 import io.evitadb.api.requestResponse.data.SealedEntity;
@@ -228,12 +230,13 @@ public interface RandomQueryGenerator {
 			alreadySelected.add(attribute);
 		}
 
+		final Require existingRequire = existingQuery.getRequire();
 		return Query.query(
 			existingQuery.getHead(),
 			existingQuery.getFilterBy(),
 			require(
 				ArrayUtils.mergeArrays(
-					existingQuery.getRequire().getChildren(),
+					existingRequire == null ? new RequireConstraint[0] : existingRequire.getChildren(),
 					new RequireConstraint[]{
 						attributeHistogram(10 + random.nextInt(20), attributes)
 					}
@@ -297,13 +300,14 @@ public interface RandomQueryGenerator {
 			specification.toArray(EMPTY_HSFC_ARRAY)
 		);
 
+		final FilterBy existingFilterBy = existingQuery.getFilterBy();
 		return Query.query(
 			existingQuery.getHead(),
 			filterBy(
 				and(
 					ArrayUtils.mergeArrays(
 						new FilterConstraint[]{hierarchyConstraint},
-						existingQuery.getFilterBy().getChildren()
+						existingFilterBy == null ? FilterConstraint.EMPTY_ARRAY : existingFilterBy.getChildren()
 					)
 				)
 			),
@@ -316,12 +320,13 @@ public interface RandomQueryGenerator {
 	 * Method generates random price histogram requirement and adds it to the passed `existingQuery`.
 	 */
 	default Query generateRandomPriceHistogramQuery(@Nonnull Query existingQuery, @Nonnull Random random) {
+		final Require existingRequire = existingQuery.getRequire();
 		return Query.query(
 			existingQuery.getHead(),
 			existingQuery.getFilterBy(),
 			require(
 				ArrayUtils.mergeArrays(
-					existingQuery.getRequire().getChildren(),
+					existingRequire == null ? new RequireConstraint[0] : existingRequire.getChildren(),
 					new RequireConstraint[]{
 						priceHistogram(10 + random.nextInt(20))
 					}
@@ -379,7 +384,10 @@ public interface RandomQueryGenerator {
 	 * Updates randomized query adding a request to facet summary computation juggling inter facet relations.
 	 */
 	default Query generateRandomFacetSummaryQuery(@Nonnull Query existingQuery, @Nonnull Random random, @Nonnull EntitySchemaContract schema, @Nonnull FacetStatisticsDepth depth, @Nonnull Map<String, Map<Integer, Integer>> facetGroupsIndex) {
-		final List<FilterConstraint> facetFilters = FinderVisitor.findConstraints(existingQuery.getFilterBy(), FacetHaving.class::isInstance);
+		final FilterBy existingFilterBy = existingQuery.getFilterBy();
+		final List<FilterConstraint> facetFilters = existingFilterBy == null
+			? List.of()
+			: FinderVisitor.findConstraints(existingFilterBy, FacetHaving.class::isInstance);
 		final List<RequireConstraint> requireConstraints = new LinkedList<>();
 		for (FilterConstraint facetFilter : facetFilters) {
 			final FacetHaving facetHaving = (FacetHaving) facetFilter;
@@ -750,7 +758,7 @@ public interface RandomQueryGenerator {
 		 * Returns statistics for the passed locale or global statistics if there are no locale specific statistics
 		 * found.
 		 */
-		public Statistics getStatistics(Locale locale) {
+		public Statistics getStatistics(@Nullable Locale locale) {
 			return ofNullable(this.localeSpecific).map(it -> it.get(locale)).orElse(this.global);
 		}
 
@@ -870,9 +878,13 @@ public interface RandomQueryGenerator {
 		}
 
 		/**
-		 * Returns random price with tax belongs to the price spans of passed currency and price lists combinations.
+		 * Returns a random price with tax within the price spans of the given currency and price lists.
+		 * Returns `null` if none of those combinations has price statistics.
 		 */
-		public BigDecimal pickRandomValue(@Nonnull Currency currency, @Nonnull String[] priceLists, @Nonnull Random random, int decimalPlaces) {
+		@Nullable
+		public BigDecimal pickRandomValue(
+			@Nonnull Currency currency, @Nonnull String[] priceLists, @Nonnull Random random, int decimalPlaces
+		) {
 			BigDecimal min = null;
 			BigDecimal max = null;
 			for (String priceList : priceLists) {
@@ -934,11 +946,12 @@ public interface RandomQueryGenerator {
 				this.priceWithoutTaxStatistics.update(value.priceWithoutTax(), random);
 				this.priceWithTaxStatistics.update(value.priceWithTax(), random);
 			}
-			if (value.validity() != null) {
+			final DateTimeRange validity = value.validity();
+			if (validity != null) {
 				if (this.validityStatistics == null) {
-					this.validityStatistics = new Statistics(value.validity());
+					this.validityStatistics = new Statistics(validity);
 				} else {
-					this.validityStatistics.update(value.validity(), random);
+					this.validityStatistics.update(validity, random);
 				}
 			}
 		}

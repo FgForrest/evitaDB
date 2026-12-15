@@ -34,6 +34,7 @@ import graphql.schema.CoercingSerializeException;
 import graphql.util.FpKit;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -74,7 +75,7 @@ public class ObjectCoercing implements Coercing<Object, Object> {
 		return input;
 	}
 
-	@Nonnull
+	@Nullable
 	@Override
 	public Object parseLiteral(
 		@Nonnull Value<?> input,

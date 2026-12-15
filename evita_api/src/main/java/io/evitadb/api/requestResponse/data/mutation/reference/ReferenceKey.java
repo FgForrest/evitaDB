@@ -127,7 +127,7 @@ public record ReferenceKey(
 	}
 
 	@Override
-	public boolean equals(Object o) {
+	public boolean equals(@Nullable Object o) {
 		if (!(o instanceof final ReferenceKey that)) return false;
 
 		if (!(this.primaryKey == that.primaryKey &&
