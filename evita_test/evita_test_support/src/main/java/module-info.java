@@ -44,7 +44,7 @@ module evita.test.support {
 	requires evita.roaringbitmap;
 	requires org.reactivestreams;
 	requires io.netty.common;
-	requires awaitility;
+	requires org.awaitility;
 	requires java.management;
 	requires jdk.management;
 
