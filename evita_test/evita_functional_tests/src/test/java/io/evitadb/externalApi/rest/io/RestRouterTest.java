@@ -47,7 +47,13 @@ import javax.annotation.Nonnull;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static io.evitadb.test.TestTags.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -117,13 +123,13 @@ class RestRouterTest implements EvitaTestSupport {
 		router.registerCatalogApi("A", api("unchangedA", "/spec"));
 		router.registerCatalogApi("B", api("generation0", "/spec"));
 		final Rest[] replacements = {api("generation0", "/spec"), api("generation1", "/spec")};
-		final java.util.concurrent.atomic.AtomicBoolean finished = new java.util.concurrent.atomic.AtomicBoolean();
-		final java.util.concurrent.atomic.AtomicInteger published = new java.util.concurrent.atomic.AtomicInteger();
-		final java.util.concurrent.atomic.AtomicInteger spanned = new java.util.concurrent.atomic.AtomicInteger();
-		final java.util.concurrent.CountDownLatch observed = new java.util.concurrent.CountDownLatch(2);
-		final java.util.concurrent.ExecutorService readers = java.util.concurrent.Executors.newFixedThreadPool(2,
+		final AtomicBoolean finished = new AtomicBoolean();
+		final AtomicInteger published = new AtomicInteger();
+		final AtomicInteger spanned = new AtomicInteger();
+		final CountDownLatch observed = new CountDownLatch(2);
+		final ExecutorService readers = Executors.newFixedThreadPool(2,
 			Thread.ofPlatform().daemon().factory());
-		final List<java.util.concurrent.Future<?>> results = new ArrayList<>(2);
+		final List<Future<?>> results = new ArrayList<>(2);
 		try {
 			for (int reader = 0; reader < 2; reader++) {
 				results.add(readers.submit(() -> {
@@ -152,7 +158,7 @@ class RestRouterTest implements EvitaTestSupport {
 			readers.shutdown();
 			assertTrue(readers.awaitTermination(30, TimeUnit.SECONDS), "Observers did not stop");
 		}
-		for (final java.util.concurrent.Future<?> result : results) {
+		for (final Future<?> result : results) {
 			result.get(30, TimeUnit.SECONDS);
 		}
 		assertTrue(spanned.get() > 0, "No completed observation spanned successful refresh publications");

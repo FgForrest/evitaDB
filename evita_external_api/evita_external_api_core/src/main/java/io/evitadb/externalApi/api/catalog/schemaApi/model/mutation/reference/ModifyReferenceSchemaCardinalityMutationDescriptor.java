@@ -31,7 +31,7 @@ import io.evitadb.externalApi.api.model.PropertyDescriptor;
 import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescriptor.nonNull;
 
 /**
- * Descriptor representing {@link io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSchemaCardinalityMutation}.
+ * Descriptor representing {@link ModifyReferenceSchemaCardinalityMutation}.
  *
  * Note: this descriptor has static structure.
  *

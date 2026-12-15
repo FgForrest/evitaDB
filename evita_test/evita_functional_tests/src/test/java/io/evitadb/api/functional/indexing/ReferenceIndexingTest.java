@@ -505,7 +505,7 @@ class ReferenceIndexingTest implements EvitaTestSupport, IndexingTestSupport {
 					assertEquals(1, chunk.size());
 					assertEquals(pageNumber == 3 ? 2 : 1, chunk.getFirst().getReferencedPrimaryKey());
 					if (pageNumber == 1) {
-						assertEquals(1, EntityConverter.toGrpcSealedEntity(page, null).getReferencesCount());
+						assertEquals(1, EntityConverter.toGrpcSealedEntity(page).getReferencesCount());
 					}
 					assertEquals(chunk, List.copyOf(page.getReferences()));
 					assertEquals(pageNumber < 3 ? chunk : List.of(), page.getReferences(PARAMETERS, 1));

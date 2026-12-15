@@ -1336,7 +1336,7 @@ public class EntityDecorator implements SealedEntity {
 	) {
 		final ReferenceContract reference = getFilteredReferences().get(referenceKey);
 		return ofNullable(reference == DUPLICATE_REFERENCE ?
-			this.filteredDuplicateReferences.get(referenceKey).getFirst() : reference);
+			this.filteredDuplicateReferences.get(referenceKey).get(0) : reference);
 	}
 
 	/**

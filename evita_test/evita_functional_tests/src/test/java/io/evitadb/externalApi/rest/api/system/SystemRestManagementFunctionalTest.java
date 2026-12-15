@@ -43,6 +43,7 @@ import io.evitadb.test.tester.RestTester;
 import io.evitadb.test.tester.RestTester.Request;
 import io.restassured.response.ExtractableResponse;
 import io.restassured.response.Response;
+import org.hamcrest.Matchers;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -459,14 +460,14 @@ class SystemRestManagementFunctionalTest extends RestEndpointFunctionalTest
 			.statusCode(200)
 			.body("pageNumber", equalTo(1))
 			.body("pageSize", equalTo(50))
-			.body("data.taskId", org.hamcrest.Matchers.hasItem(taskId.toString()))
-			.body("data.taskType", org.hamcrest.Matchers.everyItem(equalTo("BackupTask")));
+			.body("data.taskId", Matchers.hasItem(taskId.toString()))
+			.body("data.taskType", Matchers.everyItem(equalTo("BackupTask")));
 		tester.test(SYSTEM_URL)
 			.urlPathSuffix("/files?origin=BackupTask&origin=BackupTask")
 			.httpMethod(Request.METHOD_GET)
 			.executeAndThen()
 			.statusCode(200)
-			.body("totalRecordCount", org.hamcrest.Matchers.greaterThan(0));
+			.body("totalRecordCount", Matchers.greaterThan(0));
 		tester.test(SYSTEM_URL)
 			.urlPathSuffix("/tasks?pageSize=0")
 			.httpMethod(Request.METHOD_GET)

@@ -57,6 +57,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
+import java.io.Serializable;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.Collection;
@@ -200,7 +201,7 @@ class ReflectedReferenceSchemaTest {
 	 * @param type the attribute type
 	 * @return a new {@link AttributeSchema}
 	 */
-	private static AttributeSchema createAttribute(String name, Class<? extends java.io.Serializable> type) {
+	private static AttributeSchema createAttribute(String name, Class<? extends Serializable> type) {
 		return AttributeSchema._internalBuild(name, type, false, ConflictResolutionOverride.INHERITED);
 	}
 

@@ -30,6 +30,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
 
@@ -127,7 +128,7 @@ class AssociatedDataSchemaTest {
 		@DisplayName("should use ComplexDataObject for unsupported types")
 		void shouldUseComplexDataObjectForUnsupportedTypes() {
 			final AssociatedDataSchema schema = AssociatedDataSchema._internalBuild(
-				"metadata", null, null, java.util.HashMap.class, false, false,
+				"metadata", null, null, HashMap.class, false, false,
 				ConflictResolutionOverride.INHERITED
 			);
 

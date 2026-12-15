@@ -24,10 +24,8 @@
 package io.evitadb.externalApi.grpc.dataType;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.evitadb.dataType.ComplexDataObject;
-import io.evitadb.dataType.data.ComplexDataObjectToJsonConverter;
 import io.evitadb.dataType.data.JsonToComplexDataObjectConverter;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import lombok.AccessLevel;
@@ -36,29 +34,16 @@ import lombok.NoArgsConstructor;
 import javax.annotation.Nonnull;
 
 /**
- * This class is used for converting {@link ComplexDataObject} to JSON and vice versa.
+ * Decodes the JSON representation of a complex associated data value.
  *
  * @author Tomáš Pozler, 2022
  */
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public class ComplexDataObjectConverter {
 	/**
-	 * Instance of {@link ObjectMapper} is used to convert {@link ComplexDataObject} to {@link JsonNode}.
+	 * Object mapper used to parse incoming JSON values.
 	 */
 	private static final ObjectMapper objectMapper = new ObjectMapper();
-
-	/**
-	 * This method converts {@link ComplexDataObject} to {@link JsonNode}.
-	 *
-	 * @param associatedDataValue to be converted
-	 * @return converted {@link JsonNode}
-	 */
-	@Nonnull
-	public static JsonNode convertComplexDataObjectToJson(@Nonnull ComplexDataObject associatedDataValue) {
-		final ComplexDataObjectToJsonConverter converter = new ComplexDataObjectToJsonConverter(objectMapper);
-		associatedDataValue.accept(converter);
-		return converter.getRootNode();
-	}
 
 	/**
 	 * This class is used to convert JSON in a {@link String} format to {@link ComplexDataObject}.

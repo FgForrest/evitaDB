@@ -63,9 +63,7 @@ import java.util.Map;
  * root (whose element data lives in separate
  * {@link ChainIndexLeafPagePart} records) writes only the
  * value tree's high-water page sequence and the ordered live leaf-page list — the chain state is reconstructed from the
- * reloaded tree on load. The discriminator is an intra-dev format change: NO `serialVersionUID` bump and NO new
- * backward-compatible reader (the released `_2026_1` / `_2025_5` readers stay untouched, dispatched by the stored
- * serial-version-uid).
+ * reloaded tree on load. The stored serial version UID selects the reader for the 2026.1 layout.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */

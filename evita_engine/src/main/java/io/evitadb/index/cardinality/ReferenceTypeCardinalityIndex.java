@@ -248,7 +248,7 @@ public class ReferenceTypeCardinalityIndex
 	 * Reconstructs the index from a previously-persisted SINGLE-shape state: the composed-key → cardinality count map is
 	 * replayed into a fresh bucket tree (insert order is arbitrary; the UNIQUE tree handles it) and the companion
 	 * `referencedEntityPrimaryKey → reduced-index-PK bitmap` map is re-wrapped. Used by the SINGLE reload path in
-	 * {@link io.evitadb.index.component.loader.ReferenceTypeCardinalityLoader} and by `Migration_2025_6`.
+	 * {@link io.evitadb.index.component.loader.ReferenceTypeCardinalityLoader}.
 	 *
 	 * @param cardinalities         the persisted composed-key → cardinality count map
 	 * @param referencedPrimaryKeys the persisted `referencedEntityPrimaryKey → reduced-index-PK bitmap` companion map

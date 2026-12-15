@@ -68,7 +68,7 @@ import java.util.Map;
  *                               `REFERENCED_GROUP_ENTITY` / `REFERENCED_GROUP_HISTOGRAM` indexes;
  *                               `null` for `GLOBAL` and `REFERENCED_*_TYPE` indexes
  * @param usageStatisticsTracking whether the reloaded index allocates an
- *                               {@link io.evitadb.index.IndexActivity} holder — carried through the reload
+ *                               {@link IndexActivity} holder — carried through the reload
  *                               because an index restored from disk starts a fresh observation window, and
  *                               a server running with `server.usageStatisticsTracking` off must not open one
  */

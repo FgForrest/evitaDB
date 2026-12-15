@@ -30,10 +30,13 @@ import io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContex
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
+import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
+import io.evitadb.api.requestResponse.schema.ReferenceIndexType;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
+import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract.AttributeInheritanceBehavior;
 import io.evitadb.api.requestResponse.schema.builder.InternalSchemaBuilderHelper.MutationCombinationResult;
 import io.evitadb.api.requestResponse.schema.dto.ReferenceSchema;
 import io.evitadb.api.requestResponse.schema.dto.ReflectedReferenceSchema;
@@ -94,11 +97,11 @@ class SetReferenceSchemaFacetedMutationTest {
 			"reflectedDeprecationNotice",
 			REFERENCE_TYPE,
 			"originalRef",
-			io.evitadb.api.requestResponse.schema.Cardinality.ZERO_OR_MORE,
+			Cardinality.ZERO_OR_MORE,
 			new ScopedReferenceIndexType[]{
 				new ScopedReferenceIndexType(
 					Scope.DEFAULT_SCOPE,
-					io.evitadb.api.requestResponse.schema.ReferenceIndexType
+					ReferenceIndexType
 						.FOR_FILTERING
 				)
 			},
@@ -107,9 +110,7 @@ class SetReferenceSchemaFacetedMutationTest {
 			null, null, null,
 			Map.of(),
 			Map.of(),
-			io.evitadb.api.requestResponse.schema
-				.ReflectedReferenceSchemaContract
-				.AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
+			AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
 			null
 		);
 	}
@@ -200,13 +201,13 @@ class SetReferenceSchemaFacetedMutationTest {
 				new CreateReferenceSchemaMutation(
 					REFERENCE_NAME,
 					"desc", null,
-					io.evitadb.api.requestResponse.schema.Cardinality.ZERO_OR_MORE,
+					Cardinality.ZERO_OR_MORE,
 					"category", false,
 					null, false,
 					new ScopedReferenceIndexType[]{
 						new ScopedReferenceIndexType(
 							Scope.LIVE,
-							io.evitadb.api.requestResponse.schema.ReferenceIndexType
+							ReferenceIndexType
 								.FOR_FILTERING
 						)
 					},
@@ -257,13 +258,13 @@ class SetReferenceSchemaFacetedMutationTest {
 				new CreateReferenceSchemaMutation(
 					REFERENCE_NAME,
 					"desc", null,
-					io.evitadb.api.requestResponse.schema.Cardinality.ZERO_OR_MORE,
+					Cardinality.ZERO_OR_MORE,
 					"category", false,
 					null, false,
 					new ScopedReferenceIndexType[]{
 						new ScopedReferenceIndexType(
 							Scope.LIVE,
-							io.evitadb.api.requestResponse.schema.ReferenceIndexType
+							ReferenceIndexType
 								.FOR_FILTERING
 						)
 					},
@@ -317,13 +318,13 @@ class SetReferenceSchemaFacetedMutationTest {
 				new CreateReflectedReferenceSchemaMutation(
 					REFERENCE_NAME,
 					"desc", null,
-					io.evitadb.api.requestResponse.schema.Cardinality.ZERO_OR_MORE,
+					Cardinality.ZERO_OR_MORE,
 					"category",
 					"originalRef",
 					new ScopedReferenceIndexType[]{
 						new ScopedReferenceIndexType(
 							Scope.LIVE,
-							io.evitadb.api.requestResponse.schema.ReferenceIndexType
+							ReferenceIndexType
 								.FOR_FILTERING
 						)
 					},
@@ -333,9 +334,7 @@ class SetReferenceSchemaFacetedMutationTest {
 						new ScopedFacetedPartially(Scope.LIVE, expression)
 					},
 					null, null,
-					io.evitadb.api.requestResponse.schema
-						.ReflectedReferenceSchemaContract
-						.AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
+					AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
 					null
 				);
 
@@ -384,22 +383,20 @@ class SetReferenceSchemaFacetedMutationTest {
 				new CreateReflectedReferenceSchemaMutation(
 					REFERENCE_NAME,
 					"desc", null,
-					io.evitadb.api.requestResponse.schema.Cardinality.ZERO_OR_MORE,
+					Cardinality.ZERO_OR_MORE,
 					"category",
 					"originalRef",
 					new ScopedReferenceIndexType[]{
 						new ScopedReferenceIndexType(
 							Scope.LIVE,
-							io.evitadb.api.requestResponse.schema.ReferenceIndexType
+							ReferenceIndexType
 								.FOR_FILTERING
 						)
 					},
 					null,
 					Scope.NO_SCOPE, // originally not faceted
 					null, null, null,
-					io.evitadb.api.requestResponse.schema
-						.ReflectedReferenceSchemaContract
-						.AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
+					AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
 					null
 				);
 
@@ -443,7 +440,7 @@ class SetReferenceSchemaFacetedMutationTest {
 				new CreateReferenceSchemaMutation(
 					REFERENCE_NAME,
 					"desc", null,
-					io.evitadb.api.requestResponse.schema.Cardinality.ZERO_OR_MORE,
+					Cardinality.ZERO_OR_MORE,
 					"category", false,
 					null, false,
 					true, true
@@ -971,18 +968,18 @@ class SetReferenceSchemaFacetedMutationTest {
 					REFERENCE_NAME,
 					"category",
 					false,
-					io.evitadb.api.requestResponse.schema.Cardinality.ZERO_OR_MORE,
+					Cardinality.ZERO_OR_MORE,
 					null,
 					false,
 					new ScopedReferenceIndexType[]{
 						new ScopedReferenceIndexType(
 							Scope.LIVE,
-							io.evitadb.api.requestResponse.schema.ReferenceIndexType
+							ReferenceIndexType
 								.FOR_FILTERING
 						),
 						new ScopedReferenceIndexType(
 							Scope.ARCHIVED,
-							io.evitadb.api.requestResponse.schema.ReferenceIndexType
+							ReferenceIndexType
 								.FOR_FILTERING
 						)
 					},
@@ -1071,7 +1068,7 @@ class SetReferenceSchemaFacetedMutationTest {
 				new CreateReferenceSchemaMutation(
 					REFERENCE_NAME,
 					"desc", null,
-					io.evitadb.api.requestResponse.schema.Cardinality.ZERO_OR_MORE,
+					Cardinality.ZERO_OR_MORE,
 					"category", false,
 					null, false,
 					true, false
@@ -1126,22 +1123,20 @@ class SetReferenceSchemaFacetedMutationTest {
 				new CreateReflectedReferenceSchemaMutation(
 					REFERENCE_NAME,
 					"desc", null,
-					io.evitadb.api.requestResponse.schema.Cardinality.ZERO_OR_MORE,
+					Cardinality.ZERO_OR_MORE,
 					"category",
 					"originalRef",
 					new ScopedReferenceIndexType[]{
 						new ScopedReferenceIndexType(
 							Scope.LIVE,
-							io.evitadb.api.requestResponse.schema.ReferenceIndexType
+							ReferenceIndexType
 								.FOR_FILTERING
 						)
 					},
 					null,
 					new Scope[]{Scope.LIVE},
 					null, null, null,
-					io.evitadb.api.requestResponse.schema
-						.ReflectedReferenceSchemaContract
-						.AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
+					AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
 					null
 				);
 			final EntitySchemaContract entitySchema =
@@ -1200,13 +1195,13 @@ class SetReferenceSchemaFacetedMutationTest {
 				new CreateReflectedReferenceSchemaMutation(
 					REFERENCE_NAME,
 					"desc", null,
-					io.evitadb.api.requestResponse.schema.Cardinality.ZERO_OR_MORE,
+					Cardinality.ZERO_OR_MORE,
 					"category",
 					"originalRef",
 					new ScopedReferenceIndexType[]{
 						new ScopedReferenceIndexType(
 							Scope.LIVE,
-							io.evitadb.api.requestResponse.schema.ReferenceIndexType
+							ReferenceIndexType
 								.FOR_FILTERING
 						)
 					},
@@ -1218,9 +1213,7 @@ class SetReferenceSchemaFacetedMutationTest {
 						)
 					},
 					null, null,
-					io.evitadb.api.requestResponse.schema
-						.ReflectedReferenceSchemaContract
-						.AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
+					AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
 					null
 				);
 			final EntitySchemaContract entitySchema =

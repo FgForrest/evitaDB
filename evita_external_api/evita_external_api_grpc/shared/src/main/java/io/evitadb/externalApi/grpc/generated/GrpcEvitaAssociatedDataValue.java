@@ -162,16 +162,13 @@ private static final long serialVersionUID = 0L;
   public static final int JSONVALUE_FIELD_NUMBER = 2;
   /**
    * <pre>
-   * JSON-encoded `ComplexDataObject` value.
-   * Deprecated since 2025.4 - deprecated in favor of `root`: this legacy JSON encoding loses
-   * precise data type information.
-   * TOBEDONE #538: remove once no client older than 2025.4 remains in use
-   * (https://github.com/FgForrest/evitaDB/issues/538)
+   * Deprecated since 2025.4 - new clients must send `root` to preserve precise data types.
+   * The server accepts JSON-encoded complex values from older clients on input and never writes this field.
    * </pre>
    *
    * <code>string jsonValue = 2 [deprecated = true];</code>
    * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataValue.jsonValue is deprecated.
-   *     See GrpcEvitaDataTypes.proto;l=373
+   *     See GrpcEvitaDataTypes.proto;l=370
    * @return Whether the jsonValue field is set.
    */
   @java.lang.Deprecated public boolean hasJsonValue() {
@@ -179,16 +176,13 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * JSON-encoded `ComplexDataObject` value.
-   * Deprecated since 2025.4 - deprecated in favor of `root`: this legacy JSON encoding loses
-   * precise data type information.
-   * TOBEDONE #538: remove once no client older than 2025.4 remains in use
-   * (https://github.com/FgForrest/evitaDB/issues/538)
+   * Deprecated since 2025.4 - new clients must send `root` to preserve precise data types.
+   * The server accepts JSON-encoded complex values from older clients on input and never writes this field.
    * </pre>
    *
    * <code>string jsonValue = 2 [deprecated = true];</code>
    * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataValue.jsonValue is deprecated.
-   *     See GrpcEvitaDataTypes.proto;l=373
+   *     See GrpcEvitaDataTypes.proto;l=370
    * @return The jsonValue.
    */
   @java.lang.Deprecated public java.lang.String getJsonValue() {
@@ -210,16 +204,13 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * JSON-encoded `ComplexDataObject` value.
-   * Deprecated since 2025.4 - deprecated in favor of `root`: this legacy JSON encoding loses
-   * precise data type information.
-   * TOBEDONE #538: remove once no client older than 2025.4 remains in use
-   * (https://github.com/FgForrest/evitaDB/issues/538)
+   * Deprecated since 2025.4 - new clients must send `root` to preserve precise data types.
+   * The server accepts JSON-encoded complex values from older clients on input and never writes this field.
    * </pre>
    *
    * <code>string jsonValue = 2 [deprecated = true];</code>
    * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataValue.jsonValue is deprecated.
-   *     See GrpcEvitaDataTypes.proto;l=373
+   *     See GrpcEvitaDataTypes.proto;l=370
    * @return The bytes for jsonValue.
    */
   @java.lang.Deprecated public com.google.protobuf.ByteString
@@ -244,8 +235,7 @@ private static final long serialVersionUID = 0L;
   public static final int ROOT_FIELD_NUMBER = 4;
   /**
    * <pre>
-   * The root node of a complex (structured) object's tree, recursively described by
-   * `GrpcDataItem`. Used as the modern replacement for the deprecated `jsonValue` encoding.
+   * The root node of a complex object's tree, recursively described by `GrpcDataItem`.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcDataItem root = 4;</code>
@@ -257,8 +247,7 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * The root node of a complex (structured) object's tree, recursively described by
-   * `GrpcDataItem`. Used as the modern replacement for the deprecated `jsonValue` encoding.
+   * The root node of a complex object's tree, recursively described by `GrpcDataItem`.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcDataItem root = 4;</code>
@@ -273,8 +262,7 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * The root node of a complex (structured) object's tree, recursively described by
-   * `GrpcDataItem`. Used as the modern replacement for the deprecated `jsonValue` encoding.
+   * The root node of a complex object's tree, recursively described by `GrpcDataItem`.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcDataItem root = 4;</code>
@@ -292,7 +280,7 @@ private static final long serialVersionUID = 0L;
   /**
    * <pre>
    * The concrete Evita data type of the stored value, including `COMPLEX_DATA_OBJECT` when the
-   * value is a structured object described via `root` (or the deprecated `jsonValue`).
+   * value is a complex object.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataDataType.GrpcEvitaDataType type = 100;</code>
@@ -304,7 +292,7 @@ private static final long serialVersionUID = 0L;
   /**
    * <pre>
    * The concrete Evita data type of the stored value, including `COMPLEX_DATA_OBJECT` when the
-   * value is a structured object described via `root` (or the deprecated `jsonValue`).
+   * value is a complex object.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataDataType.GrpcEvitaDataType type = 100;</code>
@@ -1051,16 +1039,13 @@ private static final long serialVersionUID = 0L;
 
     /**
      * <pre>
-     * JSON-encoded `ComplexDataObject` value.
-     * Deprecated since 2025.4 - deprecated in favor of `root`: this legacy JSON encoding loses
-     * precise data type information.
-     * TOBEDONE #538: remove once no client older than 2025.4 remains in use
-     * (https://github.com/FgForrest/evitaDB/issues/538)
+     * Deprecated since 2025.4 - new clients must send `root` to preserve precise data types.
+     * The server accepts JSON-encoded complex values from older clients on input and never writes this field.
      * </pre>
      *
      * <code>string jsonValue = 2 [deprecated = true];</code>
      * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataValue.jsonValue is deprecated.
-     *     See GrpcEvitaDataTypes.proto;l=373
+     *     See GrpcEvitaDataTypes.proto;l=370
      * @return Whether the jsonValue field is set.
      */
     @java.lang.Override
@@ -1069,16 +1054,13 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * JSON-encoded `ComplexDataObject` value.
-     * Deprecated since 2025.4 - deprecated in favor of `root`: this legacy JSON encoding loses
-     * precise data type information.
-     * TOBEDONE #538: remove once no client older than 2025.4 remains in use
-     * (https://github.com/FgForrest/evitaDB/issues/538)
+     * Deprecated since 2025.4 - new clients must send `root` to preserve precise data types.
+     * The server accepts JSON-encoded complex values from older clients on input and never writes this field.
      * </pre>
      *
      * <code>string jsonValue = 2 [deprecated = true];</code>
      * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataValue.jsonValue is deprecated.
-     *     See GrpcEvitaDataTypes.proto;l=373
+     *     See GrpcEvitaDataTypes.proto;l=370
      * @return The jsonValue.
      */
     @java.lang.Override
@@ -1101,16 +1083,13 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * JSON-encoded `ComplexDataObject` value.
-     * Deprecated since 2025.4 - deprecated in favor of `root`: this legacy JSON encoding loses
-     * precise data type information.
-     * TOBEDONE #538: remove once no client older than 2025.4 remains in use
-     * (https://github.com/FgForrest/evitaDB/issues/538)
+     * Deprecated since 2025.4 - new clients must send `root` to preserve precise data types.
+     * The server accepts JSON-encoded complex values from older clients on input and never writes this field.
      * </pre>
      *
      * <code>string jsonValue = 2 [deprecated = true];</code>
      * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataValue.jsonValue is deprecated.
-     *     See GrpcEvitaDataTypes.proto;l=373
+     *     See GrpcEvitaDataTypes.proto;l=370
      * @return The bytes for jsonValue.
      */
     @java.lang.Override
@@ -1134,16 +1113,13 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * JSON-encoded `ComplexDataObject` value.
-     * Deprecated since 2025.4 - deprecated in favor of `root`: this legacy JSON encoding loses
-     * precise data type information.
-     * TOBEDONE #538: remove once no client older than 2025.4 remains in use
-     * (https://github.com/FgForrest/evitaDB/issues/538)
+     * Deprecated since 2025.4 - new clients must send `root` to preserve precise data types.
+     * The server accepts JSON-encoded complex values from older clients on input and never writes this field.
      * </pre>
      *
      * <code>string jsonValue = 2 [deprecated = true];</code>
      * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataValue.jsonValue is deprecated.
-     *     See GrpcEvitaDataTypes.proto;l=373
+     *     See GrpcEvitaDataTypes.proto;l=370
      * @param value The jsonValue to set.
      * @return This builder for chaining.
      */
@@ -1157,16 +1133,13 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * JSON-encoded `ComplexDataObject` value.
-     * Deprecated since 2025.4 - deprecated in favor of `root`: this legacy JSON encoding loses
-     * precise data type information.
-     * TOBEDONE #538: remove once no client older than 2025.4 remains in use
-     * (https://github.com/FgForrest/evitaDB/issues/538)
+     * Deprecated since 2025.4 - new clients must send `root` to preserve precise data types.
+     * The server accepts JSON-encoded complex values from older clients on input and never writes this field.
      * </pre>
      *
      * <code>string jsonValue = 2 [deprecated = true];</code>
      * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataValue.jsonValue is deprecated.
-     *     See GrpcEvitaDataTypes.proto;l=373
+     *     See GrpcEvitaDataTypes.proto;l=370
      * @return This builder for chaining.
      */
     @java.lang.Deprecated public Builder clearJsonValue() {
@@ -1179,16 +1152,13 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * JSON-encoded `ComplexDataObject` value.
-     * Deprecated since 2025.4 - deprecated in favor of `root`: this legacy JSON encoding loses
-     * precise data type information.
-     * TOBEDONE #538: remove once no client older than 2025.4 remains in use
-     * (https://github.com/FgForrest/evitaDB/issues/538)
+     * Deprecated since 2025.4 - new clients must send `root` to preserve precise data types.
+     * The server accepts JSON-encoded complex values from older clients on input and never writes this field.
      * </pre>
      *
      * <code>string jsonValue = 2 [deprecated = true];</code>
      * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataValue.jsonValue is deprecated.
-     *     See GrpcEvitaDataTypes.proto;l=373
+     *     See GrpcEvitaDataTypes.proto;l=370
      * @param value The bytes for jsonValue to set.
      * @return This builder for chaining.
      */
@@ -1206,8 +1176,7 @@ private static final long serialVersionUID = 0L;
         io.evitadb.externalApi.grpc.generated.GrpcDataItem, io.evitadb.externalApi.grpc.generated.GrpcDataItem.Builder, io.evitadb.externalApi.grpc.generated.GrpcDataItemOrBuilder> rootBuilder_;
     /**
      * <pre>
-     * The root node of a complex (structured) object's tree, recursively described by
-     * `GrpcDataItem`. Used as the modern replacement for the deprecated `jsonValue` encoding.
+     * The root node of a complex object's tree, recursively described by `GrpcDataItem`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcDataItem root = 4;</code>
@@ -1219,8 +1188,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The root node of a complex (structured) object's tree, recursively described by
-     * `GrpcDataItem`. Used as the modern replacement for the deprecated `jsonValue` encoding.
+     * The root node of a complex object's tree, recursively described by `GrpcDataItem`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcDataItem root = 4;</code>
@@ -1242,8 +1210,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The root node of a complex (structured) object's tree, recursively described by
-     * `GrpcDataItem`. Used as the modern replacement for the deprecated `jsonValue` encoding.
+     * The root node of a complex object's tree, recursively described by `GrpcDataItem`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcDataItem root = 4;</code>
@@ -1263,8 +1230,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The root node of a complex (structured) object's tree, recursively described by
-     * `GrpcDataItem`. Used as the modern replacement for the deprecated `jsonValue` encoding.
+     * The root node of a complex object's tree, recursively described by `GrpcDataItem`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcDataItem root = 4;</code>
@@ -1282,8 +1248,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The root node of a complex (structured) object's tree, recursively described by
-     * `GrpcDataItem`. Used as the modern replacement for the deprecated `jsonValue` encoding.
+     * The root node of a complex object's tree, recursively described by `GrpcDataItem`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcDataItem root = 4;</code>
@@ -1310,8 +1275,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The root node of a complex (structured) object's tree, recursively described by
-     * `GrpcDataItem`. Used as the modern replacement for the deprecated `jsonValue` encoding.
+     * The root node of a complex object's tree, recursively described by `GrpcDataItem`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcDataItem root = 4;</code>
@@ -1334,8 +1298,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The root node of a complex (structured) object's tree, recursively described by
-     * `GrpcDataItem`. Used as the modern replacement for the deprecated `jsonValue` encoding.
+     * The root node of a complex object's tree, recursively described by `GrpcDataItem`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcDataItem root = 4;</code>
@@ -1345,8 +1308,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The root node of a complex (structured) object's tree, recursively described by
-     * `GrpcDataItem`. Used as the modern replacement for the deprecated `jsonValue` encoding.
+     * The root node of a complex object's tree, recursively described by `GrpcDataItem`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcDataItem root = 4;</code>
@@ -1364,8 +1326,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The root node of a complex (structured) object's tree, recursively described by
-     * `GrpcDataItem`. Used as the modern replacement for the deprecated `jsonValue` encoding.
+     * The root node of a complex object's tree, recursively described by `GrpcDataItem`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcDataItem root = 4;</code>
@@ -1393,7 +1354,7 @@ private static final long serialVersionUID = 0L;
     /**
      * <pre>
      * The concrete Evita data type of the stored value, including `COMPLEX_DATA_OBJECT` when the
-     * value is a structured object described via `root` (or the deprecated `jsonValue`).
+     * value is a complex object.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataDataType.GrpcEvitaDataType type = 100;</code>
@@ -1405,7 +1366,7 @@ private static final long serialVersionUID = 0L;
     /**
      * <pre>
      * The concrete Evita data type of the stored value, including `COMPLEX_DATA_OBJECT` when the
-     * value is a structured object described via `root` (or the deprecated `jsonValue`).
+     * value is a complex object.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataDataType.GrpcEvitaDataType type = 100;</code>
@@ -1421,7 +1382,7 @@ private static final long serialVersionUID = 0L;
     /**
      * <pre>
      * The concrete Evita data type of the stored value, including `COMPLEX_DATA_OBJECT` when the
-     * value is a structured object described via `root` (or the deprecated `jsonValue`).
+     * value is a complex object.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataDataType.GrpcEvitaDataType type = 100;</code>
@@ -1435,7 +1396,7 @@ private static final long serialVersionUID = 0L;
     /**
      * <pre>
      * The concrete Evita data type of the stored value, including `COMPLEX_DATA_OBJECT` when the
-     * value is a structured object described via `root` (or the deprecated `jsonValue`).
+     * value is a complex object.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataDataType.GrpcEvitaDataType type = 100;</code>
@@ -1454,7 +1415,7 @@ private static final long serialVersionUID = 0L;
     /**
      * <pre>
      * The concrete Evita data type of the stored value, including `COMPLEX_DATA_OBJECT` when the
-     * value is a structured object described via `root` (or the deprecated `jsonValue`).
+     * value is a complex object.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataDataType.GrpcEvitaDataType type = 100;</code>

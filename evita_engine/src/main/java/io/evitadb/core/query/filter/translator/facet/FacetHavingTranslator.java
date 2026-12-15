@@ -50,6 +50,7 @@ import io.evitadb.core.query.algebra.base.OrFormula;
 import io.evitadb.core.query.algebra.facet.CombinedFacetFormula;
 import io.evitadb.core.query.algebra.facet.FacetGroupAndFormula;
 import io.evitadb.core.query.algebra.facet.FacetGroupFormula;
+import io.evitadb.core.query.algebra.facet.FacetGroupFormulaFactory;
 import io.evitadb.core.query.algebra.facet.FacetGroupOrFormula;
 import io.evitadb.core.query.algebra.facet.FacetHavingFormula;
 import io.evitadb.core.query.algebra.facet.FacetLocaleFormula;
@@ -62,7 +63,6 @@ import io.evitadb.core.query.filter.translator.hierarchy.HierarchyWithinTranslat
 import io.evitadb.core.query.filter.translator.reference.HavingTranslatorHelper;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
-import io.evitadb.function.TriFunction;
 import io.evitadb.index.EntityIndex;
 import io.evitadb.index.GlobalEntityIndex;
 import io.evitadb.index.Index;
@@ -374,7 +374,7 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 			}
 		);
 
-		final TriFunction<Integer, Bitmap, Bitmap[], FacetGroupFormula> groupFormulaFactory =
+		final FacetGroupFormulaFactory groupFormulaFactory =
 			(groupId, theFacetIds, recordIdBitmaps) -> {
 				if (filterByVisitor.isFacetGroupConjunction(referenceSchema, groupId, WITH_DIFFERENT_FACETS_IN_GROUP)) {
 					// AND relation is requested for facet of this group
@@ -675,7 +675,7 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 	 *
 	 * @param facetFiltering      the isolated constraints of the facet filter
 	 * @param collectedFormulas   the terms of the selected facets collected from the searched indexes and the scopes
-	 * @param groupFormulaFactory creates the formula of one group from its id, its facets and their entities
+	 * @param groupFormulaFactory the {@link FacetGroupFormulaFactory} used to build one formula per group
 	 * @return the term of the unreferenced named facets in the group of the facets without a group, or NULL when the
 	 * filter names no such facet
 	 */
@@ -683,7 +683,7 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 	private static FacetGroupFormula getTermOfUnreferencedNamedFacets(
 		@Nonnull FacetFiltering facetFiltering,
 		@Nonnull List<FacetGroupFormula> collectedFormulas,
-		@Nonnull TriFunction<Integer, Bitmap, Bitmap[], FacetGroupFormula> groupFormulaFactory
+		@Nonnull FacetGroupFormulaFactory groupFormulaFactory
 	) {
 		final FilterConstraint[] filterConstraints = facetFiltering.mainFiltering().getChildren();
 		if (facetFiltering.includeChildren() ||
@@ -708,7 +708,7 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 		}
 		final Bitmap[] noEntities = new Bitmap[unreferencedFacetIds.length];
 		Arrays.fill(noEntities, EmptyBitmap.INSTANCE);
-		return groupFormulaFactory.apply(null, new BaseBitmap(unreferencedFacetIds), noEntities);
+		return groupFormulaFactory.create(null, new BaseBitmap(unreferencedFacetIds), noEntities);
 	}
 
 	/**
@@ -725,7 +725,7 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 	 * @param entitySchema        the schema of the queried entity
 	 * @param referenceName       the name of the faceted reference
 	 * @param searchedIndexes     the indexes the selection is evaluated in
-	 * @param groupFormulaFactory creates the formula of one group from its id, its facets and their entities
+	 * @param groupFormulaFactory the {@link FacetGroupFormulaFactory} used to build one formula per group
 	 * @param selectedFacetIds    the primary keys of the selected facets
 	 * @return the terms of the selected facets in the groups the scopes of the reduced indexes give them, with no
 	 * entities, or an empty list when every searched index is a global one
@@ -736,7 +736,7 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 		@Nonnull EntitySchemaContract entitySchema,
 		@Nonnull String referenceName,
 		@Nonnull List<EntityIndex> searchedIndexes,
-		@Nonnull TriFunction<Integer, Bitmap, Bitmap[], FacetGroupFormula> groupFormulaFactory,
+		@Nonnull FacetGroupFormulaFactory groupFormulaFactory,
 		@Nonnull Bitmap selectedFacetIds
 	) {
 		final Set<Scope> scopesOfReducedIndexes = searchedIndexes.stream()
@@ -756,7 +756,7 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 							(groupId, theFacetIds, recordIdBitmaps) -> {
 								final Bitmap[] noEntities = new Bitmap[recordIdBitmaps.length];
 								Arrays.fill(noEntities, EmptyBitmap.INSTANCE);
-								return groupFormulaFactory.apply(groupId, theFacetIds, noEntities);
+								return groupFormulaFactory.create(groupId, theFacetIds, noEntities);
 							},
 							selectedFacetIds
 						)

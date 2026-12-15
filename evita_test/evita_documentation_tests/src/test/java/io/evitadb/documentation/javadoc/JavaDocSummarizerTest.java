@@ -157,6 +157,99 @@ class JavaDocSummarizerTest implements EvitaTestSupport {
 			assertEquals("\t */", result.get(5));
 		}
 
+		/**
+		 * Checks the full line width and verifies that wrapping preserves the source text.
+		 */
+		@Test
+		@DisplayName("should wrap long prose within 120 columns without losing text")
+		void shouldWrapLongProseWithinColumnLimit() {
+			final String summary = "A summary describes a constraint and its behavior. ".repeat(8).stripTrailing();
+			final List<String> result = JavaDocSummarizer.formatJavaDoc(summary, TEST_CONSTRAINT_CLASS);
+			final List<String> prose = result.subList(1, result.size() - 3);
+
+			assertTrue(prose.size() > 1, "Expected the summary to span multiple lines");
+			for (final String line : prose) {
+				assertTrue(line.startsWith("\t * "));
+				assertTrue(line.replace("\t", "    ").length() <= 120, line);
+			}
+			assertEquals(summary, String.join(" ", prose.stream().map(line -> line.substring(4)).toList()));
+		}
+
+		/**
+		 * Checks that each prose line takes the next word whenever it fits after escaping and expanding tabs.
+		 */
+		@Test
+		@DisplayName("should fill the line through column 120 after escaping")
+		void shouldFillEachProseLineGreedily() {
+			final String firstToken = "a".repeat(108) + "\tbc";
+			final List<String> result =
+				JavaDocSummarizer.formatJavaDoc(firstToken + " */ ending.", TEST_CONSTRAINT_CLASS);
+
+			assertEquals(
+				List.of("\t * " + firstToken + " *", "\t * / ending."), result.subList(1, result.size() - 3)
+			);
+		}
+
+		/**
+		 * Checks double spaces at wraps both when the first space fits and when neither space fits.
+		 */
+		@Test
+		@DisplayName("should consume both spaces at each prose wrap")
+		void shouldConsumeDoubleSpacesAtWrapPoint() {
+			final String firstLine = "First word " + "a".repeat(101);
+			final String secondLine = "Second word " + "b".repeat(101);
+			final String lastLine = "The final words.";
+			final List<String> result = JavaDocSummarizer.formatJavaDoc(
+				firstLine + "  " + secondLine + "  " + lastLine, TEST_CONSTRAINT_CLASS
+			);
+
+			assertEquals(
+				List.of("\t * " + firstLine, "\t * " + secondLine, "\t * " + lastLine),
+				result.subList(1, result.size() - 3)
+			);
+		}
+
+		/**
+		 * Checks that spaces after a full line neither trail the prose nor create another prose line.
+		 */
+		@Test
+		@DisplayName("should discard spaces at the end of prose")
+		void shouldDiscardTrailingSpacesAfterFullProseLine() {
+			final String summary = "Last word " + "z".repeat(103);
+			final List<String> result = JavaDocSummarizer.formatJavaDoc(summary + "  ", TEST_CONSTRAINT_CLASS);
+
+			assertEquals(List.of("\t * " + summary), result.subList(1, result.size() - 3));
+		}
+
+		/**
+		 * Checks that wrapping preserves indentation, spacing and the full width of fenced examples.
+		 */
+		@Test
+		@DisplayName("should preserve overlong fenced code verbatim")
+		void shouldPreserveOverlongLinesInCodeBlock() {
+			final String code = "\tquery(" + "filterBy(), ".repeat(12) + "require())";
+			final List<String> result = JavaDocSummarizer.formatJavaDoc(
+				"```evitaql\n" + code + "\n```", TEST_CONSTRAINT_CLASS
+			);
+
+			assertEquals(
+				List.of("\t * ```evitaql", "\t * " + code, "\t * ```"), result.subList(1, result.size() - 3)
+			);
+		}
+
+		/**
+		 * Checks that an overlong token keeps its full text and occupies its own line.
+		 */
+		@Test
+		@DisplayName("should put an overlong token on its own line")
+		void shouldKeepOverlongTokenOnItsOwnLine() {
+			final String url = "https://example.com/" + "a".repeat(120);
+			final List<String> result =
+				JavaDocSummarizer.formatJavaDoc("See " + url + " for details.", TEST_CONSTRAINT_CLASS);
+
+			assertEquals(List.of("\t * See", "\t * " + url, "\t * for details."), result.subList(1, result.size() - 3));
+		}
+
 		@Test
 		@DisplayName("should preserve blank lines as empty comment lines")
 		void shouldPreserveBlankLinesAsEmptyComment() {

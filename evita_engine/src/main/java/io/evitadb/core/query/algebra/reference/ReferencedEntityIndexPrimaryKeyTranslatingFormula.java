@@ -27,6 +27,12 @@ import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.core.query.algebra.AbstractFormula;
 import io.evitadb.core.query.algebra.ChildrenDependentFormula;
 import io.evitadb.core.query.algebra.Formula;
+import io.evitadb.core.query.algebra.identity.IdentityExempt;
+import io.evitadb.core.query.algebra.identity.IdentityRecord;
+import io.evitadb.core.query.algebra.identity.IdentityToken;
+import io.evitadb.core.query.algebra.identity.KeyAccumulator;
+import io.evitadb.core.query.algebra.identity.TokenList;
+import io.evitadb.core.query.algebra.identity.TokenRole;
 import io.evitadb.dataType.Scope;
 import io.evitadb.index.GlobalEntityIndex;
 import io.evitadb.index.ReferencedTypeEntityIndex;
@@ -37,7 +43,6 @@ import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
-import net.openhft.hashing.LongHashFunction;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -80,15 +85,9 @@ public class ReferencedEntityIndexPrimaryKeyTranslatingFormula
 {
 
 	/**
-	 * Unique identifier of this formula used in {@link AbstractFormula#getClassId()} for hash computation.
+	 * Unique identifier of this formula used in {@link AbstractFormula#getClassId()} as the identity discriminator.
 	 */
 	private static final long CLASS_ID = 2738491562847195632L;
-	/**
-	 * Placeholder transactional id recorded for a scope whose GLOBAL index does not exist yet. It makes the
-	 * cache-invalidation hash (see {@link #includeAdditionalHash(LongHashFunction)}) change once the index is
-	 * created later, so a cached empty superset is not incorrectly reused when the referenced entity appears.
-	 */
-	private static final long INDEX_ABSENT_TRANSACTIONAL_ID = -1L;
 	/**
 	 * Error message thrown when {@link #getCloneWithInnerFormulas(Formula...)} receives more than one inner formula.
 	 */
@@ -98,19 +97,19 @@ public class ReferencedEntityIndexPrimaryKeyTranslatingFormula
 	 * scopes contribute, the union is built on first use and shared with clones; otherwise the supplier returns a
 	 * bitmap fixed at construction. The supplier is absent for an unmanaged target.
 	 */
+	@IdentityExempt(IdentityExempt.Reason.DERIVED)
 	@Nullable private final Supplier<Bitmap> referencedEntitySuperSet;
 	/**
-	 * Contains the transactional id of the {@link GlobalEntityIndex} of the referenced entity. Because we need to be
-	 * able to declare {@link #includeAdditionalHash(LongHashFunction)} before the {@link #computeInternal()} happens
-	 * we cannot use only the relevant transactional ids because we just don't know which will be relevant until we
-	 * compute the result of the delegate formula. That's why we use "catch-all" transactional id that changes everytime
-	 * anything in target entity type index changes.
+	 * Ordered global index versions used by the identity; zero denotes an absent scope index, preserving every
+	 * legal producer id, including minus one.
 	 */
-	private final long[] referencedEntityTypeSuperSetTransactionalIds;
+	@IdentityExempt(IdentityExempt.Reason.DECOMPOSED)
+	private final long[] referencedEntityTypeSuperSetIdentityIds;
 	/**
 	 * Target index that knows how to translate referenced entity primary keys into its own
 	 * primary keys.
 	 */
+	@IdentityExempt(IdentityExempt.Reason.DECOMPOSED)
 	private final ReferencedTypeEntityIndex referencedEntityTypeIndex;
 	/**
 	 * Worst-case estimate of the result cardinality that must be available before evaluation. The result
@@ -123,32 +122,39 @@ public class ReferencedEntityIndexPrimaryKeyTranslatingFormula
 	 * carries representative attribute values alongside the reference key - so taking the smaller of the two
 	 * counts can land below the true worst case.
 	 */
+	@IdentityExempt(IdentityExempt.Reason.STATE)
 	private final int worstCardinality;
 	/**
 	 * Optional expansion function that will expand the inner formula result before applying the translation.
 	 */
-	private final UnaryOperator<Bitmap> expansionFunction;
+	@IdentityExempt(IdentityExempt.Reason.DECOMPOSED)
+	@Nullable private final UnaryOperator<Bitmap> expansionFunction;
 
 	/**
-	 * Creates a formula with the superset supplier and eager hash inputs of an existing formula.
+	 * Internal constructor used by cloning and tests. The caller guarantees that the superset is a deterministic
+	 * function of the supplied global index versions. The identity records those versions instead of the bitmap.
 	 *
-	 * @param referencedEntitySuperSet supplier of the optional superset of referenced entity primary keys
-	 * @param referencedEntityTypeSuperSetTransactionalIds transactional ids and absent-index markers for hashing
-	 * @param referencedEntityTypeIndex target index for the translation
-	 * @param worstCardinality worst-case estimate of the result cardinality
-	 * @param expansionFunction function applied to the referenced entity primary keys before translation
-	 * @param innerFormula inner formula producing referenced entity primary keys
+	 * @param referencedEntitySuperSet               supplier for the managed target's primary-key superset,
+	 *                                               NULL for an unmanaged target
+	 * @param referencedEntityTypeSuperSetIdentityIds versions of the contributing {@link GlobalEntityIndex} instances
+	 *                                               in scope order, recorded in the detached identity; zero marks an
+	 *                                               absent scope index
+	 * @param referencedEntityTypeIndex              target index for the translation
+	 * @param worstCardinality                       worst-case estimate of the result cardinality
+	 * @param expansionFunction                      retained transformation before superset filtering and translation;
+	 *                                               null uses the inner bitmap unchanged
+	 * @param innerFormula                           inner formula producing referenced entity primary keys
 	 */
 	ReferencedEntityIndexPrimaryKeyTranslatingFormula(
 		@Nullable Supplier<Bitmap> referencedEntitySuperSet,
-		@Nonnull long[] referencedEntityTypeSuperSetTransactionalIds,
+		@Nonnull long[] referencedEntityTypeSuperSetIdentityIds,
 		@Nonnull ReferencedTypeEntityIndex referencedEntityTypeIndex,
 		int worstCardinality,
-		@Nonnull UnaryOperator<Bitmap> expansionFunction,
+		@Nullable UnaryOperator<Bitmap> expansionFunction,
 		@Nonnull Formula innerFormula
 	) {
 		this.referencedEntitySuperSet = referencedEntitySuperSet;
-		this.referencedEntityTypeSuperSetTransactionalIds = referencedEntityTypeSuperSetTransactionalIds;
+		this.referencedEntityTypeSuperSetIdentityIds = referencedEntityTypeSuperSetIdentityIds;
 		this.referencedEntityTypeIndex = referencedEntityTypeIndex;
 		this.worstCardinality = worstCardinality;
 		this.expansionFunction = expansionFunction;
@@ -160,7 +166,7 @@ public class ReferencedEntityIndexPrimaryKeyTranslatingFormula
 	 * inner formula and lazily maps them to primary keys of the referenced-type entity index.
 	 *
 	 * For a managed target, the constructor captures the global index transactional ids and primary-key bitmaps
-	 * from **all** scopes. The ids supply {@link #includeAdditionalHash(LongHashFunction)} during planning.
+	 * from **all** scopes. The detached identity records the versions in scope order.
 	 * Evaluation combines the captured bitmaps when multiple scopes contribute and there are partitions to
 	 * translate. A reference can point to an entity in a different scope, so the union spans all scopes.
 	 *
@@ -171,7 +177,8 @@ public class ReferencedEntityIndexPrimaryKeyTranslatingFormula
 	 * @param globalIndexLookup lookup of a {@link GlobalEntityIndex} for a target entity type and scope
 	 * @param referencedTypeEntityIndex target referenced-type entity index
 	 * @param innerFormula inner formula producing referenced entity primary keys
-	 * @param expansionFunction optional function applied to the referenced entity primary keys before translation
+	 * @param expansionFunction retained transformation applied before superset filtering and translation, or null
+	 *                          to use the inner bitmap unchanged
 	 */
 	public ReferencedEntityIndexPrimaryKeyTranslatingFormula(
 		@Nonnull ReferenceSchemaContract referenceSchema,
@@ -184,7 +191,7 @@ public class ReferencedEntityIndexPrimaryKeyTranslatingFormula
 	) {
 		if (isTargetManaged) {
 			final Scope[] allScopes = Scope.values();
-			final long[] transactionalIds = new long[allScopes.length];
+			final long[] identityIds = new long[allScopes.length];
 			final PersistentRoaringBitmap[] contributions = new PersistentRoaringBitmap[allScopes.length];
 			int contributionCount = 0;
 			for (int i = 0; i < allScopes.length; i++) {
@@ -192,11 +199,10 @@ public class ReferencedEntityIndexPrimaryKeyTranslatingFormula
 					.apply(targetEntityType, allScopes[i])
 					.orElse(null);
 				if (globalIndex == null) {
-					transactionalIds[i] = INDEX_ABSENT_TRANSACTIONAL_ID;
 					continue;
 				}
 				final Bitmap primaryKeys = globalIndex.getAllPrimaryKeys();
-				transactionalIds[i] = globalIndex.getId();
+				identityIds[i] = globalIndex.getId();
 				if (!primaryKeys.isEmpty()) {
 					// Unwrap the transactional view now. Inside a transaction later writes go to its layer and discard
 					// the cached merge rather than change it, so the captured keys stay intact; outside one this is
@@ -211,49 +217,25 @@ public class ReferencedEntityIndexPrimaryKeyTranslatingFormula
 					EmptyBitmap.INSTANCE : new BaseBitmap(contributions[0]);
 				this.referencedEntitySuperSet = () -> superset;
 			}
-			this.referencedEntityTypeSuperSetTransactionalIds = transactionalIds;
+			this.referencedEntityTypeSuperSetIdentityIds = identityIds;
 		} else {
 			this.referencedEntitySuperSet = null;
-			this.referencedEntityTypeSuperSetTransactionalIds = ArrayUtils.EMPTY_LONG_ARRAY;
+			this.referencedEntityTypeSuperSetIdentityIds = ArrayUtils.EMPTY_LONG_ARRAY;
 		}
 
-		this.expansionFunction = expansionFunction != null ? expansionFunction : UnaryOperator.identity();
+		this.expansionFunction = expansionFunction;
 		this.referencedEntityTypeIndex = referencedTypeEntityIndex;
 		this.worstCardinality = referencedTypeEntityIndex.size();
 		this.initFields(innerFormula);
 	}
 
-	/**
-	 * Includes a hash that ensures cache invalidation when any of the indices involved in the
-	 * translation changes. The hash uses the target {@link ReferencedTypeEntityIndex} id. For a managed target
-	 * it also includes each scope's {@link GlobalEntityIndex} id or absent-index marker.
-	 */
+	/** Captures the detached semantic inputs without evaluating the holder. */
+	@Nonnull
 	@Override
-	protected long includeAdditionalHash(@Nonnull LongHashFunction hashFunction) {
-		return this.referencedEntityTypeSuperSetTransactionalIds.length == 0 ?
-			hashFunction.hashLong(this.referencedEntityTypeIndex.getId()) :
-			hashFunction.hashLongs(
-				mergeArrays(
-					this.referencedEntityTypeSuperSetTransactionalIds,
-					this.referencedEntityTypeIndex.getId()
-				)
-			);
-	}
-
-	/**
-	 * Merges the given array of long values with an additional long value.
-	 * The method creates a new array, copies all elements of the input array,
-	 * and adds the new long value at the end.
-	 *
-	 * @param array the input array of long values to be merged; must not be null
-	 * @param anotherLong a long value to be added to the merged array
-	 * @return a new array containing all elements of the input array and the additional long value
-	 */
-	private static long[] mergeArrays(@Nonnull long[] array, long anotherLong) {
-		final long[] result = new long[array.length + 1];
-		System.arraycopy(array, 0, result, 0, array.length);
-		result[array.length] = anotherLong;
-		return result;
+	protected IdentityRecord identity() {
+		return new Identity(TokenList.ofProducerIds(this.referencedEntityTypeSuperSetIdentityIds, false),
+			new IdentityToken.ProducerId(this.referencedEntityTypeIndex.getId(), TokenRole.DIRECT),
+			this.expansionFunction == null ? null : IdentityToken.OPAQUE);
 	}
 
 	@Override
@@ -270,7 +252,9 @@ public class ReferencedEntityIndexPrimaryKeyTranslatingFormula
 	@Nonnull
 	@Override
 	protected Bitmap computeInternal() {
-		final Bitmap referencedEntityIds = this.expansionFunction.apply(this.innerFormulas[0].compute());
+		final Bitmap innerResult = this.innerFormulas[0].compute();
+		final Bitmap referencedEntityIds = this.expansionFunction == null ?
+			innerResult : this.expansionFunction.apply(innerResult);
 		if (referencedEntityIds.isEmpty() || this.referencedEntityTypeIndex.size() == 0) {
 			return EmptyBitmap.INSTANCE;
 		} else if (this.referencedEntitySuperSet == null) {
@@ -292,7 +276,7 @@ public class ReferencedEntityIndexPrimaryKeyTranslatingFormula
 		Assert.isTrue(innerFormulas.length == 1, ERROR_SINGLE_FORMULA_EXPECTED);
 		return new ReferencedEntityIndexPrimaryKeyTranslatingFormula(
 			this.referencedEntitySuperSet,
-			this.referencedEntityTypeSuperSetTransactionalIds,
+			this.referencedEntityTypeSuperSetIdentityIds,
 			this.referencedEntityTypeIndex,
 			this.worstCardinality,
 			this.expansionFunction,
@@ -314,6 +298,34 @@ public class ReferencedEntityIndexPrimaryKeyTranslatingFormula
 	@Override
 	public String toString() {
 		return "TRANSLATE TO REFERENCED ENTITY INDEX PRIMARY KEYS";
+	}
+
+	/**
+	 * Detached semantic inputs of the holder.
+	 *
+	 * @param referencedEntityTypeSuperSetTransactionalIds global index versions in scope order
+	 * @param referencedEntityTypeIndex target referenced-type index version
+	 * @param expansionFunction opaque expansion marker, absent without expansion
+	 * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
+	 */
+	public record Identity(
+		@Nonnull TokenList referencedEntityTypeSuperSetTransactionalIds,
+		@Nonnull IdentityToken referencedEntityTypeIndex,
+		@Nullable IdentityToken expansionFunction
+	) implements IdentityRecord {
+		/** Returns the holder's class identifier. */
+		@Override
+		public long classId() {
+			return CLASS_ID;
+		}
+
+		/** Includes every semantic input in the structural hash and retained weight. */
+		@Override
+		public void describeTo(@Nonnull KeyAccumulator accumulator) {
+			accumulator.add(this.referencedEntityTypeSuperSetTransactionalIds);
+			accumulator.add(this.referencedEntityTypeIndex);
+			accumulator.add(this.expansionFunction);
+		}
 	}
 
 	/**

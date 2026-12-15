@@ -31,6 +31,7 @@ package io.evitadb.externalApi.grpc.generated;
  * <pre>
  * Structure that holds one node of a complex (structured) associated data value's recursive tree.
  * A node is either a leaf primitive value, an array of child nodes, or a map of named child nodes.
+ * An item with no value set represents a null element at its position in an array.
  * </pre>
  *
  * Protobuf type {@code io.evitadb.externalApi.grpc.generated.GrpcDataItem}
@@ -444,6 +445,7 @@ private static final long serialVersionUID = 0L;
    * <pre>
    * Structure that holds one node of a complex (structured) associated data value's recursive tree.
    * A node is either a leaf primitive value, an array of child nodes, or a map of named child nodes.
+   * An item with no value set represents a null element at its position in an array.
    * </pre>
    *
    * Protobuf type {@code io.evitadb.externalApi.grpc.generated.GrpcDataItem}

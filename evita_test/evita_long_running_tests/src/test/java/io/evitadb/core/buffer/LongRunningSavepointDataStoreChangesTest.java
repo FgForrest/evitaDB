@@ -23,6 +23,7 @@
 
 package io.evitadb.core.buffer;
 
+import com.carrotsearch.hppc.cursors.LongObjectCursor;
 import io.evitadb.core.transaction.memory.AbstractSavepointFuzzTest;
 import io.evitadb.core.transaction.memory.TransactionalStateProducer;
 import com.carrotsearch.hppc.LongObjectMap;
@@ -160,7 +161,7 @@ class LongRunningSavepointDataStoreChangesTest extends AbstractSavepointFuzzTest
 			}
 			final List<Long> keys = new ArrayList<>();
 			for (final LongObjectMap<StoragePart> inner : trapped.values()) {
-				for (final com.carrotsearch.hppc.cursors.LongObjectCursor<StoragePart> cursor : inner) {
+				for (final LongObjectCursor<StoragePart> cursor : inner) {
 					keys.add(cursor.key);
 				}
 			}
@@ -327,7 +328,7 @@ class LongRunningSavepointDataStoreChangesTest extends AbstractSavepointFuzzTest
  * `.equals`-comparable snapshot of the two revertable fields of a {@link DataStoreChanges}.
  *
  * Declared at file scope rather than nested in the test class because it is that class's
- * {@link io.evitadb.core.transaction.memory.AbstractSavepointFuzzTest} type argument, and a class may not name its own
+ * {@link AbstractSavepointFuzzTest} type argument, and a class may not name its own
  * member type in its own `extends` clause.
  *
  * @param dirtyIndexKeys the sorted dirty-index key ids

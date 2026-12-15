@@ -194,7 +194,7 @@ public abstract class EntityPrices {
 	 * The result is read-only: the multi-price implementations hand out the array they hold, so writing into it
 	 * rewrites this holder.
 	 */
-	@Nullable
+	@Nonnull
 	public abstract PriceRecordContract[] getLowestPriceRecords();
 
 	/**

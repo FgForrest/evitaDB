@@ -29,7 +29,7 @@ import io.evitadb.externalApi.api.model.PropertyDescriptor;
 import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescriptor.nonNull;
 
 /**
- * Ancestor descriptor for objects related to a specific {@link io.evitadb.dataType.Scope}.
+ * Ancestor descriptor for objects related to a specific {@link Scope}.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2024
  */

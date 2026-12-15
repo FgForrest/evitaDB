@@ -33,7 +33,9 @@ import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.common.stream.ClosedStreamException;
 import com.linecorp.armeria.server.RequestTimeoutException;
 import com.linecorp.armeria.server.ServiceRequestContext;
+import graphql.ExceptionWhileDataFetching;
 import graphql.ExecutionInput;
+import graphql.ExecutionResult;
 import graphql.GraphQL;
 import graphql.GraphQLError;
 import graphql.schema.idl.RuntimeWiring;
@@ -77,14 +79,52 @@ import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Exercises the GraphQL field error and request metric produced when a fetcher is interrupted.
+ * Exercises the GraphQL field error and request metric produced when a fetcher fails.
  *
  * @author Jan Novotný, FG Forrest a.s. (c) 2026
  */
-@DisplayName("GraphQL data fetcher interruption")
+@DisplayName("GraphQL data fetcher errors")
 @Tag(GRAPHQL)
 @Tag(QUERY)
 class EvitaDataFetcherExceptionHandlerTest implements EvitaTestSupport {
+
+	/**
+	 * Preserves the resolver's original error and request status when there is no operation span.
+	 */
+	@Test
+	@DisplayName("Preserves a resolver argument error with no operation span")
+	void shouldPreserveResolverErrorWhenOperationHasNoTrace() {
+		final GraphQLInvalidArgumentException failure =
+			new GraphQLInvalidArgumentException("The product identifier must be supplied.");
+		final GraphQL graphQL = GraphQL.newGraphQL(new SchemaGenerator().makeExecutableSchema(
+			new SchemaParser().parse("type Query { product: String }"),
+			RuntimeWiring.newRuntimeWiring()
+				.type("Query", type -> type.dataFetcher("product", environment -> {
+					throw failure;
+				}))
+				.build()
+		)).defaultDataFetcherExceptionHandler(new EvitaDataFetcherExceptionHandler()).build();
+
+		final ExecutedEvent event = new ExecutedEvent(GraphQLInstanceType.DATA);
+		final ExecutionInput input = ExecutionInput.newExecutionInput("{ product }")
+			.graphQLContext(builder -> builder
+				.put(GraphQLContextKey.SERVICE_REQUEST_CONTEXT, liveContext())
+				.put(GraphQLContextKey.METRIC_EXECUTED_EVENT, event))
+			.build();
+
+		final ExecutionResult result = graphQL.execute(input);
+		assertEquals(1, result.getErrors().size());
+		final GraphQLError error = result.getErrors().getFirst();
+		if (error instanceof ExceptionWhileDataFetching fallbackError) {
+			fail("GraphQL used its fallback error handler", fallbackError.getException());
+		}
+		assertAll(
+			() -> assertEquals(failure.getPublicMessage(), error.getMessage()),
+			() -> assertEquals(List.of("product"), error.getPath()),
+			() -> assertEquals(failure.getErrorCode(), error.getExtensions().get("errorCode")),
+			() -> assertEquals(ResponseStatus.ERROR.name(), event.getResponseStatus())
+		);
+	}
 
 	/**
 	 * Competing mutations enter the real engine state lock and deliver its interruption to the GraphQL handler.

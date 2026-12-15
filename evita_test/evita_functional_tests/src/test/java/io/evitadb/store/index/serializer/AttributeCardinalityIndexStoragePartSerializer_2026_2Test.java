@@ -52,26 +52,18 @@ import static io.evitadb.test.TestTags.STORAGE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * Reads attribute cardinality counters in the formats releases 2026.2 and 2025.5 shipped through the composed Kryo
- * configuration, so each part reaches {@link AttributeCardinalityIndexStoragePartSerializer_2026_2} or
- * {@link AttributeCardinalityIndexStoragePartSerializer_2025_5} by the uid it carries.
- *
- * The shape both readers must survive: two counters of one record whose keys the release told apart — a
- * `DateTimeRange` open-ended at two offsets — and today's engine considers equal. Each counted a contribution to the
- * one index entry they now share, so they must be summed; keeping only the second makes the entry disappear when the
- * first contributor leaves while the second still holds it.
+ * Reads 2026.2 attribute cardinality counters through the production Kryo configuration.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
-@DisplayName("Attribute cardinality counters written by releases 2026.2 and 2025.5")
+@DisplayName("Attribute cardinality counters written by release 2026.2")
 @Tag(STORAGE)
 @Tag(INDEXING)
 @Tag(SERIALIZATION)
 class AttributeCardinalityIndexStoragePartSerializer_2026_2Test {
 	/** The serial-version-uid release 2026.2 shipped for `AttributeCardinalityIndexStoragePart`. */
 	private static final long RELEASE_2026_2_UID = -929865952179187357L;
-	/** The serial-version-uid release 2025.5 shipped for `AttributeCardinalityIndexStoragePart`. */
-	private static final long RELEASE_2025_5_UID = 6163295675316818632L;
+
 	/** The reference attribute under test. */
 	private static final AttributeIndexKey ATTRIBUTE_KEY = new AttributeIndexKey("brand", "validity", null);
 	/** The owning entity index. */
@@ -101,11 +93,8 @@ class AttributeCardinalityIndexStoragePartSerializer_2026_2Test {
 	}
 
 	/**
-	 * Writes a counter part in a released format: the uid, the header, for 2025.5 the eight-byte uid of the removed
-	 * cardinality-index serializer, the declared value type, then each key's value with no class of its own, its
-	 * record id and its count.
+	 * Writes a counter part in the 2026.2 format and decodes it with the production registry.
 	 *
-	 * @param uid           the uid to stamp
 	 * @param values        the key values, one per counter
 	 * @param recordIds     the record id of each counter
 	 * @param cardinalities the count of each counter
@@ -113,20 +102,16 @@ class AttributeCardinalityIndexStoragePartSerializer_2026_2Test {
 	 */
 	@Nonnull
 	private AttributeCardinalityIndexStoragePart read(
-		long uid,
 		@Nonnull Serializable[] values,
 		@Nonnull int[] recordIds,
 		@Nonnull int[] cardinalities
 	) {
 		final ByteArrayOutputStream os = new ByteArrayOutputStream(1_024);
 		try (final Output output = new Output(os, 1_024)) {
-			output.writeLong(uid);
+			output.writeLong(RELEASE_2026_2_UID);
 			output.writeInt(ENTITY_INDEX_PK);
 			output.writeVarLong(STORAGE_PART_PK, true);
 			output.writeVarInt(this.keyCompressor.getId(ATTRIBUTE_KEY), true);
-			if (uid == RELEASE_2025_5_UID) {
-				output.writeLong(0L);
-			}
 			this.kryo.writeClass(output, DateTimeRange.class);
 			output.writeVarInt(values.length, true);
 			for (int i = 0; i < values.length; i++) {
@@ -158,7 +143,6 @@ class AttributeCardinalityIndexStoragePartSerializer_2026_2Test {
 		@DisplayName("two counters of one record whose keys are equal today are summed")
 		void shouldSumCountersWhoseKeysAreEqualToday() {
 			final AttributeCardinalityIndexStoragePart part = read(
-				RELEASE_2026_2_UID,
 				new Serializable[]{UNTIL_PLUS_ONE, UNTIL_PLUS_TWO, LATER}, new int[]{5, 5, 5}, new int[]{1, 2, 1}
 			);
 
@@ -173,7 +157,6 @@ class AttributeCardinalityIndexStoragePartSerializer_2026_2Test {
 		@DisplayName("equal keys of different records stay separate counters")
 		void shouldKeepCountersOfDifferentRecordsApart() {
 			final AttributeCardinalityIndexStoragePart part = read(
-				RELEASE_2026_2_UID,
 				new Serializable[]{UNTIL_PLUS_ONE, UNTIL_PLUS_TWO}, new int[]{5, 6}, new int[]{1, 1}
 			);
 
@@ -187,24 +170,4 @@ class AttributeCardinalityIndexStoragePartSerializer_2026_2Test {
 		}
 	}
 
-	/** Tests counters written in the 2025.5 layout. */
-	@Nested
-	@DisplayName("the 2025.5 counter format")
-	class Format2025_5 {
-
-		/** Verifies counter contributions remain attributable after decoding. */
-		@Test
-		@DisplayName("two counters of one record whose keys are equal today are summed")
-		void shouldSumCountersWhoseKeysAreEqualToday() {
-			final AttributeCardinalityIndexStoragePart part = read(
-				RELEASE_2025_5_UID,
-				new Serializable[]{UNTIL_PLUS_ONE, UNTIL_PLUS_TWO}, new int[]{5, 5}, new int[]{1, 1}
-			);
-
-			assertEquals(
-				Map.of(new AttributeCardinalityKey(5, UNTIL_PLUS_ONE), 2),
-				part.getCardinalityIndex().getCardinalities()
-			);
-		}
-	}
 }

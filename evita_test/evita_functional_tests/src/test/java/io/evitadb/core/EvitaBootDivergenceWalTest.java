@@ -28,6 +28,7 @@ import io.evitadb.api.configuration.StorageOptions;
 import io.evitadb.api.configuration.TransactionOptions;
 import io.evitadb.api.requestResponse.mutation.EngineMutation;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
+import io.evitadb.api.requestResponse.schema.mutation.engine.CreateCatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.engine.MarkCatalogMissingMutation;
 import io.evitadb.api.requestResponse.schema.mutation.engine.RestoreCatalogSchemaMutation;
 import io.evitadb.core.engine.CatalogFolderReservation;
@@ -56,6 +57,8 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
+
 import org.junit.jupiter.api.Tag;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -340,8 +343,8 @@ class EvitaBootDivergenceWalTest implements EvitaTestSupport {
 		)) {
 			seed.appendWalAndStoreState(
 				version,
-				java.util.UUID.randomUUID(),
-				new io.evitadb.api.requestResponse.schema.mutation.engine.CreateCatalogSchemaMutation("seed"),
+				UUID.randomUUID(),
+				new CreateCatalogSchemaMutation("seed"),
 				txRef -> new EngineState<>(
 					PersistenceService.STORAGE_PROTOCOL_VERSION,
 					version,

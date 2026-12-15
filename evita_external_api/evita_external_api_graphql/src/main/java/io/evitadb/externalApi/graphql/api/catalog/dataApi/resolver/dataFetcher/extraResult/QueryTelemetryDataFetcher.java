@@ -38,7 +38,7 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Extracts the {@link io.evitadb.api.requestResponse.extraResult.QueryTelemetry} tree from the response's extra
+ * Extracts the {@link QueryTelemetry} tree from the response's extra
  * results and publishes it as the flat, pre-order list of nodes this API declares - see
  * {@link io.evitadb.externalApi.graphql.api.catalog.dataApi.model.extraResult.QueryTelemetryNodeDescriptor}.
  *

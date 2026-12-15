@@ -32,6 +32,7 @@ import io.evitadb.utils.Assert;
 import io.evitadb.utils.CertificateUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.util.io.pem.PemReader;
 
 import javax.annotation.Nonnull;
@@ -44,6 +45,7 @@ import java.nio.file.Path;
 import java.security.KeyFactory;
 import java.security.NoSuchAlgorithmException;
 import java.security.PrivateKey;
+import java.security.Security;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
@@ -69,8 +71,8 @@ public class CertificatesLoader {
 	private final CertificatePath certificatePath;
 
 	static {
-		java.security.Security.addProvider(
-			new org.bouncycastle.jce.provider.BouncyCastleProvider()
+		Security.addProvider(
+			new BouncyCastleProvider()
 		);
 	}
 

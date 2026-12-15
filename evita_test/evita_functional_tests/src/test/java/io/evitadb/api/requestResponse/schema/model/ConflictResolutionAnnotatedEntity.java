@@ -38,6 +38,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.io.Serializable;
+import java.math.BigDecimal;
 
 /**
  * Fixture for the class schema analyzer covering the conflict-resolution annotation elements: the entity-level
@@ -65,7 +66,7 @@ public class ConflictResolutionAnnotatedEntity {
 	private String inheritedCode;
 
 	@Attribute(name = "granularQuantity", conflictResolution = ConflictResolutionOverride.GRANULAR)
-	private java.math.BigDecimal granularQuantity;
+	private BigDecimal granularQuantity;
 
 	@Attribute(name = "entityPinnedName", conflictResolution = ConflictResolutionOverride.ENTITY)
 	private String entityPinnedName;

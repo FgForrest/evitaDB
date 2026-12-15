@@ -39,6 +39,7 @@ import io.evitadb.core.executor.ImmediateScheduledThreadPoolExecutor;
 import io.evitadb.core.executor.ObservableExecutorService;
 import io.evitadb.core.executor.Scheduler;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.spi.store.catalog.shared.model.LogRecordReference;
 import io.evitadb.spi.store.engine.EnginePersistenceService;
 import io.evitadb.spi.store.engine.model.CatalogFolderBinding;
 import io.evitadb.spi.store.engine.model.CatalogFolderId;
@@ -117,7 +118,7 @@ class EngineTransactionManagerForwardReplayTest implements EvitaTestSupport {
 	 */
 	@Nonnull
 	private static ExpandedEngineState wrapAsExpanded(@Nonnull EngineState<?> engineState) {
-		@SuppressWarnings({"rawtypes", "unchecked"}) final EngineState<io.evitadb.spi.store.catalog.shared.model.LogRecordReference> typedState =
+		@SuppressWarnings({"rawtypes", "unchecked"}) final EngineState<LogRecordReference> typedState =
 			(EngineState) engineState;
 		return ExpandedEngineState.create(typedState, Collections.emptyMap());
 	}

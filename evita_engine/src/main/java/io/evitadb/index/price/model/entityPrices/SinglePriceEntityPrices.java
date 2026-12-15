@@ -78,7 +78,7 @@ class SinglePriceEntityPrices extends EntityPrices {
 		this.internalPriceId = priceRecord == null ? 0 : priceRecord.internalPriceId();
 	}
 
-	@Nullable
+	@Nonnull
 	@Override
 	public PriceRecordContract[] getLowestPriceRecords() {
 		return this.price == null ? NO_PRICES : new PriceRecordContract[] {this.price};

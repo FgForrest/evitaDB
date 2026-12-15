@@ -36,6 +36,7 @@ import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.EvolutionMode;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.EvitaDataTypes;
+import io.evitadb.utils.Assert;
 import io.evitadb.utils.NumberUtils;
 import io.evitadb.utils.ReflectionLookup;
 import one.edee.oss.proxycian.CurriedMethodContextInvocationHandler;
@@ -54,6 +55,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Collection;
 import java.util.Currency;
 import java.util.Iterator;
@@ -566,7 +568,7 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 	@Nullable
 	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removeAllPrices(
 		@Nonnull Class<?> returnType,
-		@Nonnull Class<?> itemType,
+		@Nullable Class<?> itemType,
 		@Nonnull Class<?> proxyClass,
 		@Nonnull Price priceAnnotation
 	) {
@@ -666,27 +668,41 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 	}
 
 	/**
-	 * Creates invocation handler for removing multiple existing prices by matching their currency or price list.
+	 * Creates an invocation handler for bulk price removal and validates boxed price IDs before scanning prices.
 	 *
-	 * @param method     method that is being classified
-	 * @param returnType method return type for recognizing builder pattern
+	 * @param method method that is being classified
+	 * @param returnType method return type for recognizing the builder pattern
+	 * @param itemType return element type when returning a collection or array
 	 * @param proxyClass proxy class
-	 * @return invocation handler
+	 * @param priceAnnotation annotation describing a fixed price list, if present
+	 * @return invocation handler, or null when the editor method signature is unsupported
 	 */
 	@Nullable
 	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removeMultiplePrices(
 		@Nonnull Method method,
 		@Nonnull Class<?> returnType,
-		@Nonnull Class<?> itemType,
+		@Nullable Class<?> itemType,
 		@Nonnull Class<?> proxyClass,
 		@Nonnull Price priceAnnotation
 	) {
-		final BiPredicate<Object[], PriceContract> removalPredicate = createPredicateForArguments(method, priceAnnotation);
+		final BitSet boxedPriceIdParameters = new BitSet(method.getParameterCount());
+		final BiPredicate<Object[], PriceContract> removalPredicate =
+			createPredicateForArguments(method, priceAnnotation, boxedPriceIdParameters);
 		if (removalPredicate == null) {
 			return null;
-		} else {
-			return removeAllMatchingPrices(returnType, itemType, proxyClass, removalPredicate);
 		}
+		final CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removalHandler =
+			removeAllMatchingPrices(returnType, itemType, proxyClass, removalPredicate);
+		if (removalHandler == null || boxedPriceIdParameters.isEmpty()) {
+			return removalHandler;
+		}
+		return (proxy, theMethod, args, theState, invokeSuper) -> {
+			for (int index = boxedPriceIdParameters.nextSetBit(0); index >= 0;
+			     index = boxedPriceIdParameters.nextSetBit(index + 1)) {
+				Assert.notNull(args[index], "Price ID must not be null!");
+			}
+			return removalHandler.invoke(proxy, theMethod, args, theState, invokeSuper);
+		};
 	}
 
 	/**
@@ -695,12 +711,12 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 	 * @param returnType       method return type for recognizing builder pattern
 	 * @param proxyClass       proxy class
 	 * @param removalPredicate the predicate that matches the prices to be removed
-	 * @return invocation handler
+	 * @return invocation handler, or `null` if the return type is unsupported
 	 */
-	@Nonnull
+	@Nullable
 	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removeAllMatchingPrices(
 		@Nonnull Class<?> returnType,
-		@Nonnull Class<?> itemType,
+		@Nullable Class<?> itemType,
 		@Nonnull Class<?> proxyClass,
 		@Nonnull BiPredicate<Object[], PriceContract> removalPredicate
 	) {
@@ -944,15 +960,18 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 	}
 
 	/**
-	 * Creates function that extracts price list and / or currency from method arguments (or both).
+	 * Creates a predicate that matches prices against the arguments of a bulk removal method.
 	 *
 	 * @param method method that is being classified
-	 * @return function that extracts price list and / or currency from method arguments (or both)
+	 * @param priceAnnotation annotation describing a fixed price list, if present
+	 * @param boxedPriceIdParameters receives the positions of price ID parameters that can be null
+	 * @return predicate matching the specified price criteria, or null for unsupported parameters
 	 */
 	@Nullable
 	private static BiPredicate<Object[], PriceContract> createPredicateForArguments(
 		@Nonnull Method method,
-		@Nonnull Price priceAnnotation
+		@Nonnull Price priceAnnotation,
+		@Nonnull BitSet boxedPriceIdParameters
 	) {
 		final String fixedPriceList = priceAnnotation.priceList();
 		BiPredicate<Object[], PriceContract> removalPredicate = fixedPriceList.isBlank() ?
@@ -963,10 +982,16 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 			final int argumentIndex = i;
 			if (NumberUtils.isIntConvertibleNumber(parameter.getType())) {
 				switch (parameter.getName()) {
-					case "id" ->
-						removalPredicate = removalPredicate.and((args, price) -> price.priceId() == EvitaDataTypes.toTargetType((Serializable) args[argumentIndex], int.class));
-					case "priceId" ->
-						removalPredicate = removalPredicate.and((args, price) -> price.priceId() == EvitaDataTypes.toTargetType((Serializable) args[argumentIndex], int.class));
+					case "id", "priceId" -> {
+						if (!parameter.getType().isPrimitive()) {
+							boxedPriceIdParameters.set(argumentIndex);
+						}
+						removalPredicate = removalPredicate.and((args, price) ->
+							price.priceId() == EvitaDataTypes.toTargetType(
+								(Serializable) args[argumentIndex], int.class
+							)
+						);
+					}
 					default -> {
 						return null;
 					}

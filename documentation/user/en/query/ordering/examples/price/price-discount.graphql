@@ -23,11 +23,11 @@
           priceWithoutTax
           priceWithTax
           taxRate
-        }
-        basic: price(priceList: "basic") {
-          priceWithoutTax
-          priceWithTax
-          taxRate
+          basic: accompanyingPrice(priceLists: ["basic"]) {
+            priceWithoutTax
+            priceWithTax
+            taxRate
+          }
         }
       }
     }

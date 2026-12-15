@@ -826,7 +826,7 @@ public class EvitaDataTypes {
 	 * - {@link ShortNumberRange} → {@link Short}
 	 * - {@link IntegerNumberRange} → {@link Integer}
 	 * - {@link LongNumberRange} → {@link Long}
-	 * - {@link BigDecimalNumberRange} → {@link java.math.BigDecimal}
+	 * - {@link BigDecimalNumberRange} → {@link BigDecimal}
 	 *
 	 * @param plainType the plain attribute type (e.g. {@link IntegerNumberRange})
 	 * @return the matching inner numeric type, or `null` for non-range / non-numeric-range inputs

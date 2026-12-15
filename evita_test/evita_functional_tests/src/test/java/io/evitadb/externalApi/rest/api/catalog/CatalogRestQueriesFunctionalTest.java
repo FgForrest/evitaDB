@@ -41,6 +41,7 @@ import io.evitadb.test.extension.DataCarrier;
 import io.evitadb.test.tester.RestOpenApiAssertions;
 import io.evitadb.test.tester.RestTester;
 import io.evitadb.test.tester.RestTester.Request;
+import org.hamcrest.Matchers;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
@@ -248,7 +249,7 @@ class CatalogRestQueriesFunctionalTest extends RestEndpointFunctionalTest {
 			.httpMethod(Request.METHOD_PUT)
 			.executeAndThen()
 			.statusCode(405)
-			.header("Allow", org.hamcrest.Matchers.equalTo("OPTIONS, GET"));
+			.header("Allow", Matchers.equalTo("OPTIONS, GET"));
 	}
 
 	@Test

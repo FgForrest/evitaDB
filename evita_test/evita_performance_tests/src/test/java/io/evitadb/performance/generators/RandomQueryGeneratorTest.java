@@ -23,18 +23,32 @@
 
 package io.evitadb.performance.generators;
 
+import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.QueryUtils;
+import io.evitadb.api.query.filter.AttributeBetween;
+import io.evitadb.api.query.filter.AttributeEquals;
+import io.evitadb.api.query.filter.AttributeInSet;
 import io.evitadb.api.query.require.AttributeHistogram;
+import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;
+import io.evitadb.api.requestResponse.schema.dto.AttributeSchema;
+import io.evitadb.dataType.DateTimeRange;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import javax.annotation.Nonnull;
+import java.io.Serializable;
+import java.time.OffsetDateTime;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.attributeIsNotNull;
@@ -169,5 +183,88 @@ class RandomQueryGeneratorTest implements RandomQueryGenerator {
 		final Set<String> missing = new LinkedHashSet<>(candidates);
 		missing.removeAll(seen);
 		return missing;
+	}
+
+	/**
+	 * Covers attribute filters generated from a single candidate with recorded values.
+	 */
+	@Nested
+	@DisplayName("Attribute filters")
+	class AttributeFilterTest {
+
+		/**
+		 * Verifies that string attributes can generate a set membership filter.
+		 */
+		@Test
+		@DisplayName("generates a set membership filter for strings")
+		void shouldGenerateInSetForStringAttribute() {
+			assertTrue(
+				this.generatesFilter("code", "sample", AttributeInSet.class::isInstance),
+				"expected a set membership filter for a string attribute"
+			);
+		}
+
+		/**
+		 * Verifies that boolean attributes can be compared with false.
+		 */
+		@Test
+		@DisplayName("generates an equality filter for false")
+		void shouldGenerateEqualsFalseForBooleanAttribute() {
+			assertTrue(
+				this.generatesFilter(
+					"active", Boolean.FALSE,
+					filter -> filter instanceof AttributeEquals equals &&
+						Boolean.FALSE.equals(equals.getAttributeValue())
+				),
+				"expected an equality filter with false for a boolean attribute"
+			);
+		}
+
+		/**
+		 * Verifies that date-time range attributes can generate a between filter.
+		 */
+		@Test
+		@DisplayName("generates a between filter for date-time ranges")
+		void shouldGenerateBetweenForDateTimeRangeAttribute() {
+			final DateTimeRange range = DateTimeRange.between(
+				OffsetDateTime.parse("2026-01-01T00:00:00Z"),
+				OffsetDateTime.parse("2026-01-02T00:00:00Z")
+			);
+			assertTrue(
+				this.generatesFilter("validity", range, AttributeBetween.class::isInstance),
+				"expected a between filter for a date-time range attribute"
+			);
+		}
+
+		/**
+		 * Checks a fixed sequence of draws for a filter generated from the supplied attribute statistics.
+		 *
+		 * @param attributeName the name of the only candidate attribute
+		 * @param sampleValue   an observed value that establishes the attribute type and statistics
+		 * @param matches       identifies the expected filter
+		 * @return whether the expected filter appeared within the draw limit
+		 */
+		private boolean generatesFilter(
+			@Nonnull String attributeName,
+			@Nonnull Serializable sampleValue,
+			@Nonnull Predicate<FilterConstraint> matches
+		) {
+			final AttributeStatistics statistics = new AttributeStatistics(
+				AttributeSchema._internalBuild(
+					attributeName, sampleValue.getClass(), false, ConflictResolutionOverride.INHERITED
+				)
+			);
+			final Random random = new Random(42);
+			statistics.updateValue(sampleValue, random);
+			final Map<String, AttributeStatistics> attributes = Map.of(attributeName, statistics);
+			for (int i = 0; i < DRAWS; i++) {
+				final FilterConstraint filter =
+					RandomQueryGeneratorTest.this.createRandomAttributeFilterBy(random, Locale.ROOT, attributes);
+				if (matches.test(filter)) {
+					return true;
+				}
+			}
+			return false;
+		}
 	}
 }

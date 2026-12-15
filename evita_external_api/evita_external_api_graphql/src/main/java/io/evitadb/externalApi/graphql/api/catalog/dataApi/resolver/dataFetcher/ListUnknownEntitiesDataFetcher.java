@@ -33,7 +33,9 @@ import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.HeadConstraint;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.RequireConstraint;
+import io.evitadb.api.query.filter.And;
 import io.evitadb.api.query.filter.FilterBy;
+import io.evitadb.api.query.filter.Or;
 import io.evitadb.api.query.head.Head;
 import io.evitadb.api.query.head.Label;
 import io.evitadb.api.query.require.EntityContentRequire;
@@ -227,7 +229,7 @@ public class ListUnknownEntitiesDataFetcher implements DataFetcher<DataFetcherRe
         filterConstraints.add(scope(arguments.scopes()));
         filterConstraints.add(buildAttributeFilterContainer(arguments));
 
-        return filterBy(filterConstraints.toArray(FilterConstraint[]::new));
+		return new FilterBy(filterConstraints.toArray(FilterConstraint[]::new));
     }
 
     @Nonnull
@@ -242,9 +244,9 @@ public class ListUnknownEntitiesDataFetcher implements DataFetcher<DataFetcherRe
 
         final FilterConstraint composition;
         if (arguments.join() == QueryHeaderArgumentsJoinType.AND) {
-            composition = and(attributeConstraints.toArray(FilterConstraint[]::new));
+			composition = new And(attributeConstraints.toArray(FilterConstraint[]::new));
         } else if (arguments.join() == QueryHeaderArgumentsJoinType.OR) {
-            composition = or(attributeConstraints.toArray(FilterConstraint[]::new));
+			composition = new Or(attributeConstraints.toArray(FilterConstraint[]::new));
         } else {
             throw new GraphQLInternalError("Unsupported join type `" + arguments.join() + "`.");
         }
@@ -271,9 +273,7 @@ public class ListUnknownEntitiesDataFetcher implements DataFetcher<DataFetcherRe
             requireConstraints.add(strip(0, arguments.limit()));
         }
 
-        return require(
-            requireConstraints.toArray(RequireConstraint[]::new)
-        );
+		return new Require(requireConstraints.toArray(RequireConstraint[]::new));
     }
 
     @Nonnull

@@ -103,7 +103,9 @@ public class PriceInPriceListsTranslator extends AbstractPriceRelatedConstraintT
 			} else {
 				return new EntityFilteringFormula(
 					"price in price lists filter",
-					createCatalogWidePriceFilter(filterByVisitor, priceLists, currency, null)
+					createCatalogWidePriceFilter(
+						filterByVisitor, priceLists, currency, null, PricePredicate.ALL_CONTRACT_FILTER
+					)
 				);
 			}
 		}

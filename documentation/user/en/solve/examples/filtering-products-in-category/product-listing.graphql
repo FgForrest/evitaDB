@@ -44,17 +44,17 @@
             withCurrency: true
           )
           taxRate
-        }
-        reference: price(priceList: "reference") {
-          priceWithoutTax(
-            formatted: true
-            withCurrency: true
-          )
-          priceWithTax(
-            formatted: true
-            withCurrency: true
-          )
-          taxRate
+          reference: accompanyingPrice(priceLists: ["reference"]) {
+            priceWithoutTax(
+              formatted: true
+              withCurrency: true
+            )
+            priceWithTax(
+              formatted: true
+              withCurrency: true
+            )
+            taxRate
+          }
         }
         stocks {
           referencedPrimaryKey

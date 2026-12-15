@@ -145,171 +145,160 @@ public final class GrpcAttributeSchemaMutations {
       "\n\"GrpcAttributeSchemaMutations.proto\022%io" +
       ".evitadb.externalApi.grpc.generated\032\030Grp" +
       "cEvitaDataTypes.proto\032\017GrpcEnums.proto\032\036" +
-      "google/protobuf/wrappers.proto\"\362\007\n!GrpcC" +
+      "google/protobuf/wrappers.proto\"\234\007\n!GrpcC" +
       "reateAttributeSchemaMutation\022\014\n\004name\030\001 \001" +
       "(\t\0221\n\013description\030\002 \001(\0132\034.google.protobu" +
       "f.StringValue\0227\n\021deprecationNotice\030\003 \001(\013" +
-      "2\034.google.protobuf.StringValue\022V\n\006unique" +
-      "\030\004 \001(\0162B.io.evitadb.externalApi.grpc.gen" +
-      "erated.GrpcAttributeUniquenessTypeB\002\030\001\022\026" +
-      "\n\nfilterable\030\005 \001(\010B\002\030\001\022\024\n\010sortable\030\006 \001(\010" +
-      "B\002\030\001\022\021\n\tlocalized\030\007 \001(\010\022\020\n\010nullable\030\010 \001(" +
-      "\010\022\026\n\016representative\030\t \001(\010\022F\n\004type\030\n \001(\0162" +
-      "8.io.evitadb.externalApi.grpc.generated." +
-      "GrpcEvitaDataType\022\034\n\024indexedDecimalPlace" +
-      "s\030\013 \001(\005\022K\n\014defaultValue\030\014 \001(\01325.io.evita" +
-      "db.externalApi.grpc.generated.GrpcEvitaV" +
-      "alue\022`\n\016uniqueInScopes\030\r \003(\0132H.io.evitad" +
-      "b.externalApi.grpc.generated.GrpcScopedA" +
-      "ttributeUniquenessType\022R\n\022filterableInSc" +
-      "opes\030\016 \003(\01626.io.evitadb.externalApi.grpc" +
-      ".generated.GrpcEntityScope\022P\n\020sortableIn" +
-      "Scopes\030\017 \003(\01626.io.evitadb.externalApi.gr" +
-      "pc.generated.GrpcEntityScope\022i\n\032conflict" +
-      "ResolutionOverride\030\020 \001(\0162E.io.evitadb.ex" +
-      "ternalApi.grpc.generated.GrpcConflictRes" +
-      "olutionOverride\022j\n\024acceleratorsInScopes\030" +
-      "\021 \003(\0132L.io.evitadb.externalApi.grpc.gene" +
-      "rated.GrpcScopedAttributeFilterAccelerat" +
-      "ors\"\316\t\n\'GrpcCreateGlobalAttributeSchemaM" +
-      "utation\022\014\n\004name\030\001 \001(\t\0221\n\013description\030\002 \001" +
-      "(\0132\034.google.protobuf.StringValue\0227\n\021depr" +
-      "ecationNotice\030\003 \001(\0132\034.google.protobuf.St" +
-      "ringValue\022V\n\006unique\030\004 \001(\0162B.io.evitadb.e" +
-      "xternalApi.grpc.generated.GrpcAttributeU" +
-      "niquenessTypeB\002\030\001\022d\n\016uniqueGlobally\030\005 \001(" +
-      "\0162H.io.evitadb.externalApi.grpc.generate" +
-      "d.GrpcGlobalAttributeUniquenessTypeB\002\030\001\022" +
-      "\026\n\nfilterable\030\006 \001(\010B\002\030\001\022\024\n\010sortable\030\007 \001(" +
-      "\010B\002\030\001\022\021\n\tlocalized\030\010 \001(\010\022\020\n\010nullable\030\t \001" +
-      "(\010\022\026\n\016representative\030\n \001(\010\022F\n\004type\030\013 \001(\016" +
-      "28.io.evitadb.externalApi.grpc.generated" +
-      ".GrpcEvitaDataType\022\034\n\024indexedDecimalPlac" +
-      "es\030\014 \001(\005\022K\n\014defaultValue\030\r \001(\01325.io.evit" +
-      "adb.externalApi.grpc.generated.GrpcEvita" +
-      "Value\022`\n\016uniqueInScopes\030\016 \003(\0132H.io.evita" +
-      "db.externalApi.grpc.generated.GrpcScoped" +
-      "AttributeUniquenessType\022n\n\026uniqueGloball" +
-      "yInScopes\030\017 \003(\0132N.io.evitadb.externalApi" +
-      ".grpc.generated.GrpcScopedGlobalAttribut" +
-      "eUniquenessType\022R\n\022filterableInScopes\030\020 " +
-      "\003(\01626.io.evitadb.externalApi.grpc.genera" +
-      "ted.GrpcEntityScope\022P\n\020sortableInScopes\030" +
-      "\021 \003(\01626.io.evitadb.externalApi.grpc.gene" +
-      "rated.GrpcEntityScope\022i\n\032conflictResolut" +
-      "ionOverride\030\022 \001(\0162E.io.evitadb.externalA" +
-      "pi.grpc.generated.GrpcConflictResolution" +
-      "Override\022j\n\024acceleratorsInScopes\030\023 \003(\0132L" +
-      ".io.evitadb.externalApi.grpc.generated.G" +
-      "rpcScopedAttributeFilterAccelerators\"\212\001\n" +
-      "-GrpcModifyAttributeSchemaDefaultValueMu" +
-      "tation\022\014\n\004name\030\001 \001(\t\022K\n\014defaultValue\030\002 \001" +
-      "(\01325.io.evitadb.externalApi.grpc.generat" +
-      "ed.GrpcEvitaValue\"{\n2GrpcModifyAttribute" +
-      "SchemaDeprecationNoticeMutation\022\014\n\004name\030" +
-      "\001 \001(\t\0227\n\021deprecationNotice\030\002 \001(\0132\034.googl" +
-      "e.protobuf.StringValue\"o\n,GrpcModifyAttr" +
-      "ibuteSchemaDescriptionMutation\022\014\n\004name\030\001" +
-      " \001(\t\0221\n\013description\030\002 \001(\0132\034.google.proto" +
-      "buf.StringValue\"F\n%GrpcModifyAttributeSc" +
-      "hemaNameMutation\022\014\n\004name\030\001 \001(\t\022\017\n\007newNam" +
-      "e\030\002 \001(\t\"\233\001\n%GrpcModifyAttributeSchemaTyp" +
-      "eMutation\022\014\n\004name\030\001 \001(\t\022F\n\004type\030\002 \001(\01628." +
-      "io.evitadb.externalApi.grpc.generated.Gr" +
-      "pcEvitaDataType\022\034\n\024indexedDecimalPlaces\030" +
-      "\003 \001(\005\"1\n!GrpcRemoveAttributeSchemaMutati" +
-      "on\022\014\n\004name\030\001 \001(\t\"\244\001\n(GrpcSetAttributeSch" +
-      "emaFilterableMutation\022\014\n\004name\030\001 \001(\t\022\026\n\nf" +
-      "ilterable\030\002 \001(\010B\002\030\001\022R\n\022filterableInScope" +
-      "s\030\003 \003(\01626.io.evitadb.externalApi.grpc.ge" +
-      "nerated.GrpcEntityScope\"\245\001\n)GrpcSetAttri" +
-      "buteSchemaAcceleratedMutation\022\014\n\004name\030\001 " +
-      "\001(\t\022j\n\024acceleratorsInScopes\030\002 \003(\0132L.io.e" +
-      "vitadb.externalApi.grpc.generated.GrpcSc" +
-      "opedAttributeFilterAccelerators\"\222\002\n,Grpc" +
-      "SetAttributeSchemaGloballyUniqueMutation" +
-      "\022\014\n\004name\030\001 \001(\t\022d\n\016uniqueGlobally\030\002 \001(\0162H" +
-      ".io.evitadb.externalApi.grpc.generated.G" +
-      "rpcGlobalAttributeUniquenessTypeB\002\030\001\022n\n\026" +
-      "uniqueGloballyInScopes\030\017 \003(\0132N.io.evitad" +
-      "b.externalApi.grpc.generated.GrpcScopedG" +
-      "lobalAttributeUniquenessType\"J\n\'GrpcSetA" +
-      "ttributeSchemaLocalizedMutation\022\014\n\004name\030" +
-      "\001 \001(\t\022\021\n\tlocalized\030\002 \001(\010\"H\n&GrpcSetAttri" +
-      "buteSchemaNullableMutation\022\014\n\004name\030\001 \001(\t" +
-      "\022\020\n\010nullable\030\002 \001(\010\"\263\001\n8GrpcSetAttributeS" +
-      "chemaConflictResolutionOverrideMutation\022" +
-      "\014\n\004name\030\001 \001(\t\022i\n\032conflictResolutionOverr" +
-      "ide\030\002 \001(\0162E.io.evitadb.externalApi.grpc." +
-      "generated.GrpcConflictResolutionOverride" +
-      "\"T\n,GrpcSetAttributeSchemaRepresentative" +
-      "Mutation\022\014\n\004name\030\001 \001(\t\022\026\n\016representative" +
-      "\030\002 \001(\010\"\236\001\n&GrpcSetAttributeSchemaSortabl" +
-      "eMutation\022\014\n\004name\030\001 \001(\t\022\024\n\010sortable\030\002 \001(" +
-      "\010B\002\030\001\022P\n\020sortableInScopes\030\003 \003(\01626.io.evi" +
-      "tadb.externalApi.grpc.generated.GrpcEnti" +
-      "tyScope\"\356\001\n$GrpcSetAttributeSchemaUnique" +
-      "Mutation\022\014\n\004name\030\001 \001(\t\022V\n\006unique\030\002 \001(\0162B" +
-      ".io.evitadb.externalApi.grpc.generated.G" +
-      "rpcAttributeUniquenessTypeB\002\030\001\022`\n\016unique" +
+      "2\034.google.protobuf.StringValue\022\021\n\tlocali" +
+      "zed\030\007 \001(\010\022\020\n\010nullable\030\010 \001(\010\022\026\n\016represent" +
+      "ative\030\t \001(\010\022F\n\004type\030\n \001(\01628.io.evitadb.e" +
+      "xternalApi.grpc.generated.GrpcEvitaDataT" +
+      "ype\022\034\n\024indexedDecimalPlaces\030\013 \001(\005\022K\n\014def" +
+      "aultValue\030\014 \001(\01325.io.evitadb.externalApi" +
+      ".grpc.generated.GrpcEvitaValue\022`\n\016unique" +
       "InScopes\030\r \003(\0132H.io.evitadb.externalApi." +
       "grpc.generated.GrpcScopedAttributeUnique" +
-      "nessType\"4\n$GrpcUseGlobalAttributeSchema" +
-      "Mutation\022\014\n\004name\030\001 \001(\t\"\315\020\n\033GrpcAttribute" +
-      "SchemaMutation\022q\n\035createAttributeSchemaM" +
-      "utation\030\003 \001(\0132H.io.evitadb.externalApi.g" +
-      "rpc.generated.GrpcCreateAttributeSchemaM" +
-      "utationH\000\022\211\001\n)modifyAttributeSchemaDefau" +
-      "ltValueMutation\030\004 \001(\0132T.io.evitadb.exter" +
-      "nalApi.grpc.generated.GrpcModifyAttribut" +
-      "eSchemaDefaultValueMutationH\000\022\223\001\n.modify" +
-      "AttributeSchemaDeprecationNoticeMutation" +
-      "\030\005 \001(\0132Y.io.evitadb.externalApi.grpc.gen" +
-      "erated.GrpcModifyAttributeSchemaDeprecat" +
-      "ionNoticeMutationH\000\022\207\001\n(modifyAttributeS" +
-      "chemaDescriptionMutation\030\006 \001(\0132S.io.evit" +
-      "adb.externalApi.grpc.generated.GrpcModif" +
-      "yAttributeSchemaDescriptionMutationH\000\022y\n" +
-      "!modifyAttributeSchemaNameMutation\030\007 \001(\013" +
-      "2L.io.evitadb.externalApi.grpc.generated" +
-      ".GrpcModifyAttributeSchemaNameMutationH\000" +
-      "\022y\n!modifyAttributeSchemaTypeMutation\030\010 " +
-      "\001(\0132L.io.evitadb.externalApi.grpc.genera" +
-      "ted.GrpcModifyAttributeSchemaTypeMutatio" +
-      "nH\000\022q\n\035removeAttributeSchemaMutation\030\t \001" +
-      "(\0132H.io.evitadb.externalApi.grpc.generat" +
-      "ed.GrpcRemoveAttributeSchemaMutationH\000\022\177" +
-      "\n$setAttributeSchemaFilterableMutation\030\n" +
-      " \001(\0132O.io.evitadb.externalApi.grpc.gener" +
-      "ated.GrpcSetAttributeSchemaFilterableMut" +
-      "ationH\000\022}\n#setAttributeSchemaLocalizedMu" +
-      "tation\030\013 \001(\0132N.io.evitadb.externalApi.gr" +
-      "pc.generated.GrpcSetAttributeSchemaLocal" +
-      "izedMutationH\000\022{\n\"setAttributeSchemaNull" +
-      "ableMutation\030\014 \001(\0132M.io.evitadb.external" +
-      "Api.grpc.generated.GrpcSetAttributeSchem" +
-      "aNullableMutationH\000\022\207\001\n(setAttributeSche" +
-      "maRepresentativeMutation\030\r \001(\0132S.io.evit" +
-      "adb.externalApi.grpc.generated.GrpcSetAt" +
-      "tributeSchemaRepresentativeMutationH\000\022{\n" +
-      "\"setAttributeSchemaSortableMutation\030\016 \001(" +
-      "\0132M.io.evitadb.externalApi.grpc.generate" +
-      "d.GrpcSetAttributeSchemaSortableMutation" +
-      "H\000\022w\n setAttributeSchemaUniqueMutation\030\017" +
-      " \001(\0132K.io.evitadb.externalApi.grpc.gener" +
-      "ated.GrpcSetAttributeSchemaUniqueMutatio" +
-      "nH\000\022w\n useGlobalAttributeSchemaMutation\030" +
-      "\020 \001(\0132K.io.evitadb.externalApi.grpc.gene" +
-      "rated.GrpcUseGlobalAttributeSchemaMutati" +
-      "onH\000\022\237\001\n4setAttributeSchemaConflictResol" +
-      "utionOverrideMutation\030\021 \001(\0132_.io.evitadb" +
-      ".externalApi.grpc.generated.GrpcSetAttri" +
-      "buteSchemaConflictResolutionOverrideMuta" +
-      "tionH\000\022\201\001\n%setAttributeSchemaAccelerated" +
-      "Mutation\030\022 \001(\0132P.io.evitadb.externalApi." +
-      "grpc.generated.GrpcSetAttributeSchemaAcc" +
-      "eleratedMutationH\000B\n\n\010mutationB\014P\001\252\002\007Evi" +
-      "taDBb\006proto3"
+      "nessType\022R\n\022filterableInScopes\030\016 \003(\01626.i" +
+      "o.evitadb.externalApi.grpc.generated.Grp" +
+      "cEntityScope\022P\n\020sortableInScopes\030\017 \003(\01626" +
+      ".io.evitadb.externalApi.grpc.generated.G" +
+      "rpcEntityScope\022i\n\032conflictResolutionOver" +
+      "ride\030\020 \001(\0162E.io.evitadb.externalApi.grpc" +
+      ".generated.GrpcConflictResolutionOverrid" +
+      "e\022j\n\024acceleratorsInScopes\030\021 \003(\0132L.io.evi" +
+      "tadb.externalApi.grpc.generated.GrpcScop" +
+      "edAttributeFilterAcceleratorsJ\004\010\004\020\005J\004\010\005\020" +
+      "\006J\004\010\006\020\007R\006uniqueR\nfilterableR\010sortable\"\250\010" +
+      "\n\'GrpcCreateGlobalAttributeSchemaMutatio" +
+      "n\022\014\n\004name\030\001 \001(\t\0221\n\013description\030\002 \001(\0132\034.g" +
+      "oogle.protobuf.StringValue\0227\n\021deprecatio" +
+      "nNotice\030\003 \001(\0132\034.google.protobuf.StringVa" +
+      "lue\022\021\n\tlocalized\030\010 \001(\010\022\020\n\010nullable\030\t \001(\010" +
+      "\022\026\n\016representative\030\n \001(\010\022F\n\004type\030\013 \001(\01628" +
+      ".io.evitadb.externalApi.grpc.generated.G" +
+      "rpcEvitaDataType\022\034\n\024indexedDecimalPlaces" +
+      "\030\014 \001(\005\022K\n\014defaultValue\030\r \001(\01325.io.evitad" +
+      "b.externalApi.grpc.generated.GrpcEvitaVa" +
+      "lue\022`\n\016uniqueInScopes\030\016 \003(\0132H.io.evitadb" +
+      ".externalApi.grpc.generated.GrpcScopedAt" +
+      "tributeUniquenessType\022n\n\026uniqueGloballyI" +
+      "nScopes\030\017 \003(\0132N.io.evitadb.externalApi.g" +
+      "rpc.generated.GrpcScopedGlobalAttributeU" +
+      "niquenessType\022R\n\022filterableInScopes\030\020 \003(" +
+      "\01626.io.evitadb.externalApi.grpc.generate" +
+      "d.GrpcEntityScope\022P\n\020sortableInScopes\030\021 " +
+      "\003(\01626.io.evitadb.externalApi.grpc.genera" +
+      "ted.GrpcEntityScope\022i\n\032conflictResolutio" +
+      "nOverride\030\022 \001(\0162E.io.evitadb.externalApi" +
+      ".grpc.generated.GrpcConflictResolutionOv" +
+      "erride\022j\n\024acceleratorsInScopes\030\023 \003(\0132L.i" +
+      "o.evitadb.externalApi.grpc.generated.Grp" +
+      "cScopedAttributeFilterAcceleratorsJ\004\010\004\020\005" +
+      "J\004\010\005\020\006J\004\010\006\020\007J\004\010\007\020\010R\006uniqueR\016uniqueGlobal" +
+      "lyR\nfilterableR\010sortable\"\212\001\n-GrpcModifyA" +
+      "ttributeSchemaDefaultValueMutation\022\014\n\004na" +
+      "me\030\001 \001(\t\022K\n\014defaultValue\030\002 \001(\01325.io.evit" +
+      "adb.externalApi.grpc.generated.GrpcEvita" +
+      "Value\"{\n2GrpcModifyAttributeSchemaDeprec" +
+      "ationNoticeMutation\022\014\n\004name\030\001 \001(\t\0227\n\021dep" +
+      "recationNotice\030\002 \001(\0132\034.google.protobuf.S" +
+      "tringValue\"o\n,GrpcModifyAttributeSchemaD" +
+      "escriptionMutation\022\014\n\004name\030\001 \001(\t\0221\n\013desc" +
+      "ription\030\002 \001(\0132\034.google.protobuf.StringVa" +
+      "lue\"F\n%GrpcModifyAttributeSchemaNameMuta" +
+      "tion\022\014\n\004name\030\001 \001(\t\022\017\n\007newName\030\002 \001(\t\"\233\001\n%" +
+      "GrpcModifyAttributeSchemaTypeMutation\022\014\n" +
+      "\004name\030\001 \001(\t\022F\n\004type\030\002 \001(\01628.io.evitadb.e" +
+      "xternalApi.grpc.generated.GrpcEvitaDataT" +
+      "ype\022\034\n\024indexedDecimalPlaces\030\003 \001(\005\"1\n!Grp" +
+      "cRemoveAttributeSchemaMutation\022\014\n\004name\030\001" +
+      " \001(\t\"\236\001\n(GrpcSetAttributeSchemaFilterabl" +
+      "eMutation\022\014\n\004name\030\001 \001(\t\022R\n\022filterableInS" +
+      "copes\030\003 \003(\01626.io.evitadb.externalApi.grp" +
+      "c.generated.GrpcEntityScopeJ\004\010\002\020\003R\nfilte" +
+      "rable\"\245\001\n)GrpcSetAttributeSchemaAccelera" +
+      "tedMutation\022\014\n\004name\030\001 \001(\t\022j\n\024accelerator" +
+      "sInScopes\030\002 \003(\0132L.io.evitadb.externalApi" +
+      ".grpc.generated.GrpcScopedAttributeFilte" +
+      "rAccelerators\"\302\001\n,GrpcSetAttributeSchema" +
+      "GloballyUniqueMutation\022\014\n\004name\030\001 \001(\t\022n\n\026" +
+      "uniqueGloballyInScopes\030\017 \003(\0132N.io.evitad" +
+      "b.externalApi.grpc.generated.GrpcScopedG" +
+      "lobalAttributeUniquenessTypeJ\004\010\002\020\003R\016uniq" +
+      "ueGlobally\"J\n\'GrpcSetAttributeSchemaLoca" +
+      "lizedMutation\022\014\n\004name\030\001 \001(\t\022\021\n\tlocalized" +
+      "\030\002 \001(\010\"H\n&GrpcSetAttributeSchemaNullable" +
+      "Mutation\022\014\n\004name\030\001 \001(\t\022\020\n\010nullable\030\002 \001(\010" +
+      "\"\263\001\n8GrpcSetAttributeSchemaConflictResol" +
+      "utionOverrideMutation\022\014\n\004name\030\001 \001(\t\022i\n\032c" +
+      "onflictResolutionOverride\030\002 \001(\0162E.io.evi" +
+      "tadb.externalApi.grpc.generated.GrpcConf" +
+      "lictResolutionOverride\"T\n,GrpcSetAttribu" +
+      "teSchemaRepresentativeMutation\022\014\n\004name\030\001" +
+      " \001(\t\022\026\n\016representative\030\002 \001(\010\"\230\001\n&GrpcSet" +
+      "AttributeSchemaSortableMutation\022\014\n\004name\030" +
+      "\001 \001(\t\022P\n\020sortableInScopes\030\003 \003(\01626.io.evi" +
+      "tadb.externalApi.grpc.generated.GrpcEnti" +
+      "tyScopeJ\004\010\002\020\003R\010sortable\"\244\001\n$GrpcSetAttri" +
+      "buteSchemaUniqueMutation\022\014\n\004name\030\001 \001(\t\022`" +
+      "\n\016uniqueInScopes\030\r \003(\0132H.io.evitadb.exte" +
+      "rnalApi.grpc.generated.GrpcScopedAttribu" +
+      "teUniquenessTypeJ\004\010\002\020\003R\006unique\"4\n$GrpcUs" +
+      "eGlobalAttributeSchemaMutation\022\014\n\004name\030\001" +
+      " \001(\t\"\315\020\n\033GrpcAttributeSchemaMutation\022q\n\035" +
+      "createAttributeSchemaMutation\030\003 \001(\0132H.io" +
+      ".evitadb.externalApi.grpc.generated.Grpc" +
+      "CreateAttributeSchemaMutationH\000\022\211\001\n)modi" +
+      "fyAttributeSchemaDefaultValueMutation\030\004 " +
+      "\001(\0132T.io.evitadb.externalApi.grpc.genera" +
+      "ted.GrpcModifyAttributeSchemaDefaultValu" +
+      "eMutationH\000\022\223\001\n.modifyAttributeSchemaDep" +
+      "recationNoticeMutation\030\005 \001(\0132Y.io.evitad" +
+      "b.externalApi.grpc.generated.GrpcModifyA" +
+      "ttributeSchemaDeprecationNoticeMutationH" +
+      "\000\022\207\001\n(modifyAttributeSchemaDescriptionMu" +
+      "tation\030\006 \001(\0132S.io.evitadb.externalApi.gr" +
+      "pc.generated.GrpcModifyAttributeSchemaDe" +
+      "scriptionMutationH\000\022y\n!modifyAttributeSc" +
+      "hemaNameMutation\030\007 \001(\0132L.io.evitadb.exte" +
+      "rnalApi.grpc.generated.GrpcModifyAttribu" +
+      "teSchemaNameMutationH\000\022y\n!modifyAttribut" +
+      "eSchemaTypeMutation\030\010 \001(\0132L.io.evitadb.e" +
+      "xternalApi.grpc.generated.GrpcModifyAttr" +
+      "ibuteSchemaTypeMutationH\000\022q\n\035removeAttri" +
+      "buteSchemaMutation\030\t \001(\0132H.io.evitadb.ex" +
+      "ternalApi.grpc.generated.GrpcRemoveAttri" +
+      "buteSchemaMutationH\000\022\177\n$setAttributeSche" +
+      "maFilterableMutation\030\n \001(\0132O.io.evitadb." +
+      "externalApi.grpc.generated.GrpcSetAttrib" +
+      "uteSchemaFilterableMutationH\000\022}\n#setAttr" +
+      "ibuteSchemaLocalizedMutation\030\013 \001(\0132N.io." +
+      "evitadb.externalApi.grpc.generated.GrpcS" +
+      "etAttributeSchemaLocalizedMutationH\000\022{\n\"" +
+      "setAttributeSchemaNullableMutation\030\014 \001(\013" +
+      "2M.io.evitadb.externalApi.grpc.generated" +
+      ".GrpcSetAttributeSchemaNullableMutationH" +
+      "\000\022\207\001\n(setAttributeSchemaRepresentativeMu" +
+      "tation\030\r \001(\0132S.io.evitadb.externalApi.gr" +
+      "pc.generated.GrpcSetAttributeSchemaRepre" +
+      "sentativeMutationH\000\022{\n\"setAttributeSchem" +
+      "aSortableMutation\030\016 \001(\0132M.io.evitadb.ext" +
+      "ernalApi.grpc.generated.GrpcSetAttribute" +
+      "SchemaSortableMutationH\000\022w\n setAttribute" +
+      "SchemaUniqueMutation\030\017 \001(\0132K.io.evitadb." +
+      "externalApi.grpc.generated.GrpcSetAttrib" +
+      "uteSchemaUniqueMutationH\000\022w\n useGlobalAt" +
+      "tributeSchemaMutation\030\020 \001(\0132K.io.evitadb" +
+      ".externalApi.grpc.generated.GrpcUseGloba" +
+      "lAttributeSchemaMutationH\000\022\237\001\n4setAttrib" +
+      "uteSchemaConflictResolutionOverrideMutat" +
+      "ion\030\021 \001(\0132_.io.evitadb.externalApi.grpc." +
+      "generated.GrpcSetAttributeSchemaConflict" +
+      "ResolutionOverrideMutationH\000\022\201\001\n%setAttr" +
+      "ibuteSchemaAcceleratedMutation\030\022 \001(\0132P.i" +
+      "o.evitadb.externalApi.grpc.generated.Grp" +
+      "cSetAttributeSchemaAcceleratedMutationH\000" +
+      "B\n\n\010mutationB\014P\001\252\002\007EvitaDBb\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -323,13 +312,13 @@ public final class GrpcAttributeSchemaMutations {
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcCreateAttributeSchemaMutation_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcCreateAttributeSchemaMutation_descriptor,
-        new java.lang.String[] { "Name", "Description", "DeprecationNotice", "Unique", "Filterable", "Sortable", "Localized", "Nullable", "Representative", "Type", "IndexedDecimalPlaces", "DefaultValue", "UniqueInScopes", "FilterableInScopes", "SortableInScopes", "ConflictResolutionOverride", "AcceleratorsInScopes", });
+        new java.lang.String[] { "Name", "Description", "DeprecationNotice", "Localized", "Nullable", "Representative", "Type", "IndexedDecimalPlaces", "DefaultValue", "UniqueInScopes", "FilterableInScopes", "SortableInScopes", "ConflictResolutionOverride", "AcceleratorsInScopes", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcCreateGlobalAttributeSchemaMutation_descriptor =
       getDescriptor().getMessageTypes().get(1);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcCreateGlobalAttributeSchemaMutation_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcCreateGlobalAttributeSchemaMutation_descriptor,
-        new java.lang.String[] { "Name", "Description", "DeprecationNotice", "Unique", "UniqueGlobally", "Filterable", "Sortable", "Localized", "Nullable", "Representative", "Type", "IndexedDecimalPlaces", "DefaultValue", "UniqueInScopes", "UniqueGloballyInScopes", "FilterableInScopes", "SortableInScopes", "ConflictResolutionOverride", "AcceleratorsInScopes", });
+        new java.lang.String[] { "Name", "Description", "DeprecationNotice", "Localized", "Nullable", "Representative", "Type", "IndexedDecimalPlaces", "DefaultValue", "UniqueInScopes", "UniqueGloballyInScopes", "FilterableInScopes", "SortableInScopes", "ConflictResolutionOverride", "AcceleratorsInScopes", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcModifyAttributeSchemaDefaultValueMutation_descriptor =
       getDescriptor().getMessageTypes().get(2);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcModifyAttributeSchemaDefaultValueMutation_fieldAccessorTable = new
@@ -371,7 +360,7 @@ public final class GrpcAttributeSchemaMutations {
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcSetAttributeSchemaFilterableMutation_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcSetAttributeSchemaFilterableMutation_descriptor,
-        new java.lang.String[] { "Name", "Filterable", "FilterableInScopes", });
+        new java.lang.String[] { "Name", "FilterableInScopes", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcSetAttributeSchemaAcceleratedMutation_descriptor =
       getDescriptor().getMessageTypes().get(9);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcSetAttributeSchemaAcceleratedMutation_fieldAccessorTable = new
@@ -383,7 +372,7 @@ public final class GrpcAttributeSchemaMutations {
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcSetAttributeSchemaGloballyUniqueMutation_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcSetAttributeSchemaGloballyUniqueMutation_descriptor,
-        new java.lang.String[] { "Name", "UniqueGlobally", "UniqueGloballyInScopes", });
+        new java.lang.String[] { "Name", "UniqueGloballyInScopes", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcSetAttributeSchemaLocalizedMutation_descriptor =
       getDescriptor().getMessageTypes().get(11);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcSetAttributeSchemaLocalizedMutation_fieldAccessorTable = new
@@ -413,13 +402,13 @@ public final class GrpcAttributeSchemaMutations {
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcSetAttributeSchemaSortableMutation_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcSetAttributeSchemaSortableMutation_descriptor,
-        new java.lang.String[] { "Name", "Sortable", "SortableInScopes", });
+        new java.lang.String[] { "Name", "SortableInScopes", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcSetAttributeSchemaUniqueMutation_descriptor =
       getDescriptor().getMessageTypes().get(16);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcSetAttributeSchemaUniqueMutation_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcSetAttributeSchemaUniqueMutation_descriptor,
-        new java.lang.String[] { "Name", "Unique", "UniqueInScopes", });
+        new java.lang.String[] { "Name", "UniqueInScopes", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcUseGlobalAttributeSchemaMutation_descriptor =
       getDescriptor().getMessageTypes().get(17);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcUseGlobalAttributeSchemaMutation_fieldAccessorTable = new

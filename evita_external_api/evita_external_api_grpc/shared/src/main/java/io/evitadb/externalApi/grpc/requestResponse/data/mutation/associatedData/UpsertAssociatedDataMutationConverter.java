@@ -26,9 +26,7 @@ package io.evitadb.externalApi.grpc.requestResponse.data.mutation.associatedData
 import io.evitadb.api.requestResponse.data.AssociatedDataContract.AssociatedDataKey;
 import io.evitadb.api.requestResponse.data.mutation.associatedData.UpsertAssociatedDataMutation;
 import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
-import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter.AssociatedDataForm;
 import io.evitadb.externalApi.grpc.generated.GrpcUpsertAssociatedDataMutation;
-import io.evitadb.utils.VersionUtils;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 
@@ -61,9 +59,7 @@ public class UpsertAssociatedDataMutationConverter extends AssociatedDataMutatio
 			.setAssociatedDataName(mutation.getAssociatedDataKey().associatedDataName())
 			.setAssociatedDataValue(
 				EvitaDataTypesConverter.toGrpcEvitaAssociatedDataValue(
-					mutation.getAssociatedDataValue(),
-					getClientVersion().map(it -> VersionUtils.isAtLeast(it, 2025, 4)).orElse(false) ?
-						AssociatedDataForm.STRUCTURED_VALUE : AssociatedDataForm.JSON
+					mutation.getAssociatedDataValue()
 				)
 			);
 

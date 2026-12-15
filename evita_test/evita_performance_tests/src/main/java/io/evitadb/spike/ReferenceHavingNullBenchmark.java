@@ -254,16 +254,16 @@ public class ReferenceHavingNullBenchmark {
 		/**
 		 * Most frequent value of `a` over all rows, the operand of `EQUALS`.
 		 */
-		Serializable nullAttributeTopValue;
+		@Nullable Serializable nullAttributeTopValue;
 		/**
 		 * Most frequent value of `b` over the rows lacking `a`, the operand of `NULL_AND_EQUALS`; null when no such
 		 * row carries `b` or no `b` was named.
 		 */
-		Serializable secondAttributeTopValue;
+		@Nullable Serializable secondAttributeTopValue;
 		/**
 		 * Most frequent value of `n` over the owners holding a row that lacks `a`; null when no `n` was named.
 		 */
-		Serializable narrowingTopValue;
+		@Nullable Serializable narrowingTopValue;
 
 		/**
 		 * Opens the catalog, validates the fixture, walks every owner body to build the oracle and prints the

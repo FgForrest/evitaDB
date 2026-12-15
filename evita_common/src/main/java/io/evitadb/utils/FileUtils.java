@@ -51,6 +51,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
+import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 /**
@@ -423,11 +424,11 @@ public class FileUtils {
 						var zipFilePath = directory.relativize(path).toString();
 						if (Files.isDirectory(path)) {
 							if (!zipFilePath.isEmpty()) {
-								zipOutputStream.putNextEntry(new java.util.zip.ZipEntry(zipFilePath + "/"));
+								zipOutputStream.putNextEntry(new ZipEntry(zipFilePath + "/"));
 								zipOutputStream.closeEntry();
 							}
 						} else {
-							zipOutputStream.putNextEntry(new java.util.zip.ZipEntry(zipFilePath));
+							zipOutputStream.putNextEntry(new ZipEntry(zipFilePath));
 							Files.copy(path, zipOutputStream);
 							zipOutputStream.closeEntry();
 						}

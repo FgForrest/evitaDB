@@ -196,7 +196,7 @@ public class ListEntitiesDataFetcher implements DataFetcher<DataFetcherResult<Li
         );
     }
 
-    @Nonnull
+	@Nullable
     private Require buildRequire(@Nonnull DataFetchingEnvironment environment,
                                  @Nonnull Arguments arguments,
                                  @Nullable FilterBy filterBy) {

@@ -75,7 +75,7 @@ import static org.mockito.Mockito.mockStatic;
  * service lands on is decided purely by whether its lambda returns a value and whether it completes synchronously,
  * neither of which says anything about whether client context is wanted. evitaDB's own services reach this class
  * exclusively through the {@link Runnable} variant, so instrumenting only the
- * {@link java.util.function.Supplier} one would leave every real call site without context while looking correct.
+ * {@link Supplier} one would leave every real call site without context while looking correct.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */

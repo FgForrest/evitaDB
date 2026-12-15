@@ -57,7 +57,7 @@ import java.util.stream.Collectors;
  * The bundle keeps a mapping of {@link RepresentativeReferenceKey} to an internal reference primary key
  * and supports two operational modes:
  *
- * - Non‑duplicate mode: only a single reference for the given {@link io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey}
+ * - Non‑duplicate mode: only a single reference for the given {@link ReferenceKey}
  * may exist. Keys are stored without representative attributes. Methods: {@link #upsertNonDuplicateReference(ReferenceContract)}
  * and {@link #removeNonDuplicateReference(ReferenceContract)}.
  * - Duplicate mode: multiple references with the same reference name and referenced primary key may coexist,
@@ -68,15 +68,15 @@ import java.util.stream.Collectors;
  * Transition from non‑duplicate to duplicate mode is handled by {@link #convertToDuplicateReference(ReferenceContract, ReferenceContract)}.
  * It lazily initializes {@link #representativeAttributeDefinition} from the reference schema and rewrites the
  * previously inserted non‑duplicate item to its representative form. Duplicates can be discarded via
- * {@link #discardDuplicates(io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey)} which resets the
+ * {@link #discardDuplicates(ReferenceKey)} which resets the
  * bundle back to non‑duplicate mode.
  *
- * The class is intentionally minimal and allocation‑aware; it uses a specialized {@link io.evitadb.dataType.map.LazyHashMap}
+ * The class is intentionally minimal and allocation‑aware; it uses a specialized {@link LazyHashMap}
  * for small maps and postpones computation of the representative attribute definition until absolutely necessary.
  *
  * This helper is package‑private API for builders; it performs strict validations and never uses exceptions
- * as control‑flow. When invariants are broken, it throws {@link io.evitadb.exception.GenericEvitaInternalError} or
- * {@link io.evitadb.api.exception.InvalidMutationException} with descriptive messages.
+ * as control‑flow. When invariants are broken, it throws {@link GenericEvitaInternalError} or
+ * {@link InvalidMutationException} with descriptive messages.
  *
  * Thread‑safety: this class is not thread‑safe.
  *

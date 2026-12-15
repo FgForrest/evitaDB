@@ -61,7 +61,6 @@ import java.util.Set;
 import java.util.function.Function;
 
 import static io.evitadb.api.query.QueryConstraints.entityLocaleEquals;
-import static io.evitadb.api.query.QueryConstraints.filterBy;
 import static io.evitadb.core.query.filter.FilterByVisitor.createFormulaForTheFilter;
 import static java.util.Optional.ofNullable;
 
@@ -313,7 +312,7 @@ public class HierarchyWithinTranslator extends AbstractHierarchyTranslator<Hiera
 		// a parent filter naming the locale itself needs no copy of it
 		final boolean parentNamesLocale = QueryUtils.resolveLocale(parentFilter) != null;
 		return parentNamesLocale || locale == null ?
-			filterBy(parentFilter) : filterBy(parentFilter, entityLocaleEquals(locale));
+			new FilterBy(parentFilter) : new FilterBy(parentFilter, entityLocaleEquals(locale));
 	}
 
 	/**

@@ -45,6 +45,7 @@ import org.junit.jupiter.api.Test;
 import javax.annotation.Nonnull;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -119,7 +120,7 @@ class RestoreCatalogFromServerFileTest implements EvitaTestSupport {
 	 * consume or delete every one they created.
 	 */
 	private void assertNoArchiveLeftInWorkDirectory() throws IOException {
-		try (Stream<java.nio.file.Path> files = Files.list(this.paths.work())) {
+		try (Stream<Path> files = Files.list(this.paths.work())) {
 			final List<String> archives = files
 				.map(it -> it.getFileName().toString())
 				.filter(it -> it.endsWith(".zip"))

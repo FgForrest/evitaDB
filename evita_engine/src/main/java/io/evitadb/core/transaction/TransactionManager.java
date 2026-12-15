@@ -212,7 +212,7 @@ public class TransactionManager implements Closeable {
 	 */
 	private final SubmissionPublisher<ConflictResolutionAndWalAppendingTransactionTask> transactionalPipeline;
 	/**
-	 * Change observer that is used to notify all registered {@link io.evitadb.api.requestResponse.cdc.ChangeCapturePublisher} about changes in the
+	 * Change observer that is used to notify all registered {@link ChangeCapturePublisher} about changes in the
 	 * catalog.
 	 */
 	@Getter private final ChangeCatalogObserverContract changeObserver;

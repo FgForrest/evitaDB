@@ -32,6 +32,7 @@ import io.evitadb.api.query.OrderConstraint;
 import io.evitadb.api.query.QueryConstraints;
 import io.evitadb.api.query.QueryUtils;
 import io.evitadb.api.query.RequireConstraint;
+import io.evitadb.api.query.filter.And;
 import io.evitadb.api.query.filter.FacetHaving;
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.filter.HierarchyFilterConstraint;
@@ -134,9 +135,9 @@ import static java.util.Optional.ofNullable;
  * before dispatching nested `histogramStatistics` children.
  *
  * **Processing scope stack** — the `scope` deque tracks contextual metadata (current requirement, active
- * {@link io.evitadb.dataType.Scope}s, reference schema, entity schema) that changes as the visitor descends into
+ * {@link Scope}s, reference schema, entity schema) that changes as the visitor descends into
  * nested containers. Translators push a new {@link ProcessingScope} via
- * {@link #executeInContext(RequireConstraint, java.util.function.Supplier, java.util.function.Supplier, java.util.function.Supplier)}
+ * {@link #executeInContext(RequireConstraint, Supplier, Supplier, Supplier)}
  * and pop it automatically on return. The root scope is initialised with the query's own active scopes and
  * null schemas (top-level, no reference context).
  *
@@ -218,7 +219,7 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 	 */
 	@Nullable private SeparateEntityContentRequireContainer outermostSeparateEntityContent;
 	/**
-	 * Performance shortcut: caches the last producer returned by {@link #findExistingProducer(Class, java.util.function.Predicate)}.
+	 * Performance shortcut: caches the last producer returned by {@link #findExistingProducer(Class, Predicate)}.
 	 * Avoids a full linear scan of {@link #extraResultProducers} when multiple translators ask for the same producer
 	 * during a single planning pass (the common case: reference-summary translator registers the producer, then histogram
 	 * child translators look it up immediately after).
@@ -680,7 +681,7 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 	 */
 	@Nonnull
 	private static FilterConstraint combine(@Nonnull FilterConstraint[] children) {
-		return children.length == 1 ? children[0] : and(children);
+		return children.length == 1 ? children[0] : new And(children);
 	}
 
 	/**
@@ -771,14 +772,7 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 		return new DeferredFormula(
 			new FormulaWrapper(
 				formula,
-				(executionContext, inner) -> {
-					try {
-						executionContext.pushStep(QueryPhase.EXECUTION_FILTER_NESTED_QUERY, stepDescriptionSupplier);
-						return inner.compute();
-					} finally {
-						executionContext.popStep();
-					}
-				}
+				stepDescriptionSupplier
 			)
 		);
 	}
@@ -900,7 +894,7 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 
 	/**
 	 * Pushes a new {@link ProcessingScope} onto the scope stack for the duration of `lambda`, then pops it
-	 * in a `finally` block. The new scope inherits the active {@link io.evitadb.dataType.Scope} set from the
+	 * in a `finally` block. The new scope inherits the active {@link Scope} set from the
 	 * enclosing scope and overrides the reference and entity schema suppliers so that translators running inside
 	 * the lambda see the correct schema context.
 	 *
