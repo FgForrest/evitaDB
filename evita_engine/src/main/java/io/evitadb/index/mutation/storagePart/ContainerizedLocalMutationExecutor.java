@@ -221,6 +221,11 @@ public final class ContainerizedLocalMutationExecutor
 	 */
 	@Nullable private List<PriceKey> touchedPriceKeys;
 	/**
+	 * Reference names recorded by {@link #updateReferences} when an insert is applied.
+	 * The set is allocated on the first insert and retained across all batches of this executor's write.
+	 */
+	@Nullable private Set<String> insertedReferenceNames;
+	/**
 	 * Targets of duplicate-allowing references written by this upsert, including its implicit local mutations.
 	 */
 	@Nullable private Map<String, IntHashSet> touchedDuplicateReferenceTargets;
@@ -4328,36 +4333,12 @@ public final class ContainerizedLocalMutationExecutor
 	}
 
 	/**
-	 * Verifies the cardinality constraints of references as defined in the entity schema.
-	 * Ensures that each reference complies with its respective cardinality requirements. If any violations are found,
-	 * a {@link ReferenceCardinalityViolatedException} is thrown with details of the violations.
-	 *
-	 * The verification is a single run-length scan of the reference array that allocates nothing unless a violation
-	 * is actually found. A plain scan is sufficient because {@link ReferencesStoragePart#getReferences()} is always
-	 * sorted by {@link ReferenceContract#FULL_COMPARATOR} - i.e. by reference name, then referenced primary key and
-	 * finally by internal primary key. The invariant is asserted in
-	 * {@link ReferencesStoragePart#assignMissingIdsAndSort()} and re-established by re-sorting the array after each
-	 * modification of the container. It implies that:
-	 *
-	 * - references sharing the same name form a single contiguous run, so the number of references of a particular
-	 *   name is a mere length of that run and needs no auxiliary map,
-	 * - references sharing the same key are adjacent within such run, so duplicates are recognized by comparing the
-	 *   examined key with the head of the currently examined cluster of equal keys.
-	 *
-	 * **Reference key equality invariant:** {@link ReferenceKey#equals(Object)} takes the internal primary key into
-	 * account only when it is known (positive) on both compared sides, and is therefore not transitive for a mixture
-	 * of keys with known and unknown internal primary keys. This method never observes such a mixture - it is called
-	 * from {@link #verifyConsistency()}, which runs only after {@link #finishLocalMutationExecutionPhase()} assigned
-	 * terminal (positive) internal primary keys to all the references of the container, so all the keys examined here
-	 * are in uniform - known - form and the equality degenerates to a plain comparison of all three key components.
-	 * The examined key is nevertheless compared against the cluster head and not against its immediate predecessor,
-	 * since that is what reproduces the "first key wins as the canonical one" grouping of the hash map this scan
-	 * replaced, should the uniformity invariant ever weaken.
+	 * Checks the minimum for every declared reference. For names that received an insert, a scan of the sorted
+	 * reference array counts live rows by name for upper limits and by target for forbidden duplicates.
 	 *
 	 * @param referencesStorageContainer An optional container holding the current state of references associated
 	 *                                   with an entity. Can be null if there are no references to validate.
-	 * @throws ReferenceCardinalityViolatedException If any reference violates its defined cardinality
-	 *                                               as specified in the entity schema.
+	 * @throws ReferenceCardinalityViolatedException when a checked limit or duplicate policy is violated
 	 */
 	private void verifyReferenceCardinalities(
 		@Nullable ReferencesStoragePart referencesStorageContainer
@@ -4408,12 +4389,14 @@ public final class ContainerizedLocalMutationExecutor
 				}
 
 				final Cardinality cardinality = referenceSchema.getCardinality();
-				final boolean duplicatesAllowed = cardinality.allowsDuplicates();
+				final boolean verifyInserts = this.insertedReferenceNames != null &&
+					this.insertedReferenceNames.contains(referenceName);
+				final boolean checkDuplicates = verifyInserts && !cardinality.allowsDuplicates();
 				// number of existing references within the examined run
 				int referenceCount = 0;
 				// key of the previously examined reference of the run - the keys must not descend within it
 				ReferenceKey previousKey = null;
-				// head of the currently examined cluster of equal keys within the run and the size of that cluster
+				// head and size of the cluster of rows pointing at the same target
 				ReferenceKey clusterKey = null;
 				int clusterCount = 0;
 				while (index < cntReferences.length) {
@@ -4425,8 +4408,7 @@ public final class ContainerizedLocalMutationExecutor
 					}
 					// the ordering tripwire replays only the numeric tail of ReferenceKey.FULL_COMPARATOR - both keys
 					// belong to the same run, so their names are known to be equal and comparing them again would
-					// double the string comparisons of this loop; equal keys are tolerated, since they are exactly
-					// what the duplicate detection below reports
+					// double the string comparisons of this loop; the duplicate check below compares target keys
 					if (previousKey != null) {
 						final int pkComparison = Integer.compare(previousKey.primaryKey(), examinedKey.primaryKey());
 						if (pkComparison > 0 ||
@@ -4442,8 +4424,8 @@ public final class ContainerizedLocalMutationExecutor
 					previousKey = examinedKey;
 					if (examinedReference.exists()) {
 						referenceCount++;
-						if (!duplicatesAllowed) {
-							if (clusterKey != null && clusterKey.equals(examinedKey)) {
+						if (checkDuplicates) {
+							if (clusterKey != null && clusterKey.primaryKey() == examinedKey.primaryKey()) {
 								clusterCount++;
 							} else {
 								// a new cluster starts here - report the closed one when it contained duplicates
@@ -4467,11 +4449,12 @@ public final class ContainerizedLocalMutationExecutor
 						new CardinalityViolation(referenceName, cardinality, clusterCount, true)
 					);
 				}
-				// the upper limit is verified at the run boundary, where the entire run length is already known;
-				// mind that no Cardinality constant declares maximum lower than one, so this branch never fires at
-				// present - the effective upper limit check is performed by InitialReferencesBuilder and
-				// ExistingReferencesBuilder, which refuse the surplus reference at the moment it is being set
-				if (cardinality.getMax() <= 0 && referenceCount > 1) {
+				// An insert is checked against every surviving row because the builder may see only some of them.
+				// An inherited cap describes the original direction. Many products with one brand each can all
+				// appear in the brand's reflected reference.
+				if (verifyInserts && referenceCount > cardinality.getMax() &&
+					!(referenceSchema instanceof final ReflectedReferenceSchemaContract reflected &&
+						reflected.isCardinalityInherited())) {
 					violations = addViolation(
 						violations,
 						new CardinalityViolation(referenceName, cardinality, referenceCount, false)
@@ -4792,9 +4775,14 @@ public final class ContainerizedLocalMutationExecutor
 				}
 			}
 			removeEntireReference(updatedReference, referenceSchema);
-		} else if (this.changingExistingEntityScope && localMutation instanceof InsertReferenceMutation &&
-			canTrackScopeRetirement(referenceKey, referenceSchema)) {
-			getReferenceKeyManager().registerPositiveInsert(referenceKey);
+		} else if (localMutation instanceof InsertReferenceMutation) {
+			if (this.insertedReferenceNames == null) {
+				this.insertedReferenceNames = CollectionUtils.createHashSet(2);
+			}
+			this.insertedReferenceNames.add(referenceKey.referenceName());
+			if (this.changingExistingEntityScope && canTrackScopeRetirement(referenceKey, referenceSchema)) {
+				getReferenceKeyManager().registerPositiveInsert(referenceKey);
+			}
 		}
 	}
 

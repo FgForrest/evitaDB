@@ -493,6 +493,26 @@ class BuilderReferenceBundle {
 	}
 
 	/**
+	 * Releases the registered representative key of a row if it is in the bundle.
+	 * Raw mutations can change the row without updating its registration.
+	 *
+	 * @param referenceKey key identifying the row by its internal primary key
+	 */
+	void removeRowIfPresent(@Nonnull ReferenceKey referenceKey) {
+		final int internalPk = referenceKey.internalPrimaryKey();
+		final RepresentativeReferenceKey registeredKey = this.internalPkToRepRefKeys.remove(internalPk);
+		if (registeredKey == null) {
+			return;
+		}
+		if (registeredKey.representativeAttributeValues().length > 0) {
+			removeRepresentativeOwner(registeredKey, internalPk);
+		} else {
+			this.repRefKeysToInternalPk.remove(registeredKey, internalPk);
+		}
+		removeUsedReferenceKey(registeredKey);
+	}
+
+	/**
 	 * Removes a reference from the internal structure if it is not classified as a duplicate.
 	 * This method verifies that the provided reference exists in the internal structure
 	 * and matches the associated internal primary key. If the reference is not found
@@ -629,6 +649,15 @@ class BuilderReferenceBundle {
 	 */
 	public int count() {
 		return this.internalPkToRepRefKeys.size();
+	}
+
+	/**
+	 * Tests whether the bundle has more rows than distinct targets.
+	 *
+	 * @return whether multiple rows share a target
+	 */
+	boolean hasDuplicates() {
+		return count() > this.usedReferenceKeys.size();
 	}
 
 	/**

@@ -28,6 +28,7 @@ import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.ReferenceContract.GroupEntityReference;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
+import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.core.Evita;
 import io.evitadb.externalApi.api.catalog.dataApi.model.entity.attribute.AttributesProviderDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.EntityDescriptor;
@@ -71,6 +72,7 @@ import static io.evitadb.test.generator.DataGenerator.ATTRIBUTE_QUANTITY;
 import static io.evitadb.test.generator.DataGenerator.CZECH_LOCALE;
 import static io.evitadb.utils.MapBuilder.map;
 import static org.hamcrest.Matchers.containsInRelativeOrder;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -752,6 +754,36 @@ class CatalogRestUpsertEntityMutationFunctionalTest extends CatalogRestDataEndpo
 			.executeAndThen()
 			.statusCode(200)
 			.body("", equalTo(Collections.singletonList(expectedBody)));
+	}
+
+	/**
+	 * Checks the HTTP client error and the public message for a rejected reference insert.
+	 *
+	 * @param evita the catalog's embedded instance
+	 * @param tester the REST client
+	 */
+	@Test
+	@UseDataSet(value = REST_THOUSAND_PRODUCTS_FOR_UPDATE, destroyAfterTest = true)
+	@DisplayName("Returns a client error naming the reference when an upsert exceeds its cardinality")
+	void shouldReturnClientErrorWhenReferenceCardinalityIsExceeded(@Nonnull Evita evita, @Nonnull RestTester tester) {
+		evita.updateCatalog(TEST_CATALOG, session -> {
+			session.defineEntitySchema("cardinalityProduct").withoutGeneratedPrimaryKey()
+				.withReferenceTo("supplier", "supplier", Cardinality.ZERO_OR_ONE)
+				.updateVia(session);
+			session.createNewEntity("cardinalityProduct", 1).setReference("supplier", 1).upsertVia(session);
+		});
+		tester.test(TEST_CATALOG)
+			.httpMethod(Request.METHOD_PUT)
+			.urlPathSuffix("/cardinalityProduct/1")
+			.requestBody("""
+				{
+				    "entityExistence": "MUST_EXIST",
+				    "mutations": [{"insertReferenceMutation": {"name": "supplier", "primaryKey": 2}}]
+				}
+				""")
+			.executeAndThen()
+			.statusCode(400)
+			.body("message", containsString("supplier"));
 	}
 
 	@Test

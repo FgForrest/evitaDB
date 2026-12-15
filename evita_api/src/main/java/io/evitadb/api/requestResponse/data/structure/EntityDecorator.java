@@ -308,21 +308,34 @@ public class EntityDecorator implements SealedEntity {
 		// this will be true only if there is pagination defined (small number of cases)
 		final int chunkSize = chunk.getData().size();
 		if (chunkSize < references.size()) {
+			// A business key can identify rows on both sides of the page boundary.
 			final Set<ReferenceKey> returnedKeys = createHashSet(chunkSize);
-			for (ReferenceContract referenceContract : chunk) {
-				returnedKeys.add(referenceContract.getReferenceKey());
+			for (final ReferenceContract reference : chunk) {
+				returnedKeys.add(reference.getReferenceKey());
 			}
+			final Set<ReferenceKey> duplicateTargetsToPrune = new HashSet<>();
 			for (ReferenceContract reference : references) {
 				if (reference != null) {
 					final ReferenceKey referenceKey = reference.getReferenceKey();
 					if (!returnedKeys.contains(referenceKey)) {
-						final ReferenceContract removedReference = filteredReferences.remove(referenceKey);
-						if (removedReference == DUPLICATE_REFERENCE) {
-							duplicatedReferences.remove(referenceKey);
+						if (filteredReferences.get(referenceKey) == DUPLICATE_REFERENCE) {
+							duplicateTargetsToPrune.add(new ReferenceKey(
+								referenceKey.referenceName(), referenceKey.primaryKey()
+							));
+						} else {
+							filteredReferences.remove(referenceKey);
 						}
 						// whatever was read to produce this one has been read whether it is exposed or not
 						noteChunkedOutReference(reference);
 					}
+				}
+			}
+			for (final ReferenceKey key : duplicateTargetsToPrune) {
+				final List<ReferenceContract> rows = Objects.requireNonNull(duplicatedReferences.get(key));
+				rows.removeIf(row -> !returnedKeys.contains(row.getReferenceKey()));
+				if (rows.isEmpty()) {
+					duplicatedReferences.remove(key);
+					filteredReferences.remove(key);
 				}
 			}
 		}
@@ -787,8 +800,8 @@ public class EntityDecorator implements SealedEntity {
 				: lastResolvedSchema.getCardinality().allowsDuplicates();
 
 			final ReferenceKey referenceKey = reference.getReferenceKey();
-			if (duplicatesAllowed) {
-				// mark reference key as duplicate bearer
+			if (duplicatesAllowed || this.delegate.references.hasDuplicateReferences(referenceKey)) {
+				// Stored rows that share a target stay addressable by internal key under any cardinality.
 				final ReferenceKey genericKey = referenceKey.isUnknownReference() ?
 					referenceKey : new ReferenceKey(referenceKey.referenceName(), referenceKey.primaryKey());
 				this.filteredReferences.put(genericKey, DUPLICATE_REFERENCE);
@@ -799,8 +812,6 @@ public class EntityDecorator implements SealedEntity {
 					.computeIfAbsent(genericKey, k -> new ArrayList<>(2))
 					.add(reference);
 			} else {
-				// entity decorator wraps entity with up-to-date schema, so having duplicate reference which is not
-				// allowed by the schema is a sign of an invalid state
 				final ReferenceContract previous = this.filteredReferences.putIfAbsent(referenceKey, reference);
 				// message built through a supplier - this loop runs once per fetched reference, and eagerly
 				// concatenating a ReferenceKey that is only ever read on failure showed up in the profile
@@ -1303,6 +1314,7 @@ public class EntityDecorator implements SealedEntity {
 	 * @param referenceKey the key identifying the reference to retrieve; must not be null
 	 * @return an {@code Optional} containing the {@code ReferenceContract} if a matching reference is found,
 	 *         or an empty {@code Optional} if no matching reference exists
+	 * @throws ReferenceAllowsDuplicatesException when the lookup requires an internal row key
 	 */
 	@Nonnull
 	public Optional<ReferenceContract> getReferenceWithoutCheckingPredicate(
@@ -1310,6 +1322,21 @@ public class EntityDecorator implements SealedEntity {
 	) {
 		return ofNullable(getFilteredReferences().get(referenceKey))
 			.map(it -> avoidDuplicates(referenceKey, it));
+	}
+
+	/**
+	 * Looks up a row by target for callers that only need information shared by all rows to that target.
+	 *
+	 * @param referenceKey the business key of the target
+	 * @return the first row for the target in this view, or empty when the target is absent
+	 */
+	@Nonnull
+	public Optional<ReferenceContract> getReferenceForTargetWithoutCheckingPredicate(
+		@Nonnull ReferenceKey referenceKey
+	) {
+		final ReferenceContract reference = getFilteredReferences().get(referenceKey);
+		return ofNullable(reference == DUPLICATE_REFERENCE ?
+			this.filteredDuplicateReferences.get(referenceKey).getFirst() : reference);
 	}
 
 	/**
@@ -2113,21 +2140,17 @@ public class EntityDecorator implements SealedEntity {
 	/**
 	 * Retrieves a filtered map of references based on the provided filtering logic.
 	 * The method processes references, applies a predicate to select which references are included,
-	 * and handles cases where duplicate references (with the same {@link ReferenceKey}) are allowed
-	 * based on their schema definitions.
+	 * and groups duplicate rows that share a referenced primary key.
 	 *
 	 * Each qualifying reference that is not already a {@link ReferenceDecorator} is wrapped in one so that
 	 * the attribute predicate — including the `dropped()` filter for soft-deleted attribute values — is applied
 	 * uniformly on this lazy fill path, matching the behaviour of the eager
 	 * `fillFilteredSortedAndFetchedReferences` path.
 	 *
-	 * If the references allow duplicates, they are tracked separately in an internal map.
-	 * For references that do not allow duplicates, the values are stored directly in the returned map.
+	 * Duplicate rows are tracked separately in an internal map. Single rows are stored directly.
 	 *
 	 * @return a map of filtered references, where the keys are unique {@link ReferenceKey}
 	 * objects and the values are corresponding {@link ReferenceContract} objects.
-	 * If duplicates are permitted for certain references, those keys are marked
-	 * and handled accordingly.
 	 */
 	@Nonnull
 	private Map<ReferenceKey, ReferenceContract> getFilteredReferences() {
@@ -2142,26 +2165,12 @@ public class EntityDecorator implements SealedEntity {
 				Map<ReferenceKey, ReferenceContract> indexedReferences = createLinkedHashMap(references.size());
 				Map<ReferenceKey, List<ReferenceContract>> duplicatedIndexedReferences = null;
 
-				// cache last resolved schema to avoid Optional/map overhead on each iteration
-				final EntitySchemaContract schema = getSchema();
-				ReferenceSchemaContract lastResolvedSchema = null;
-				String lastResolvedSchemaName = null;
-				Boolean duplicatesAllowed = null;
 				ReferenceKey lastReferenceKey = null;
 
 				for (ReferenceContract reference : references) {
 					if (this.referencePredicate.test(reference)) {
 						final String referenceName = reference.getReferenceName();
 						final ReferenceKey referenceKey = reference.getReferenceKey();
-
-						// resolve schema only when reference name changes
-						if (lastResolvedSchema == null || !referenceName.equals(lastResolvedSchemaName)) {
-							lastResolvedSchema = schema.getReference(referenceName).orElse(null);
-							lastResolvedSchemaName = referenceName;
-							duplicatesAllowed = lastResolvedSchema == null
-								? Cardinality.ZERO_OR_MORE.allowsDuplicates()
-								: lastResolvedSchema.getCardinality().allowsDuplicates();
-						}
 
 						// wrap into ReferenceDecorator so the attribute predicate (incl. exists() check
 						// for soft-deleted attributes) is consistently applied to every reference exposed
@@ -2174,31 +2183,27 @@ public class EntityDecorator implements SealedEntity {
 							);
 
 						if (lastReferenceKey != null && lastReferenceKey.equalsInGeneral(referenceKey)) {
-							if (duplicatesAllowed) {
-								if (duplicatedIndexedReferences == null) {
-									duplicatedIndexedReferences = CollectionUtils.createHashMap(references.size());
-								}
-								final ReferenceKey genericKey = referenceKey.isUnknownReference() ?
-									referenceKey :
-									new ReferenceKey(referenceKey.referenceName(), referenceKey.primaryKey());
-								// `previous` was stored in a prior iteration via the else branch below
-								// and is therefore already wrapped — do not re-wrap it here
-								final ReferenceContract previous = indexedReferences.remove(lastReferenceKey);
-								final List<ReferenceContract> duplicatedList;
-								if (previous == DUPLICATE_REFERENCE) {
-									duplicatedList = Objects.requireNonNull(duplicatedIndexedReferences.get(genericKey));
-								} else if (previous != null) {
-									duplicatedList = new ArrayList<>(2);
-									duplicatedIndexedReferences.put(genericKey, duplicatedList);
-									duplicatedList.add(previous);
-								} else {
-									duplicatedList = Objects.requireNonNull(duplicatedIndexedReferences.get(genericKey));
-								}
-								duplicatedList.add(wrappedReference);
-								indexedReferences.put(genericKey, DUPLICATE_REFERENCE);
-							} else {
-								throw new ReferenceAllowsDuplicatesException(referenceKey.referenceName(), schema, Operation.CREATE);
+							if (duplicatedIndexedReferences == null) {
+								duplicatedIndexedReferences = CollectionUtils.createHashMap(references.size());
 							}
+							final ReferenceKey genericKey = referenceKey.isUnknownReference() ?
+								referenceKey :
+								new ReferenceKey(referenceKey.referenceName(), referenceKey.primaryKey());
+							// `previous` was stored in a prior iteration via the else branch below
+							// and is therefore already wrapped — do not re-wrap it here
+							final ReferenceContract previous = indexedReferences.remove(lastReferenceKey);
+							final List<ReferenceContract> duplicatedList;
+							if (previous == DUPLICATE_REFERENCE) {
+								duplicatedList = Objects.requireNonNull(duplicatedIndexedReferences.get(genericKey));
+							} else if (previous != null) {
+								duplicatedList = new ArrayList<>(2);
+								duplicatedIndexedReferences.put(genericKey, duplicatedList);
+								duplicatedList.add(previous);
+							} else {
+								duplicatedList = Objects.requireNonNull(duplicatedIndexedReferences.get(genericKey));
+							}
+							duplicatedList.add(wrappedReference);
+							indexedReferences.put(genericKey, DUPLICATE_REFERENCE);
 						} else {
 							indexedReferences.put(referenceKey, wrappedReference);
 						}
