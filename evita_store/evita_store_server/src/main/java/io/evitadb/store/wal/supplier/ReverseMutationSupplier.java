@@ -86,6 +86,7 @@ public final class ReverseMutationSupplier<T extends Mutation> extends AbstractM
 	/**
 	 * Creates a new reverse mutation supplier that reads transactions backwards starting from
 	 * the given catalog version.
+	 * A request outside the retained history yields an empty stream.
 	 *
 	 * @param catalogVersion             the catalog version to start reading from (in reverse)
 	 * @param walFileNameProvider         function to generate WAL file names from file index
@@ -96,6 +97,7 @@ public final class ReverseMutationSupplier<T extends Mutation> extends AbstractM
 	 * @param transactionLocationsCache   cache of transaction locations within WAL files
 	 * @param onClose                     optional callback to run when the supplier is closed
 	 * @param walKind                     flavor of WAL being read — stamped on every corruption exception
+	 * @throws WriteAheadLogCorruptedException if the initial scan skips the requested starting version
 	 */
 	public ReverseMutationSupplier(
 		long catalogVersion,
@@ -109,14 +111,26 @@ public final class ReverseMutationSupplier<T extends Mutation> extends AbstractM
 		@Nonnull WalKind walKind
 	) {
 		super(
-			// reverse reads walk finished history backwards, never a moving tail, so there is no version whose
-			// durability the caller could be asserting
 			catalogVersion, walFileNameProvider, catalogStoragePath, storageSettings,
 			walFileIndex, catalogKryoPool, transactionLocationsCache,
-			// a reverse read passes no requested version, so the source of the version decides nothing here; a missing
-			// predecessor in an open file is always reported as corruption of the log
+			// The internal scan locates the start without asserting that the requested version was written.
 			null, VersionSource.INTERNAL, onClose, walKind
 		);
+		if (this.transactionMutation != null && this.transactionMutation.getVersion() > catalogVersion) {
+			if (this.walFileIndex == walFileIndex &&
+				this.transactionMutation.getTransactionSpan().startingPosition() == CUMULATIVE_CRC32_SIZE) {
+				this.transactionMutation = null;
+			} else {
+				try (final ReverseMutationSupplier<T> ignored = this) {
+					throw new WriteAheadLogCorruptedException(
+						walKind,
+						"Reverse read from version " + catalogVersion + " found version " +
+							this.transactionMutation.getVersion() + " in WAL file `" + this.walFile + "`!",
+						"Missing transaction for version " + catalogVersion + "!"
+					);
+				}
+			}
+		}
 		this.mutationIndex = this.transactionMutation == null ?
 			0: this.transactionMutation.getMutationCount();
 	}
@@ -188,7 +202,8 @@ public final class ReverseMutationSupplier<T extends Mutation> extends AbstractM
 				}
 				// validate reconstructed checksum against the stored value
 				Assert.isPremiseValid(
-					theCumulativeChecksum.equalsTo(readCumulativeChecksum),
+					theCumulativeChecksum.equalsTo(readCumulativeChecksum) ||
+						acceptUncheckedTransaction(theCumulativeChecksum, readCumulativeChecksum),
 					() -> new WriteAheadLogCorruptedException(this.walKind,
 						this.walFile.toPath(),
 						currentTransaction.getTransactionSpan().endPosition(),

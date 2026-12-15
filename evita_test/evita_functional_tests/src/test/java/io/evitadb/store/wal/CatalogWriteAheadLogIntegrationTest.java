@@ -23,6 +23,7 @@
 
 package io.evitadb.store.wal;
 
+import com.carrotsearch.hppc.LongHashSet;
 import com.esotericsoftware.kryo.Kryo;
 import com.esotericsoftware.kryo.util.Pool;
 import io.evitadb.api.configuration.StorageOptions;
@@ -41,6 +42,8 @@ import io.evitadb.api.requestResponse.schema.CatalogSchemaDecorator;
 import io.evitadb.api.requestResponse.schema.EntitySchemaEditor.EntitySchemaBuilder;
 import io.evitadb.api.requestResponse.schema.dto.CatalogSchema;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
+import io.evitadb.api.requestResponse.system.MaterializedVersionBlock;
+import io.evitadb.api.requestResponse.system.WriteAheadLogVersionDescriptor;
 import io.evitadb.core.executor.Scheduler;
 import io.evitadb.core.session.EvitaSession;
 import io.evitadb.exception.EvitaInternalError;
@@ -49,6 +52,7 @@ import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService;
 import io.evitadb.spi.store.catalog.wal.VersionSource;
 import io.evitadb.spi.store.engine.exception.WriteAheadLogCorruptedException;
+import io.evitadb.spi.store.engine.exception.WriteAheadLogCorruptedException.WalKind;
 import io.evitadb.store.catalog.DefaultIsolatedWalService;
 import io.evitadb.store.checksum.Crc32CChecksumFactory;
 import io.evitadb.store.compression.CompressionFactory;
@@ -556,6 +560,68 @@ public class CatalogWriteAheadLogIntegrationTest implements EvitaTestSupport {
 	@Nested
 	@DisplayName("Multi-File WAL Tests")
 	class MultiFileWalTests {
+
+		/**
+		 * A descriptor read can finish its block using the open file after retention removes its path.
+		 *
+		 * @throws IOException if the WAL files cannot be accessed
+		 */
+		@Test
+		@DisplayName("should describe the whole block after retention removes the open WAL file and its successor")
+		void shouldDescribeBlockWhenRetentionRemovesOpenWalFileAndSuccessor() throws IOException {
+			final CatalogWriteAheadLogIntegrationTest outer = CatalogWriteAheadLogIntegrationTest.this;
+			outer.wal.close();
+			outer.wal = createCatalogWriteAheadLogOfSmallSize();
+			writeWal(outer.bigOffHeapMemoryManager, new int[]{2, 2, 2, 10, 15, 20, 15, 10});
+			final File[] walFiles = sortedWalFiles();
+			assertEquals(3, walFiles.length);
+			final long lastVersionInBlock = getFirstAndLastVersionsFromWalFile(walFiles[0], WalKind.CATALOG)
+				.lastVersion();
+			assertEquals(5L, lastVersionInBlock);
+			final MaterializedVersionBlock block =
+				new MaterializedVersionBlock(1L, lastVersionInBlock, OffsetDateTime.now());
+			final List<WriteAheadLogVersionDescriptor> descriptors = outer.wal.getWriteAheadLogVersionDescriptor(
+				WalRetentionTestSupport.lookUpVersionsWhileRemovingFiles(
+					block, walFiles[0].toPath(), walFiles[1].toPath()
+				),
+				block
+			);
+			assertEquals(
+				List.of(1L, 2L, 3L, 4L, 5L), descriptors.stream().map(WriteAheadLogVersionDescriptor::version).toList()
+			);
+			assertEquals(
+				List.of(2, 2, 2, 10, 15),
+				descriptors.stream().map(it -> it.transactionChanges().mutationCount()).toList()
+			);
+		}
+
+		/**
+		 * A descriptor read validates the cumulative checksum of the transaction that ends the block.
+		 *
+		 * @throws IOException if the WAL file cannot be modified
+		 */
+		@Test
+		@DisplayName("should reject a descriptor block with a corrupt final transaction checksum")
+		void shouldRejectDescriptorBlockWhenFinalTransactionChecksumIsCorrupt() throws IOException {
+			final CatalogWriteAheadLogIntegrationTest outer = CatalogWriteAheadLogIntegrationTest.this;
+			writeWal(outer.bigOffHeapMemoryManager, new int[]{1, 2});
+			try (final RandomAccessFile raf = new RandomAccessFile(outer.wal.getWalFilePath().toFile(), "rw")) {
+				final long checksumPosition = raf.length() - AbstractMutationLog.CUMULATIVE_CRC32_SIZE;
+				raf.seek(checksumPosition);
+				final int originalByte = raf.readUnsignedByte();
+				raf.seek(checksumPosition);
+				raf.write(originalByte ^ 1);
+			}
+
+			final LongHashSet versions = new LongHashSet(2);
+			versions.add(1L);
+			versions.add(2L);
+			final MaterializedVersionBlock block = new MaterializedVersionBlock(1L, 2L, OffsetDateTime.now());
+			assertThrows(
+				WriteAheadLogCorruptedException.class,
+				() -> outer.wal.getWriteAheadLogVersionDescriptor(versions, block)
+			);
+		}
 
 		/**
 		 * A reverse read locating the last transaction of a finished file must cross the large earlier transaction

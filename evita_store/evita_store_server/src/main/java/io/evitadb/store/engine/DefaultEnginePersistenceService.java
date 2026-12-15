@@ -203,6 +203,7 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 
 	/**
 	 * Creates a new instance of DefaultEnginePersistenceService.
+	 * The constructor releases the acquired resources if initialization fails.
 	 *
 	 * An engine state stored by an older storage protocol is stamped with the current one. Below
 	 * `CHECKSUMMED_WAL_STORAGE_PROTOCOL_VERSION` the legacy converter runs over the WAL first and the stamped state is
@@ -222,25 +223,46 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 		this.storageSettings = new StorageSettings(storageOptions, transactionOptions);
 		this.scheduler = scheduler;
 
-		// Initialize off-heap memory manager with transaction memory limits
-		this.offHeapMemoryManager = new OffHeapMemoryManager(
-			this.storageSettings.transactionMemoryBufferLimitSizeBytes(),
-			this.storageSettings.transactionMemoryRegionCount(),
-			this.storageSettings
-		);
+		OffHeapMemoryManager memoryManager = null;
+		ObservableOutputKeeper outputKeeper = null;
+		FolderLock lock = null;
+		try {
+			this.offHeapMemoryManager = memoryManager = new OffHeapMemoryManager(
+				this.storageSettings.transactionMemoryBufferLimitSizeBytes(),
+				this.storageSettings.transactionMemoryRegionCount(),
+				this.storageSettings
+			);
+			this.observableOutputKeeper = outputKeeper = new ObservableOutputKeeper(
+				this.storageSettings.lockTimeoutSeconds(),
+				this.storageSettings.waitOnCloseSeconds(),
+				scheduler
+			);
+			this.folderLock = lock = new FolderLock(this.storageSettings.storageDirectory());
+			this.bootstrapFilePath = this.storageSettings.storageDirectory()
+				.resolve(EnginePersistenceService.getBootstrapFileName());
+			initialize();
+		} catch (RuntimeException | Error failure) {
+			// Close the file handles before releasing the storage directory lock.
+			final AutoCloseable[] acquired = {this.mutationLog, memoryManager, outputKeeper, lock};
+			for (final AutoCloseable resource : acquired) {
+				if (resource != null) {
+					try {
+						resource.close();
+					} catch (Throwable closeFailure) {
+						if (closeFailure != failure) {
+							failure.addSuppressed(closeFailure);
+						}
+					}
+				}
+			}
+			throw failure;
+		}
+	}
 
-		// Create output keeper for observing and managing outputs
-		this.observableOutputKeeper = new ObservableOutputKeeper(
-			this.storageSettings.lockTimeoutSeconds(),
-			this.storageSettings.waitOnCloseSeconds(),
-			scheduler
-		);
-
-		// Try to acquire lock over storage directory to ensure exclusive access
-		this.folderLock = new FolderLock(this.storageSettings.storageDirectory());
-		this.bootstrapFilePath = this.storageSettings.storageDirectory()
-		                                       .resolve(EnginePersistenceService.getBootstrapFileName());
-
+	/**
+	 * Loads the engine state and verifies its WAL while the storage lock is held.
+	 */
+	private void initialize() {
 		// We need to do this before we create the write handle, because it will create the file if it doesn't exist.
 		final boolean bootstrapFileExists = this.bootstrapFilePath.toFile().exists();
 
@@ -280,7 +302,7 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 			this.engineState.version(),
 			getPublishedWalReference(),
 			this.storageSettings,
-			scheduler,
+			this.scheduler,
 			this.walKryoPool
 		);
 
@@ -312,7 +334,7 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 		// silently "healed" on the way past. That block is a pure value computation and rewrites no bootstrap,
 		// but the drain it runs first does delete folders — and preserving the drift on disk untouched is
 		// critical for post-mortem diagnosis.
-		final long walVersion = this.mutationLog == null ? 0L : this.mutationLog.getLastWrittenVersion();
+		final long walVersion = getLastVersionInMutationStream();
 		final long stateVersion = this.engineState.version();
 		Assert.isPremiseValid(
 			walVersion == stateVersion
@@ -1018,6 +1040,11 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 
 	@Override
 	public void truncateWriteAheadLog(@Nonnull LogFileRecordReference walReference) {
+		// A replayed state may carry a short WAL reference. With no unprocessed transaction,
+		// truncating to that reference would cut committed data.
+		if (getLastVersionInMutationStream() <= this.engineState.version()) {
+			return;
+		}
 		if (walReference.fileLocation() != null) {
 			final Path filePath = walReference.toFilePath(this.storageSettings.storageDirectory());
 			// Only the newest WAL file can carry the unfinished tail this method discards. A file the WAL rotated away
@@ -1048,8 +1075,9 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 			return 0L;
 		} else {
 			// Get the last written version from the WAL - the whole log, not its active file, which holds nothing
-			// right after a rotation
-			return this.mutationLog.getLastWrittenVersion();
+			// right after a rotation. A log without any transaction (-1) is the same as no log: the process died before
+			// the first change was written
+			return Math.max(0L, this.mutationLog.getLastWrittenVersion());
 		}
 	}
 
