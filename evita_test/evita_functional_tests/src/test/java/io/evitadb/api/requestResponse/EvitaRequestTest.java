@@ -1404,6 +1404,54 @@ class EvitaRequestTest {
 		}
 
 		/**
+		 * Retries the same invalid accompanying-price lookup on the same request.
+		 */
+		@Test
+		@DisplayName("repeatedly rejects accompanying prices without default price lists")
+		void shouldRejectAccompanyingPricesWithoutDefaultListsOnEveryRead() {
+			final EvitaRequest request = createRequest(query(
+				collection("product"),
+				require(entityFetch(priceContentAll(), accompanyingPriceContentDefault()))
+			));
+
+			final EvitaInvalidUsageException first = assertThrows(
+				EvitaInvalidUsageException.class, request::getAccompanyingPrices
+			);
+			assertTrue(first.getMessage().contains("Default accompanying price lists must be defined"));
+			assertEquals(
+				first.getMessage(),
+				assertThrows(EvitaInvalidUsageException.class, request::getAccompanyingPrices).getMessage()
+			);
+		}
+
+		/**
+		 * Retries additional price lists before and after the companion accessor reads the invalid request.
+		 */
+		@Test
+		@DisplayName("repeatedly rejects additional price lists after invalid accompanying prices")
+		void shouldRejectAdditionalListsOnEveryReadWhenAccompanyingPricesAreInvalid() {
+			final EvitaRequest request = createRequest(query(
+				collection("product"),
+				require(entityFetch(priceContentAll(), accompanyingPriceContentDefault()))
+			));
+
+			final EvitaInvalidUsageException first = assertThrows(
+				EvitaInvalidUsageException.class, request::getFetchesAdditionalPriceLists
+			);
+			assertTrue(first.getMessage().contains("Default accompanying price lists must be defined"));
+			assertAll(
+				() -> assertEquals(
+					first.getMessage(),
+					assertThrows(EvitaInvalidUsageException.class, request::getAccompanyingPrices).getMessage()
+				),
+				() -> assertEquals(
+					first.getMessage(),
+					assertThrows(EvitaInvalidUsageException.class, request::getFetchesAdditionalPriceLists).getMessage()
+				)
+			);
+		}
+
+		/**
 		 * Verifies empty accompanying prices by default.
 		 */
 		@Test
