@@ -1484,7 +1484,7 @@ As you can see, all prices of the entity are returned in all available currencie
 <LS to="g">
 
 To fetch price information for an entity, there are several different fields available within an entity: `priceForSale`, 
-`allPricesForSale`, `multiplePricesForSaleAvailable`, `price` and `prices`.
+`allPricesForSale`, `multiplePricesForSaleAvailable` and `prices`.
 Each has a different purpose and returns different information.
 
 The price object returns various data that can be formatted by the server for you to display to the user. Specifically,
@@ -1522,7 +1522,7 @@ As you can see, the price for sale matching the filter constraints is returned.
 </Note>
 
 Alternatively, if you don't want to filter entities by the price filter constraints, but you still want to compute and fetch
-specific price for sale, you can specify which price for sale you want to compute by using the `priceList`, `currency` and
+specific price for sale, you can specify which price for sale you want to compute by using the `priceLists`, `currency` and
 `validIn`/`validNow` arguments directly on the `priceForSale` field. You can even combine these two approaches,
 in which case the arguments on the `priceForSale` fields simply override the corresponding price constraints used in the filter.
 Theoretically, you can then filter entities by different price conditions than you use to compute the returned price for sale.

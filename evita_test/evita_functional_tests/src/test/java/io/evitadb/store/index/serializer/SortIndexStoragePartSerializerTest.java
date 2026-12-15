@@ -65,7 +65,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * via {@link io.evitadb.store.index.serializer.util.SortedIntArrayCodec}; a part with a non-ascending block (a rare
  * migration-collapsed scaled-int part) falls back to a raw encoding flagged by a per-part boolean. View-mode parts
  * (filterable + sortable) carry no values/cardinalities and keep the raw encoding. The released-minor formats are read
- * by `SortIndexStoragePartSerializer_2025_5` / `_2026_1` (exercised end-to-end by the backward-compatibility test on
+ * by `SortIndexStoragePartSerializer_2026_1` (exercised end-to-end by the backward-compatibility test on
  * real old catalogs); the prior 2026.2 development format was never released, so it has no backward-compatible reader.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026

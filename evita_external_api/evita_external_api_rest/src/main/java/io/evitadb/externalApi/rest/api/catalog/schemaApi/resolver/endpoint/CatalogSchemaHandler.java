@@ -66,7 +66,7 @@ public abstract class CatalogSchemaHandler extends JsonRestHandler<CatalogRestHa
 		);
 		return this.catalogSchemaJsonSerializer.serialize(
 			(CatalogSchemaContract) catalogSchema,
-			exchange.session()::getEntitySchemaOrThrow,
+			exchange.session()::getEntitySchemaOrThrowException,
 			exchange.session().getAllEntityTypes()
 		);
 	}

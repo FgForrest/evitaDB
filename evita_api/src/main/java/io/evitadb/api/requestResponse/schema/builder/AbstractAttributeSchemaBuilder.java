@@ -297,13 +297,6 @@ public abstract sealed class AbstractAttributeSchemaBuilder<T extends AttributeS
 
 	@Nonnull
 	@Override
-	public T nonUniqueWithinLocaleInScope(@Nonnull Scope... inScope) {
-		nonUniqueInScope(inScope);
-		return (T) this;
-	}
-
-	@Nonnull
-	@Override
 	public T sortableInScope(@Nonnull Scope... inScope) {
 		this.updatedSchemaDirty = updateMutationImpact(
 			this.updatedSchemaDirty,

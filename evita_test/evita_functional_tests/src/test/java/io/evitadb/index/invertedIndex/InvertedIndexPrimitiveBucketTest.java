@@ -24,19 +24,19 @@
 package io.evitadb.index.invertedIndex;
 
 import com.esotericsoftware.kryo.Kryo;
-import com.esotericsoftware.kryo.io.Input;
-import com.esotericsoftware.kryo.io.Output;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.query.response.TransactionalDataRelatedStructure;
 import io.evitadb.dataType.IntegerNumberRange;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.index.attribute.FilterIndex;
-import io.evitadb.index.bitmap.TransactionalBitmap;
 import io.evitadb.index.invertedIndex.suppliers.HistogramBitmapSupplier;
-import io.evitadb.store.index.serializer.InvertedIndexSerializer;
-import io.evitadb.store.index.serializer.TransactionalIntegerBitmapSerializer;
-import io.evitadb.store.index.serializer.ValueToRecordBitmapSerializer;
+import io.evitadb.spi.store.catalog.persistence.storageParts.compressor.ReadWriteKeyCompressor;
+import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey;
+import io.evitadb.spi.store.catalog.persistence.storageParts.index.FilterIndexStoragePart;
+import io.evitadb.store.index.IndexStoragePartConfigurer;
+import io.evitadb.store.index.serializer.StoragePartSerializerTestSupport;
+import io.evitadb.store.shared.kryo.KryoFactory;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -47,6 +47,7 @@ import javax.annotation.Nonnull;
 import java.io.Serializable;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.Map;
 import java.util.function.Predicate;
 
 import static io.evitadb.test.TestTags.ATTRIBUTE;
@@ -291,58 +292,28 @@ class InvertedIndexPrimitiveBucketTest {
 			assertEquals(10, boundary[1].getValue());
 			assertArrayEquals(new int[]{2, 3}, boundary[1].getRecordIds().getArray());
 		}
-
+		/** A filter part reloads a bitmap containing one record into the single-record bucket representation. */
 		@Test
-		@DisplayName("A mixed index survives a Kryo round-trip and equals the original")
-		void shouldRoundTripMixedIndex() {
-			final InvertedIndex index = emptyIndex();
-			index.addRecord(5, 1);            // primitive
-			index.addRecord(10, 2);           // primitive
-			index.addRecord(10, 3);           // promotes to bitmap
-			index.addRecord(15, 4);           // primitive
-
-			final Kryo kryo = new Kryo();
-			kryo.register(InvertedIndex.class, new InvertedIndexSerializer());
-			kryo.register(ValueToRecordBitmap.class, new ValueToRecordBitmapSerializer());
-			kryo.register(TransactionalBitmap.class, new TransactionalIntegerBitmapSerializer());
-
-			final Output output = new Output(1024, -1);
-			kryo.writeObject(output, index);
-			output.flush();
-
-			final InvertedIndex reloaded = kryo.readObject(new Input(output.getBuffer()), InvertedIndex.class);
-
-			assertEquals(index, reloaded);
-			// single-record buckets are normalized back to the compact primitive form on reload
-			assertTrue(reloaded.isPrimitiveBucket(5));
-			assertTrue(reloaded.isPrimitiveBucket(15));
-			assertFalse(reloaded.isPrimitiveBucket(10));
-		}
-
-		@Test
-		@DisplayName("A bitmap reduced to a single record at runtime is normalized to a primitive on reload")
+		@DisplayName("A bitmap reduced to a single record is normalized to a primitive when its filter part reloads")
 		void shouldNormalizeRuntimeReducedBitmapToPrimitiveOnReload() {
 			final InvertedIndex index = emptyIndex();
 			index.addRecord(5, 1);
-			index.addRecord(5, 20);           // promotes to a bitmap
-			index.removeRecord(5, 20);        // reduced back to {1} but stays a bitmap at runtime
-
-			// runtime: a reduced bitmap is NOT demoted in place
+			index.addRecord(5, 20);
+			index.removeRecord(5, 20);
 			assertFalse(index.isPrimitiveBucket(5));
-			assertArrayEquals(new int[]{1}, index.getRecordsEqualTo(5).getArray());
 
-			final Kryo kryo = new Kryo();
-			kryo.register(InvertedIndex.class, new InvertedIndexSerializer());
-			kryo.register(ValueToRecordBitmap.class, new ValueToRecordBitmapSerializer());
-			kryo.register(TransactionalBitmap.class, new TransactionalIntegerBitmapSerializer());
+			final ReadWriteKeyCompressor keyCompressor = new ReadWriteKeyCompressor(Map.of());
+			final Kryo kryo = KryoFactory.createKryo(new IndexStoragePartConfigurer(keyCompressor));
+			final FilterIndexStoragePart storagePart = new FilterIndexStoragePart(
+				1, new AttributeIndexKey(null, "value", null), Integer.class, index.getValueToRecordBitmap(),
+				null, 0, 1L
+			);
+			final FilterIndexStoragePart decoded =
+				StoragePartSerializerTestSupport.roundTrip(kryo, storagePart, FilterIndexStoragePart.class);
+			final InvertedIndex reloaded = new InvertedIndex(
+				decoded.getHistogramPoints(), FilterIndex.NO_NORMALIZATION, Comparator.naturalOrder()
+			);
 
-			final Output output = new Output(1024, -1);
-			kryo.writeObject(output, index);
-			output.flush();
-
-			final InvertedIndex reloaded = kryo.readObject(new Input(output.getBuffer()), InvertedIndex.class);
-
-			// reload re-derives the compact representation from the single-record content
 			assertTrue(reloaded.isPrimitiveBucket(5));
 			assertArrayEquals(new int[]{1}, reloaded.getRecordsEqualTo(5).getArray());
 		}

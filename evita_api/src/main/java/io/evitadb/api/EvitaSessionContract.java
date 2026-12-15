@@ -486,35 +486,10 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 
 	/**
 	 * Returns schema definition for entity of specified type or throws a standardized exception.
-	 *
-	 * @deprecated use {@link #getEntitySchemaOrThrowException(String)}
-	 */
-	@Nonnull
-	@Deprecated(since = "2024.10", forRemoval = true)
-	default SealedEntitySchema getEntitySchemaOrThrow(@Nonnull String entityType)
-		throws CollectionNotFoundException {
-		return getEntitySchemaOrThrowException(entityType);
-	}
-
-	/**
-	 * Returns schema definition for entity of specified type or throws a standardized exception.
 	 */
 	@Nonnull
 	SealedEntitySchema getEntitySchemaOrThrowException(@Nonnull String entityType)
 		throws CollectionNotFoundException;
-
-	/**
-	 * Returns schema definition for entity of specified type or throws a standardized exception.
-	 *
-	 * @throws EntityClassInvalidException when entity type cannot be extracted from the class
-	 * @deprecated use {@link #getEntitySchemaOrThrowException(Class)}
-	 */
-	@Deprecated(since = "2024.10", forRemoval = true)
-	@Nonnull
-	default SealedEntitySchema getEntitySchemaOrThrow(@Nonnull Class<?> modelClass)
-		throws CollectionNotFoundException, EntityClassInvalidException {
-		return getEntitySchemaOrThrowException(modelClass);
-	}
 
 	/**
 	 * Returns schema definition for entity of specified type or throws a standardized exception.

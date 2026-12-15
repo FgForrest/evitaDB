@@ -417,30 +417,15 @@ public final class EntityCollection implements
 	private TransactionalReference<EntitySchemaDecorator> schema;
 
 	/**
-	 * Retrieves the last assigned internal primary key for pricing within the entity collection.
-	 * The method determines the starting sequence value based on the entity header's current
-	 * state and optionally fetches it from a global index if necessary.
+	 * Returns the value the collection's price ID sequence is seeded with: the last internal price ID its header
+	 * records. A header that records none - a newly created collection's header, for example - carries `-1`, and the
+	 * sequence is then seeded with 0.
 	 *
-	 * @param entityHeader The header of the entity collection containing information about pricing keys.
-	 * @param entityCollectionPersistenceService A service that allows fetching data from persistent storage.
-	 * @param catalogVersion The version of the catalog used for fetching the data related to pricing.
-	 * @return The last assigned internal primary key for pricing. If no key is assigned, returns 0.
+	 * @param entityHeader the header holding the collection's price ID counter
+	 * @return the last assigned internal price ID, or zero when the counter is unset
 	 */
-	private static int getLastAssignedPriceInternalPrimaryKey(
-		@Nonnull EntityCollectionHeader entityHeader,
-		@Nonnull EntityCollectionPersistenceService<StorageDescriptor, EntityCollectionHeader> entityCollectionPersistenceService,
-		long catalogVersion
-	) {
-		// if entity header has no last internal price id, initialized and there is global index available
-		final Integer globalEntityIndexPrimaryKey = entityHeader.globalEntityIndexPrimaryKey();
-		return entityHeader.lastInternalPriceId() == -1 && globalEntityIndexPrimaryKey != null ?
-			// try to initialize sequence from deprecated storage key format
-			entityCollectionPersistenceService.fetchLastAssignedInternalPriceIdFromGlobalIndex(
-				catalogVersion,
-				globalEntityIndexPrimaryKey
-			).orElse(0) :
-			// otherwise initialize from the last internal price id - when it's initialized, othewise start from 0
-			entityHeader.lastInternalPriceId() == -1 ? 0 : entityHeader.lastInternalPriceId();
+	private static int getLastAssignedPriceInternalPrimaryKey(@Nonnull EntityCollectionHeader entityHeader) {
+		return entityHeader.lastInternalPriceId() == -1 ? 0 : entityHeader.lastInternalPriceId();
 	}
 
 	/**
@@ -478,11 +463,9 @@ public final class EntityCollection implements
 			this.indexPkSequence = sequenceService.getOrCreateSequence(
 				catalogName, SequenceType.INDEX, entityType, entityHeader.lastEntityIndexPrimaryKey()
 			);
-			// we need to initialize the price sequence here, in order to initialize correctly the last internal price id
-			// from older storage format when it was stored as a part of the global index
 			this.pricePkSequence = sequenceService.getOrCreateSequence(
 				catalogName, SequenceType.PRICE, entityType,
-				getLastAssignedPriceInternalPrimaryKey(entityHeader, entityCollectionPersistenceService, catalogVersion)
+				getLastAssignedPriceInternalPrimaryKey(entityHeader)
 			);
 
 			// initialize container buffer
@@ -587,11 +570,9 @@ public final class EntityCollection implements
 		this.indexPkSequence = sequenceService.getOrCreateSequence(
 			catalogName, SequenceType.INDEX, entityType, entityHeader.lastEntityIndexPrimaryKey()
 		);
-		// we need to initialize the price sequence here, in order to initialize correctly the last internal price id
-		// from older storage format when it was stored as a part of the global index
 		this.pricePkSequence = sequenceService.getOrCreateSequence(
 			catalogName, SequenceType.PRICE, entityType,
-			getLastAssignedPriceInternalPrimaryKey(entityHeader, this.persistenceService, catalogVersion)
+			getLastAssignedPriceInternalPrimaryKey(entityHeader)
 		);
 
 		this.dataStoreBuffer = catalogState == CatalogState.WARMING_UP ?

@@ -63,7 +63,6 @@ import io.evitadb.externalApi.grpc.generated.GrpcPriceInnerRecordHandling;
 import io.evitadb.externalApi.grpc.generated.GrpcSealedEntity;
 import io.evitadb.externalApi.grpc.testUtils.GrpcAssertions;
 import io.evitadb.test.Entities;
-import io.evitadb.utils.VersionUtils.SemVer;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
@@ -113,9 +112,8 @@ class EntityConverterTest {
 		2020, 12, 31, 23, 59, 59, 0, ZoneOffset.UTC
 	);
 
-
 	@Test
-	void buildSealedEntityOldVersion() {
+	void buildSealedEntity() {
 		final SealedEntity entity = new InitialEntityBuilder(createEntitySchema(), 1)
 			.setReference("test2", 1)
 			.setAttribute("test1", Locale.ENGLISH, LocalDateTime.now())
@@ -123,21 +121,7 @@ class EntityConverterTest {
 			.setPrice(1, "test", Currency.getInstance("CZK"), BigDecimal.ONE, BigDecimal.TEN, BigDecimal.valueOf(1.1), true)
 			.toInstance();
 
-		final GrpcSealedEntity grpcEntity = EntityConverter.toGrpcSealedEntity(entity, null);
-
-		GrpcAssertions.assertEntity(entity, grpcEntity);
-	}
-
-	@Test
-	void buildSealedEntityCurrentVersion() {
-		final SealedEntity entity = new InitialEntityBuilder(createEntitySchema(), 1)
-			.setReference("test2", 1)
-			.setAttribute("test1", Locale.ENGLISH, LocalDateTime.now())
-			.setAssociatedData("test2", Locale.ENGLISH, new String[]{"test1", "test2"})
-			.setPrice(1, "test", Currency.getInstance("CZK"), BigDecimal.ONE, BigDecimal.TEN, BigDecimal.valueOf(1.1), true)
-			.toInstance();
-
-		final GrpcSealedEntity grpcEntity = EntityConverter.toGrpcSealedEntity(entity, new SemVer(2025, 4));
+		final GrpcSealedEntity grpcEntity = EntityConverter.toGrpcSealedEntity(entity);
 
 		GrpcAssertions.assertEntity(entity, grpcEntity);
 	}
@@ -208,7 +192,7 @@ class EntityConverterTest {
 	 * {@code priceForSale} via {@link io.evitadb.api.requestResponse.data.PricesContract#getPriceForSale()} and a
 	 * matching {@link PriceRangeForSale} via
 	 * {@link io.evitadb.api.requestResponse.data.PricesContract#getPriceRangeForSaleIfAvailable()} so that
-	 * {@link EntityConverter#toGrpcSealedEntity(SealedEntity, SemVer)} emits the new
+	 * {@link EntityConverter#toGrpcSealedEntity(SealedEntity)} emits the new
 	 * {@code priceForSaleMin} / {@code priceForSaleMax} fields.
 	 */
 	@Nonnull
@@ -378,7 +362,7 @@ class EntityConverterTest {
 				schema, PriceInnerRecordHandling.NONE, prices
 			);
 
-			final GrpcSealedEntity grpcEntity = EntityConverter.toGrpcSealedEntity(decorator, new SemVer(2025, 4));
+			final GrpcSealedEntity grpcEntity = EntityConverter.toGrpcSealedEntity(decorator);
 
 			assertPriceRangeRoundTripsThrough(decorator, grpcEntity);
 			// NONE collapses min == max == priceForSale
@@ -401,7 +385,7 @@ class EntityConverterTest {
 				schema, PriceInnerRecordHandling.LOWEST_PRICE, prices
 			);
 
-			final GrpcSealedEntity grpcEntity = EntityConverter.toGrpcSealedEntity(decorator, new SemVer(2025, 4));
+			final GrpcSealedEntity grpcEntity = EntityConverter.toGrpcSealedEntity(decorator);
 
 			assertPriceRangeRoundTripsThrough(decorator, grpcEntity);
 			// LOWEST_PRICE: min equals priceForSale, max is the most expensive per-inner-record price
@@ -434,7 +418,7 @@ class EntityConverterTest {
 				schema, PriceInnerRecordHandling.SUM, prices
 			);
 
-			final GrpcSealedEntity grpcEntity = EntityConverter.toGrpcSealedEntity(decorator, new SemVer(2025, 4));
+			final GrpcSealedEntity grpcEntity = EntityConverter.toGrpcSealedEntity(decorator);
 
 			assertPriceRangeRoundTripsThrough(decorator, grpcEntity);
 			// SUM: min / max are component prices (cheapest and most expensive variant)
@@ -474,7 +458,7 @@ class EntityConverterTest {
 				schema, PriceInnerRecordHandling.LOWEST_PRICE, prices, EUR
 			);
 
-			final GrpcSealedEntity grpcEntity = EntityConverter.toGrpcSealedEntity(decorator, new SemVer(2025, 4));
+			final GrpcSealedEntity grpcEntity = EntityConverter.toGrpcSealedEntity(decorator);
 
 			// the selling price guard must short-circuit emission of all three fields
 			assertFalse(grpcEntity.hasPriceForSale(), "priceForSale must not be emitted when the selling price is absent");
@@ -577,7 +561,7 @@ class EntityConverterTest {
 			);
 			final EntityDecorator leaf = decorate(schema, 3, 2, pointerChain);
 
-			final GrpcSealedEntity grpcEntity = EntityConverter.toGrpcSealedEntity(leaf, new SemVer(2025, 4));
+			final GrpcSealedEntity grpcEntity = EntityConverter.toGrpcSealedEntity(leaf);
 
 			assertEquals(2, grpcEntity.getParent().getValue());
 			assertEquals(2, grpcEntity.getParentReference().getPrimaryKey());
@@ -605,7 +589,7 @@ class EntityConverterTest {
 			);
 			final EntityDecorator leaf = decorate(schema, 3, 2, pointerAboveTheBody);
 
-			final GrpcSealedEntity grpcEntity = EntityConverter.toGrpcSealedEntity(leaf, new SemVer(2025, 4));
+			final GrpcSealedEntity grpcEntity = EntityConverter.toGrpcSealedEntity(leaf);
 
 			final GrpcEntityReferenceWithParent pointer = grpcEntity.getParentReference();
 			assertEquals(2, pointer.getPrimaryKey());

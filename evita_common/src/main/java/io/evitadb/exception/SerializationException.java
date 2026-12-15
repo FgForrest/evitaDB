@@ -21,9 +21,7 @@
  *   limitations under the License.
  */
 
-package io.evitadb.store.entity.exception;
-
-import io.evitadb.exception.EvitaInvalidUsageException;
+package io.evitadb.exception;
 
 import java.io.Serial;
 

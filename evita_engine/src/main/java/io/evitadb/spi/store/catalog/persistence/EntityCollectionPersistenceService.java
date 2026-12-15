@@ -46,7 +46,6 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.entity.EntityStorag
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serializable;
-import java.util.OptionalInt;
 import java.util.function.IntConsumer;
 
 /**
@@ -279,17 +278,6 @@ public non-sealed interface EntityCollectionPersistenceService<S extends Storage
 	 */
 	@Nonnull
 	CompactionForecast measureCompactionForecast();
-
-	/**
-	 * Fetches the last assigned price id from the global index (if this is present in the entity collection storage
-	 * file). This method is only temporary and will be removed in the future.
-	 *
-	 * @return the last assigned price id from the global index
-	 * @deprecated connected with old storage format, will be removed in the future
-	 */
-	@Deprecated(since = "2024.12", forRemoval = true)
-	@Nonnull
-	OptionalInt fetchLastAssignedInternalPriceIdFromGlobalIndex(long catalogVersion, int entityIndexId);
 
 	/**
 	 * Closes the entity collection persistent storage. If you don't call {@link #flushTrappedUpdates(long, TrappedChanges, IntConsumer)}

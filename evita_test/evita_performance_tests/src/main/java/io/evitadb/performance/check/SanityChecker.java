@@ -38,7 +38,7 @@ import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.core.Evita;
 import io.evitadb.exception.EvitaInvalidUsageException;
-import io.evitadb.store.entity.exception.StoredVersionNotSupportedException;
+import io.evitadb.exception.StoredVersionNotSupportedException;
 import io.evitadb.store.query.QuerySerializationKryoConfigurer;
 import io.evitadb.store.shared.kryo.KryoFactory;
 import io.evitadb.test.EvitaTestSupport;
