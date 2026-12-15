@@ -78,12 +78,39 @@ import static io.evitadb.test.TestTags.QUERY;
  *
  * @author Tomáš Pozler, 2022
  */
+@DisplayName("gRPC data type conversion")
 @Tag(GRPC)
 @Tag(EXTERNAL_API)
 @Tag(QUERY)
 class EvitaDataTypesConverterTest {
 
 	private final ComplexDataObject complexDataObjectValue = new ComplexDataObject(new DataItemMap(Map.of("value", new DataItemValue("test"))));
+
+	/**
+	 * Checks how the converter handles type numbers unknown to this version.
+	 */
+	@Nested
+	@DisplayName("Unknown type numbers")
+	class UnknownTypes {
+
+		/** A type with no corresponding Java class is invalid input. */
+		@Test
+		@DisplayName("Rejects an unknown data type")
+		void shouldRefuseUnknownDataType() {
+			assertThrows(
+				EvitaInvalidUsageException.class,
+				() -> EvitaDataTypesConverter.toEvitaDataType(GrpcEvitaDataType.UNRECOGNIZED)
+			);
+		}
+
+		/** A value whose declared type is unknown is invalid input. */
+		@Test
+		@DisplayName("Rejects a value with an unknown data type")
+		void shouldRefuseValueWhenDataTypeIsUnknown() {
+			final GrpcEvitaValue value = GrpcEvitaValue.newBuilder().setTypeValue(99).build();
+			assertThrows(EvitaInvalidUsageException.class, () -> EvitaDataTypesConverter.toEvitaValue(value));
+		}
+	}
 
 	@Test
 	void shouldConvertWithVersion() {

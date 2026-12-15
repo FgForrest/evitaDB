@@ -36,6 +36,7 @@ import io.evitadb.api.requestResponse.mutation.StreamDirection;
 import io.evitadb.api.requestResponse.schema.mutation.EntitySchemaMutation;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.dataType.ContainerType;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
 import io.evitadb.externalApi.grpc.generated.*;
@@ -741,6 +742,7 @@ public class ChangeCaptureConverter {
 	 *
 	 * @param grpc the gRPC system capture area to convert
 	 * @return the converted domain system capture area, or `null` for the unspecified sentinel
+	 * @throws EvitaInvalidUsageException if the remote value is unrecognized
 	 */
 	@Nullable
 	public static SystemCaptureArea toSystemCaptureArea(@Nonnull GrpcSystemCaptureArea grpc) {
@@ -748,9 +750,7 @@ public class ChangeCaptureConverter {
 			case SYSTEM_AREA_UNSPECIFIED -> null;
 			case SYSTEM_AREA_ENGINE -> SystemCaptureArea.ENGINE;
 			case SYSTEM_AREA_HOST -> SystemCaptureArea.HOST;
-			case UNRECOGNIZED -> throw new GenericEvitaInternalError(
-				"Unrecognized GrpcSystemCaptureArea: " + grpc
-			);
+			case UNRECOGNIZED -> throw new EvitaInvalidUsageException("Unrecognized system capture area: " + grpc);
 		};
 	}
 
@@ -783,6 +783,7 @@ public class ChangeCaptureConverter {
 	 *
 	 * @param grpc the gRPC criteria to convert
 	 * @return the converted domain criteria
+	 * @throws EvitaInvalidUsageException if the remote system capture area is unrecognized
 	 */
 	@Nonnull
 	public static ChangeSystemCaptureCriteria toChangeSystemCaptureCriteria(

@@ -31,7 +31,6 @@ import io.evitadb.api.CommitProgress;
 import io.evitadb.api.CommitProgress.CommitVersions;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.TransactionContract.CommitBehavior;
-import io.evitadb.api.exception.SessionNotFoundException;
 import io.evitadb.api.file.FileForFetch;
 import io.evitadb.api.query.Constraint;
 import io.evitadb.api.query.HeadConstraint;
@@ -585,6 +584,18 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 	}
 
 	/**
+	 * Reports an absent or inactive session from RPCs that are allowed through the session interceptor.
+	 *
+	 * @return the status returned to the caller
+	 */
+	@Nonnull
+	private static StatusRuntimeException missingSessionError() {
+		return Status.UNAUTHENTICATED
+			.withDescription("Your session is either not set or is not active.")
+			.asRuntimeException();
+	}
+
+	/**
 	 * Sends a transaction update to the client by responding to the provided {@link StreamObserver}.
 	 * If a {@link Throwable} is provided, it sends the corresponding error to the client.
 	 * Otherwise, it sends a response containing commit version details and phase status.
@@ -740,8 +751,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 		executeWithClientContext(
 			session -> {
 				if (session == null) {
-					responseObserver.onError(new SessionNotFoundException("No session for going live found!"));
-					responseObserver.onCompleted();
+					responseObserver.onError(missingSessionError());
 				} else {
 					session.goLiveAndCloseWithProgress()
 						.onCompletion()
@@ -755,10 +765,10 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 										.setSuccess(true)
 										.build();
 									responseObserver.onNext(response);
+									responseObserver.onCompleted();
 								} else {
-									responseObserver.onError(throwable);
+									GlobalExceptionHandlerInterceptor.sendErrorToClient(throwable, responseObserver);
 								}
-								responseObserver.onCompleted();
 							}
 						);
 				}
@@ -799,8 +809,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 		executeWithClientContext(
 			session -> {
 				if (session == null) {
-					responseObserver.onError(new SessionNotFoundException("No session for going live found!"));
-					responseObserver.onCompleted();
+					responseObserver.onError(missingSessionError());
 				} else {
 					final Progress<CommitVersions> goLiveProgress = session.goLiveAndCloseWithProgress(
 						new IntConsumer() {
@@ -833,10 +842,10 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 									.setProgressInPercent(100)
 									.build();
 								responseObserver.onNext(response);
+								responseObserver.onCompleted();
 							} else {
-								responseObserver.onError(throwable);
+								GlobalExceptionHandlerInterceptor.sendErrorToClient(throwable, responseObserver);
 							}
-							responseObserver.onCompleted();
 						});
 				}
 			},
@@ -1052,8 +1061,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 	/**
 	 * Method used to close currently used session by calling {@link EvitaSessionContract#close()}.
 	 *
-	 * A session the server terminated while suspending its catalog has no commit result, so its close is answered
-	 * with gRPC `UNAUTHENTICATED`.
+	 * A missing or inactive session has no commit result. The RPC responds with gRPC `UNAUTHENTICATED`.
 	 *
 	 * @param request          the close request; carries the commit behaviour and the client's rollback signal
 	 *                         (when `rollback` is set the transaction is discarded instead of committed)
@@ -1064,6 +1072,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 		executeWithClientContext(
 			session -> {
 				if (session != null) {
+					final CommitBehavior commitBehavior = toCommitBehavior(request.getCommitBehaviour());
 					if (request.getRollback()) {
 						// the client asks to discard the whole transaction (an exception escaped the transaction block
 						// uncaught) — mark it rollback-only so the close below rolls back instead of committing the
@@ -1071,7 +1080,6 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						session.setRollbackOnly();
 					}
 					final CommitProgress commitProgress = session.closeNowWithProgress();
-					final CommitBehavior commitBehavior = toCommitBehavior(request.getCommitBehaviour());
 					commitProgress
 						.on(commitBehavior)
 						.whenComplete(
@@ -1102,10 +1110,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 					) {
 						responseObserver.onError(forcefullyClosedSessionError());
 					} else {
-						// no session to close, we couldn't return the catalog version, return error
-						responseObserver.onError(
-							new SessionNotFoundException("No session for closing found!")
-						);
+						responseObserver.onError(missingSessionError());
 					}
 				}
 			},
@@ -1119,8 +1124,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 	 * Method used to close currently used session by calling {@link EvitaSessionContract#close()} and return a stream
 	 * that is updated with progress of the commit.
 	 *
-	 * A session the server terminated while suspending its catalog has no commit result, so its close is answered
-	 * with gRPC `UNAUTHENTICATED`.
+	 * A missing or inactive session has no commit result. The RPC responds with gRPC `UNAUTHENTICATED`.
 	 *
 	 * @param request          the close request; carries the client's rollback signal (when `rollback` is set the
 	 *                         transaction is discarded instead of committed)
@@ -1174,10 +1178,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						request.getCatalogName(), UUIDUtil.uuid(sessionId))) {
 						responseObserver.onError(forcefullyClosedSessionError());
 					} else {
-						// no session to close, we couldn't return the catalog version, return error
-						responseObserver.onError(
-							new SessionNotFoundException("No session for closing found!")
-						);
+						responseObserver.onError(missingSessionError());
 					}
 				}
 			},
