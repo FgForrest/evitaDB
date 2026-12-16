@@ -306,6 +306,21 @@ class EvitaTrafficRecordingServiceHistoryTest implements EvitaTestSupport {
 			assertEquals(3, field.getNumber());
 			assertEquals(GrpcLocalCatalogSchemaMutation.getDefaultInstance(), decoded.getField(field));
 			assertTrue(decoded.hasField(field));
+			assertEquals(GrpcTrafficMutationScope.TRAFFIC_MUTATION_SCOPE_UNSPECIFIED, decoded.getScope());
+		}
+
+		/**
+		 * Verifies that scope and a legacy mutation payload can coexist.
+		 *
+		 * @throws InvalidProtocolBufferException if the encoded mutation cannot be parsed
+		 */
+		@Test
+		@DisplayName("should decode scope from field four alongside the entity schema payload")
+		void shouldDecodeScopeAlongsideLegacyMutationPayload() throws InvalidProtocolBufferException {
+			final GrpcTrafficMutationContainer decoded =
+				GrpcTrafficMutationContainer.parseFrom(new byte[]{18, 0, 32, 3});
+			assertTrue(decoded.hasSchemaMutation());
+			assertEquals(GrpcTrafficMutationScope.TRAFFIC_MUTATION_SCOPE_CATALOG_SCHEMA, decoded.getScope());
 		}
 
 		/**
@@ -367,6 +382,10 @@ class EvitaTrafficRecordingServiceHistoryTest implements EvitaTestSupport {
 				.map(GrpcTrafficRecord::getMutation)
 				.toList();
 			assertEquals(
+				Set.of(GrpcTrafficMutationScope.TRAFFIC_MUTATION_SCOPE_CATALOG_SCHEMA),
+				bodies.stream().map(GrpcTrafficMutationContainer::getScope).collect(Collectors.toSet())
+			);
+			assertEquals(
 				Set.of(
 					GrpcLocalCatalogSchemaMutation.MutationCase.MODIFYCATALOGSCHEMADESCRIPTIONMUTATION,
 					GrpcLocalCatalogSchemaMutation.MutationCase.DISALLOWEVOLUTIONMODEINCATALOGSCHEMAMUTATION,
@@ -422,7 +441,9 @@ class EvitaTrafficRecordingServiceHistoryTest implements EvitaTestSupport {
 				assertFalse(trafficRecord.hasFinishedWithError());
 			}
 
-			final GrpcEntityUpsertMutation entityMutation = records.get(1).getMutation()
+			final GrpcTrafficMutationContainer recordedEntityMutation = records.get(1).getMutation();
+			assertEquals(GrpcTrafficMutationScope.TRAFFIC_MUTATION_SCOPE_ENTITY, recordedEntityMutation.getScope());
+			final GrpcEntityUpsertMutation entityMutation = recordedEntityMutation
 				.getEntityMutation().getEntityUpsertMutation();
 			assertEquals(ENTITY_TYPE, entityMutation.getEntityType());
 			assertEquals(CREATED_ENTITY, entityMutation.getEntityPrimaryKey().getValue());
@@ -431,7 +452,11 @@ class EvitaTrafficRecordingServiceHistoryTest implements EvitaTestSupport {
 				entityMutation.getMutations(0).getUpsertAttributeMutation().getAttributeValue().getStringValue()
 			);
 
-			final GrpcModifyEntitySchemaMutation schemaMutation = records.get(2).getMutation()
+			final GrpcTrafficMutationContainer recordedSchemaMutation = records.get(2).getMutation();
+			assertEquals(
+				GrpcTrafficMutationScope.TRAFFIC_MUTATION_SCOPE_ENTITY_SCHEMA, recordedSchemaMutation.getScope()
+			);
+			final GrpcModifyEntitySchemaMutation schemaMutation = recordedSchemaMutation
 				.getSchemaMutation().getModifyEntitySchemaMutation();
 			assertEquals(ENTITY_TYPE, schemaMutation.getEntityType());
 			assertEquals(
