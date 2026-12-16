@@ -30,7 +30,6 @@ import io.evitadb.api.exception.AttributeAlreadyPresentInEntitySchemaException;
 import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.exception.RollbackException;
 import io.evitadb.api.query.expression.ExpressionFactory;
-import io.evitadb.api.requestResponse.schema.AttributeFilterAccelerator;
 import io.evitadb.api.requestResponse.schema.AttributeUniquenessType;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
@@ -38,16 +37,14 @@ import io.evitadb.api.requestResponse.schema.GlobalAttributeUniquenessType;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.mutation.LocalEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.CreateGlobalAttributeSchemaMutation;
-import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedAttributeFilterAccelerators;
-import io.evitadb.api.requestResponse.schema.mutation.attribute.SetAttributeSchemaAcceleratedMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.UseGlobalAttributeSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.SetReferenceSchemaIndexedMutation;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.catalog.CatalogExpressionTriggerRegistry;
 import io.evitadb.core.expression.trigger.DependencyType;
 import io.evitadb.core.expression.trigger.ExpressionIndexTrigger;
-import io.evitadb.dataType.Scope;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.utils.ArrayUtils;
 import org.junit.jupiter.api.DisplayName;
@@ -97,9 +94,9 @@ class ReflectedReferenceSchemaChangeRefusalTest implements EvitaTestSupport {
 	private static final String OLD_GROUP = "oldGroup";
 	/** Managed group type proposed by the product change. */
 	private static final String NEW_GROUP = "newGroup";
-	/** Filterable product attribute that cannot acquire an accelerator after insertion. */
+	/** Filterable product attribute populated by the fixture. */
 	private static final String NAME = "name";
-	/** Attribute available only after the first catalog mutation in the accelerator refusal batch. */
+	/** Attribute available only after the first catalog mutation in the refused batch. */
 	private static final String GLOBAL_LABEL = "globalLabel";
 	/** New inherited attribute whose name is free in the category reflection. */
 	private static final String CATEGORY_LABEL = "categoryLabel";
@@ -111,9 +108,9 @@ class ReflectedReferenceSchemaChangeRefusalTest implements EvitaTestSupport {
 	/** A later refusal on the product must leave its category reflection unchanged. */
 	@ParameterizedTest
 	@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
-	@DisplayName("Preserves the category reflection when a populated product refuses an accelerator")
-	void shouldKeepReflectionWhenSourceSchemaRefusesAccelerator(@Nonnull CatalogState state) {
-		runRefusalAndRestart(state, ReflectedReferenceSchemaChangeRefusalTest::refuseAccelerator);
+	@DisplayName("Preserves the category reflection when the supplier source would become unindexed")
+	void shouldKeepReflectionWhenSupplierSourceWouldBecomeUnindexed(@Nonnull CatalogState state) {
+		runRefusalAndRestart(state, ReflectedReferenceSchemaChangeRefusalTest::refuseUnindexedSource);
 	}
 
 	/** One refused reflection prevents the bindings of both consumers from changing. */
@@ -152,7 +149,7 @@ class ReflectedReferenceSchemaChangeRefusalTest implements EvitaTestSupport {
 				() -> {
 					try (EvitaSessionContract session = evita.createReadWriteSession(TEST_CATALOG)) {
 						assertFacetRouting(evita, session, OLD_GROUP, NEW_GROUP);
-						refuseAccelerator(session);
+						refuseUnindexedSource(session);
 						assertFacetRouting(evita, session, OLD_GROUP, NEW_GROUP);
 					}
 				},
@@ -213,8 +210,11 @@ class ReflectedReferenceSchemaChangeRefusalTest implements EvitaTestSupport {
 		session.createNewEntity(PRODUCT, 1).setAttribute(NAME, "original product").upsertVia(session);
 	}
 
-	/** Checks that a group change and a new inherited attribute are refused by the late accelerator check. */
-	private static void refuseAccelerator(@Nonnull EvitaSessionContract session) {
+	/** Checks that binding refuses the batch when its last mutation removes indexing from the supplier source. */
+	private static void refuseUnindexedSource(@Nonnull EvitaSessionContract session) {
+		// This refusal comes from resolving the bindings, before the collection's install check runs. That check
+		// refuses nothing here (an accelerator over stored values is accepted and stays dormant), so after the
+		// bindings are resolved only an unexpected failure of the schema exchange can still abort the update.
 		final InvalidSchemaMutationException refusal = assertThrows(InvalidSchemaMutationException.class, () ->
 			session.updateCatalogSchema(
 				new CreateGlobalAttributeSchemaMutation(
@@ -228,18 +228,16 @@ class ReflectedReferenceSchemaChangeRefusalTest implements EvitaTestSupport {
 						new LocalEntitySchemaMutation[]{new UseGlobalAttributeSchemaMutation(GLOBAL_LABEL)},
 						changeCategorySource(session),
 						new LocalEntitySchemaMutation[]{
-							new SetAttributeSchemaAcceleratedMutation(
-								NAME, new ScopedAttributeFilterAccelerators(
-									Scope.LIVE, AttributeFilterAccelerator.SUBSTRING_SEARCH
-								)
-							)
+							new SetReferenceSchemaIndexedMutation(SUPPLIERS, false)
 						}
 					)
 				)
 			)
 		);
-		assertTrue(refusal.getMessage().contains(AttributeFilterAccelerator.SUBSTRING_SEARCH.name()),
-			refusal::getMessage);
+		assertTrue(
+			refusal.getMessage().contains("Referenced reference `" + SUPPLIERS + "` must be indexed"),
+			refusal::getMessage
+		);
 	}
 
 	/** Builds the same source change for the refused batch and for the accepted update that follows it. */
