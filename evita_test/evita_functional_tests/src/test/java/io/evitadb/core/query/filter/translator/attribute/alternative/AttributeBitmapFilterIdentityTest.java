@@ -23,7 +23,6 @@
 
 package io.evitadb.core.query.filter.translator.attribute.alternative;
 
-import io.evitadb.index.analysis.AttributeNormalizationResolver;
 import io.evitadb.api.query.AttributeConstraint;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.filter.AttributeBetween;
@@ -71,6 +70,7 @@ import io.evitadb.dataType.IntegerNumberRange;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.index.GlobalEntityIndex;
+import io.evitadb.index.analysis.AttributeNormalizationResolver;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey;
 import io.evitadb.utils.NamingConvention;
 
@@ -516,43 +516,71 @@ class AttributeBitmapFilterIdentityTest {
 			);
 		}
 
-		/** Locale selects both the attribute value and the comparison collation. */
+		/** The translator uses the visitor's locale for the comparison collation. */
 		@Test
-		@DisplayName("Separates locale-dependent comparison results and keys")
+		@DisplayName("Selects English and Swedish collation from the query visitor")
 		void shouldCaptureLocaleAndCollation() {
 			final AttributeLessThanTranslator translator = new AttributeLessThanTranslator();
 			final AttributeLessThan constraint = attributeLessThan("a", "z");
 			final AttributeSchemaContract schema = schema(String.class, 0, true);
-			final OffsetDateTime now = OffsetDateTime.parse("2026-01-01T00:00:00Z");
-			final TestVisitor english = new TestVisitor(schema, now) {
-				/** Selects English collation. */
-				@Nonnull
-				@Override
-				public Locale getLocale() {
-					return Locale.ENGLISH;
-				}
-			};
-			final TestVisitor swedish = new TestVisitor(schema, now) {
-				/** Selects Swedish collation. */
-				@Nonnull
-				@Override
-				public Locale getLocale() {
-					return Locale.forLanguageTag("sv");
-				}
-			};
-			final AttributeValueMatcher first = translator.createMatcher(
-				constraint, schema, new AttributeIndexKey(null, "a", english.getLocale()),
-				AttributeNormalizationResolver.LEGACY_NFD.resolve(null, schema, english.getLocale()), english::getNow
-			);
-			final AttributeValueMatcher second = translator.createMatcher(
-				constraint, schema, new AttributeIndexKey(null, "a", swedish.getLocale()),
-				AttributeNormalizationResolver.LEGACY_NFD.resolve(null, schema, swedish.getLocale()), swedish::getNow
-			);
+			final TestVisitor english = localizedVisitor(schema, Locale.ENGLISH);
+			final TestVisitor swedish = localizedVisitor(schema, Locale.forLanguageTag("sv"));
+			final AttributeValueMatcher first = translator.createMainQueryMatcher(constraint, english, schema);
+			final AttributeValueMatcher second = translator.createMainQueryMatcher(constraint, swedish, schema);
 			assertTrue(first.matches("ä"));
 			assertFalse(second.matches("ä"));
-			assertNotEquals(key(translator.createAlternativeBitmapFilter(constraint, english, schema, first)),
-				key(translator.createAlternativeBitmapFilter(constraint, swedish, schema, second)));
 		}
+
+		/** A String alternative owns its opaque key even when the matcher and query inputs are shared. */
+		@Test
+		@DisplayName("Gives each String alternative its own key within the same locale")
+		void shouldKeepStringAlternativeKeysInstanceLocal() {
+			final AttributeLessThanTranslator translator = new AttributeLessThanTranslator();
+			final AttributeLessThan constraint = attributeLessThan("a", "z");
+			final AttributeSchemaContract schema = schema(String.class, 0, true);
+			final TestVisitor visitor = localizedVisitor(schema, Locale.ENGLISH);
+			final AttributeValueMatcher matcher = translator.createMainQueryMatcher(constraint, visitor, schema);
+			final AttributeBitmapFilter first =
+				translator.createAlternativeBitmapFilter(constraint, visitor, schema, matcher);
+			final AttributeBitmapFilter second =
+				translator.createAlternativeBitmapFilter(constraint, visitor, schema, matcher);
+			final FormulaKey firstKey = key(first);
+			assertTrue(firstKey.isOpaque());
+			assertNotEquals(firstKey, key(second));
+			assertEquals(firstKey, key(first));
+		}
+	}
+
+	/** Supplies the query locale and the type-level String resolver used for matcher construction. */
+	@Nonnull
+	private static TestVisitor localizedVisitor(@Nonnull AttributeSchemaContract schema, @Nonnull Locale locale) {
+		final OffsetDateTime now = OffsetDateTime.parse("2026-01-01T00:00:00Z");
+		final QueryPlanningContext context = new QueryPlanningContext(
+			null, null, null,
+			new EvitaRequest(query(collection("product")), now, EntityReference.class, null),
+			Map.of(), Map.of(), NoCacheSupervisor.INSTANCE
+		) {
+			@Override
+			@Nonnull
+			public AttributeNormalizationResolver getAttributeNormalizationResolver(
+				@Nullable String ownerType, @Nonnull String reason
+			) {
+				return AttributeNormalizationResolver.LEGACY_NFD;
+			}
+		};
+		return new TestVisitor(schema, now) {
+			@Override
+			@Nonnull
+			public QueryPlanningContext getQueryContext() {
+				return context;
+			}
+
+			@Override
+			@Nonnull
+			public Locale getLocale() {
+				return locale;
+			}
+		};
 	}
 
 	/** Builds the controlled alternative key for one equality constraint. */

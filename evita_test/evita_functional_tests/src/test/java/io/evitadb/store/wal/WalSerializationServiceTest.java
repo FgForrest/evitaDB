@@ -86,6 +86,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.TestTags.SERIALIZATION;
 import static io.evitadb.test.TestTags.STORAGE;
@@ -279,6 +280,7 @@ class WalSerializationServiceTest {
 	}
 
 	@Test
+	@Tag(FULLTEXT)
 	@Tag(SERIALIZATION)
 	@Tag(SCHEMA)
 	@DisplayName("should round-trip the searchable scopes on all three mutations that carry them")
@@ -319,6 +321,7 @@ class WalSerializationServiceTest {
 	}
 
 	@Test
+	@Tag(FULLTEXT)
 	@Tag(SERIALIZATION)
 	@Tag(SCHEMA)
 	@DisplayName("should round-trip a mutation withdrawing searchability from every scope")

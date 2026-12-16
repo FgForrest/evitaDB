@@ -63,6 +63,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BiFunction;
 
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.STORAGE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -230,6 +231,7 @@ class EntityIndexBaselineCaptureTest implements EvitaTestSupport {
 		}
 
 		@Test
+		@Tag(FULLTEXT)
 		@DisplayName("announces a fulltext index with pages on disk exactly as the collect of the flush does")
 		void shouldAnnounceAFulltextIndexTheCollectAnnounces() {
 			final GlobalEntityIndex index = new GlobalEntityIndex(
