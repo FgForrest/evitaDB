@@ -36,6 +36,7 @@ import io.evitadb.dataType.BigDecimalNumberRange;
 import io.evitadb.dataType.ComplexDataObject;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.IntegerNumberRange;
+import io.evitadb.dataType.ReferencedEntityPredecessor;
 import io.evitadb.dataType.ShortNumberRange;
 import io.evitadb.dataType.data.DataItemMap;
 import io.evitadb.dataType.data.DataItemValue;
@@ -75,6 +76,7 @@ import static io.evitadb.test.TestTags.SERIALIZATION;
 @Tag(EXTERNAL_API)
 @Tag(QUERY)
 @Tag(SERIALIZATION)
+@DisplayName("REST JSON value serialization")
 class ObjectJsonSerializerTest {
 	private final ObjectMapper mapper = new ObjectMapper();
 	private final ObjectJsonSerializer tested = new ObjectJsonSerializer(this.mapper);
@@ -107,6 +109,13 @@ class ObjectJsonSerializerTest {
 	void shouldSerializeLong() throws Exception {
 		final String serialized = this.mapper.writeValueAsString(this.tested.serializeObject(4587665216654L));
 		assertEquals("\"4587665216654\"", serialized);
+	}
+
+	/** A referenced predecessor is returned as the integer accepted by the mutation input. */
+	@Test
+	@DisplayName("Serializes the head reference predecessor as its primary key marker")
+	void shouldSerializePrimaryKeyMarkerWhenReferencedPredecessorIsHead() {
+		assertEquals(IntNode.valueOf(-1), this.tested.serializeObject(ReferencedEntityPredecessor.HEAD));
 	}
 
 	/**

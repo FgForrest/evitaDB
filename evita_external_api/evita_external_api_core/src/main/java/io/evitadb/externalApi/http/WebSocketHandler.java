@@ -32,6 +32,10 @@ import com.linecorp.armeria.internal.shaded.guava.base.Splitter;
 import com.linecorp.armeria.server.ServiceRequestContext;
 
 import javax.annotation.Nonnull;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 
 /**
  * Handler of incoming routable {@link WebSocket}s.
@@ -47,8 +51,27 @@ import javax.annotation.Nonnull;
  */
 public interface WebSocketHandler {
 
+	/** Caps the number of unconsumed events buffered per operation, with room for a burst of live host events. */
+	int SUBSCRIPTION_WINDOW = 256;
+
 	String SUB_PROTOCOL_WILDCARD = "*";
 	Splitter SUBPROTOCOL_SPLITTER = Splitter.on(',').trimResults().omitEmptyStrings();
+
+	/**
+	 * Creates a private-use close status, fitting the reason alongside the two-byte code in the 125-byte frame.
+	 *
+	 * @param code private-use close code
+	 * @param reason reason to send to the peer
+	 * @return the status with a reason truncated at a UTF-8 character boundary
+	 */
+	@Nonnull
+	static WebSocketCloseStatus privateUseCloseStatus(int code, @Nonnull String reason) {
+		final CharBuffer characters = CharBuffer.wrap(reason);
+		StandardCharsets.UTF_8.newEncoder()
+			.onMalformedInput(CodingErrorAction.REPLACE)
+			.encode(characters, ByteBuffer.allocate(123), true);
+		return WebSocketCloseStatus.ofPrivateUse(code, reason.substring(0, characters.position()));
+	}
 
 	/**
 	 * Handles the incoming {@link RoutableWebSocket} and returns {@link WebSocket} created via

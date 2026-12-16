@@ -123,6 +123,8 @@ In order to consume the change capture streams, you need to set up a GraphQL cli
 requests to the server via WebSockets using the
 [GraphQL over WebSocket](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md) protocol.
 The WebSocket URLs are the same as for the query/mutation requests.
+Send GraphQL queries and mutations over HTTP. The WebSocket endpoint accepts subscriptions only.
+Include an `Origin` header matching the server's HTTP(S) origin in the WebSocket handshake.
 
 Each [API instance](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances) provides specific
 subscriptions for the API instance domain (described below); however, all API instances provide certain CDC
@@ -156,6 +158,7 @@ requests to the server using our
 [custom WebSocket protocol](/documentation/user/en/use/connectors/rest-over-websocket-protocol.md) based on the
 [GraphQL over WebSocket](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md) protocol.
 The WebSocket URLs are the same as for the query/mutation requests.
+Include an `Origin` header matching the server's HTTP(S) origin in the WebSocket handshake.
 
 <Note type="info">
 
@@ -436,6 +439,7 @@ Host system events are represented by <SourceClass>evita_api/src/main/java/io/ev
 Host system events have intentionally narrower delivery guarantees than engine mutations:
 
 - **Live-tail only.** Host events are not persisted and are **not** replayed for late subscribers via `sinceVersion`. A subscription that opens with a past `sinceVersion` receives the historical engine mutations from that version forward, but only the host events that are emitted from the moment the subscription is attached.
+- **Slow subscribers.** A WebSocket subscription can buffer up to 256 events awaiting transport consumption. A subscriber that falls behind and runs out of demand misses host events emitted during that time. Engine mutations remain available for catch-up.
 - **Host-local and non-replicable.** Each host produces its own host events for its own live view; they are not part of the WAL and do not propagate between replicas.
 - **Opt-in.** As described in the `criteria` parameter above, host events are only delivered when the subscription explicitly includes the `HOST` area in its criteria. The default (omitted criteria) is `ENGINE`-only.
 - **Correlation only — not a version cursor.** Each capture wrapping a host event reports the engine version observed at the moment of emission for correlation with the surrounding engine mutation flow, but emitting a host event does not advance the engine version counter.

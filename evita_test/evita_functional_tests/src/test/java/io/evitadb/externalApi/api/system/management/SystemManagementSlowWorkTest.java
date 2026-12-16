@@ -248,14 +248,21 @@ class SystemManagementSlowWorkTest implements EvitaTestSupport, ExternalApiWebSo
 			() -> {
 				occupied.countDown();
 				try {
-					release.await(60, TimeUnit.SECONDS);
+					// Keep the worker occupied even if WebSocket subscription setup is delayed.
+					release.await();
 				} catch (InterruptedException e) {
 					Thread.currentThread().interrupt();
 				}
 			}
 		);
-		assertTrue(occupied.await(30, TimeUnit.SECONDS), "The service pool was not occupied in time.");
-		return release;
+		try {
+			assertTrue(occupied.await(30, TimeUnit.SECONDS), "The service pool was not occupied in time.");
+			return release;
+		} catch (InterruptedException | AssertionError e) {
+			// A worker that starts after the wait fails must be able to exit.
+			release.countDown();
+			throw e;
+		}
 	}
 
 	/**
@@ -608,7 +615,7 @@ class SystemManagementSlowWorkTest implements EvitaTestSupport, ExternalApiWebSo
 							"The subscription did not complete."
 						);
 					},
-					3,
+					4,
 					receivedEvents -> {
 						assertConnectionAckEvent(receivedEvents.get(0));
 						assertNextEvent(receivedEvents.get(1), subscriptionId)

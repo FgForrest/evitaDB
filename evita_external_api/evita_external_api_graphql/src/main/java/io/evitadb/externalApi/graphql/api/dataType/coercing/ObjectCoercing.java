@@ -95,6 +95,10 @@ public class ObjectCoercing implements Coercing<Object, Object> {
 		}
 		if (input instanceof IntValue intValue) {
 			final BigInteger integer = intValue.getValue();
+			// Match the numeric types of the JSON decoder for variables.
+			if (integer.bitLength() < Integer.SIZE) {
+				return integer.intValue();
+			}
 			if (integer.bitLength() >= Long.SIZE) {
 				throw new CoercingParseLiteralException("Integer `" + integer + "` is outside the long range.");
 			}
