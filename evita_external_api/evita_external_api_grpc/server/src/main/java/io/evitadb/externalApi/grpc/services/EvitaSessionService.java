@@ -2450,6 +2450,9 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 
 		executeWithClientContext(
 			session -> {
+				if (outboundGate.isTransportGone()) {
+					return;
+				}
 				try (
 					final Stream<ChangeCatalogCapture> capturedMutations = mutationsHistoryStream.apply(
 						session, ChangeCaptureConverter.toChangeCaptureRequest(request)
@@ -2459,7 +2462,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 					// the client disappears - the captures are produced lazily, so abandoning it here
 					// also stops the underlying WAL reads
 					final Iterator<ChangeCatalogCapture> captureIterator = capturedMutations.iterator();
-					while (captureIterator.hasNext()) {
+					while (!outboundGate.isTransportGone() && captureIterator.hasNext()) {
 						if (!outboundGate.awaitWritable()) {
 							log.debug("Client of `{}` disconnected, abandoning stream.", methodName);
 							return;
@@ -2474,6 +2477,9 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						// see `GrpcOutboundGate#grantNextMessageWindow`
 						responseObserver.onNext(builder.build());
 					}
+				}
+				if (outboundGate.isTransportGone()) {
+					return;
 				}
 				// the final capture's window is the only one still standing - give the half-close a
 				// full budget of its own

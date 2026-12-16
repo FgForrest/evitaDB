@@ -40,6 +40,8 @@ import io.evitadb.api.configuration.TrafficRecordingOptions;
 import io.evitadb.api.exception.IndexNotReady;
 import io.evitadb.api.query.head.Label;
 import io.evitadb.api.requestResponse.trafficRecording.QueryContainer;
+import io.evitadb.api.requestResponse.trafficRecording.SessionCloseContainer;
+import io.evitadb.api.requestResponse.trafficRecording.SessionStartContainer;
 import io.evitadb.api.requestResponse.trafficRecording.SourceQueryContainer;
 import io.evitadb.api.requestResponse.trafficRecording.SourceQueryStatisticsContainer;
 import io.evitadb.api.requestResponse.trafficRecording.TrafficRecording;
@@ -68,6 +70,7 @@ import org.junit.jupiter.api.TestInstance;
 import javax.annotation.Nonnull;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -85,6 +88,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -373,6 +377,62 @@ class SourceQueryRecordingInstrumentationTest implements EvitaTestSupport {
 							.exportedSessionCount()
 					);
 				}
+			} finally {
+				cleanupTestPaths(paths);
+			}
+		}
+
+		/**
+		 * Checks timestamps after holding the only request worker past the time of refusal.
+		 *
+		 * @throws Exception if recording cannot be drained or exported
+		 */
+		@Test
+		@DisplayName("should record the refusal time when recording waits for a request worker")
+		void shouldRecordRefusalTimeWhenRecordingWaitsForRequestWorker() throws Exception {
+			final TestPaths paths = createTestPaths("graphQLRefusalDelayedRecording");
+			try (final Evita evita = new Evita(embeddedConfiguration(paths), true, null, null, false)) {
+				evita.defineCatalog(TEST_CATALOG);
+				final Catalog catalog = (Catalog) evita.getCatalogInstanceOrThrowException(TEST_CATALOG);
+				final TrafficRecordingEngine recorder = catalog.getTrafficRecordingEngine();
+				recorder.startRecording(100, null);
+				final CompletableFuture<Void> releaseWorker = new CompletableFuture<>();
+				final OffsetDateTime beforeRequest;
+				final OffsetDateTime afterResponse;
+				try {
+					evita.getRequestExecutor().submit(() -> releaseWorker.get(TIMEOUT_IN_SECONDS, TimeUnit.SECONDS));
+					beforeRequest = OffsetDateTime.now();
+					assertFalse(graphQL(evita, new ObjectMapper()).execute("{ unknownField }").getErrors().isEmpty());
+					afterResponse = OffsetDateTime.now();
+					final long responseMillis = afterResponse.toInstant().toEpochMilli();
+					await().atMost(TIMEOUT_IN_SECONDS, TimeUnit.SECONDS)
+						.until(() -> System.currentTimeMillis() > responseMillis);
+				} finally {
+					releaseWorker.complete(null);
+				}
+				evita.getRequestExecutor().submit(() -> {}).get(TIMEOUT_IN_SECONDS, TimeUnit.SECONDS);
+				assertEquals(
+					1, recorder.exportTrafficRecording((sequence, output) -> {}, (done, total) -> {})
+						.exportedSessionCount()
+				);
+				final TrafficRecordingCaptureRequest request = TrafficRecordingCaptureRequest.builder()
+					.content(TrafficRecordingContent.BODY).build();
+				final List<TrafficRecording> records = await()
+					.atMost(TIMEOUT_IN_SECONDS, TimeUnit.SECONDS)
+					.ignoreExceptionsInstanceOf(IndexNotReady.class)
+					.until(() -> {
+						try (final Stream<TrafficRecording> stream = recorder.getRecordings(request)) {
+							return stream.toList();
+						}
+					}, recordings -> !recordings.isEmpty());
+				assertEquals(3, records.size());
+				final SessionStartContainer start = assertInstanceOf(SessionStartContainer.class, records.get(0));
+				final SourceQueryContainer source = assertInstanceOf(SourceQueryContainer.class, records.get(1));
+				final SessionCloseContainer close = assertInstanceOf(SessionCloseContainer.class, records.get(2));
+				assertFalse(source.created().isBefore(beforeRequest));
+				assertFalse(source.created().isAfter(afterResponse));
+				assertEquals(start.created(), source.created());
+				assertEquals(0, close.durationInMilliseconds());
 			} finally {
 				cleanupTestPaths(paths);
 			}

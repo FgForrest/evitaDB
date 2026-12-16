@@ -210,6 +210,21 @@ public interface TrafficRecorder extends Closeable {
 	);
 
 	/**
+	 * Closes a session at the supplied time when the close is processed asynchronously.
+	 *
+	 * @param sessionId unique identifier of the session
+	 * @param finishedWithError error message if the session was closed with an error
+	 * @param closedAtMillis epoch milliseconds when the session ended
+	 */
+	default void closeSession(
+		@Nonnull UUID sessionId,
+		@Nullable String finishedWithError,
+		long closedAtMillis
+	) {
+		closeSession(sessionId, finishedWithError);
+	}
+
+	/**
 	 * Function is called when a query is executed.
 	 *
 	 * @param sessionId          unique identifier of the session the query belongs to
