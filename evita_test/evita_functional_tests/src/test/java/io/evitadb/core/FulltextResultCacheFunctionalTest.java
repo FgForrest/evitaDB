@@ -51,10 +51,13 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import javax.annotation.Nonnull;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
@@ -147,16 +150,19 @@ class FulltextResultCacheFunctionalTest implements EvitaTestSupport {
 			final List<RecordedEvent> events = RecordingFile.readAllEvents(recordingFile).stream()
 				.filter(event -> event.getEventType().getName().equals("io.evitadb.query.TextMatchClassified"))
 				.filter(event -> CATALOG.equals(event.getString("catalogName"))).toList();
+			final Map<Integer, BigDecimal> scores = changed.ranking().entities().stream().collect(Collectors.toMap(
+				RankingExplanation.RankingEntity::primaryKey, entity -> entity.text().strength().total()
+			));
 			assertAll(
-				() -> assertEquals(2, first.ids().size()),
-				() -> assertTrue(first.ids().containsAll(List.of(1, 2))),
+				() -> assertEquals(List.of(1, 2), first.ids(), "page order before the write"),
 				() -> assertEquals(first.ids(), second.ids()),
 				() -> assertEquals(first.ranking().entities(), second.ranking().entities(), "scores and ranking"),
 				() -> assertEquals(first.ranking(), second.ranking()),
 				() -> assertEquals(first.matching(), second.matching()),
 				() -> assertEquals(first.explained(), second.explained()),
-				() -> assertEquals(3, changed.ids().size()),
-				() -> assertTrue(changed.ids().containsAll(List.of(1, 2, 3))),
+				() -> assertEquals(List.of(3, 1, 2), changed.ids(), "page order after the write"),
+				() -> assertTrue(scores.get(3).compareTo(scores.get(1)) > 0, "key 3 scores above key 1"),
+				() -> assertTrue(scores.get(3).compareTo(scores.get(2)) > 0, "key 3 scores above key 2"),
 				() -> assertEquals(ON_PAGE, changed.explained().entities().getFirst().state()),
 				() -> assertNotEquals(ON_PAGE, first.explained().entities().getFirst().state()),
 				() -> assertNotEquals(first.matching(), changed.matching()),

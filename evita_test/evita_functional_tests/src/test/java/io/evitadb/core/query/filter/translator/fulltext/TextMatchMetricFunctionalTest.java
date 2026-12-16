@@ -45,6 +45,7 @@ import io.evitadb.core.query.QueryPlan;
 import io.evitadb.core.query.QueryPlanner;
 import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.QueryPlanningTestSupport;
+import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.ScopeBinding;
 import io.evitadb.core.query.indexSelection.IndexSelectionVisitor;
@@ -61,6 +62,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.mockito.ArgumentCaptor;
 
 import javax.annotation.Nonnull;
 import java.io.IOException;
@@ -273,6 +275,12 @@ class TextMatchMetricFunctionalTest implements EvitaTestSupport {
 				assertTrue(context.isFormulaSharingVerificationRequired());
 				assertNull(QueryPlanner.planQuery(context(evita, session, base)).getFilter().getMemoizedResult());
 				assertNotNull(QueryPlanner.planQuery(context).getFilter().getMemoizedResult());
+				final ArgumentCaptor<Formula> filters = ArgumentCaptor.forClass(Formula.class);
+				verify(context, times(2)).analyse(filters.capture());
+				final List<Formula> candidates = filters.getAllValues();
+				assertNotSame(candidates.getFirst(), candidates.getLast());
+				assertNotNull(candidates.getFirst().getMemoizedResult(), "computed filter for first index candidate");
+				assertNotNull(candidates.getLast().getMemoizedResult(), "computed filter for second index candidate");
 				// The root runs the preferred and alternative index plans, then the preferred plan against its sibling.
 				verify(context, times(3)).createExecutionContext(anyBoolean(), notNull());
 				verify(keyFree).createExecutionContext(anyBoolean(), notNull());
