@@ -101,11 +101,16 @@ message GrpcTrafficMutationContainer {
   oneof mutation {
     // The entity mutation operation.
     GrpcEntityMutation entityMutation = 1;
-    // The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
+    // Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+    // collection creation, renaming and removal, and supported changes to existing global attributes.
     GrpcEntitySchemaMutation schemaMutation = 2;
-    // Any other catalog schema mutation operation.
+    // Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+    // or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
     GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;
   }
+  // Scope of the top-level recorded operation. The oneof still identifies the payload used to decode it.
+  // Servers that predate this field return `TRAFFIC_MUTATION_SCOPE_UNSPECIFIED`.
+  GrpcTrafficMutationScope scope = 4;
 }
 
 // Container for a query and its metadata.
@@ -218,4 +223,16 @@ enum GrpcTrafficRecordingType {
   TRAFFIC_RECORDING_ENRICHMENT = 6;
   // Internal call to mutate the evitaDB entity or catalog schema.
   TRAFFIC_RECORDING_MUTATION = 7;
+}
+
+// The part of the catalog targeted by the top-level recorded mutation.
+enum GrpcTrafficMutationScope {
+  // Scope was omitted by the producer.
+  TRAFFIC_MUTATION_SCOPE_UNSPECIFIED = 0;
+  // Changes entity data.
+  TRAFFIC_MUTATION_SCOPE_ENTITY = 1;
+  // Changes the schema of a single entity type, including operations recorded within an entity schema update.
+  TRAFFIC_MUTATION_SCOPE_ENTITY_SCHEMA = 2;
+  // Changes the catalog schema, including collection creation, renaming or removal and direct global attribute changes.
+  TRAFFIC_MUTATION_SCOPE_CATALOG_SCHEMA = 3;
 }

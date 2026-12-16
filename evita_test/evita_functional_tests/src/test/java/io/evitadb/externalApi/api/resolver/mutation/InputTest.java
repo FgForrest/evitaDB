@@ -28,6 +28,8 @@ import io.evitadb.dataType.ByteNumberRange;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.IntegerNumberRange;
 import io.evitadb.dataType.LongNumberRange;
+import io.evitadb.dataType.Predecessor;
+import io.evitadb.dataType.ReferencedEntityPredecessor;
 import io.evitadb.dataType.Range;
 import io.evitadb.dataType.ShortNumberRange;
 import io.evitadb.exception.EvitaInvalidUsageException;
@@ -39,8 +41,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
+import java.io.Serializable;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.time.OffsetDateTime;
@@ -48,6 +52,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Stream;
 
 import static io.evitadb.test.TestTags.DATA_TYPE;
@@ -188,10 +193,79 @@ class InputTest {
 		}
 	}
 
+	/** Reads a mutation value directly, without a containing property. */
+	@Nested
+	@DisplayName("Whole mutation value")
+	class MutationValues {
+
+		/** A missing value is valid only for optional reads. */
+		@Test
+		@DisplayName("A null value gives an empty optional and fails a required read")
+		void shouldReturnEmptyOnlyForOptionalReadsWhenValueIsNull() {
+			final Input input = new Input(
+				"testMutation", null, TestMutationResolvingExceptionFactory.INSTANCE, Map.of()
+			);
+
+			assertEquals(Optional.empty(), input.getOptionalValue());
+			assertEquals(Optional.empty(), input.getOptionalValue(Predecessor.class));
+			assertThrows(EvitaInvalidUsageException.class, () -> input.getRequiredValue());
+			assertThrows(EvitaInvalidUsageException.class, () -> input.getRequiredValue(Predecessor.class));
+		}
+
+		/** Only a typed read converts a predecessor primary key. */
+		@Test
+		@DisplayName("Raw and converted values agree across optional and required reads")
+		void shouldConvertOnlyTypedReadsWhenValueIsPresent() {
+			final Input input = new Input(
+				"testMutation", 42, TestMutationResolvingExceptionFactory.INSTANCE, Map.of()
+			);
+
+			assertEquals(Optional.of(42), input.getOptionalValue());
+			assertEquals(Optional.of(new Predecessor(42)), input.getOptionalValue(Predecessor.class));
+			assertEquals(42, input.<Integer>getRequiredValue());
+			assertEquals(new Predecessor(42), input.getRequiredValue(Predecessor.class));
+		}
+	}
+
 	/** Numeric and array values passed to a mutation without a declared input type. */
 	@Nested
 	@DisplayName("Untyped values")
 	class UntypedValues {
+
+		/**
+		 * Verifies each predecessor type converts its primary key and the head marker.
+		 *
+		 * @param position the predecessor primary key or head marker
+		 */
+		@ParameterizedTest
+		@ValueSource(ints = {-1, 1})
+		@DisplayName("An integer is accepted as an entity or reference predecessor")
+		void shouldConvertPredecessorWhenIntegerIsProvided(int position) {
+			final Input input = new Input(
+				"testMutation", Map.of(PROPERTY, position), TestMutationResolvingExceptionFactory.INSTANCE, Map.of()
+			);
+			assertEquals(new Predecessor(position), input.getRequiredProperty(PROPERTY, Predecessor.class));
+			assertEquals(
+				new ReferencedEntityPredecessor(position),
+				input.getRequiredProperty(PROPERTY, ReferencedEntityPredecessor.class)
+			);
+		}
+
+		/**
+		 * Verifies that a predecessor primary key cannot wrap around when JSON supplies a large integer.
+		 *
+		 * @param type the predecessor schema type
+		 */
+		@ParameterizedTest
+		@ValueSource(classes = {Predecessor.class, ReferencedEntityPredecessor.class})
+		@DisplayName("An oversized integer cannot wrap around to a valid predecessor primary key")
+		void shouldRejectPredecessorWhenIntegerWouldWrap(@Nonnull Class<? extends Serializable> type) {
+			final BigInteger oversized = BigInteger.ONE.shiftLeft(64).add(BigInteger.ONE);
+			final Input input = new Input(
+				"testMutation", Map.of(PROPERTY, oversized), TestMutationResolvingExceptionFactory.INSTANCE, Map.of()
+			);
+			assertThrows(EvitaInvalidUsageException.class, () -> input.getRequiredProperty(PROPERTY, type));
+		}
 
 		/** A number larger than a long can be stored in a decimal attribute without losing precision. */
 		@Test

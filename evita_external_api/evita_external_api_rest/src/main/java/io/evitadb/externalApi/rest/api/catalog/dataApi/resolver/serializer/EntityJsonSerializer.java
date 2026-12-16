@@ -150,7 +150,8 @@ public class EntityJsonSerializer {
 	                                                    @Nonnull EntityClassifier entityClassifier) {
 		final ObjectNode rootNode = serializeEntityClassifier(entityClassifier);
 		if (entityClassifier instanceof EntityDecorator entity) {
-			final EntitySchemaContract entitySchema = ctx.getCatalogSchema().getEntitySchemaOrThrowException(entity.getType());
+			// An upsert can extend the schema used to fetch the entity before the REST routes are refreshed.
+			final EntitySchemaContract entitySchema = entity.getSchema();
 			serializeEntityBody(rootNode, entity);
 			serializeAttributes(rootNode, entity.getLocales(), entity, entitySchema, entitySchema);
 			serializeAssociatedData(rootNode, entity.getLocales(), entity, entitySchema);

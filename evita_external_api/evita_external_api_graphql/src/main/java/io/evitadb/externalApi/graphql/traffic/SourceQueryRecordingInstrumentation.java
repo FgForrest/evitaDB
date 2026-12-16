@@ -119,15 +119,15 @@ public class SourceQueryRecordingInstrumentation extends SimplePerformantInstrum
 	 * @param error why parsing or validation refused the request
 	 */
 	private void recordRefusedRequest(@Nonnull ExecutionInput input, @Nonnull String error) {
+		final OffsetDateTime refusedAt = OffsetDateTime.now();
 		try {
 			if (this.evita.getCatalogInstance(this.catalogName).orElse(null) instanceof Catalog catalog) {
 				final TrafficRecordingEngine recorder = catalog.getTrafficRecordingEngine();
 				if (recorder.isRecordingActive()) {
 					final long catalogVersion = catalog.getVersion();
-					final OffsetDateTime created = OffsetDateTime.now();
 					// Recorder work and serialization can wait on resources, so keep them off the calling thread.
 					this.evita.getRequestExecutor().execute(
-						() -> writeRefusedRequest(recorder, catalogVersion, created, input, error)
+						() -> writeRefusedRequest(recorder, catalogVersion, refusedAt, input, error)
 					);
 				}
 			}
@@ -141,12 +141,12 @@ public class SourceQueryRecordingInstrumentation extends SimplePerformantInstrum
 	 *
 	 * @param recorder the catalog's recorder
 	 * @param catalogVersion the catalog version at the time of refusal
-	 * @param created when GraphQL refused the request
+	 * @param refusedAt when GraphQL refused the request
 	 * @param input the refused GraphQL request
 	 * @param error why parsing or validation refused the request
 	 */
 	private void writeRefusedRequest(
-		@Nonnull TrafficRecordingEngine recorder, long catalogVersion, @Nonnull OffsetDateTime created,
+		@Nonnull TrafficRecordingEngine recorder, long catalogVersion, @Nonnull OffsetDateTime refusedAt,
 		@Nonnull ExecutionInput input, @Nonnull String error
 	) {
 		if (!recorder.isRecordingActive()) {
@@ -157,13 +157,14 @@ public class SourceQueryRecordingInstrumentation extends SimplePerformantInstrum
 			return;
 		}
 		final UUID sessionId = UUIDUtil.randomUUID();
-		recorder.createSession(sessionId, catalogVersion, created);
+		recorder.createSession(sessionId, catalogVersion, refusedAt);
 		try {
 			recorder.setupSourceQuery(
-				sessionId, UUIDUtil.randomUUID(), serialized, GraphQLQueryLabels.GRAPHQL_SOURCE_TYPE_VALUE, error
+				sessionId, UUIDUtil.randomUUID(), serialized,
+				GraphQLQueryLabels.GRAPHQL_SOURCE_TYPE_VALUE, error, refusedAt
 			);
 		} finally {
-			recorder.closeSession(sessionId, null);
+			recorder.closeSession(sessionId, null, refusedAt.toInstant().toEpochMilli());
 		}
 	}
 

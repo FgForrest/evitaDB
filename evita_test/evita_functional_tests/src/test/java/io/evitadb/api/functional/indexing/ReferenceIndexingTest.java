@@ -28,37 +28,71 @@ import io.evitadb.api.EntityCollectionContract;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.configuration.ServerOptions;
+import io.evitadb.api.exception.InvalidMutationException;
+import io.evitadb.api.exception.ReferenceAllowsDuplicatesException;
 import io.evitadb.api.exception.ReferenceCardinalityViolatedException;
 import io.evitadb.api.exception.UniqueValueViolationException;
+import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
+import io.evitadb.api.requestResponse.data.ReferenceContract;
+import io.evitadb.api.requestResponse.data.ReferenceEditMode;
 import io.evitadb.api.requestResponse.data.SealedEntity;
+import io.evitadb.api.requestResponse.data.mutation.EntityMutation.EntityExistence;
+import io.evitadb.api.requestResponse.data.mutation.EntityUpsertMutation;
+import io.evitadb.api.requestResponse.data.mutation.LocalMutation;
+import io.evitadb.api.requestResponse.data.mutation.attribute.UpsertAttributeMutation;
+import io.evitadb.api.requestResponse.data.mutation.reference.InsertReferenceMutation;
+import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceAttributeMutation;
+import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
+import io.evitadb.api.requestResponse.data.mutation.reference.RemoveReferenceMutation;
+import io.evitadb.api.requestResponse.data.mutation.reference.SetReferenceGroupMutation;
+import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
 import io.evitadb.api.requestResponse.schema.Cardinality;
+import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
+import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
+import io.evitadb.api.requestResponse.schema.EntitySchemaEditor.EntitySchemaBuilder;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.core.Evita;
+import io.evitadb.core.transaction.stage.mutation.ServerEntityUpsertMutation;
+import io.evitadb.externalApi.grpc.requestResponse.data.EntityConverter;
 import io.evitadb.index.EntityIndex;
 import io.evitadb.index.facet.FacetGroupIndex;
 import io.evitadb.index.facet.FacetIdIndex;
 import io.evitadb.index.facet.FacetReferenceIndex;
+import io.evitadb.index.mutation.ConsistencyCheckingLocalMutationExecutor.ImplicitMutationBehavior;
+import io.evitadb.spi.store.catalog.wal.IsolatedWalPersistenceService;
 import io.evitadb.test.Entities;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.test.EvitaTestSupport.TestPaths;
+import io.evitadb.utils.UUIDUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.util.Currency;
+import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.Tag;
 
 import static io.evitadb.api.functional.indexing.IndexingTestSupport.*;
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
+import static io.evitadb.store.catalog.OfflineCatalogImages.withOfflineCatalog;
 import static org.junit.jupiter.api.Assertions.*;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.INDEXING;
@@ -134,6 +168,1352 @@ class ReferenceIndexingTest implements EvitaTestSupport, IndexingTestSupport {
 					.build()
 			)
 			.build();
+	}
+
+	/**
+	 * Exercises the server's cardinality checks after all local mutations have been applied.
+	 */
+	@Nested
+	@DisplayName("Server reference cardinality validation")
+	class ServerReferenceCardinalityTest {
+		private static final String PARAMETERS = "parameters";
+		private static final String PARAMETER = "parameter";
+		private static final String PRIORITY = "priority";
+		private static final String PRODUCTS = "products";
+
+		/**
+		 * Refuses excess targets and duplicate rows, even when the schema can evolve.
+		 *
+		 * @param existing whether the first reference is already stored
+		 * @param duplicate whether both rows point to the same target
+		 */
+		@ParameterizedTest(name = "existing entity: {0}, duplicate target: {1}")
+		@CsvSource({"false, false", "true, false", "false, true", "true, true"})
+		@DisplayName("Refuses a raw insert that exceeds the unchanged schema")
+		void shouldRefuseRawReferenceInsertWhenCardinalityIsViolated(boolean existing, boolean duplicate) {
+			final Cardinality cardinality = duplicate ? Cardinality.ZERO_OR_MORE : Cardinality.ZERO_OR_ONE;
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineParameters(session, cardinality, false);
+				if (existing) {
+					session.createNewEntity(Entities.PRODUCT, 1).setReference(PARAMETERS, 1).upsertVia(session);
+				}
+
+				final InsertReferenceMutation extra = new InsertReferenceMutation(
+					new ReferenceKey(PARAMETERS, duplicate ? 1 : 2, -2)
+				);
+				final EntityUpsertMutation mutation = existing ?
+					new EntityUpsertMutation(Entities.PRODUCT, 1, EntityExistence.MUST_EXIST, extra) :
+					new EntityUpsertMutation(
+						Entities.PRODUCT, 1, EntityExistence.MUST_NOT_EXIST,
+						new InsertReferenceMutation(new ReferenceKey(PARAMETERS, 1, -1)), extra
+					);
+				final ReferenceCardinalityViolatedException exception = assertThrows(
+					ReferenceCardinalityViolatedException.class, () -> session.upsertEntity(mutation)
+				);
+				assertTrue(exception.getMessage().contains(PARAMETERS));
+				assertEquals(
+					existing ? List.of(1) : List.of(),
+					session.getEntity(Entities.PRODUCT, 1, entityFetchAllContent())
+						.map(this::referencedIds).orElseGet(List::of)
+				);
+				assertEquals(cardinality, parameterCardinality(session));
+			});
+		}
+
+		/** A removal and insertion in the same mutation can replace the only reference. */
+		@Test
+		@DisplayName("Accepts replacing a single reference in one raw upsert")
+		void shouldAcceptReplacingOnlyReferenceWhenRemovalAndInsertShareAnUpsert() {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineParameters(session, Cardinality.ZERO_OR_ONE, true);
+				session.createNewEntity(Entities.PRODUCT, 1).setReference(PARAMETERS, 1).upsertVia(session);
+				final ReferenceKey storedKey = product(session, 1).getReference(PARAMETERS, 1)
+					.orElseThrow().getReferenceKey();
+
+				session.upsertEntity(new EntityUpsertMutation(
+					Entities.PRODUCT, 1, EntityExistence.MUST_EXIST,
+					new RemoveReferenceMutation(storedKey),
+					new InsertReferenceMutation(new ReferenceKey(PARAMETERS, 2, -1))
+				));
+				assertEquals(List.of(2), referencedIds(product(session, 1)));
+			});
+		}
+
+		/** An entity with more stored references than allowed stays editable through unrelated mutations. */
+		@Test
+		@DisplayName("Accepts an attribute update on an entity with too many stored references")
+		void shouldAcceptAttributeUpdateWhenExistingReferencesAreUntouched() {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineParameters(session, Cardinality.ZERO_OR_ONE, true);
+				session.createNewEntity(Entities.PRODUCT, 1).setReference(PARAMETERS, 1).upsertVia(session);
+				applyWithoutVerification(session, new InsertReferenceMutation(new ReferenceKey(PARAMETERS, 2, -1)));
+
+				product(session, 1).openForWrite().setAttribute(PRIORITY, 10L).upsertVia(session);
+
+				final SealedEntity updated = product(session, 1);
+				assertEquals(10L, updated.<Long>getAttribute(PRIORITY));
+				assertEquals(List.of(1, 2), referencedIds(updated));
+			});
+		}
+
+		/** An edit can be prepared on a strict builder before the excess row is removed. */
+		@Test
+		@DisplayName("Builds a reference edit before repairing an overfull reference")
+		void shouldBuildReferenceEditWhenStoredRowsExceedLimit() {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineParameters(session, Cardinality.ZERO_OR_ONE, true);
+				session.createNewEntity(Entities.PRODUCT, 1).setReference(PARAMETERS, 1).upsertVia(session);
+				applyWithoutVerification(session, new InsertReferenceMutation(new ReferenceKey(PARAMETERS, 2, -1)));
+
+				final EntityBuilder builder = product(session, 1).openForWrite()
+					.updateReference(PARAMETERS, 1, ref -> ref.setAttribute(PRIORITY, 10L));
+				assertTrue(builder.toMutation().isPresent());
+				builder.removeReference(PARAMETERS, 2).upsertVia(session);
+				final SealedEntity updated = product(session, 1);
+				assertEquals(List.of(1), referencedIds(updated));
+				assertEquals(10L, updated.getReference(PARAMETERS, 1).orElseThrow().<Long>getAttribute(PRIORITY));
+			});
+		}
+
+		/** An explicit cardinality in a raw mutation can widen the schema. */
+		@Test
+		@DisplayName("Accepts a raw insert that widens the schema")
+		void shouldAcceptRawReferenceInsertWhenMutationWidensCardinality() {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineParameters(session, Cardinality.ZERO_OR_ONE, false);
+				session.createNewEntity(Entities.PRODUCT, 1).setReference(PARAMETERS, 1).upsertVia(session);
+
+				session.upsertEntity(new EntityUpsertMutation(
+					Entities.PRODUCT, 1, EntityExistence.MUST_EXIST,
+					new InsertReferenceMutation(new ReferenceKey(PARAMETERS, 2, -1), Cardinality.ZERO_OR_MORE, null)
+				));
+				assertEquals(List.of(1, 2), referencedIds(product(session, 1)));
+				assertEquals(Cardinality.ZERO_OR_MORE, session.getEntitySchemaOrThrowException(Entities.PRODUCT)
+					.getReferenceOrThrowException(PARAMETERS).getCardinality());
+			});
+		}
+
+		/**
+		 * Exercises both orderings of a raw widening against the schema seen by the server.
+		 *
+		 * @param live whether writes use a live catalog
+		 * @param duplicate whether both rows address one target
+		 * @param widerFirst whether the first insert carries the wider cardinality
+		 */
+		@ParameterizedTest(name = "live: {0}, duplicate target: {1}, wider first: {2}")
+		@CsvSource({
+			"false, false, false", "false, false, true", "false, true, false", "false, true, true",
+			"true, false, false", "true, false, true", "true, true, false", "true, true, true"
+		})
+		@DisplayName("Honours a raw widening on either insert")
+		void shouldHonorRawWideningInEitherInsertOrder(boolean live, boolean duplicate, boolean widerFirst) {
+			final Cardinality declared = duplicate ? Cardinality.ZERO_OR_MORE : Cardinality.ZERO_OR_ONE;
+			final Cardinality widened = duplicate ? Cardinality.ZERO_OR_MORE_WITH_DUPLICATES : Cardinality.ZERO_OR_MORE;
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineParameters(session, declared, false);
+				if (live) {
+					session.goLiveAndClose();
+				}
+			});
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				final ReferenceKey first = new ReferenceKey(PARAMETERS, 1, -1);
+				final ReferenceKey second = new ReferenceKey(PARAMETERS, duplicate ? 1 : 2, -2);
+				session.upsertEntity(new EntityUpsertMutation(
+					Entities.PRODUCT, 1, EntityExistence.MUST_NOT_EXIST,
+					new InsertReferenceMutation(first, widerFirst ? widened : null, null),
+					new InsertReferenceMutation(second, widerFirst ? declared : widened, null),
+					new ReferenceAttributeMutation(first, new UpsertAttributeMutation(PRIORITY, 10L)),
+					new ReferenceAttributeMutation(second, new UpsertAttributeMutation(PRIORITY, 20L))
+				));
+				assertEquals(duplicate ? List.of(1, 1) : List.of(1, 2), referencedIds(product(session, 1)));
+				assertEquals(widened, parameterCardinality(session));
+			});
+		}
+
+		/**
+		 * All inserts are widened from the final row count, including earlier inserts to other targets.
+		 *
+		 * @param duplicate whether the new rows share a single target
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Widens every insert based on all new rows of the reference")
+		void shouldWidenEveryInsertWhenExistingEntityGetsMultipleRows(boolean duplicate) {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineParameters(session, Cardinality.ZERO_OR_ONE, false);
+				session.createNewEntity(Entities.PRODUCT, 1).upsertVia(session);
+				final EntityBuilder builder = product(session, 1).openForWrite()
+					.setReference(PARAMETERS, 1, ref -> ref.setAttribute(PRIORITY, 10L))
+					.setReference(PARAMETERS, 2, ref -> ref.setAttribute(PRIORITY, 20L));
+				if (duplicate) {
+					builder.setOrUpdateReference(
+						PARAMETERS, 1, ref -> false, ref -> ref.setAttribute(PRIORITY, 30L)
+					);
+				}
+				final Cardinality widened = duplicate ?
+					Cardinality.ZERO_OR_MORE_WITH_DUPLICATES : Cardinality.ZERO_OR_MORE;
+				assertEquals(duplicate ? List.of(widened, widened, widened) : List.of(widened, widened),
+					insertCardinalities(builder));
+				builder.upsertVia(session);
+				assertEquals(duplicate ? List.of(1, 1, 2) : List.of(1, 2), referencedIds(product(session, 1)));
+				assertEquals(widened, parameterCardinality(session));
+			});
+		}
+
+		/**
+		 * A staged second row does not require duplicates when it replaces the original row.
+		 *
+		 * @param existing whether the original row is stored
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Keeps the schema when removing a temporary duplicate")
+		void shouldKeepCardinalityWhenDuplicateIsTemporary(boolean existing) {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineParameters(session, Cardinality.ZERO_OR_MORE, false);
+				final EntityBuilder initial = session.createNewEntity(Entities.PRODUCT, 1)
+					.setReference(PARAMETERS, 1, ref -> ref.setAttribute(PRIORITY, 10L));
+				if (existing) {
+					initial.upsertVia(session);
+				}
+				final EntityBuilder builder = existing ? product(session, 1).openForWrite() : initial;
+				final ReferenceKey original = builder.getReference(PARAMETERS, 1).orElseThrow().getReferenceKey();
+				builder.setOrUpdateReference(PARAMETERS, 1, ref -> false, ref -> ref.setAttribute(PRIORITY, 20L))
+					.removeReference(original);
+				assertEquals(List.of(Cardinality.ZERO_OR_MORE), insertCardinalities(builder));
+				builder.upsertVia(session);
+				final ReferenceContract retained = product(session, 1).getReference(PARAMETERS, 1).orElseThrow();
+				assertEquals(20L, retained.<Long>getAttribute(PRIORITY));
+				assertEquals(Cardinality.ZERO_OR_MORE, parameterCardinality(session));
+			});
+		}
+
+		/** Reinstating a stored row contributes to the final count even when it emits no insert itself. */
+		@Test
+		@DisplayName("Widens the insert when the removed original row is reinstated")
+		void shouldWidenInsertWhenRemovedRowIsReinstated() {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineParameters(session, Cardinality.ZERO_OR_ONE, false);
+				session.createNewEntity(Entities.PRODUCT, 1).setReference(PARAMETERS, 1).upsertVia(session);
+				final EntityBuilder builder = product(session, 1).openForWrite()
+					.removeReference(PARAMETERS, 1).setReference(PARAMETERS, 2).setReference(PARAMETERS, 1);
+				assertEquals(List.of(Cardinality.ZERO_OR_MORE), insertCardinalities(builder));
+				builder.upsertVia(session);
+				assertEquals(List.of(1, 2), referencedIds(product(session, 1)));
+				assertEquals(Cardinality.ZERO_OR_MORE, parameterCardinality(session));
+			});
+		}
+
+		/**
+		 * A caller may explicitly relax more than the current rows require.
+		 *
+		 * @param existing whether the owner already exists
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Keeps explicit widening for a single row")
+		void shouldKeepWiderCardinalityWhenRawInsertRequestsIt(boolean existing) {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineParameters(session, Cardinality.ZERO_OR_ONE, false);
+				final EntityBuilder initial = session.createNewEntity(Entities.PRODUCT, 1);
+				if (existing) {
+					initial.upsertVia(session);
+				}
+				final EntityBuilder builder = existing ? product(session, 1).openForWrite() : initial;
+				final Cardinality wider = Cardinality.ZERO_OR_MORE_WITH_DUPLICATES;
+				builder.mutateReference(new InsertReferenceMutation(new ReferenceKey(PARAMETERS, 1, -1), wider, null));
+				assertEquals(List.of(wider), insertCardinalities(builder));
+				builder.upsertVia(session);
+				assertEquals(List.of(1), referencedIds(product(session, 1)));
+				assertEquals(wider, parameterCardinality(session));
+			});
+		}
+
+		/**
+		 * Removes the original row after an edit, before inserting its replacement.
+		 *
+		 * @param reflected whether the owner is the reflected side
+		 * @param edit how the old row is edited before removal, or null for a direct replacement
+		 */
+		@ParameterizedTest(name = "reflected: {0}, edit: {1}")
+		@CsvSource({"false, UPDATE_ONLY", "false, RESET", "true, UPDATE_ONLY", "true, RESET", "false,"})
+		@DisplayName("Accepts replacing the only reference with or without a preceding edit")
+		void shouldAcceptReplacementWhenOldReferenceIsRemoved(boolean reflected, ReferenceEditMode edit) {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				final String owner = reflected ? Entities.BRAND : Entities.PRODUCT;
+				final String name = reflected ? PRODUCTS : PARAMETERS;
+				if (reflected) {
+					defineBrands(session, false);
+					session.createNewEntity(Entities.PRODUCT, 1).setReference(Entities.BRAND, 1).upsertVia(session);
+					session.createNewEntity(Entities.PRODUCT, 2).upsertVia(session);
+				} else {
+					defineParameters(session, Cardinality.ZERO_OR_ONE, true);
+					session.createNewEntity(Entities.PRODUCT, 1).setReference(PARAMETERS, 1).upsertVia(session);
+				}
+				final EntityBuilder builder = session.getEntity(owner, 1, entityFetchAllContent())
+					.orElseThrow().openForWrite();
+				if (edit == ReferenceEditMode.RESET) {
+					builder.setReference(name, 1);
+				} else if (edit == ReferenceEditMode.UPDATE_ONLY) {
+					builder.updateReference(name, 1, ref -> {});
+				}
+				builder.removeReference(name, 1).setReference(name, 2).upsertVia(session);
+				assertEquals(List.of(2), session.getEntity(owner, 1, entityFetchAllContent()).orElseThrow()
+					.getReferences(name).stream().map(ReferenceContract::getReferencedPrimaryKey).toList());
+			});
+		}
+
+		/**
+		 * A raw removal can identify the only stored row by its business key.
+		 *
+		 * @param strict whether schema evolution is disabled
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Keeps the limit when a raw removal and a setter replace the only row")
+		void shouldKeepCardinalityWhenRawRemovalUsesBusinessKey(boolean strict) {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineParameters(session, Cardinality.ZERO_OR_ONE, strict);
+				session.createNewEntity(Entities.PRODUCT, 1).setReference(PARAMETERS, 1).upsertVia(session);
+				final EntityBuilder builder = product(session, 1).openForWrite()
+					.mutateReference(new RemoveReferenceMutation(PARAMETERS, 1))
+					.setReference(PARAMETERS, 2);
+				assertEquals(List.of(Cardinality.ZERO_OR_ONE), insertCardinalities(builder));
+				builder.upsertVia(session);
+				assertEquals(List.of(2), referencedIds(product(session, 1)));
+				assertEquals(Cardinality.ZERO_OR_ONE, parameterCardinality(session));
+			});
+		}
+
+		/**
+		 * Reads each duplicate on its own page and another target on the following page.
+		 *
+		 * @param duplicatesAllowed whether both rows are permitted by the schema
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("Keeps exactly the rows on each page in the named, keyed, and gRPC views")
+		void shouldKeepVisibleRowsWhenReferencePageSplitsDuplicates(boolean duplicatesAllowed) {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				seedPagedReferences(session, duplicatesAllowed);
+				final Set<Long> duplicatePriorities = new HashSet<>();
+				for (int pageNumber = 1; pageNumber <= 3; pageNumber++) {
+					final SealedEntity page = session.getEntity(
+						Entities.PRODUCT, 1, referenceContentWithAttributes(PARAMETERS, page(pageNumber, 1))
+					).orElseThrow();
+					final List<ReferenceContract> chunk = page.getReferenceChunk(PARAMETERS).getData();
+					assertEquals(1, chunk.size());
+					assertEquals(pageNumber == 3 ? 2 : 1, chunk.getFirst().getReferencedPrimaryKey());
+					if (pageNumber == 1) {
+						assertEquals(1, EntityConverter.toGrpcSealedEntity(page).getReferencesCount());
+					}
+					assertEquals(chunk, List.copyOf(page.getReferences()));
+					assertEquals(pageNumber < 3 ? chunk : List.of(), page.getReferences(PARAMETERS, 1));
+					if (pageNumber < 3) {
+						duplicatePriorities.add(chunk.getFirst().getAttribute(PRIORITY));
+					}
+				}
+				assertEquals(Set.of(10L, 20L), duplicatePriorities);
+			});
+		}
+
+		/**
+		 * Fetches a related body after reading the reference rows without it.
+		 *
+		 * @param group whether to fetch the group body instead of the target body
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Enriches both duplicate rows with the same target or group body")
+		void shouldEnrichBothRowsWhenTheyShareTargetOrGroup(boolean group) {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				seedPagedReferences(session, true);
+				final SealedEntity plain = session.getEntity(
+					Entities.PRODUCT, 1, referenceContent(PARAMETERS)
+				).orElseThrow();
+				final SealedEntity enriched = session.enrichEntity(
+					plain, group ? referenceContent(PARAMETERS, entityGroupFetchAll()) :
+						referenceContent(PARAMETERS, entityFetchAll())
+				);
+				final List<ReferenceContract> rows = enriched.getReferences(PARAMETERS, 1);
+				assertEquals(2, rows.size());
+				for (final ReferenceContract row : rows) {
+					assertEquals(group ? 3 : 1, (group ? row.getGroupEntity() : row.getReferencedEntity())
+						.orElseThrow().getPrimaryKey());
+				}
+			});
+		}
+
+		/**
+		 * Creates two rows to target one and a row to target two.
+		 *
+		 * @param session writer session
+		 * @param duplicatesAllowed whether the schema permits both rows to target one
+		 */
+		private void seedPagedReferences(@Nonnull EvitaSessionContract session, boolean duplicatesAllowed) {
+			defineParameters(
+				session, duplicatesAllowed ? Cardinality.ZERO_OR_MORE_WITH_DUPLICATES : Cardinality.ZERO_OR_MORE, false
+			);
+			final EntityBuilder builder = session.createNewEntity(Entities.PRODUCT, 1)
+				.setOrUpdateReference(
+					PARAMETERS, 1, ref -> false, ref -> ref.setGroup(3).setAttribute(PRIORITY, 10L)
+				)
+				.setOrUpdateReference(PARAMETERS, 2, ref -> false, ref -> ref.setAttribute(PRIORITY, 30L));
+			if (duplicatesAllowed) {
+				builder.setOrUpdateReference(
+					PARAMETERS, 1, ref -> false, ref -> ref.setGroup(3).setAttribute(PRIORITY, 20L)
+				).upsertVia(session);
+			} else {
+				builder.upsertVia(session);
+				final ReferenceKey duplicate = new ReferenceKey(PARAMETERS, 1, -1);
+				applyWithoutVerification(
+					session, new InsertReferenceMutation(duplicate),
+					new SetReferenceGroupMutation(duplicate, PARAMETER, 3),
+					new ReferenceAttributeMutation(duplicate, new UpsertAttributeMutation(PRIORITY, 20L))
+				);
+			}
+		}
+
+		/**
+		 * Reads the currently declared cardinality of the parameters reference.
+		 *
+		 * @param session the active session
+		 * @return the reference cardinality
+		 */
+		@Nonnull
+		private Cardinality parameterCardinality(@Nonnull EvitaSessionContract session) {
+			return session.getEntitySchemaOrThrowException(Entities.PRODUCT)
+				.getReferenceOrThrowException(PARAMETERS).getCardinality();
+		}
+
+		/**
+		 * Extracts cardinalities from the actual inserts that the builder hands over.
+		 *
+		 * @param builder the owner builder
+		 * @return cardinality of each emitted insert
+		 */
+		@Nonnull
+		private List<Cardinality> insertCardinalities(@Nonnull EntityBuilder builder) {
+			return builder.toMutation().orElseThrow().getLocalMutations().stream()
+				.filter(InsertReferenceMutation.class::isInstance)
+				.map(InsertReferenceMutation.class::cast)
+				.map(InsertReferenceMutation::getReferenceCardinality)
+				.toList();
+		}
+
+		/**
+		 * Widening is recorded and applied before validation for each combination of builder and catalog state.
+		 *
+		 * @param live whether the catalog has gone live
+		 * @param existing whether the first reference is already stored
+		 * @param duplicate whether the new row shares the target of the first row
+		 */
+		@ParameterizedTest(name = "live: {0}, existing entity: {1}, duplicate target: {2}")
+		@CsvSource({
+			"false, false, false", "false, true, false", "false, false, true", "false, true, true",
+			"true, false, false", "true, true, false", "true, false, true", "true, true, true"
+		})
+		@DisplayName("Accepts widening requested by either builder")
+		void shouldAcceptBuilderReferenceInsertWhenBuilderWidensCardinality(
+			boolean live, boolean existing, boolean duplicate
+		) {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineParameters(session, Cardinality.ZERO_OR_ONE, false);
+				if (existing) {
+					session.createNewEntity(Entities.PRODUCT, 1)
+						.setReference(PARAMETERS, 1, ref -> ref.setAttribute(PRIORITY, 10L))
+						.upsertVia(session);
+				}
+				if (live) {
+					session.goLiveAndClose();
+				}
+			});
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				final EntityBuilder builder = existing ?
+					product(session, 1).openForWrite() :
+					session.createNewEntity(Entities.PRODUCT, 1)
+						.setReference(PARAMETERS, 1, ref -> ref.setAttribute(PRIORITY, 10L));
+				if (duplicate) {
+					builder.setOrUpdateReference(
+						PARAMETERS, 1, ref -> false, ref -> ref.setAttribute(PRIORITY, 20L)
+					);
+				} else {
+					builder.setReference(PARAMETERS, 2);
+				}
+				builder.upsertVia(session);
+			});
+			ReferenceIndexingTest.this.evita.queryCatalog(TEST_CATALOG, session -> {
+				assertEquals(duplicate ? List.of(1, 1) : List.of(1, 2), referencedIds(product(session, 1)));
+				final Cardinality expected = duplicate ?
+					Cardinality.ZERO_OR_MORE_WITH_DUPLICATES : Cardinality.ZERO_OR_MORE;
+				assertEquals(expected, session.getEntitySchemaOrThrowException(Entities.PRODUCT)
+					.getReferenceOrThrowException(PARAMETERS).getCardinality());
+				return null;
+			});
+		}
+
+		/** Even when the entity body can carry stored duplicates, strict builders reject new duplicates. */
+		@Test
+		@DisplayName("Both builders reject duplicate inserts under a strict schema")
+		void shouldRefuseDuplicateInsertsWhenBuildersUseStrictSchema() {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineParameters(session, Cardinality.ZERO_OR_MORE, true);
+				session.createNewEntity(Entities.PRODUCT, 1)
+					.setReference(PARAMETERS, 1, ref -> ref.setAttribute(PRIORITY, 10L))
+					.upsertVia(session);
+				final EntityBuilder initial = session.createNewEntity(Entities.PRODUCT, 2)
+					.setReference(PARAMETERS, 1, ref -> ref.setAttribute(PRIORITY, 10L));
+				final EntityBuilder existing = product(session, 1).openForWrite();
+
+				for (final EntityBuilder builder : List.of(initial, existing)) {
+					assertThrows(InvalidMutationException.class, () -> builder
+						.setOrUpdateReference(PARAMETERS, 1, ref -> false, ref -> ref.setAttribute(PRIORITY, 20L))
+						.toMutation());
+				}
+			});
+		}
+
+		/** A raw row queued through a strict builder is checked when the builder emits the upsert. */
+		@Test
+		@DisplayName("Refuses a raw duplicate when the builder emits the upsert")
+		void shouldRefuseDuplicateWhenStrictBuilderEmitsRawInsert() {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineParameters(session, Cardinality.ZERO_OR_MORE, true);
+				session.createNewEntity(Entities.PRODUCT, 1)
+					.setReference(PARAMETERS, 1, ref -> ref.setAttribute(PRIORITY, 10L)).upsertVia(session);
+
+				final EntityBuilder existing = product(session, 1).openForWrite()
+					.mutateReference(new InsertReferenceMutation(new ReferenceKey(PARAMETERS, 1, -1)));
+				assertThrows(ReferenceCardinalityViolatedException.class, existing::toMutation);
+			});
+		}
+
+		/**
+		 * A filtered fetch gives the builder an incomplete view of the stored relations.
+		 *
+		 * @param duplicate whether the attempted insert repeats the hidden target
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Refuses an insert that conflicts with a hidden reference")
+		void shouldRefuseInsertWhenFilteredFetchHidesConflictingReference(boolean duplicate) {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineParameters(session, duplicate ? Cardinality.ZERO_OR_MORE : Cardinality.ZERO_OR_ONE, true);
+				seedProducts(session, duplicate);
+
+				final EntityBuilder builder = session.getEntity(
+					Entities.PRODUCT, 1, referenceContent(PARAMETERS, filterBy(entityPrimaryKeyInSet(2)))
+				).orElseThrow().openForWrite();
+				builder.setReference(PARAMETERS, duplicate ? 1 : 3, ref -> ref.setAttribute(PRIORITY, 99L));
+				assertThrows(ReferenceCardinalityViolatedException.class, () -> builder.upsertVia(session));
+
+				assertEquals(duplicate ? List.of(1, 2) : List.of(1), referencedIds(product(session, 1)));
+				assertEquals(
+					List.of(1, 2), findProducts(session, userFilter(facetHaving(PARAMETERS, entityPrimaryKeyInSet(1))))
+				);
+				assertEquals(
+					List.of(1, 2), findProducts(session, referenceHaving(PARAMETERS, entityPrimaryKeyInSet(1)))
+				);
+				assertTrue(session.deleteEntity(Entities.PRODUCT, 1));
+			});
+		}
+
+		/**
+		 * Stored duplicates that would be refused on insert can still be read, repaired, and deleted.
+		 *
+		 * @param strict whether cardinality evolution is disabled
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Reads, repairs, and deletes an entity with stored duplicates")
+		void shouldReadRepairAndDeleteEntityWhenStoredReferencesViolateDuplicatePolicy(boolean strict) {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineParameters(session, Cardinality.ZERO_OR_MORE, strict);
+				seedProducts(session, true);
+				plantDuplicate(session);
+
+				assertEquals(
+					2, session.queryListOfSealedEntities(
+						query(collection(Entities.PRODUCT), require(entityFetch(referenceContentAll())))
+					).size()
+				);
+				final SealedEntity damaged = product(session, 1);
+				assertEquals(List.of(1, 1, 2), referencedIds(damaged));
+				assertEquals(3, damaged.getReferences().size());
+				assertEquals(2, damaged.getReferences(PARAMETERS, 1).size());
+				damaged.openForWrite()
+					.removeReferences(PARAMETERS, ref -> Long.valueOf(99L).equals(ref.getAttribute(PRIORITY)))
+					.upsertVia(session);
+				assertEquals(List.of(1, 2), referencedIds(product(session, 1)));
+				assertTrue(session.deleteEntity(Entities.PRODUCT, 1));
+			});
+		}
+
+		/**
+		 * Verifies that an instance can retain stored duplicates, while a new duplicate still fails.
+		 *
+		 * @param storedDuplicate whether to plant a duplicate before editing the entity
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("Builds an instance with stored duplicates and refuses a new duplicate")
+		void shouldBuildInstanceWhenStoredDuplicatesAreUntouched(boolean storedDuplicate) {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineParameters(session, Cardinality.ZERO_OR_MORE, true);
+				seedProducts(session, true);
+				if (storedDuplicate) {
+					plantDuplicate(session);
+					final SealedEntity instance = product(session, 1).openForWrite()
+						.updateReference(PARAMETERS, 2, ref -> ref.setAttribute(PRIORITY, 9L))
+						.toInstance();
+					assertEquals(List.of(1, 1, 2), referencedIds(instance));
+					assertEquals(9L, instance.getReference(PARAMETERS, 2).orElseThrow().<Long>getAttribute(PRIORITY));
+				} else {
+					final EntityBuilder builder = product(session, 1).openForWrite()
+						.mutateReference(new InsertReferenceMutation(new ReferenceKey(PARAMETERS, 1, -1)));
+					assertThrows(ReferenceAllowsDuplicatesException.class, builder::toInstance);
+				}
+			});
+		}
+
+		/**
+		 * Reads the replacement row on both sides and through the reflected side's builder.
+		 *
+		 * @param strict whether schema evolution is disabled
+		 * @param live whether writes use a live catalog
+		 */
+		@ParameterizedTest(name = "strict: {0}, live: {1}")
+		@CsvSource({"false, false", "true, false", "false, true", "true, true"})
+		@DisplayName("Reads the single live row when a reference is replaced in one upsert")
+		void shouldReturnSingleReferenceWhenRowIsReplacedInOneUpsert(boolean strict, boolean live) {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineBrandsWithInheritedPriority(session, Cardinality.ZERO_OR_MORE, null);
+				if (strict) {
+					session.defineEntitySchema(Entities.BRAND).verifySchemaStrictly().updateVia(session);
+					session.defineEntitySchema(Entities.PRODUCT).verifySchemaStrictly().updateVia(session);
+				}
+				session.createNewEntity(Entities.PRODUCT, 1)
+					.setReference(Entities.BRAND, 1, ref -> ref.setAttribute(PRIORITY, 1L)).upsertVia(session);
+				if (live) {
+					session.goLiveAndClose();
+				}
+			});
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				final ReferenceKey original = product(session, 1).getReference(Entities.BRAND, 1)
+					.orElseThrow().getReferenceKey();
+				final SealedEntity updated = session.upsertAndFetchEntity(
+					new EntityUpsertMutation(
+						Entities.PRODUCT, 1, EntityExistence.MUST_EXIST, new RemoveReferenceMutation(original),
+						new InsertReferenceMutation(new ReferenceKey(Entities.BRAND, 1, -1))
+					),
+					entityFetchAllContent()
+				);
+				final ReferenceKey replacement = updated.getReference(Entities.BRAND, 1)
+					.orElseThrow().getReferenceKey();
+				assertNotEquals(original.internalPrimaryKey(), replacement.internalPrimaryKey());
+				assertEquals(1, updated.getReferences(Entities.BRAND).size());
+
+				final SealedEntity brand = session.getEntity(Entities.BRAND, 1, entityFetchAllContent())
+					.orElseThrow();
+				assertTrue(brand.getReference(PRODUCTS, 1).orElseThrow().exists());
+				assertEquals(1, brand.getReferences(PRODUCTS).size());
+				final EntityBuilder builder = brand.openForWrite()
+					.updateReference(PRODUCTS, 1, ref -> ref.setAttribute(PRIORITY, 7L));
+				assertEquals(7L, builder.getReference(PRODUCTS, 1).orElseThrow().<Long>getAttribute(PRIORITY));
+			});
+		}
+
+		/** A strict entity can also be deleted directly while its duplicate still exists. */
+		@Test
+		@DisplayName("Deletes a strict entity with an unrepaired duplicate")
+		void shouldDeleteEntityWhenStoredDuplicateHasNotBeenRepaired() {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineParameters(session, Cardinality.ZERO_OR_MORE, true);
+				seedProducts(session, true);
+				plantDuplicate(session);
+
+				assertTrue(session.deleteEntity(Entities.PRODUCT, 1));
+				assertTrue(session.getEntity(Entities.PRODUCT, 1).isEmpty());
+			});
+		}
+
+		/**
+		 * An inherited inverse cardinality permits several products to point to a brand. An explicit cap applies.
+		 *
+		 * @param inherited whether the reflected cardinality is inherited
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("Enforces the cap only when the reflected cardinality is declared")
+		void shouldAcceptSecondProductOnlyWhenReflectedCardinalityIsInherited(boolean inherited) {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineBrands(session, inherited);
+				session.createNewEntity(Entities.PRODUCT, 1).setReference(Entities.BRAND, 1).upsertVia(session);
+				final EntityBuilder second = session.createNewEntity(Entities.PRODUCT, 2)
+					.setReference(Entities.BRAND, 1);
+				if (inherited) {
+					second.upsertVia(session);
+				} else {
+					final ReferenceCardinalityViolatedException exception = assertThrows(
+						ReferenceCardinalityViolatedException.class, () -> second.upsertVia(session)
+					);
+					assertTrue(exception.getMessage().contains(PRODUCTS));
+					assertTrue(session.getEntity(Entities.PRODUCT, 2).isEmpty());
+				}
+				assertEquals(inherited ? List.of(1, 2) : List.of(1), brandProductIds(session, 1));
+			});
+		}
+
+		/**
+		 * Checks the reflected upper limit and duplicate policy on both entity builders.
+		 *
+		 * @param existing  whether the brand and its first product reference are already stored
+		 * @param strict    whether both schemas disallow evolution
+		 * @param inherited whether the reflected cardinality is inherited
+		 * @param duplicate whether the second reference repeats the first product
+		 */
+		@ParameterizedTest
+		@CsvSource({
+			"false, true,  true,  false", "true, true,  true,  false",
+			"false, false, true,  false", "true, false, true,  false",
+			"false, true,  false, false", "true, true,  false, false",
+			"false, false, false, false", "true, false, false, false",
+			"false, true,  true,  true",  "true, true,  true,  true",
+			"false, false, true,  true",  "true, false, true,  true"
+		})
+		@DisplayName("Builders enforce reflected cardinality without evolving either schema")
+		void shouldEnforceReflectedCardinalityWhenBuildingBrand(
+			boolean existing, boolean strict, boolean inherited, boolean duplicate
+		) {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineBrandSchemas(session, inherited);
+				if (strict) {
+					session.defineEntitySchema(Entities.BRAND).verifySchemaStrictly().updateVia(session);
+					session.defineEntitySchema(Entities.PRODUCT).verifySchemaStrictly().updateVia(session);
+				}
+				final EntitySchemaContract brandSchema = session.getEntitySchemaOrThrowException(Entities.BRAND);
+				final EntitySchemaContract productSchema = session.getEntitySchemaOrThrowException(Entities.PRODUCT);
+				session.createNewEntity(Entities.PRODUCT, 1).upsertVia(session);
+				session.createNewEntity(Entities.PRODUCT, 2).upsertVia(session);
+
+				final EntityBuilder initial = session.createNewEntity(Entities.BRAND, 1).setReference(PRODUCTS, 1);
+				final EntityBuilder builder;
+				if (existing) {
+					initial.upsertVia(session);
+					builder = session.getEntity(Entities.BRAND, 1, entityFetchAllContent())
+						.orElseThrow().openForWrite();
+				} else {
+					builder = initial;
+				}
+				if (duplicate) {
+					assertThrows(
+						ReferenceCardinalityViolatedException.class,
+						() -> builder.setOrUpdateReference(PRODUCTS, 1, ref -> false, ref -> {})
+					);
+				} else if (inherited) {
+					builder.setReference(PRODUCTS, 2);
+				} else {
+					assertThrows(
+						ReferenceCardinalityViolatedException.class,
+						() -> builder.setReference(PRODUCTS, 2)
+					);
+				}
+				builder.upsertVia(session);
+
+				final boolean acceptsSecond = inherited && !duplicate;
+				assertEquals(acceptsSecond ? List.of(1, 2) : List.of(1), brandProductIds(session, 1));
+				assertTrue(product(session, 1).getReference(Entities.BRAND, 1).isPresent());
+				assertEquals(acceptsSecond, product(session, 2).getReference(Entities.BRAND, 1).isPresent());
+				final EntitySchemaContract storedBrandSchema = session.getEntitySchemaOrThrowException(Entities.BRAND);
+				final EntitySchemaContract storedProductSchema =
+					session.getEntitySchemaOrThrowException(Entities.PRODUCT);
+				assertEquals(brandSchema, storedBrandSchema);
+				assertEquals(productSchema, storedProductSchema);
+				assertEquals(
+					brandSchema.getReferenceOrThrowException(PRODUCTS),
+					storedBrandSchema.getReferenceOrThrowException(PRODUCTS)
+				);
+				assertEquals(
+					productSchema.getReferenceOrThrowException(Entities.BRAND),
+					storedProductSchema.getReferenceOrThrowException(Entities.BRAND)
+				);
+			});
+		}
+
+		/**
+		 * Accepts a wider request on either reflected insert without changing either schema.
+		 *
+		 * @param live whether writes use a live catalog
+		 * @param widerFirst whether the first insert requests the wider cardinality
+		 */
+		@ParameterizedTest(name = "live: {0}, wider first: {1}")
+		@CsvSource({"false, false", "false, true", "true, false", "true, true"})
+		@DisplayName("Accepts repeated reflected inserts without widening either schema")
+		void shouldKeepSchemasWhenRepeatedReflectedInsertRequestsWidening(boolean live, boolean widerFirst) {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineBrands(session, true);
+				session.createNewEntity(Entities.PRODUCT, 1).upsertVia(session);
+				session.createNewEntity(Entities.PRODUCT, 2).upsertVia(session);
+				if (live) {
+					session.goLiveAndClose();
+				}
+			});
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				final EntitySchemaContract brandSchema = session.getEntitySchemaOrThrowException(Entities.BRAND);
+				final EntitySchemaContract productSchema = session.getEntitySchemaOrThrowException(Entities.PRODUCT);
+				session.upsertEntity(new EntityUpsertMutation(
+					Entities.BRAND, 1, EntityExistence.MUST_EXIST,
+					new InsertReferenceMutation(
+						new ReferenceKey(PRODUCTS, 1, -1),
+						widerFirst ? Cardinality.ZERO_OR_MORE : Cardinality.ZERO_OR_ONE, Entities.PRODUCT
+					),
+					new InsertReferenceMutation(
+						new ReferenceKey(PRODUCTS, 2, -2),
+						widerFirst ? Cardinality.ZERO_OR_ONE : Cardinality.ZERO_OR_MORE, Entities.PRODUCT
+					)
+				));
+				assertEquals(List.of(1, 2), brandProductIds(session, 1));
+				assertEquals(brandSchema, session.getEntitySchemaOrThrowException(Entities.BRAND));
+				assertEquals(productSchema, session.getEntitySchemaOrThrowException(Entities.PRODUCT));
+			});
+		}
+
+		/**
+		 * Repairs or edits surplus reflected rows through writes to their original side.
+		 *
+		 * @param cardinality cardinality of the original brand reference
+		 * @param operation change to apply to the third product
+		 */
+		@ParameterizedTest(name = "{0}, {1}")
+		@CsvSource({
+			"ZERO_OR_ONE, delete", "ZERO_OR_ONE, archive", "ZERO_OR_ONE, move",
+			"ZERO_OR_ONE, remove", "ZERO_OR_ONE, edit",
+			"EXACTLY_ONE, delete", "EXACTLY_ONE, archive", "EXACTLY_ONE, move",
+			"EXACTLY_ONE, remove", "EXACTLY_ONE, edit"
+		})
+		@DisplayName("Allows changes to products while their brand exceeds its limit")
+		void shouldAllowProductChangesWhenReflectedRowsExceedLimit(
+			@Nonnull Cardinality cardinality, @Nonnull String operation
+		) {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineBrandsWithInheritedPriority(session, cardinality, Cardinality.ZERO_OR_ONE);
+				session.createNewEntity(Entities.PRODUCT, 1).setReference(Entities.BRAND, 1).upsertVia(session);
+				for (int i = 2; i <= 3; i++) {
+					session.upsertEntity(new ServerEntityUpsertMutation(
+						Entities.PRODUCT, i, EntityExistence.MUST_NOT_EXIST,
+						EnumSet.allOf(ImplicitMutationBehavior.class), false, false,
+						new InsertReferenceMutation(new ReferenceKey(Entities.BRAND, 1, -1))
+					));
+				}
+				assertEquals(List.of(1, 2, 3), brandProductIds(session, 1));
+				assertThrows(ReferenceCardinalityViolatedException.class, () -> session
+					.createNewEntity(Entities.PRODUCT, 4).setReference(Entities.BRAND, 1).upsertVia(session));
+				assertTrue(session.getEntity(Entities.PRODUCT, 4).isEmpty());
+
+				final EntityBuilder third = product(session, 3).openForWrite();
+				final List<Integer> brandsReferencingThird;
+				switch (operation) {
+					case "delete" -> {
+						assertTrue(session.deleteEntity(Entities.PRODUCT, 3));
+						brandsReferencingThird = List.of();
+					}
+					case "archive" -> {
+						assertTrue(session.archiveEntity(Entities.PRODUCT, 3));
+						brandsReferencingThird = List.of();
+					}
+					case "move" -> {
+						third.removeReference(Entities.BRAND, 1).setReference(Entities.BRAND, 2).upsertVia(session);
+						brandsReferencingThird = List.of(2);
+					}
+					case "remove" -> {
+						third.removeReference(Entities.BRAND, 1);
+						if (cardinality.getMin() == 0) {
+							third.upsertVia(session);
+							brandsReferencingThird = List.of();
+						} else {
+							final ReferenceCardinalityViolatedException exception = assertThrows(
+								ReferenceCardinalityViolatedException.class, () -> third.upsertVia(session)
+							);
+							assertTrue(exception.getMessage().contains("`" + Entities.BRAND + "`"));
+							brandsReferencingThird = List.of(1);
+						}
+					}
+					case "edit" -> {
+						third.updateReference(Entities.BRAND, 1, ref -> ref.setAttribute(PRIORITY, 9L))
+							.upsertVia(session);
+						final SealedEntity brand = session.getEntity(Entities.BRAND, 1, entityFetchAllContent())
+							.orElseThrow();
+						assertEquals(9L, brand.getReference(PRODUCTS, 3).orElseThrow().<Long>getAttribute(PRIORITY));
+						brandsReferencingThird = List.of(1);
+					}
+					default -> throw new AssertionError(operation);
+				}
+				assertEquals(
+					brandsReferencingThird.contains(1) ? List.of(1, 2, 3) : List.of(1, 2),
+					brandProductIds(session, 1)
+				);
+				assertEquals(brandsReferencingThird, session.queryListOfEntityReferences(query(
+					collection(Entities.BRAND), filterBy(referenceHaving(PRODUCTS, entityPrimaryKeyInSet(3)))
+				)).stream().map(EntityReferenceContract::getPrimaryKey).sorted().toList());
+			});
+		}
+
+		/** Removes and edits excess rows and checks the final state of a write that adds a row. */
+		@Test
+		@DisplayName("Repairs excess references on the entity that stores them")
+		void shouldRepairStoredRowsWhenReferenceExceedsLimit() {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineParameters(session, Cardinality.ZERO_OR_ONE, true);
+				session.createNewEntity(Entities.PRODUCT, 1).setReference(PARAMETERS, 1).upsertVia(session);
+				applyWithoutVerification(
+					session, new InsertReferenceMutation(new ReferenceKey(PARAMETERS, 2, -1)),
+					new InsertReferenceMutation(new ReferenceKey(PARAMETERS, 3, -2))
+				);
+				product(session, 1).openForWrite().removeReference(PARAMETERS, 1).upsertVia(session);
+				assertEquals(List.of(2, 3), referencedIds(product(session, 1)));
+				product(session, 1).openForWrite()
+					.updateReference(PARAMETERS, 2, ref -> ref.setAttribute(PRIORITY, 9L)).upsertVia(session);
+				assertEquals(9L, product(session, 1).getReference(PARAMETERS, 2).orElseThrow()
+					.<Long>getAttribute(PRIORITY));
+
+				final InsertReferenceMutation insert = new InsertReferenceMutation(new ReferenceKey(PARAMETERS, 1, -1));
+				assertThrows(ReferenceCardinalityViolatedException.class, () -> session.upsertEntity(
+					new EntityUpsertMutation(Entities.PRODUCT, 1, EntityExistence.MUST_EXIST, insert)
+				));
+				assertEquals(List.of(2, 3), referencedIds(product(session, 1)));
+				session.upsertEntity(new EntityUpsertMutation(
+					Entities.PRODUCT, 1, EntityExistence.MUST_EXIST, insert,
+					new RemoveReferenceMutation(PARAMETERS, 2), new RemoveReferenceMutation(PARAMETERS, 3)
+				));
+				assertEquals(List.of(1), referencedIds(product(session, 1)));
+				assertEquals(List.of(1), findProducts(session, referenceHaving(PARAMETERS, entityPrimaryKeyInSet(1))));
+				assertEquals(
+					List.of(), findProducts(session, referenceHaving(PARAMETERS, entityPrimaryKeyInSet(2, 3)))
+				);
+			});
+		}
+
+		/** Repairs stored duplicates and checks that another insert still triggers validation. */
+		@Test
+		@DisplayName("Repairs stored duplicates while still refusing inserts that preserve them")
+		void shouldRepairStoredDuplicatesWhenReferenceForbidsDuplicates() {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineParameters(session, Cardinality.ZERO_OR_MORE, true);
+				seedProducts(session, true);
+				plantDuplicate(session);
+				assertThrows(ReferenceCardinalityViolatedException.class, () -> session.upsertEntity(
+					new EntityUpsertMutation(
+						Entities.PRODUCT, 1, EntityExistence.MUST_EXIST,
+						new InsertReferenceMutation(new ReferenceKey(PARAMETERS, 3, -1))
+					)
+				));
+				product(session, 1).openForWrite()
+					.updateReference(PARAMETERS, 2, ref -> ref.setAttribute(PRIORITY, 9L)).upsertVia(session);
+				assertEquals(List.of(1, 1, 2), referencedIds(product(session, 1)));
+				product(session, 1).openForWrite()
+					.removeReferences(PARAMETERS, ref -> Long.valueOf(99L).equals(ref.getAttribute(PRIORITY)))
+					.upsertVia(session);
+				assertEquals(List.of(1, 2), referencedIds(product(session, 1)));
+				assertEquals(List.of(1), findProducts(session, referenceHaving(
+					PARAMETERS, entityPrimaryKeyInSet(2), attributeEquals(PRIORITY, 9L)
+				)));
+				assertEquals(
+					List.of(1, 2), findProducts(session, referenceHaving(PARAMETERS, entityPrimaryKeyInSet(1)))
+				);
+				assertEquals(List.of(1, 2), findProducts(session, referenceHaving(
+					PARAMETERS, entityPrimaryKeyInSet(1), attributeEquals(PRIORITY, 10L)
+				)));
+				assertEquals(List.of(), findProducts(session, referenceHaving(
+					PARAMETERS, entityPrimaryKeyInSet(1), attributeEquals(PRIORITY, 99L)
+				)));
+				assertEquals(
+					List.of(1, 2), findProducts(session, userFilter(facetHaving(PARAMETERS, entityPrimaryKeyInSet(1))))
+				);
+				product(session, 1).openForWrite().removeReference(PARAMETERS, 1).upsertVia(session);
+				assertEquals(List.of(2), findProducts(session, referenceHaving(PARAMETERS, entityPrimaryKeyInSet(1))));
+				assertEquals(
+					List.of(2), findProducts(session, userFilter(facetHaving(PARAMETERS, entityPrimaryKeyInSet(1))))
+				);
+			});
+		}
+
+		/**
+		 * A shared facet and the surviving attribute value remain indexed when either duplicate is removed.
+		 *
+		 * @param removedPriority priority of the first or the second row sharing a target and a group
+		 */
+		@ParameterizedTest
+		@ValueSource(longs = {10L, 20L})
+		@DisplayName("Keeps the shared facet and the remaining row when removing either duplicate")
+		void shouldKeepSharedFacetWhenRemovingStoredDuplicate(long removedPriority) {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				seedPagedReferences(session, false);
+				product(session, 1).openForWrite()
+					.removeReferences(
+						PARAMETERS, ref -> Long.valueOf(removedPriority).equals(ref.getAttribute(PRIORITY))
+					)
+					.upsertVia(session);
+				assertEquals(
+					List.of(1), findProducts(session, userFilter(facetHaving(PARAMETERS, entityPrimaryKeyInSet(1))))
+				);
+				assertEquals(List.of(1), findProducts(session, referenceHaving(
+					PARAMETERS, entityPrimaryKeyInSet(1), attributeEquals(PRIORITY, removedPriority == 10L ? 20L : 10L)
+				)));
+				assertEquals(List.of(), findProducts(session, referenceHaving(
+					PARAMETERS, entityPrimaryKeyInSet(1), attributeEquals(PRIORITY, removedPriority)
+				)));
+			});
+		}
+
+		/**
+		 * Removing one of two identical stored rows must keep their common value until the last removal.
+		 *
+		 * @param partitioned whether the reference replicates owner data into its partition
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Keeps a shared attribute value until the last stored duplicate is removed")
+		void shouldKeepSharedAttributeWhenRemovingStoredDuplicate(boolean partitioned) {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.defineEntitySchema(Entities.PRODUCT).withoutGeneratedPrimaryKey()
+					.withReferenceTo(PARAMETERS, PARAMETER, Cardinality.ZERO_OR_MORE, ref -> {
+						if (partitioned) {
+							ref.indexedForFilteringAndPartitioning();
+						} else {
+							ref.indexedForFiltering();
+						}
+						ref.withAttribute(PRIORITY, Long.class, attr -> attr.nullable().filterable());
+					})
+					.verifySchemaStrictly()
+					.updateVia(session);
+				session.createNewEntity(Entities.PRODUCT, 1)
+					.setReference(PARAMETERS, 1, ref -> ref.setAttribute(PRIORITY, 99L))
+					.upsertVia(session);
+				plantDuplicate(session);
+				final SealedEntity damaged = product(session, 1);
+				final List<ReferenceContract> duplicates = damaged.getReferences(PARAMETERS, 1);
+				assertEquals(2, duplicates.size());
+				final ReferenceKey removed = duplicates.getFirst().getReferenceKey();
+				damaged.openForWrite().removeReferences(PARAMETERS, ref -> removed.equals(ref.getReferenceKey()))
+					.upsertVia(session);
+				final FilterConstraint byPriority = referenceHaving(
+					PARAMETERS, entityPrimaryKeyInSet(1), attributeEquals(PRIORITY, 99L)
+				);
+				assertEquals(List.of(1), findProducts(session, byPriority));
+				product(session, 1).openForWrite().removeReference(PARAMETERS, 1).upsertVia(session);
+				assertTrue(findProducts(session, byPriority).isEmpty());
+			});
+		}
+
+		/** The replay path preserves an accepted write and the over-capacity reflected relation it generates. */
+		@Test
+		@DisplayName("Replays a write that exceeds the declared cap on a generated reference")
+		void shouldKeepGeneratedReferenceWhenRootMutationSkipsVerification() {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineBrands(session, false);
+				session.createNewEntity(Entities.PRODUCT, 1).setReference(Entities.BRAND, 1).upsertVia(session);
+				session.upsertEntity(new ServerEntityUpsertMutation(
+					Entities.PRODUCT, 2, EntityExistence.MUST_NOT_EXIST,
+					EnumSet.allOf(ImplicitMutationBehavior.class), false, false,
+					new InsertReferenceMutation(new ReferenceKey(Entities.BRAND, 1, -1))
+				));
+
+				assertEquals(List.of(1, 2), brandProductIds(session, 1));
+				assertTrue(product(session, 2).getReference(Entities.BRAND, 1).isPresent());
+			});
+		}
+
+		/** A generated self reference on the same executor obeys the replay flag too. */
+		@Test
+		@DisplayName("Replays a write that exceeds the cap on a generated self reference")
+		void shouldKeepGeneratedSelfReferenceWhenRootMutationSkipsVerification() {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.defineEntitySchema(Entities.PRODUCT).withoutGeneratedPrimaryKey()
+					.withReferenceToEntity(
+						"parent", Entities.PRODUCT, Cardinality.ZERO_OR_ONE,
+						ref -> ref.indexedForFilteringAndPartitioning()
+					)
+					.withReflectedReferenceToEntity(
+						"children", Entities.PRODUCT, "parent", ref -> ref.withCardinality(Cardinality.ZERO_OR_ONE)
+					)
+					.updateVia(session);
+				session.createNewEntity(Entities.PRODUCT, 1).upsertVia(session);
+				session.createNewEntity(Entities.PRODUCT, 2).setReference("parent", 1).upsertVia(session);
+
+				applyWithoutVerification(session, new InsertReferenceMutation(new ReferenceKey("parent", 1, -1)));
+
+				assertEquals(List.of(1, 2), product(session, 1).getReferences("children").stream()
+					.map(ReferenceContract::getReferencedPrimaryKey).sorted().toList());
+			});
+		}
+
+		/** The startup replay recreates an accepted inverse relation from an unincorporated transaction. */
+		@Test
+		@DisplayName("Opens a catalog whose WAL contains a write that exceeds a generated reference cap")
+		void shouldOpenCatalogWhenUnincorporatedWriteExceedsReflectedCap() {
+			final EvitaConfiguration configuration = getEvitaConfiguration();
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineBrands(session, false);
+				session.goLiveAndClose();
+			});
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(Entities.PRODUCT, 1).setReference(Entities.BRAND, 1).upsertVia(session);
+			});
+			final CatalogSchemaContract catalogSchema = ReferenceIndexingTest.this.evita.queryCatalog(
+				TEST_CATALOG, EvitaSessionContract::getCatalogSchema
+			);
+			final EntitySchemaContract productSchema = ReferenceIndexingTest.this.evita.queryCatalog(
+				TEST_CATALOG, session -> {
+					return session.getEntitySchemaOrThrowException(Entities.PRODUCT);
+				}
+			);
+			ReferenceIndexingTest.this.evita.close();
+
+			withOfflineCatalog(configuration, TEST_CATALOG, service -> {
+				final long version = service.getLastCatalogVersion();
+				assertEquals(version, service.getLastCatalogVersionInMutationStream());
+				final UUID transactionId = UUIDUtil.randomUUID();
+				try (final IsolatedWalPersistenceService log = service.createIsolatedWalPersistenceService(
+					transactionId, catalogSchema, name -> Entities.PRODUCT.equals(name) ? productSchema : null
+				)) {
+					log.write(version, new EntityUpsertMutation(
+						Entities.PRODUCT, 2, EntityExistence.MUST_NOT_EXIST,
+						new InsertReferenceMutation(new ReferenceKey(Entities.BRAND, 1, -1))
+					));
+					service.appendWalAndDiscardDeferringSync(
+						version,
+						new TransactionMutation(
+							transactionId, version + 1, log.getMutationCount(), log.getMutationSizeInBytes(),
+							OffsetDateTime.now()
+						),
+						log.getWalReference()
+					);
+				}
+				service.syncWal();
+				assertEquals(version, service.getLastCatalogVersion());
+				return null;
+			});
+
+			ReferenceIndexingTest.this.evita = new Evita(configuration);
+			ReferenceIndexingTest.this.evita.waitUntilFullyInitialized();
+			assertEquals(List.of(1, 2), ReferenceIndexingTest.this.evita.queryCatalog(
+				TEST_CATALOG, session -> {
+					return brandProductIds(session, 1);
+				}
+			));
+		}
+
+		/** Writing from the reflected side still validates the original relation and rolls back both rows. */
+		@Test
+		@DisplayName("Rolls back both sides when a reflected write exceeds the original cap")
+		void shouldRefuseReflectedUpsertWhenOriginalSideWouldExceedItsLimit() {
+			ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				defineBrands(session, true);
+				session.createNewEntity(Entities.PRODUCT, 1).setReference(Entities.BRAND, 1).upsertVia(session);
+
+				final ReferenceCardinalityViolatedException exception = assertThrows(
+					ReferenceCardinalityViolatedException.class,
+					() -> session.upsertEntity(new EntityUpsertMutation(
+						Entities.BRAND, 2, EntityExistence.MUST_EXIST,
+						new InsertReferenceMutation(new ReferenceKey(PRODUCTS, 1, -1))
+					))
+				);
+				assertTrue(exception.getMessage().contains(Entities.BRAND));
+				assertEquals(List.of(1), brandProductIds(session, 1));
+				assertEquals(List.of(), brandProductIds(session, 2));
+				final SealedEntity product = product(session, 1);
+				assertEquals(1, product.getReferences(Entities.BRAND).size());
+				assertTrue(product.getReference(Entities.BRAND, 1).isPresent());
+			});
+		}
+
+		/**
+		 * Defines the indexed reference used in the write and repair scenarios.
+		 *
+		 * @param session schema editor session
+		 * @param cardinality cardinality of the parameters reference
+		 * @param strict whether schema evolution is disabled
+		 */
+		private void defineParameters(
+			@Nonnull EvitaSessionContract session, @Nonnull Cardinality cardinality, boolean strict
+		) {
+			session.defineEntitySchema(PARAMETER).withoutGeneratedPrimaryKey().updateVia(session);
+			final EntitySchemaBuilder product = session.defineEntitySchema(Entities.PRODUCT)
+				.withoutGeneratedPrimaryKey()
+				.withAttribute(PRIORITY, Long.class, AttributeSchemaEditor::nullable)
+				.withReferenceToEntity(PARAMETERS, PARAMETER, cardinality, ref -> ref
+					.faceted().indexedForFilteringAndPartitioning()
+					.withGroupTypeRelatedToEntity(PARAMETER)
+					.withAttribute(PRIORITY, Long.class, attr -> attr.nullable().filterable().representative())
+				);
+			if (strict) {
+				product.verifySchemaStrictly();
+			}
+			product.updateVia(session);
+			for (int i = 1; i <= 3; i++) {
+				session.createNewEntity(PARAMETER, i).upsertVia(session);
+			}
+		}
+
+		/**
+		 * Creates two products that point to the same parameter and facet group.
+		 *
+		 * @param session writer session
+		 * @param multipleTargets whether the first product also points to a second parameter
+		 */
+		private void seedProducts(@Nonnull EvitaSessionContract session, boolean multipleTargets) {
+			final EntityBuilder first = session.createNewEntity(Entities.PRODUCT, 1)
+				.setReference(PARAMETERS, 1, ref -> ref.setGroup(3).setAttribute(PRIORITY, 10L));
+			if (multipleTargets) {
+				first.setReference(PARAMETERS, 2);
+			}
+			first.upsertVia(session);
+			session.createNewEntity(Entities.PRODUCT, 2)
+				.setReference(PARAMETERS, 1, ref -> ref.setGroup(3).setAttribute(PRIORITY, 10L))
+				.upsertVia(session);
+		}
+
+		/**
+		 * Creates two brands with the requested reflected cardinality.
+		 *
+		 * @param session schema editor session
+		 * @param inherited whether the reflected cardinality is inherited
+		 */
+		private void defineBrands(@Nonnull EvitaSessionContract session, boolean inherited) {
+			defineBrandSchemas(session, inherited);
+			session.createNewEntity(Entities.BRAND, 1).upsertVia(session);
+			session.createNewEntity(Entities.BRAND, 2).upsertVia(session);
+		}
+
+		/**
+		 * Defines an original reference and its optional inverse cap.
+		 *
+		 * @param session schema editor session
+		 * @param inherited whether the reflected cardinality is inherited
+		 */
+		private void defineBrandSchemas(@Nonnull EvitaSessionContract session, boolean inherited) {
+			session.defineEntitySchema(Entities.BRAND).withoutGeneratedPrimaryKey().updateVia(session);
+			session.defineEntitySchema(Entities.PRODUCT).withoutGeneratedPrimaryKey()
+				.withReferenceToEntity(
+					Entities.BRAND, Entities.BRAND, Cardinality.ZERO_OR_ONE,
+					ref -> ref.indexedForFilteringAndPartitioning()
+				)
+				.updateVia(session);
+			session.defineEntitySchema(Entities.BRAND)
+				.withReflectedReferenceToEntity(PRODUCTS, Entities.PRODUCT, Entities.BRAND, ref -> {
+					if (!inherited) {
+						ref.withCardinality(Cardinality.ZERO_OR_ONE);
+					}
+				})
+				.updateVia(session);
+		}
+
+		/**
+		 * Defines two brands whose reflected product references inherit the priority attribute.
+		 *
+		 * @param session schema editor session
+		 * @param original cardinality of the product's brand reference
+		 * @param reflected cardinality of the brand's products reference, or null to inherit it
+		 */
+		private void defineBrandsWithInheritedPriority(
+			@Nonnull EvitaSessionContract session, @Nonnull Cardinality original, @Nullable Cardinality reflected
+		) {
+			session.defineEntitySchema(Entities.BRAND).withoutGeneratedPrimaryKey().updateVia(session);
+			session.defineEntitySchema(Entities.PRODUCT).withoutGeneratedPrimaryKey()
+				.withReferenceToEntity(Entities.BRAND, Entities.BRAND, original, ref -> ref
+					.indexedForFilteringAndPartitioning()
+					.withAttribute(PRIORITY, Long.class, attr -> attr.nullable().representative())
+				)
+				.updateVia(session);
+			session.defineEntitySchema(Entities.BRAND)
+				.withReflectedReferenceToEntity(PRODUCTS, Entities.PRODUCT, Entities.BRAND, ref -> {
+					ref.withAttributesInherited();
+					if (reflected != null) {
+						ref.withCardinality(reflected);
+					}
+				})
+				.updateVia(session);
+			session.createNewEntity(Entities.BRAND, 1).upsertVia(session);
+			session.createNewEntity(Entities.BRAND, 2).upsertVia(session);
+		}
+
+		/**
+		 * Writes a duplicate with a distinct priority using the same flags as WAL replay.
+		 *
+		 * @param session writer session
+		 */
+		private void plantDuplicate(@Nonnull EvitaSessionContract session) {
+			final ReferenceKey duplicateKey = new ReferenceKey(PARAMETERS, 1, -1);
+			applyWithoutVerification(
+				session, new InsertReferenceMutation(duplicateKey),
+				new ReferenceAttributeMutation(duplicateKey, new UpsertAttributeMutation(PRIORITY, 99L))
+			);
+		}
+
+		/**
+		 * Applies previously accepted mutations to the first product.
+		 *
+		 * @param session writer session
+		 * @param mutations local mutations to apply
+		 */
+		private void applyWithoutVerification(
+			@Nonnull EvitaSessionContract session, @Nonnull LocalMutation<?, ?>... mutations
+		) {
+			session.upsertEntity(new ServerEntityUpsertMutation(
+				Entities.PRODUCT, 1, EntityExistence.MUST_EXIST,
+				EnumSet.allOf(ImplicitMutationBehavior.class), false, false, mutations
+			));
+		}
+
+		/**
+		 * Fetches a product with all its references and attributes.
+		 *
+		 * @param session reader session
+		 * @param primaryKey product primary key
+		 * @return the fetched product
+		 */
+		@Nonnull
+		private SealedEntity product(@Nonnull EvitaSessionContract session, int primaryKey) {
+			return session.getEntity(Entities.PRODUCT, primaryKey, entityFetchAllContent()).orElseThrow();
+		}
+
+		/**
+		 * Returns the sorted target IDs of a product's parameter references.
+		 *
+		 * @param product fetched product
+		 * @return sorted parameter IDs
+		 */
+		@Nonnull
+		private List<Integer> referencedIds(@Nonnull SealedEntity product) {
+			return product.getReferences(PARAMETERS).stream().map(ReferenceContract::getReferencedPrimaryKey)
+				.sorted().toList();
+		}
+
+		/**
+		 * Returns product IDs stored in the inverse reference.
+		 *
+		 * @param session reader session
+		 * @param primaryKey brand primary key
+		 * @return sorted referenced product IDs
+		 */
+		@Nonnull
+		private List<Integer> brandProductIds(@Nonnull EvitaSessionContract session, int primaryKey) {
+			return session.getEntity(Entities.BRAND, primaryKey, entityFetchAllContent()).orElseThrow()
+				.getReferences(PRODUCTS).stream().map(ReferenceContract::getReferencedPrimaryKey).sorted().toList();
+		}
+
+		/**
+		 * Finds product primary keys matching the supplied filter.
+		 *
+		 * @param session reader session
+		 * @param filter query filter
+		 * @return sorted matching product IDs
+		 */
+		@Nonnull
+		private List<Integer> findProducts(@Nonnull EvitaSessionContract session, @Nonnull FilterConstraint filter) {
+			return session.queryListOfEntityReferences(query(collection(Entities.PRODUCT), filterBy(filter)))
+				.stream().map(EntityReferenceContract::getPrimaryKey).sorted().toList();
+		}
 	}
 
 	@Nested

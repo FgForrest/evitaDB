@@ -941,6 +941,63 @@ class ExportS3ServiceHelpersTest {
 		}
 
 		/**
+		 * The first reconciliation round after both uploads complete evicts the deleted export, refreshes the
+		 * overwritten export and discovers the added export.
+		 *
+		 * @param inlineMetadata whether the listings carry user metadata
+		 * @param workDirectory the temporary directory used by file management
+		 * @throws Exception if the fixture, upload or reconciliation scenario fails
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("Should evict or refresh an export this server uploaded when the bucket changes it")
+		void shouldReconcileExternalChangesToCompletedUploads(
+			boolean inlineMetadata, @TempDir @Nonnull Path workDirectory
+		) throws Exception {
+			runReconciliationScenario(workDirectory, inlineMetadata, (service, s3) -> {
+				s3.reconcile();
+				service.awaitInitialization();
+
+				final byte[] payload = "Payload for a completed S3 export upload.\n".getBytes(StandardCharsets.UTF_8);
+				final ExportFileHandle removedHandle = service.storeFile("removed.txt", null, "text/plain", null);
+				try (removedHandle) {
+					removedHandle.outputStream().write(payload);
+				}
+				final FileForFetch removedUpload = removedHandle.fileForFetchFuture().get(10, SECONDS);
+				final ExportFileHandle overwrittenHandle = service.storeFile("original.txt", null, "text/plain", null);
+				try (overwrittenHandle) {
+					overwrittenHandle.outputStream().write(payload);
+				}
+				final FileForFetch overwrittenUpload = overwrittenHandle.fileForFetchFuture().get(10, SECONDS);
+				final List<UUID> uploadedIds = cachedFileIds(service);
+				assertEquals(Set.of(removedUpload.fileId(), overwrittenUpload.fileId()), Set.copyOf(uploadedIds));
+
+				final ListedExport overwritten = new ListedExport(
+					overwrittenUpload.fileId(), overwrittenUpload.created(), overwrittenUpload.fileId() + ".txt",
+					"overwritten.txt", "overwritten"
+				);
+				final ListedExport added = new ListedExport(UUID.randomUUID(), overwritten.created().plusMinutes(1));
+				s3.setBucket(overwritten, added);
+				s3.reconcile();
+				final List<UUID> reconciledIds = cachedFileIds(service);
+				final int expectedHeadCount = inlineMetadata ? 0 : 1;
+				assertAll(
+					() -> assertTrue(
+						service.getFile(removedUpload.fileId()).isEmpty(), "Deleted upload still resolves"
+					),
+					() -> assertFalse(reconciledIds.contains(removedUpload.fileId()), "Deleted upload is still listed"),
+					() -> assertEquals(
+						overwritten.name(), service.getFile(overwritten.fileId()).orElseThrow().name()
+					),
+					() -> assertEquals(added.name(), service.getFile(added.fileId()).orElseThrow().name()),
+					() -> assertEquals(List.of(added.fileId(), overwritten.fileId()), reconciledIds),
+					() -> assertEquals(expectedHeadCount, s3.headCount(overwritten.key()), "Overwritten key HEADs"),
+					() -> assertEquals(expectedHeadCount, s3.headCount(added.key()), "Added key HEADs")
+				);
+			});
+		}
+
+		/**
 		 * Observes all endpoint requests from construction through the final purge on close.
 		 *
 		 * @param workDirectory the temporary directory used by file management

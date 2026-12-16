@@ -79,7 +79,10 @@ final class ReferenceMutationFanOut {
 		if (!referenceSchema.isIndexedInScope(executor.getScope())) {
 			return;
 		}
-		executor.updateReferences(mutation, globalIndex);
+		if (!executor.updateReferences(mutation, globalIndex)) {
+			// A surviving row of the same target and group still supplies the facet in sibling indexes.
+			return;
+		}
 		final ReferenceIndexConsumer crossRefConsumer =
 			(theReferenceSchema, indexForRemoval, indexForUpsert) -> executor.updateReferencesInReferenceIndex(
 				mutation, theReferenceSchema,

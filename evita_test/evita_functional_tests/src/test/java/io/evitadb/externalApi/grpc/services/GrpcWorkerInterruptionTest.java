@@ -59,6 +59,7 @@ import io.grpc.MethodDescriptor;
 import io.grpc.ServerCall;
 import io.grpc.Status;
 import io.grpc.Status.Code;
+import io.grpc.stub.ServerCallStreamObserver;
 import io.grpc.stub.ServerCalls;
 import lombok.SneakyThrows;
 import org.junit.jupiter.api.DisplayName;
@@ -67,6 +68,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nonnull;
@@ -75,6 +77,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
@@ -82,8 +85,12 @@ import static io.evitadb.test.TestTags.GRPC;
 import static io.evitadb.test.TestTags.SESSION;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * Exercises how an interrupted gRPC call is classified: both cancellable service workers, run with the Armeria
@@ -332,6 +339,53 @@ class GrpcWorkerInterruptionTest implements EvitaTestSupport {
 				}
 			} finally {
 				release.countDown();
+				cleanupTestPaths(paths);
+			}
+		}
+
+		/**
+		 * Exercises the transport cancellation flag before its callback runs.
+		 *
+		 * @param cancelBeforeOpen whether the call is cancelled before opening the stream or during stream creation
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("should stop before opening or pulling history when the transport is already cancelled")
+		@SuppressWarnings("unchecked")
+		void shouldStopBeforeReadingHistoryWhenTransportIsCancelled(boolean cancelBeforeOpen) {
+			final TestPaths paths = createTestPaths("grpc-history-cancelled-before-read");
+			final ServiceRequestContext ctx =
+				ServiceRequestContext.builder(HttpRequest.of(HttpMethod.POST, "/grpc")).build();
+			final EvitaInternalSessionContract session = mock(EvitaInternalSessionContract.class);
+			final ServerCallStreamObserver<GetMutationsHistoryResponse> observer = mock(ServerCallStreamObserver.class);
+			final AtomicBoolean cancelled = new AtomicBoolean(cancelBeforeOpen);
+			final AtomicBoolean pulled = new AtomicBoolean();
+			final AtomicBoolean closed = new AtomicBoolean();
+			when(observer.isCancelled()).thenAnswer(invocation -> cancelled.get());
+			when(session.getMutationsHistoryForward(any())).thenAnswer(invocation -> {
+				cancelled.set(true);
+				return Stream.<ChangeCatalogCapture>generate(() -> {
+					pulled.set(true);
+					return null;
+				}).limit(1).onClose(() -> closed.set(true));
+			});
+
+			try (final Evita evita = new Evita(
+				newTestEvitaConfigurationBuilder(paths).build(), true, null, null, true
+			)) {
+				final EvitaSessionService service = new EvitaSessionService(evita, new HeaderOptions(), 30_000);
+				Context.current().withValues(
+					ServerSessionInterceptor.METADATA, new Metadata(), ServerSessionInterceptor.SESSION, session
+				).run(() -> ctx.run(
+					() -> service.getMutationsHistoryForward(GetMutationsHistoryRequest.getDefaultInstance(), observer)
+				));
+
+				assertEquals(!cancelBeforeOpen, closed.get(), "Only an opened stream must be closed");
+				assertFalse(pulled.get(), "The worker must not pull history after cancellation");
+				verify(observer, never()).onNext(any());
+				verify(observer, never()).onCompleted();
+				verify(observer, never()).onError(any());
+			} finally {
 				cleanupTestPaths(paths);
 			}
 		}

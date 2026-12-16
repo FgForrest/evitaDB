@@ -36,6 +36,11 @@ import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.exception.RollbackException;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCapture;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCaptureRequest;
+import io.evitadb.api.requestResponse.data.mutation.EntityMutation.EntityExistence;
+import io.evitadb.api.requestResponse.data.mutation.EntityUpsertMutation;
+import io.evitadb.api.requestResponse.data.mutation.reference.InsertReferenceMutation;
+import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
+import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.mutation.engine.MakeCatalogAliveMutation;
 import io.evitadb.core.Evita;
 import io.evitadb.core.session.EvitaInternalSessionContract;
@@ -46,8 +51,8 @@ import io.evitadb.driver.config.EvitaClientConfiguration;
 import io.evitadb.driver.exception.EvitaClientServerCallException;
 import io.evitadb.driver.interceptor.ClientSessionInterceptor;
 import io.evitadb.driver.interceptor.ClientSessionInterceptor.SessionIdHolder;
-import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.EvitaInternalError;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.externalApi.configuration.ApiOptions;
 import io.evitadb.externalApi.configuration.HostDefinition;
 import io.evitadb.externalApi.grpc.GrpcProvider;
@@ -112,6 +117,7 @@ import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static io.evitadb.test.TestTags.CDC;
 import static io.evitadb.test.TestTags.DRIVER;
 import static io.evitadb.test.TestTags.GRPC;
+import static io.evitadb.test.TestTags.REFERENCE;
 import static io.evitadb.test.TestTags.SESSION;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -169,7 +175,9 @@ class EvitaClientSessionFailureTest implements EvitaTestSupport {
 		evitaServer.getEvita().updateCatalog(
 			TEST_CATALOG,
 			session -> {
-				session.defineEntitySchema(Entities.PRODUCT).updateVia(session);
+				session.defineEntitySchema(Entities.PRODUCT)
+					.withReferenceTo("supplier", "supplier", Cardinality.ZERO_OR_ONE)
+					.updateVia(session);
 				session.goLiveAndClose();
 			}
 		);
@@ -209,6 +217,35 @@ class EvitaClientSessionFailureTest implements EvitaTestSupport {
 					.build()
 			)
 			.build();
+	}
+
+	/**
+	 * Checks both the status on the wire and the reference name exposed by the Java driver.
+	 *
+	 * @param configuration connection to the test server
+	 */
+	@Test
+	@Tag(REFERENCE)
+	@UseDataSet(DATA_SET)
+	@DisplayName("Returns INVALID_ARGUMENT naming the reference when a raw upsert exceeds cardinality")
+	void shouldReportInvalidArgumentWhenReferenceCardinalityIsExceeded(
+		@Nonnull EvitaClientConfiguration configuration
+	) {
+		final FaultInjector interceptor = new FaultInjector();
+		try (final EvitaClient client = createClient(configuration, interceptor)) {
+			final EvitaInvalidUsageException exception = assertThrows(
+				EvitaInvalidUsageException.class,
+				() -> client.updateCatalog(TEST_CATALOG, session -> {
+					session.upsertEntity(new EntityUpsertMutation(
+						Entities.PRODUCT, 1, EntityExistence.MUST_EXIST,
+						new InsertReferenceMutation(new ReferenceKey("supplier", 1, -1)),
+						new InsertReferenceMutation(new ReferenceKey("supplier", 2, -2))
+					));
+				})
+			);
+			assertTrue(exception.getMessage().contains("supplier"));
+			assertEquals(Status.Code.INVALID_ARGUMENT, interceptor.statuses.get("UpsertEntity"));
+		}
 	}
 
 	/**
@@ -968,7 +1005,7 @@ class EvitaClientSessionFailureTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Interceptor that injects faults into chosen calls and records the timeout and the cancellation of the others.
+	 * Interceptor that injects faults into chosen calls and records call deadlines, cancellations, and statuses.
 	 */
 	private static final class FaultInjector implements ClientInterceptor {
 		/**
@@ -979,6 +1016,10 @@ class EvitaClientSessionFailureTest implements EvitaTestSupport {
 		 * Time the last call of the method had to finish, by the name of the method.
 		 */
 		private final Map<String, Duration> timeouts = new ConcurrentHashMap<>();
+		/**
+		 * Last status received for each method.
+		 */
+		private final Map<String, Status.Code> statuses = new ConcurrentHashMap<>();
 		/**
 		 * Names of the methods whose call the driver cancelled.
 		 */
@@ -1048,6 +1089,7 @@ class EvitaClientSessionFailureTest implements EvitaTestSupport {
 						new SimpleForwardingClientCallListener<>(responseListener) {
 							@Override
 							public void onClose(Status status, Metadata trailers) {
+								FaultInjector.this.statuses.put(methodName, status.getCode());
 								if (fault == Fault.CONNECTION_LOST_AT_THE_END) {
 									super.onClose(
 										Status.UNAVAILABLE.withDescription("The connection was lost."), trailers

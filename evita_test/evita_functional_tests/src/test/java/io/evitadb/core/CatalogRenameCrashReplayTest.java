@@ -28,6 +28,8 @@ import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.configuration.StorageOptions;
 import io.evitadb.api.configuration.TransactionOptions;
 import io.evitadb.api.exception.ReadOnlyException;
+import io.evitadb.api.requestResponse.mutation.EngineMutation;
+import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.api.requestResponse.schema.mutation.TopLevelCatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.engine.ModifyCatalogSchemaNameMutation;
 import io.evitadb.api.requestResponse.schema.mutation.engine.SetCatalogMutabilityMutation;
@@ -35,6 +37,7 @@ import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.executor.ImmediateScheduledThreadPoolExecutor;
 import io.evitadb.core.executor.Scheduler;
 import io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService;
+import io.evitadb.spi.store.engine.EnginePersistenceService;
 import io.evitadb.spi.store.engine.model.CatalogFolderId;
 import io.evitadb.store.engine.DefaultEnginePersistenceService;
 import io.evitadb.test.Entities;
@@ -61,6 +64,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
 import static io.evitadb.test.TestTags.ENGINE;
@@ -286,8 +290,9 @@ class CatalogRenameCrashReplayTest implements EvitaTestSupport {
 	 * drifted for some unrelated reason would make every assertion downstream pass for the wrong reason.
 	 *
 	 * @param mutation the completion record to append
+	 * @return the version of the appended transaction
 	 */
-	private void appendUncommittedEngineMutation(@Nonnull TopLevelCatalogSchemaMutation<?> mutation) {
+	private long appendUncommittedEngineMutation(@Nonnull TopLevelCatalogSchemaMutation<?> mutation) {
 		final long stateVersion;
 		try (final DefaultEnginePersistenceService service = new DefaultEnginePersistenceService(
 			storageOptions(), transactionOptions(), new Scheduler(new ImmediateScheduledThreadPoolExecutor())
@@ -301,6 +306,7 @@ class CatalogRenameCrashReplayTest implements EvitaTestSupport {
 		}
 
 		assertDriftPresent();
+		return stateVersion + 1;
 	}
 
 	/**
@@ -524,6 +530,106 @@ class CatalogRenameCrashReplayTest implements EvitaTestSupport {
 				assertFalse(evita.getEngineState().isReadOnly(SOURCE_CATALOG));
 				assertCatalogReadOnly(evita, TARGET_CATALOG, true);
 			});
+		}
+
+		/**
+		 * Subsequent starts preserve the engine WAL after the rename has been replayed.
+		 *
+		 * @throws IOException if the WAL size cannot be read
+		 */
+		@Test
+		@DisplayName("Preserves a replayed rename and the engine WAL across three starts")
+		void shouldPreserveReplayedRenameAndWalAcrossThreeStarts() throws IOException {
+			final CatalogFolderId sourceFolder;
+			try (final Evita evita = new Evita(getEvitaConfiguration())) {
+				createCatalogWithBrands(evita, SOURCE_CATALOG, BRANDS_IN_SOURCE);
+				sourceFolder = evita.getCatalogFolderContext().folderIdFor(SOURCE_CATALOG);
+			}
+
+			final long renameVersion = appendUncommittedEngineMutation(
+				new ModifyCatalogSchemaNameMutation(SOURCE_CATALOG, TARGET_CATALOG, false)
+			);
+			assertRenameSurvivesRestarts(getEvitaConfiguration(), sourceFolder, 0, renameVersion);
+		}
+
+		/**
+		 * Rewinds the bootstrap after the rename commit that followed a real rotation.
+		 *
+		 * @throws IOException if the bootstrap or WAL files cannot be accessed
+		 */
+		@Test
+		@DisplayName("Replays a rename after a WAL rotation and preserves it across three starts")
+		void shouldReplayRenameAfterCommitThatRotatedWal() throws IOException {
+			final TestPaths testPaths = CatalogRenameCrashReplayTest.this.paths;
+			final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(testPaths)
+				.transaction(TransactionOptions.builder().walFileSizeBytes(2_048L).build())
+				.build();
+			final Path bootstrapPath = testPaths.storage().resolve(EnginePersistenceService.getBootstrapFileName());
+			final Path rotatedWalPath = testPaths.storage().resolve(EnginePersistenceService.getWalFileName(1));
+			final byte[] preRenameBootstrap;
+			final CatalogFolderId sourceFolder;
+			final long renameVersion;
+			try (final Evita evita = new Evita(configuration)) {
+				createCatalogWithBrands(evita, SOURCE_CATALOG, BRANDS_IN_SOURCE);
+				sourceFolder = evita.getCatalogFolderContext().folderIdFor(SOURCE_CATALOG);
+				for (int i = 0; Files.notExists(rotatedWalPath) && i < 30; i++) {
+					evita.defineCatalog(PROBE_CATALOG + i);
+				}
+				assertTrue(Files.exists(rotatedWalPath), "Expected an engine commit to rotate the WAL.");
+				final long rotatedWalSize = Files.size(rotatedWalPath);
+				final long rotatedVersion = evita.getEngineState().version();
+				preRenameBootstrap = Files.readAllBytes(bootstrapPath);
+				evita.renameCatalog(SOURCE_CATALOG, TARGET_CATALOG);
+				renameVersion = evita.getEngineState().version();
+				assertEquals(rotatedVersion + 1, renameVersion);
+				assertTrue(Files.size(rotatedWalPath) > rotatedWalSize);
+				assertTrue(Files.notExists(testPaths.storage().resolve(EnginePersistenceService.getWalFileName(2))));
+			}
+
+			Files.write(bootstrapPath, preRenameBootstrap);
+			assertDriftPresent();
+			assertRenameSurvivesRestarts(configuration, sourceFolder, 1, renameVersion);
+		}
+
+		/**
+		 * Verifies three starts preserve the completed rename, file size and complete version history.
+		 *
+		 * @param configuration the configuration to use on each start
+		 * @param sourceFolder the catalog folder before the rename
+		 * @param walFileIndex the WAL file containing the rename
+		 * @param renameVersion the version of the rename
+		 * @throws IOException if the WAL size cannot be read
+		 */
+		private void assertRenameSurvivesRestarts(
+			@Nonnull EvitaConfiguration configuration,
+			@Nonnull CatalogFolderId sourceFolder,
+			int walFileIndex,
+			long renameVersion
+		) throws IOException {
+			final Path walPath = CatalogRenameCrashReplayTest.this.paths.storage()
+				.resolve(EnginePersistenceService.getWalFileName(walFileIndex));
+			final long walSize = Files.size(walPath);
+			final List<Long> expectedVersions = LongStream.rangeClosed(2L, renameVersion).boxed().toList();
+			for (int start = 1; start <= 3; start++) {
+				try (final Evita evita = new Evita(configuration)) {
+					evita.waitUntilFullyInitialized();
+					assertRenameSettled(evita, sourceFolder);
+					assertEquals(walSize, Files.size(walPath), "WAL size after start " + start);
+					try (final Stream<EngineMutation<?>> history = evita.getCommittedMutationStream(2L)) {
+						final List<EngineMutation<?>> mutations = history.toList();
+						assertEquals(expectedVersions.size() * 2, mutations.size());
+						assertEquals(
+							expectedVersions,
+							mutations.stream().filter(TransactionMutation.class::isInstance)
+								.map(TransactionMutation.class::cast).map(TransactionMutation::getVersion).toList()
+						);
+						assertEquals(
+							new ModifyCatalogSchemaNameMutation(SOURCE_CATALOG, TARGET_CATALOG, false),
+							mutations.getLast()
+						);
+					}
+				}
+			}
 		}
 
 		@Test

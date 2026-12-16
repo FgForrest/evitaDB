@@ -23,26 +23,55 @@
 
 package io.evitadb.externalApi.graphql.io.webSocket;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxy;
+import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.linecorp.armeria.common.stream.StreamMessage;
 import com.linecorp.armeria.common.websocket.WebSocketCloseStatus;
 import com.linecorp.armeria.common.websocket.WebSocketFrame;
 import com.linecorp.armeria.common.websocket.WebSocketFrameType;
+import io.evitadb.api.requestResponse.cdc.ChangeCapturePublisher;
+import io.evitadb.api.requestResponse.cdc.ChangeCatalogCapture;
+import io.evitadb.api.requestResponse.cdc.ChangeCatalogCaptureCriteria;
+import io.evitadb.api.requestResponse.cdc.ChangeCatalogCaptureRequest;
+import io.evitadb.core.Evita;
+import io.evitadb.dataType.ContainerType;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.externalApi.graphql.io.webSocket.ManualPublisher.ManualSubscription;
 import io.evitadb.externalApi.http.WebSocketHandler;
+import io.evitadb.externalApi.rest.io.webSocket.DtoConvertingStreamProcessor;
+import io.evitadb.test.EvitaTestSupport;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.reactivestreams.FlowAdapters;
+import org.reactivestreams.Publisher;
+import org.reactivestreams.Subscriber;
+import org.reactivestreams.Subscription;
+import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nonnull;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static io.evitadb.test.TestTags.CDC;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.STREAM;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -64,7 +93,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Tag(EXTERNAL_API)
 @Tag(CDC)
 @Tag(STREAM)
-public abstract class AbstractTransportWsHandlerTest {
+public abstract class AbstractTransportWsHandlerTest implements EvitaTestSupport {
 	protected static final String CONNECTION_INIT = "{\"type\":\"connection_init\"}";
 
 	/** Source of events of every operation the tests start. */
@@ -81,6 +110,18 @@ public abstract class AbstractTransportWsHandlerTest {
 	void openSocket() throws Exception {
 		this.publisher = new ManualPublisher();
 		this.socket = new WebSocketConversation(createHandler(this.publisher), getSubprotocol());
+	}
+
+	/**
+	 * Releases the socket's worker even when the test ends with an open connection.
+	 *
+	 * @throws Exception when pending signals cannot drain
+	 */
+	@AfterEach
+	void closeSocket() throws Exception {
+		if (this.socket != null) {
+			this.socket.close();
+		}
 	}
 
 	@Test
@@ -119,7 +160,7 @@ public abstract class AbstractTransportWsHandlerTest {
 		initialiseConnection();
 		this.socket.send(CONNECTION_INIT);
 
-		this.socket.awaitClose(4429);
+		assertEquals("Too many initialisation requests", this.socket.awaitClose(4429));
 	}
 
 	@ParameterizedTest(name = "{0}")
@@ -177,6 +218,7 @@ public abstract class AbstractTransportWsHandlerTest {
 		this.socket.send(completeMessage("first"));
 		second.emit(event(3));
 		assertNext(this.socket.nextMessage(), "second", 3);
+		this.socket.settle();
 		assertFalse(first.isRunning(), "The completed operation must release its source of events");
 		assertTrue(second.isRunning(), "The other operation must go on");
 	}
@@ -215,9 +257,12 @@ public abstract class AbstractTransportWsHandlerTest {
 	@DisplayName("A failed operation sends a single error and frees its id")
 	void shouldSendErrorAndFreeIdWhenSourceOfEventsFails() throws Exception {
 		initialiseConnection();
-		subscribe("1").fail(new IllegalStateException("The position is not available."));
+		final String privateMessage = "private-path";
+		subscribe("1").fail(new IllegalStateException(privateMessage));
 
-		assertEquals("The position is not available.", assertError(this.socket.nextMessage(), "1"));
+		final String description = assertError(this.socket.nextMessage(), "1");
+		assertFalse(description.isBlank());
+		assertFalse(description.contains(privateMessage));
 		this.socket.assertSilence();
 		assertOperationCanStart("1");
 	}
@@ -233,15 +278,29 @@ public abstract class AbstractTransportWsHandlerTest {
 		assertOperationCanStart("1");
 	}
 
-	@Test
-	@DisplayName("An internal error reveals only its public message")
-	void shouldSendOnlyPublicMessageOfInternalError() throws Exception {
+	/**
+	 * Verifies that an evitaDB failure uses its public message and the reporting level appropriate to its cause.
+	 *
+	 * @param internal whether to fail with an internal or an invalid usage exception
+	 * @throws Exception when the operation does not report its failure
+	 */
+	@ParameterizedTest(name = "internal={0}")
+	@ValueSource(booleans = {true, false})
+	@DisplayName("An evitaDB error sends its public message and logs at the expected level")
+	void shouldReportAndLogFailureWhenEvitaErrorOccurs(boolean internal) throws Exception {
 		initialiseConnection();
-		subscribe("1").fail(
-			new GenericEvitaInternalError("File `/var/lib/evita/catalog.wal` is corrupted.", "The log is corrupted.")
-		);
-
-		assertEquals("The log is corrupted.", assertError(this.socket.nextMessage(), "1"));
+		final ManualSubscription source = subscribe("1");
+		final RuntimeException failure = internal
+			? new GenericEvitaInternalError("private-path", "public-error")
+			: new EvitaInvalidUsageException("private-path", "public-error");
+		try (final LoggedEvents events = new LoggedEvents(getClass().getPackageName())) {
+			source.fail(failure);
+			final String message = assertError(this.socket.nextMessage(), "1");
+			this.socket.settle();
+			assertTrue(message.contains("public-error"));
+			assertFalse(message.contains("private-path"));
+			assertEquals(List.of(internal ? Level.ERROR : Level.DEBUG), events.levelsFor(failure));
+		}
 	}
 
 	@Test
@@ -252,7 +311,7 @@ public abstract class AbstractTransportWsHandlerTest {
 		subscribe("other-id");
 		this.socket.send(subscribeMessage("duplicate-id"));
 
-		this.socket.awaitClose(4409);
+		assertEquals("Subscriber for duplicate-id already exists", this.socket.awaitClose(4409));
 		// the client answers by closing its side, which ends the socket
 		this.socket.close();
 		assertEquals(2, this.publisher.countStarted(), "The refused operation must not start");
@@ -282,6 +341,477 @@ public abstract class AbstractTransportWsHandlerTest {
 		assertEquals(0, this.publisher.countRunning(), "No operation may outlive the socket");
 	}
 
+	/** Checks that a long type leaves room for the status code and preserves complete characters. */
+	@ParameterizedTest
+	@ValueSource(strings = {"x", "😀"})
+	@DisplayName("An oversized unknown event type still sends 4400 with a valid reason")
+	void shouldCloseWithValidReasonWhenEventTypeIsTooLong(@Nonnull String character) throws Exception {
+		this.socket.send("{\"type\":\"" + character.repeat(200) + "\"}");
+
+		final String reason = this.socket.awaitClose(4400);
+		assertTrue(reason.getBytes(StandardCharsets.UTF_8).length <= 123);
+		assertTrue(("Unknown event type: " + character.repeat(200)).startsWith(reason));
+		assertTrue(reason.endsWith(character));
+	}
+
+	/** Checks the documented duplicate reason even for an id that cannot fit in a close frame. */
+	@Test
+	@DisplayName("An oversized duplicate id still sends 4409 with a bounded reason")
+	void shouldCloseWithValidReasonWhenDuplicateIdIsTooLong() throws Exception {
+		initialiseConnection();
+		final String id = "x".repeat(200);
+		subscribe(id);
+		this.socket.send(subscribeMessage(id));
+
+		final String reason = this.socket.awaitClose(4409);
+		assertTrue(reason.getBytes(StandardCharsets.UTF_8).length <= 123);
+		assertTrue(reason.startsWith("Subscriber for " + "x".repeat(100)));
+	}
+
+	/**
+	 * Models a subscription reading historical captures synchronously inside a demand call.
+	 *
+	 * @param initial whether to block the first request or the replenishment after one frame
+	 * @throws Exception when the client cannot exchange frames
+	 */
+	@ParameterizedTest(name = "initial request={0}")
+	@ValueSource(booleans = {true, false})
+	@DisplayName("The socket answers ping while an upstream request is blocked")
+	void shouldAnswerPingWhenUpstreamRequestBlocks(boolean initial) throws Exception {
+		final CompletableFuture<Thread> requesting = new CompletableFuture<>();
+		final CompletableFuture<Void> resume = new CompletableFuture<>();
+		final Publisher<Object> source = target -> target.onSubscribe(new Subscription() {
+			private int requests;
+
+			@Override
+			public void request(long n) {
+				if (++this.requests == (initial ? 1 : 2)) {
+					requesting.complete(Thread.currentThread());
+					// A regression must fail without deadlocking the socket that drives the test.
+					if (!AbstractTransportWsHandlerTest.this.socket.isEventLoopThread(Thread.currentThread())) {
+						resume.orTimeout(30, TimeUnit.SECONDS).join();
+						target.onComplete();
+					}
+				} else if (this.requests == 1) {
+					target.onNext(event(1));
+				}
+			}
+
+			@Override
+			public void cancel() {
+				resume.complete(null);
+			}
+		});
+		reopenSocketWithFrameBudget(createHandler(source), Long.MAX_VALUE);
+		try {
+			this.socket.send(subscribeMessage("1"));
+			if (!initial) {
+				assertNext(this.socket.nextMessage(), "1", 1);
+			}
+			assertFalse(this.socket.isEventLoopThread(requesting.get(30, TimeUnit.SECONDS)));
+			this.socket.send("{\"type\":\"ping\"}");
+			assertEquals("pong", this.socket.nextMessage().path("type").asText());
+			assertFalse(resume.isDone(), "The request must still be blocked when the pong arrives");
+		} finally {
+			resume.complete(null);
+		}
+		assertEquals("complete", this.socket.nextMessage().path("type").asText());
+	}
+
+	/** Verifies that an unread socket stops granting upstream demand after a bounded burst. */
+	@Test
+	@DisplayName("An unread socket requests only the initial window of events")
+	void shouldStopRequestingEventsWhenClientDoesNotRead() throws Exception {
+		final ManualSubscription source = subscribeOnBudgetedSocket("1");
+
+		int emitted = 0;
+		while (emitted < 1_000 && source.tryEmit(event(emitted))) {
+			emitted++;
+			this.socket.settle();
+		}
+
+		assertEquals(256, emitted, "An unread client must only use the initial window");
+		this.socket.disconnect();
+		assertFalse(source.isRunning());
+	}
+
+	/** Verifies replenishment for every consumed frame and the order across a full window. */
+	@Test
+	@DisplayName("A client that resumes reading receives every event in order")
+	void shouldDeliverEventsInOrderWhenClientResumesReading() throws Exception {
+		final ManualSubscription source = subscribeOnBudgetedSocket("1");
+
+		for (int i = 0; i < 256; i++) {
+			assertTrue(source.tryEmit(event(i)), "The initial window must accept a burst");
+		}
+		this.socket.requestFrames(256);
+		for (int i = 0; i < 256; i++) {
+			assertNext(this.socket.nextMessage(), "1", i);
+		}
+		this.socket.settle();
+		assertEquals(512, source.requested(), "Each consumed frame grants one event");
+
+		this.socket.requestFrames(2);
+		assertTrue(source.tryEmit(event(256)));
+		source.complete();
+		assertNext(this.socket.nextMessage(), "1", 256);
+		assertEquals("complete", this.socket.nextMessage().path("type").asText());
+		this.socket.close();
+	}
+
+	/** Verifies that frames read after cancellation do not replenish demand. */
+	@Test
+	@DisplayName("Reading a queued frame after cancellation does not request another event")
+	void shouldNotRequestEventsWhenOperationHasCompleted() throws Exception {
+		final ManualSubscription source = subscribeOnBudgetedSocket("1");
+		assertTrue(source.tryEmit(event(1)));
+		this.socket.settle();
+		final long previouslyRequested = source.requested();
+
+		this.socket.send(completeMessage("1"));
+		this.socket.settle();
+		this.socket.requestFrames(1);
+		assertNext(this.socket.nextMessage(), "1", 1);
+		this.socket.settle();
+
+		assertEquals(previouslyRequested, source.requested());
+		this.socket.close();
+	}
+
+	/**
+	 * Checks that an event emitted from request follows the earlier events waiting on the socket loop.
+	 *
+	 * @throws Exception when the client cannot exchange frames
+	 */
+	@Test
+	@DisplayName("A synchronous event follows the queued window in order")
+	void shouldDeliverEventsInOrderWhenRequestedSynchronously() throws Exception {
+		queueWindow(false);
+
+		for (int i = 1; i <= 257; i++) {
+			assertNext(this.socket.nextMessage(), "1", i);
+		}
+		assertEquals("complete", this.socket.nextMessage().path("type").asText());
+	}
+
+	/**
+	 * Checks that an error emitted from request follows the earlier events waiting on the socket loop.
+	 *
+	 * @throws Exception when the client cannot exchange frames
+	 */
+	@Test
+	@DisplayName("A synchronous error follows every event in the queued window")
+	void shouldDeliverEventsBeforeErrorWhenRequestFailsSynchronously() throws Exception {
+		queueWindow(true);
+
+		for (int i = 1; i <= 256; i++) {
+			assertNext(this.socket.nextMessage(), "1", i);
+		}
+		assertTrue(assertError(this.socket.nextMessage(), "1").contains("request-failure"));
+	}
+
+	/**
+	 * Sends the captures from one real transaction spanning several demand windows.
+	 *
+	 * @throws Exception when the client cannot exchange frames
+	 */
+	@Test
+	@DisplayName("A transaction with 1,000 entities delivers every capture in order")
+	void shouldDeliverAllCapturesInOrderWhenTransactionExceedsWindow() throws Exception {
+		final String catalog = "captureOrder";
+		final String entityType = "Product";
+		final TestPaths paths = createTestPaths(getClass().getSimpleName() + "-capture-order");
+		try (final Evita evita = new Evita(newTestEvitaConfigurationBuilder(paths).build())) {
+			evita.defineCatalog(catalog);
+			evita.updateCatalog(catalog, session -> {
+				session.defineEntitySchema(entityType).withoutGeneratedPrimaryKey().updateVia(session);
+				session.goLiveAndClose();
+			});
+			final ChangeCatalogCaptureRequest request = ChangeCatalogCaptureRequest.builder()
+				.criteria(ChangeCatalogCaptureCriteria.builder()
+					.dataArea(site -> site.entityType(entityType).containerType(ContainerType.ENTITY))
+					.build())
+				.build();
+			try (final ChangeCapturePublisher<ChangeCatalogCapture> captures = evita.queryCatalog(
+				catalog, session -> {
+					return session.registerChangeCatalogCapture(request);
+				}
+			)) {
+				final Publisher<Object> events = FlowAdapters.toProcessor(
+					new DtoConvertingStreamProcessor<>(captures, capture -> event(capture.entityPrimaryKey()))
+				);
+				reopenSocketWithFrameBudget(createHandler(events), Long.MAX_VALUE);
+				this.socket.send(subscribeMessage("1"));
+				this.socket.settle();
+
+				evita.updateCatalog(catalog, session -> {
+					for (int i = 1; i <= 1_000; i++) {
+						session.upsertEntity(session.createNewEntity(entityType, i));
+					}
+				});
+				for (int i = 1; i <= 1_000; i++) {
+					assertNext(this.socket.nextMessage(), "1", i);
+				}
+				this.socket.assertSilence();
+				this.socket.close();
+			}
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/**
+	 * Queues the window so that consuming the first frame schedules a request before the remaining events.
+	 *
+	 * @param fail whether that request fails instead of producing the final event
+	 * @throws Exception when the window cannot be queued
+	 */
+	private void queueWindow(boolean fail) throws Exception {
+		final CompletableFuture<Subscriber<? super Object>> requested = new CompletableFuture<>();
+		final Publisher<Object> reentrantPublisher = target -> target.onSubscribe(new Subscription() {
+			private int requests;
+
+			/**
+			 * Delivers the last signal synchronously when the socket replenishes its window.
+			 *
+			 * @param n the number of events requested
+			 */
+			@Override
+			public void request(long n) {
+				if (++this.requests == 1) {
+					assertEquals(256, n);
+					requested.complete(target);
+				} else if (this.requests == 2) {
+					if (fail) {
+						target.onError(new EvitaInvalidUsageException("request-failure"));
+					} else {
+						target.onNext(event(257));
+						target.onComplete();
+					}
+				}
+			}
+
+			/** The test source holds no resources to release. */
+			@Override
+			public void cancel() {
+			}
+		});
+		reopenSocketWithFrameBudget(createHandler(reentrantPublisher), 1);
+		this.socket.send(subscribeMessage("1"));
+		final Subscriber<? super Object> target = requested.get(30, TimeUnit.SECONDS);
+		target.onNext(event(1));
+		this.socket.settle();
+		this.socket.requestFrames(1, () -> {
+			// The first frame schedules replenishment. Keep the loop busy while another thread queues the burst.
+			assertDoesNotThrow(() -> CompletableFuture.runAsync(() -> {
+				for (int i = 2; i <= 256; i++) {
+					target.onNext(event(i));
+				}
+			}).get(30, TimeUnit.SECONDS));
+		});
+		this.socket.requestFrames(257);
+	}
+
+	/**
+	 * A publisher may deliver its subscription after the operation has gone away.
+	 *
+	 * @param completed whether the client completes the operation before the source responds
+	 * @throws Exception when the worker or socket does not finish
+	 */
+	@ParameterizedTest(name = "completed={0}")
+	@ValueSource(booleans = {false, true})
+	@DisplayName("A late subscription gets demand only while its operation is active")
+	void shouldCheckOperationWhenSubscriptionArrivesAsynchronously(boolean completed) throws Exception {
+		final CompletableFuture<Subscriber<? super Object>> attached = new CompletableFuture<>();
+		reopenSocketWithFrameBudget(createHandler(attached::complete), Long.MAX_VALUE);
+		this.socket.send(subscribeMessage("1"));
+		final Subscriber<? super Object> subscriber = attached.get(30, TimeUnit.SECONDS);
+		if (completed) {
+			this.socket.send(completeMessage("1"));
+		}
+		this.socket.settle();
+		final AtomicBoolean cancelled = new AtomicBoolean();
+		final AtomicLong requested = new AtomicLong();
+		this.socket.runOnEventLoop(() -> subscriber.onSubscribe(new Subscription() {
+			@Override
+			public void request(long n) {
+				assertFalse(AbstractTransportWsHandlerTest.this.socket.isEventLoopThread(Thread.currentThread()));
+				requested.addAndGet(n);
+			}
+
+			@Override
+			public void cancel() {
+				cancelled.set(true);
+			}
+		}));
+		this.socket.assertSilence();
+		assertEquals(completed, cancelled.get());
+		assertEquals(completed ? 0 : WebSocketHandler.SUBSCRIPTION_WINDOW, requested.get());
+	}
+
+	/**
+	 * Checks the protocol's error and id reuse when the publisher throws while attaching.
+	 *
+	 * @param sendSubscription whether the publisher supplied a subscription first
+	 * @throws Exception when the client cannot exchange frames
+	 */
+	@ParameterizedTest(name = "onSubscribe sent={0}")
+	@ValueSource(booleans = {false, true})
+	@DisplayName("A publisher that throws from subscribe releases the operation id")
+	void shouldReleaseIdWhenPublisherThrowsFromSubscribe(boolean sendSubscription) throws Exception {
+		final RuntimeException failure = new EvitaInvalidUsageException("subscribe-failure");
+		final RuntimeException cancellationFailure = new IllegalStateException("cancel-failure");
+		final AtomicBoolean first = new AtomicBoolean(true);
+		final AtomicBoolean cancelled = new AtomicBoolean();
+		final AtomicLong requested = new AtomicLong();
+		final AtomicBoolean requestedAfterCancel = new AtomicBoolean();
+		final Publisher<Object> publisher = target -> {
+			if (first.getAndSet(false)) {
+				if (sendSubscription) {
+					target.onSubscribe(new Subscription() {
+						/**
+						 * Records any demand beyond the initial request made during registration.
+						 *
+						 * @param n the number of events requested
+						 */
+						@Override
+						public void request(long n) {
+							if (cancelled.get()) {
+								requestedAfterCancel.set(true);
+							}
+							requested.addAndGet(n);
+						}
+
+						/** Records cancellation of the failed operation. */
+						@Override
+						public void cancel() {
+							cancelled.set(true);
+							throw cancellationFailure;
+						}
+					});
+				}
+				throw failure;
+			}
+			StreamMessage.of(event(42)).subscribe(target);
+		};
+		reopenSocketWithFrameBudget(createHandler(publisher), Long.MAX_VALUE);
+		try (final LoggedEvents events = new LoggedEvents(getClass().getPackageName())) {
+			this.socket.send(subscribeMessage("1"));
+			// Ping also makes a missing error observable without waiting for a read timeout.
+			this.socket.settle();
+			this.socket.send("{\"type\":\"ping\"}");
+			assertTrue(assertError(this.socket.nextMessage(), "1").contains("subscribe-failure"));
+			assertEquals("pong", this.socket.nextMessage().path("type").asText());
+			assertEquals(List.of(Level.DEBUG), events.levelsFor(failure));
+			assertEquals(sendSubscription, cancelled.get());
+			if (sendSubscription) {
+				assertEquals(List.of(cancellationFailure), List.of(failure.getSuppressed()));
+			}
+			assertEquals(sendSubscription ? WebSocketHandler.SUBSCRIPTION_WINDOW : 0, requested.get());
+			assertFalse(requestedAfterCancel.get());
+			this.socket.send(subscribeMessage("1"));
+			assertNext(this.socket.nextMessage(), "1", 42);
+		}
+	}
+
+	/**
+	 * Opens a fresh socket and acknowledges its connection within the given frame budget.
+	 *
+	 * @param handler the handler to serve the new socket
+	 * @param budget maximum frames the client accepts initially
+	 * @throws Exception when the socket cannot be opened
+	 */
+	protected final void reopenSocketWithFrameBudget(@Nonnull WebSocketHandler handler, long budget) throws Exception {
+		this.socket.close();
+		this.socket = new WebSocketConversation(handler, getSubprotocol(), budget);
+		initialiseConnection();
+	}
+
+	/**
+	 * Starts an operation on a fresh socket whose budget is exhausted by the connection acknowledgement.
+	 *
+	 * @param id the operation id
+	 * @return the active subscription
+	 * @throws Exception when the operation cannot start
+	 */
+	@Nonnull
+	private ManualSubscription subscribeOnBudgetedSocket(@Nonnull String id) throws Exception {
+		reopenSocketWithFrameBudget(createHandler(this.publisher), 1);
+		final ManualSubscription source = subscribe(id);
+		this.socket.settle();
+		return source;
+	}
+
+	/**
+	 * Captures protocol log events for the lifetime of a test assertion.
+	 */
+	protected static final class LoggedEvents implements AutoCloseable {
+		private final Logger logger;
+		private final Level previousLevel;
+		private final ListAppender<ILoggingEvent> events = new ListAppender<>();
+
+		/**
+		 * Attaches an appender at debug level to the selected logger.
+		 *
+		 * @param loggerName the logger to capture
+		 */
+		public LoggedEvents(@Nonnull String loggerName) {
+			this.logger = (Logger) LoggerFactory.getLogger(loggerName);
+			this.previousLevel = this.logger.getLevel();
+			this.events.start();
+			this.logger.setLevel(Level.DEBUG);
+			this.logger.addAppender(this.events);
+		}
+
+		/**
+		 * Returns every level at which the given failure was logged.
+		 *
+		 * @param failure the failure whose events to collect
+		 * @return matching levels in logging order
+		 */
+		@Nonnull
+		public List<Level> levelsFor(@Nonnull Throwable failure) {
+			return this.events.list.stream()
+				.filter(event -> event.getThrowableProxy() instanceof ThrowableProxy proxy &&
+					proxy.getThrowable() == failure)
+				.map(ILoggingEvent::getLevel)
+				.toList();
+		}
+
+		/**
+		 * Returns the exceptions recorded by the logger.
+		 *
+		 * @return logged exceptions in logging order
+		 */
+		@Nonnull
+		public List<Throwable> failures() {
+			return this.events.list.stream()
+				.map(ILoggingEvent::getThrowableProxy)
+				.filter(ThrowableProxy.class::isInstance)
+				.map(ThrowableProxy.class::cast)
+				.map(ThrowableProxy::getThrowable)
+				.toList();
+		}
+
+		/**
+		 * Returns the events that require operator attention.
+		 *
+		 * @return events logged at warning level or above
+		 */
+		@Nonnull
+		public List<ILoggingEvent> warningsAndErrors() {
+			return this.events.list.stream().filter(event -> event.getLevel().isGreaterOrEqual(Level.WARN)).toList();
+		}
+
+		/** Restores the logger and detaches the appender. */
+		@Override
+		public void close() {
+			this.logger.detachAppender(this.events);
+			this.logger.setLevel(this.previousLevel);
+			this.events.stop();
+		}
+	}
+
 	/**
 	 * Creates the tested handler.
 	 *
@@ -289,7 +819,7 @@ public abstract class AbstractTransportWsHandlerTest {
 	 * @return the handler
 	 */
 	@Nonnull
-	protected abstract WebSocketHandler createHandler(@Nonnull ManualPublisher publisher);
+	protected abstract WebSocketHandler createHandler(@Nonnull Publisher<Object> publisher);
 
 	/**
 	 * Returns the name of the subprotocol the tested handler speaks.

@@ -318,7 +318,17 @@ public class SessionTraffic implements Closeable {
 	 * @throws RuntimeException if a queued record cannot be serialized
 	 */
 	public void finish() {
-		this.durationInMillis = (int) (System.currentTimeMillis() - this.created.toInstant().toEpochMilli());
+		finish(System.currentTimeMillis());
+	}
+
+	/**
+	 * Marks the session as finished at the supplied time and drains the serialization queue.
+	 *
+	 * @param closedAtMillis epoch milliseconds when the session ended
+	 * @throws RuntimeException if a queued record cannot be serialized
+	 */
+	public void finish(long closedAtMillis) {
+		this.durationInMillis = (int) (closedAtMillis - this.created.toInstant().toEpochMilli());
 		this.finished = FinishReason.REGULAR_FINISH;
 		// process the queue to ensure all records are serialized
 		this.processQueue(true);
