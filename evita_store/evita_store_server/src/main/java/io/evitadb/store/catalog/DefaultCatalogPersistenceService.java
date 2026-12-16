@@ -3169,8 +3169,9 @@ public class DefaultCatalogPersistenceService
 		// different collection, which is wrong as soon as that collection is itself being renamed in the same
 		// transaction (a swap, a chain) or is gone from the header already.
 		final int nextFileIndex = sourceFile.fileIndex() + 1;
-		// A refused batch or crash may have left an unpublished destination at this generation.
-		final boolean destinationExists = Files.exists(
+		// A refused batch or crash may have left an unpublished data file at this generation; the copy skips it.
+		// Anything else at that path was not written by a rename, so creating the file below refuses it loudly.
+		final boolean leftoverDestination = Files.isRegularFile(
 			this.catalogStoragePath.resolve(getEntityCollectionDataStoreFileName(
 				newEntityType, entityTypePrimaryKey, nextFileIndex
 			)),
@@ -3179,7 +3180,7 @@ public class DefaultCatalogPersistenceService
 		final CollectionFileReference newEntityTypeFileIndex = new CollectionFileReference(
 			newEntityType,
 			entityTypePrimaryKey,
-			destinationExists ? findFirstAvailableFileIndex(newEntityType, entityTypePrimaryKey) : nextFileIndex,
+			leftoverDestination ? findFirstAvailableFileIndex(newEntityType, entityTypePrimaryKey) : nextFileIndex,
 			null
 		);
 		final Path newFilePath = newEntityTypeFileIndex.toFilePath(this.catalogStoragePath);
