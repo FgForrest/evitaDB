@@ -1020,22 +1020,28 @@ public class EvitaClient implements EvitaContract {
 		// their default. Read-only sessions use the server's reported behaviour.
 		final CommitBehavior commitBehaviour = requestedCommitBehaviour == null ?
 			EvitaEnumConverter.toCommitBehavior(grpcResponse.getCommitBehaviour()) : requestedCommitBehaviour;
+		final UUID catalogId = ofNullable(grpcResponse.getCatalogId())
+			.filter(it -> !it.isBlank())
+			.map(UUIDUtil::uuid)
+			.orElseGet(UUIDUtil::randomUUID);
+		final Integer catalogSchemaVersion = grpcResponse.hasCatalogSchemaVersion() ?
+			grpcResponse.getCatalogSchemaVersion().getValue() : null;
+		final EvitaEntitySchemaCache schemaCache = this.entitySchemaCache.compute(
+			traits.catalogName(),
+			(name, current) -> current != null && current.isOf(catalogId, catalogSchemaVersion) ?
+				current : new EvitaEntitySchemaCache(name, catalogId, catalogSchemaVersion)
+		);
 		final EvitaClientSession evitaClientSession = new EvitaClientSession(
 			this,
 			this.management,
 			this.proxyFactory,
-			this.entitySchemaCache.computeIfAbsent(
-				traits.catalogName(),
-				EvitaEntitySchemaCache::new
-			),
+			schemaCache,
 			this.unaryChannel,
 			this.streamingChannel,
 			traits.catalogName(),
 			EvitaEnumConverter.toCatalogState(grpcResponse.getCatalogState()),
-			ofNullable(grpcResponse.getCatalogId())
-				.filter(it -> !it.isBlank())
-				.map(UUIDUtil::uuid)
-				.orElseGet(UUIDUtil::randomUUID),
+			catalogId,
+			grpcResponse.hasCatalogVersion() ? grpcResponse.getCatalogVersion().getValue() : null,
 			UUIDUtil.uuid(grpcResponse.getSessionId()),
 			commitBehaviour,
 			traits,
@@ -1051,6 +1057,15 @@ public class EvitaClient implements EvitaContract {
 		this.activeSessions.put(evitaClientSession.getId(), evitaClientSession);
 		this.onSessionCreationCallback.accept(evitaClientSession);
 		return evitaClientSession;
+	}
+
+	/**
+	 * Removes the cache from new session lookup if it is still the catalog's current entry.
+	 *
+	 * @param schemaCache cache whose schemas are still held by sessions that already use it
+	 */
+	void removeSchemaCache(@Nonnull EvitaEntitySchemaCache schemaCache) {
+		this.entitySchemaCache.remove(schemaCache.getCatalogName(), schemaCache);
 	}
 
 	@Nonnull
@@ -1301,19 +1316,13 @@ public class EvitaClient implements EvitaContract {
 						@SuppressWarnings("unchecked")
 						@Override
 						public void onCompleted() {
+							if (engineMutation instanceof TopLevelCatalogMutation<T> tlcm) {
+								EvitaClient.this.entitySchemaCache.remove(tlcm.getCatalogName());
+							}
 							if (this.catalogVersion > -1 && this.catalogSchemaVersion > -1) {
 								applyMutationProgress.complete(
 									new CommitVersions(this.catalogVersion, this.catalogSchemaVersion)
 								);
-
-								if (engineMutation instanceof TopLevelCatalogMutation<T> tlcm) {
-									ofNullable(EvitaClient.this.entitySchemaCache.get(tlcm.getCatalogName()))
-										.ifPresent(
-											it -> it.updateLastKnownCatalogVersion(
-												this.catalogVersion, this.catalogSchemaVersion
-											)
-										);
-								}
 							} else {
 								applyMutationProgress.complete(null);
 							}

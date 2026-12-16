@@ -1858,6 +1858,53 @@ class EvitaSessionServiceFunctionalTest {
 		assertEquals(dryRun, transaction.getRollbackOnly());
 	}
 
+	/**
+	 * Exercises the schema change flag with and without a fetched entity body.
+	 *
+	 * @param fetch whether the response should contain the entity body
+	 * @param clientBuilder builder for stubs connected to the service
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = {false, true})
+	@UseDataSet(GRPC_THOUSAND_PRODUCTS)
+	@DisplayName("Upsert reports schema evolution only when it occurs")
+	void shouldReportSchemaChangeWhenUpsertEvolvesSchema(
+		boolean fetch, @Nonnull GrpcClientBuilder clientBuilder
+	) {
+		final EvitaSessionServiceGrpc.EvitaSessionServiceBlockingStub service =
+			clientBuilder.build(EvitaSessionServiceGrpc.EvitaSessionServiceBlockingStub.class);
+		SessionInitializer.setSession(clientBuilder, GrpcSessionType.READ_WRITE);
+		final String entityType = "SchemaFlag";
+		service.defineEntitySchema(GrpcDefineEntitySchemaRequest.newBuilder().setEntityType(entityType).build());
+
+		final GrpcEntityUpsertMutation.Builder upsert = GrpcEntityUpsertMutation.newBuilder()
+			.setEntityType(entityType)
+			.setEntityPrimaryKey(Int32Value.of(1));
+		final GrpcUpsertEntityRequest.Builder request = GrpcUpsertEntityRequest.newBuilder();
+		if (fetch) {
+			request.setRequire("attributeContentAll()");
+		}
+		assertFalse(service.upsertEntity(
+			request.setEntityMutation(GrpcEntityMutation.newBuilder().setEntityUpsertMutation(upsert)).build()
+		).getSchemaChanged());
+
+		upsert.setEntityPrimaryKey(Int32Value.of(2)).addMutations(
+			GrpcLocalMutation.newBuilder().setUpsertAttributeMutation(
+				GrpcUpsertAttributeMutation.newBuilder()
+					.setAttributeName("description")
+					.setAttributeValue(EvitaDataTypesConverter.toGrpcEvitaValue("sample"))
+			)
+		);
+		assertTrue(service.upsertEntity(
+			request.setEntityMutation(GrpcEntityMutation.newBuilder().setEntityUpsertMutation(upsert)).build()
+		).getSchemaChanged());
+
+		upsert.setEntityPrimaryKey(Int32Value.of(3));
+		assertFalse(service.upsertEntity(
+			request.setEntityMutation(GrpcEntityMutation.newBuilder().setEntityUpsertMutation(upsert)).build()
+		).getSchemaChanged());
+	}
+
 	@Test
 	@UseDataSet(GRPC_THOUSAND_PRODUCTS)
 	@DisplayName("Should not be able to mutate entity with read-only session")
