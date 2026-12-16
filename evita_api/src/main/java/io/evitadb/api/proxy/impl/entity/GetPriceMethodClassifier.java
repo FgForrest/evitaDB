@@ -40,6 +40,7 @@ import io.evitadb.api.requestResponse.data.annotation.Price;
 import io.evitadb.api.requestResponse.data.annotation.PriceForSale;
 import io.evitadb.api.requestResponse.data.annotation.PriceForSaleRef;
 import io.evitadb.api.requestResponse.data.annotation.RemoveWhenExists;
+import io.evitadb.api.requestResponse.data.structure.EntityDecorator;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.function.ExceptionRethrowingFunction;
@@ -59,12 +60,14 @@ import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
 import java.time.OffsetDateTime;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Currency;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
@@ -316,10 +319,6 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 				return (Predicate<PriceContract>) priceContract -> allowedPriceLists.contains(priceContract.priceList());
 			})
 			.ifPresent(pricePredicates::add);
-		ofNullable(argumentFetchers.get(String.class))
-			.map(it -> (String) it.apply(args))
-			.map(it -> (Predicate<PriceContract>) priceContract -> it.equals(priceContract.priceList()))
-			.ifPresent(pricePredicates::add);
 		ofNullable(argumentFetchers.get(Currency.class))
 			.map(it -> (Currency) it.apply(args))
 			.map(it -> (Predicate<PriceContract>) priceContract -> it.equals(priceContract.currency()))
@@ -352,6 +351,7 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 			);
 		} else {
 			final Map<Class<?>, Function<Object[], Object>> argumentFetchers = collectPriceArgumentFetchers(proxyClass, method, PriceForSale.class);
+			final boolean singlePriceList = Arrays.asList(method.getParameterTypes()).contains(String.class);
 			return (entityClassifier, theMethod, args, theState, invokeSuper) -> {
 				final String[] priceLists = ofNullable(argumentFetchers.get(String[].class))
 					.map(it -> (String[]) it.apply(args))
@@ -363,9 +363,19 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 					.map(it -> (OffsetDateTime) it.apply(args))
 					.orElse(null);
 				return resultWrapper.wrap(
-					() -> theState.entity()
-						.getPriceForSale(currency, moment, priceLists)
-						.orElse(null)
+					() -> {
+						final EntityContract entity = theState.entity();
+						if (!singlePriceList) {
+							return entity.getPriceForSale(currency, moment, priceLists).orElse(null);
+						}
+						if (entity instanceof EntityDecorator decorator) {
+							decorator.getPricePredicate().checkFetched(currency, priceLists);
+						}
+						return PricesContract.computePriceForSale(
+							entity.getPrices(), entity.getPriceInnerRecordHandling(), currency, moment,
+							priceLists, Objects::nonNull, entity.getQueryPriceMode()
+						).orElse(null);
+					}
 				);
 			};
 		}

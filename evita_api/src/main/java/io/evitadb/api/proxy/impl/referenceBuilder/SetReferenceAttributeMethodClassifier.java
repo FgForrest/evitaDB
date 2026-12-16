@@ -41,6 +41,9 @@ import java.lang.reflect.Parameter;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Locale;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static io.evitadb.api.proxy.impl.MethodArgumentsParser.parseArguments;
 import static io.evitadb.api.proxy.impl.reference.GetReferenceAttributeMethodClassifier.getAttributeSchema;
@@ -408,9 +411,9 @@ public class SetReferenceAttributeMethodClassifier extends DirectMethodClassific
 			if (removedArray == null) {
 				return null;
 			}
-			return Arrays.stream(removedArray)
-				.map(it -> EvitaDataTypes.toTargetType((Serializable) it, plainType))
-				.toList();
+			final Stream<?> values = Arrays.stream(removedArray)
+				.map(it -> EvitaDataTypes.toTargetType((Serializable) it, plainType));
+			return theMethod.getReturnType() == Set.class ? values.collect(Collectors.toSet()) : values.toList();
 		};
 	}
 
@@ -532,9 +535,9 @@ public class SetReferenceAttributeMethodClassifier extends DirectMethodClassific
 			if (removedArray == null) {
 				return null;
 			}
-			return Arrays.stream(removedArray)
-				.map(it -> EvitaDataTypes.toTargetType((Serializable) it, plainType))
-				.toList();
+			final Stream<?> values = Arrays.stream(removedArray)
+				.map(it -> EvitaDataTypes.toTargetType((Serializable) it, plainType));
+			return theMethod.getReturnType() == Set.class ? values.collect(Collectors.toSet()) : values.toList();
 		};
 	}
 

@@ -28,7 +28,9 @@ import io.evitadb.api.requestResponse.data.EntityClassifier;
 import io.evitadb.api.requestResponse.data.InstanceEditor;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.SealedInstance;
+import io.evitadb.api.requestResponse.data.annotation.AssociatedData;
 import io.evitadb.api.requestResponse.data.annotation.AssociatedDataRef;
+import io.evitadb.api.requestResponse.data.annotation.Attribute;
 import io.evitadb.api.requestResponse.data.annotation.AttributeRef;
 import io.evitadb.api.requestResponse.data.annotation.EntityRef;
 import io.evitadb.api.requestResponse.data.annotation.ReferenceRef;
@@ -40,12 +42,16 @@ import io.evitadb.core.Evita;
 import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.EvitaParameterResolver;
+import lombok.AccessLevel;
 import lombok.Data;
+import lombok.Setter;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+
+
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -234,6 +240,23 @@ class AttributeAndAssociatedDataEditorProxyingFunctionalTest {
 			assertNull(product.getAttributeArray(LOCALIZED_MARKETS, Locale.ENGLISH));
 			assertArrayEquals(new String[]{"de"}, product.getAttributeArray(LOCALIZED_MARKETS, Locale.GERMAN));
 		}
+		/** Verifies removal of array attributes can return a set. */
+		@Test
+		@UseDataSet(ATTRIBUTE_EDITOR_DATA_SET)
+		@DisplayName("Returns removed localized and nonlocalized attribute values as sets")
+		void shouldReturnSetsWhenRemovingArrayAttributes(Evita evita) {
+			final SealedEntity stored = editProduct(
+				evita, 401, editor -> {
+					assertAll(
+						() -> assertEquals(Set.of("original"), editor.removeMarketsAsSet()),
+						() -> assertEquals(Set.of("uk"), editor.removeLocalizedMarketsAsSet(Locale.ENGLISH))
+					);
+				}
+			);
+			assertNull(stored.getAttributeArray(MARKETS));
+			assertNull(stored.getAttributeArray(LOCALIZED_MARKETS, Locale.ENGLISH));
+		}
+
 	}
 
 	@Nested
@@ -323,6 +346,24 @@ class AttributeAndAssociatedDataEditorProxyingFunctionalTest {
 				}
 			);
 		}
+		/** Verifies explicit class setters accept the locale for localized values. */
+		@Test
+		@UseDataSet(ATTRIBUTE_EDITOR_DATA_SET)
+		@DisplayName("Stores localized class fields through setters that take a locale")
+		void shouldStoreLocalizedFieldsWhenClassSettersTakeLocale(Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				storeProduct(session, 402);
+				final ProductClass product = session.getEntity(ProductClass.class, 402, entityFetchAllContent())
+					.orElseThrow();
+				product.setName("localized", Locale.ENGLISH);
+				product.setWarranty("warranty", Locale.ENGLISH);
+				session.upsertEntity(product);
+				final SealedEntity stored = fetchProduct(session, 402);
+				assertEquals("localized", stored.getAttribute(NAME, Locale.ENGLISH));
+				assertEquals("warranty", stored.getAssociatedData(WARRANTY, Locale.ENGLISH));
+			});
+		}
+
 	}
 
 	/**
@@ -405,6 +446,34 @@ class AttributeAndAssociatedDataEditorProxyingFunctionalTest {
 
 		@ReferenceRef(BRAND)
 		@Nullable private Integer brandId;
+		@Attribute(name = NAME, localized = true)
+		@Setter(AccessLevel.NONE)
+		@Nullable private String name;
+
+		@AssociatedData(name = WARRANTY, localized = true)
+		@Setter(AccessLevel.NONE)
+		@Nullable private String warranty;
+
+		/**
+		 * Sets the localized name through an entity editor.
+		 *
+		 * @param name the new name
+		 * @param locale the locale to modify
+		 */
+		@AttributeRef(NAME)
+		public void setName(@Nullable String name, @Nonnull Locale locale) {
+		}
+
+		/**
+		 * Sets the localized warranty through an entity editor.
+		 *
+		 * @param warranty the new warranty
+		 * @param locale the locale to modify
+		 */
+		@AssociatedDataRef(WARRANTY)
+		public void setWarranty(@Nullable String warranty, @Nonnull Locale locale) {
+		}
+
 	}
 
 	/**
@@ -589,5 +658,26 @@ class AttributeAndAssociatedDataEditorProxyingFunctionalTest {
 		@RemoveWhenExists
 		@Nonnull
 		ProductEditor removeWarrantyAndReturnItself(@Nonnull Locale locale);
+		/**
+		 * Removes the markets attribute.
+		 *
+		 * @return the removed values, or null if absent
+		 */
+		@AttributeRef(MARKETS)
+		@RemoveWhenExists
+		@Nullable
+		Set<String> removeMarketsAsSet();
+
+		/**
+		 * Removes the localized markets attribute.
+		 *
+		 * @param locale the locale to remove
+		 * @return the removed values, or null if absent
+		 */
+		@AttributeRef(LOCALIZED_MARKETS)
+		@RemoveWhenExists
+		@Nullable
+		Set<String> removeLocalizedMarketsAsSet(@Nonnull Locale locale);
+
 	}
 }

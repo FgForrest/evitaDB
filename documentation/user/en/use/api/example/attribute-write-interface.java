@@ -21,7 +21,7 @@ public interface MyEntityEditor extends MyEntity {
 	// sets attribute `code` using explicit attribute pairing
 	// returns reference to self instance to allow builder pattern chaining
 	// if the NULL value is set - attribute will be removed from the instance
-	@AttributeRef("name")
+	@AttributeRef("code")
 	@Nonnull
 	MyEntityEditor setCodeAgain(@Nullable String code);
 
@@ -61,6 +61,7 @@ public interface MyEntityEditor extends MyEntity {
 
 	// removes attribute `markets` from the entity and returns the removed value as the result
 	// alternatives returning `List` or `Set` or array types are also available
+	@RemoveWhenExists
 	@AttributeRef("markets")
 	@Nonnull
 	Collection<String> removeMarkets();

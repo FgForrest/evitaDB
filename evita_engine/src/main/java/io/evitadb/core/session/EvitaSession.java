@@ -1152,10 +1152,9 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 							entityBuilderWithCallback.entityUpserted(entityReference);
 							return entityReference;
 						}),
-					// and then the reference itself
-					sealedEntityReferenceProxy
-						.getReferenceBuilderIfPresent()
-						.stream()
+					// The group upsert can initialize the reference builder and set the group on it.
+					Stream.of(sealedEntityReferenceProxy)
+						.flatMap(proxy -> proxy.getReferenceBuilderIfPresent().stream())
 						.map(it -> {
 								final EntityClassifier entityClassifier = sealedEntityReferenceProxy.getEntityClassifier();
 								final EntityUpsertMutation entityUpsertMutation = new EntityUpsertMutation(
@@ -1175,8 +1174,9 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			return Stream.concat(
 					// we need first to store the referenced entities (deep wise)
 					sealedEntityProxy.getReferencedEntityBuildersWithCallback(Propagation.DEEP),
-					// then the entity itself
-					sealedEntityProxy.getEntityBuilderWithCallback(Propagation.DEEP).stream()
+					// Collect the owner after the descendants link themselves, so group changes reach its mutation.
+					Stream.of(sealedEntityProxy)
+						.flatMap(proxy -> proxy.getEntityBuilderWithCallback(Propagation.DEEP).stream())
 				)
 				.map(entityBuilderWithCallback -> {
 					final EntityReferenceContract entityReference = upsertEntity(entityBuilderWithCallback.builder());

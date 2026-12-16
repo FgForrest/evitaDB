@@ -327,6 +327,28 @@ public class ExistingEntityBuilder implements InternalEntityBuilder {
 		return getParentEntityWithoutSchemaCheck();
 	}
 
+	/**
+	 * Resolves the body of the stored parent when it matches the key requested for editing.
+	 *
+	 * @param parentId the requested parent primary key
+	 * @return the fetched parent body, or empty when the requested parent differs
+	 * @throws ContextMissingException when the requested parent matches but its body was not fetched
+	 */
+	@Nonnull
+	public Optional<EntityContract> getParentForEdit(int parentId) {
+		final OptionalInt directParent = this.baseEntity.getParentWithoutSchemaCheck();
+		if (this.hierarchyMutation != null || directParent.isEmpty() || directParent.getAsInt() != parentId) {
+			return Optional.empty();
+		}
+		if (this.baseEntityDecorator != null && this.baseEntityDecorator.parentAvailable()) {
+			final EntityClassifierWithParent parent = this.baseEntityDecorator.getParentEntity().orElse(null);
+			if (parent instanceof EntityContract body && body.getPrimaryKeyOrThrowException() == parentId) {
+				return Optional.of(body);
+			}
+		}
+		throw ContextMissingException.hierarchyEntityContextMissing();
+	}
+
 	@Nonnull
 	@Override
 	public Set<Locale> getAllLocales() {

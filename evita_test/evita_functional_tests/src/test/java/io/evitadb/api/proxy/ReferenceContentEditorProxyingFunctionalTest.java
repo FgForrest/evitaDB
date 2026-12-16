@@ -30,6 +30,7 @@ import io.evitadb.api.requestResponse.data.InstanceEditor;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.SealedInstance;
 import io.evitadb.api.requestResponse.data.annotation.AttributeRef;
+import io.evitadb.api.requestResponse.data.annotation.CreateWhenMissing;
 import io.evitadb.api.requestResponse.data.annotation.EntityRef;
 import io.evitadb.api.requestResponse.data.annotation.PrimaryKeyRef;
 import io.evitadb.api.requestResponse.data.annotation.ReferenceRef;
@@ -62,6 +63,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -74,6 +76,7 @@ import static io.evitadb.test.TestTags.REFERENCE;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -269,6 +272,109 @@ class ReferenceContentEditorProxyingFunctionalTest {
 			assertTrue(withoutGroup.getGroup().isEmpty());
 			assertEquals(14L, withoutGroup.<Long>getAttribute(PRIORITY));
 		}
+		/** Verifies deep writes include the group link assigned by the group insert. */
+		@Test
+		@DisplayName("Links a created group during the owner's deep upsert")
+		void shouldLinkCreatedGroupWhenOwnerIsUpsertedDeeply(Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = createProductForGroup(session);
+				product.updateParameter(1, parameter -> parameter.getOrCreateGroup().setCode("deeply stored"));
+				final List<EntityReferenceContract> stored = product.upsertDeeplyVia(session);
+				assertEquals(List.of(PARAMETER_GROUP, PRODUCT), stored.stream().map(it -> it.getType()).toList());
+				assertEquals(stored.getFirst().getPrimaryKey(), fetchReference(session, 1).getGroup()
+					.orElseThrow().getPrimaryKey());
+				assertEquals(1, session.getEntityCollectionSize(PARAMETER_GROUP));
+			});
+		}
+
+		/** Verifies upserting the group separately links it to the owner draft. */
+		@Test
+		@DisplayName("Links a group stored before the owner and keeps a single stored group")
+		void shouldLinkGroupWhenCreatedGroupIsStoredFirst(Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = createProductForGroup(session);
+				product.updateParameter(1, parameter -> {
+					final ParameterGroupEditor group = parameter.getOrCreateGroup();
+					group.setCode("separately stored");
+					session.upsertEntity(group);
+				});
+				product.upsertVia(session);
+				final int key = fetchReference(session, 1).getGroup().orElseThrow().getPrimaryKey();
+				product.upsertDeeplyVia(session);
+				assertEquals(1, session.getEntityCollectionSize(PARAMETER_GROUP));
+				assertEquals(1, session.getEntity(PARAMETER_GROUP, key, attributeContentAll()).orElseThrow().version());
+			});
+		}
+
+		/** Verifies that two links create independent groups and retain their assigned proxies. */
+		@Test
+		@DisplayName("Creates separate groups for two links on the same reference")
+		void shouldCreateSeparateGroupsWhenTwoLinksNeedGroups(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				createProductForGroup(session);
+				session.createNewEntity(PARAMETER, 2).upsertVia(session);
+				session.createNewEntity(PRODUCT, 2).setReference(PARAMETERS, 1)
+					.setReference(PARAMETERS, 2).upsertVia(session);
+				final ProductEditor product = openProduct(session, 2);
+				final List<ParameterGroupEditor> groups = new ArrayList<>(2);
+				for (int target : List.of(1, 2)) {
+					product.updateParameter(target, link -> {
+						final ParameterGroupEditor group = link.getOrCreateGroup();
+						group.setCode("group " + target);
+						groups.add(group);
+					});
+				}
+				assertNotSame(groups.get(0), groups.get(1));
+				product.upsertDeeplyVia(session);
+				final List<ReferenceContract> links = session.getEntity(PRODUCT, 2, referenceContentAll())
+					.orElseThrow().getReferences(PARAMETERS).stream().toList();
+				assertEquals(2, session.getEntityCollectionSize(PARAMETER_GROUP));
+				for (int target : List.of(1, 2)) {
+					final int groupId = groups.get(target - 1).getId();
+					assertEquals(groupId, links.get(target - 1).getGroup().orElseThrow().getPrimaryKey());
+					assertEquals("group " + target, session.getEntity(PARAMETER_GROUP, groupId, attributeContentAll())
+						.orElseThrow().getAttribute(CODE, String.class));
+					product.updateParameter(target,
+						link -> assertSame(groups.get(target - 1), link.getOrCreateGroup()));
+				}
+			});
+		}
+
+		/** Verifies that removing a link discards its pending group. */
+		@Test
+		@DisplayName("Discards a pending group when its link is removed")
+		void shouldDiscardGroupDraftWhenItsLinkIsRemoved(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = createProductForGroup(session);
+				product.updateParameter(1, parameter -> parameter.getOrCreateGroup().setCode("discarded"));
+				product.removeParameter(1);
+				product.upsertDeeplyVia(session);
+				assertEquals(0, session.getEntityCollectionSize(PARAMETER_GROUP));
+				assertTrue(session.getEntity(PRODUCT, 1, referenceContentAll()).orElseThrow()
+					.getReferences(PARAMETERS).isEmpty());
+			});
+		}
+
+		/**
+		 * Prepares a new product editor with a reference that can receive a generated group.
+		 *
+		 * @param session the active write session
+		 * @return the product editor with the parameter already linked
+		 */
+		@Nonnull
+		private ProductEditor createProductForGroup(@Nonnull EvitaSessionContract session) {
+			session.defineEntitySchema(PARAMETER).withoutGeneratedPrimaryKey().updateVia(session);
+			session.createNewEntity(PARAMETER, 1).upsertVia(session);
+			session.defineEntitySchema(PARAMETER_GROUP).withGeneratedPrimaryKey()
+				.withAttribute(CODE, String.class, AttributeSchemaEditor::nullable).updateVia(session);
+			session.defineEntitySchema(PRODUCT).withoutGeneratedPrimaryKey()
+				.withReferenceToEntity(PARAMETERS, PARAMETER, Cardinality.ZERO_OR_MORE,
+					ref -> ref.withGroupTypeRelatedToEntity(PARAMETER_GROUP))
+				.updateVia(session);
+			session.createNewEntity(PRODUCT, 1).setReference(PARAMETERS, 1).upsertVia(session);
+			return openProduct(session, 1);
+		}
+
 	}
 
 	@Nested
@@ -444,6 +550,23 @@ class ReferenceContentEditorProxyingFunctionalTest {
 			assertNull(reference.getAttributeArray(LOCALIZED_MARKETS, Locale.ENGLISH));
 			assertArrayEquals(new String[]{"de"}, reference.getAttributeArray(LOCALIZED_MARKETS, Locale.GERMAN));
 		}
+		/** Verifies removal of array attributes can return a set. */
+		@Test
+		@UseDataSet(REFERENCE_CONTENT_EDITOR_DATA_SET)
+		@DisplayName("Returns removed localized and nonlocalized attribute values as sets")
+		void shouldReturnSetsWhenRemovingArrayAttributes(Evita evita) {
+			final ReferenceContract stored = editReference(
+				evita, 401, (session, editor) -> {
+					assertAll(
+						() -> assertEquals(Set.of("original"), editor.removeMarketsAsSet()),
+						() -> assertEquals(Set.of("uk"), editor.removeLocalizedMarketsAsSet(Locale.ENGLISH))
+					);
+				}
+			);
+			assertNull(stored.getAttributeArray(MARKETS));
+			assertNull(stored.getAttributeArray(LOCALIZED_MARKETS, Locale.ENGLISH));
+		}
+
 	}
 
 	@Nested
@@ -903,6 +1026,37 @@ class ReferenceContentEditorProxyingFunctionalTest {
 		@RemoveWhenExists
 		@Nullable
 		List<String> removeLocalizedMarketsAndReturnThem(@Nonnull Locale locale);
+		/**
+		 * Removes the markets attribute.
+		 *
+		 * @return the removed values, or null if absent
+		 */
+		@AttributeRef(MARKETS)
+		@RemoveWhenExists
+		@Nullable
+		Set<String> removeMarketsAsSet();
+
+		/**
+		 * Removes the localized markets attribute.
+		 *
+		 * @param locale the locale to remove
+		 * @return the removed values, or null if absent
+		 */
+		@AttributeRef(LOCALIZED_MARKETS)
+		@RemoveWhenExists
+		@Nullable
+		Set<String> removeLocalizedMarketsAsSet(@Nonnull Locale locale);
+
+		/**
+		 * Returns the current group editor or creates one.
+		 *
+		 * @return the group editor
+		 */
+		@ReferencedEntityGroup
+		@CreateWhenMissing
+		@Nonnull
+		ParameterGroupEditor getOrCreateGroup();
+
 	}
 
 	/**
@@ -943,5 +1097,26 @@ class ReferenceContentEditorProxyingFunctionalTest {
 		@ReferenceRef(PARAMETERS)
 		@Nonnull
 		ProductEditor updateParameter(int parameterId, @Nonnull Consumer<ProductParameterEditor> parameterEditor);
+		/**
+		 * Removes a parameter link.
+		 *
+		 * @param parameterId the key to remove
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		void removeParameter(int parameterId);
+
 	}
+	/** Group editor supporting changes before its primary key is assigned. */
+	public interface ParameterGroupEditor extends ParameterGroup {
+
+		/**
+		 * Sets the code of the group.
+		 *
+		 * @param code the new code
+		 */
+		@AttributeRef(CODE)
+		void setCode(@Nonnull String code);
+	}
+
 }

@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.function.Supplier;
 
 import static one.edee.oss.proxycian.utils.GenericsUtils.getGenericType;
@@ -130,30 +131,47 @@ public class ProxyUtils {
 	}
 
 	/**
-	 * Creates a function that wraps the result into an Optional or primitive optional.
+	 * Checks whether the getter declares missing context or a supertype of that exception.
+	 *
+	 * @param method the getter being classified
+	 * @return whether the getter declares missing context
+	 */
+	public static boolean declaresMissingContext(@Nonnull Method method) {
+		return Arrays.stream(method.getExceptionTypes())
+			.anyMatch(type -> type.isAssignableFrom(ContextMissingException.class));
+	}
+
+	/**
+	 * Wraps the result and supplies the method's empty value when it does not declare missing context.
+	 *
+	 * @param method the getter declaring the return type and applicable exceptions
+	 * @param optionalType null for a direct result, `int` or `long` for a primitive optional,
+	 *                     or another type for {@link Optional}
+	 * @return the wrapper for the getter
 	 */
 	@Nonnull
 	public static ResultWrapper createOptionalWrapper(@Nonnull Method method, @Nullable Class<?> optionalType) {
+		final boolean declaresMissingContext = declaresMissingContext(method);
 		if (optionalType == null) {
-			final Class<?>[] exceptionTypes = method.getExceptionTypes();
-			return ArrayUtils.isEmpty(exceptionTypes) ?
-				UnaryResultWrapperSwallowing.INSTANCE :
-				new UnaryResultWrapperRethrowing(exceptionTypes);
+			if (declaresMissingContext) {
+				return Supplier::get;
+			}
+			if (method.getReturnType() == boolean.class) {
+				return producer -> {
+					final Object result = UnaryResultWrapperSwallowing.INSTANCE.wrap(producer);
+					return result == null ? Boolean.FALSE : result;
+				};
+			}
+			return UnaryResultWrapperSwallowing.INSTANCE;
 		} else if (int.class == optionalType) {
-			final Class<?>[] exceptionTypes = method.getExceptionTypes();
-			return ArrayUtils.isEmpty(exceptionTypes) ?
-				OptionalIntUnaryResultWrapperSwallowing.INSTANCE :
-				new OptionalIntUnaryResultWrapperRethrowing(exceptionTypes);
+			return declaresMissingContext ?
+				OptionalIntUnaryResultWrapperRethrowing.INSTANCE : OptionalIntUnaryResultWrapperSwallowing.INSTANCE;
 		} else if (long.class == optionalType) {
-			final Class<?>[] exceptionTypes = method.getExceptionTypes();
-			return ArrayUtils.isEmpty(exceptionTypes) ?
-				OptionalLongUnaryResultWrapperSwallowing.INSTANCE :
-				new OptionalLongUnaryResultWrapperRethrowing(exceptionTypes);
+			return declaresMissingContext ?
+				OptionalLongUnaryResultWrapperRethrowing.INSTANCE : OptionalLongUnaryResultWrapperSwallowing.INSTANCE;
 		} else {
-			final Class<?>[] exceptionTypes = method.getExceptionTypes();
-			return ArrayUtils.isEmpty(exceptionTypes) ?
-				OptionalUnaryResultWrapperSwallowing.INSTANCE :
-				new OptionalUnaryResultWrapperRethrowing(exceptionTypes);
+			return declaresMissingContext ?
+				OptionalUnaryResultWrapperRethrowing.INSTANCE : OptionalUnaryResultWrapperSwallowing.INSTANCE;
 		}
 	}
 
@@ -169,7 +187,9 @@ public class ProxyUtils {
 	 */
 	@Nonnull
 	public static ResultWrapper createMultiValueWrapper(@Nonnull Method method, @Nonnull Class<?>[] resolvedTypes) {
-		if (!Optional.class.isAssignableFrom(resolvedTypes[0])) {
+		if (Collection.class.isAssignableFrom(resolvedTypes[0])) {
+			return createCollectionWrapper(method, resolvedTypes);
+		} else if (!Optional.class.isAssignableFrom(resolvedTypes[0])) {
 			return createOptionalWrapper(method, null);
 		}
 		final ResultWrapper optionalWrapper = createOptionalWrapper(method, Optional.class);
@@ -181,6 +201,29 @@ public class ProxyUtils {
 				}
 			) :
 			optionalWrapper;
+	}
+
+	/**
+	 * Wraps data read as a collection. A getter without a missing-context declaration returns an empty collection
+	 * when the query omitted the data.
+	 *
+	 * @param method        the method whose result is wrapped
+	 * @param resolvedTypes return type of the method followed by its generic types, see
+	 *                      {@link #getResolvedTypes(Method, Class)}
+	 * @return the wrapper matching the return type of the method
+	 */
+	@Nonnull
+	public static ResultWrapper createCollectionWrapper(@Nonnull Method method, @Nonnull Class<?>[] resolvedTypes) {
+		if (Optional.class.isAssignableFrom(resolvedTypes[0])) {
+			return createOptionalWrapper(method, Optional.class);
+		}
+		final ResultWrapper directWrapper = createOptionalWrapper(method, null);
+		final Collection<?> emptyCollection = Set.class.isAssignableFrom(resolvedTypes[0]) ?
+			Collections.emptySet() : Collections.emptyList();
+		return resultProducer -> {
+			final Object result = directWrapper.wrap(resultProducer);
+			return result == null ? emptyCollection : result;
+		};
 	}
 
 	/**
@@ -209,7 +252,9 @@ public class ProxyUtils {
 	}
 
 	/**
-	 * Marks {@link ResultWrapper} operators that wrap the value to an optional wrapper.
+	 * Marks {@link ResultWrapper} operators that wrap the value to an optional wrapper and answer with the empty one
+	 * when the query omitted the data. A classifier can skip the read for these getters. Getters declaring
+	 * {@link ContextMissingException} use a wrapper that propagates the exception from the read.
 	 */
 	public interface OptionalProducingOperator {
 
@@ -232,8 +277,7 @@ public class ProxyUtils {
 	}
 
 	/**
-	 * The class returns directly the result produced by {@link Supplier} and swallows all
-	 * possible exceptions that might occur during the {@link Supplier#get()} method call.
+	 * Returns the supplied result directly and represents missing context as null.
 	 */
 	private record UnaryResultWrapperSwallowing() implements ResultWrapper {
 		private static final UnaryResultWrapperSwallowing INSTANCE = new UnaryResultWrapperSwallowing();
@@ -250,35 +294,7 @@ public class ProxyUtils {
 	}
 
 	/**
-	 * The class returns directly the result produced by {@link Supplier} and rethrows all exceptions declared as
-	 * thrown by the originally called method. The undeclared exceptions that might occur in {@link Supplier#get()}
-	 * method call are swallowed.
-	 *
-	 * @param declaredExceptions exceptions declared as thrown by the originally called method
-	 */
-	private record UnaryResultWrapperRethrowing(
-		@Nonnull Class<?>[] declaredExceptions
-	) implements ResultWrapper {
-
-		@Nullable
-		@Override
-		public Object wrap(@Nonnull Supplier<Object> resultProducer) {
-			try {
-				return resultProducer.get();
-			} catch (Exception ex) {
-				for (Class<?> declaredException : this.declaredExceptions) {
-					if (declaredException.isInstance(ex)) {
-						throw ex;
-					}
-				}
-				throw ex;
-			}
-		}
-	}
-
-	/**
-	 * The class is used to wrap the result of the method call into an {@link OptionalInt} wrapper and swallows all
-	 * possible exceptions that might occur during the {@link Supplier#get()} method call.
+	 * Wraps the supplied result and represents missing context as an empty {@link OptionalInt}.
 	 */
 	private record OptionalIntUnaryResultWrapperSwallowing() implements ResultWrapper, OptionalProducingOperator {
 		private static final OptionalIntUnaryResultWrapperSwallowing INSTANCE = new OptionalIntUnaryResultWrapperSwallowing();
@@ -295,37 +311,21 @@ public class ProxyUtils {
 		}
 	}
 
-	/**
-	 * The class is used to wrap the result of the method call into an {@link OptionalInt} wrapper and rethrows all
-	 * exceptions declared as thrown by the originally called method. The undeclared exceptions that might occur
-	 * in {@link Supplier#get()} method call are swallowed.
-	 *
-	 * @param declaredExceptions exceptions declared as thrown by the originally called method
-	 */
-	private record OptionalIntUnaryResultWrapperRethrowing(
-		@Nonnull Class<?>[] declaredExceptions
-	) implements ResultWrapper, OptionalProducingOperator {
+	/** Wraps a result in {@link OptionalInt} and propagates missing context. */
+	private record OptionalIntUnaryResultWrapperRethrowing() implements ResultWrapper {
+		private static final OptionalIntUnaryResultWrapperRethrowing INSTANCE =
+			new OptionalIntUnaryResultWrapperRethrowing();
 
 		@Nonnull
 		@Override
 		public Object wrap(@Nonnull Supplier<Object> resultProducer) {
-			try {
-				final Object value = resultProducer.get();
-				return value == null ? OptionalInt.empty() : OptionalInt.of((Integer) value);
-			} catch (Exception ex) {
-				for (Class<?> declaredException : this.declaredExceptions) {
-					if (declaredException.isInstance(ex)) {
-						throw ex;
-					}
-				}
-				throw ex;
-			}
+			final Object value = resultProducer.get();
+			return value == null ? OptionalInt.empty() : OptionalInt.of((Integer) value);
 		}
 	}
 
 	/**
-	 * The class is used to wrap the result of the method call into an {@link OptionalLong} wrapper and swallows all
-	 * possible exceptions that might occur during the {@link Supplier#get()} method call.
+	 * Wraps the supplied result and represents missing context as an empty {@link OptionalLong}.
 	 */
 	private record OptionalLongUnaryResultWrapperSwallowing() implements ResultWrapper, OptionalProducingOperator {
 		private static final OptionalLongUnaryResultWrapperSwallowing INSTANCE = new OptionalLongUnaryResultWrapperSwallowing();
@@ -342,37 +342,21 @@ public class ProxyUtils {
 		}
 	}
 
-	/**
-	 * The class is used to wrap the result of the method call into an {@link OptionalLong} wrapper and rethrows all
-	 * exceptions declared as thrown by the originally called method. The undeclared exceptions that might occur
-	 * in {@link Supplier#get()} method call are swallowed.
-	 *
-	 * @param declaredExceptions exceptions declared as thrown by the originally called method
-	 */
-	private record OptionalLongUnaryResultWrapperRethrowing(
-		@Nonnull Class<?>[] declaredExceptions
-	) implements ResultWrapper, OptionalProducingOperator {
+	/** Wraps a result in {@link OptionalLong} and propagates missing context. */
+	private record OptionalLongUnaryResultWrapperRethrowing() implements ResultWrapper {
+		private static final OptionalLongUnaryResultWrapperRethrowing INSTANCE =
+			new OptionalLongUnaryResultWrapperRethrowing();
 
 		@Nonnull
 		@Override
 		public Object wrap(@Nonnull Supplier<Object> resultProducer) {
-			try {
-				final Object value = resultProducer.get();
-				return value == null ? OptionalLong.empty() : OptionalLong.of((Long) value);
-			} catch (Exception ex) {
-				for (Class<?> declaredException : this.declaredExceptions) {
-					if (declaredException.isInstance(ex)) {
-						throw ex;
-					}
-				}
-				throw ex;
-			}
+			final Object value = resultProducer.get();
+			return value == null ? OptionalLong.empty() : OptionalLong.of((Long) value);
 		}
 	}
 
 	/**
-	 * The class is used to wrap the result of the method call into an {@link Optional} wrapper and swallows all
-	 * possible exceptions that might occur during the {@link Supplier#get()} method call.
+	 * Wraps the supplied result and represents missing context as an empty {@link Optional}.
 	 */
 	private record OptionalUnaryResultWrapperSwallowing() implements ResultWrapper, OptionalProducingOperator {
 		private static final OptionalUnaryResultWrapperSwallowing INSTANCE = new OptionalUnaryResultWrapperSwallowing();
@@ -395,36 +379,21 @@ public class ProxyUtils {
 		}
 	}
 
-	/**
-	 * The class is used to wrap the result of the method call into an {@link Optional} wrapper and rethrows all
-	 * exceptions declared as thrown by the originally called method. The undeclared exceptions that might occur
-	 * in {@link Supplier#get()} method call are swallowed.
-	 *
-	 * @param declaredExceptions exceptions declared as thrown by the originally called method
-	 */
-	private record OptionalUnaryResultWrapperRethrowing(
-		@Nonnull Class<?>[] declaredExceptions
-	) implements ResultWrapper, OptionalProducingOperator {
+	/** Wraps a result in {@link Optional} and propagates missing context. */
+	private record OptionalUnaryResultWrapperRethrowing() implements ResultWrapper {
+		private static final OptionalUnaryResultWrapperRethrowing INSTANCE =
+			new OptionalUnaryResultWrapperRethrowing();
 
 		@Nonnull
 		@Override
 		public Object wrap(@Nonnull Supplier<Object> resultProducer) {
-			try {
-				final Object value = resultProducer.get();
-				// collections are not allowed in the evitaDB values, but may be present on proxied interfaces
-				// when an empty collection is returned, the value is null and we need to return Optional.empty()
-				if (value instanceof Collection<?> collection) {
-					return collection.isEmpty() ? Optional.empty() : Optional.of(collection);
-				} else {
-					return Optional.ofNullable(value);
-				}
-			} catch (Exception ex) {
-				for (Class<?> declaredException : this.declaredExceptions) {
-					if (declaredException.isInstance(ex)) {
-						throw ex;
-					}
-				}
-				throw ex;
+			final Object value = resultProducer.get();
+			// collections are not allowed in the evitaDB values, but may be present on proxied interfaces
+			// when an empty collection is returned, the value is null and we need to return Optional.empty()
+			if (value instanceof Collection<?> collection) {
+				return collection.isEmpty() ? Optional.empty() : Optional.of(collection);
+			} else {
+				return Optional.ofNullable(value);
 			}
 		}
 	}

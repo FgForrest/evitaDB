@@ -31,15 +31,15 @@ public interface MyEntity {
 	@AssociatedDataRef("parameters")
 	@Nullable String[] getParameters(@Nonnull Locale locale);
 
-	// returns associated data `parameters` or empty collection if not fetched or not set (it never returns null value)
+	// returns associated data `parameters` as a collection, empty if not fetched or not set
 	@AssociatedDataRef("parameters")
 	@Nonnull Collection<String> getParametersAsCollection();
 
-	// returns associated data `parameters` or empty list if not fetched or not set (it never returns null value)
+	// returns associated data `parameters` as a list, empty if not fetched or not set
 	@AssociatedDataRef("parameters")
 	@Nonnull List<String> getParametersAsList();
 
-	// returns associated data `parameters` or empty set if not fetched or not set (it never returns null value)
+	// returns associated data `parameters` as a set, empty if not fetched or not set
 	@AssociatedDataRef("parameters")
 	@Nonnull Set<String> getParametersAsSet();
 
@@ -59,12 +59,12 @@ public interface MyEntity {
 
 	// returns associated data `localization` or empty optional if not fetched or not set
 	@AssociatedDataRef("localization")
-	@Nullable Optional<Localization> getLocalizationIfPresent();
+	@Nonnull Optional<Localization> getLocalizationIfPresent();
 
 	// returns associated data `localization` or empty optional if not set
 	// if not fetched (unknown state) throws exception
 	@AssociatedDataRef("localization")
-	@Nullable Optional<Localization> getLocalizationIfPresentOrThrow() throws ContextMissingException;
+	@Nonnull Optional<Localization> getLocalizationIfPresentOrThrow() throws ContextMissingException;
 
 	public record Localization(
 		@Nonnull Map<String, String> texts

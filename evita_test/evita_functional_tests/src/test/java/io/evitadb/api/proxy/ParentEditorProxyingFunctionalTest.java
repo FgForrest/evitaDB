@@ -41,17 +41,21 @@ import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.EvitaParameterResolver;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.io.Serializable;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 import static io.evitadb.api.query.QueryConstraints.attributeContentAll;
+import static io.evitadb.api.query.QueryConstraints.entityFetchAll;
 import static io.evitadb.api.query.QueryConstraints.entityFetchAllContent;
 import static io.evitadb.api.query.QueryConstraints.hierarchyContent;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
@@ -102,6 +106,95 @@ class ParentEditorProxyingFunctionalTest {
 				session.createNewEntity(CATEGORY, SECOND_ROOT).upsertVia(session);
 			}
 		);
+	}
+
+	/** Exercises editing the current parent through the child. */
+	@Nested
+	@DisplayName("Editing the current parent")
+	class ExistingParentTest {
+
+		/** Verifies the parent consumer edits the stored parent. */
+		@Test
+		@UseDataSet(PARENT_EDITOR_DATA_SET)
+		@DisplayName("Stores changes to the current parent in a deep upsert")
+		void shouldStoreParentChangesWhenEditingThroughChild(Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(CATEGORY, 61).upsertVia(session);
+				session.createNewEntity(CATEGORY, 62).setParent(61).upsertVia(session);
+				final CategoryEditor child = session.getEntity(
+					SealedCategory.class, 62, hierarchyContent(entityFetchAll())
+				).orElseThrow().openForWrite();
+				child.withParent(61, parent -> parent.setCode("updated"));
+				child.upsertDeeplyVia(session);
+				assertEquals(61, fetchParentId(session, 62));
+				assertEquals(
+					"updated", session.getEntity(CATEGORY, 61, attributeContentAll()).orElseThrow().getAttribute(CODE)
+				);
+			});
+		}
+
+		/**
+		 * Verifies successive edits of the same stored parent through one child editor.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(PARENT_EDITOR_DATA_SET)
+		@DisplayName("Stores two successive changes to the current parent through one child editor")
+		void shouldEditCurrentParentAgainAfterDeepUpsert(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(CATEGORY, 64).upsertVia(session);
+				session.createNewEntity(CATEGORY, 65).setParent(64).upsertVia(session);
+				final CategoryEditor child = session.getEntity(
+					SealedCategory.class, 65, hierarchyContent(entityFetchAll())
+				).orElseThrow().openForWrite();
+				for (String code : List.of("first", "second")) {
+					child.withParent(64, parent -> parent.setCode(code));
+					child.upsertDeeplyVia(session);
+					assertEquals(code,
+						session.getEntity(CATEGORY, 64, attributeContentAll()).orElseThrow().getAttribute(CODE));
+				}
+			});
+		}
+
+		/** Verifies a parent identifier alone cannot supply an editor for a stored parent. */
+		@Test
+		@UseDataSet(PARENT_EDITOR_DATA_SET)
+		@DisplayName("Requires the body of the current parent")
+		void shouldRequireParentBodyWhenEditingCurrentParent(Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(CATEGORY, 63).setParent(FIRST_ROOT).upsertVia(session);
+				final CategoryEditor child = session.getEntity(
+					SealedCategory.class, 63, hierarchyContent()
+				).orElseThrow().openForWrite();
+				assertThrows(ContextMissingException.class, () -> child.withParent(FIRST_ROOT, parent -> {}));
+			});
+		}
+		/** Verifies a parent created through the category can be stored separately. */
+		@Test
+		@DisplayName("Links a created parent that was stored before the child")
+		void shouldLinkParentWhenCreatedParentIsStoredFirst(Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.defineEntitySchema("generatedCategory").withHierarchy().withGeneratedPrimaryKey()
+					.withAttribute(CODE, String.class, AttributeSchemaEditor::nullable).updateVia(session);
+				final GeneratedCategory child = session.createNewEntity(GeneratedCategory.class);
+				child.setCode("child");
+				final AtomicReference<GeneratedCategory> created = new AtomicReference<>();
+				child.withParent(parent -> {
+					parent.setCode("parent");
+					created.set(parent);
+				});
+				final int parentId = session.upsertEntityDeeply(created.get()).getFirst()
+					.getPrimaryKeyOrThrowException();
+				final int childId = session.upsertEntity(child).getPrimaryKeyOrThrowException();
+				assertEquals(parentId, session.getEntity("generatedCategory", childId, hierarchyContent()).orElseThrow()
+					.getParentEntity().orElseThrow().getPrimaryKey());
+				session.upsertEntityDeeply(child);
+				assertEquals(1, session.getEntity("generatedCategory", parentId, attributeContentAll()).orElseThrow()
+					.version());
+			});
+		}
+
 	}
 
 	@Test
@@ -377,4 +470,25 @@ class ParentEditorProxyingFunctionalTest {
 		@Nullable
 		Category removeParentAndReturnIt();
 	}
+	/** Generated-key category contract that can create its own parent. */
+	@EntityRef("generatedCategory")
+	public interface GeneratedCategory extends Serializable {
+
+		/**
+		 * Changes the category code.
+		 *
+		 * @param code the new code
+		 */
+		@AttributeRef(CODE)
+		void setCode(@Nonnull String code);
+
+		/**
+		 * Creates a new parent and passes it to the caller.
+		 *
+		 * @param setup prepares the new parent
+		 */
+		@ParentEntity
+		void withParent(@Nonnull Consumer<GeneratedCategory> setup);
+	}
+
 }

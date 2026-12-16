@@ -796,9 +796,9 @@ and `C`.
 ### Primary key
 
 The primary key might be assigned by evitaDB, but can also be set from the outside. To allow setting the primary key, you
-need to declare a method accepting a number data type (usually
-[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)) and annotate it with the `@PrimaryKey`
-or `@PrimaryKeyRef` annotation:
+need to declare a setter accepting `int`, `Integer`, `long` or `Long` and annotate it with `@PrimaryKey` or
+`@PrimaryKeyRef`. Class contracts can also annotate the field. You can change the key until the entity is stored.
+The method may return `void` or the editor itself:
 
 <SourceAlternativeTabs requires="documentation/user/en/use/api/example/primary-key-read-interface.java" variants="interface|class">
 
@@ -889,18 +889,18 @@ If you set the value to `NULL`, the entity becomes a root entity.
 
 ### References
 
-To set the entity references, you must use either the numeric data type, your own custom interface type,
-<SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/EntityReferenceContract.java</SourceClass>
-or <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/ReferenceContract.java</SourceClass>
-data type and annotate it with the <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/Reference.java</SourceClass>
+To set entity references, use a numeric primary key, your own custom interface type, or
+<SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/EntityReferenceContract.java</SourceClass>.
+Annotate the setter with the <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/Reference.java</SourceClass>
 or <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/ReferenceRef.java</SourceClass>
 annotation or have a corresponding getter (or field) with this annotation in the same class.
 
 If the reference has `ZERO_OR_MORE` or `ONE_OR_MORE` cardinality, you can also wrap it in [Collection](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html)
 (or its specializations [List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html)
 or [Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html)), or pass it as a simple array
-to rewrite all the values at once. If the reference has `ZERO_OR_ONE` cardinality and you pass a `NULL` value,
-the reference is automatically removed.
+to rewrite all the values at once. References to retained keys keep their attributes and groups. An empty array or
+collection clears the references of that name. Fetch the references before replacing them on a stored entity.
+If the reference has `ZERO_OR_ONE` cardinality and you pass a `NULL` value, the reference is automatically removed.
 
 <SourceAlternativeTabs requires="documentation/user/en/use/api/example/reference-read-interface.java" variants="interface|class">
 

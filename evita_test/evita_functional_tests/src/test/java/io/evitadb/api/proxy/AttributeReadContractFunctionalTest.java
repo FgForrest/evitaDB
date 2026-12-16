@@ -25,12 +25,14 @@ package io.evitadb.api.proxy;
 
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.exception.ContextMissingException;
+import io.evitadb.api.exception.EntityClassInvalidException;
 import io.evitadb.api.query.require.EntityContentRequire;
 import io.evitadb.api.requestResponse.data.annotation.AttributeRef;
 import io.evitadb.api.requestResponse.data.annotation.EntityRef;
 import io.evitadb.api.requestResponse.data.annotation.PrimaryKeyRef;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
 import io.evitadb.core.Evita;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.test.Entities;
 import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
@@ -55,6 +57,7 @@ import java.util.Set;
 
 import static io.evitadb.api.query.QueryConstraints.attributeContentAll;
 import static io.evitadb.api.query.QueryConstraints.dataInLocales;
+import static io.evitadb.api.query.QueryConstraints.dataInLocalesAll;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static io.evitadb.test.TestTags.ATTRIBUTE;
 import static io.evitadb.test.TestTags.CONTRACT;
@@ -104,6 +107,9 @@ class AttributeReadContractFunctionalTest {
 				.withoutGeneratedPrimaryKey()
 				.withLocale(Locale.ENGLISH, Locale.GERMAN)
 				.withAttribute(PRIORITY, Integer.class, AttributeSchemaEditor::nullable)
+				.withAttribute("numbers", Integer[].class, AttributeSchemaEditor::nullable)
+				.withAttribute("letters", Character[].class, AttributeSchemaEditor::nullable)
+				.withAttribute("flags", Boolean[].class, AttributeSchemaEditor::nullable)
 				.withAttribute(WEIGHT, Long.class, AttributeSchemaEditor::nullable)
 				.withAttribute(STATUS, String.class, AttributeSchemaEditor::nullable)
 				.withAttribute(MARKETS, String[].class, AttributeSchemaEditor::nullable)
@@ -113,6 +119,9 @@ class AttributeReadContractFunctionalTest {
 				.updateVia(session);
 			session.createNewEntity(Entities.PRODUCT, FILLED_PRODUCT)
 				.setAttribute(PRIORITY, 5)
+				.setAttribute("numbers", new Integer[]{1, 2})
+				.setAttribute("letters", new Character[]{'a', 'b'})
+				.setAttribute("flags", new Boolean[]{true, false})
 				.setAttribute(WEIGHT, 9L)
 				.setAttribute(STATUS, Status.ACTIVE.name())
 				.setAttribute(MARKETS, new String[]{"EU", "US"})
@@ -124,6 +133,11 @@ class AttributeReadContractFunctionalTest {
 				.setAttribute(CONDITION, Locale.GERMAN, Status.RETIRED.name())
 				.upsertVia(session);
 			session.createNewEntity(Entities.PRODUCT, BLANK_PRODUCT).upsertVia(session);
+			session.defineEntitySchema(Entities.PRODUCT)
+				.withAttribute("published", Boolean.class, it -> it.nullable().withDefaultValue(true))
+				.withAttribute("stock", Integer.class, it -> it.nullable().withDefaultValue(7))
+				.withAttribute("channels", String[].class, it -> it.nullable().withDefaultValue(new String[]{"web"}))
+				.updateVia(session);
 		});
 		return new DataCarrier();
 	}
@@ -171,6 +185,28 @@ class AttributeReadContractFunctionalTest {
 			assertEquals(Set.of("EU", "US"), product.getMarketsAsSet());
 			assertEquals(List.of("EU", "US"), List.copyOf(product.getMarketsIfPresent().orElseThrow()));
 			assertArrayEquals(new String[]{"EU", "US"}, product.getMarketsAsArrayIfPresent().orElseThrow());
+		}
+
+		/**
+		 * Array components are converted to the primitive type requested by the contract.
+		 *
+		 * @param session the session to read in
+		 */
+		@Test
+		@DisplayName("Reads boxed attributes as primitive arrays")
+		@UseDataSet(DATA_SET)
+		void shouldReadBoxedValuesWhenPrimitiveArraysAreRequested(@Nonnull EvitaSessionContract session) {
+			final AttributeContract product = fetch(
+				session, AttributeContract.class, FILLED_PRODUCT, attributeContentAll()
+			);
+			assertAll(
+				() -> assertArrayEquals(new int[]{1, 2}, product.getNumbers()),
+				() -> assertArrayEquals(new long[]{1, 2}, product.getNumbersAsLongs()),
+				() -> assertArrayEquals(new short[]{1, 2}, product.getNumbersAsShorts()),
+				() -> assertArrayEquals(new byte[]{1, 2}, product.getNumbersAsBytes()),
+				() -> assertArrayEquals(new char[]{'a', 'b'}, product.getLetters()),
+				() -> assertArrayEquals(new boolean[]{true, false}, product.getFlags())
+			);
 		}
 
 		/**
@@ -279,7 +315,14 @@ class AttributeReadContractFunctionalTest {
 			final AttributeContract product = fetch(session, AttributeContract.class, FILLED_PRODUCT);
 
 			assertThrows(ContextMissingException.class, product::getPriorityOrThrow);
-			assertThrows(ContextMissingException.class, product::getMarketsAsListOrThrow);
+			assertAll(
+				() -> assertThrows(ContextMissingException.class, product::getMarketsAsListOrThrow),
+				() -> assertThrows(ContextMissingException.class, product::getPriorityIfPresentOrThrow),
+				() -> assertThrows(ContextMissingException.class, product::getMarketsIfPresentOrThrow),
+				() -> assertThrows(ContextMissingException.class, product::getWeightOrThrow),
+				() -> assertThrows(ContextMissingException.class, product::getStatusOrThrow),
+				() -> assertThrows(ContextMissingException.class, product::isPublishedOrThrow)
+			);
 			assertThrows(ContextMissingException.class, () -> product.getNameOrThrow(Locale.ENGLISH));
 		}
 
@@ -305,6 +348,49 @@ class AttributeReadContractFunctionalTest {
 			assertNull(product.getName());
 			assertEquals(Optional.empty(), product.getNameIfPresent());
 			assertEquals(Optional.empty(), product.getKeywordsIfPresent());
+		}
+
+		/**
+		 * Empty collection getters do not expose missing context even with an unrelated declared exception.
+		 *
+		 * @param session the session to read in
+		 */
+		@Test
+		@DisplayName("Returns empty collections and false for unfetched attributes")
+		@UseDataSet(DATA_SET)
+		void shouldReturnEmptyCollectionsAndFalseWhenAttributeWasNotFetched(@Nonnull EvitaSessionContract session) {
+			final AttributeContract product = fetch(session, AttributeContract.class, FILLED_PRODUCT);
+			assertAll(
+				() -> assertEquals(List.of(), product.getMarketsAsList()),
+				() -> assertEquals(Set.of(), product.getMarketsAsSet()),
+				() -> assertTrue(product.getMarketsAsCollection().isEmpty()),
+				() -> assertFalse(product.isPublished()),
+				() -> assertNull(product.getPriorityWithUnrelatedException())
+			);
+		}
+
+		/**
+		 * The schema default is visible only when the attribute was fetched.
+		 *
+		 * @param session the session to read in
+		 */
+		@Test
+		@DisplayName("Exposes schema defaults only for fetched attributes")
+		@UseDataSet(DATA_SET)
+		void shouldUseSchemaDefaultOnlyWhenAttributeWasFetched(@Nonnull EvitaSessionContract session) {
+			final AttributeContract unfetched = fetch(session, AttributeContract.class, FILLED_PRODUCT);
+			final DefaultsRecord record = fetch(session, DefaultsRecord.class, FILLED_PRODUCT);
+			final AttributeContract fetched = fetch(
+				session, AttributeContract.class, BLANK_PRODUCT, attributeContentAll()
+			);
+			assertAll(
+				() -> assertEquals(Optional.empty(), unfetched.getStock()),
+				() -> assertEquals(Optional.empty(), unfetched.getChannels()),
+				() -> assertNull(record.stock()),
+				() -> assertEquals(List.of(), record.channels()),
+				() -> assertEquals(Optional.of(7), fetched.getStock()),
+				() -> assertEquals(Optional.of(List.of("web")), fetched.getChannels())
+			);
 		}
 
 		/**
@@ -388,6 +474,52 @@ class AttributeReadContractFunctionalTest {
 		}
 
 		/**
+		 * A localized getter without a locale needs exactly one fetched translation.
+		 *
+		 * @param session the session to read in
+		 */
+		@Test
+		@DisplayName("Reports missing locale according to the getter's contract")
+		@UseDataSet(DATA_SET)
+		void shouldReportMissingLocaleWhenNoSingleLocaleWasFetched(@Nonnull EvitaSessionContract session) {
+			final AttributeContract localized = fetch(
+				session, AttributeContract.class, FILLED_PRODUCT, attributeContentAll(), dataInLocalesAll()
+			);
+			final AttributeContract unfetched = fetch(session, AttributeContract.class, FILLED_PRODUCT);
+			assertAll(
+				() -> assertThrows(ContextMissingException.class, localized::getNameOrThrow),
+				() -> assertThrows(ContextMissingException.class, localized::getKeywordsAsListOrThrow),
+				() -> assertThrows(ContextMissingException.class, unfetched::getNameOrThrow),
+				() -> assertThrows(ContextMissingException.class, unfetched::getKeywordsAsListOrThrow),
+				() -> assertNull(localized.getName()),
+				() -> assertEquals(List.of(), localized.getKeywordsAsList()),
+				() -> assertEquals(Set.of(), localized.getKeywordsAsSet()),
+				() -> assertEquals(Optional.empty(), localized.getKeywordsIfPresent())
+			);
+		}
+
+		/**
+		 * An array and a list both require a single locale for an array-valued attribute.
+		 *
+		 * @param session the session to read in
+		 */
+		@Test
+		@DisplayName("Explains an ambiguous localized array in a record")
+		@UseDataSet(DATA_SET)
+		void shouldExplainAmbiguityWhenRecordArrayWasFetchedInAllLocales(@Nonnull EvitaSessionContract session) {
+			final EntityClassInvalidException arrayError = assertThrows(EntityClassInvalidException.class, () -> fetch(
+				session, KeywordsArrayRecord.class, FILLED_PRODUCT, attributeContentAll(), dataInLocalesAll()
+			));
+			final EntityClassInvalidException listError = assertThrows(EntityClassInvalidException.class, () -> fetch(
+				session, KeywordsListRecord.class, FILLED_PRODUCT, attributeContentAll(), dataInLocalesAll()
+			));
+			assertAll(
+				() -> assertInstanceOf(EvitaInvalidUsageException.class, arrayError.getCause()),
+				() -> assertInstanceOf(EvitaInvalidUsageException.class, listError.getCause())
+			);
+		}
+
+		/**
 		 * A record reads the same translation as an interface method without an argument.
 		 *
 		 * @param session the session to read in
@@ -452,6 +584,69 @@ class AttributeReadContractFunctionalTest {
 	 */
 	@EntityRef(Entities.PRODUCT)
 	public interface AttributeContract extends Serializable {
+		/** @return the integer values */
+		@AttributeRef("numbers")
+		@Nonnull int[] getNumbers();
+
+		/** @return the integer values as longs */
+		@AttributeRef("numbers")
+		@Nonnull long[] getNumbersAsLongs();
+
+		/** @return the integer values as shorts */
+		@AttributeRef("numbers")
+		@Nonnull short[] getNumbersAsShorts();
+
+		/** @return the integer values as bytes */
+		@AttributeRef("numbers")
+		@Nonnull byte[] getNumbersAsBytes();
+
+		/** @return the characters */
+		@AttributeRef("letters")
+		@Nonnull char[] getLetters();
+
+		/** @return the flags */
+		@AttributeRef("flags")
+		@Nonnull boolean[] getFlags();
+
+		/** @return whether the product is published */
+		@AttributeRef("published")
+		boolean isPublished();
+
+		/** @return whether the product is published */
+		@AttributeRef("published")
+		boolean isPublishedOrThrow() throws ContextMissingException;
+
+		/** @return the available stock */
+		@AttributeRef("stock")
+		@Nonnull Optional<Integer> getStock();
+
+		/** @return the sales channels */
+		@AttributeRef("channels")
+		@Nonnull Optional<List<String>> getChannels();
+
+		/** @return the weight */
+		@AttributeRef(WEIGHT)
+		@Nonnull OptionalLong getWeightOrThrow() throws ContextMissingException;
+
+		/** @return the status */
+		@AttributeRef(STATUS)
+		@Nonnull Optional<Status> getStatusOrThrow() throws ContextMissingException;
+
+		/**
+		 * @return the markets that were fetched
+		 * @throws ContextMissingException when the attribute was not fetched
+		 */
+		@AttributeRef(MARKETS)
+		@Nonnull Optional<List<String>> getMarketsIfPresentOrThrow() throws ContextMissingException;
+
+		/** @return the localized keywords */
+		@AttributeRef(KEYWORDS)
+		@Nonnull List<String> getKeywordsAsListOrThrow() throws ContextMissingException;
+
+		/** @return the priority, if available */
+		@AttributeRef(PRIORITY)
+		@Nullable Integer getPriorityWithUnrelatedException() throws IllegalStateException;
+
 
 		/**
 		 * Reads the priority.
@@ -788,4 +983,39 @@ class AttributeReadContractFunctionalTest {
 		@AttributeRef(KEYWORDS) @Nonnull Set<String> keywordsAsSet
 	) implements Serializable {
 	}
+	/**
+	 * Projects two attributes that have schema defaults.
+	 *
+	 * @param stock the stock
+	 * @param channels the sales channels
+	 */
+	@EntityRef(Entities.PRODUCT)
+	public record DefaultsRecord(
+		@AttributeRef("stock") @Nullable Integer stock,
+		@AttributeRef("channels") @Nonnull List<String> channels
+	) implements Serializable {
+	}
+
+	/**
+	 * Projects localized keywords as a list.
+	 *
+	 * @param keywords the keywords for the fetched locale
+	 */
+	@EntityRef(Entities.PRODUCT)
+	public record KeywordsListRecord(
+		@AttributeRef(KEYWORDS) @Nonnull List<String> keywords
+	) implements Serializable {
+	}
+
+	/**
+	 * Projects localized keywords as an array.
+	 *
+	 * @param keywords the keywords for the fetched locale
+	 */
+	@EntityRef(Entities.PRODUCT)
+	public record KeywordsArrayRecord(
+		@AttributeRef(KEYWORDS) @Nullable String[] keywords
+	) implements Serializable {
+	}
+
 }

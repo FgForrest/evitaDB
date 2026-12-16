@@ -160,6 +160,7 @@ public class SealedEntityReferenceProxyState
 					this.referenceBuilder.build(), getEntitySchema(), this.attributeTypes
 				);
 			} else {
+				rekeyPendingReferenceGroup(this.referenceBuilder.getReferenceKey(), reassignedReferenceKey);
 				this.referenceBuilder = new ExistingReferenceBuilder(
 					reassignedReferenceKey, this.referenceBuilder.build(), getEntitySchema(), this.attributeTypes
 				);
