@@ -357,7 +357,7 @@ class EvitaSessionReturnedStreamCloseTest implements EvitaTestSupport {
 			);
 		}
 
-		/** The closing thread is stopped after it went through the streams, and another history is asked for. */
+		/** The closing thread is stopped while it closes the open streams, and another history is asked for. */
 		@Test
 		@DisplayName("should refuse a history opened while the session is closing")
 		void shouldRefuseHistoryWhenSessionIsClosing() throws Exception {

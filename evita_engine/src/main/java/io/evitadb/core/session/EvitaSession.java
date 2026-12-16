@@ -274,8 +274,9 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 * Streams returned by {@link #getMutationsHistoryForward(ChangeCatalogCaptureRequest)},
 	 * {@link #getMutationsHistoryReversed(ChangeCatalogCaptureRequest)},
 	 * {@link #getRecordings(TrafficRecordingCaptureRequest)} and
-	 * {@link #getRecordingsReversed(TrafficRecordingCaptureRequest)} that are still open. The session closes them when
-	 * it closes. Read-only sessions permit parallel reads, and yet another thread can close the session.
+	 * {@link #getRecordingsReversed(TrafficRecordingCaptureRequest)} that are still open.
+	 * {@link #closeInternal(CommitBehavior)} closes them, {@link #goLiveAndCloseWithProgress(IntConsumer)} does not.
+	 * Read-only sessions permit parallel reads, and yet another thread can close the session.
 	 */
 	private final Set<WeakReference<Stream<?>>> returnedStreams = ConcurrentHashMap.newKeySet();
 
