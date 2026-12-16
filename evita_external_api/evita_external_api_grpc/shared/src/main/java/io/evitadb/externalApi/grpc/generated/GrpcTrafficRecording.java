@@ -155,14 +155,16 @@ public final class GrpcTrafficRecording {
       "q\n\025sourceQueryStatistics\030l \001(\0132P.io.evit" +
       "adb.externalApi.grpc.generated.GrpcTraff" +
       "icSourceQueryStatisticsContainerH\000B\006\n\004bo" +
-      "dy\"\302\002\n\034GrpcTrafficMutationContainer\022S\n\016e" +
+      "dy\"\222\003\n\034GrpcTrafficMutationContainer\022S\n\016e" +
       "ntityMutation\030\001 \001(\01329.io.evitadb.externa" +
       "lApi.grpc.generated.GrpcEntityMutationH\000" +
       "\022Y\n\016schemaMutation\030\002 \001(\0132?.io.evitadb.ex" +
       "ternalApi.grpc.generated.GrpcEntitySchem" +
       "aMutationH\000\022f\n\025catalogSchemaMutation\030\003 \001" +
       "(\0132E.io.evitadb.externalApi.grpc.generat" +
-      "ed.GrpcLocalCatalogSchemaMutationH\000B\n\n\010m" +
+      "ed.GrpcLocalCatalogSchemaMutationH\000\022N\n\005s" +
+      "cope\030\004 \001(\0162?.io.evitadb.externalApi.grpc" +
+      ".generated.GrpcTrafficMutationScopeB\n\n\010m" +
       "utation\"\272\001\n\031GrpcTrafficQueryContainer\022\030\n" +
       "\020queryDescription\030\001 \001(\t\022\r\n\005query\030\002 \001(\t\022\030" +
       "\n\020totalRecordCount\030\003 \001(\005\022\023\n\013primaryKeys\030" +
@@ -198,7 +200,12 @@ public final class GrpcTrafficRecording {
       "ISTICS\020\003\022\033\n\027TRAFFIC_RECORDING_QUERY\020\004\022\033\n" +
       "\027TRAFFIC_RECORDING_FETCH\020\005\022 \n\034TRAFFIC_RE" +
       "CORDING_ENRICHMENT\020\006\022\036\n\032TRAFFIC_RECORDIN" +
-      "G_MUTATION\020\007B\014P\001\252\002\007EvitaDBb\006proto3"
+      "G_MUTATION\020\007*\272\001\n\030GrpcTrafficMutationScop" +
+      "e\022&\n\"TRAFFIC_MUTATION_SCOPE_UNSPECIFIED\020" +
+      "\000\022!\n\035TRAFFIC_MUTATION_SCOPE_ENTITY\020\001\022(\n$" +
+      "TRAFFIC_MUTATION_SCOPE_ENTITY_SCHEMA\020\002\022)" +
+      "\n%TRAFFIC_MUTATION_SCOPE_CATALOG_SCHEMA\020" +
+      "\003B\014P\001\252\002\007EvitaDBb\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -226,7 +233,7 @@ public final class GrpcTrafficRecording {
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcTrafficMutationContainer_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcTrafficMutationContainer_descriptor,
-        new java.lang.String[] { "EntityMutation", "SchemaMutation", "CatalogSchemaMutation", "Mutation", });
+        new java.lang.String[] { "EntityMutation", "SchemaMutation", "CatalogSchemaMutation", "Scope", "Mutation", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcTrafficQueryContainer_descriptor =
       getDescriptor().getMessageTypes().get(3);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcTrafficQueryContainer_fieldAccessorTable = new

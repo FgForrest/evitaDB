@@ -118,5 +118,26 @@ public interface GrpcTrafficMutationContainerOrBuilder extends
    */
   io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutationOrBuilder getCatalogSchemaMutationOrBuilder();
 
+  /**
+   * <pre>
+   * Scope of the top-level recorded operation. The oneof still identifies the payload used to decode it.
+   * Servers that predate this field return `TRAFFIC_MUTATION_SCOPE_UNSPECIFIED`.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationScope scope = 4;</code>
+   * @return The enum numeric value on the wire for scope.
+   */
+  int getScopeValue();
+  /**
+   * <pre>
+   * Scope of the top-level recorded operation. The oneof still identifies the payload used to decode it.
+   * Servers that predate this field return `TRAFFIC_MUTATION_SCOPE_UNSPECIFIED`.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationScope scope = 4;</code>
+   * @return The scope.
+   */
+  io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationScope getScope();
+
   io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer.MutationCase getMutationCase();
 }

@@ -28,6 +28,7 @@ import io.evitadb.api.requestResponse.data.mutation.EntityMutation;
 import io.evitadb.api.requestResponse.mutation.Mutation;
 import io.evitadb.api.requestResponse.schema.mutation.EntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
 import io.evitadb.api.requestResponse.trafficRecording.*;
 import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingCaptureRequest.TrafficRecordingType;
 import io.evitadb.dataType.EvitaDataTypes;
@@ -317,30 +318,32 @@ public class TrafficCaptureConverter {
 	private static void convertMutationContainer(@Nonnull TrafficRecording trafficRecording, @Nonnull GrpcTrafficRecord.Builder builder) {
 		if (trafficRecording instanceof MutationContainer mutationContainer) {
 			final Mutation mutation = mutationContainer.mutation();
+			final GrpcTrafficMutationContainer.Builder mutationBuilder = GrpcTrafficMutationContainer.newBuilder();
 			if (mutation instanceof EntityMutation entityMutation) {
-				builder.setMutation(
-					GrpcTrafficMutationContainer.newBuilder()
-						.setEntityMutation(DelegatingEntityMutationConverter.INSTANCE.convert(entityMutation))
-						.build()
-				);
+				mutationBuilder
+					.setScope(GrpcTrafficMutationScope.TRAFFIC_MUTATION_SCOPE_ENTITY)
+					.setEntityMutation(DelegatingEntityMutationConverter.INSTANCE.convert(entityMutation));
 			} else if (mutation instanceof EntitySchemaMutation schemaMutation) {
-				// includes creating, renaming and removing a collection, which are catalog schema mutations as well
-				builder.setMutation(
-					GrpcTrafficMutationContainer.newBuilder()
-						.setSchemaMutation(DelegatingEntitySchemaMutationConverter.INSTANCE.convert(schemaMutation))
-						.build()
-				);
+				// The entity schema update wrapper is applied to one collection through the catalog mutation pipeline.
+				// Collection lifecycle operations and direct global attribute changes target the catalog.
+				final boolean catalogOperation = mutation instanceof LocalCatalogSchemaMutation &&
+					!(mutation instanceof ModifyEntitySchemaMutation);
+				final GrpcTrafficMutationScope scope = catalogOperation ?
+					GrpcTrafficMutationScope.TRAFFIC_MUTATION_SCOPE_CATALOG_SCHEMA :
+					GrpcTrafficMutationScope.TRAFFIC_MUTATION_SCOPE_ENTITY_SCHEMA;
+				mutationBuilder
+					.setScope(scope)
+					.setSchemaMutation(DelegatingEntitySchemaMutationConverter.INSTANCE.convert(schemaMutation));
 			} else if (mutation instanceof LocalCatalogSchemaMutation catalogSchemaMutation) {
-				builder.setMutation(
-					GrpcTrafficMutationContainer.newBuilder()
-						.setCatalogSchemaMutation(
-							DelegatingLocalCatalogSchemaMutationConverter.INSTANCE.convert(catalogSchemaMutation)
-						)
-						.build()
-				);
+				mutationBuilder
+					.setScope(GrpcTrafficMutationScope.TRAFFIC_MUTATION_SCOPE_CATALOG_SCHEMA)
+					.setCatalogSchemaMutation(
+						DelegatingLocalCatalogSchemaMutationConverter.INSTANCE.convert(catalogSchemaMutation)
+					);
 			} else {
 				throw new GenericEvitaInternalError("Unsupported mutation type: " + mutation.getClass().getSimpleName());
 			}
+			builder.setMutation(mutationBuilder.build());
 		} else {
 			throw new GenericEvitaInternalError("Unsupported traffic recording type: " + trafficRecording.type());
 		}
