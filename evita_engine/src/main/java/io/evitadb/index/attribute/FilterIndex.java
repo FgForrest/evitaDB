@@ -29,6 +29,8 @@ import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.query.algebra.base.OrFormula;
+import io.evitadb.core.query.algebra.identity.IdentityToken;
+import io.evitadb.core.query.algebra.identity.TokenRole;
 import io.evitadb.dataType.BigDecimalNumberRange;
 import io.evitadb.dataType.ComparableCurrency;
 import io.evitadb.dataType.ComparableLocale;
@@ -159,7 +161,7 @@ public abstract sealed class FilterIndex implements IndexDataStructure, WarmUpTo
 					? EmptyFormula.INSTANCE
 					: new ConstantFormula(bitmaps[0]);
 			}
-			return new OrFormula(indexTransactionIds, bitmaps);
+			return new OrFormula(bitmaps);
 		};
 	/**
 	 * Prices one bucket of the memoized {@link #memoizedRangeHistogramSubSet}, which — unlike a slice off the value
@@ -228,7 +230,7 @@ public abstract sealed class FilterIndex implements IndexDataStructure, WarmUpTo
 	 * # Only the bitmap is memoized, never the formula wrapping it
 	 *
 	 * A {@link Formula} node carries **per-query** state:
-	 * {@link io.evitadb.core.query.algebra.AbstractFormula#initialize(io.evitadb.core.query.QueryExecutionContext)}
+	 * {@link AbstractFormula#initialize(io.evitadb.core.query.QueryExecutionContext)}
 	 * writes the executing query's context onto every node of the plan it is part of, and that context transitively
 	 * reaches the {@link io.evitadb.api.EvitaSessionContract} and the entire catalog generation the query ran
 	 * against. A formula held for the lifetime of this index would therefore pin the first session that ever used
@@ -237,16 +239,6 @@ public abstract sealed class FilterIndex implements IndexDataStructure, WarmUpTo
 	 *
 	 * Memoizing the bitmap keeps the expensive part — the join of all internally held bitmaps — and the
 	 * {@link ConstantFormula} built around it per call is a handful of bytes over the shared bitmap.
-	 *
-	 * What keeps that cheap in CPU as well is where the formula's cache key comes from. Once the value tree holds
-	 * more than one bucket the memoized bitmap is a `BaseBitmap`, which is not a
-	 * {@link io.evitadb.core.transaction.memory.TransactionalLayerProducer} and so has no transactional id to key
-	 * on; `ConstantFormula#includeAdditionalHash` falls through to hashing its **contents**, eagerly, in the
-	 * constructor. That would be `O(records)` on every call — measured at roughly 1.4 µs for 1k records, 83 µs for
-	 * 100k and 309 µs for 500k — were the hash not memoized on the bitmap itself. It is: because this field hands
-	 * out the same `BaseBitmap` instance every time, {@link Bitmap#getContentHash} computes the walk once and every
-	 * later formula reads it back. Replacing this bitmap with a per-call copy would silently reinstate that cost.
-	 * See `documentation/adr/2026-08-28-index-lifetime-formula-memoization.md`.
 	 *
 	 * Do not turn this back into a `Formula` field.
 	 */
@@ -316,9 +308,9 @@ public abstract sealed class FilterIndex implements IndexDataStructure, WarmUpTo
 	 * removed in favour of the other.** That one canonicalizes every temporal value entering through the API — through
 	 * `toSupportedStoredTypeOrItsArray` on the write path and `toSupportedType` on the query path, two entry points
 	 * over one truncating implementation — so what a client stores and what a client filters by agree. This one
-	 * canonicalizes the *index key* on writes and probes. The storage migration applies the same type-level function
-	 * to legacy persisted bucket keys before publication; production restores read those keys verbatim. Together
-	 * these boundaries make `LongKeyCodec#INSTANT` a true bijection on the domain the tree actually sees; drop either
+	 * canonicalizes the *index key*, whatever its provenance — including a bucket value rehydrated from a catalog
+	 * written before millisecond truncation existed, which never passes through the API boundary at all. Together
+	 * they are what makes `LongKeyCodec#INSTANT` a true bijection on the domain the tree actually sees; drop either
 	 * and an instant carrying sub-millisecond digits reaches a codec that silently floors it.
 	 *
 	 * @param attributeType        type of the attribute
@@ -435,9 +427,10 @@ public abstract sealed class FilterIndex implements IndexDataStructure, WarmUpTo
 	 * to {@link io.evitadb.index.bPlusTree.LongKeyCodec#LOCAL_TIME}, which encodes nano-of-day and is injective, so the
 	 * truncation is the only thing the key needs.
 	 *
-	 * The storage migration applies this type-level normalizer to legacy keys and merges values that now share a
-	 * millisecond before writing the corrected tree. Production loads restore the resulting keys verbatim, as they
-	 * do for sub-millisecond `Instant` twins corrected by the migration.
+	 * It is what makes a legacy catalog's keys reachable again. Reload runs every persisted value through this
+	 * normalizer, so two values that differed only below the millisecond now collapse onto one key and are merged by
+	 * the comparator-based collision repair before the tree's ascending checks ever see them - the same path that
+	 * already handles sub-millisecond `Instant` twins.
 	 *
 	 * @param value the value to normalize
 	 * @return the value truncated to whole milliseconds, or the value itself when it is not a `LocalTime`
@@ -1616,18 +1609,25 @@ public abstract sealed class FilterIndex implements IndexDataStructure, WarmUpTo
 	/**
 	 * Returns all records present in filter index as {@link AbstractFormula}.
 	 *
-	 * The returned formula is an opaque {@link ConstantFormula} wrapping the materialized bitmap (or
+	 * The returned formula is a {@link ConstantFormula} wrapping the materialized bitmap (or
 	 * {@link EmptyFormula#INSTANCE} when the index has no records). Returning a flat constant rather than the
 	 * raw OR-of-buckets tree from {@link InvertedIndexSubSet#getFormula()} prevents query-planner rewrites that
 	 * would otherwise distribute surrounding {@code NOT(OR(b₁..b_N), U)} via De Morgan into a wide
 	 * {@code AND(NOT b₁ ... NOT b_N)} — a transformation that explodes cost for high-cardinality indexes.
 	 *
-	 * A **fresh** formula is returned on every call. What is memoized is the bitmap behind it — see
+	 * The key is derived from the index version, so the union is not copied into it.
+	 *
+	 * A **fresh** formula is returned when the bitmap is nonempty. What is memoized is the bitmap behind it — see
 	 * {@link #memoizedAllRecords} for why an index must never hand out the same formula instance twice.
+	 *
+	 * @return a fresh constant formula over the shared all-records bitmap, or {@link EmptyFormula#INSTANCE}
+	 *     when this index has no records
 	 */
 	public Formula getAllRecordsFormula() {
 		final Bitmap allRecords = getAllRecords();
-		return allRecords.isEmpty() ? EmptyFormula.INSTANCE : new ConstantFormula(allRecords);
+		return allRecords.isEmpty() ? EmptyFormula.INSTANCE : new ConstantFormula(
+			allRecords, IdentityToken.derived(getId(), TokenRole.FILTER_INDEX_ALL_RECORDS)
+		);
 	}
 
 	/**

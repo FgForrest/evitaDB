@@ -25,11 +25,13 @@ package io.evitadb.core.query.fetch;
 
 import io.evitadb.api.query.require.Page;
 import io.evitadb.api.query.require.Strip;
+import io.evitadb.api.requestResponse.EvitaRequest.ConditionalGap;
 import io.evitadb.api.requestResponse.chunk.ChunkTransformer;
 import io.evitadb.api.requestResponse.chunk.NoTransformer;
 import io.evitadb.api.requestResponse.chunk.PageTransformer;
 import io.evitadb.api.requestResponse.chunk.StripTransformer;
 import io.evitadb.api.requestResponse.data.AttributesContract;
+import io.evitadb.api.requestResponse.data.AttributesContract.AttributeValue;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.ReferenceContract.GroupEntityReference;
 import io.evitadb.api.requestResponse.data.SealedEntity;
@@ -65,6 +67,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -433,7 +436,7 @@ class BitmapSlicerTest {
 				REFERENCE_NAME,
 				referencedEntityIdsFormula(refsByEntity),
 				emptyGroupTranslator(),
-				new PageTransformer(new Page(1, 5), new io.evitadb.api.requestResponse.EvitaRequest.ConditionalGap[0]),
+				new PageTransformer(new Page(1, 5), new ConditionalGap[0]),
 				false
 			);
 
@@ -494,7 +497,7 @@ class BitmapSlicerTest {
 				REFERENCE_NAME,
 				referencedEntityIdsFormula(refsByEntity),
 				emptyGroupTranslator(),
-				new PageTransformer(new Page(1, 1), new io.evitadb.api.requestResponse.EvitaRequest.ConditionalGap[0]),
+				new PageTransformer(new Page(1, 1), new ConditionalGap[0]),
 				false
 			);
 
@@ -529,7 +532,7 @@ class BitmapSlicerTest {
 				emptyGroupTranslator(),
 				new PageTransformer(
 					new Page(1, 1),
-					new io.evitadb.api.requestResponse.EvitaRequest.ConditionalGap[0]
+					new ConditionalGap[0]
 				),
 				false
 			);
@@ -574,7 +577,7 @@ class BitmapSlicerTest {
 				emptyGroupTranslator(),
 				new PageTransformer(
 					new Page(1, 5),
-					new io.evitadb.api.requestResponse.EvitaRequest.ConditionalGap[0]
+					new ConditionalGap[0]
 				),
 				false
 			);
@@ -640,7 +643,7 @@ class BitmapSlicerTest {
 				REFERENCE_NAME,
 				referencedEntityIdsFormula(refsByEntity),
 				(epk, refName, refId) -> IntStream.empty(),
-				new PageTransformer(new Page(1, 5), new io.evitadb.api.requestResponse.EvitaRequest.ConditionalGap[0]),
+				new PageTransformer(new Page(1, 5), new ConditionalGap[0]),
 				false
 			);
 
@@ -708,7 +711,7 @@ class BitmapSlicerTest {
 				REFERENCE_NAME,
 				referencedEntityIdsFormula(refsByEntity),
 				emptyGroupTranslator(),
-				new PageTransformer(new Page(1, 2), new io.evitadb.api.requestResponse.EvitaRequest.ConditionalGap[0]),
+				new PageTransformer(new Page(1, 2), new ConditionalGap[0]),
 				false
 			);
 			final Link primary = new Link(null, new LimitedPkComparator(20));
@@ -797,7 +800,7 @@ class BitmapSlicerTest {
 				REFERENCE_NAME,
 				referencedEntityIdsFormula(refsByEntity),
 				groupTranslator(refsByEntity),
-				new PageTransformer(new Page(1, 5), new io.evitadb.api.requestResponse.EvitaRequest.ConditionalGap[0]),
+				new PageTransformer(new Page(1, 5), new ConditionalGap[0]),
 				false
 			);
 
@@ -827,7 +830,7 @@ class BitmapSlicerTest {
 				REFERENCE_NAME,
 				referencedEntityIdsFormula(refsByEntity),
 				emptyGroupTranslator(),
-				new PageTransformer(new Page(1, 1), new io.evitadb.api.requestResponse.EvitaRequest.ConditionalGap[0]),
+				new PageTransformer(new Page(1, 1), new ConditionalGap[0]),
 				false
 			);
 
@@ -1047,7 +1050,7 @@ class BitmapSlicerTest {
 			REFERENCE_NAME,
 			referencedEntityIdsFormula(refsByEntity),
 			emptyGroupTranslator(),
-			new PageTransformer(page, new io.evitadb.api.requestResponse.EvitaRequest.ConditionalGap[0]),
+			new PageTransformer(page, new ConditionalGap[0]),
 			false
 		);
 	}
@@ -1182,7 +1185,7 @@ class BitmapSlicerTest {
 		}
 
 		@Override
-		public boolean attributesAvailable(@Nonnull java.util.Locale locale) {
+		public boolean attributesAvailable(@Nonnull Locale locale) {
 			throw new UnsupportedOperationException("not used by BitmapSlicer");
 		}
 
@@ -1192,7 +1195,7 @@ class BitmapSlicerTest {
 		}
 
 		@Override
-		public boolean attributeAvailable(@Nonnull String attributeName, @Nonnull java.util.Locale locale) {
+		public boolean attributeAvailable(@Nonnull String attributeName, @Nonnull Locale locale) {
 			throw new UnsupportedOperationException("not used by BitmapSlicer");
 		}
 
@@ -1210,28 +1213,28 @@ class BitmapSlicerTest {
 
 		@Nonnull
 		@Override
-		public Optional<io.evitadb.api.requestResponse.data.AttributesContract.AttributeValue> getAttributeValue(
+		public Optional<AttributeValue> getAttributeValue(
 			@Nonnull String attributeName) {
 			throw new UnsupportedOperationException("not used by BitmapSlicer");
 		}
 
 		@Nullable
 		@Override
-		public <T extends Serializable> T getAttribute(@Nonnull String attributeName, @Nonnull java.util.Locale locale) {
+		public <T extends Serializable> T getAttribute(@Nonnull String attributeName, @Nonnull Locale locale) {
 			throw new UnsupportedOperationException("not used by BitmapSlicer");
 		}
 
 		@Nullable
 		@Override
 		public <T extends Serializable> T[] getAttributeArray(
-			@Nonnull String attributeName, @Nonnull java.util.Locale locale) {
+			@Nonnull String attributeName, @Nonnull Locale locale) {
 			throw new UnsupportedOperationException("not used by BitmapSlicer");
 		}
 
 		@Nonnull
 		@Override
-		public Optional<io.evitadb.api.requestResponse.data.AttributesContract.AttributeValue> getAttributeValue(
-			@Nonnull String attributeName, @Nonnull java.util.Locale locale) {
+		public Optional<AttributeValue> getAttributeValue(
+			@Nonnull String attributeName, @Nonnull Locale locale) {
 			throw new UnsupportedOperationException("not used by BitmapSlicer");
 		}
 
@@ -1274,7 +1277,7 @@ class BitmapSlicerTest {
 
 		@Nonnull
 		@Override
-		public Set<java.util.Locale> getAttributeLocales() {
+		public Set<Locale> getAttributeLocales() {
 			throw new UnsupportedOperationException("not used by BitmapSlicer");
 		}
 

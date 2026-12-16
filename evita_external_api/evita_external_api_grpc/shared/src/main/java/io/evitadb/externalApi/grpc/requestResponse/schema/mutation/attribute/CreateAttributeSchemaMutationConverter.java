@@ -40,7 +40,7 @@ import lombok.NoArgsConstructor;
 import javax.annotation.Nonnull;
 import java.util.Arrays;
 
-import static io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter.toBooleanScopes;
+import static io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter.toScopes;
 import static io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter.toConflictResolutionOverride;
 import static io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter.toGrpcAttributeUniquenessType;
 import static io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter.toGrpcConflictResolutionOverride;
@@ -61,12 +61,13 @@ public class CreateAttributeSchemaMutationConverter implements SchemaMutationCon
 
 	@Nonnull
 	public CreateAttributeSchemaMutation convert(@Nonnull GrpcCreateAttributeSchemaMutation mutation) {
-		final ScopedAttributeUniquenessType[] uniqueInScopes = toScopedAttributeUniquenessTypes(mutation.getUniqueInScopesList(), mutation.getUnique());
-		final Scope[] filterableInScopes = toBooleanScopes(mutation.getFilterableInScopesList(), mutation.getFilterable());
+		final ScopedAttributeUniquenessType[] uniqueInScopes =
+			toScopedAttributeUniquenessTypes(mutation.getUniqueInScopesList());
+		final Scope[] filterableInScopes = toScopes(mutation.getFilterableInScopesList());
 		// absent on the wire for an older client - proto3 renders that as an empty list, which converts to `null`
 		final ScopedAttributeFilterAccelerators[] acceleratorsInScopes =
 			toScopedAttributeFilterAccelerators(mutation.getAcceleratorsInScopesList());
-		final Scope[] sortableInScopes = toBooleanScopes(mutation.getSortableInScopesList(), mutation.getSortable());
+		final Scope[] sortableInScopes = toScopes(mutation.getSortableInScopesList());
 
 		return new CreateAttributeSchemaMutation(
 			mutation.getName(),
@@ -94,7 +95,6 @@ public class CreateAttributeSchemaMutationConverter implements SchemaMutationCon
 	public GrpcCreateAttributeSchemaMutation convert(@Nonnull CreateAttributeSchemaMutation mutation) {
 		final GrpcCreateAttributeSchemaMutation.Builder builder = GrpcCreateAttributeSchemaMutation.newBuilder()
 			.setName(mutation.getName())
-			.setUnique(toGrpcAttributeUniquenessType(mutation.getUnique()))
 			.addAllUniqueInScopes(
 				Arrays.stream(mutation.getUniqueInScopes())
 					.map(
@@ -105,7 +105,6 @@ public class CreateAttributeSchemaMutationConverter implements SchemaMutationCon
 					)
 					.toList()
 			)
-			.setFilterable(mutation.isFilterable())
 			.addAllFilterableInScopes(
 				Arrays.stream(mutation.getFilterableInScopes())
 					.map(EvitaEnumConverter::toGrpcScope)
@@ -115,7 +114,6 @@ public class CreateAttributeSchemaMutationConverter implements SchemaMutationCon
 			.addAllAcceleratorsInScopes(
 				toGrpcScopedAttributeFilterAccelerators(mutation.getAcceleratorsInScopes())
 			)
-			.setSortable(mutation.isSortable())
 			.addAllSortableInScopes(
 				Arrays.stream(mutation.getSortableInScopes())
 					.map(EvitaEnumConverter::toGrpcScope)

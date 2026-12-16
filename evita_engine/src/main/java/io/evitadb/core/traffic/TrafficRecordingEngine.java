@@ -337,6 +337,25 @@ public class TrafficRecordingEngine implements TrafficRecordingReader {
 	}
 
 	/**
+	 * Closes a recorded session at the supplied time when the close is processed asynchronously.
+	 *
+	 * @param sessionId unique identifier of the session
+	 * @param finishedWithError error message if the session was closed with an error
+	 * @param closedAtMillis epoch milliseconds when the session ended
+	 */
+	public void closeSession(
+		@Nonnull UUID sessionId,
+		@Nullable String finishedWithError,
+		long closedAtMillis
+	) {
+		try {
+			this.trafficRecorder.get().closeSession(sessionId, finishedWithError, closedAtMillis);
+		} catch (Exception ex) {
+			log.error("Failed to close the session in traffic recorder!", ex);
+		}
+	}
+
+	/**
 	 * Records and executes a query within a given session and operation context,
 	 * tracing its span attributes and recording the traffic details upon execution.
 	 *
@@ -523,11 +542,32 @@ public class TrafficRecordingEngine implements TrafficRecordingReader {
 		@Nonnull String queryType,
 		@Nullable String finishedWithError
 	) {
+		setupSourceQuery(sessionId, sourceQueryId, sourceQuery, queryType, finishedWithError, OffsetDateTime.now());
+	}
+
+	/**
+	 * Registers the source query at the supplied time when it is recorded asynchronously.
+	 *
+	 * @param sessionId unique identifier of the session containing the query
+	 * @param sourceQueryId unique identifier of the source query
+	 * @param sourceQuery unparsed source query
+	 * @param queryType source format, such as REST or GraphQL
+	 * @param finishedWithError error message if the query failed, or null on success
+	 * @param created timestamp of the source query
+	 */
+	public void setupSourceQuery(
+		@Nonnull UUID sessionId,
+		@Nonnull UUID sourceQueryId,
+		@Nonnull String sourceQuery,
+		@Nonnull String queryType,
+		@Nullable String finishedWithError,
+		@Nonnull OffsetDateTime created
+	) {
 		try {
 			this.trafficRecorder.get().setupSourceQuery(
 				sessionId,
 				sourceQueryId,
-				OffsetDateTime.now(),
+				created,
 				sourceQuery,
 				ArrayUtils.mergeArrays(
 					new Label[]{

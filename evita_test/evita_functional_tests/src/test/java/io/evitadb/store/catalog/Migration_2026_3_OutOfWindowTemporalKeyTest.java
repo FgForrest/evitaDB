@@ -79,7 +79,6 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.index.GlobalUniqueI
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.LeafStreamKey;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.UniqueIndexStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.schema.EntitySchemaStoragePart;
-import io.evitadb.store.catalog.Migration_2025_6.NoChangeHeaderInfoSupplier;
 import io.evitadb.store.model.header.CollectionFileReference;
 import io.evitadb.store.model.header.EntityCollectionFileHeader;
 import io.evitadb.store.model.reference.LogFileRecordReference;
@@ -541,8 +540,6 @@ class Migration_2026_3_OutOfWindowTemporalKeyTest implements EvitaTestSupport {
 				),
 				clampReports, report
 			);
-			assertTrue(report.contains("Entity collection `product`: canonicalized 1 filter / histogram bucket tree(s)."),
-				report);
 			assertEquals(
 				List.of(SENTINEL_OWNER),
 				productsMatching(upgraded, attributeEquals(ATTRIBUTE_VALID_UNTIL, sentinel.raw()))
@@ -1065,14 +1062,14 @@ class Migration_2026_3_OutOfWindowTemporalKeyTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * The migration merges adjacent equal keys of a paged tree across the boundary of two leaf pages.
+	 * The load path merges adjacent equal keys of a paged tree across the boundary of two leaf pages.
 	 */
 	@Nested
 	@DisplayName("Two different values beyond the window on adjacent leaf pages")
 	class DifferentValuesOnAdjacentLeafPages {
 
 		@Test
-		@DisplayName("migrates the tree, merges buckets across the page boundary and finds both owners")
+		@DisplayName("loads the tree, merges the buckets across the page boundary and finds both owners")
 		void shouldMergeBucketsAcrossLeafPages() {
 			final EvitaConfiguration configuration = configurationOf(allocatePaths("mergeAcrossPages"));
 			writeTwoValues(configuration, Shape.PAGED.owners(), false);
@@ -1137,13 +1134,13 @@ class Migration_2026_3_OutOfWindowTemporalKeyTest implements EvitaTestSupport {
 		}
 
 		@Test
-		@DisplayName("refuses the upgrade when a clamped value migrates to the millisecond of another owner's value")
+		@DisplayName("refuses the upgrade when a clamped value loads under the millisecond of another owner's value")
 		void shouldRefuseUpgradeWhenClampedKeyMeetsInWindowKeyOfAnotherOwner() {
 			final EvitaConfiguration configuration = configurationOf(allocatePaths("foldedEdgeCollision"));
 			final OffsetDateTime earlierPlaceholder = EARLIEST_PLACEHOLDER;
 			final OffsetDateTime laterPlaceholder = EARLIEST_PLACEHOLDER.plusDays(1);
 			// one nanosecond after the edge `OffsetDateTime.MIN` is clamped onto: inside the window, so not clamped,
-			// yet truncated onto that very edge when the migration corrects the filter tree
+			// yet truncated onto that very edge when the filter tree loads
 			final OffsetDateTime justInsideEdge = OffsetDateTime.ofInstant(
 				EvitaDataTypes.clampToSupportedWindow(OffsetDateTime.MIN).toInstant().plusNanos(1), ZoneOffset.UTC
 			);

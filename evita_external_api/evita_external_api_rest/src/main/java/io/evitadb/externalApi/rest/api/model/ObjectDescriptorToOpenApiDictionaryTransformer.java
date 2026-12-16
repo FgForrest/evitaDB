@@ -31,7 +31,7 @@ import io.evitadb.utils.Assert;
 import lombok.RequiredArgsConstructor;
 
 /**
- * Transforms API-independent {@link ObjectDescriptor} to {@link io.evitadb.externalApi.rest.api.openApi.OpenApiDictionary}.
+ * Transforms API-independent {@link ObjectDescriptor} to {@link OpenApiDictionary}.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2023
  */

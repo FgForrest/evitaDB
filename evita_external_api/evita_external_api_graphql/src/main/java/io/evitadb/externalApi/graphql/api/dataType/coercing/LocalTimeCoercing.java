@@ -91,7 +91,7 @@ public class LocalTimeCoercing implements Coercing<LocalTime, String> {
         @Nonnull Locale locale
     ) throws CoercingParseLiteralException {
         if (!(input instanceof StringValue stringValue)) {
-            throw new CoercingParseValueException("Local time input is not a StringValue.");
+			throw new CoercingParseLiteralException("Local time input is not a StringValue.");
         }
         try {
             return LocalTime.parse(stringValue.getValue(), FORMATTER).truncatedTo(ChronoUnit.MILLIS);

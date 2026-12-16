@@ -62,6 +62,7 @@ import io.evitadb.store.wal.supplier.TransactionMutationWithLocation;
 import io.evitadb.store.wal.transaction.TransactionMutationSerializer;
 import io.evitadb.stream.RandomAccessFileInputStream;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.BitUtils;
 import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.FileUtils;
 import io.evitadb.utils.IOUtils;
@@ -77,15 +78,18 @@ import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.channels.ClosedChannelException;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -101,6 +105,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.IntFunction;
 import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import static io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService.WAL_FILE_SUFFIX;
@@ -175,6 +180,14 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 * see the {@link #checksum} field.
 	 */
 	public static final int WAL_TAIL_LENGTH = 8 + 8 + CUMULATIVE_CRC32_SIZE;
+	/** Prefix for WAL recovery backup names. */
+	private static final String DAMAGED_WAL_BACKUP_PREFIX = "_damaged_wal";
+	/** Suffix for WAL recovery backup names. */
+	private static final String DAMAGED_WAL_BACKUP_SUFFIX = ".bck";
+	private static final Pattern DAMAGED_WAL_BACKUP_NAME = Pattern.compile(
+		DAMAGED_WAL_BACKUP_PREFIX + "(?:_[1-9][0-9]*)?" + Pattern.quote(DAMAGED_WAL_BACKUP_SUFFIX)
+	);
+
 	/**
 	 * The time after which the WAL cache is dropped after inactivity.
 	 */
@@ -183,30 +196,30 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 * The running CRC32C written after every transaction. **This is the authoritative description of what that
 	 * value guarantees** — the constants above and the format documentation point here rather than restating it.
 	 *
-	 * Each stored value is the CRC32C of every byte preceding it in the file, exactly as the format documents.
-	 * Because that coverage includes the *previous stored checksums*, and `CRC(M ‖ CRC(M))` is the CRC **residue**
-	 * — a constant, whatever `M` was — the running value returns to that same constant at every stored checksum.
-	 * Both statements are therefore true at once: a checksum covers everything before it, **and** it carries no
-	 * information about anything before the preceding checksum.
+	 * In a WAL written entirely with checksums enabled, each stored value covers every byte before it.
+	 * That coverage includes the previous stored checksum. Folding in that value leaves a constant CRC residue
+	 * (`CRC(M ‖ CRC(M))`). The running checksum therefore carries no information about bytes before the
+	 * preceding checksum.
+	 *
+	 * A transaction written with checksums disabled stores zero and restarts the chain from that value.
 	 *
 	 * What that means in practice:
 	 *
 	 * - **Detected:** damage inside a transaction — a torn write, a hole left by out-of-order writeback, bit rot.
 	 *   This is the case recovery exists for, and it is why `computeCRC32C` and write ordering are coupled (see
 	 *   {@link #openWalChannel(Path)}).
-	 * - **Not detected:** whole transactions exchanged, duplicated, dropped, or spliced in from another WAL file;
-	 *   nor a wrong per-file seed. Each transaction's checksum verifies from the same constant wherever it sits.
+	 * - **Not detected:** damage in a transaction written with checksums disabled, a wrong per-file seed, or whole
+	 *   transactions exchanged, duplicated, dropped, or spliced in from another WAL file.
 	 *   `CatalogWriteAheadLogTest#shouldNotDetectReorderedTransactions` pins this.
-	 * - **Covered elsewhere:** all of the above is rejected by the catalog-version continuity check during replay
-	 *   — {@link io.evitadb.core.transaction.TransactionManager} asserts every transaction carries exactly the
-	 *   next expected catalog version. Ordering is that check's job, never this one's.
+	 * - **Covered elsewhere:** during replay, {@link io.evitadb.core.transaction.TransactionManager} checks that
+	 *   every transaction carries exactly the next expected catalog version.
 	 *
 	 * No arrangement of this scheme can do better: a chain that survives a transaction boundary has to *exclude*
 	 * the checksum bytes from its coverage. Nor would chaining defend against a forged transaction — anyone able
 	 * to rewrite the bytes can recompute the checksums over them. CRC detects accidents, not tampering.
 	 *
 	 * Not to be confused with the record-level cumulative checksum in
-	 * {@link io.evitadb.store.offsetIndex.model.StorageRecord}, which covers one record and is unrelated to this.
+	 * {@link StorageRecord}, which covers one record and is unrelated to this.
 	 */
 	protected final Checksum checksum;
 	/**
@@ -348,7 +361,8 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 		@Nonnull WalKind walKind
 	) throws IOException {
 		final File walFile = walFilePath.toFile();
-		if (walFile.exists() && walFile.length() < CUMULATIVE_CRC32_SIZE) {
+		// File.length() also returns zero on an I/O failure. Only delete a file whose size we could read.
+		if (!Files.notExists(walFilePath) && Files.size(walFilePath) < CUMULATIVE_CRC32_SIZE) {
 			Assert.isPremiseValid(
 				walFile.delete(),
 				"Failed to delete corrupted WAL file `" + walFilePath + "`!"
@@ -613,19 +627,6 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	}
 
 	/**
-	 * Checks if the Write-Ahead Log (WAL) file located at the specified path is either non-existing or empty.
-	 *
-	 * @param walFilePath the path to the WAL file, must not be null
-	 * @return true if the file does not exist or its length is zero, false otherwise
-	 */
-	private static boolean isWalEmptyOrNonExisting(
-		@Nonnull Path walFilePath
-	) {
-		final File file = walFilePath.toFile();
-		return !file.exists() || file.length() == 0;
-	}
-
-	/**
 	 * Creates an ObservableInput for reading from a WAL file with appropriate settings.
 	 *
 	 * @param walFile        The RandomAccessFile to read from
@@ -644,12 +645,70 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	}
 
 	/**
+	 * Recognizes permanent WAL recovery backups.
+	 *
+	 * @param fileName the name to check
+	 * @return whether the name belongs to a WAL recovery backup
+	 */
+	public static boolean isDamagedWalBackup(@Nonnull String fileName) {
+		return DAMAGED_WAL_BACKUP_NAME.matcher(fileName).matches();
+	}
+
+	/**
+	 * Returns an existing backup with identical contents, or copies the WAL to the first free backup name.
+	 * The copy is written to a temporary file and made durable before it receives its backup name.
+	 *
+	 * @param walFilePath the file to preserve
+	 * @return the path to the backup
+	 * @throws IOException if the copy cannot be made
+	 */
+	@Nonnull
+	private static Path backUpDamagedWal(@Nonnull Path walFilePath) throws IOException {
+		final Path folder = walFilePath.getParent();
+		final long size = Files.size(walFilePath);
+		try (final Stream<Path> entries = Files.list(folder)) {
+			final Iterator<Path> backups = entries
+				.filter(it -> isDamagedWalBackup(it.getFileName().toString())).iterator();
+			while (backups.hasNext()) {
+				final Path backup = backups.next();
+				if (Files.isRegularFile(backup, LinkOption.NOFOLLOW_LINKS) && Files.size(backup) == size &&
+					!Files.isSameFile(walFilePath, backup) && Files.mismatch(walFilePath, backup) < 0) {
+					FileUtils.syncDirectory(folder);
+					return backup;
+				}
+			}
+		}
+
+		Path backup = folder.resolve(DAMAGED_WAL_BACKUP_PREFIX + DAMAGED_WAL_BACKUP_SUFFIX);
+		for (int index = 1; Files.exists(backup, LinkOption.NOFOLLOW_LINKS); index++) {
+			backup = folder.resolve(DAMAGED_WAL_BACKUP_PREFIX + "_" + index + DAMAGED_WAL_BACKUP_SUFFIX);
+		}
+		final Path temporary = folder.resolve(DAMAGED_WAL_BACKUP_PREFIX + ".tmp");
+		try {
+			Files.copy(walFilePath, temporary, StandardCopyOption.REPLACE_EXISTING);
+			try (final FileChannel channel = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
+				forceDurable(channel);
+			}
+			Files.move(temporary, backup);
+			FileUtils.syncDirectory(folder);
+			return backup;
+		} finally {
+			if (!Files.isDirectory(temporary, LinkOption.NOFOLLOW_LINKS)) {
+				Files.deleteIfExists(temporary);
+			}
+		}
+	}
+
+	/**
 	 * Scans a WAL file to find the last complete transaction.
+	 * The scan accepts transactions written with checksums disabled.
+	 * Failures reading bytes within the measured file length propagate to the caller.
 	 *
 	 * @param input           The input stream to read from
 	 * @param checksumFactory The checksum factory to create cumulative checksum instances
 	 * @param fileLength      The length of the WAL file
-	 * @param walFilePath     The path to the WAL file (for logging purposes)
+	 * @param walFilePath     The path to the WAL file (for diagnostics)
+	 * @param walKind         The type of WAL being scanned
 	 * @return A WalFileScanResult containing information about the last complete transaction
 	 * @throws IOException If an I/O error occurs
 	 */
@@ -661,15 +720,25 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 		@Nonnull Path walFilePath,
 		@Nonnull WalKind walKind
 	) throws IOException {
+		if (fileLength < CUMULATIVE_CRC32_SIZE) {
+			return new WalFileScanResult(
+				0L, 0, 0L, 0L,
+				new WriteAheadLogCorruptedException(
+					walKind,
+					"WAL file `" + walFilePath + "` is shorter than its cumulative checksum header!",
+					"WAL file is shorter than its header!"
+				)
+			);
+		}
 		@SuppressWarnings("CheckForOutOfMemoryOnLargeArrayAllocation") final byte[] buffer = new byte[8192];
 		int transactionSize = 0;
 		int previousTransactionSize = 0;
 		long previousOffset = 0;
 		long offset = CUMULATIVE_CRC32_SIZE;
 		long consistentChecksum = 0L;
-		Exception readException = null;
+		WriteAheadLogCorruptedException readException = null;
+		input.seekWithUnknownLength(0);
 		try {
-			input.seekWithUnknownLength(0);
 			Checksum cumulativeChecksum = null;
 			do {
 				long remaining = transactionSize;
@@ -677,7 +746,7 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 					final int toRead = (int) Math.min(buffer.length, remaining);
 					final int bytesRead = input.read(buffer, 0, toRead);
 					if (bytesRead == -1) {
-						break;
+						throw new IOException("Unexpected end of WAL file `" + walFilePath + "` during verification!");
 					}
 					cumulativeChecksum.update(buffer, 0, bytesRead);
 					remaining -= bytesRead;
@@ -691,7 +760,10 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 					final long position = offset + transactionSize;
 					final long calculatedCumulativeChecksum = cumulativeChecksum.getValue();
 					Assert.isPremiseValid(
-						cumulativeChecksum.equalsTo(fetchedCumulativeChecksum),
+						cumulativeChecksum.equalsTo(fetchedCumulativeChecksum) ||
+							acceptUncheckedTransaction(
+								input, cumulativeChecksum, fetchedCumulativeChecksum, previousOffset, offset
+							),
 						() -> new WriteAheadLogCorruptedException(walKind,
 							walFilePath,
 							position,
@@ -702,7 +774,8 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 					cumulativeChecksum.update(fetchedCumulativeChecksum);
 				}
 				consistentChecksum = fetchedCumulativeChecksum;
-				if (offset == fileLength) {
+				// A complete transaction needs more bytes than a trailer, even without any mutations.
+				if (fileLength - offset <= WAL_TAIL_LENGTH) {
 					break;
 				}
 				previousTransactionSize = transactionSize;
@@ -710,17 +783,19 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 				transactionSize = input.simpleIntRead();
 				cumulativeChecksum.update(transactionSize);
 				final int debugTxSize = transactionSize;
+				// Every transaction starts with a record and its framing overhead.
 				Assert.isPremiseValid(
-					transactionSize > 0,
+					transactionSize > StorageRecord.OVERHEAD_SIZE,
 					() -> new WriteAheadLogCorruptedException(walKind,
-						"Transaction size must be greater than zero, but is " + debugTxSize + "!",
-						"Transaction size must be greater than zero!"
+						"Transaction size must be greater than " + StorageRecord.OVERHEAD_SIZE + ", but is " +
+							debugTxSize + "!",
+						"Transaction size is too small!"
 					)
 				);
 				// Full transaction size includes: 4 (length prefix) + content
-				offset += TRANSACTION_PREFIX_SIZE + transactionSize + CUMULATIVE_CRC32_SIZE;
+				offset += (long) TRANSACTION_PREFIX_SIZE + transactionSize + CUMULATIVE_CRC32_SIZE;
 			} while (offset <= fileLength);
-		} catch (Exception ex) {
+		} catch (WriteAheadLogCorruptedException ex) {
 			readException = ex;
 		}
 
@@ -729,20 +804,6 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 		final long consistentLength;
 
 		if (offset > fileLength || readException != null) {
-			final Path backupFilePath = walFilePath.getParent().resolve("_damaged_wal.bck");
-			if (readException == null) {
-				AbstractMutationLog.log.warn(
-					"WAL file `{}` was not written completely! Truncating to the last complete transaction (offset `{}`) and backing up the original file to: `{}`!",
-					walFilePath, previousOffset, backupFilePath
-				);
-			} else {
-				AbstractMutationLog.log.warn(
-					"WAL file `{}` is damaged (cause: `{}`)! Truncating to the last complete transaction (offset `{}`) and backing up the original file to: `{}`!",
-					walFilePath, readException.getMessage(), previousOffset, backupFilePath,
-					readException
-				);
-			}
-			Files.copy(walFilePath, backupFilePath);
 			// previousOffset is the start of the incomplete transaction
 			// The last complete transaction starts at: previousOffset - (4 + previousContentSize + 8)
 			final int previousFullTxSize = TRANSACTION_PREFIX_SIZE + previousTransactionSize + CUMULATIVE_CRC32_SIZE;
@@ -750,14 +811,53 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 			lastTxLength = previousTransactionSize;
 			consistentLength = previousOffset;
 		} else {
-			// offset == fileLength means we read all transactions successfully
-			// The last transaction starts at previousOffset
+			// The remaining bytes are too short to hold a transaction. The last verified one starts at previousOffset.
 			lastTxStartPosition = previousOffset;
 			lastTxLength = transactionSize;
 			consistentLength = offset;
 		}
 
-		return new WalFileScanResult(lastTxStartPosition, lastTxLength, consistentLength, consistentChecksum);
+		return new WalFileScanResult(
+			lastTxStartPosition, lastTxLength, consistentLength, consistentChecksum,
+			readException
+		);
+	}
+
+	/**
+	 * Accepts a checksum mismatch only when the stored value and first record identify an unchecked transaction.
+	 * Restores the input to the end of the transaction and resets the chain before the stored zero is fed into it.
+	 *
+	 * @param input the WAL input positioned after the stored checksum
+	 * @param checksum the computed cumulative checksum
+	 * @param storedChecksum the cumulative checksum read from the WAL
+	 * @param transactionStart the position of the length prefix
+	 * @param transactionEnd the position immediately after the stored checksum
+	 * @return whether the transaction was written with checksums disabled
+	 */
+	public static boolean acceptUncheckedTransaction(
+		@Nonnull ObservableInput<RandomAccessFileInputStream> input,
+		@Nonnull Checksum checksum,
+		long storedChecksum,
+		long transactionStart,
+		long transactionEnd
+	) {
+		if (storedChecksum != 0L) {
+			return false;
+		}
+
+		// A torn checked transaction can have a zero checksum and control byte. A complete record carries
+		// its nonzero transaction version as the generation id.
+		final long firstRecordPosition = transactionStart + TRANSACTION_PREFIX_SIZE;
+		final long transactionSize = transactionEnd - CUMULATIVE_CRC32_SIZE - firstRecordPosition;
+		input.seekWithUnknownLength(firstRecordPosition);
+		final int recordLength = input.simpleIntRead();
+		final boolean unchecked = recordLength > StorageRecord.OVERHEAD_SIZE && recordLength <= transactionSize &&
+			!BitUtils.isBitSet(input.readByte(), StorageRecord.CRC32_BIT) && input.simpleLongRead() != 0L;
+		input.seekWithUnknownLength(transactionEnd);
+		if (unchecked) {
+			checksum.reset(0L);
+		}
+		return unchecked;
 	}
 
 	/**
@@ -904,7 +1004,7 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 *   and nothing about the record looks wrong; the only thing that can tell a hole from valid data is
 	 *   the cumulative CRC32C, which recovery verifies per transaction and reacts to by truncating.
 	 * - **Write ordering (slow, the fallback).** With `computeCRC32C` switched off that chain degrades to
-	 *   {@link io.evitadb.store.checksum.Checksum#NO_OP}, whose comparison always answers "matches" — so a
+	 *   {@link Checksum#NO_OP}, whose comparison always answers "matches" — so a
 	 *   hole is waved straight through recovery and replayed as if it were real history. There is then no
 	 *   way to detect the damage, so the damage must be made impossible instead: `DSYNC` syncs every
 	 *   individual write, which restores the guarantee that a crash can only ever leave a clean prefix.
@@ -949,48 +1049,6 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 */
 	static boolean requiresWriteOrdering(@Nonnull StorageSettings storageSettings) {
 		return !storageSettings.computeCRC32C();
-	}
-
-	/**
-	 * Writes the WAL (Write Ahead Log) tail information to the specified WAL file.
-	 * The method writes the first and last change versions specified to the tail of the WAL file,
-	 * followed by the cumulative CRC32C checksum.
-	 * This is a static version of the writeWalTail method that creates its own ByteBuffer.
-	 *
-	 * @param firstCvInFile      the first change version present in the WAL file
-	 * @param lastCvInFile       the last change version present in the WAL file
-	 * @param cumulativeChecksum the cumulative CRC32C checksum of all transaction data in the file
-	 * @param walFileChannel     the file channel of the WAL file to write to
-	 * @throws IOException if an I/O error occurs while writing to the file channel
-	 */
-	private static void writeWalTailStatic(
-		long firstCvInFile,
-		long lastCvInFile,
-		long cumulativeChecksum,
-		@Nonnull FileChannel walFileChannel
-	) throws IOException {
-		// Create a buffer for the WAL tail (3 longs: firstCvInFile, lastCvInFile, and cumulative checksum)
-		final ByteBuffer contentLengthBuffer = ByteBuffer.allocate(AbstractMutationLog.WAL_TAIL_LENGTH)
-			.order(ByteOrder.LITTLE_ENDIAN);
-
-		contentLengthBuffer.putLong(firstCvInFile);
-		contentLengthBuffer.putLong(lastCvInFile);
-		// Write the cumulative checksum as the third long
-		contentLengthBuffer.putLong(cumulativeChecksum);
-
-		int written = 0;
-		contentLengthBuffer.flip(); // Switch the buffer from writing mode to reading mode
-		while (contentLengthBuffer.hasRemaining()) {
-			written += walFileChannel.write(contentLengthBuffer);
-		}
-		Assert.isPremiseValid(
-			written == AbstractMutationLog.WAL_TAIL_LENGTH,
-			"Failed to write tail to WAL file!"
-		);
-		// the tail is authoritative for readers - `MutationSupplier` derives end-of-file arithmetic from
-		// it - so it must never survive a crash that the data it describes did not. This channel belongs
-		// to a `RandomAccessFile` opened "rw" and so was never covered by DSYNC either.
-		forceDurable(walFileChannel);
 	}
 
 	/**
@@ -1045,6 +1103,7 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 		// version inside it has been processed (see #removeWalFiles).
 		final int activeWalFileIndex = firstAndLastWalFileIndex[1];
 		final int referencedWalFileIndex = logRecordReference.fileIndex();
+		FileChannel walFileChannel = null;
 		try {
 			final Path walFilePath = storageFolder.resolve(this.walFileNameProvider.apply(activeWalFileIndex));
 			Assert.isPremiseValid(
@@ -1096,7 +1155,7 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 			// create the WAL file if it does not exist
 			final boolean created = createWalFile(walFilePath, true, this.walKind);
 
-			final FileChannel walFileChannel = openWalChannel(walFilePath);
+			walFileChannel = openWalChannel(walFilePath);
 
 			final ObservableOutput<ByteArrayOutputStream> theOutput = new ObservableOutput<>(
 				this.transactionMutationOutputStream,
@@ -1130,6 +1189,8 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 				// but this file is created once and the sync is not worth economising on
 				forceDurable(walFileChannel);
 			}
+			// A prior open or crash may have left the file visible before its directory entry was durable.
+			FileUtils.syncDirectory(storageFolder);
 
 			this.checksum = storageSettings.createCumulativeChecksum(activeFileCumulativeChecksum);
 			// we must calculate the checksum into the cumulative checksum instance
@@ -1151,11 +1212,33 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 				)
 			);
 		} catch (IOException e) {
+			closeFailedWalChannel(walFileChannel, e);
 			throw new WriteAheadLogCorruptedException(this.walKind,
 				"Failed to open WAL file `" + this.walFileNameProvider.apply(activeWalFileIndex) + "`!",
 				"Failed to open the WAL file!",
 				e
 			);
+		} catch (RuntimeException | Error e) {
+			closeFailedWalChannel(walFileChannel, e);
+			throw e;
+		}
+	}
+
+	/**
+	 * Closes an unpublished or unusable write channel while retaining the failure that triggered cleanup.
+	 *
+	 * @param channel the channel to close, if it was opened
+	 * @param failure the failure that triggered cleanup
+	 */
+	private static void closeFailedWalChannel(@Nullable FileChannel channel, @Nonnull Throwable failure) {
+		if (channel != null) {
+			try {
+				channel.close();
+			} catch (IOException | RuntimeException closeFailure) {
+				if (failure != closeFailure) {
+					failure.addSuppressed(closeFailure);
+				}
+			}
 		}
 	}
 
@@ -1291,7 +1374,7 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 		// emit the event with information about the first available transaction in the WAL
 		final File firstWalFile = this.storageFolder.resolve(this.walFileNameProvider.apply(getWalFileIndex()))
 			.toFile();
-		if (firstWalFile.length() > 0) {
+		if (firstWalFile.length() > CUMULATIVE_CRC32_SIZE) {
 			final TransactionMutation firstAvailableTransaction = getFirstTransactionMutationFromWalFile(
 				firstWalFile
 			);
@@ -1426,6 +1509,9 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 * Appends a transaction mutation to the Write-Ahead Log (WAL) file and makes it durable before
 	 * returning, so the caller may report the transaction as persisted the moment this method returns.
 	 *
+	 * A failed append leaves the log at its last accepted length and checksum. If restoration fails,
+	 * the log refuses further appends.
+	 *
 	 * @param transactionMutation The transaction mutation to append.
 	 * @param walReference        The reference to the WAL file.
 	 * @return the reference to the appended record
@@ -1496,6 +1582,9 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	/**
 	 * Appends a transaction mutation to the Write-Ahead Log (WAL) file.
 	 *
+	 * A failed append leaves the log at its last accepted length and checksum. If restoration fails,
+	 * the log refuses further appends.
+	 *
 	 * @param transactionMutation The transaction mutation to append.
 	 * @param walReference        The reference to the WAL file.
 	 * @param syncOnCompletion    whether the append must be durable by the time this method returns
@@ -1527,7 +1616,15 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 			)
 		);
 
-		final long currentWalFileSize = this.currentWalFile.get().getCurrentWalFileSize();
+		final CurrentMutationLogFile originalWalFile = this.currentWalFile.get();
+		if (!originalWalFile.getWalFileChannel().isOpen()) {
+			throw new UnexpectedIOException(
+				"WAL file `" + originalWalFile + "` is closed after a failed write!",
+				"The WAL cannot accept transactions after a failed write!",
+				new ClosedChannelException()
+			);
+		}
+		final long currentWalFileSize = originalWalFile.getCurrentWalFileSize();
 		final long newWalFileSize = currentWalFileSize + transactionMutation.getWalSizeInBytes() + TRANSACTION_PREFIX_SIZE;
 		// Only a file that holds a transaction can be rotated away - rotation finalizes it with the version range of
 		// its transactions, and an empty one has none (see the premises in `rotateWalFileInternal`). The last written
@@ -1540,11 +1637,14 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 			rotateWalFile();
 		}
 
+		final CurrentMutationLogFile theCurrentWalFile = this.currentWalFile.get();
+		final long transactionStartPosition = theCurrentWalFile.getCurrentWalFileSize();
 		final Kryo kryo = this.kryoPool.obtain();
+		boolean appended = false;
+		boolean writeAttempted = false;
 		try {
 			// write transaction mutation to memory buffer
 			this.transactionMutationOutputStream.reset();
-			final CurrentMutationLogFile theCurrentWalFile = this.currentWalFile.get();
 			theCurrentWalFile.checkNextVersionMatch(transactionMutation.getVersion());
 
 			final ObservableOutput<ByteArrayOutputStream> output = theCurrentWalFile.getOutput();
@@ -1582,6 +1682,7 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 			this.contentLengthBuffer.flip(); // Switch the buffer from writing mode to reading mode
 			final FileChannel walFileChannel = theCurrentWalFile.getWalFileChannel();
 
+			writeAttempted = true;
 			while (this.contentLengthBuffer.hasRemaining()) {
 				writtenHead += walFileChannel.write(this.contentLengthBuffer);
 			}
@@ -1620,13 +1721,6 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 				"Failed to write all bytes (" + writtenContent + " of " + contentLength + " Bytes) to WAL file!"
 			);
 
-			theCurrentWalFile.initFirstVersionOfCurrentWalFileIfNecessary(
-				transactionMutation.getVersion(),
-				() -> {
-					// emit the event with information about the first transaction in the WAL
-					emitWalStatisticsEvent(transactionMutation.getCommitTimestamp());
-				}
-			);
 			this.checksum.combine(walReference.getChecksum(), walReference.getContentLength());
 
 			final long cumulativeChecksum = this.checksum.getValue();
@@ -1649,34 +1743,122 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 				forceDurable(walFileChannel);
 			}
 
+			theCurrentWalFile.initFirstVersionOfCurrentWalFileIfNecessary(
+				transactionMutation.getVersion(),
+				() -> {
+					// emit the event with information about the first transaction in the WAL
+					emitWalStatisticsEvent(transactionMutation.getCommitTimestamp());
+				}
+			);
 			final int writtenLength = writtenHead + writtenContent + AbstractMutationLog.CUMULATIVE_CRC32_SIZE;
 			theCurrentWalFile.updateLastWrittenVersion(
 				transactionMutation.getVersion(),
 				writtenLength,
 				cumulativeChecksum
 			);
+			appended = true;
 
-			// clean up the folder if empty
+			// The record is already counted and durable when sync was requested.
+			// A leftover empty work folder is harmless.
 			walReference.getFilePath()
 				.map(Path::getParent)
-				.ifPresent(FileUtils::deleteFolderIfEmpty);
+				.ifPresent(workFolder -> {
+					try {
+						FileUtils.deleteFolderIfEmpty(workFolder);
+					} catch (RuntimeException e) {
+						AbstractMutationLog.log.warn("Failed to clean up WAL work folder `{}`!", workFolder, e);
+					}
+				});
 
 			return new LogFileRecordReference(
 				this.walFileNameProvider,
 				theCurrentWalFile.getWalFileIndex(),
-				new FileLocation(currentWalFileSize, writtenLength),
+				new FileLocation(transactionStartPosition, writtenLength),
 				theCurrentWalFile.getCumulativeChecksum()
 			);
 
 		} catch (IOException e) {
+			discardIncompleteAppend(theCurrentWalFile, writeAttempted, e);
 			throw new UnexpectedIOException(
 				"Failed to append WAL to `" + this.currentWalFile.get() + "`!",
 				"Failed to append WAL!",
 				e
 			);
+		} catch (RuntimeException | Error e) {
+			if (!appended) {
+				discardIncompleteAppend(theCurrentWalFile, writeAttempted, e);
+			}
+			throw e;
 		} finally {
 			this.kryoPool.free(kryo);
 		}
+	}
+
+	/**
+	 * Discards bytes from an append that could not be completed, including a transaction whose force failed.
+	 *
+	 * @param walFile the file the append was writing to
+	 * @param writeAttempted whether the append reached its first channel write
+	 * @param failure the original append failure
+	 */
+	private void discardIncompleteAppend(
+		@Nonnull CurrentMutationLogFile walFile, boolean writeAttempted, @Nonnull Throwable failure
+	) {
+		this.walSyncLock.lock();
+		try {
+			if (restoreWalFile(walFile, writeAttempted)) {
+				// A reader can index a complete transaction while its force is still in flight.
+				this.transactionLocationsCache.remove(walFile.getWalFileIndex());
+			}
+		} catch (IOException | RuntimeException cleanupFailure) {
+			if (failure != cleanupFailure) {
+				failure.addSuppressed(cleanupFailure);
+			}
+			refuseFurtherAppends(walFile, cleanupFailure);
+		} finally {
+			this.walSyncLock.unlock();
+		}
+	}
+
+	/**
+	 * Restores the last accepted length and checksum. The caller holds {@link #walSyncLock}.
+	 *
+	 * @param walFile the file to restore
+	 * @param writeAttempted whether a write may have changed the file
+	 * @return whether excess bytes were removed and the restored length made durable
+	 * @throws IOException if the file cannot be inspected, truncated or forced
+	 */
+	private boolean restoreWalFile(@Nonnull CurrentMutationLogFile walFile, boolean writeAttempted)
+		throws IOException {
+		final long cumulativeChecksum = walFile.getCumulativeChecksum();
+		this.checksum.reset(cumulativeChecksum);
+		this.checksum.update(cumulativeChecksum);
+		if (!writeAttempted) {
+			// A channel call on an interrupted thread can close an otherwise healthy log.
+			return false;
+		}
+		final FileChannel channel = walFile.getWalFileChannel();
+		if (channel.size() > walFile.getCurrentWalFileSize()) {
+			channel.truncate(walFile.getCurrentWalFileSize());
+			forceDurable(channel);
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Closes the write channel when its last accepted state could not be restored.
+	 * The caller holds {@link #walSyncLock}.
+	 *
+	 * @param walFile the file whose channel must be closed
+	 * @param failure the reason the file could not be restored
+	 */
+	private void refuseFurtherAppends(@Nonnull CurrentMutationLogFile walFile, @Nonnull Throwable failure) {
+		AbstractMutationLog.log.error(
+			"Failed to restore WAL file `{}` after a write failure. The log accepts no more transactions.",
+			walFile, failure
+		);
+		closeFailedWalChannel(walFile.getWalFileChannel(), failure);
 	}
 
 	/**
@@ -1707,11 +1889,10 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 * @param startCatalogVersion the catalog version to start reading from
 	 * @return a stream of committed mutations
 	 * @throws InstanceTerminatedException if the log is found closed when the stream is opened
+	 * @throws WriteAheadLogCorruptedException if the file being read and its successor are both missing
 	 */
 	@Nonnull
 	public Stream<T> getCommittedMutationStream(long startCatalogVersion) {
-		// a greedy read names no version, so it can never report one as missing - the source it passes only
-		// selects the flavor of an exception this path has no way to reach
 		return getCommittedMutationStream(startCatalogVersion, null, VersionSource.INTERNAL);
 	}
 
@@ -1841,16 +2022,15 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 				final TransactionMutation transactionMutation = Objects.requireNonNull(
 					(TransactionMutation) storageRecord.payload()
 				);
-				input.seekWithUnknownLength(startPosition + TRANSACTION_PREFIX_SIZE + transactionLength - CUMULATIVE_CRC32_SIZE);
+				input.seekWithUnknownLength(startPosition + TRANSACTION_PREFIX_SIZE + transactionLength);
 				final long cumulativeChecksum = input.readLong();
 				return of(
 					new TransactionMutationWithWalFileReference(
 						new LogFileRecordReference(
 							this.walFileNameProvider, walFileIndex,
 							new FileLocation(
-								storageRecord.fileLocation().startingPosition(),
-								Math.toIntExact((long) storageRecord.fileLocation()
-									.recordLength() + transactionMutation.getWalSizeInBytes())
+								startPosition,
+								Math.addExact(transactionLength, TRANSACTION_PREFIX_SIZE + CUMULATIVE_CRC32_SIZE)
 							),
 							cumulativeChecksum
 						),
@@ -2039,7 +2219,7 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 		int walFileIndex,
 		@Nonnull LogFileRecordReference logRecordReference
 	) {
-		if (AbstractMutationLog.isWalEmptyOrNonExisting(walFilePath)) {
+		if (Files.notExists(walFilePath)) {
 			return FirstAndLastVersionsInWalFile.EMPTY;
 		}
 
@@ -2057,30 +2237,40 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 					walFile, this.storageSettings
 				)
 			) {
+				final long fileLength = walFile.length();
+				if (fileLength == 0L) {
+					return FirstAndLastVersionsInWalFile.EMPTY;
+				}
 				final WalFileScanResult scanResult = AbstractMutationLog.scanWalFileForLastCompleteTransaction(
-					input, this.storageSettings, walFile.length(), walFilePath, this.walKind
+					input, this.storageSettings, fileLength, walFilePath, this.walKind
 				);
 
+				if (scanResult.consistentLength() < fileLength) {
+					backUpBeforeTruncating(walFilePath, scanResult);
+				}
 				if (scanResult.lastTxLength() == 0) {
+					if (scanResult.consistentLength() < fileLength) {
+						truncateWalFile(walFilePath, walFile, scanResult.consistentLength());
+					}
 					return FirstAndLastVersionsInWalFile.EMPTY;
 				}
 
 				try {
 					final TransactionPair transactions = AbstractMutationLog.readAndValidateTransactions(
 						input, kryo,
-						scanResult.lastTxStartPosition,
-						scanResult.lastTxLength,
+						scanResult.lastTxStartPosition(),
+						scanResult.lastTxLength(),
 						scanResult.cumulativeChecksum(),
 						this.walKind
 					);
 
-					if (scanResult.consistentLength < walFile.length()) {
-						truncateWalFile(walFilePath, walFile, scanResult.consistentLength);
+					if (scanResult.consistentLength() < fileLength) {
+						truncateWalFile(walFilePath, walFile, scanResult.consistentLength());
 					}
 
 					return new FirstAndLastVersionsInWalFile(
-						transactions.firstTransaction.getVersion(),
-						transactions.lastTransaction.getVersion(),
+						transactions.firstTransaction().getVersion(),
+						transactions.lastTransaction().getVersion(),
 						// if the cumulative checksum matches
 						logRecordReference.cumulativeChecksum() == scanResult.cumulativeChecksum() ?
 							// we can return null, which means the original reference will be preserved (WAL file is ok)
@@ -2113,32 +2303,174 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	}
 
 	/**
-	 * Checks the finalized Write-Ahead Log (WAL) file to retrieve the latest catalog version.
-	 * If the WAL file is corrupted, it truncates and recalculates the tail to determine the latest version.
+	 * Backs up a WAL before removing bytes beyond its last complete transaction.
 	 *
-	 * @param walFilePath     The file path to the WAL file. Must not be null.
-	 * @param catalogKryoPool A pool of Kryo serializers for processing the catalog. Must not be null.
-	 * @return The first and last catalog version determined after checking or truncating the WAL file.
+	 * @param walFilePath the file to preserve
+	 * @param scanResult the last verified boundary and any failure that ended the scan
+	 * @throws IOException if the backup cannot be made
+	 */
+	private static void backUpBeforeTruncating(
+		@Nonnull Path walFilePath,
+		@Nonnull WalFileScanResult scanResult
+	) throws IOException {
+		final Path backup = backUpDamagedWal(walFilePath);
+		AbstractMutationLog.log.warn(
+			"WAL file `{}` has unverified bytes after offset {}. Original contents saved to `{}`.",
+			walFilePath, scanResult.consistentLength(), backup, scanResult.readFailure()
+		);
+	}
+
+	/**
+	 * Reads the version range of a finalized WAL. With checksums enabled, repairs a failed trailer check if all
+	 * transactions can be verified. If both checks fail, the version range is unknown. An empty
+	 * successor relies on this range for its next version, so opening the log must fail before any append.
+	 *
+	 * @param walFilePath the finalized file
+	 * @param catalogKryoPool the deserialization pool used when the trailer needs to be rebuilt
+	 * @return the first and last versions recorded in the file
+	 * @throws WriteAheadLogCorruptedException if the WAL file is missing or its version range cannot be verified
+	 * @throws UnexpectedIOException if the file cannot be read or the trailer cannot be repaired
 	 */
 	@Nonnull
 	protected FirstAndLastVersionsInWalFile checkFinalizedWalFile(
 		@Nonnull Path walFilePath,
 		@Nonnull Pool<Kryo> catalogKryoPool
 	) {
-		// first read and verify only a tail of the file
+		final File file = walFilePath.toFile();
 		try {
-			final File walFile = walFilePath.toFile();
-			return AbstractMutationLog.getFirstAndLastVersionsFromWalFile(walFile, this.walKind);
-		} catch (WriteAheadLogCorruptedException e) {
-			// WAL file is corrupted, we need to truncate it and calculate new tail
-			return truncateWalFileAndCalculateTail(walFilePath, catalogKryoPool);
+			if (!this.storageSettings.computeCRC32C()) {
+				return getFirstAndLastVersionsFromWalFile(file, this.walKind);
+			}
+			try (final RandomAccessFile walFile = new RandomAccessFile(file, "r")) {
+				final long fileLength = walFile.length();
+				final int checkedTailSize = CUMULATIVE_CRC32_SIZE + WAL_TAIL_LENGTH;
+				if (fileLength < checkedTailSize) {
+					throw new WriteAheadLogCorruptedException(
+						this.walKind, "Finalized WAL file `" + file + "` is only " + fileLength + " bytes long!",
+						"Finalized WAL file is too short to verify its version range!"
+					);
+				}
+
+				final byte[] tailBytes = new byte[checkedTailSize];
+				walFile.seek(fileLength - checkedTailSize);
+				walFile.readFully(tailBytes);
+				final ByteBuffer tail = ByteBuffer.wrap(tailBytes).order(ByteOrder.LITTLE_ENDIAN);
+				final long transactionChecksum = tail.getLong();
+				final long firstVersion = tail.getLong();
+				final long lastVersion = tail.getLong();
+				final long trailerChecksum = tail.getLong();
+				final boolean uncheckedTrailer = trailerChecksum == 0L && transactionChecksum == 0L &&
+					firstVersion >= 1L && lastVersion >= firstVersion;
+				if (!uncheckedTrailer && trailerChecksum != computeWalTailChecksum(
+					this.storageSettings.createCumulativeChecksum(transactionChecksum),
+					transactionChecksum, firstVersion, lastVersion
+				)) {
+					return rebuildWalTail(
+						walFilePath, walFile, fileLength, firstVersion, lastVersion, catalogKryoPool
+					);
+				}
+				return new FirstAndLastVersionsInWalFile(firstVersion, lastVersion, null);
+			}
 		} catch (FileNotFoundException e) {
-			throw new WriteAheadLogCorruptedException(this.walKind,
-				"WAL file `" + walFilePath + "` not found!",
-				"WAL file not found!",
-				e
+			throw new WriteAheadLogCorruptedException(
+				this.walKind, "WAL file `" + walFilePath + "` not found!", "WAL file not found!", e
+			);
+		} catch (IOException e) {
+			throw new UnexpectedIOException(
+				"Failed to check finalized WAL file `" + walFilePath + "`!", "Failed to check finalized WAL file!", e
 			);
 		}
+	}
+
+	/**
+	 * Verifies the WAL from its beginning before repairing a trailer. Backs up the file when its trailer
+	 * length or version range is wrong.
+	 *
+	 * @param walFilePath the file to repair
+	 * @param walFile the read-only handle used to verify it
+	 * @param fileLength the original length
+	 * @param storedFirstVersion the first version read from the trailer
+	 * @param storedLastVersion the last version read from the trailer
+	 * @param catalogKryoPool the pool used to read the transaction versions
+	 * @return the repaired version range
+	 * @throws IOException if the file cannot be backed up or the trailer cannot be made durable
+	 */
+	@Nonnull
+	private FirstAndLastVersionsInWalFile rebuildWalTail(
+		@Nonnull Path walFilePath,
+		@Nonnull RandomAccessFile walFile,
+		long fileLength,
+		long storedFirstVersion,
+		long storedLastVersion,
+		@Nonnull Pool<Kryo> catalogKryoPool
+	) throws IOException {
+		final WalFileScanResult scan;
+		final TransactionPair transactions;
+		final long trailerLength;
+		try (
+			final ObservableInput<RandomAccessFileInputStream> input =
+				createObservableInput(walFile, this.storageSettings)
+		) {
+			scan = scanWalFileForLastCompleteTransaction(
+				input, this.storageSettings, fileLength, walFilePath, this.walKind
+			);
+			trailerLength = fileLength - scan.consistentLength();
+			if (scan.lastTxLength() == 0 || trailerLength > WAL_TAIL_LENGTH) {
+				if (scan.readFailure() != null) {
+					throw scan.readFailure();
+				}
+				throw new WriteAheadLogCorruptedException(
+					this.walKind, "Cannot verify transactions in finalized WAL file `" + walFilePath + "`!",
+					"Cannot determine the version range of a finalized WAL file!"
+				);
+			}
+			final Kryo kryo = catalogKryoPool.obtain();
+			try {
+				transactions = readAndValidateTransactions(
+					input, kryo, scan.lastTxStartPosition(), scan.lastTxLength(),
+					scan.cumulativeChecksum(), this.walKind
+				);
+			} catch (IOException | RuntimeException e) {
+				throw new WriteAheadLogCorruptedException(
+					this.walKind, "Cannot read transactions to rebuild the trailer of WAL file `" + walFilePath + "`!",
+					"Cannot determine the version range of a finalized WAL file!", e
+				);
+			} finally {
+				catalogKryoPool.free(kryo);
+			}
+		}
+
+		final long firstVersion = transactions.firstTransaction().getVersion();
+		final long lastVersion = transactions.lastTransaction().getVersion();
+		final long checksum = computeWalTailChecksum(
+			this.storageSettings.createCumulativeChecksum(scan.cumulativeChecksum()),
+			scan.cumulativeChecksum(), firstVersion, lastVersion
+		);
+		if (trailerLength == WAL_TAIL_LENGTH &&
+			storedFirstVersion == firstVersion && storedLastVersion == lastVersion) {
+			final ByteBuffer checksumBytes = ByteBuffer.allocate(CUMULATIVE_CRC32_SIZE)
+				.order(ByteOrder.LITTLE_ENDIAN).putLong(checksum).flip();
+			try (final FileChannel channel = FileChannel.open(walFilePath, StandardOpenOption.WRITE)) {
+				channel.position(fileLength - CUMULATIVE_CRC32_SIZE);
+				while (checksumBytes.hasRemaining()) {
+					channel.write(checksumBytes);
+				}
+				forceDurable(channel);
+			}
+			AbstractMutationLog.log.info("Repaired the trailer checksum of WAL file `{}`.", walFilePath);
+		} else {
+			final Path backup = backUpDamagedWal(walFilePath);
+			final ByteBuffer tail = ByteBuffer.allocate(WAL_TAIL_LENGTH).order(ByteOrder.LITTLE_ENDIAN);
+			try (final FileChannel channel = FileChannel.open(walFilePath, StandardOpenOption.WRITE)) {
+				channel.position(scan.consistentLength());
+				writeWalTailValues(channel, tail, firstVersion, lastVersion, checksum);
+				forceDurable(channel);
+			}
+			AbstractMutationLog.log.warn(
+				"Rebuilt the trailer of WAL file `{}`. Original contents are in `{}`.", walFilePath, backup
+			);
+		}
+		return new FirstAndLastVersionsInWalFile(firstVersion, lastVersion, null);
 	}
 
 	/**
@@ -2148,92 +2480,6 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 */
 	@Nonnull
 	protected abstract DataFileCompactEvent createDataFileCompactEvent();
-
-	/**
-	 * Trims the Write-Ahead Log (WAL) file by ensuring only complete and consistent transactions are preserved
-	 * and calculates the catalog versions of the first and last transaction within the WAL.
-	 * This method verifies the integrity of the WAL file, handles corrupted or incomplete transactions,
-	 * and emits a data file compact event if corrections are made.
-	 *
-	 * @param walFilePath     The path to the WAL file to be inspected and trimmed. Must not be null.
-	 * @param catalogKryoPool A pool of Kryo instances used for reading serialized objects. Must not be null.
-	 * @return An object containing the catalog versions of the first and last transactions after trimming.
-	 * @throws UnexpectedIOException           If the WAL file cannot be opened or manipulated due to I/O errors.
-	 * @throws WriteAheadLogCorruptedException If the integrity of the WAL file is violated or it contains corrupted transactions.
-	 */
-	@Nonnull
-	protected FirstAndLastVersionsInWalFile truncateWalFileAndCalculateTail(
-		@Nonnull Path walFilePath,
-		@Nonnull Pool<Kryo> catalogKryoPool
-	) {
-		if (AbstractMutationLog.isWalEmptyOrNonExisting(walFilePath)) {
-			return FirstAndLastVersionsInWalFile.EMPTY;
-		}
-
-		final Kryo kryo = catalogKryoPool.obtain();
-		try (
-			final RandomAccessFile walFile = new RandomAccessFile(walFilePath.toFile(), "rw")
-		) {
-			// The previous process might have crashed before fsync.
-			// If the DBMS doesn't fsync after opening, it may recover from data in the page cache (not yet durable),
-			// and then externalize this as committed (e.g. to reads), violating Durability.
-			walFile.getFD().sync();
-
-			try (
-				final ObservableInput<RandomAccessFileInputStream> input = AbstractMutationLog.createObservableInput(
-					walFile, this.storageSettings
-				)
-			) {
-				final WalFileScanResult scanResult = AbstractMutationLog.scanWalFileForLastCompleteTransaction(
-					input, this.storageSettings, walFile.length(), walFilePath, this.walKind
-				);
-
-				try {
-					final TransactionPair transactions = AbstractMutationLog.readAndValidateTransactions(
-						input, kryo,
-						scanResult.lastTxStartPosition(),
-						scanResult.lastTxLength(),
-						scanResult.cumulativeChecksum(),
-						this.walKind
-					);
-
-					if (scanResult.consistentLength() < walFile.length()) {
-						truncateWalFile(walFilePath, walFile, scanResult.consistentLength());
-					}
-
-					AbstractMutationLog.log.info("Writing missing tail statistics to file `{}`.", walFilePath);
-
-					// write tail to the file using the static version
-					AbstractMutationLog.writeWalTailStatic(
-						transactions.firstTransaction().getVersion(),
-						transactions.lastTransaction().getVersion(),
-						scanResult.cumulativeChecksum(),
-						walFile.getChannel()
-					);
-
-					return new FirstAndLastVersionsInWalFile(
-						transactions.firstTransaction().getVersion(),
-						transactions.lastTransaction().getVersion(),
-						null
-					);
-
-				} catch (Exception ex) {
-					AbstractMutationLog.handleTransactionReadException(walFilePath, ex, this.walKind);
-					// This line is never reached as handleTransactionReadException always throws an exception
-					throw new GenericEvitaInternalError("This code should never be reached");
-				}
-			}
-
-		} catch (IOException e) {
-			throw new UnexpectedIOException(
-				"Failed to open WAL file `" + walFilePath + "`!",
-				"Failed to open the WAL file!",
-				e
-			);
-		} finally {
-			catalogKryoPool.free(kryo);
-		}
-	}
 
 	/**
 	 * Check the cached WAL entries whether they should be cut because of long inactivity or left intact. This method
@@ -2409,9 +2655,10 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 * @return the WAL file index containing the specified version, or -1 if not found
 	 */
 	private int resolveWalFileIndex(long version) {
-		final long firstVersionOfCurrentWalFile = this.getFirstVersionOfCurrentWalFile();
+		final CurrentMutationLogFile activeFile = this.currentWalFile.get();
+		final long firstVersionOfCurrentWalFile = activeFile.getFirstVersionOfCurrentWalFile();
 		if (firstVersionOfCurrentWalFile != -1 && firstVersionOfCurrentWalFile <= version) {
-			return getWalFileIndex();
+			return activeFile.getWalFileIndex();
 		} else {
 			return findWalIndexFor(version);
 		}
@@ -2509,7 +2756,8 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 * Rotates the Write-Ahead Log (WAL) file under {@link #walSyncLock}, because rotation forces and then
 	 * closes the very channel a concurrent {@link #syncWal()} may be forcing.
 	 *
-	 * @throws WriteAheadLogCorruptedException if an error occurs during the rotation process.
+	 * @throws WriteAheadLogCorruptedException if the predecessor has an invalid version range
+	 * @throws UnexpectedIOException if a WAL operation fails during rotation
 	 */
 	private void rotateWalFile() {
 		this.walSyncLock.lock();
@@ -2527,91 +2775,21 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 *
 	 * Must be called only from {@link #rotateWalFile()}, which holds {@link #walSyncLock} around it.
 	 *
-	 * @throws WriteAheadLogCorruptedException if an error occurs during the rotation process.
+	 * @throws WriteAheadLogCorruptedException if the predecessor has an invalid version range
+	 * @throws UnexpectedIOException if a WAL operation fails during rotation
 	 */
 	private void rotateWalFileInternal() {
 		final WalRotationEvent event = createWalRotationEvent();
-
-		final CurrentMutationLogFile theCurrentWalFile = this.currentWalFile.get();
-		final long finalCumulativeChecksum;
 		try {
-			// write information about last and first catalog version in this WAL file
-			final long firstCvInFile = this.getFirstVersionOfCurrentWalFile();
-			final long lastCvInFile = this.getLastWrittenVersionOfCurrentWalFile();
-			Assert.isPremiseValid(
-				firstCvInFile >= 1,
-				() -> new WriteAheadLogCorruptedException(this.walKind,
-					"Invalid first catalog version in the WAL file (`" + firstCvInFile + "`)!",
-					"Invalid first catalog version in the WAL file!"
-				)
-			);
-			Assert.isPremiseValid(
-				lastCvInFile >= firstCvInFile,
-				() -> new WriteAheadLogCorruptedException(this.walKind,
-					"Invalid last catalog version in the WAL file (first: " + firstCvInFile + ", last: " + lastCvInFile + ")!",
-					"Invalid last catalog version in the WAL file!"
-				)
-			);
-
-			// write tail to the file
-			finalCumulativeChecksum = writeWalTail(firstCvInFile, lastCvInFile, theCurrentWalFile.getWalFileChannel());
-			// the tail must reach the device before the channel is dropped: `close()` does not sync, and
-			// a tail marker outliving the transactions it describes would be read as authoritative
-			forceDurable(theCurrentWalFile.getWalFileChannel());
-			theCurrentWalFile.close();
-		} catch (IOException e) {
-			throw new WriteAheadLogCorruptedException(this.walKind,
-				"Failed to close the WAL file channel for WAL file `" + theCurrentWalFile.getWalFilePath() + "`!",
-				"Failed to close the WAL file channel!",
-				e
-			);
-		}
-
-		final int newWalFileIndex = theCurrentWalFile.getWalFileIndex() + 1;
-		// the file just finalized holds the newest transactions of the log until the first append lands in the next one
-		final long lastVersionOfFinalizedFile = theCurrentWalFile.getLastWrittenVersion();
-		final OffsetDateTime firstCommitTimestamp = null;
-		try {
-			final Path walFilePath = this.storageFolder.resolve(this.walFileNameProvider.apply(newWalFileIndex));
-
-			// create the WAL file if it does not exist
-			AbstractMutationLog.createWalFile(walFilePath, false, this.walKind);
-			final FileChannel walFileChannel = openWalChannel(walFilePath);
-
-			final ObservableOutput<ByteArrayOutputStream> theOutput = new ObservableOutput<>(
-				this.transactionMutationOutputStream,
-				AbstractMutationLog.TRANSACTION_MUTATION_SIZE_WITH_RESERVE,
-				AbstractMutationLog.TRANSACTION_MUTATION_SIZE_WITH_RESERVE,
-				this.storageSettings.createChecksum(),
-				this.storageSettings.createCompressor().orElse(null)
-			);
-
-			// reset checksum for new file
-			this.checksum.reset(finalCumulativeChecksum);
-			// write cumulative checksum after every transaction
-			this.contentLengthBuffer.clear();
-			this.contentLengthBuffer.putLong(finalCumulativeChecksum);
-			this.checksum.update(finalCumulativeChecksum);
-			this.contentLengthBuffer.flip(); // Switch the buffer from writing mode to reading mode
-			Assert.isPremiseValid(
-				8 == walFileChannel.write(this.contentLengthBuffer),
-				"Failed to write cumulative checksum to WAL file!"
-			);
-			// seeds the checksum chain of the freshly rotated file - same reasoning as at construction
-			forceDurable(walFileChannel);
-
-			this.currentWalFile.set(
-				new CurrentMutationLogFile(
-					newWalFileIndex,
-					-1L, -1L,
-					lastVersionOfFinalizedFile,
-					walFilePath,
-					walFileChannel,
-					theOutput,
-					walFileChannel.size(),
-					finalCumulativeChecksum
-				)
-			);
+			final CurrentMutationLogFile oldFile = this.currentWalFile.get();
+			final CurrentMutationLogFile newFile = prepareNextWalFile(oldFile);
+			this.currentWalFile.set(newFile);
+			// The old trailer and new header are durable. A close error cannot undo the swap.
+			try {
+				oldFile.close();
+			} catch (IOException e) {
+				AbstractMutationLog.log.warn("Failed to close rotated WAL file `{}`!", oldFile, e);
+			}
 
 			// list all existing WAL files and remove the oldest ones when their count exceeds the limit
 			final File[] walFiles = this.storageFolder.toFile().listFiles(
@@ -2683,15 +2861,85 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 				}
 			}
 
-		} catch (IOException e) {
-			throw new WriteAheadLogCorruptedException(this.walKind,
-				"Failed to open WAL file `" + this.walFileNameProvider.apply(newWalFileIndex) + "`!",
-				"Failed to open WAL file!",
-				e
-			);
 		} finally {
-			// emit the event
-			event.finish(firstCommitTimestamp).commit();
+			event.finish(null).commit();
+		}
+	}
+
+	/**
+	 * Finalizes the old file and prepares its successor while both writes can still be rolled back.
+	 * Rollback removes the predecessor's trailer if rotation fails. If rollback fails, the log refuses appends.
+	 *
+	 * @param oldFile the active WAL file
+	 * @return the new file with a durable checksum header
+	 * @throws WriteAheadLogCorruptedException if the predecessor has an invalid version range
+	 * @throws UnexpectedIOException if the predecessor cannot be finalized or its successor cannot be prepared
+	 */
+	@Nonnull
+	private CurrentMutationLogFile prepareNextWalFile(@Nonnull CurrentMutationLogFile oldFile) {
+		final long firstVersion = oldFile.getFirstVersionOfCurrentWalFile();
+		final long lastVersion = oldFile.getLastWrittenVersion();
+		Assert.isPremiseValid(
+			firstVersion >= 1 && lastVersion >= firstVersion,
+			() -> new WriteAheadLogCorruptedException(
+				this.walKind,
+				"Invalid WAL version range (" + firstVersion + " to " + lastVersion + ") in `" + oldFile + "`!",
+				"Invalid WAL version range!"
+			)
+		);
+		final int newIndex = oldFile.getWalFileIndex() + 1;
+		final Path newPath = this.storageFolder.resolve(this.walFileNameProvider.apply(newIndex));
+		boolean created = false;
+		FileChannel newChannel = null;
+		try {
+			final FileChannel oldChannel = oldFile.getWalFileChannel();
+			final long checksumSeed = writeWalTail(firstVersion, lastVersion, oldChannel);
+			// The predecessor's trailer must be durable before its successor can reach disk.
+			forceDurable(oldChannel);
+			Files.createFile(newPath);
+			created = true;
+			newChannel = openWalChannel(newPath);
+			this.contentLengthBuffer.clear();
+			this.contentLengthBuffer.putLong(checksumSeed);
+			this.contentLengthBuffer.flip();
+			while (this.contentLengthBuffer.hasRemaining()) {
+				newChannel.write(this.contentLengthBuffer);
+			}
+			forceDurable(newChannel);
+			FileUtils.syncDirectory(this.storageFolder);
+			this.checksum.reset(checksumSeed);
+			this.checksum.update(checksumSeed);
+			final ObservableOutput<ByteArrayOutputStream> newOutput = new ObservableOutput<>(
+				this.transactionMutationOutputStream,
+				TRANSACTION_MUTATION_SIZE_WITH_RESERVE,
+				TRANSACTION_MUTATION_SIZE_WITH_RESERVE,
+				this.storageSettings.createChecksum(),
+				this.storageSettings.createCompressor().orElse(null)
+			);
+			return new CurrentMutationLogFile(
+				newIndex, -1L, -1L, lastVersion, newPath, newChannel, newOutput, CUMULATIVE_CRC32_SIZE, checksumSeed
+			);
+		} catch (IOException | RuntimeException failure) {
+			closeFailedWalChannel(newChannel, failure);
+			try {
+				if (created) {
+					Files.delete(newPath);
+					// The successor must stay gone after a crash before the predecessor loses its trailer.
+					FileUtils.syncDirectory(this.storageFolder);
+				}
+				restoreWalFile(oldFile, true);
+			} catch (IOException | RuntimeException cleanupFailure) {
+				// Keep the finalized predecessor if the successor could not be removed.
+				if (failure != cleanupFailure) {
+					failure.addSuppressed(cleanupFailure);
+				}
+				refuseFurtherAppends(oldFile, cleanupFailure);
+			}
+			throw new UnexpectedIOException(
+				"Failed to rotate WAL file `" + oldFile + "` to `" + newPath + "`!",
+				"Failed to rotate WAL file!",
+				failure
+			);
 		}
 	}
 
@@ -2712,35 +2960,60 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 		long lastCvInFile,
 		@Nonnull FileChannel walFileChannel
 	) throws IOException {
-		// reset checksum to checksum of the last written transaction
-		final long finalCumulativeChecksum = this.currentWalFile.get().getCumulativeChecksum();
-		// init with stat of the last written transaction
-		this.checksum.reset(finalCumulativeChecksum);
-		// we need to add also the checksum itself (it's not part of the cumulative checksum yet)
-		this.checksum.update(finalCumulativeChecksum);
-		// then add first and last catalog versions
-		this.checksum.update(firstCvInFile);
-		this.checksum.update(lastCvInFile);
-		// finally get the cumulative checksum including versions
-		// this represents the CRC32C of all bytes data written to the file including the tail
-		final long finalCumulativeChecksumIncludingVersions = this.checksum.getValue();
-
-		this.contentLengthBuffer.clear();
-		this.contentLengthBuffer.putLong(firstCvInFile);
-		this.contentLengthBuffer.putLong(lastCvInFile);
-		this.contentLengthBuffer.putLong(finalCumulativeChecksumIncludingVersions);
-
-		int written = 0;
-		this.contentLengthBuffer.flip(); // Switch the buffer from writing mode to reading mode
-		while (this.contentLengthBuffer.hasRemaining()) {
-			written += walFileChannel.write(this.contentLengthBuffer);
-		}
-		Assert.isPremiseValid(
-			written == AbstractMutationLog.WAL_TAIL_LENGTH,
-			"Failed to write tail to WAL file!"
+		final long finalChecksum = computeWalTailChecksum(
+			this.checksum, this.currentWalFile.get().getCumulativeChecksum(), firstCvInFile, lastCvInFile
 		);
+		writeWalTailValues(walFileChannel, this.contentLengthBuffer, firstCvInFile, lastCvInFile, finalChecksum);
+		return finalChecksum;
+	}
 
-		return finalCumulativeChecksumIncludingVersions;
+	/**
+	 * Computes the trailer checksum from the last transaction's checksum and the two stored versions.
+	 *
+	 * @param checksum the checksum accumulator to reset
+	 * @param lastTransactionChecksum the checksum closing the last transaction
+	 * @param firstVersion the first version in the file
+	 * @param lastVersion the last version in the file
+	 * @return the checksum stored at the end of the trailer
+	 */
+	private static long computeWalTailChecksum(
+		@Nonnull Checksum checksum,
+		long lastTransactionChecksum,
+		long firstVersion,
+		long lastVersion
+	) {
+		checksum.reset(lastTransactionChecksum);
+		checksum.update(lastTransactionChecksum);
+		checksum.update(firstVersion);
+		checksum.update(lastVersion);
+		return checksum.getValue();
+	}
+
+	/**
+	 * Writes the three trailer values at the current position of the channel.
+	 *
+	 * @param channel the channel to write to
+	 * @param buffer the buffer used to encode the trailer
+	 * @param firstVersion the first version stored in the WAL file
+	 * @param lastVersion the last version stored in the WAL file
+	 * @param checksum the checksum of the trailer
+	 * @throws IOException if the trailer cannot be written
+	 */
+	private static void writeWalTailValues(
+		@Nonnull FileChannel channel,
+		@Nonnull ByteBuffer buffer,
+		long firstVersion,
+		long lastVersion,
+		long checksum
+	) throws IOException {
+		buffer.clear();
+		buffer.putLong(firstVersion);
+		buffer.putLong(lastVersion);
+		buffer.putLong(checksum);
+		buffer.flip();
+		while (buffer.hasRemaining()) {
+			channel.write(buffer);
+		}
 	}
 
 	/**
@@ -2850,16 +3123,18 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	/**
 	 * Represents the result of scanning a WAL file for the last complete transaction.
 	 *
-	 * @param lastTxStartPosition The start position of the last transaction
-	 * @param lastTxLength        The length of the last transaction
-	 * @param consistentLength    The length of the file up to the last complete transaction
-	 * @param cumulativeChecksum  The cumulative checksum read after and verified up to the last complete transaction
+	 * @param lastTxStartPosition     The start position of the last transaction
+	 * @param lastTxLength            The length of the last transaction
+	 * @param consistentLength        The length of the file up to the last complete transaction
+	 * @param cumulativeChecksum      The stored cumulative checksum of the last complete transaction
+	 * @param readFailure             the exception that stopped the scan, or null if the scan ended without one
 	 */
 	private record WalFileScanResult(
 		long lastTxStartPosition,
 		int lastTxLength,
 		long consistentLength,
-		long cumulativeChecksum
+		long cumulativeChecksum,
+		@Nullable WriteAheadLogCorruptedException readFailure
 	) {
 	}
 

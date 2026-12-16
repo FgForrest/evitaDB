@@ -22,9 +22,9 @@ Usage:
             HEAD and origin/dev, falling back to dev)
     --repo  repository root (default: current working directory)
 
-Exit code is 0 when no problems are found, 1 otherwise. The report lists every registered
-class with its UID at each ref and a verdict; the FINDINGS section enumerates only the
-problems.
+Exit code is 0 when no problems are found, 1 for findings, and 2 for baseline or argument
+errors. The report lists every registered class with its UID at each ref and a verdict.
+The FINDINGS section enumerates only the problems.
 """
 import argparse
 import os
@@ -91,17 +91,18 @@ def sh(args, repo):
 
 
 def detect_prev_release(repo):
-    out = sh(["git", "branch", "-a", "--list", "*release_*"], repo).stdout
+    out = sh(["git", "branch", "-a", "--list", "*release_*", "--format=%(refname)"], repo).stdout
     branches = []
-    for line in out.splitlines():
-        name = line.strip().lstrip("* ").replace("remotes/origin/", "")
+    for ref in out.splitlines():
+        is_local = ref.startswith("refs/heads/")
+        prefix = "refs/heads/" if is_local else "refs/remotes/"
+        name = ref[len(prefix):]
         m = re.search(r"release_(\d{4})-(\d+)", name)
         if m:
-            branches.append(((int(m.group(1)), int(m.group(2))), name))
+            branches.append((int(m.group(1)), int(m.group(2)), is_local, name))
     if not branches:
         return None
-    branches.sort()
-    return branches[-1][1]
+    return max(branches)[-1]
 
 
 def detect_fork(repo):
@@ -202,7 +203,7 @@ def uid_at(path, ref, repo):
 
 
 def serializer_changed(serializer_cls, compare_ref, explicit, wildcards, paths, idx, repo):
-    """True if the current serializer code differs from the fork/prev ref (i.e. this branch
+    """True if the current serializer code differs from the fork ref (i.e. this branch
     changed it). Comments and whitespace are ignored, so a JavaDoc edit is not a change.
     Dated snapshot serializers (_YYYY_M) are never 'current'."""
     if re.search(r"_20\d{2}_\d+$", serializer_cls):
@@ -272,11 +273,18 @@ def main():
     args = ap.parse_args()
     repo = os.path.abspath(args.repo)
 
-    prev = args.prev or detect_prev_release(repo)
-    fork = args.fork or detect_fork(repo)
-    if not prev:
+    prev = args.prev if args.prev is not None else detect_prev_release(repo)
+    fork = args.fork if args.fork is not None else detect_fork(repo)
+    if prev is None:
         print("ERROR: could not detect a previous release ref; pass --prev", file=sys.stderr)
         return 2
+    if fork is None:
+        print("ERROR: could not detect a fork ref from origin/dev or dev; pass --fork", file=sys.stderr)
+        return 2
+    for label, ref in (("previous release", prev), ("fork", fork)):
+        if sh(["git", "rev-parse", "--verify", "-q", "--end-of-options", f"{ref}^{{commit}}"], repo).returncode:
+            print(f"ERROR: {label} ref {ref!r} does not resolve to a commit", file=sys.stderr)
+            return 2
     print(f"repo : {repo}")
     print(f"prev : {prev}   (previously released)")
     print(f"fork : {fork}   (dev fork point / orphan anchor)")
@@ -299,12 +307,11 @@ def main():
     header = f"{'CLASS':<52} {'configurer':<34} {'prev':>21} {'fork':>21} {'cur':>21}  verdict"
     print(header)
     print("-" * len(header))
-    compare_ref = fork or prev
     for reg in regs:
         cls = reg["cls"]
         path, confident = resolve_path(cls, reg["explicit"], reg["wildcards"], paths, idx)
         prev_uid, prev_ex = uid_at(path, prev, repo)
-        fork_uid, fork_ex = uid_at(path, fork, repo) if fork else (None, False)
+        fork_uid, fork_ex = uid_at(path, fork, repo)
         cur_uid, cur_ex = uid_at(path, None, repo)
         keys = set(reg["bwc"])
 
@@ -316,7 +323,7 @@ def main():
         missing = required - keys
 
         ser_changed = serializer_changed(
-            reg["serializer"], compare_ref, reg["explicit"], reg["wildcards"], paths, idx, repo)
+            reg["serializer"], fork, reg["explicit"], reg["wildcards"], paths, idx, repo)
         silent = ser_changed and cur_uid is not None and cur_uid == prev_uid  # limb 2
 
         # A registered class the tool cannot pin to a serialVersionUID is a *blocking* condition:

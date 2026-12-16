@@ -56,21 +56,6 @@ public interface GrpcSetAttributeSchemaFilterableMutationOrBuilder extends
    * When attribute is filterable, it is possible to filter entities by this attribute. Do not mark attribute
    * as filterable unless you know that you'll search entities by this attribute. Each filterable attribute occupies
    * (memory/disk) space in the form of index.
-   * Deprecated since 2024.12 - deprecated in favor of `filterableInScopes`
-   * </pre>
-   *
-   * <code>bool filterable = 2 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation.filterable is deprecated.
-   *     See GrpcAttributeSchemaMutations.proto;l=225
-   * @return The filterable.
-   */
-  @java.lang.Deprecated boolean getFilterable();
-
-  /**
-   * <pre>
-   * When attribute is filterable, it is possible to filter entities by this attribute. Do not mark attribute
-   * as filterable unless you know that you'll search entities by this attribute. Each filterable attribute occupies
-   * (memory/disk) space in the form of index.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope filterableInScopes = 3;</code>

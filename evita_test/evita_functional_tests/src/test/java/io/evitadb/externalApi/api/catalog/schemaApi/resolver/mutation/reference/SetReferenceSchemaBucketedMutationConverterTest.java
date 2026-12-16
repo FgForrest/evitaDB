@@ -42,6 +42,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
 
@@ -291,8 +292,8 @@ class SetReferenceSchemaBucketedMutationConverterTest {
 			SetReferenceSchemaBucketedMutationDescriptor.BUCKETED_IN_SCOPES.name()
 		);
 		//noinspection unchecked
-		final java.util.List<Map<String, Object>> bucketedList =
-			(java.util.List<Map<String, Object>>) serializedMutation.get(
+		final List<Map<String, Object>> bucketedList =
+			(List<Map<String, Object>>) serializedMutation.get(
 				SetReferenceSchemaBucketedMutationDescriptor.BUCKETED_IN_SCOPES.name()
 			);
 		assertEquals(1, bucketedList.size());
@@ -362,8 +363,8 @@ class SetReferenceSchemaBucketedMutationConverterTest {
 
 		assertNotNull(serializedMutation);
 		//noinspection unchecked
-		final java.util.List<Map<String, Object>> bucketedList =
-			(java.util.List<Map<String, Object>>) serializedMutation.get(
+		final List<Map<String, Object>> bucketedList =
+			(List<Map<String, Object>>) serializedMutation.get(
 				SetReferenceSchemaBucketedMutationDescriptor.BUCKETED_IN_SCOPES.name()
 			);
 		assertEquals(1, bucketedList.size());

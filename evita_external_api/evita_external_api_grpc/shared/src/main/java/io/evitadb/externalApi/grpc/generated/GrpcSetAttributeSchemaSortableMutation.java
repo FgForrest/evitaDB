@@ -29,7 +29,7 @@ package io.evitadb.externalApi.grpc.generated;
 
 /**
  * <pre>
- * Mutation is responsible for setting value to a `AttributeSchema.sortable` in `EntitySchema`.
+ * Sets the scopes in which the attribute is sortable.
  * Mutation can be used for altering also the existing `AttributeSchema` or `GlobalAttributeSchema` alone.
  * </pre>
  *
@@ -114,26 +114,6 @@ private static final long serialVersionUID = 0L;
     } else {
       return (com.google.protobuf.ByteString) ref;
     }
-  }
-
-  public static final int SORTABLE_FIELD_NUMBER = 2;
-  private boolean sortable_ = false;
-  /**
-   * <pre>
-   * When attribute is sortable, it is possible to sort entities by this attribute. Do not mark attribute
-   * as sortable unless you know that you'll sort entities along this attribute. Each sortable attribute occupies
-   * (memory/disk) space in the form of index.
-   * Deprecated since 2024.12 - deprecated in favor of `sortableInScopes`
-   * </pre>
-   *
-   * <code>bool sortable = 2 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation.sortable is deprecated.
-   *     See GrpcAttributeSchemaMutations.proto;l=318
-   * @return The sortable.
-   */
-  @java.lang.Override
-  @java.lang.Deprecated public boolean getSortable() {
-    return sortable_;
   }
 
   public static final int SORTABLEINSCOPES_FIELD_NUMBER = 3;
@@ -242,9 +222,6 @@ private static final long serialVersionUID = 0L;
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(name_)) {
       com.google.protobuf.GeneratedMessageV3.writeString(output, 1, name_);
     }
-    if (sortable_ != false) {
-      output.writeBool(2, sortable_);
-    }
     if (getSortableInScopesList().size() > 0) {
       output.writeUInt32NoTag(26);
       output.writeUInt32NoTag(sortableInScopesMemoizedSerializedSize);
@@ -263,10 +240,6 @@ private static final long serialVersionUID = 0L;
     size = 0;
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(name_)) {
       size += com.google.protobuf.GeneratedMessageV3.computeStringSize(1, name_);
-    }
-    if (sortable_ != false) {
-      size += com.google.protobuf.CodedOutputStream
-        .computeBoolSize(2, sortable_);
     }
     {
       int dataSize = 0;
@@ -297,8 +270,6 @@ private static final long serialVersionUID = 0L;
 
     if (!getName()
         .equals(other.getName())) return false;
-    if (getSortable()
-        != other.getSortable()) return false;
     if (!sortableInScopes_.equals(other.sortableInScopes_)) return false;
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
@@ -313,9 +284,6 @@ private static final long serialVersionUID = 0L;
     hash = (19 * hash) + getDescriptor().hashCode();
     hash = (37 * hash) + NAME_FIELD_NUMBER;
     hash = (53 * hash) + getName().hashCode();
-    hash = (37 * hash) + SORTABLE_FIELD_NUMBER;
-    hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
-        getSortable());
     if (getSortableInScopesCount() > 0) {
       hash = (37 * hash) + SORTABLEINSCOPES_FIELD_NUMBER;
       hash = (53 * hash) + sortableInScopes_.hashCode();
@@ -419,7 +387,7 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Mutation is responsible for setting value to a `AttributeSchema.sortable` in `EntitySchema`.
+   * Sets the scopes in which the attribute is sortable.
    * Mutation can be used for altering also the existing `AttributeSchema` or `GlobalAttributeSchema` alone.
    * </pre>
    *
@@ -457,9 +425,8 @@ private static final long serialVersionUID = 0L;
       super.clear();
       bitField0_ = 0;
       name_ = "";
-      sortable_ = false;
       sortableInScopes_ = java.util.Collections.emptyList();
-      bitField0_ = (bitField0_ & ~0x00000004);
+      bitField0_ = (bitField0_ & ~0x00000002);
       return this;
     }
 
@@ -493,9 +460,9 @@ private static final long serialVersionUID = 0L;
     }
 
     private void buildPartialRepeatedFields(io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation result) {
-      if (((bitField0_ & 0x00000004) != 0)) {
+      if (((bitField0_ & 0x00000002) != 0)) {
         sortableInScopes_ = java.util.Collections.unmodifiableList(sortableInScopes_);
-        bitField0_ = (bitField0_ & ~0x00000004);
+        bitField0_ = (bitField0_ & ~0x00000002);
       }
       result.sortableInScopes_ = sortableInScopes_;
     }
@@ -504,9 +471,6 @@ private static final long serialVersionUID = 0L;
       int from_bitField0_ = bitField0_;
       if (((from_bitField0_ & 0x00000001) != 0)) {
         result.name_ = name_;
-      }
-      if (((from_bitField0_ & 0x00000002) != 0)) {
-        result.sortable_ = sortable_;
       }
     }
 
@@ -559,13 +523,10 @@ private static final long serialVersionUID = 0L;
         bitField0_ |= 0x00000001;
         onChanged();
       }
-      if (other.getSortable() != false) {
-        setSortable(other.getSortable());
-      }
       if (!other.sortableInScopes_.isEmpty()) {
         if (sortableInScopes_.isEmpty()) {
           sortableInScopes_ = other.sortableInScopes_;
-          bitField0_ = (bitField0_ & ~0x00000004);
+          bitField0_ = (bitField0_ & ~0x00000002);
         } else {
           ensureSortableInScopesIsMutable();
           sortableInScopes_.addAll(other.sortableInScopes_);
@@ -603,11 +564,6 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00000001;
               break;
             } // case 10
-            case 16: {
-              sortable_ = input.readBool();
-              bitField0_ |= 0x00000002;
-              break;
-            } // case 16
             case 24: {
               int tmpRaw = input.readEnum();
               ensureSortableInScopesIsMutable();
@@ -734,71 +690,12 @@ private static final long serialVersionUID = 0L;
       return this;
     }
 
-    private boolean sortable_ ;
-    /**
-     * <pre>
-     * When attribute is sortable, it is possible to sort entities by this attribute. Do not mark attribute
-     * as sortable unless you know that you'll sort entities along this attribute. Each sortable attribute occupies
-     * (memory/disk) space in the form of index.
-     * Deprecated since 2024.12 - deprecated in favor of `sortableInScopes`
-     * </pre>
-     *
-     * <code>bool sortable = 2 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation.sortable is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=318
-     * @return The sortable.
-     */
-    @java.lang.Override
-    @java.lang.Deprecated public boolean getSortable() {
-      return sortable_;
-    }
-    /**
-     * <pre>
-     * When attribute is sortable, it is possible to sort entities by this attribute. Do not mark attribute
-     * as sortable unless you know that you'll sort entities along this attribute. Each sortable attribute occupies
-     * (memory/disk) space in the form of index.
-     * Deprecated since 2024.12 - deprecated in favor of `sortableInScopes`
-     * </pre>
-     *
-     * <code>bool sortable = 2 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation.sortable is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=318
-     * @param value The sortable to set.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder setSortable(boolean value) {
-
-      sortable_ = value;
-      bitField0_ |= 0x00000002;
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * When attribute is sortable, it is possible to sort entities by this attribute. Do not mark attribute
-     * as sortable unless you know that you'll sort entities along this attribute. Each sortable attribute occupies
-     * (memory/disk) space in the form of index.
-     * Deprecated since 2024.12 - deprecated in favor of `sortableInScopes`
-     * </pre>
-     *
-     * <code>bool sortable = 2 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation.sortable is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=318
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder clearSortable() {
-      bitField0_ = (bitField0_ & ~0x00000002);
-      sortable_ = false;
-      onChanged();
-      return this;
-    }
-
     private java.util.List<java.lang.Integer> sortableInScopes_ =
       java.util.Collections.emptyList();
     private void ensureSortableInScopesIsMutable() {
-      if (!((bitField0_ & 0x00000004) != 0)) {
+      if (!((bitField0_ & 0x00000002) != 0)) {
         sortableInScopes_ = new java.util.ArrayList<java.lang.Integer>(sortableInScopes_);
-        bitField0_ |= 0x00000004;
+        bitField0_ |= 0x00000002;
       }
     }
     /**
@@ -916,7 +813,7 @@ private static final long serialVersionUID = 0L;
      */
     public Builder clearSortableInScopes() {
       sortableInScopes_ = java.util.Collections.emptyList();
-      bitField0_ = (bitField0_ & ~0x00000004);
+      bitField0_ = (bitField0_ & ~0x00000002);
       onChanged();
       return this;
     }

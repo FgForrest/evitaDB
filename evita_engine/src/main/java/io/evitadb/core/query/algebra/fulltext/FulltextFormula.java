@@ -25,7 +25,10 @@ package io.evitadb.core.query.algebra.fulltext;
 
 import io.evitadb.core.query.algebra.AbstractFormula;
 import io.evitadb.core.query.algebra.Formula;
-import io.evitadb.core.query.algebra.NonCacheableFormula;
+import io.evitadb.core.query.algebra.identity.IdentityExempt;
+import io.evitadb.core.query.algebra.identity.IdentityRecord;
+import io.evitadb.core.query.algebra.identity.IdentityToken;
+import io.evitadb.core.query.algebra.identity.KeyAccumulator;
 import io.evitadb.index.bPlusTree.ImpactView;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
@@ -36,7 +39,6 @@ import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Expansion;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Result;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.utils.Assert;
-import net.openhft.hashing.LongHashFunction;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -65,13 +67,11 @@ import java.util.Comparator;
  * too, below the candidates containing more, and only one containing none is left out. A token counts once however
  * many of its terms hit a candidate, whichever field they came from.
  *
- * ## Why it is never cached
+ * ## Result identity
  *
- * The formula implements {@link NonCacheableFormula}, which keeps it and every formula above it out of the result
- * cache. A cached sub-tree is flattened into a bitmap and the flattened form would keep the match set but drop the
- * terms and impacts the scores are computed from, so relevance would silently stop ordering anything on a cache
- * hit. Caching a fulltext result means a flattened form that carries the scores, as the price formulas' flattened
- * forms carry their price records.
+ * The identity is bound to this formula instance. Its expanded terms own the posting lists and aligned impacts that
+ * determine both membership and scores. The result cache cannot restore this scoring state, and copying the lists
+ * to make a detached key would make planning proportional to the number of postings.
  *
  * The terms are read, never copied or written: the posting lists and impact views are the dictionary's own read-only
  * views, so the index must not be written while the formula is in use - which the transactional snapshot a query
@@ -79,19 +79,21 @@ import java.util.Comparator;
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
-public class FulltextFormula extends AbstractFormula implements NonCacheableFormula, FulltextScoreAccessor {
+public class FulltextFormula extends AbstractFormula implements FulltextScoreAccessor {
 	/**
-	 * Unique identifier of this formula used in {@link AbstractFormula#getClassId()} for hash computation.
+	 * Unique identifier of this formula used in {@link AbstractFormula#getClassId()} as the identity discriminator.
 	 */
 	private static final long CLASS_ID = 3355763462417010376L;
 	/**
 	 * The query tokens, each as the terms it expanded into.
 	 */
+	@IdentityExempt(IdentityExempt.Reason.DECOMPOSED)
 	@Nonnull private final ExpandedTerm[][] tokens;
 	/**
 	 * The tokens in the shape the scorer reads, built on the first scoring request. Not synchronised, like the memos
 	 * of {@link AbstractFormula}: a formula is evaluated by the one thread running its query.
 	 */
+	@IdentityExempt(IdentityExempt.Reason.STATE)
 	@Nullable private Expansion[][] memoizedExpansions;
 
 	/**
@@ -230,41 +232,28 @@ public class FulltextFormula extends AbstractFormula implements NonCacheableForm
 		return getEstimatedCostInternal();
 	}
 
+	/** Binds the complete expanded query and its scoring inputs to this formula instance. */
 	@Nonnull
 	@Override
-	protected long[] gatherBitmapIdsInternal() {
-		int termCount = 0;
-		for (final ExpandedTerm[] token : this.tokens) {
-			termCount += token.length;
-		}
-		final long[] result = new long[termCount];
-		int index = 0;
-		for (final ExpandedTerm[] token : this.tokens) {
-			for (final ExpandedTerm term : token) {
-				result[index++] = bitmapIdentityToken(term.postings(), HASH_FUNCTION);
-			}
-		}
-		return result;
+	protected IdentityRecord identity() {
+		return new Identity(IdentityToken.OPAQUE);
 	}
 
-	@Override
-	protected long includeAdditionalHash(@Nonnull LongHashFunction hashFunction) {
-		// neither the order of the tokens nor the order of a token's terms changes the match set or the scores, so
-		// both levels are hashed order-independently; the distance is included because it changes the scores
-		final long[] tokenHashes = new long[this.tokens.length];
-		for (int i = 0; i < this.tokens.length; i++) {
-			final ExpandedTerm[] token = this.tokens[i];
-			final long[] termHashes = new long[token.length];
-			for (int j = 0; j < token.length; j++) {
-				termHashes[j] = hashFunction.hashLongs(
-					new long[]{bitmapIdentityToken(token[j].postings(), hashFunction), token[j].distance()}
-				);
-			}
-			Arrays.sort(termHashes);
-			tokenHashes[i] = hashFunction.hashLongs(termHashes);
+	/**
+	 * Instance-local identity for the expanded query and its scoring inputs.
+	 *
+	 * @param expansions instance-local token covering the ordered terms, posting lists and impacts
+	 */
+	public record Identity(@Nonnull IdentityToken expansions) implements IdentityRecord {
+		@Override
+		public long classId() {
+			return CLASS_ID;
 		}
-		Arrays.sort(tokenHashes);
-		return hashFunction.hashLongs(tokenHashes);
+
+		@Override
+		public void describeTo(@Nonnull KeyAccumulator accumulator) {
+			accumulator.add(this.expansions);
+		}
 	}
 
 	@Override

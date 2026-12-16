@@ -232,16 +232,6 @@ public record EvitaClientConfiguration(
 	}
 
 	/**
-	 * @return Path to the server certificate.
-	 * @deprecated Use {@link #tls()} and {@link ClientTlsOptions#serverCertificatePath()} instead.
-	 */
-	@Deprecated(since = "2024.11", forRemoval = true)
-	@Nullable
-	public Path rootCaCertificatePath() {
-		return this.tls.serverCertificatePath();
-	}
-
-	/**
 	 * @return Path to the client certificate file.
 	 * @deprecated Use {@link #tls()} and {@link ClientTlsOptions#certificateFileName()} instead.
 	 */
@@ -522,20 +512,6 @@ public record EvitaClientConfiguration(
 		}
 
 		/**
-		 * This setting was renamed to {@link #serverCertificatePath(Path)}.
-		 *
-		 * @deprecated Use {@link #tls(ClientTlsOptions)} instead.
-		 * @param rootCaCertificatePath Path to the server certificate.
-		 * @return Builder instance for chaining.
-		 */
-		@Deprecated(since = "2025.1", forRemoval = true)
-		@Nonnull
-		public EvitaClientConfiguration.Builder rootCaCertificatePath(@Nonnull Path rootCaCertificatePath) {
-			this.tlsBuilder.serverCertificatePath(rootCaCertificatePath);
-			return this;
-		}
-
-		/**
 		 * @deprecated Use {@link #tls(ClientTlsOptions)} instead.
 		 */
 		@Deprecated(since = "2026.1", forRemoval = true)
@@ -624,17 +600,6 @@ public record EvitaClientConfiguration(
 		) {
 			this.reflectionCachingBehaviour = reflectionCachingBehaviour;
 			return this;
-		}
-
-		/**
-		 * Renamed to {@link #timeout(long, TimeUnit)}.
-		 *
-		 * @deprecated Use {@link #timeouts(ClientTimeoutOptions)} instead.
-		 */
-		@Deprecated(since = "2024.11", forRemoval = true)
-		@Nonnull
-		public EvitaClientConfiguration.Builder timeoutUnit(long timeout, @Nonnull TimeUnit unit) {
-			return timeout(timeout, unit);
 		}
 
 		/**

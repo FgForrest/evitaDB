@@ -505,72 +505,72 @@ public final class GrpcEvitaDataTypes {
       "C\n\005trait\030\016 \003(\01624.io.evitadb.externalApi." +
       "grpc.generated.GrpcTaskTrait\022J\n\007created\030" +
       "\017 \001(\01329.io.evitadb.externalApi.grpc.gene" +
-      "rated.GrpcOffsetDateTimeB\010\n\006result\"\302\003\n\025G" +
+      "rated.GrpcOffsetDateTimeB\010\n\006result\"\274\003\n\025G" +
       "rpcCatalogStatistics\022B\n\tcatalogId\030\001 \001(\0132" +
       "/.io.evitadb.externalApi.grpc.generated." +
-      "GrpcUuid\022\023\n\013catalogName\030\002 \001(\t\022\025\n\tcorrupt" +
-      "ed\030\003 \001(\010B\002\030\001\022M\n\014catalogState\030\004 \001(\01627.io." +
-      "evitadb.externalApi.grpc.generated.GrpcC" +
-      "atalogState\022\026\n\016catalogVersion\030\005 \001(\003\022\024\n\014t" +
-      "otalRecords\030\006 \001(\003\022\022\n\nindexCount\030\007 \001(\003\022\031\n" +
-      "\021sizeOnDiskInBytes\030\010 \001(\003\022i\n\032entityCollec" +
-      "tionStatistics\030\t \003(\0132E.io.evitadb.extern" +
-      "alApi.grpc.generated.GrpcEntityCollectio" +
-      "nStatistics\022\020\n\010readOnly\030\n \001(\010\022\020\n\010unusabl" +
-      "e\030\013 \001(\010\"y\n\036GrpcEntityCollectionStatistic" +
-      "s\022\022\n\nentityType\030\001 \001(\t\022\024\n\014totalRecords\030\002 " +
-      "\001(\005\022\022\n\nindexCount\030\003 \001(\005\022\031\n\021sizeOnDiskInB" +
-      "ytes\030\004 \001(\003\"v\n\017GrpcNameVariant\022U\n\020namingC" +
-      "onvention\030\001 \001(\0162;.io.evitadb.externalApi" +
-      ".grpc.generated.GrpcNamingConvention\022\014\n\004" +
-      "name\030\002 \001(\t\"\306\001\n!GrpcScopedAttributeUnique" +
-      "nessType\022E\n\005scope\030\001 \001(\01626.io.evitadb.ext" +
-      "ernalApi.grpc.generated.GrpcEntityScope\022" +
-      "Z\n\016uniquenessType\030\002 \001(\0162B.io.evitadb.ext" +
-      "ernalApi.grpc.generated.GrpcAttributeUni" +
-      "quenessType\"\322\001\n\'GrpcScopedGlobalAttribut" +
-      "eUniquenessType\022E\n\005scope\030\001 \001(\01626.io.evit" +
-      "adb.externalApi.grpc.generated.GrpcEntit" +
-      "yScope\022`\n\016uniquenessType\030\002 \001(\0162H.io.evit" +
-      "adb.externalApi.grpc.generated.GrpcGloba" +
-      "lAttributeUniquenessType\"\313\001\n%GrpcScopedA" +
-      "ttributeFilterAccelerators\022E\n\005scope\030\001 \001(" +
-      "\01626.io.evitadb.externalApi.grpc.generate" +
-      "d.GrpcEntityScope\022[\n\014accelerators\030\002 \003(\0162" +
-      "E.io.evitadb.externalApi.grpc.generated." +
-      "GrpcAttributeFilterAccelerator\"\267\001\n\034GrpcS" +
-      "copedReferenceIndexType\022E\n\005scope\030\001 \001(\01626" +
-      ".io.evitadb.externalApi.grpc.generated.G" +
-      "rpcEntityScope\022P\n\tindexType\030\002 \001(\0162=.io.e" +
-      "vitadb.externalApi.grpc.generated.GrpcRe" +
-      "ferenceIndexType\"\317\001\n$GrpcScopedReference" +
-      "IndexedComponents\022E\n\005scope\030\001 \001(\01626.io.ev" +
-      "itadb.externalApi.grpc.generated.GrpcEnt" +
-      "ityScope\022`\n\021indexedComponents\030\002 \003(\0162E.io" +
-      ".evitadb.externalApi.grpc.generated.Grpc" +
-      "ReferenceIndexedComponents\"\225\001\n\032GrpcScope" +
-      "dFacetedPartially\022E\n\005scope\030\001 \001(\01626.io.ev" +
-      "itadb.externalApi.grpc.generated.GrpcEnt" +
-      "ityScope\0220\n\nexpression\030\002 \001(\0132\034.google.pr" +
-      "otobuf.StringValue\"\274\002\n\"GrpcScopedHistogr" +
-      "amIndexDefinition\022E\n\005scope\030\001 \001(\01626.io.ev" +
-      "itadb.externalApi.grpc.generated.GrpcEnt" +
-      "ityScope\022\026\n\016nameOfTheIndex\030\002 \001(\t\022L\n\014name" +
-      "Variants\030\003 \003(\01326.io.evitadb.externalApi." +
-      "grpc.generated.GrpcNameVariant\0225\n\017valueE" +
-      "xpression\030\004 \001(\0132\034.google.protobuf.String" +
-      "Value\0222\n\014assignedWhen\030\005 \001(\0132\034.google.pro" +
-      "tobuf.StringValue\"\226\001\n\033GrpcScopedBucketed" +
-      "Partially\022E\n\005scope\030\001 \001(\01626.io.evitadb.ex" +
+      "GrpcUuid\022\023\n\013catalogName\030\002 \001(\t\022M\n\014catalog" +
+      "State\030\004 \001(\01627.io.evitadb.externalApi.grp" +
+      "c.generated.GrpcCatalogState\022\026\n\016catalogV" +
+      "ersion\030\005 \001(\003\022\024\n\014totalRecords\030\006 \001(\003\022\022\n\nin" +
+      "dexCount\030\007 \001(\003\022\031\n\021sizeOnDiskInBytes\030\010 \001(" +
+      "\003\022i\n\032entityCollectionStatistics\030\t \003(\0132E." +
+      "io.evitadb.externalApi.grpc.generated.Gr" +
+      "pcEntityCollectionStatistics\022\020\n\010readOnly" +
+      "\030\n \001(\010\022\020\n\010unusable\030\013 \001(\010J\004\010\003\020\004R\tcorrupte" +
+      "d\"y\n\036GrpcEntityCollectionStatistics\022\022\n\ne" +
+      "ntityType\030\001 \001(\t\022\024\n\014totalRecords\030\002 \001(\005\022\022\n" +
+      "\nindexCount\030\003 \001(\005\022\031\n\021sizeOnDiskInBytes\030\004" +
+      " \001(\003\"v\n\017GrpcNameVariant\022U\n\020namingConvent" +
+      "ion\030\001 \001(\0162;.io.evitadb.externalApi.grpc." +
+      "generated.GrpcNamingConvention\022\014\n\004name\030\002" +
+      " \001(\t\"\306\001\n!GrpcScopedAttributeUniquenessTy" +
+      "pe\022E\n\005scope\030\001 \001(\01626.io.evitadb.externalA" +
+      "pi.grpc.generated.GrpcEntityScope\022Z\n\016uni" +
+      "quenessType\030\002 \001(\0162B.io.evitadb.externalA" +
+      "pi.grpc.generated.GrpcAttributeUniquenes" +
+      "sType\"\322\001\n\'GrpcScopedGlobalAttributeUniqu" +
+      "enessType\022E\n\005scope\030\001 \001(\01626.io.evitadb.ex" +
       "ternalApi.grpc.generated.GrpcEntityScope" +
-      "\0220\n\nexpression\030\002 \001(\0132\034.google.protobuf.S" +
-      "tringValue\"\347\001\n\020GrpcAnalysisStep\022\014\n\004step\030" +
-      "\001 \001(\t\022[\n\nparameters\030\002 \003(\0132G.io.evitadb.e" +
-      "xternalApi.grpc.generated.GrpcAnalysisSt" +
-      "ep.ParametersEntry\032h\n\017ParametersEntry\022\013\n" +
-      "\003key\030\001 \001(\t\022D\n\005value\030\002 \001(\01325.io.evitadb.e" +
-      "xternalApi.grpc.generated.GrpcEvitaValue" +
-      ":\0028\001B\014P\001\252\002\007EvitaDBb\006proto3"
+      "\022`\n\016uniquenessType\030\002 \001(\0162H.io.evitadb.ex" +
+      "ternalApi.grpc.generated.GrpcGlobalAttri" +
+      "buteUniquenessType\"\313\001\n%GrpcScopedAttribu" +
+      "teFilterAccelerators\022E\n\005scope\030\001 \001(\01626.io" +
+      ".evitadb.externalApi.grpc.generated.Grpc" +
+      "EntityScope\022[\n\014accelerators\030\002 \003(\0162E.io.e" +
+      "vitadb.externalApi.grpc.generated.GrpcAt" +
+      "tributeFilterAccelerator\"\267\001\n\034GrpcScopedR" +
+      "eferenceIndexType\022E\n\005scope\030\001 \001(\01626.io.ev" +
+      "itadb.externalApi.grpc.generated.GrpcEnt" +
+      "ityScope\022P\n\tindexType\030\002 \001(\0162=.io.evitadb" +
+      ".externalApi.grpc.generated.GrpcReferenc" +
+      "eIndexType\"\317\001\n$GrpcScopedReferenceIndexe" +
+      "dComponents\022E\n\005scope\030\001 \001(\01626.io.evitadb." +
+      "externalApi.grpc.generated.GrpcEntitySco" +
+      "pe\022`\n\021indexedComponents\030\002 \003(\0162E.io.evita" +
+      "db.externalApi.grpc.generated.GrpcRefere" +
+      "nceIndexedComponents\"\225\001\n\032GrpcScopedFacet" +
+      "edPartially\022E\n\005scope\030\001 \001(\01626.io.evitadb." +
+      "externalApi.grpc.generated.GrpcEntitySco" +
+      "pe\0220\n\nexpression\030\002 \001(\0132\034.google.protobuf" +
+      ".StringValue\"\274\002\n\"GrpcScopedHistogramInde" +
+      "xDefinition\022E\n\005scope\030\001 \001(\01626.io.evitadb." +
+      "externalApi.grpc.generated.GrpcEntitySco" +
+      "pe\022\026\n\016nameOfTheIndex\030\002 \001(\t\022L\n\014nameVarian" +
+      "ts\030\003 \003(\01326.io.evitadb.externalApi.grpc.g" +
+      "enerated.GrpcNameVariant\0225\n\017valueExpress" +
+      "ion\030\004 \001(\0132\034.google.protobuf.StringValue\022" +
+      "2\n\014assignedWhen\030\005 \001(\0132\034.google.protobuf." +
+      "StringValue\"\226\001\n\033GrpcScopedBucketedPartia" +
+      "lly\022E\n\005scope\030\001 \001(\01626.io.evitadb.external" +
+      "Api.grpc.generated.GrpcEntityScope\0220\n\nex" +
+      "pression\030\002 \001(\0132\034.google.protobuf.StringV" +
+      "alue\"\347\001\n\020GrpcAnalysisStep\022\014\n\004step\030\001 \001(\t\022" +
+      "[\n\nparameters\030\002 \003(\0132G.io.evitadb.externa" +
+      "lApi.grpc.generated.GrpcAnalysisStep.Par" +
+      "ametersEntry\032h\n\017ParametersEntry\022\013\n\003key\030\001" +
+      " \001(\t\022D\n\005value\030\002 \001(\01325.io.evitadb.externa" +
+      "lApi.grpc.generated.GrpcEvitaValue:\0028\001B\014" +
+      "P\001\252\002\007EvitaDBb\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -830,7 +830,7 @@ public final class GrpcEvitaDataTypes {
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcCatalogStatistics_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcCatalogStatistics_descriptor,
-        new java.lang.String[] { "CatalogId", "CatalogName", "Corrupted", "CatalogState", "CatalogVersion", "TotalRecords", "IndexCount", "SizeOnDiskInBytes", "EntityCollectionStatistics", "ReadOnly", "Unusable", });
+        new java.lang.String[] { "CatalogId", "CatalogName", "CatalogState", "CatalogVersion", "TotalRecords", "IndexCount", "SizeOnDiskInBytes", "EntityCollectionStatistics", "ReadOnly", "Unusable", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcEntityCollectionStatistics_descriptor =
       getDescriptor().getMessageTypes().get(41);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcEntityCollectionStatistics_fieldAccessorTable = new

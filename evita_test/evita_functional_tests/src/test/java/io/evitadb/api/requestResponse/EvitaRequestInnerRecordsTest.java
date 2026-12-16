@@ -23,6 +23,7 @@
 
 package io.evitadb.api.requestResponse;
 
+import io.evitadb.api.query.QueryConstraints;
 import io.evitadb.api.requestResponse.EvitaRequest.AttributeRequest;
 import io.evitadb.api.requestResponse.EvitaRequest.ReferenceContentKey;
 import io.evitadb.api.requestResponse.EvitaRequest.RequirementContext;
@@ -138,7 +139,7 @@ class EvitaRequestInnerRecordsTest {
 				new RequirementContext(
 					ManagedReferencesBehaviour.ANY,
 					null,
-					io.evitadb.api.query.QueryConstraints
+					QueryConstraints
 						.entityFetch(),
 					null, null, null,
 					NoTransformer.INSTANCE

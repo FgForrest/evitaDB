@@ -171,9 +171,9 @@ import static io.evitadb.utils.Assert.isPremiseValid;
  * **Reduced-index membership maintenance** — `recordOwnerEnteredReducedIndex`,
  * `recordOwnerLeftReducedIndex`, `isReducedIndexMembershipUnmaintained`, `seedFromAdvertisedIndexes`,
  * `hasReducedIndexMembership`: keep the reverse lookup that the cross-entity conditional-facet trigger and
- * reference index selection consult ({@link io.evitadb.index.membership.ReducedIndexMembership}) in step with
+ * reference index selection consult ({@link ReducedIndexMembership}) in step with
  * the reduced indexes the lifecycle operations above have just changed. Both boundaries are gated on
- * {@link io.evitadb.index.membership.ReducedIndexMembership#isMaintainedFor}, so a reference that advertises no
+ * {@link ReducedIndexMembership#isMaintainedFor}, so a reference that advertises no
  * reduced index pays a single set test here and nothing else.
  *
  * ## Thread safety
@@ -1468,6 +1468,62 @@ public interface ReferenceIndexMutator {
 	}
 
 	/**
+	 * Withdraws a surplus row from a partition shared by forbidden duplicates. The type index counts rows.
+	 * The partition counts owners, so its owner, replicated entity data and other facets must stay in place.
+	 *
+	 * @param owner primary key of the entity being repaired
+	 * @param schema reference schema forbidding duplicates
+	 * @param executor current index writer
+	 * @param typeIndex reference type index tracking the partition
+	 * @param partition partition shared by the removed row and its surviving siblings
+	 * @param key exact key of the removed row
+	 * @param factory supplier of the stored row's attribute values
+	 * @param survivors remaining live rows to the same target
+	 * @param removeFacet whether the removed row was the last one in its facet group
+	 */
+	static void removeSurplusReference(
+		int owner,
+		@Nonnull ReferenceSchemaContract schema,
+		@Nonnull EntityIndexLocalMutationExecutor executor,
+		@Nonnull ReferencedTypeEntityIndex typeIndex,
+		@Nonnull ReferencePartition partition,
+		@Nonnull ReferenceKey key,
+		@Nonnull ExistingDataSupplierFactory factory,
+		@Nonnull List<ReferenceContract> survivors,
+		boolean removeFacet
+	) {
+		final EntitySchema entitySchema = executor.getEntitySchema();
+		unadvertiseFromTypeIndex(
+			entitySchema, schema, executor, typeIndex, partition.getPrimaryKey(), key, key.primaryKey(), factory
+		);
+		if (removeFacet && partition instanceof ReducedEntityIndex index) {
+			removeFacetInIndex(index, schema, key, owner, executor);
+		}
+		final IndexWriteTarget target = toWriteTarget(executor, schema, partition, "removeSurplusReference");
+		final ReferenceSchemaAttributeAndCompoundSchemaProvider provider =
+			new ReferenceSchemaAttributeAndCompoundSchemaProvider(entitySchema, schema);
+		// The representative key would resolve to the first row, which can be the survivor.
+		final ExistingAttributeValueSupplier values = factory.getNormalizedReferenceAttributeValueSupplier(key);
+		values.getAttributeValues().forEach(attribute -> {
+			final int scale = provider.getAttributeSchema(attribute.key().attributeName()).getIndexedDecimalPlaces();
+			final Serializable value = NumberUtils.normalizeForIndexing(
+				Objects.requireNonNull(attribute.value()), scale
+			);
+			for (final ReferenceContract survivor : survivors) {
+				final AttributeValue other = survivor.getAttributeValue(attribute.key()).orElse(null);
+				if (other != null && other.exists() && Objects.deepEquals(
+					NumberUtils.normalizeForIndexing(Objects.requireNonNull(other.value()), scale), value
+				)) {
+					return;
+				}
+			}
+			AttributeIndexMutator.executeAttributeRemoval(
+				executor, schema, provider, values, target, target, attribute.key(), false, false
+			);
+		});
+	}
+
+	/**
 	 * Brings an owner into a partition represented by its registry row only - the virtual arm of the partition-local
 	 * half of a reference insertion. Three cases, by the partition's row:
 	 *
@@ -2177,7 +2233,7 @@ public interface ReferenceIndexMutator {
 	 *
 	 * Resolution is delegated to {@link #forEachUniqueReferenceIndex} so this shares one traversal - including
 	 * its representative-key resolution and its identity dedup of shared
-	 * {@link io.evitadb.index.ReducedGroupEntityIndex} instances - with the synchronous indexing path.
+	 * {@link ReducedGroupEntityIndex} instances - with the synchronous indexing path.
 	 *
 	 * @param executor the mutation executor providing the entity's stored references and index access
 	 * @param scope    the scope whose indexes are collected; must match the executor's own scope
@@ -2305,7 +2361,7 @@ public interface ReferenceIndexMutator {
 	 * @param referenceSchema  the schema of the reference; used to check faceting
 	 * @param referenceKey     identifies the specific referenced entity
 	 * @param executor         the mutation executor; used for reading the existing reference and schema access
-	 * @throws io.evitadb.exception.GenericEvitaInternalError if the stored reference has no non-dropped group assigned
+	 * @throws GenericEvitaInternalError if the stored reference has no non-dropped group assigned
 	 */
 	static void removeFacetGroupInIndex(
 		int entityPrimaryKey,
@@ -3065,7 +3121,7 @@ public interface ReferenceIndexMutator {
 	 * @param locale                      if non-null, restrict the operation to compounds for this locale
 	 * @param existingDataSupplierFactory factory for reading existing attribute values from storage
 	 * @param primaryOp                   the insertion or the removal of the compounds
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the partition is not one of the reference, or the
+	 * @throws GenericEvitaInternalError when the partition is not one of the reference, or the
 	 *                                                         reference's partitions may not be virtual in its scope
 	 *                                                         and the partition is not a released row of its former
 	 *                                                         indexing
@@ -3121,7 +3177,7 @@ public interface ReferenceIndexMutator {
 	 * @param ownerExecutor   the executor writing as the owner
 	 * @param partitionIndex  the empty partition to write the owner into
 	 * @param referenceSchema the reference the partition belongs to, as this collection declares it
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the index is not a partition of the reference, when
+	 * @throws GenericEvitaInternalError when the index is not a partition of the reference, when
 	 *                                                         the reference is not one whose partitions may be
 	 *                                                         virtual in the partition's scope or when the partition
 	 *                                                         already has the owner

@@ -72,7 +72,6 @@ import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.externalApi.grpc.dataType.ComplexDataObjectConverter;
 import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
-import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter.AssociatedDataForm;
 import io.evitadb.externalApi.grpc.generated.*;
 import io.evitadb.externalApi.grpc.generated.GrpcLocalizedAttribute.Builder;
 import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
@@ -80,8 +79,6 @@ import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.Functions;
-import io.evitadb.utils.VersionUtils;
-import io.evitadb.utils.VersionUtils.SemVer;
 import lombok.RequiredArgsConstructor;
 
 import javax.annotation.Nonnull;
@@ -101,7 +98,7 @@ import static java.util.Optional.ofNullable;
 
 /**
  * Class used for building {@link GrpcSealedEntity} from {@link SealedEntity} via
- * {@link #toGrpcSealedEntity(SealedEntity, SemVer)}.
+ * {@link #toGrpcSealedEntity(SealedEntity)}.
  *
  * @author Tomáš Pozler, 2022
  */
@@ -297,7 +294,7 @@ public class EntityConverter {
 			group = new GroupEntityReference(
 				grpcGroupReference.getEntityType(),
 				grpcGroupReference.getPrimaryKey(),
-				grpcGroupReference.hasReferenceVersion() ? grpcGroupReference.getReferenceVersion().getValue() : grpcGroupReference.getVersion(),
+				grpcGroupReference.getReferenceVersion().getValue(),
 				false
 			);
 		} else if (grpcReference.hasGroupReferencedEntity()) {
@@ -344,11 +341,10 @@ public class EntityConverter {
 	 * {@link GrpcReference} and {@link GrpcPrice} and from those builds new instance of {@link GrpcSealedEntity}.
 	 *
 	 * @param entity {@link SealedEntity} to convert
-	 * @param clientVersion version of the client so that the server can adjust the response
 	 * @return new instance of {@link GrpcSealedEntity}
 	 */
 	@Nonnull
-	public static GrpcSealedEntity toGrpcSealedEntity(@Nonnull SealedEntity entity, @Nullable SemVer clientVersion) {
+	public static GrpcSealedEntity toGrpcSealedEntity(@Nonnull SealedEntity entity) {
 		//noinspection ConstantConditions
 		final GrpcSealedEntity.Builder entityBuilder = GrpcSealedEntity.newBuilder()
 			.setEntityType(entity.getType())
@@ -365,11 +361,11 @@ public class EntityConverter {
 				.ifPresent(parent -> {
 					if (parent instanceof EntityReferenceWithParent entityReference) {
 						entityBuilder.setParentReference(
-							toGrpcEntityReferenceWithParent(entityReference, clientVersion)
+							toGrpcEntityReferenceWithParent(entityReference)
 						);
 					} else if (parent instanceof SealedEntity sealedEntity) {
 						entityBuilder.setParentEntity(
-							toGrpcSealedEntity(sealedEntity, clientVersion)
+							toGrpcSealedEntity(sealedEntity)
 						);
 					} else {
 						throw new GenericEvitaInternalError(
@@ -436,7 +432,6 @@ public class EntityConverter {
 		if (referencesRequestedAndFetched) {
 			for (ReferenceContract reference : entity.getReferences()) {
 				final GrpcReference.Builder grpcReferenceBuilder = GrpcReference.newBuilder()
-					.setVersion(reference.version())
 					.setReferenceName(reference.getReferenceName())
 					.setInternalPrimaryKey(reference.getReferenceKey().internalPrimaryKey())
 					.setReferenceCardinality(EvitaEnumConverter.toGrpcCardinality(reference.getReferenceCardinality()))
@@ -456,7 +451,7 @@ public class EntityConverter {
 
 				if (reference.getReferencedEntity().isPresent()) {
 					grpcReferenceBuilder.setReferencedEntity(
-						toGrpcSealedEntity(reference.getReferencedEntity().get(), clientVersion)
+						toGrpcSealedEntity(reference.getReferencedEntity().get())
 					);
 				} else {
 					grpcReferenceBuilder.setReferencedEntityReference(
@@ -464,14 +459,13 @@ public class EntityConverter {
 							.setEntityType(reference.getReferencedEntityType())
 							.setPrimaryKey(reference.getReferencedPrimaryKey())
 							.setReferenceVersion(Int32Value.newBuilder().setValue(reference.version()).build())
-							.setVersion(reference.version())
 							.build()
 					);
 				}
 
 				if (reference.getGroupEntity().isPresent()) {
 					grpcReferenceBuilder.setGroupReferencedEntity(
-						toGrpcSealedEntity(reference.getGroupEntity().get(), clientVersion)
+						toGrpcSealedEntity(reference.getGroupEntity().get())
 					);
 				} else if (reference.getGroup().isPresent()) {
 					final GroupEntityReference theGroup = reference.getGroup().get();
@@ -480,7 +474,6 @@ public class EntityConverter {
 							.setEntityType(theGroup.getType())
 							.setPrimaryKey(theGroup.getPrimaryKey())
 							.setReferenceVersion(Int32Value.newBuilder().setValue(reference.version()).build())
-							.setVersion(theGroup.version())
 							.build()
 					);
 				}
@@ -521,9 +514,7 @@ public class EntityConverter {
 			final Map<String, GrpcEvitaAssociatedDataValue> globalAssociatedData = CollectionUtils.createHashMap(entity.getSchema().getAssociatedData().size());
 			for (AssociatedDataValue theAssociatedData : entity.getAssociatedDataValues()) {
 				final GrpcEvitaAssociatedDataValue associatedDataValue = EvitaDataTypesConverter.toGrpcEvitaAssociatedDataValue(
-					Objects.requireNonNull(theAssociatedData.value()), theAssociatedData.version(),
-					VersionUtils.isAtLeast(clientVersion, 2025, 4) ?
-						AssociatedDataForm.STRUCTURED_VALUE : AssociatedDataForm.JSON
+					Objects.requireNonNull(theAssociatedData.value()), theAssociatedData.version()
 				);
 
 				if (theAssociatedData.key().localized()) {
@@ -576,7 +567,6 @@ public class EntityConverter {
 			.setPriceWithoutTax(EvitaDataTypesConverter.toGrpcBigDecimal(price.priceWithoutTax()))
 			.setPriceWithTax(EvitaDataTypesConverter.toGrpcBigDecimal(price.priceWithTax()))
 			.setTaxRate(EvitaDataTypesConverter.toGrpcBigDecimal(price.taxRate()))
-			.setSellable(price.indexed())
 			.setIndexed(price.indexed())
 			.setVersion(price.version());
 		final Integer innerRecordId = price.innerRecordId();
@@ -753,13 +743,11 @@ public class EntityConverter {
 	 * receives the complete chain of ancestor primary keys.
 	 *
 	 * @param entityReference the chain to convert
-	 * @param clientVersion   version of the client the response is built for, NULL when it is unknown
 	 * @return the converted chain
 	 */
 	@Nonnull
 	private static GrpcEntityReferenceWithParent toGrpcEntityReferenceWithParent(
-		@Nonnull EntityReferenceWithParent entityReference,
-		@Nullable SemVer clientVersion
+		@Nonnull EntityReferenceWithParent entityReference
 	) {
 		final GrpcEntityReferenceWithParent.Builder builder = GrpcEntityReferenceWithParent.newBuilder()
 			.setEntityType(entityReference.getType())
@@ -769,9 +757,9 @@ public class EntityConverter {
 			.ifPresent(
 				it -> {
 					if (it instanceof EntityReferenceWithParent ancestorReference) {
-						builder.setParent(toGrpcEntityReferenceWithParent(ancestorReference, clientVersion));
+						builder.setParent(toGrpcEntityReferenceWithParent(ancestorReference));
 					} else if (it instanceof SealedEntity ancestorEntity) {
-						builder.setParentEntity(toGrpcSealedEntity(ancestorEntity, clientVersion));
+						builder.setParentEntity(toGrpcSealedEntity(ancestorEntity));
 						builder.setParent(toGrpcPrimaryKeyChain(ancestorEntity));
 					} else {
 						throw new GenericEvitaInternalError(
@@ -953,7 +941,7 @@ public class EntityConverter {
 			EvitaDataTypesConverter.toBigDecimal(grpcPrice.getTaxRate()),
 			EvitaDataTypesConverter.toBigDecimal(grpcPrice.getPriceWithTax()),
 			grpcPrice.hasValidity() ? EvitaDataTypesConverter.toDateTimeRange(grpcPrice.getValidity()) : null,
-			grpcPrice.getIndexed() || grpcPrice.getSellable()
+			grpcPrice.getIndexed()
 		);
 	}
 

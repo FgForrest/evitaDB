@@ -29,8 +29,6 @@ module evita.engine {
 	exports io.evitadb.core;
 	exports io.evitadb.core.buffer;
 	exports io.evitadb.core.cache;
-	exports io.evitadb.core.cache.model;
-	exports io.evitadb.core.cache.payload;
 	exports io.evitadb.core.catalog;
 	exports io.evitadb.core.cdc;
 	exports io.evitadb.core.collection;
@@ -56,6 +54,7 @@ module evita.engine {
 	exports io.evitadb.core.query.algebra.price.predicate;
 	exports io.evitadb.core.query.algebra.price.termination;
 	exports io.evitadb.core.query.algebra;
+	exports io.evitadb.core.query.algebra.identity;
 	exports io.evitadb.core.query.extraResult.translator.histogram.cache;
 	exports io.evitadb.core.query.fetch;
 	exports io.evitadb.core.session;
@@ -84,7 +83,6 @@ module evita.engine {
 	exports io.evitadb.index.price;
 	exports io.evitadb.index.price.model;
 	exports io.evitadb.index.price.model.priceRecord;
-	exports io.evitadb.index.page to evita.store.server;
 	exports io.evitadb.index.range;
 	exports io.evitadb.index.result;
 	exports io.evitadb.index.reference;
@@ -154,6 +152,7 @@ module evita.engine {
 	requires org.apache.lucene.analysis.common;
 
 	opens io.evitadb.core.metric.event to evita.common;
+	opens io.evitadb.core.metric.event.cache to jdk.jfr;
 	opens io.evitadb.core.metric.event.transaction to jdk.jfr;
 	opens io.evitadb.core.metric.event.storage to jdk.jfr;
 

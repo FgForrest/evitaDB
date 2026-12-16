@@ -40,9 +40,6 @@ import lombok.NoArgsConstructor;
 import javax.annotation.Nonnull;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Objects;
-
-import static java.util.Optional.ofNullable;
 
 /**
  * Converts between {@link SetReferenceSchemaFacetedMutation} and {@link GrpcSetReferenceSchemaFacetedMutation} in both directions.
@@ -77,19 +74,11 @@ public class SetReferenceSchemaFacetedMutationConverter
 	@Nonnull
 	public GrpcSetReferenceSchemaFacetedMutation convert(@Nonnull SetReferenceSchemaFacetedMutation mutation) {
 		final Builder builder = GrpcSetReferenceSchemaFacetedMutation.newBuilder().setName(mutation.getName());
-		final boolean facetedInherited = mutation.getFacetedInScopes() == null;
-		builder.setInherited(facetedInherited);
-		if (!facetedInherited) {
-			builder.setFaceted(Objects.equals(Boolean.TRUE, mutation.getFaceted()));
-			ofNullable(mutation.getFacetedInScopes())
-				.ifPresentOrElse(
-					it -> builder.addAllFacetedInScopes(
-						Arrays.stream(it)
-							.map(EvitaEnumConverter::toGrpcScope)
-							.toList()
-					),
-					() -> builder.setInherited(true)
-				);
+		final Scope[] facetedInScopes = mutation.getFacetedInScopes();
+		if (facetedInScopes == null) {
+			builder.setInherited(true);
+		} else {
+			builder.addAllFacetedInScopes(Arrays.stream(facetedInScopes).map(EvitaEnumConverter::toGrpcScope).toList());
 		}
 
 		// emit facetedPartially
@@ -105,19 +94,9 @@ public class SetReferenceSchemaFacetedMutationConverter
 
 	@Nonnull
 	public SetReferenceSchemaFacetedMutation convert(@Nonnull GrpcSetReferenceSchemaFacetedMutation mutation) {
-		final Scope[] facetedInScopes;
-		if (mutation.getInherited()) {
-			facetedInScopes = null;
-		} else if (!mutation.getFacetedInScopesList().isEmpty()) {
-			facetedInScopes = mutation.getFacetedInScopesList()
-				.stream()
-				.map(EvitaEnumConverter::toScope)
-				.toArray(Scope[]::new);
-		} else {
-			facetedInScopes = Boolean.TRUE.equals(mutation.getFaceted())
-				? Scope.DEFAULT_SCOPES
-				: Scope.NO_SCOPE;
-		}
+		final Scope[] facetedInScopes = mutation.getInherited()
+			? null
+			: EvitaEnumConverter.toScopes(mutation.getFacetedInScopesList());
 
 		// Parse per-scope facetedPartially expressions. An empty list means "no partial
 		// faceting expressions" (i.e. not set), NOT "don't change". The client is responsible

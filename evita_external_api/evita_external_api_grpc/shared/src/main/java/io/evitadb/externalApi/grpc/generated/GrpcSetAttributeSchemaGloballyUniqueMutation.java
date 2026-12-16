@@ -29,7 +29,7 @@ package io.evitadb.externalApi.grpc.generated;
 
 /**
  * <pre>
- * Mutation is responsible for setting value to a `GlobalAttributeSchema.uniqueGlobally` in `EntitySchema`.
+ * Sets the catalog-wide attribute uniqueness rules per scope.
  * Mutation can be used for altering also the existing `GlobalAttributeSchema` alone.
  * </pre>
  *
@@ -46,7 +46,6 @@ private static final long serialVersionUID = 0L;
   }
   private GrpcSetAttributeSchemaGloballyUniqueMutation() {
     name_ = "";
-    uniqueGlobally_ = 0;
     uniqueGloballyInScopes_ = java.util.Collections.emptyList();
   }
 
@@ -115,40 +114,6 @@ private static final long serialVersionUID = 0L;
     } else {
       return (com.google.protobuf.ByteString) ref;
     }
-  }
-
-  public static final int UNIQUEGLOBALLY_FIELD_NUMBER = 2;
-  private int uniqueGlobally_ = 0;
-  /**
-   * <pre>
-   * When attribute is unique globally it is automatically filterable, and it is ensured there is exactly one single
-   * entity having certain value of this attribute in entire catalog.
-   * Deprecated since 2024.12 - deprecated in favor of `uniqueGloballyInScopes`
-   * </pre>
-   *
-   * <code>.io.evitadb.externalApi.grpc.generated.GrpcGlobalAttributeUniquenessType uniqueGlobally = 2 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaGloballyUniqueMutation.uniqueGlobally is deprecated.
-   *     See GrpcAttributeSchemaMutations.proto;l=264
-   * @return The enum numeric value on the wire for uniqueGlobally.
-   */
-  @java.lang.Override @java.lang.Deprecated public int getUniqueGloballyValue() {
-    return uniqueGlobally_;
-  }
-  /**
-   * <pre>
-   * When attribute is unique globally it is automatically filterable, and it is ensured there is exactly one single
-   * entity having certain value of this attribute in entire catalog.
-   * Deprecated since 2024.12 - deprecated in favor of `uniqueGloballyInScopes`
-   * </pre>
-   *
-   * <code>.io.evitadb.externalApi.grpc.generated.GrpcGlobalAttributeUniquenessType uniqueGlobally = 2 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaGloballyUniqueMutation.uniqueGlobally is deprecated.
-   *     See GrpcAttributeSchemaMutations.proto;l=264
-   * @return The uniqueGlobally.
-   */
-  @java.lang.Override @java.lang.Deprecated public io.evitadb.externalApi.grpc.generated.GrpcGlobalAttributeUniquenessType getUniqueGlobally() {
-    io.evitadb.externalApi.grpc.generated.GrpcGlobalAttributeUniquenessType result = io.evitadb.externalApi.grpc.generated.GrpcGlobalAttributeUniquenessType.forNumber(uniqueGlobally_);
-    return result == null ? io.evitadb.externalApi.grpc.generated.GrpcGlobalAttributeUniquenessType.UNRECOGNIZED : result;
   }
 
   public static final int UNIQUEGLOBALLYINSCOPES_FIELD_NUMBER = 15;
@@ -234,9 +199,6 @@ private static final long serialVersionUID = 0L;
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(name_)) {
       com.google.protobuf.GeneratedMessageV3.writeString(output, 1, name_);
     }
-    if (uniqueGlobally_ != io.evitadb.externalApi.grpc.generated.GrpcGlobalAttributeUniquenessType.NOT_GLOBALLY_UNIQUE.getNumber()) {
-      output.writeEnum(2, uniqueGlobally_);
-    }
     for (int i = 0; i < uniqueGloballyInScopes_.size(); i++) {
       output.writeMessage(15, uniqueGloballyInScopes_.get(i));
     }
@@ -251,10 +213,6 @@ private static final long serialVersionUID = 0L;
     size = 0;
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(name_)) {
       size += com.google.protobuf.GeneratedMessageV3.computeStringSize(1, name_);
-    }
-    if (uniqueGlobally_ != io.evitadb.externalApi.grpc.generated.GrpcGlobalAttributeUniquenessType.NOT_GLOBALLY_UNIQUE.getNumber()) {
-      size += com.google.protobuf.CodedOutputStream
-        .computeEnumSize(2, uniqueGlobally_);
     }
     for (int i = 0; i < uniqueGloballyInScopes_.size(); i++) {
       size += com.google.protobuf.CodedOutputStream
@@ -277,7 +235,6 @@ private static final long serialVersionUID = 0L;
 
     if (!getName()
         .equals(other.getName())) return false;
-    if (uniqueGlobally_ != other.uniqueGlobally_) return false;
     if (!getUniqueGloballyInScopesList()
         .equals(other.getUniqueGloballyInScopesList())) return false;
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
@@ -293,8 +250,6 @@ private static final long serialVersionUID = 0L;
     hash = (19 * hash) + getDescriptor().hashCode();
     hash = (37 * hash) + NAME_FIELD_NUMBER;
     hash = (53 * hash) + getName().hashCode();
-    hash = (37 * hash) + UNIQUEGLOBALLY_FIELD_NUMBER;
-    hash = (53 * hash) + uniqueGlobally_;
     if (getUniqueGloballyInScopesCount() > 0) {
       hash = (37 * hash) + UNIQUEGLOBALLYINSCOPES_FIELD_NUMBER;
       hash = (53 * hash) + getUniqueGloballyInScopesList().hashCode();
@@ -398,7 +353,7 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Mutation is responsible for setting value to a `GlobalAttributeSchema.uniqueGlobally` in `EntitySchema`.
+   * Sets the catalog-wide attribute uniqueness rules per scope.
    * Mutation can be used for altering also the existing `GlobalAttributeSchema` alone.
    * </pre>
    *
@@ -436,14 +391,13 @@ private static final long serialVersionUID = 0L;
       super.clear();
       bitField0_ = 0;
       name_ = "";
-      uniqueGlobally_ = 0;
       if (uniqueGloballyInScopesBuilder_ == null) {
         uniqueGloballyInScopes_ = java.util.Collections.emptyList();
       } else {
         uniqueGloballyInScopes_ = null;
         uniqueGloballyInScopesBuilder_.clear();
       }
-      bitField0_ = (bitField0_ & ~0x00000004);
+      bitField0_ = (bitField0_ & ~0x00000002);
       return this;
     }
 
@@ -478,9 +432,9 @@ private static final long serialVersionUID = 0L;
 
     private void buildPartialRepeatedFields(io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaGloballyUniqueMutation result) {
       if (uniqueGloballyInScopesBuilder_ == null) {
-        if (((bitField0_ & 0x00000004) != 0)) {
+        if (((bitField0_ & 0x00000002) != 0)) {
           uniqueGloballyInScopes_ = java.util.Collections.unmodifiableList(uniqueGloballyInScopes_);
-          bitField0_ = (bitField0_ & ~0x00000004);
+          bitField0_ = (bitField0_ & ~0x00000002);
         }
         result.uniqueGloballyInScopes_ = uniqueGloballyInScopes_;
       } else {
@@ -492,9 +446,6 @@ private static final long serialVersionUID = 0L;
       int from_bitField0_ = bitField0_;
       if (((from_bitField0_ & 0x00000001) != 0)) {
         result.name_ = name_;
-      }
-      if (((from_bitField0_ & 0x00000002) != 0)) {
-        result.uniqueGlobally_ = uniqueGlobally_;
       }
     }
 
@@ -547,14 +498,11 @@ private static final long serialVersionUID = 0L;
         bitField0_ |= 0x00000001;
         onChanged();
       }
-      if (other.uniqueGlobally_ != 0) {
-        setUniqueGloballyValue(other.getUniqueGloballyValue());
-      }
       if (uniqueGloballyInScopesBuilder_ == null) {
         if (!other.uniqueGloballyInScopes_.isEmpty()) {
           if (uniqueGloballyInScopes_.isEmpty()) {
             uniqueGloballyInScopes_ = other.uniqueGloballyInScopes_;
-            bitField0_ = (bitField0_ & ~0x00000004);
+            bitField0_ = (bitField0_ & ~0x00000002);
           } else {
             ensureUniqueGloballyInScopesIsMutable();
             uniqueGloballyInScopes_.addAll(other.uniqueGloballyInScopes_);
@@ -567,7 +515,7 @@ private static final long serialVersionUID = 0L;
             uniqueGloballyInScopesBuilder_.dispose();
             uniqueGloballyInScopesBuilder_ = null;
             uniqueGloballyInScopes_ = other.uniqueGloballyInScopes_;
-            bitField0_ = (bitField0_ & ~0x00000004);
+            bitField0_ = (bitField0_ & ~0x00000002);
             uniqueGloballyInScopesBuilder_ = 
               com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
                  getUniqueGloballyInScopesFieldBuilder() : null;
@@ -607,11 +555,6 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00000001;
               break;
             } // case 10
-            case 16: {
-              uniqueGlobally_ = input.readEnum();
-              bitField0_ |= 0x00000002;
-              break;
-            } // case 16
             case 122: {
               io.evitadb.externalApi.grpc.generated.GrpcScopedGlobalAttributeUniquenessType m =
                   input.readMessage(
@@ -734,105 +677,12 @@ private static final long serialVersionUID = 0L;
       return this;
     }
 
-    private int uniqueGlobally_ = 0;
-    /**
-     * <pre>
-     * When attribute is unique globally it is automatically filterable, and it is ensured there is exactly one single
-     * entity having certain value of this attribute in entire catalog.
-     * Deprecated since 2024.12 - deprecated in favor of `uniqueGloballyInScopes`
-     * </pre>
-     *
-     * <code>.io.evitadb.externalApi.grpc.generated.GrpcGlobalAttributeUniquenessType uniqueGlobally = 2 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaGloballyUniqueMutation.uniqueGlobally is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=264
-     * @return The enum numeric value on the wire for uniqueGlobally.
-     */
-    @java.lang.Override @java.lang.Deprecated public int getUniqueGloballyValue() {
-      return uniqueGlobally_;
-    }
-    /**
-     * <pre>
-     * When attribute is unique globally it is automatically filterable, and it is ensured there is exactly one single
-     * entity having certain value of this attribute in entire catalog.
-     * Deprecated since 2024.12 - deprecated in favor of `uniqueGloballyInScopes`
-     * </pre>
-     *
-     * <code>.io.evitadb.externalApi.grpc.generated.GrpcGlobalAttributeUniquenessType uniqueGlobally = 2 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaGloballyUniqueMutation.uniqueGlobally is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=264
-     * @param value The enum numeric value on the wire for uniqueGlobally to set.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder setUniqueGloballyValue(int value) {
-      uniqueGlobally_ = value;
-      bitField0_ |= 0x00000002;
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * When attribute is unique globally it is automatically filterable, and it is ensured there is exactly one single
-     * entity having certain value of this attribute in entire catalog.
-     * Deprecated since 2024.12 - deprecated in favor of `uniqueGloballyInScopes`
-     * </pre>
-     *
-     * <code>.io.evitadb.externalApi.grpc.generated.GrpcGlobalAttributeUniquenessType uniqueGlobally = 2 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaGloballyUniqueMutation.uniqueGlobally is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=264
-     * @return The uniqueGlobally.
-     */
-    @java.lang.Override
-    @java.lang.Deprecated public io.evitadb.externalApi.grpc.generated.GrpcGlobalAttributeUniquenessType getUniqueGlobally() {
-      io.evitadb.externalApi.grpc.generated.GrpcGlobalAttributeUniquenessType result = io.evitadb.externalApi.grpc.generated.GrpcGlobalAttributeUniquenessType.forNumber(uniqueGlobally_);
-      return result == null ? io.evitadb.externalApi.grpc.generated.GrpcGlobalAttributeUniquenessType.UNRECOGNIZED : result;
-    }
-    /**
-     * <pre>
-     * When attribute is unique globally it is automatically filterable, and it is ensured there is exactly one single
-     * entity having certain value of this attribute in entire catalog.
-     * Deprecated since 2024.12 - deprecated in favor of `uniqueGloballyInScopes`
-     * </pre>
-     *
-     * <code>.io.evitadb.externalApi.grpc.generated.GrpcGlobalAttributeUniquenessType uniqueGlobally = 2 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaGloballyUniqueMutation.uniqueGlobally is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=264
-     * @param value The uniqueGlobally to set.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder setUniqueGlobally(io.evitadb.externalApi.grpc.generated.GrpcGlobalAttributeUniquenessType value) {
-      if (value == null) {
-        throw new NullPointerException();
-      }
-      bitField0_ |= 0x00000002;
-      uniqueGlobally_ = value.getNumber();
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * When attribute is unique globally it is automatically filterable, and it is ensured there is exactly one single
-     * entity having certain value of this attribute in entire catalog.
-     * Deprecated since 2024.12 - deprecated in favor of `uniqueGloballyInScopes`
-     * </pre>
-     *
-     * <code>.io.evitadb.externalApi.grpc.generated.GrpcGlobalAttributeUniquenessType uniqueGlobally = 2 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaGloballyUniqueMutation.uniqueGlobally is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=264
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder clearUniqueGlobally() {
-      bitField0_ = (bitField0_ & ~0x00000002);
-      uniqueGlobally_ = 0;
-      onChanged();
-      return this;
-    }
-
     private java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedGlobalAttributeUniquenessType> uniqueGloballyInScopes_ =
       java.util.Collections.emptyList();
     private void ensureUniqueGloballyInScopesIsMutable() {
-      if (!((bitField0_ & 0x00000004) != 0)) {
+      if (!((bitField0_ & 0x00000002) != 0)) {
         uniqueGloballyInScopes_ = new java.util.ArrayList<io.evitadb.externalApi.grpc.generated.GrpcScopedGlobalAttributeUniquenessType>(uniqueGloballyInScopes_);
-        bitField0_ |= 0x00000004;
+        bitField0_ |= 0x00000002;
        }
     }
 
@@ -1037,7 +887,7 @@ private static final long serialVersionUID = 0L;
     public Builder clearUniqueGloballyInScopes() {
       if (uniqueGloballyInScopesBuilder_ == null) {
         uniqueGloballyInScopes_ = java.util.Collections.emptyList();
-        bitField0_ = (bitField0_ & ~0x00000004);
+        bitField0_ = (bitField0_ & ~0x00000002);
         onChanged();
       } else {
         uniqueGloballyInScopesBuilder_.clear();
@@ -1149,7 +999,7 @@ private static final long serialVersionUID = 0L;
         uniqueGloballyInScopesBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
             io.evitadb.externalApi.grpc.generated.GrpcScopedGlobalAttributeUniquenessType, io.evitadb.externalApi.grpc.generated.GrpcScopedGlobalAttributeUniquenessType.Builder, io.evitadb.externalApi.grpc.generated.GrpcScopedGlobalAttributeUniquenessTypeOrBuilder>(
                 uniqueGloballyInScopes_,
-                ((bitField0_ & 0x00000004) != 0),
+                ((bitField0_ & 0x00000002) != 0),
                 getParentForChildren(),
                 isClean());
         uniqueGloballyInScopes_ = null;

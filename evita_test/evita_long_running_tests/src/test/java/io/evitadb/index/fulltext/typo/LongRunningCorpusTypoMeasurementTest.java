@@ -1252,7 +1252,7 @@ class LongRunningCorpusTypoMeasurementTest {
 		} else if (postings.size() == 1) {
 			return postings.get(0);
 		} else {
-			return new OrFormula(new long[]{1L}, postings.toArray(new Bitmap[0])).compute();
+			return new OrFormula(postings.toArray(Bitmap[]::new)).compute();
 		}
 	}
 
@@ -1267,7 +1267,7 @@ class LongRunningCorpusTypoMeasurementTest {
 			}
 		}
 		return operands.size() == 1
-			? operands.get(0) : new AndFormula(new long[]{1L}, operands.toArray(new Bitmap[0])).compute();
+			? operands.get(0) : new AndFormula(operands.toArray(Bitmap[]::new)).compute();
 	}
 
 	private static double pct(long part, long whole) {

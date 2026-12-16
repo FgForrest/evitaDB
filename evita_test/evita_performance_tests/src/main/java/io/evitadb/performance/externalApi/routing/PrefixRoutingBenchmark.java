@@ -28,6 +28,7 @@ import com.linecorp.armeria.server.HttpService;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import io.evitadb.utils.CollectionUtils;
 import org.openjdk.jmh.annotations.*;
+import org.openjdk.jmh.infra.Blackhole;
 
 import javax.annotation.Nonnull;
 
@@ -88,7 +89,7 @@ public class PrefixRoutingBenchmark {
 	/** Returns the selected prebuilt response, or the freshly allocated fallback, for JMH consumption. */
 	@Benchmark
 	@Nonnull
-	public HttpResponse prefix(@Nonnull org.openjdk.jmh.infra.Blackhole sink) throws Exception {
+	public HttpResponse prefix(@Nonnull Blackhole sink) throws Exception {
 		this.context.setAttr(BLACKHOLE, sink);
 		return this.router.serve(this.context, this.request);
 	}

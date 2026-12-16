@@ -30,7 +30,6 @@ import io.evitadb.dataType.ComparableLocale;
 import io.evitadb.dataType.Scope;
 import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.index.bitmap.TransactionalBitmap;
-import io.evitadb.index.invertedIndex.InvertedIndex;
 import io.evitadb.index.invertedIndex.ValueToRecordBitmap;
 import io.evitadb.index.range.RangeIndex;
 import io.evitadb.index.range.TransactionalRangePoint;
@@ -41,7 +40,6 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeInde
 import io.evitadb.spi.store.catalog.shared.model.PriceWithInternalIds;
 import io.evitadb.store.entity.serializer.EnumNameSerializer;
 import io.evitadb.store.entity.serializer.PriceWithInternalIdsSerializer;
-import io.evitadb.store.entity.serializer.PriceWithInternalIdsSerializer_2024_11;
 import io.evitadb.store.entity.serializer.SerialVersionBasedSerializer;
 import io.evitadb.store.index.serializer.*;
 import io.evitadb.utils.Assert;
@@ -96,31 +94,29 @@ public class IndexStoragePartConfigurer implements Consumer<Kryo> {
 
 		kryo.register(
 			CatalogIndexStoragePart.class,
-			new SerialVersionBasedSerializer<>(new CatalogIndexStoragePartSerializer(this.keyCompressor), CatalogIndexStoragePart.class)
-				.addBackwardCompatibleSerializer(-1216381352203651969L, new CatalogIndexStoragePartSerializer_2024_11(this.keyCompressor)),
+			new SerialVersionBasedSerializer<>(
+				new CatalogIndexStoragePartSerializer(this.keyCompressor), CatalogIndexStoragePart.class
+			),
 			index++
 		);
 		kryo.register(
 			EntityIndexStoragePart.class,
 			new SerialVersionBasedSerializer<>(new EntityIndexStoragePartSerializer(this.keyCompressor), EntityIndexStoragePart.class)
-				.addBackwardCompatibleSerializer(-6245538251957498672L, new EntityIndexStoragePartSerializer_2024_11(this.keyCompressor))
-				.addBackwardCompatibleSerializer(5424554446828324138L, new EntityIndexStoragePartSerializer_2025_6(this.keyCompressor))
-				.addBackwardCompatibleSerializer(6028764096012501468L, new EntityIndexStoragePartSerializer_2025_6(this.keyCompressor))
 				.addBackwardCompatibleSerializer(-5960890423106351315L, new EntityIndexStoragePartSerializer_2026_1(this.keyCompressor))
-				.addBackwardCompatibleSerializer(-3842757193845629481L, new EntityIndexStoragePartSerializer_2026_2(this.keyCompressor)),
+				.addBackwardCompatibleSerializer(
+					-3842757193845629481L, new EntityIndexStoragePartSerializer_2026_2(this.keyCompressor)
+				),
 			index++
 		);
 		kryo.register(
 			UniqueIndexStoragePart.class,
 			new SerialVersionBasedSerializer<>(new UniqueIndexStoragePartSerializer(this.keyCompressor), UniqueIndexStoragePart.class)
-				.addBackwardCompatibleSerializer(-4095785894036417656L, new UniqueIndexStoragePartSerializer_2025_5(this.keyCompressor))
 				.addBackwardCompatibleSerializer(-3921198859032670410L, new UniqueIndexStoragePartSerializer_2026_1(this.keyCompressor)),
 			index++
 		);
 		kryo.register(
 			FilterIndexStoragePart.class,
 			new SerialVersionBasedSerializer<>(new FilterIndexStoragePartSerializer(this.keyCompressor), FilterIndexStoragePart.class)
-				.addBackwardCompatibleSerializer(-3363238752052021735L, new FilterIndexStoragePartSerializer_2025_5(this.keyCompressor))
 				.addBackwardCompatibleSerializer(942367579256351640L, new FilterIndexStoragePartSerializer_2026_1(this.keyCompressor))
 				.addBackwardCompatibleSerializer(3847290165472938104L, new FilterIndexStoragePartSerializer_2026_2(this.keyCompressor)),
 			index++
@@ -128,7 +124,6 @@ public class IndexStoragePartConfigurer implements Consumer<Kryo> {
 		kryo.register(
 			SortIndexStoragePart.class,
 			new SerialVersionBasedSerializer<>(new SortIndexStoragePartSerializer(this.keyCompressor), SortIndexStoragePart.class)
-				.addBackwardCompatibleSerializer(6163295675316818632L, new SortIndexStoragePartSerializer_2025_5(this.keyCompressor))
 				.addBackwardCompatibleSerializer(
 					-7076092972784353868L, new SortIndexStoragePartSerializer_2026_1(this.keyCompressor)
 				)
@@ -140,21 +135,17 @@ public class IndexStoragePartConfigurer implements Consumer<Kryo> {
 		kryo.register(
 			ChainIndexStoragePart.class,
 			new SerialVersionBasedSerializer<>(new ChainIndexStoragePartSerializer(this.keyCompressor), ChainIndexStoragePart.class)
-				.addBackwardCompatibleSerializer(-2563092938071912295L, new ChainIndexStoragePartSerializer_2025_5(this.keyCompressor))
 				.addBackwardCompatibleSerializer(8894604958733971199L, new ChainIndexStoragePartSerializer_2026_1(this.keyCompressor)),
 			index++
 		);
 		kryo.register(
 			AttributeCardinalityIndexStoragePart.class,
 			new SerialVersionBasedSerializer<>(new AttributeCardinalityIndexStoragePartSerializer(this.keyCompressor), AttributeCardinalityIndexStoragePart.class)
-				.addBackwardCompatibleSerializer(6163295675316818632L, new AttributeCardinalityIndexStoragePartSerializer_2025_5(this.keyCompressor))
 				.addBackwardCompatibleSerializer(-929865952179187357L, new AttributeCardinalityIndexStoragePartSerializer_2026_2(this.keyCompressor)),
 			index++
 		);
 
-		// deliberately not the generic `EnumNameSerializer` - catalogs written before 2024.12 carry a type name the
-		// enum no longer declares, and this reader folds it rather than failing the load; see the class javadoc
-		kryo.register(EntityIndexType.class, new EntityIndexTypeSerializer(), index++);
+		kryo.register(EntityIndexType.class, new EnumNameSerializer<>(), index++);
 		kryo.register(AttributeIndexType.class, new EnumNameSerializer<>(), index++);
 		kryo.register(
 			GlobalUniqueIndexStoragePart.class,
@@ -164,7 +155,8 @@ public class IndexStoragePartConfigurer implements Consumer<Kryo> {
 		);
 		kryo.register(TransactionalBitmap.class, new SerialVersionBasedSerializer<>(new TransactionalIntegerBitmapSerializer(), TransactionalBitmap.class), index++);
 
-		kryo.register(InvertedIndex.class, new SerialVersionBasedSerializer<>(new InvertedIndexSerializer(), InvertedIndex.class), index++);
+		// Reserve this Kryo ID to keep subsequent registrations stable.
+		index++;
 		kryo.register(ValueToRecordBitmap.class, new SerialVersionBasedSerializer<>(new ValueToRecordBitmapSerializer(), ValueToRecordBitmap.class), index++);
 
 		kryo.register(RangeIndex.class, new SerialVersionBasedSerializer<>(new IntRangeIndexSerializer(), RangeIndex.class), index++);
@@ -180,7 +172,7 @@ public class IndexStoragePartConfigurer implements Consumer<Kryo> {
 			index++
 		);
 
-		// skip index, it was used by removed AttributeCardinalityIndexSerializer
+		// Reserve this Kryo ID to keep subsequent registrations stable.
 		index++;
 
 		kryo.register(
@@ -213,8 +205,9 @@ public class IndexStoragePartConfigurer implements Consumer<Kryo> {
 		);
 		kryo.register(
 			PriceWithInternalIds.class,
-			new SerialVersionBasedSerializer<>(new PriceWithInternalIdsSerializer(this.keyCompressor), PriceWithInternalIds.class)
-				.addBackwardCompatibleSerializer(5008194525461751557L, new PriceWithInternalIdsSerializer_2024_11(this.keyCompressor)),
+			new SerialVersionBasedSerializer<>(
+				new PriceWithInternalIdsSerializer(this.keyCompressor), PriceWithInternalIds.class
+			),
 			index++
 		);
 

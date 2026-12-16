@@ -293,7 +293,7 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 
 		assertRefusesChain(() -> this.evita.updateCatalog(TEST_CATALOG, session -> {
 			addOuterReflection(session);
-			session.getEntitySchemaOrThrow("beta").openForWrite()
+			session.getEntitySchemaOrThrowException("beta").openForWrite()
 				.withReflectedReferenceToEntity("middle", "alpha", "plain", it -> it.withAttributesInherited())
 				.updateVia(session);
 			// A reflected source does not notify its own dependents. Editing the pending declaration binds it.
@@ -312,10 +312,10 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 	void shouldRefuseRenamingReflectionIntoSourceName() {
 		addMiddleReflection();
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			session.getEntitySchemaOrThrow("beta").openForWrite()
+			session.getEntitySchemaOrThrowException("beta").openForWrite()
 				.withReferenceToEntity("other", "alpha", Cardinality.ZERO_OR_MORE, it -> it.indexedForFiltering())
 				.updateVia(session);
-			session.getEntitySchemaOrThrow("alpha").openForWrite()
+			session.getEntitySchemaOrThrowException("alpha").openForWrite()
 				.withReflectedReferenceToEntity("outer", "beta", "other", it -> it.withAttributesInherited())
 				.updateVia(session);
 			session.goLiveAndClose();
@@ -339,10 +339,10 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 		addMiddleReflection();
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
 			session.defineEntitySchema("gamma").updateVia(session);
-			session.getEntitySchemaOrThrow("beta").openForWrite()
+			session.getEntitySchemaOrThrowException("beta").openForWrite()
 				.withReferenceToEntity("alternate", "gamma", Cardinality.ZERO_OR_MORE, it -> it.indexedForFiltering())
 				.updateVia(session);
-			session.getEntitySchemaOrThrow("gamma").openForWrite()
+			session.getEntitySchemaOrThrowException("gamma").openForWrite()
 				.withReflectedReferenceToEntity("plain", "beta", "alternate", it -> it.withAttributesInherited())
 				.updateVia(session);
 			session.goLiveAndClose();
@@ -363,7 +363,7 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 	@DisplayName("Refuses a concurrent change of a newly reflected source")
 	void shouldRefuseConcurrentChangeOfNewlyReflectedSource() {
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			session.getEntitySchemaOrThrow("beta").openForWrite()
+			session.getEntitySchemaOrThrowException("beta").openForWrite()
 				.withReferenceToEntity("middle", "alpha", Cardinality.ZERO_OR_MORE, it -> it.indexedForFiltering())
 				.updateVia(session);
 			session.goLiveAndClose();
@@ -428,7 +428,7 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 
 		this.evita.queryCatalog(TEST_CATALOG, session -> {
 			assertTrue(session.getEntity("product", 1).isPresent());
-			assertTrue(session.getEntitySchemaOrThrow("category").getReference("products").isPresent());
+			assertTrue(session.getEntitySchemaOrThrowException("category").getReference("products").isPresent());
 		});
 	}
 
@@ -438,7 +438,7 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 	void shouldRefuseConcurrentRenameIntoNewlyReflectedSourceName() {
 		addMiddleReflection();
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			session.getEntitySchemaOrThrow("beta").openForWrite()
+			session.getEntitySchemaOrThrowException("beta").openForWrite()
 				.withReferenceToEntity("other", "alpha", Cardinality.ZERO_OR_MORE, it -> it.indexedForFiltering())
 				.updateVia(session);
 			session.goLiveAndClose();
@@ -447,7 +447,7 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 
 		assertThrowsExactly(ConflictingCatalogMutationException.class, () -> {
 			this.evita.updateCatalog(TEST_CATALOG, session -> {
-				session.getEntitySchemaOrThrow("alpha").openForWrite()
+				session.getEntitySchemaOrThrowException("alpha").openForWrite()
 					.withReflectedReferenceToEntity("outer", "beta", "other", it -> it.withAttributesInherited())
 					.updateVia(session);
 				CompletableFuture.runAsync(() -> this.evita.updateCatalog(TEST_CATALOG, concurrent -> {
@@ -468,7 +468,7 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 
 	/** Adds a reflection of the concurrent writer's plain reference. */
 	private void addProductReflection(@Nonnull EvitaSessionContract session) {
-		session.getEntitySchemaOrThrow("category").openForWrite()
+		session.getEntitySchemaOrThrowException("category").openForWrite()
 			.withReflectedReferenceToEntity("products", "product", "categories", it -> it.withAttributesInherited())
 			.updateVia(session);
 	}
@@ -479,11 +479,11 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 	void shouldAllowPlainSourceReflectionsAndRecreation() {
 		addMiddleReflection();
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			session.getEntitySchemaOrThrow("beta").openForWrite()
+			session.getEntitySchemaOrThrowException("beta").openForWrite()
 				.withReferenceToEntity("relatedBeta", "beta", Cardinality.ZERO_OR_MORE, it -> it.indexedForFiltering())
 				.withReflectedReferenceToEntity("back", "beta", "relatedBeta", it -> it.withAttributesInherited())
 				.updateVia(session);
-			session.getEntitySchemaOrThrow("beta").openForWrite()
+			session.getEntitySchemaOrThrowException("beta").openForWrite()
 				.withoutReferenceTo("middle")
 				.withReflectedReferenceToEntity("middle", "alpha", "plain", it -> it.withDescription("Recreated"))
 				.updateVia(session);
@@ -506,7 +506,7 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 		openStoredChain(live);
 		assertStoredChainQueryable("outer");
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			session.getEntitySchemaOrThrow("alpha").openForWrite()
+			session.getEntitySchemaOrThrowException("alpha").openForWrite()
 				.withDescription("An unrelated change")
 				.updateVia(session);
 		});
@@ -594,7 +594,7 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 		final CompletableFuture<Void> firstWorkerHeld = new CompletableFuture<>();
 		final CompletableFuture<Void> secondWorkerHeld = new CompletableFuture<>();
 		final Consumer<EvitaSessionContract> firstUpdate = session -> {
-			session.getEntitySchemaOrThrow("alpha").openForWrite()
+			session.getEntitySchemaOrThrowException("alpha").openForWrite()
 				.withDescription("Published by the first writer")
 				.updateVia(session);
 			// Queue the close flush behind both workers so its combine step cannot run inline in close.
@@ -713,7 +713,7 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 	private void openStoredChain(boolean live) {
 		addMiddleReflection();
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			session.getEntitySchemaOrThrow("alpha").openForWrite()
+			session.getEntitySchemaOrThrowException("alpha").openForWrite()
 				.withReferenceToEntity("outer", "beta", Cardinality.ZERO_OR_MORE, it -> it.indexedForFiltering())
 				.updateVia(session);
 			session.upsertEntity(session.createNewEntity("alpha", 1));
@@ -743,7 +743,8 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 	private void assertStoredChainQueryable(@Nonnull String outer) {
 		this.evita.queryCatalog(TEST_CATALOG, session -> {
 			assertTrue(
-				session.getEntitySchemaOrThrow("alpha").getReference(outer).orElseThrow().isIndexedInScope(Scope.LIVE)
+				session.getEntitySchemaOrThrowException("alpha").getReference(outer)
+					.orElseThrow().isIndexedInScope(Scope.LIVE)
 			);
 			final SealedEntity entity = session.queryList(
 				query(collection("alpha"), require(entityFetch(referenceContent(outer)))), SealedEntity.class
@@ -757,7 +758,7 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 	/** Adds the first reflection, leaving the catalog with a legal plain/reflected pair. */
 	private void addMiddleReflection() {
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			session.getEntitySchemaOrThrow("beta").openForWrite()
+			session.getEntitySchemaOrThrowException("beta").openForWrite()
 				.withReflectedReferenceToEntity("middle", "alpha", "plain", it -> it.withAttributesInherited())
 				.updateVia(session);
 		});
@@ -777,7 +778,7 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 		session.defineEntitySchema(owner)
 			.withReferenceToEntity("plain", source, Cardinality.ZERO_OR_MORE, it -> it.indexedForFiltering())
 			.updateVia(session);
-		session.getEntitySchemaOrThrow(source).openForWrite()
+		session.getEntitySchemaOrThrowException(source).openForWrite()
 			.withReflectedReferenceToEntity("middle", owner, "plain", it -> it.withAttributesInherited())
 			.updateVia(session);
 	}
@@ -797,7 +798,7 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 	private static void addPairOuterReflection(
 		@Nonnull EvitaSessionContract session, @Nonnull String owner, @Nonnull String source
 	) {
-		session.getEntitySchemaOrThrow(owner).openForWrite()
+		session.getEntitySchemaOrThrowException(owner).openForWrite()
 			.withReflectedReferenceToEntity("outer", source, "middle", it -> it.withAttributesInherited())
 			.updateVia(session);
 	}
@@ -843,7 +844,7 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 	private Map<String, EntitySchemaContract> readSchemas() {
 		return this.evita.queryCatalog(TEST_CATALOG, session -> {
 			return session.getAllEntityTypes().stream().collect(Collectors.toMap(
-				it -> it, session::getEntitySchemaOrThrow
+				it -> it, session::getEntitySchemaOrThrowException
 			));
 		});
 	}

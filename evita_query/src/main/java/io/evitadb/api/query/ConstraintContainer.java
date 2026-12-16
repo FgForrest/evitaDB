@@ -477,7 +477,7 @@ public abstract class ConstraintContainer<T extends Constraint<T>> extends BaseC
 	 * @param additionalChildType the class of the additional child to find
 	 * @param <C> the type of the additional child constraint
 	 * @return Optional containing the first matching additional child, or empty if none found
-	 * @throws io.evitadb.exception.EvitaInvalidUsageException if the requested type matches the primary child type
+	 * @throws EvitaInvalidUsageException if the requested type matches the primary child type
 	 */
 	@Nonnull
 	protected <C extends Constraint<?>> Optional<C> getAdditionalChild(@Nonnull Class<C> additionalChildType) {

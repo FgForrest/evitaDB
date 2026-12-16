@@ -23,6 +23,7 @@
 
 package io.evitadb.index;
 
+import io.evitadb.api.configuration.ServerOptions;
 import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
@@ -59,6 +60,7 @@ import io.evitadb.index.map.TransactionalMap;
 import io.evitadb.index.price.PriceRefIndex;
 import io.evitadb.index.result.CardinalityChange;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey;
+import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexStoragePart;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.StringUtils;
@@ -122,7 +124,29 @@ public class ReducedGroupEntityIndex extends AbstractReducedEntityIndex {
 	@Nonnull private final TransactionalMap<AttributeIndexKey, AttributeCardinalityIndex> cardinalityIndexes;
 
 	/**
-	 * Creates an index using the owner resolver; child structures capture String functions when they are created.
+	 * Creates a new empty reduced group entity index.
+	 *
+	 * @param primaryKey     the primary key of this index
+	 * @param entityType     the type of entity being indexed
+	 * @param entityIndexKey the key identifying this index
+	 */
+	public ReducedGroupEntityIndex(
+		int primaryKey,
+		@Nonnull String entityType,
+		@Nonnull EntityIndexKey entityIndexKey
+	) {
+		this(primaryKey, entityType, entityIndexKey, ServerOptions.DEFAULT_USAGE_STATISTICS_TRACKING,
+			AttributeNormalizationResolver.LEGACY_NFD);
+	}
+
+	/**
+	 * Creates a fresh index, stating whether it counts its own usage.
+	 *
+	 * @param primaryKey              the primary key of this index
+	 * @param entityType              the type of entity being indexed
+	 * @param entityIndexKey          the key identifying this index
+	 * @param usageStatisticsTracking whether to allocate an {@link IndexActivity} holder for it
+	 * @param normalizationResolver captures String functions when child structures are created
 	 */
 	public ReducedGroupEntityIndex(
 		int primaryKey,
@@ -253,7 +277,7 @@ public class ReducedGroupEntityIndex extends AbstractReducedEntityIndex {
 					bundles.get(LoadedComponentBundle.AttributeCardinalityIndexes.class);
 			final LoadedComponentBundle.GroupCardinality groupCardinality =
 				(LoadedComponentBundle.GroupCardinality) bundles.get(LoadedComponentBundle.GroupCardinality.class);
-			final io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexStoragePart manifest =
+			final EntityIndexStoragePart manifest =
 				context.entityIndexStoragePart();
 			// no current writer lists histogram keys here and the storage migration removes the legacy ones, so keys in
 			// this manifest mean an image that bypassed that migration - this plan has no loader for them

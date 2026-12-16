@@ -36,6 +36,7 @@ import io.evitadb.api.requestResponse.mutation.StreamDirection;
 import io.evitadb.api.requestResponse.schema.mutation.EntitySchemaMutation;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.dataType.ContainerType;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
 import io.evitadb.externalApi.grpc.generated.*;
@@ -43,12 +44,10 @@ import io.evitadb.externalApi.grpc.generated.GrpcChangeCatalogCapture.Builder;
 import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
 import io.evitadb.externalApi.grpc.requestResponse.data.mutation.DelegatingEntityMutationConverter;
 import io.evitadb.externalApi.grpc.requestResponse.data.mutation.DelegatingLocalMutationConverter;
-import io.evitadb.externalApi.grpc.requestResponse.data.mutation.associatedData.AssociatedDataMutationConverter;
 import io.evitadb.externalApi.grpc.requestResponse.schema.mutation.DelegatingEngineMutationConverter;
 import io.evitadb.externalApi.grpc.requestResponse.schema.mutation.DelegatingEntitySchemaMutationConverter;
 import io.evitadb.externalApi.grpc.requestResponse.schema.mutation.DelegatingInfrastructureMutationConverter;
 import io.evitadb.utils.Assert;
-import io.evitadb.utils.VersionUtils.SemVer;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nonnull;
@@ -334,15 +333,14 @@ public class ChangeCaptureConverter {
 	}
 
 	/**
-	 * Converts a {@link GrpcChangeCatalogCapture} to a {@link ChangeCatalogCapture}.
+	 * Converts a {@link ChangeCatalogCapture} to a {@link GrpcChangeCatalogCapture}.
 	 *
-	 * @param changeCatalogCapture the change catalog capture to convert
-	 * @return the converted request
+	 * @param changeCatalogCapture the catalog capture to convert
+	 * @return the converted capture
 	 */
 	@Nonnull
 	public static GrpcChangeCatalogCapture toGrpcChangeCatalogCapture(
-		@Nonnull ChangeCatalogCapture changeCatalogCapture,
-		@Nullable SemVer clientVersion
+		@Nonnull ChangeCatalogCapture changeCatalogCapture
 	) {
 		final Builder builder = GrpcChangeCatalogCapture
 			.newBuilder()
@@ -360,20 +358,17 @@ public class ChangeCaptureConverter {
 			builder.setEntityPrimaryKey(Int32Value.of(changeCatalogCapture.entityPrimaryKey()));
 		}
 
-		AssociatedDataMutationConverter.doWithClientVersion(
-			clientVersion,
-			() -> {
-				if (changeCatalogCapture.body() instanceof EntityMutation entityMutation) {
-					builder.setEntityMutation(DelegatingEntityMutationConverter.INSTANCE.convert(entityMutation));
-				} else if (changeCatalogCapture.body() instanceof LocalMutation<?, ?> localMutation) {
-					builder.setLocalMutation(DelegatingLocalMutationConverter.INSTANCE.convert(localMutation));
-				} else if (changeCatalogCapture.body() instanceof EntitySchemaMutation schemaMutation) {
-					builder.setSchemaMutation(DelegatingEntitySchemaMutationConverter.INSTANCE.convert(schemaMutation));
-				} else if (changeCatalogCapture.body() instanceof TransactionMutation transactionMutation) {
-					builder.setInfrastructureMutation(DelegatingInfrastructureMutationConverter.INSTANCE.convert(transactionMutation));
-				}
-			}
-		);
+		if (changeCatalogCapture.body() instanceof EntityMutation entityMutation) {
+			builder.setEntityMutation(DelegatingEntityMutationConverter.INSTANCE.convert(entityMutation));
+		} else if (changeCatalogCapture.body() instanceof LocalMutation<?, ?> localMutation) {
+			builder.setLocalMutation(DelegatingLocalMutationConverter.INSTANCE.convert(localMutation));
+		} else if (changeCatalogCapture.body() instanceof EntitySchemaMutation schemaMutation) {
+			builder.setSchemaMutation(DelegatingEntitySchemaMutationConverter.INSTANCE.convert(schemaMutation));
+		} else if (changeCatalogCapture.body() instanceof TransactionMutation transactionMutation) {
+			builder.setInfrastructureMutation(
+				DelegatingInfrastructureMutationConverter.INSTANCE.convert(transactionMutation)
+			);
+		}
 		return builder.build();
 	}
 
@@ -741,6 +736,7 @@ public class ChangeCaptureConverter {
 	 *
 	 * @param grpc the gRPC system capture area to convert
 	 * @return the converted domain system capture area, or `null` for the unspecified sentinel
+	 * @throws EvitaInvalidUsageException if the remote value is unrecognized
 	 */
 	@Nullable
 	public static SystemCaptureArea toSystemCaptureArea(@Nonnull GrpcSystemCaptureArea grpc) {
@@ -748,9 +744,7 @@ public class ChangeCaptureConverter {
 			case SYSTEM_AREA_UNSPECIFIED -> null;
 			case SYSTEM_AREA_ENGINE -> SystemCaptureArea.ENGINE;
 			case SYSTEM_AREA_HOST -> SystemCaptureArea.HOST;
-			case UNRECOGNIZED -> throw new GenericEvitaInternalError(
-				"Unrecognized GrpcSystemCaptureArea: " + grpc
-			);
+			case UNRECOGNIZED -> throw new EvitaInvalidUsageException("Unrecognized system capture area: " + grpc);
 		};
 	}
 
@@ -783,6 +777,7 @@ public class ChangeCaptureConverter {
 	 *
 	 * @param grpc the gRPC criteria to convert
 	 * @return the converted domain criteria
+	 * @throws EvitaInvalidUsageException if the remote system capture area is unrecognized
 	 */
 	@Nonnull
 	public static ChangeSystemCaptureCriteria toChangeSystemCaptureCriteria(

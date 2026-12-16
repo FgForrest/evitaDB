@@ -55,7 +55,7 @@ import java.util.UUID;
 import java.util.concurrent.Flow.Publisher;
 
 /**
- * Subscription data fetcher for listening to {@link io.evitadb.api.requestResponse.cdc.ChangeCatalogCapture}.
+ * Subscription data fetcher for listening to {@link ChangeCatalogCapture}.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2023
  */

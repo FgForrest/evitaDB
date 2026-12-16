@@ -246,11 +246,11 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 			orderByVisitor.isWithinSegment() || orderedScopeRecords != null
 		);
 
-		// With the full price context, the prefetch sorter passes missing discounts to the next order constraint.
+		// On the prefetch route with a full price context, missing discounts go to the next order constraint.
 		final Sorter recordSorter = (sortingContext, result, skippedRecordsConsumer) -> {
 			final QueryExecutionContext context = sortingContext.queryContext();
 			final EvitaRequest request = context.getEvitaRequest();
-			return context.getPrefetchedEntities() != null
+			return context.hasPrefetchedEntitiesForSorting()
 				&& request.getRequiresCurrency() != null && request.isRequiresPriceLists() ?
 				sortingContext : indexSorter.sortAndSlice(sortingContext, result, skippedRecordsConsumer);
 		};
@@ -951,16 +951,20 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 			@Nonnull Formula formula,
 			@Nonnull PriceRecordContract[] sellingPrices
 		) {
+			// the terminations get a predicate factory rather than one predicate, because the predicate advances a
+			// cursor over the selling prices and every clone of a termination must start from the beginning; the
+			// factories capture the records from this lookup for all of its clones
+			final ToIntFunction<PriceRecordContract> priceExtractor = this.priceExtractor;
 			final Formula referenceWithMatchingInnerRecords = Objects.requireNonNull(FormulaCloner.clone(
 				formula,
 				child -> {
 					if (child instanceof SumPriceTerminationFormula sum) {
-						return sum.withIndividualPricePredicate(
-							new InnerRecordInSellingPricesMatchingPredicate(sellingPrices, this.priceExtractor)
+						return sum.withIndividualPricePredicateFactory(
+							() -> new InnerRecordInSellingPricesMatchingPredicate(sellingPrices, priceExtractor)
 						);
 					} else if (child instanceof LowestPriceTerminationFormula lowest) {
-						return lowest.withIndividualPricePredicate(
-							new InnerRecordInSellingPricesMatchingPredicate(sellingPrices, this.priceExtractor)
+						return lowest.withIndividualPricePredicateFactory(
+							() -> new InnerRecordInSellingPricesMatchingPredicate(sellingPrices, priceExtractor)
 						);
 					}
 					return child;

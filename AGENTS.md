@@ -28,6 +28,7 @@ applies to Java APIs.
 | GraphQL and REST implementation | [External API structure](.claude/rules/external-api-structure.md) |
 | `.proto` files | [Protobuf documentation](.claude/rules/proto-documentation.md) |
 | Query formulas and bitmap suppliers | [Formula class IDs](.claude/rules/formula-class-id.md) |
+| Query planning, constraint translators and sorters | [Constraint check mode](.claude/rules/query-check-mode.md) |
 | User documentation | [Documentation workflow](.claude/rules/documentation.md) |
 | Branches, commits, PRs and reviews | [Git workflow](.claude/rules/git-workflow.md) |
 | Architectural decisions | [ADR policy](.claude/rules/adr.md) |

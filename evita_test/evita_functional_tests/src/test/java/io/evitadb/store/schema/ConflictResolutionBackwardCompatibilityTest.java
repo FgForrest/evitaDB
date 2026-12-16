@@ -31,6 +31,8 @@ import io.evitadb.api.CatalogContract;
 import io.evitadb.api.proxy.mock.EmptyEntitySchemaAccessor;
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;
+import io.evitadb.api.requestResponse.schema.AttributeFilterAccelerator;
+import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedAttributeFilterAccelerators;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.CatalogEvolutionMode;
@@ -156,6 +158,82 @@ class ConflictResolutionBackwardCompatibilityTest {
 	 * Pre-conflict {@code serialVersionUID} of {@link EntitySchema} (storage), bumped by the conflict-resolution field.
 	 */
 	private static final long ENTITY_SCHEMA_PRE_CONFLICT_UID = 8694215716025515883L;
+
+
+	@Test
+	@DisplayName("Released 2026.3 attribute schemas load through the catalog Kryo")
+	void shouldReadReleasedAttributeSchemas() {
+		final Kryo kryo = KryoFactory.createKryo(
+			SchemaKryoConfigurer.INSTANCE.andThen(CatalogHeaderKryoConfigurer.INSTANCE)
+				.andThen(SharedClassesConfigurer.INSTANCE)
+		);
+		final AttributeSchema attribute = AttributeSchema._internalBuild(
+			"code", String.class, false, ConflictResolutionOverride.ENTITY, null
+		);
+		final EntityAttributeSchema entity = EntityAttributeSchema._internalBuild(
+			"name", String.class, false, ConflictResolutionOverride.ENTITY, null
+		);
+		final GlobalAttributeSchema global = GlobalAttributeSchema._internalBuild(
+			"url", String.class, false, ConflictResolutionOverride.GRANULAR, null
+		);
+		assertEquals(attribute, readReleasedAttribute(
+			kryo, -4825670975814791472L, new AttributeSchemaSerializer(), AttributeSchema.class, attribute
+		));
+		assertEquals(entity, readReleasedAttribute(
+			kryo, 8168305590483159084L, new EntityAttributeSchemaSerializer(), EntityAttributeSchema.class, entity
+		));
+		assertEquals(global, readReleasedAttribute(
+			kryo, -6027390261318420824L, new GlobalAttributeSchemaSerializer(), GlobalAttributeSchema.class, global
+		));
+	}
+
+	@Test
+	@DisplayName("Released 2026.3 WAL attribute mutations retain the accelerator declaration")
+	void shouldReadReleasedAttributeMutations() {
+		final Kryo kryo = KryoFactory.createKryo(WalKryoConfigurer.INSTANCE);
+		final ScopedAttributeFilterAccelerators[] accelerator = {
+			new ScopedAttributeFilterAccelerators(Scope.LIVE, AttributeFilterAccelerator.SUBSTRING_SEARCH)
+		};
+		final CreateAttributeSchemaMutation attribute = new CreateAttributeSchemaMutation(
+			"code", null, null, null, Scope.DEFAULT_SCOPES, accelerator, null, null,
+			false, false, false, String.class, null, 0, ConflictResolutionOverride.GRANULAR
+		);
+		final CreateGlobalAttributeSchemaMutation global = new CreateGlobalAttributeSchemaMutation(
+			"url", null, null, null, null, Scope.DEFAULT_SCOPES, accelerator, null, null,
+			false, false, false, String.class, null, 0, ConflictResolutionOverride.GRANULAR
+		);
+		assertEquals(attribute, readReleasedAttribute(
+			kryo, -469815390440407268L, new CreateAttributeSchemaMutationSerializer(),
+			CreateAttributeSchemaMutation.class, attribute
+		));
+		assertEquals(global, readReleasedAttribute(
+			kryo, 496202593310308292L, new CreateGlobalAttributeSchemaMutationSerializer(),
+			CreateGlobalAttributeSchemaMutation.class, global
+		));
+	}
+
+	/**
+	 * Renders the released prefix through the current writer and removes its two appended zero bytes. For a fixture
+	 * with default settings these are the empty searchable scope count and either the empty normalization step count
+	 * or the WAL normalization-absence flag. The bounded input also verifies that the reader consumes the full prefix.
+	 */
+	private static <T> T readReleasedAttribute(
+		@Nonnull Kryo kryo, long releasedUid, @Nonnull Serializer<T> serializer, @Nonnull Class<T> type,
+		@Nonnull T value
+	) {
+		try (final Output output = new Output(1024, -1)) {
+			output.writeLong(releasedUid);
+			serializer.write(kryo, output, value);
+			final byte[] payload = output.toBytes();
+			assertEquals(0, payload[payload.length - 2]);
+			assertEquals(0, payload[payload.length - 1]);
+			try (final Input input = new Input(payload, 0, payload.length - 2)) {
+				final T read = kryo.readObject(input, type);
+				assertEquals(payload.length - 2, input.position());
+				return read;
+			}
+		}
+	}
 
 	@Test
 	@DisplayName("pre-conflict CatalogSchema reads back through the composed catalog kryo as inherited")

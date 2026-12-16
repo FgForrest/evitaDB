@@ -16,6 +16,9 @@ message GrpcSetPriceInnerRecordHandlingMutation {
 
 // This mutation allows to create / update `price` of the entity.
 message GrpcUpsertPriceMutation {
+  reserved 9;
+  reserved "sellable";
+
   // Contains identification of the price in the external systems. This id is expected to be used for the synchronization
   // of the price in relation with the primary source of the prices.
   //
@@ -45,16 +48,8 @@ message GrpcUpsertPriceMutation {
   GrpcBigDecimal priceWithTax = 7;
   // Date and time interval for which the price is valid (inclusive).
   GrpcDateTimeRange validity = 8;
-  // Controls whether price is subject to filtering / sorting logic, non-sellable prices will be fetched along with
-  // entity but won't be considered when evaluating search query. These prices may be
-  // used for "informational" prices such as reference price (the crossed out price often found on e-commerce sites
-  // as "usual price") but are not considered as the "selling" price.
-  // Deprecated since 2024.10 - RENAMED TO "indexed"
-  bool sellable = 9 [deprecated = true];
-  // Controls whether price is subject to filtering / sorting logic, non-indexed prices will be fetched along with
-  // entity but won't be considered when evaluating search query. These prices may be
-  // used for "informational" prices such as reference price (the crossed out price often found on e-commerce sites
-  // as "usual price") but are not considered as the "selling" price.
+  // Whether the price participates in filtering and sorting. A non-indexed price can still be fetched
+  // with the entity for display, for example as a reference price.
   bool indexed = 10;
 }
 

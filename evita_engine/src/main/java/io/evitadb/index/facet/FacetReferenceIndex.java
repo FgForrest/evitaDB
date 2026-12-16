@@ -26,6 +26,7 @@ package io.evitadb.index.facet;
 import io.evitadb.api.requestResponse.data.structure.Entity;
 import io.evitadb.api.requestResponse.schema.dto.ReferenceSchema;
 import io.evitadb.core.query.algebra.facet.FacetGroupFormula;
+import io.evitadb.core.query.algebra.facet.FacetGroupFormulaFactory;
 import io.evitadb.core.transaction.Transaction;
 import io.evitadb.core.transaction.memory.Snapshotable;
 import io.evitadb.core.transaction.memory.TransactionalContainerChanges;
@@ -34,7 +35,6 @@ import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
 import io.evitadb.core.transaction.memory.TransactionalLayerProducer;
 import io.evitadb.core.transaction.memory.TransactionalObjectVersion;
 import com.carrotsearch.hppc.IntArrayList;
-import io.evitadb.function.TriFunction;
 import io.evitadb.index.IndexDataStructure;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
@@ -367,13 +367,13 @@ public class FacetReferenceIndex implements TransactionalLayerProducer<FacetEnti
 	 * filed under, and an index holding no reference to the facet cannot say which they are - another index of the
 	 * same query may know them.
 	 *
-	 * @param formulaFactory builds one formula per group from its id, its facets and their entity-id indexes
+	 * @param formulaFactory the {@link FacetGroupFormulaFactory} used to build one formula per group
 	 * @param facetId        the facets to compute for
 	 * @return one formula per distinct group the given facets belong to; empty when none of them is indexed
 	 */
 	@Nonnull
 	public List<FacetGroupFormula> getFacetReferencingEntityIdsFormula(
-		@Nonnull TriFunction<Integer, Bitmap, Bitmap[], FacetGroupFormula> formulaFactory,
+		@Nonnull FacetGroupFormulaFactory formulaFactory,
 		@Nonnull Bitmap facetId
 	) {
 		// sized by the number of buckets it can end up holding, never by the width of the request: `facetId` is
@@ -414,7 +414,7 @@ public class FacetReferenceIndex implements TransactionalLayerProducer<FacetEnti
 			final FacetGroupIndex groupIndex = bucket.groupIndex();
 			final BaseBitmap groupFacets = new BaseBitmap(bucket.facetIds().toArray());
 			result.add(
-				formulaFactory.apply(
+				formulaFactory.create(
 					groupIndex.getGroupId(), groupFacets, groupIndex.getFacetIdIndexesAsArray(groupFacets)
 				)
 			);

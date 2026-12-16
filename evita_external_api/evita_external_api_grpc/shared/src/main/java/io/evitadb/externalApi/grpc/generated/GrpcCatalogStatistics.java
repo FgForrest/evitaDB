@@ -155,24 +155,6 @@ private static final long serialVersionUID = 0L;
     }
   }
 
-  public static final int CORRUPTED_FIELD_NUMBER = 3;
-  private boolean corrupted_ = false;
-  /**
-   * <pre>
-   * true if the catalog is corrupted (other data will be not available)
-   * Deprecated since 2025.7 - deprecated in favor of `catalogState` (compare against `CORRUPTED`)
-   * </pre>
-   *
-   * <code>bool corrupted = 3 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCatalogStatistics.corrupted is deprecated.
-   *     See GrpcEvitaDataTypes.proto;l=494
-   * @return The corrupted.
-   */
-  @java.lang.Override
-  @java.lang.Deprecated public boolean getCorrupted() {
-    return corrupted_;
-  }
-
   public static final int CATALOGSTATE_FIELD_NUMBER = 4;
   private int catalogState_ = 0;
   /**
@@ -372,9 +354,6 @@ private static final long serialVersionUID = 0L;
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(catalogName_)) {
       com.google.protobuf.GeneratedMessageV3.writeString(output, 2, catalogName_);
     }
-    if (corrupted_ != false) {
-      output.writeBool(3, corrupted_);
-    }
     if (catalogState_ != io.evitadb.externalApi.grpc.generated.GrpcCatalogState.WARMING_UP.getNumber()) {
       output.writeEnum(4, catalogState_);
     }
@@ -414,10 +393,6 @@ private static final long serialVersionUID = 0L;
     }
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(catalogName_)) {
       size += com.google.protobuf.GeneratedMessageV3.computeStringSize(2, catalogName_);
-    }
-    if (corrupted_ != false) {
-      size += com.google.protobuf.CodedOutputStream
-        .computeBoolSize(3, corrupted_);
     }
     if (catalogState_ != io.evitadb.externalApi.grpc.generated.GrpcCatalogState.WARMING_UP.getNumber()) {
       size += com.google.protobuf.CodedOutputStream
@@ -473,8 +448,6 @@ private static final long serialVersionUID = 0L;
     }
     if (!getCatalogName()
         .equals(other.getCatalogName())) return false;
-    if (getCorrupted()
-        != other.getCorrupted()) return false;
     if (catalogState_ != other.catalogState_) return false;
     if (getCatalogVersion()
         != other.getCatalogVersion()) return false;
@@ -507,9 +480,6 @@ private static final long serialVersionUID = 0L;
     }
     hash = (37 * hash) + CATALOGNAME_FIELD_NUMBER;
     hash = (53 * hash) + getCatalogName().hashCode();
-    hash = (37 * hash) + CORRUPTED_FIELD_NUMBER;
-    hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
-        getCorrupted());
     hash = (37 * hash) + CATALOGSTATE_FIELD_NUMBER;
     hash = (53 * hash) + catalogState_;
     hash = (37 * hash) + CATALOGVERSION_FIELD_NUMBER;
@@ -682,7 +652,6 @@ private static final long serialVersionUID = 0L;
         catalogIdBuilder_ = null;
       }
       catalogName_ = "";
-      corrupted_ = false;
       catalogState_ = 0;
       catalogVersion_ = 0L;
       totalRecords_ = 0L;
@@ -694,7 +663,7 @@ private static final long serialVersionUID = 0L;
         entityCollectionStatistics_ = null;
         entityCollectionStatisticsBuilder_.clear();
       }
-      bitField0_ = (bitField0_ & ~0x00000100);
+      bitField0_ = (bitField0_ & ~0x00000080);
       readOnly_ = false;
       unusable_ = false;
       return this;
@@ -731,9 +700,9 @@ private static final long serialVersionUID = 0L;
 
     private void buildPartialRepeatedFields(io.evitadb.externalApi.grpc.generated.GrpcCatalogStatistics result) {
       if (entityCollectionStatisticsBuilder_ == null) {
-        if (((bitField0_ & 0x00000100) != 0)) {
+        if (((bitField0_ & 0x00000080) != 0)) {
           entityCollectionStatistics_ = java.util.Collections.unmodifiableList(entityCollectionStatistics_);
-          bitField0_ = (bitField0_ & ~0x00000100);
+          bitField0_ = (bitField0_ & ~0x00000080);
         }
         result.entityCollectionStatistics_ = entityCollectionStatistics_;
       } else {
@@ -754,27 +723,24 @@ private static final long serialVersionUID = 0L;
         result.catalogName_ = catalogName_;
       }
       if (((from_bitField0_ & 0x00000004) != 0)) {
-        result.corrupted_ = corrupted_;
-      }
-      if (((from_bitField0_ & 0x00000008) != 0)) {
         result.catalogState_ = catalogState_;
       }
-      if (((from_bitField0_ & 0x00000010) != 0)) {
+      if (((from_bitField0_ & 0x00000008) != 0)) {
         result.catalogVersion_ = catalogVersion_;
       }
-      if (((from_bitField0_ & 0x00000020) != 0)) {
+      if (((from_bitField0_ & 0x00000010) != 0)) {
         result.totalRecords_ = totalRecords_;
       }
-      if (((from_bitField0_ & 0x00000040) != 0)) {
+      if (((from_bitField0_ & 0x00000020) != 0)) {
         result.indexCount_ = indexCount_;
       }
-      if (((from_bitField0_ & 0x00000080) != 0)) {
+      if (((from_bitField0_ & 0x00000040) != 0)) {
         result.sizeOnDiskInBytes_ = sizeOnDiskInBytes_;
       }
-      if (((from_bitField0_ & 0x00000200) != 0)) {
+      if (((from_bitField0_ & 0x00000100) != 0)) {
         result.readOnly_ = readOnly_;
       }
-      if (((from_bitField0_ & 0x00000400) != 0)) {
+      if (((from_bitField0_ & 0x00000200) != 0)) {
         result.unusable_ = unusable_;
       }
       result.bitField0_ |= to_bitField0_;
@@ -832,9 +798,6 @@ private static final long serialVersionUID = 0L;
         bitField0_ |= 0x00000002;
         onChanged();
       }
-      if (other.getCorrupted() != false) {
-        setCorrupted(other.getCorrupted());
-      }
       if (other.catalogState_ != 0) {
         setCatalogStateValue(other.getCatalogStateValue());
       }
@@ -854,7 +817,7 @@ private static final long serialVersionUID = 0L;
         if (!other.entityCollectionStatistics_.isEmpty()) {
           if (entityCollectionStatistics_.isEmpty()) {
             entityCollectionStatistics_ = other.entityCollectionStatistics_;
-            bitField0_ = (bitField0_ & ~0x00000100);
+            bitField0_ = (bitField0_ & ~0x00000080);
           } else {
             ensureEntityCollectionStatisticsIsMutable();
             entityCollectionStatistics_.addAll(other.entityCollectionStatistics_);
@@ -867,7 +830,7 @@ private static final long serialVersionUID = 0L;
             entityCollectionStatisticsBuilder_.dispose();
             entityCollectionStatisticsBuilder_ = null;
             entityCollectionStatistics_ = other.entityCollectionStatistics_;
-            bitField0_ = (bitField0_ & ~0x00000100);
+            bitField0_ = (bitField0_ & ~0x00000080);
             entityCollectionStatisticsBuilder_ = 
               com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
                  getEntityCollectionStatisticsFieldBuilder() : null;
@@ -920,34 +883,29 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00000002;
               break;
             } // case 18
-            case 24: {
-              corrupted_ = input.readBool();
-              bitField0_ |= 0x00000004;
-              break;
-            } // case 24
             case 32: {
               catalogState_ = input.readEnum();
-              bitField0_ |= 0x00000008;
+              bitField0_ |= 0x00000004;
               break;
             } // case 32
             case 40: {
               catalogVersion_ = input.readInt64();
-              bitField0_ |= 0x00000010;
+              bitField0_ |= 0x00000008;
               break;
             } // case 40
             case 48: {
               totalRecords_ = input.readInt64();
-              bitField0_ |= 0x00000020;
+              bitField0_ |= 0x00000010;
               break;
             } // case 48
             case 56: {
               indexCount_ = input.readInt64();
-              bitField0_ |= 0x00000040;
+              bitField0_ |= 0x00000020;
               break;
             } // case 56
             case 64: {
               sizeOnDiskInBytes_ = input.readInt64();
-              bitField0_ |= 0x00000080;
+              bitField0_ |= 0x00000040;
               break;
             } // case 64
             case 74: {
@@ -965,12 +923,12 @@ private static final long serialVersionUID = 0L;
             } // case 74
             case 80: {
               readOnly_ = input.readBool();
-              bitField0_ |= 0x00000200;
+              bitField0_ |= 0x00000100;
               break;
             } // case 80
             case 88: {
               unusable_ = input.readBool();
-              bitField0_ |= 0x00000400;
+              bitField0_ |= 0x00000200;
               break;
             } // case 88
             default: {
@@ -1239,59 +1197,6 @@ private static final long serialVersionUID = 0L;
       return this;
     }
 
-    private boolean corrupted_ ;
-    /**
-     * <pre>
-     * true if the catalog is corrupted (other data will be not available)
-     * Deprecated since 2025.7 - deprecated in favor of `catalogState` (compare against `CORRUPTED`)
-     * </pre>
-     *
-     * <code>bool corrupted = 3 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCatalogStatistics.corrupted is deprecated.
-     *     See GrpcEvitaDataTypes.proto;l=494
-     * @return The corrupted.
-     */
-    @java.lang.Override
-    @java.lang.Deprecated public boolean getCorrupted() {
-      return corrupted_;
-    }
-    /**
-     * <pre>
-     * true if the catalog is corrupted (other data will be not available)
-     * Deprecated since 2025.7 - deprecated in favor of `catalogState` (compare against `CORRUPTED`)
-     * </pre>
-     *
-     * <code>bool corrupted = 3 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCatalogStatistics.corrupted is deprecated.
-     *     See GrpcEvitaDataTypes.proto;l=494
-     * @param value The corrupted to set.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder setCorrupted(boolean value) {
-
-      corrupted_ = value;
-      bitField0_ |= 0x00000004;
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * true if the catalog is corrupted (other data will be not available)
-     * Deprecated since 2025.7 - deprecated in favor of `catalogState` (compare against `CORRUPTED`)
-     * </pre>
-     *
-     * <code>bool corrupted = 3 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCatalogStatistics.corrupted is deprecated.
-     *     See GrpcEvitaDataTypes.proto;l=494
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder clearCorrupted() {
-      bitField0_ = (bitField0_ & ~0x00000004);
-      corrupted_ = false;
-      onChanged();
-      return this;
-    }
-
     private int catalogState_ = 0;
     /**
      * <pre>
@@ -1317,7 +1222,7 @@ private static final long serialVersionUID = 0L;
      */
     public Builder setCatalogStateValue(int value) {
       catalogState_ = value;
-      bitField0_ |= 0x00000008;
+      bitField0_ |= 0x00000004;
       onChanged();
       return this;
     }
@@ -1349,7 +1254,7 @@ private static final long serialVersionUID = 0L;
       if (value == null) {
         throw new NullPointerException();
       }
-      bitField0_ |= 0x00000008;
+      bitField0_ |= 0x00000004;
       catalogState_ = value.getNumber();
       onChanged();
       return this;
@@ -1364,7 +1269,7 @@ private static final long serialVersionUID = 0L;
      * @return This builder for chaining.
      */
     public Builder clearCatalogState() {
-      bitField0_ = (bitField0_ & ~0x00000008);
+      bitField0_ = (bitField0_ & ~0x00000004);
       catalogState_ = 0;
       onChanged();
       return this;
@@ -1395,7 +1300,7 @@ private static final long serialVersionUID = 0L;
     public Builder setCatalogVersion(long value) {
 
       catalogVersion_ = value;
-      bitField0_ |= 0x00000010;
+      bitField0_ |= 0x00000008;
       onChanged();
       return this;
     }
@@ -1408,7 +1313,7 @@ private static final long serialVersionUID = 0L;
      * @return This builder for chaining.
      */
     public Builder clearCatalogVersion() {
-      bitField0_ = (bitField0_ & ~0x00000010);
+      bitField0_ = (bitField0_ & ~0x00000008);
       catalogVersion_ = 0L;
       onChanged();
       return this;
@@ -1439,7 +1344,7 @@ private static final long serialVersionUID = 0L;
     public Builder setTotalRecords(long value) {
 
       totalRecords_ = value;
-      bitField0_ |= 0x00000020;
+      bitField0_ |= 0x00000010;
       onChanged();
       return this;
     }
@@ -1452,7 +1357,7 @@ private static final long serialVersionUID = 0L;
      * @return This builder for chaining.
      */
     public Builder clearTotalRecords() {
-      bitField0_ = (bitField0_ & ~0x00000020);
+      bitField0_ = (bitField0_ & ~0x00000010);
       totalRecords_ = 0L;
       onChanged();
       return this;
@@ -1483,7 +1388,7 @@ private static final long serialVersionUID = 0L;
     public Builder setIndexCount(long value) {
 
       indexCount_ = value;
-      bitField0_ |= 0x00000040;
+      bitField0_ |= 0x00000020;
       onChanged();
       return this;
     }
@@ -1496,7 +1401,7 @@ private static final long serialVersionUID = 0L;
      * @return This builder for chaining.
      */
     public Builder clearIndexCount() {
-      bitField0_ = (bitField0_ & ~0x00000040);
+      bitField0_ = (bitField0_ & ~0x00000020);
       indexCount_ = 0L;
       onChanged();
       return this;
@@ -1527,7 +1432,7 @@ private static final long serialVersionUID = 0L;
     public Builder setSizeOnDiskInBytes(long value) {
 
       sizeOnDiskInBytes_ = value;
-      bitField0_ |= 0x00000080;
+      bitField0_ |= 0x00000040;
       onChanged();
       return this;
     }
@@ -1540,7 +1445,7 @@ private static final long serialVersionUID = 0L;
      * @return This builder for chaining.
      */
     public Builder clearSizeOnDiskInBytes() {
-      bitField0_ = (bitField0_ & ~0x00000080);
+      bitField0_ = (bitField0_ & ~0x00000040);
       sizeOnDiskInBytes_ = 0L;
       onChanged();
       return this;
@@ -1549,9 +1454,9 @@ private static final long serialVersionUID = 0L;
     private java.util.List<io.evitadb.externalApi.grpc.generated.GrpcEntityCollectionStatistics> entityCollectionStatistics_ =
       java.util.Collections.emptyList();
     private void ensureEntityCollectionStatisticsIsMutable() {
-      if (!((bitField0_ & 0x00000100) != 0)) {
+      if (!((bitField0_ & 0x00000080) != 0)) {
         entityCollectionStatistics_ = new java.util.ArrayList<io.evitadb.externalApi.grpc.generated.GrpcEntityCollectionStatistics>(entityCollectionStatistics_);
-        bitField0_ |= 0x00000100;
+        bitField0_ |= 0x00000080;
        }
     }
 
@@ -1745,7 +1650,7 @@ private static final long serialVersionUID = 0L;
     public Builder clearEntityCollectionStatistics() {
       if (entityCollectionStatisticsBuilder_ == null) {
         entityCollectionStatistics_ = java.util.Collections.emptyList();
-        bitField0_ = (bitField0_ & ~0x00000100);
+        bitField0_ = (bitField0_ & ~0x00000080);
         onChanged();
       } else {
         entityCollectionStatisticsBuilder_.clear();
@@ -1850,7 +1755,7 @@ private static final long serialVersionUID = 0L;
         entityCollectionStatisticsBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
             io.evitadb.externalApi.grpc.generated.GrpcEntityCollectionStatistics, io.evitadb.externalApi.grpc.generated.GrpcEntityCollectionStatistics.Builder, io.evitadb.externalApi.grpc.generated.GrpcEntityCollectionStatisticsOrBuilder>(
                 entityCollectionStatistics_,
-                ((bitField0_ & 0x00000100) != 0),
+                ((bitField0_ & 0x00000080) != 0),
                 getParentForChildren(),
                 isClean());
         entityCollectionStatistics_ = null;
@@ -1883,7 +1788,7 @@ private static final long serialVersionUID = 0L;
     public Builder setReadOnly(boolean value) {
 
       readOnly_ = value;
-      bitField0_ |= 0x00000200;
+      bitField0_ |= 0x00000100;
       onChanged();
       return this;
     }
@@ -1896,7 +1801,7 @@ private static final long serialVersionUID = 0L;
      * @return This builder for chaining.
      */
     public Builder clearReadOnly() {
-      bitField0_ = (bitField0_ & ~0x00000200);
+      bitField0_ = (bitField0_ & ~0x00000100);
       readOnly_ = false;
       onChanged();
       return this;
@@ -1927,7 +1832,7 @@ private static final long serialVersionUID = 0L;
     public Builder setUnusable(boolean value) {
 
       unusable_ = value;
-      bitField0_ |= 0x00000400;
+      bitField0_ |= 0x00000200;
       onChanged();
       return this;
     }
@@ -1940,7 +1845,7 @@ private static final long serialVersionUID = 0L;
      * @return This builder for chaining.
      */
     public Builder clearUnusable() {
-      bitField0_ = (bitField0_ & ~0x00000400);
+      bitField0_ = (bitField0_ & ~0x00000200);
       unusable_ = false;
       onChanged();
       return this;

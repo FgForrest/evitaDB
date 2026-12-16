@@ -27,7 +27,7 @@ import io.evitadb.api.requestResponse.schema.mutation.associatedData.RemoveAssoc
 import io.evitadb.externalApi.api.model.ObjectDescriptor;
 
 /**
- * Descriptor representing {@link io.evitadb.api.requestResponse.schema.mutation.associatedData.RemoveAssociatedDataSchemaMutation}.
+ * Descriptor representing {@link RemoveAssociatedDataSchemaMutation}.
  *
  * Note: this descriptor has static structure.
  *

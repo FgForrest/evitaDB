@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntFunction;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -35,7 +36,7 @@ public class ContainerBinaryOpFreshnessTest {
 	/**
 	 * A named container factory, so a failure reports which shape pair broke.
 	 */
-	private record Shape(String name, java.util.function.IntFunction<Container> factory) {
+	private record Shape(String name, IntFunction<Container> factory) {
 	}
 
 	/**

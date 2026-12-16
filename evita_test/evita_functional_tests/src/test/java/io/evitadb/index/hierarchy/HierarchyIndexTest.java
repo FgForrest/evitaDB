@@ -1055,6 +1055,60 @@ class HierarchyIndexTest implements TimeBoundedTestSupport {
 		}
 	}
 
+	/**
+	 * Identity follows committed hierarchy versions, including changes outside the attached tree.
+	 *
+	 * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
+	 */
+	@Nested
+	@DisplayName("All-nodes formula identity freshness")
+	class AllNodesIdentityTest {
+		/** A clean commit preserves the owner version and its derived memo identity. */
+		@Test
+		@DisplayName("Keeps the key on a clean commit")
+		void shouldKeepKeyAcrossCleanCommit() {
+			final HierarchyIndex original = new HierarchyIndex();
+			original.addNode(1, null);
+			original.resetDirty();
+			final Formula before = original.getAllHierarchyNodesFormula();
+			assertStateAfterCommit(original, index -> { }, (orig, committed) -> {
+				assertSame(orig, committed);
+				assertEquals(before.getKey(), committed.getAllHierarchyNodesFormula().getKey());
+			});
+		}
+
+		/** An orphan-only write changes the index version even when attached-node content stays equal. */
+		@Test
+		@DisplayName("Refreshes the key on an orphan-only commit")
+		void shouldRefreshKeyAcrossOrphanOnlyCommit() {
+			final HierarchyIndex original = new HierarchyIndex();
+			original.addNode(1, null);
+			original.resetDirty();
+			final Formula before = original.getAllHierarchyNodesFormula();
+			assertStateAfterCommit(original, index -> index.addNode(10, 99), (orig, committed) -> {
+				assertArrayEquals(orig.getAllHierarchyNodes().getArray(), committed.getAllHierarchyNodes().getArray());
+				assertNotEquals(orig.getId(), committed.getId());
+				assertNotEquals(before.getKey(), committed.getAllHierarchyNodesFormula().getKey());
+			});
+		}
+
+		/** Equal large trees from different index owners keep distinct exact memo identities. */
+		@Test
+		@DisplayName("Uses exact versioned identity for large all-nodes memos")
+		void shouldKeepLargeMemoExactAndSeparateOwners() {
+			final HierarchyIndex first = new HierarchyIndex();
+			final HierarchyIndex second = new HierarchyIndex();
+			for (int i = 1; i <= 1100; i++) {
+				first.addNode(i, null);
+				second.addNode(i, null);
+			}
+			final Formula formula = first.getAllHierarchyNodesFormula();
+			assertFalse(formula.getKey().isQueryLocal());
+			assertEquals(formula.getKey(), first.getAllHierarchyNodesFormula().getKey());
+			assertNotEquals(formula.getKey(), second.getAllHierarchyNodesFormula().getKey());
+		}
+	}
+
 	@Nested
 	@DisplayName("STM removeLayer and identity")
 	class StmRemoveLayerAndIdentityTest {
@@ -1354,28 +1408,6 @@ class HierarchyIndexTest implements TimeBoundedTestSupport {
 		}
 
 		@Test
-		@DisplayName("getHierarchyNodeCountFromParentDownTo + absent node guard")
-		void shouldCountFromParentDownToAndThrowOnAbsent() {
-			final HierarchyFilteringPredicate acceptAll =
-				HierarchyFilteringPredicate.ACCEPT_ALL_NODES_PREDICATE;
-
-			// node 6 -> children: 3, 8
-			final int count = HierarchyIndexTest.this.hierarchyIndex
-				.getHierarchyNodeCountFromParentDownTo(6, 1, acceptAll);
-			// children.getLength()=2 + countRecursively([3,8], levels=1):
-			//   3: 1 + countRec([1,2],0) = 1+2 = 3; 8: 1 + countRec([9],0) = 1+1 = 2
-			//   total recursive = 5 => 2 + 5 = 7
-			assertEquals(7, count);
-
-			// absent node
-			assertThrows(
-				EvitaInvalidUsageException.class,
-				() -> HierarchyIndexTest.this.hierarchyIndex
-					.getHierarchyNodeCountFromParentDownTo(999, 1, acceptAll)
-			);
-		}
-
-		@Test
 		@DisplayName("getRootHierarchyNodeCount")
 		void shouldCountRootNodes() {
 			final HierarchyFilteringPredicate acceptAll =
@@ -1411,83 +1443,6 @@ class HierarchyIndexTest implements TimeBoundedTestSupport {
 	class DepthLimitedListingTest {
 
 		@Test
-		@DisplayName("listHierarchyNodesFromRootDownTo with levels=1, 2, MAX_VALUE")
-		void shouldListFromRootDownToVariousLevels() {
-			final HierarchyFilteringPredicate acceptAll =
-				HierarchyFilteringPredicate.ACCEPT_ALL_NODES_PREDICATE;
-
-			// levels=1: roots + direct children
-			final Bitmap level1 = HierarchyIndexTest.this.hierarchyIndex
-				.listHierarchyNodesFromRootDownTo(1, acceptAll);
-			assertArrayEquals(
-				new int[]{3, 4, 5, 6, 7, 8},
-				level1.getArray()
-			);
-
-			// levels=2: roots + 2 levels of children
-			final Bitmap level2 = HierarchyIndexTest.this.hierarchyIndex
-				.listHierarchyNodesFromRootDownTo(2, acceptAll);
-			assertArrayEquals(
-				new int[]{0, 1, 2, 3, 4, 5, 6, 7, 8, 9},
-				level2.getArray()
-			);
-
-			// levels=MAX_VALUE: all nodes
-			final Bitmap allNodes = HierarchyIndexTest.this.hierarchyIndex
-				.listHierarchyNodesFromRootDownTo(Integer.MAX_VALUE, acceptAll);
-			assertArrayEquals(
-				new int[]{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12},
-				allNodes.getArray()
-			);
-		}
-
-		@Test
-		@DisplayName("listHierarchyNodesFromParentIncludingItselfDownTo")
-		void shouldListFromParentIncludingSelfDownTo() {
-			final HierarchyFilteringPredicate acceptAll =
-				HierarchyFilteringPredicate.ACCEPT_ALL_NODES_PREDICATE;
-
-			// node 6 with levels=1: 6 + direct children (3, 8)
-			final Bitmap result = HierarchyIndexTest.this.hierarchyIndex
-				.listHierarchyNodesFromParentIncludingItselfDownTo(6, 1, acceptAll);
-			assertArrayEquals(
-				new int[]{3, 6, 8},
-				result.getArray()
-			);
-		}
-
-		@Test
-		@DisplayName("listHierarchyNodesFromParentIncludingItselfDownTo for a parent that is in no hierarchy")
-		void shouldNotReportAParentThatIsNotInTheIndex() {
-			final HierarchyFilteringPredicate acceptAll =
-				HierarchyFilteringPredicate.ACCEPT_ALL_NODES_PREDICATE;
-
-			final HierarchyIndex emptied = new HierarchyIndex();
-			emptied.addNode(1, null);
-			emptied.removeNode(1);
-
-			final HierarchyIndex neverWritten = new HierarchyIndex();
-
-			// a primary key the index does not hold is in no subtree of it, whatever the filtering predicate says
-			assertArrayEquals(
-				new int[0],
-				HierarchyIndexTest.this.hierarchyIndex
-					.listHierarchyNodesFromParentIncludingItselfDownTo(999, 1, acceptAll)
-					.getArray()
-			);
-			assertArrayEquals(
-				new int[0],
-				emptied.listHierarchyNodesFromParentIncludingItselfDownTo(999, 1, acceptAll).getArray()
-			);
-
-			// and two hierarchies that hold exactly the same nothing answer it the same way
-			assertArrayEquals(
-				new int[0],
-				neverWritten.listHierarchyNodesFromParentIncludingItselfDownTo(999, 1, acceptAll).getArray()
-			);
-		}
-
-		@Test
 		@DisplayName("listHierarchyNodesFromParentDownTo with predicate + absent node guard")
 		void shouldListFromParentDownToWithPredicateAndGuard() {
 			final HierarchyFilteringPredicate excludeNode9 =
@@ -1507,17 +1462,33 @@ class HierarchyIndexTest implements TimeBoundedTestSupport {
 		}
 
 		@Test
-		@DisplayName("listHierarchyNodesFromParentDownTo with levels=0")
-		void shouldListFromParentDownToWithZeroLevels() {
+		@DisplayName("listHierarchyNodesFromParentDownTo with levels=0, 1, MAX_VALUE")
+		void shouldListFromParentDownToVariousLevels() {
 			final HierarchyFilteringPredicate acceptAll =
 				HierarchyFilteringPredicate.ACCEPT_ALL_NODES_PREDICATE;
 
 			// levels=0 means direct children only (no recursion deeper)
-			final Bitmap result = HierarchyIndexTest.this.hierarchyIndex
-				.listHierarchyNodesFromParentDownTo(6, 0, acceptAll);
 			assertArrayEquals(
 				new int[]{3, 8},
-				result.getArray()
+				HierarchyIndexTest.this.hierarchyIndex
+					.listHierarchyNodesFromParentDownTo(6, 0, acceptAll)
+					.getArray()
+			);
+
+			// levels=1: direct children and their children, but not the children of node 9
+			assertArrayEquals(
+				new int[]{1, 2, 3, 8, 9},
+				HierarchyIndexTest.this.hierarchyIndex
+					.listHierarchyNodesFromParentDownTo(6, 1, acceptAll)
+					.getArray()
+			);
+
+			// levels=MAX_VALUE: the whole subtree without the parent itself
+			assertArrayEquals(
+				new int[]{1, 2, 3, 8, 9, 10, 11, 12},
+				HierarchyIndexTest.this.hierarchyIndex
+					.listHierarchyNodesFromParentDownTo(6, Integer.MAX_VALUE, acceptAll)
+					.getArray()
 			);
 		}
 	}
@@ -2015,6 +1986,20 @@ class HierarchyIndexTest implements TimeBoundedTestSupport {
 			final Bitmap result = HierarchyIndexTest.this.hierarchyIndex
 				.listHierarchyNodesFromParentIncludingItself(999,
 					HierarchyFilteringPredicate.ACCEPT_ALL_NODES_PREDICATE);
+			assertInstanceOf(EmptyBitmap.class, result);
+		}
+
+		@Test
+		@DisplayName("listHierarchyNodesFromParentIncludingItself for a parent removed from the hierarchy")
+		void shouldReturnEmptyBitmapForRemovedParentIncludingSelf() {
+			final HierarchyIndex emptied = new HierarchyIndex();
+			emptied.addNode(1, null);
+			emptied.removeNode(1);
+
+			// the emptied hierarchy keeps its node store, yet the parent is in no subtree of it any more
+			final Bitmap result = emptied.listHierarchyNodesFromParentIncludingItself(
+				1, HierarchyFilteringPredicate.ACCEPT_ALL_NODES_PREDICATE
+			);
 			assertInstanceOf(EmptyBitmap.class, result);
 		}
 

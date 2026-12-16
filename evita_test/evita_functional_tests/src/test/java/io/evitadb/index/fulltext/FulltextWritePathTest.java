@@ -413,7 +413,7 @@ class FulltextWritePathTest implements EvitaTestSupport {
 		@BeforeEach
 		void declareDuplicateReferenceAndGoLive() {
 			write(
-				session -> session.getEntitySchemaOrThrow(PRODUCT)
+				session -> session.getEntitySchemaOrThrowException(PRODUCT)
 					.openForWrite()
 					.withReferenceTo(
 						REFERENCE_DUPLICATE_CATEGORIES, CATEGORY, Cardinality.ZERO_OR_MORE_WITH_DUPLICATES,
@@ -488,7 +488,7 @@ class FulltextWritePathTest implements EvitaTestSupport {
 		@BeforeEach
 		void declareNonIndexedReferenceAndGoLive() {
 			write(
-				session -> session.getEntitySchemaOrThrow(PRODUCT)
+				session -> session.getEntitySchemaOrThrowException(PRODUCT)
 					.openForWrite()
 					.withReferenceTo(
 						REFERENCE_NOTES, CATEGORY, Cardinality.ZERO_OR_MORE,
@@ -537,7 +537,7 @@ class FulltextWritePathTest implements EvitaTestSupport {
 				)
 			);
 			write(
-				session -> session.getEntitySchemaOrThrow(PRODUCT)
+				session -> session.getEntitySchemaOrThrowException(PRODUCT)
 					.openForWrite()
 					.withReferenceTo(
 						REFERENCE_NOTES, CATEGORY, Cardinality.ZERO_OR_MORE,
@@ -1151,7 +1151,7 @@ class FulltextWritePathTest implements EvitaTestSupport {
 	 */
 	private void setNameSearchable(boolean searchable) {
 		write(
-			session -> session.getEntitySchemaOrThrow(PRODUCT)
+			session -> session.getEntitySchemaOrThrowException(PRODUCT)
 				.openForWrite()
 				.withAttribute(
 					ATTRIBUTE_NAME, String.class,

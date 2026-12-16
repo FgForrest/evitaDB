@@ -32,7 +32,7 @@ import io.evitadb.externalApi.api.model.PropertyDescriptor;
 import static io.evitadb.externalApi.api.model.TypePropertyDataTypeDescriptor.nonNullRef;
 
 /**
- * Descriptor representing {@link io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceAttributeSchemaMutation}.
+ * Descriptor representing {@link ModifyReferenceAttributeSchemaMutation}.
  *
  * Note: this descriptor has static structure.
  *

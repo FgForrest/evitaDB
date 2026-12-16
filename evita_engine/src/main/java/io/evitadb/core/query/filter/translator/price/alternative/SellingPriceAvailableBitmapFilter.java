@@ -29,19 +29,22 @@ import io.evitadb.api.query.require.EntityFetch;
 import io.evitadb.api.query.require.PriceContent;
 import io.evitadb.api.query.require.PriceContentMode;
 import io.evitadb.api.query.require.QueryPriceMode;
+import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.data.PriceContract;
+import io.evitadb.api.requestResponse.data.PriceForSaleContextWithCachedResult;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.PricesContract.PriceForSaleComputationResult;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.core.query.QueryExecutionContext;
-import io.evitadb.core.query.algebra.Formula;
-import io.evitadb.core.query.algebra.base.ConstantFormula;
-import io.evitadb.core.query.algebra.base.EmptyFormula;
+import io.evitadb.core.query.algebra.identity.IdentityExempt;
+import io.evitadb.core.query.algebra.identity.IdentityRecord;
+import io.evitadb.core.query.algebra.identity.IdentityToken;
+import io.evitadb.core.query.algebra.identity.KeyAccumulator;
 import io.evitadb.core.query.algebra.prefetch.EntityToBitmapFilter;
 import io.evitadb.core.query.algebra.price.FilteredOutPriceRecordAccessor;
 import io.evitadb.core.query.algebra.price.FilteredPriceRecordAccessor;
-import io.evitadb.core.query.algebra.price.filteredPriceRecords.FilteredPriceRecords;
 import io.evitadb.core.query.algebra.price.filteredPriceRecords.FilteredPriceRecords.SortingForm;
+import io.evitadb.core.query.algebra.price.filteredPriceRecords.FilteredPriceRecords;
 import io.evitadb.core.query.algebra.price.filteredPriceRecords.ResolvedFilteredPriceRecords;
 import io.evitadb.core.query.algebra.price.predicate.PriceAmountPredicate;
 import io.evitadb.core.query.algebra.price.predicate.PriceContractPredicate;
@@ -49,6 +52,7 @@ import io.evitadb.core.query.algebra.price.predicate.PricePredicate;
 import io.evitadb.core.query.response.ServerEntityDecorator;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.array.CompositeObjectArray;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
@@ -57,8 +61,6 @@ import io.evitadb.index.price.model.priceRecord.PriceRecord;
 import io.evitadb.index.price.model.priceRecord.PriceRecordContract;
 import io.evitadb.index.price.model.priceRecord.PriceRecordInnerRecordSpecific;
 import io.evitadb.spi.store.catalog.shared.model.PriceInternalIdContainer;
-import io.evitadb.utils.ArrayUtils;
-import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -79,140 +81,134 @@ import java.util.function.Consumer;
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
-public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, FilteredPriceRecordAccessor, FilteredOutPriceRecordAccessor {
-	/**
-	 * Default fetch: prices respecting the request's price filter, without additional price lists.
-	 */
-	private static final EntityFetch ENTITY_REQUIRE = new EntityFetch(new PriceContent(PriceContentMode.RESPECTING_FILTER));
+public class SellingPriceAvailableBitmapFilter
+	implements EntityToBitmapFilter, FilteredPriceRecordAccessor, FilteredOutPriceRecordAccessor {
+	/** Identifier of the selling-price alternative. */
+	private static final long CLASS_ID = -8990446315162675198L;
+	private static final EntityFetch ENTITY_REQUIRE =
+		new EntityFetch(new PriceContent(PriceContentMode.RESPECTING_FILTER));
 
-	/**
-	 * The entity fetch to ask for.
-	 */
-	private final EntityFetch entityFetch;
-	/**
-	 * Predicate applied to the selling price, its variant representatives, or each visible price when the
-	 * decorator has no selling-price context.
-	 */
+	/** Ordered additional fetched price lists. */
+	private final List<String> additionalPriceLists;
+	/** Request defining which prefetched prices are visible. */
+	@IdentityExempt(IdentityExempt.Reason.DECOMPOSED)
+	private final EvitaRequest request;
+	/** Whether the local criteria replace the request's price-for-sale context in price evaluation. */
+	private final boolean localCriteria;
+	/** Ordered local price lists, or null when membership is unrestricted by list. */
+	@Nullable private final List<String> constraintPriceLists;
+	/** Local currency, or null when membership is unrestricted by currency. */
+	@Nullable private final Currency constraintCurrency;
+	/** Local validity moment, or null when membership is unrestricted by validity. */
+	@Nullable private final OffsetDateTime constraintValidIn;
+	/** Predicate applied to the selling price or to each matching visible price. */
 	private final PriceContractPredicate filter;
-	/**
-	 * Constraint price lists for catalog-wide membership, or null when membership is unrestricted by list.
-	 */
-	@Nullable private final String[] priceLists;
-	/**
-	 * Constraint currency for catalog-wide membership, or null for any currency.
-	 */
-	@Nullable private final Currency currency;
-	/**
-	 * Constraint validity moment for catalog-wide membership, or null when validity is unrestricted.
-	 */
-	@Nullable private final OffsetDateTime validIn;
-	/**
-	 * Contains array of price records that links to the price ids produced by {@link EntityToBitmapFilter#filter(QueryExecutionContext)}
-	 * method. This object is available once the {@link EntityToBitmapFilter#filter(QueryExecutionContext)}  method has been called.
-	 */
-	private FilteredPriceRecords filteredPriceRecords;
-	/**
-	 * Contains result containing all entities that were filtered out by {@link #filter} predicate.
-	 */
-	private Formula filteredOutRecords;
-	/**
-	 * Memoized result of the filter.
-	 */
-	private Bitmap memoizedResult;
-
-	/**
-	 * Whether the filter retains every variant representative for the price histogram.
-	 */
+	/** Collection precision, or null when the prefetched entities may have different schemas. */
+	@Nullable private final Integer indexedPricePlaces;
+	/** Whether to collect the variant representatives for the price histogram. */
 	private final boolean collectPerInnerRecordPrices;
-	/**
-	 * Variant representatives gathered for the histogram by {@link #filter}, or `null` when none were emitted.
-	 */
+	/** Price content required by the alternative. */
+	@IdentityExempt(IdentityExempt.Reason.DERIVED)
+	private final EntityFetch entityFetch;
+	/** Memoized detached identity. */
+	@IdentityExempt(IdentityExempt.Reason.STATE)
+	@Nullable private Identity memoizedIdentity;
+	/** Memoized price records for entities matched by selling-price evaluation. */
+	@IdentityExempt(IdentityExempt.Reason.STATE)
+	@Nullable private FilteredPriceRecords filteredPriceRecords;
+	/** Memoized matching entities. */
+	@IdentityExempt(IdentityExempt.Reason.STATE)
+	@Nullable private Bitmap memoizedResult;
+	/** Variant representatives emitted for histograms, or null when none were emitted. */
+	@IdentityExempt(IdentityExempt.Reason.STATE)
 	@Nullable private FilteredPriceRecords perInnerRecordPriceRecords;
 
 	/**
-	 * Creates a prefetch price filter with local membership criteria for decorators without a selling-price context
-	 * and optional histogram observations. A decorator with a context uses its own selling-price calculation.
+	 * Builds an alternative that uses the request's selling-price context when available, or checks for a
+	 * visible indexed price otherwise.
 	 *
-	 * @param additionalPriceLists extra price lists to fetch with the entity
-	 * @param priceLists price lists of the constraint, or null for any list
-	 * @param currency currency of the constraint, or null for any currency
-	 * @param validIn validity moment of the constraint, or null for any validity
-	 * @param filter predicate applied to the selling price, its variant representatives or a visible price
-	 * @param collectPerInnerRecordPrices whether to retain all variant representatives for the histogram
+	 * @param request request supplying ordered price lists, currency, validity and price mode
+	 * @param indexedPricePlaces the collection precision used to emit indexed price records
+	 * @param collectPerInnerRecordPrices whether to retain variant representatives for histograms
+	 * @param filter predicate the selling price or a visible indexed price must satisfy
+	 * @return the prefetched price filter
+	 */
+	@Nonnull
+	public static SellingPriceAvailableBitmapFilter forRequest(
+		@Nonnull EvitaRequest request,
+		int indexedPricePlaces,
+		@Nonnull PriceContractPredicate filter,
+		boolean collectPerInnerRecordPrices
+	) {
+		return new SellingPriceAvailableBitmapFilter(
+			request, indexedPricePlaces, filter, collectPerInnerRecordPrices, false, null, null, null
+		);
+	}
+
+	/**
+	 * Builds a filter that evaluates prices using the local conjunction's criteria. When both `priceLists` and
+	 * `currency` are supplied and the prefetched entity carries a price-for-sale context, the selling price is
+	 * computed from these lists, the currency and `validIn`, and must satisfy `filter`. Otherwise the entity matches
+	 * when any visible, existing indexed price meets the supplied criteria and satisfies `filter`.
+	 *
+	 * @param request request determining the visible prices and tax mode
+	 * @param indexedPricePlaces collection precision, or null when it varies by entity type
+	 * @param priceLists local price lists in priority order, or null for any list
+	 * @param currency local currency, or null for any currency
+	 * @param validIn local validity moment, or null for any validity
+	 * @param filter predicate applied to the calculated selling price or to matching visible indexed prices
+	 * @return the prefetched price filter using the local criteria
+	 */
+	@Nonnull
+	public static SellingPriceAvailableBitmapFilter forLocalCriteria(
+		@Nonnull EvitaRequest request,
+		@Nullable Integer indexedPricePlaces,
+		@Nullable String[] priceLists,
+		@Nullable Currency currency,
+		@Nullable OffsetDateTime validIn,
+		@Nonnull PriceContractPredicate filter
+	) {
+		return new SellingPriceAvailableBitmapFilter(
+			request, indexedPricePlaces, filter, false, true, priceLists, currency, validIn
+		);
+	}
+
+	/**
+	 * Captures the local criteria and derives the fetch requirements.
+	 *
+	 * @param request request determining the visible prices and tax mode
+	 * @param indexedPricePlaces collection precision, or null when it varies by entity type
+	 * @param filter predicate applied in either price evaluation mode
+	 * @param collectPerInnerRecordPrices whether to collect variant representatives for histograms
+	 * @param localCriteria whether the local criteria drive price evaluation
+	 * @param priceLists local price lists in priority order, or null for any list
+	 * @param currency local currency, or null for any currency
+	 * @param validIn local validity moment, or null for any validity
 	 */
 	private SellingPriceAvailableBitmapFilter(
-		@Nullable String[] additionalPriceLists,
+		@Nonnull EvitaRequest request,
+		@Nullable Integer indexedPricePlaces,
+		@Nonnull PriceContractPredicate filter,
+		boolean collectPerInnerRecordPrices,
+		boolean localCriteria,
 		@Nullable String[] priceLists,
 		@Nullable Currency currency,
-		@Nullable OffsetDateTime validIn,
-		@Nonnull PriceContractPredicate filter,
-		boolean collectPerInnerRecordPrices
+		@Nullable OffsetDateTime validIn
 	) {
-		this.entityFetch = ArrayUtils.isEmpty(additionalPriceLists) ?
-			ENTITY_REQUIRE : new EntityFetch(PriceContent.respectingFilter(additionalPriceLists));
-		this.priceLists = priceLists;
-		this.currency = currency;
-		this.validIn = validIn;
+		this.request = request;
 		this.filter = filter;
+		this.indexedPricePlaces = indexedPricePlaces;
 		this.collectPerInnerRecordPrices = collectPerInnerRecordPrices;
+		this.localCriteria = localCriteria;
+		this.constraintPriceLists = priceLists == null ? null : List.of(priceLists);
+		this.constraintCurrency = currency;
+		this.constraintValidIn = validIn;
+		final String[] additionalLists = request.getFetchesAdditionalPriceLists();
+		this.additionalPriceLists = List.of(additionalLists);
+		this.entityFetch = this.additionalPriceLists.isEmpty() ?
+			ENTITY_REQUIRE : new EntityFetch(PriceContent.respectingFilter(additionalLists));
 	}
 
-	/**
-	 * Adds local membership criteria for visible prices when a prefetched decorator lacks a selling-price context.
-	 * A decorator with a context uses its own selling-price calculation and the supplied price predicate.
-	 *
-	 * @param additionalPriceLists extra price lists to fetch
-	 * @param priceLists price lists of the constraint, or null for any list
-	 * @param currency currency of the constraint, or null for any currency
-	 * @param validIn validity moment of the constraint, or null for any validity
-	 * @param filter predicate applied to the selling price or a visible matching price
-	 */
-	public SellingPriceAvailableBitmapFilter(
-		@Nullable String[] additionalPriceLists,
-		@Nullable String[] priceLists,
-		@Nullable Currency currency,
-		@Nullable OffsetDateTime validIn,
-		@Nonnull PriceContractPredicate filter
-	) {
-		this(additionalPriceLists, priceLists, currency, validIn, filter, false);
-	}
-
-	/**
-	 * Creates a prefetch price filter with optional histogram observations.
-	 *
-	 * @param additionalPriceLists extra price lists to fetch with the entity
-	 * @param filter predicate applied to the selling price or its variant representatives
-	 * @param collectPerInnerRecordPrices whether to retain all variant representatives for the histogram
-	 */
-	public SellingPriceAvailableBitmapFilter(
-		@Nullable String[] additionalPriceLists,
-		@Nonnull PriceContractPredicate filter,
-		boolean collectPerInnerRecordPrices
-	) {
-		this(additionalPriceLists, null, null, null, filter, collectPerInnerRecordPrices);
-	}
-
-	/**
-	 * Creates a prefetch price filter that collects no per-inner-record histogram observations.
-	 *
-	 * @param additionalPriceLists extra price lists to fetch
-	 * @param filter predicate applied to the selling price
-	 */
-	public SellingPriceAvailableBitmapFilter(
-		@Nullable String[] additionalPriceLists,
-		@Nonnull PriceContractPredicate filter
-	) {
-		this(additionalPriceLists, filter, false);
-	}
-
-	/**
-	 * Creates a prefetch filter that accepts every entity with a selling price, without a price range.
-	 *
-	 * @param additionalPriceLists extra price lists to fetch
-	 */
-	public SellingPriceAvailableBitmapFilter(@Nullable String... additionalPriceLists) {
-		this(additionalPriceLists, PricePredicate.ALL_CONTRACT_FILTER);
-	}
 
 	/**
 	 * Converts the stored selling price or bundle components to the record used by the index route.
@@ -281,12 +277,6 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 		return this.filter.getRequestedPredicate();
 	}
 
-	@Nonnull
-	@Override
-	public Formula getCloneWithPricePredicateFilteredOutResults() {
-		Assert.isPremiseValid(this.filteredOutRecords != null, "Filter was not yet called on selling price bitmap filter, this is not expected!");
-		return this.filteredOutRecords;
-	}
 
 	@Nonnull
 	@Override
@@ -331,8 +321,8 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 
 	/**
 	 * Evaluates the predicate once on every prefetched entity and memoizes the outcome, including the selling
-	 * records and the filtered-out entities. The predicate controls whether a record is emitted. Every filter
-	 * selects that record through the same request-wide context on the decorator.
+	 * records and any per-variant observations. Only selections made in the decorator's request-wide context
+	 * are published to the decorator for reuse by the sorters.
 	 *
 	 * @param context execution context supplying the prefetched entities and query price mode
 	 * @return query entity keys whose selling price, or without a selling-price context a visible price, satisfies
@@ -346,6 +336,7 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 		}
 		final List<ServerEntityDecorator> entities = context.getPrefetchedEntities();
 		if (entities == null) {
+			this.filteredPriceRecords = ResolvedFilteredPriceRecords.EMPTY;
 			this.memoizedResult = EmptyBitmap.INSTANCE;
 			return this.memoizedResult;
 		}
@@ -353,21 +344,27 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 			new CompositeObjectArray<>(PriceRecordContract.class);
 		final QueryPriceMode queryPriceMode = context.getQueryPriceMode();
 		final BaseBitmap result = new BaseBitmap();
-		final BaseBitmap filterOutResult = new BaseBitmap();
+		final String[] localPriority = this.constraintPriceLists == null ? null :
+			this.constraintPriceLists.toArray(String[]::new);
+		final boolean localSellingContext = localPriority != null && this.constraintCurrency != null;
 		final boolean matchLowestPrice =
 			this.collectPerInnerRecordPrices || this.filter != PricePredicate.ALL_CONTRACT_FILTER;
 		LowestPriceMatcher lowestPriceMatcher = null;
-		int indexedPricePlaces = 0;
+		int indexedPricePlaces = this.indexedPricePlaces == null ? 0 : this.indexedPricePlaces;
 		String entityType = null;
 		for (final ServerEntityDecorator entity : entities) {
 			// Entities of one type are usually adjacent, so the schema precision is re-read only on a type change.
 			final EntitySchemaContract entitySchema = entity.getSchema();
-			if (!Objects.equals(entityType, entitySchema.getName())) {
+			if (this.indexedPricePlaces == null && !Objects.equals(entityType, entitySchema.getName())) {
 				entityType = entitySchema.getName();
 				indexedPricePlaces = entitySchema.getIndexedPricePlaces();
 			}
 			final int primaryKey = context.translateEntity(entity);
-			if (entity.isPriceForSaleContextAvailable()) {
+			if (entity.isPriceForSaleContextAvailable() && (!this.localCriteria || localSellingContext)) {
+				final PriceForSaleContextWithCachedResult localContext = this.localCriteria ?
+					new PriceForSaleContextWithCachedResult(
+						localPriority, this.constraintCurrency, this.constraintValidIn, null, queryPriceMode
+					) : null;
 				final PriceForSaleComputationResult selection;
 				final boolean matches;
 				if (matchLowestPrice
@@ -376,10 +373,10 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 						lowestPriceMatcher = new LowestPriceMatcher(this.filter, this.collectPerInnerRecordPrices);
 					}
 					lowestPriceMatcher.startEntity(primaryKey, indexedPricePlaces);
-					selection = entity.getIndexedPriceForSale(lowestPriceMatcher).orElse(null);
+					selection = selectIndexedPrice(entity, localContext, indexedPricePlaces, lowestPriceMatcher);
 					matches = lowestPriceMatcher.matches;
 				} else {
-					selection = entity.getIndexedPriceForSale(null).orElse(null);
+					selection = selectIndexedPrice(entity, localContext, indexedPricePlaces, null);
 					if (selection == null) {
 						matches = false;
 					} else {
@@ -393,15 +390,13 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 					final PriceRecordContract record =
 						toPriceRecord(primaryKey, indexedPricePlaces, queryPriceMode, selection);
 					theFilteredPriceRecords.add(record);
-					entity.setPrefetchedSellingPriceRecord(record);
+					if (!this.localCriteria) {
+						entity.setPrefetchedSellingPriceRecord(record);
+					}
 					result.add(primaryKey);
-				} else {
-					filterOutResult.add(primaryKey);
 				}
 			} else if (this.hasMatchingVisiblePrice(entity)) {
 				result.add(primaryKey);
-			} else {
-				filterOutResult.add(primaryKey);
 			}
 		}
 
@@ -412,10 +407,30 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 			this.perInnerRecordPriceRecords =
 				new ResolvedFilteredPriceRecords(lowestPriceMatcher.histogramRecords.toArray(), SortingForm.NOT_SORTED);
 		}
-		this.filteredOutRecords =
-			filterOutResult.isEmpty() ? EmptyFormula.INSTANCE : new ConstantFormula(filterOutResult);
 		this.memoizedResult = result;
 		return result;
+	}
+
+	/**
+	 * Selects the indexed selling price for the request or for a complete local conjunction.
+	 *
+	 * @param entity prefetched entity supplying visible prices
+	 * @param localContext local price-for-sale context, or null to use the decorator's context
+	 * @param indexedPricePlaces the precision for local selection
+	 * @param observer optional observer of variant representatives
+	 * @return the selected price or bundle components, or null when no selling price qualifies
+	 */
+	@Nullable
+	private static PriceForSaleComputationResult selectIndexedPrice(
+		@Nonnull ServerEntityDecorator entity,
+		@Nullable PriceForSaleContextWithCachedResult localContext,
+		int indexedPricePlaces,
+		@Nullable Consumer<PriceContract> observer
+	) {
+		return (localContext == null ? entity.getIndexedPriceForSale(observer) :
+			localContext.computeIndexedPriceForSale(
+				entity.getPrices(), entity.getPriceInnerRecordHandling(), indexedPricePlaces, observer
+			)).orElse(null);
 	}
 
 	/**
@@ -427,13 +442,13 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 	private boolean hasMatchingVisiblePrice(@Nonnull ServerEntityDecorator entity) {
 		for (final PriceContract price : entity.getPrices()) {
 			if (!price.exists() || !price.indexed() ||
-				(this.priceLists != null && !ArrayUtils.contains(this.priceLists, price.priceList())) ||
-				(this.currency != null && !this.currency.equals(price.currency()))) {
+				(this.constraintPriceLists != null && !this.constraintPriceLists.contains(price.priceList())) ||
+				(this.constraintCurrency != null && !this.constraintCurrency.equals(price.currency()))) {
 				continue;
 			}
-			if (this.validIn != null) {
+			if (this.constraintValidIn != null) {
 				final DateTimeRange validity = price.validity();
-				if (validity != null && !validity.isValidFor(this.validIn)) {
+				if (validity != null && !validity.isValidFor(this.constraintValidIn)) {
 					continue;
 				}
 			}
@@ -509,4 +524,133 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 			}
 		}
 	}
+
+	/**
+	 * Returns the inputs the filter reads: the additional fetched price lists, the selling-price predicate and the
+	 * request's visibility and price-for-sale context, and the local criteria.
+	 * Ambiguous requests and catalog-wide filters with per-entity precision produce opaque keys.
+	 *
+	 * @return the detached, memoized price filter identity
+	 */
+	@Nonnull
+	@Override
+	public IdentityRecord identity() {
+		if (this.memoizedIdentity == null) {
+			this.memoizedIdentity = captureIdentity();
+		}
+		return this.memoizedIdentity;
+	}
+
+	/**
+	 * Captures detached pricing inputs, using an opaque context if request pricing or precision is unresolved.
+	 *
+	 * @return detached identity with an opaque marker when request pricing or collection precision is unresolved
+	 */
+	@Nonnull
+	private Identity captureIdentity() {
+		final PricePredicate.Identity filterIdentity = this.filter.identity();
+		final int precision = this.indexedPricePlaces == null ? 0 : this.indexedPricePlaces;
+		try {
+			return new Identity(
+				this.additionalPriceLists, filterIdentity, List.of(this.request.getRequiresPriceLists()),
+				this.request.getRequiresCurrency(), this.request.getRequiresPriceValidIn(),
+				this.request.getQueryPriceMode(), this.localCriteria, this.constraintPriceLists,
+				this.constraintCurrency, this.constraintValidIn, precision,
+				this.collectPerInnerRecordPrices,
+				this.indexedPricePlaces == null ? IdentityToken.OPAQUE : null
+			);
+		} catch (EvitaInvalidUsageException ignored) {
+			// Scoped pricing constraints need not define a single request-wide price context.
+			return new Identity(
+				this.additionalPriceLists, filterIdentity, List.of(), null, null, null, this.localCriteria,
+				this.constraintPriceLists, this.constraintCurrency, this.constraintValidIn, precision,
+				this.collectPerInnerRecordPrices, IdentityToken.OPAQUE
+			);
+		}
+	}
+
+	/**
+	 * Detached computation inputs.
+	 *
+	 * @param additionalPriceLists ordered additional fetched price lists, empty when absent
+	 * @param filter detached selling-price predicate
+	 * @param priceLists price lists of the price-for-sale context in priority order, empty when absent
+	 * @param currency currency of the price-for-sale context, absent when the request names none
+	 * @param validIn moment the selling prices must be valid in, absent when the request names none
+	 * @param queryPriceMode price mode deciding which total a cumulated selling price carries, absent when the context
+	 *                       was not captured
+	 * @param localCriteria whether the local criteria drive price evaluation
+	 * @param constraintPriceLists ordered local list criteria, or null for any list
+	 * @param constraintCurrency local currency criterion, or null for any currency
+	 * @param constraintValidIn local validity criterion, or null for any validity
+	 * @param indexedPricePlaces collection precision, or zero when precision is marked opaque
+	 * @param collectPerInnerRecordPrices whether variant representatives are retained for histograms
+	 * @param priceContext opaque marker when request pricing or collection precision cannot be captured
+	 * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
+	 */
+	public record Identity(
+		@Nonnull List<String> additionalPriceLists,
+		@Nonnull PricePredicate.Identity filter,
+		@Nonnull List<String> priceLists,
+		@Nullable Currency currency,
+		@Nullable OffsetDateTime validIn,
+		@Nullable QueryPriceMode queryPriceMode,
+		boolean localCriteria,
+		@Nullable List<String> constraintPriceLists,
+		@Nullable Currency constraintCurrency,
+		@Nullable OffsetDateTime constraintValidIn,
+		int indexedPricePlaces,
+		boolean collectPerInnerRecordPrices,
+		@Nullable IdentityToken priceContext
+	) implements IdentityRecord {
+		/** Copies the price lists so every identity remains detached and immutable. */
+		public Identity {
+			additionalPriceLists = List.copyOf(additionalPriceLists);
+			priceLists = List.copyOf(priceLists);
+			constraintPriceLists = constraintPriceLists == null ? null : List.copyOf(constraintPriceLists);
+		}
+
+		/**
+		 * Returns the declaring holder identifier.
+		 *
+		 * @return the identifier of the price filter
+		 */
+		@Override
+		public long classId() {
+			return CLASS_ID;
+		}
+
+		/**
+		 * Includes every component in declaration order.
+		 *
+		 * @param accumulator recipient of the detached identity values
+		 */
+		@Override
+		public void describeTo(@Nonnull KeyAccumulator accumulator) {
+			accumulator.addStrings(this.additionalPriceLists);
+			accumulator.add(this.filter);
+			accumulator.addStrings(this.priceLists);
+			accumulator.add(this.currency);
+			accumulator.add(this.validIn);
+			accumulator.add(this.queryPriceMode);
+			accumulator.add(this.localCriteria);
+			accumulator.addStrings(this.constraintPriceLists);
+			accumulator.add(this.constraintCurrency);
+			accumulator.add(this.constraintValidIn);
+			accumulator.add(this.indexedPricePlaces);
+			accumulator.add(this.collectPerInnerRecordPrices);
+			accumulator.add(this.priceContext);
+		}
+	}
+
+	/**
+	 * Returns the declaring alternative identifier.
+	 *
+	 * @return the identifier of the price filter
+	 */
+	@Override
+	public long getClassId() {
+		return CLASS_ID;
+	}
+
 }

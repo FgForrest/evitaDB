@@ -25,7 +25,6 @@ package io.evitadb.store.entity.serializer;
 
 import com.esotericsoftware.kryo.Kryo;
 import com.esotericsoftware.kryo.KryoException;
-import com.esotericsoftware.kryo.Serializer;
 import com.esotericsoftware.kryo.io.ByteBufferInput;
 import com.esotericsoftware.kryo.io.ByteBufferOutput;
 import com.esotericsoftware.kryo.io.Input;
@@ -75,14 +74,12 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -121,22 +118,8 @@ class ReferencesStoragePartSerializerTest {
 	private static final String ATTRIBUTE_CODE = "code";
 	private static final String ATTRIBUTE_NAME = "name";
 	private static final String ATTRIBUTE_LABEL = "label";
-	/**
-	 * `serialVersionUID` a `ReferencesStoragePart` record carried before the internal primary keys were introduced,
-	 * i.e. the discriminator {@link ReferencesStoragePartSerializer_2025_6} is registered under.
-	 */
-	private static final long LEGACY_REFERENCES_STORAGE_PART_UID = -4113353795728768940L;
-	/**
-	 * `serialVersionUID` a `Reference` record carried in the same layout, i.e. the discriminator
-	 * {@link ReferenceSerializer_2025_6} is registered under.
-	 */
-	private static final long LEGACY_REFERENCE_UID = -2624502273901281240L;
-
 	private EntitySchema productSchema;
 	private Kryo kryo;
-	/** Compressor shared by the production writer and the hand-built legacy attribute writer. */
-	private ReadWriteKeyCompressor keyCompressor;
-
 	@Nonnull
 	private static ReferenceSchema referenceSchema(@Nonnull String name, @Nullable String groupType) {
 		return ReferenceSchema._internalBuild(
@@ -210,10 +193,10 @@ class ReferencesStoragePartSerializerTest {
 			Collections.emptySet(),
 			Collections.emptyMap()
 		);
-		this.keyCompressor = new ReadWriteKeyCompressor(new ConcurrentHashMap<>());
+		final ReadWriteKeyCompressor keyCompressor = new ReadWriteKeyCompressor(new ConcurrentHashMap<>());
 		this.kryo = KryoFactory.createKryo(
 			SharedClassesConfigurer.INSTANCE
-				.andThen(new EntityStoragePartConfigurer(this.keyCompressor))
+				.andThen(new EntityStoragePartConfigurer(keyCompressor))
 		);
 	}
 
@@ -418,110 +401,12 @@ class ReferencesStoragePartSerializerTest {
 	}
 
 	/**
-	 * Writes a storage part in the layout a 2025.6 catalogue carries: the record and every reference in it announce
-	 * the `serialVersionUID` they had before internal primary keys were introduced, which is what routes the read to
-	 * {@link ReferencesStoragePartSerializer_2025_6}.
-	 */
-	private void writeLegacyPart(@Nonnull ByteBufferOutput output, @Nonnull ReferencesStoragePart part) {
-		output.writeLong(LEGACY_REFERENCES_STORAGE_PART_UID);
-		output.writeInt(part.getEntityPrimaryKey());
-		final Reference[] references = part.getReferences();
-		output.writeVarInt(references.length, true);
-		for (final Reference reference : references) {
-			writeLegacyReference(output, reference);
-		}
-	}
-
-	/**
-	 * Writes a single reference in the 2025.6 layout - the current one with the internal primary key removed.
-	 */
-	private void writeLegacyReference(@Nonnull ByteBufferOutput output, @Nonnull Reference reference) {
-		output.writeLong(LEGACY_REFERENCE_UID);
-		output.writeVarInt(reference.version(), true);
-		output.writeString(reference.getReferenceName());
-		output.writeInt(reference.getReferenceKey().primaryKey());
-		output.writeBoolean(reference.dropped());
-		final Optional<GroupEntityReference> group = reference.getGroup();
-		output.writeBoolean(group.isPresent());
-		group.ifPresent(
-			it -> {
-				output.writeVarInt(it.version(), true);
-				output.writeInt(it.getPrimaryKey());
-				output.writeBoolean(it.dropped());
-			}
-		);
-		final Collection<AttributeValue> attributes = reference.getAttributeValues();
-		output.writeVarInt(attributes.size(), true);
-		attributes.stream()
-			.sorted(Comparator.comparing(AttributeValue::key))
-			.forEach(it -> this.kryo.writeObject(output, it));
-	}
-
-	/**
-	 * Writes {@link #firstPart()} in the 2025.6 layout followed by {@link #secondPart()} in the current one, which is
-	 * what a catalogue looks like while it is being rewritten record by record.
-	 */
-	@Nonnull
-	private byte[] writeLegacyFirstPart() {
-		final ByteArrayOutputStream baos = new ByteArrayOutputStream(4_096);
-		try (final ByteBufferOutput output = new ByteBufferOutput(baos)) {
-			EntitySchemaContext.executeWithSchemaContext(
-				this.productSchema,
-				() -> {
-					writeLegacyPart(output, firstPart());
-					this.kryo.writeObject(output, secondPart());
-					return null;
-				}
-			);
-		}
-		return baos.toByteArray();
-	}
-
-	/**
-	 * Writes a record in the 2025.6 layout whose **references** announce the current `serialVersionUID`, which is what
-	 * a catalogue looks like when a rewrite has reached the references of a record but not the record itself. The
-	 * reference decoder of the current layout is the one that honours a filter, so this is the shape that puts
-	 * a skipped (NULL) reference inside a part the previous layout has to number by position.
-	 */
-	@Nonnull
-	private byte[] writeMixedLayoutFirstPart() {
-		final ByteArrayOutputStream baos = new ByteArrayOutputStream(4_096);
-		try (final ByteBufferOutput output = new ByteBufferOutput(baos)) {
-			EntitySchemaContext.executeWithSchemaContext(
-				this.productSchema,
-				() -> {
-					final ReferencesStoragePart part = firstPart();
-					output.writeLong(LEGACY_REFERENCES_STORAGE_PART_UID);
-					output.writeInt(part.getEntityPrimaryKey());
-					final Reference[] references = part.getReferences();
-					output.writeVarInt(references.length, true);
-					for (final Reference reference : references) {
-						this.kryo.writeObject(output, reference);
-					}
-					this.kryo.writeObject(output, secondPart());
-					return null;
-				}
-			);
-		}
-		return baos.toByteArray();
-	}
-
-	/**
 	 * Uses a complete ordinary decode as the admission oracle, then compares every retained field and exact offset.
 	 */
 	@Test
 	@DisplayName("current attributes preserve every admitted reference and byte offset for all coverage shapes")
 	void shouldPreserveReferencesAndOffsetsWhenSkippingCurrentAttributes() {
-		verifySkipMatrix(false);
-	}
-
-	/**
-	 * Exercises the same matrix with version-prefixed attributes hand-written in the 2026.2 layout.
-	 */
-	@Test
-	@DisplayName("2026.2 attributes preserve every admitted reference and byte offset for all coverage shapes")
-	void shouldPreserveReferencesAndOffsetsWhenSkippingLegacyAttributes() {
-		verifySkipMatrix(true);
+		verifySkipMatrix();
 	}
 
 	/**
@@ -609,15 +494,9 @@ class ReferencesStoragePartSerializerTest {
 	 * Writes two rich parts and a sentinel, then compares complete decoding with all name/key coverage variants using
 	 * small and large buffers. Repeating each name exercises memo hits; prefix names and Unicode exercise misses.
 	 */
-	private void verifySkipMatrix(boolean legacyAttributes) {
+	private void verifySkipMatrix() {
 		final String[] names = {BRAND, CATEGORY, "categoryLonger", "žluťoučký", "longName".repeat(80)};
 		final ReferencesStoragePart part = skipMatrixPart(names);
-		if (legacyAttributes) {
-			// The old release wrote the same payload following its UID; no fixtures or byte patching are involved.
-			this.kryo.getRegistration(AttributeValue.class).setSerializer(
-				new LegacyAttributeValueWriter(this.keyCompressor)
-			);
-		}
 		final byte[] bytes;
 		final int partEnd;
 		try (final Output output = new Output(4_096, -1)) {
@@ -627,8 +506,6 @@ class ReferencesStoragePartSerializerTest {
 			output.writeInt(0x12345678);
 			bytes = output.toBytes();
 		}
-		// Restore the normal version dispatcher, also for legacy data, before establishing the oracle.
-		new EntityStoragePartConfigurer(this.keyCompressor).accept(this.kryo);
 		EntitySchemaContext.executeWithSchemaContext(this.productSchema, () -> {
 			final Input ordinary = new Input(bytes);
 			final ReferencesStoragePart complete = this.kryo.readObject(ordinary, ReferencesStoragePart.class);
@@ -1070,82 +947,6 @@ class ReferencesStoragePartSerializerTest {
 	}
 
 	@Nested
-	@DisplayName("Backward compatible decode")
-	class LegacyDecodeTest {
-
-		@Test
-		@DisplayName("a record in the previous layout comes back complete even under a filter")
-		void shouldDecodeLegacyRecordCompletelyEvenUnderFilter() {
-			// the previous layout carries no internal primary keys and assigns them by position, so it can never
-			// honour a filter - skipping a reference would shift every key after it. Such a record must therefore
-			// report itself as the entity's complete reference set, or the guards would fire for names it does carry.
-			final ReferencesStoragePart[] parts = readTwoParts(writeLegacyFirstPart(), Set.of(PARAMETER));
-
-			assertTrue(parts[0].isComplete());
-			assertNull(parts[0].getDecodeCoverage());
-			assertArrayEquals(
-				new String[]{BRAND, CATEGORY, CATEGORY, PARAMETER, PARAMETER},
-				referenceNamesOf(parts[0])
-			);
-			assertEquals(10, parts[0].getEntityPrimaryKey());
-			// every guarded question is answerable, including the ones that span all names
-			assertArrayEquals(new int[]{100}, parts[0].getReferencedIds(BRAND));
-			assertFalse(parts[0].isEmpty());
-			assertTrue(parts[0].contains(new ReferenceKey(BRAND, 100, 1)));
-		}
-
-		@Test
-		@DisplayName("internal primary keys are assigned by position")
-		void shouldAssignInternalPrimaryKeysByPositionForLegacyRecord() {
-			final ReferencesStoragePart legacy = readTwoParts(writeLegacyFirstPart(), null)[0];
-
-			assertArrayEquals(
-				new int[]{1, 2, 3, 4, 5},
-				Arrays.stream(legacy.getReferences())
-					.mapToInt(it -> it.getReferenceKey().internalPrimaryKey())
-					.toArray()
-			);
-			assertEquals(5, legacy.getLastUsedPrimaryKey());
-		}
-
-		@Test
-		@DisplayName("a record in the previous layout holding current-layout references also comes back complete")
-		void shouldDecodeMixedLayoutRecordCompletelyEvenUnderFilter() {
-			// the reference decoder of the current layout is the one that honours a filter, so a record numbering its
-			// references by position has to unbind the filter for the whole of its own read - otherwise a skipped
-			// reference arrives as NULL inside a decoder that has nowhere to put a hole
-			final ReferencesStoragePart[] parts = readTwoParts(writeMixedLayoutFirstPart(), Set.of(PARAMETER));
-
-			assertTrue(parts[0].isComplete());
-			assertNull(parts[0].getDecodeCoverage());
-			assertArrayEquals(
-				new String[]{BRAND, CATEGORY, CATEGORY, PARAMETER, PARAMETER},
-				referenceNamesOf(parts[0])
-			);
-			assertArrayEquals(
-				new int[]{1, 2, 3, 4, 5},
-				Arrays.stream(parts[0].getReferences())
-					.mapToInt(it -> it.getReferenceKey().internalPrimaryKey())
-					.toArray()
-			);
-			// and the filter is put back for the record that follows
-			assertFalse(parts[1].isComplete());
-			assertArrayEquals(new String[]{PARAMETER}, referenceNamesOf(parts[1]));
-		}
-
-		@Test
-		@DisplayName("a record in the current layout that follows is still narrowed")
-		void shouldKeepNarrowingTheCurrentLayoutRecordFollowingALegacyOne() {
-			final ReferencesStoragePart[] parts = readTwoParts(writeLegacyFirstPart(), Set.of(PARAMETER));
-
-			assertFalse(parts[1].isComplete());
-			assertEquals(Set.of(PARAMETER), parts[1].getDecodeCoverage().getNamesDecodedWhole());
-			assertArrayEquals(new String[]{PARAMETER}, referenceNamesOf(parts[1]));
-			assertEquals(11, parts[1].getEntityPrimaryKey());
-		}
-	}
-
-	@Nested
 	@DisplayName("Key narrowed decode")
 	class KeyNarrowedDecodeTest {
 
@@ -1320,28 +1121,6 @@ class ReferencesStoragePartSerializerTest {
 		}
 
 		@Test
-		@DisplayName("a record in the previous layout comes back complete even under a key coverage")
-		void shouldFullyDecodeLegacyRecordUnderPkCoverage() {
-			// the previous layout assigns internal primary keys by position, so skipping ANY reference - by name or
-			// by key - shifts every key after it. Such a record must report itself complete, exactly as it does
-			// under a name-only coverage.
-			final ReferencesStoragePart[] parts = readTwoPartsUnderCoverage(
-				writeLegacyFirstPart(),
-				ReferenceDecodeCoverage.of(Set.of(), Map.of(CATEGORY, new int[]{201}))
-			);
-
-			assertTrue(parts[0].isComplete());
-			assertNull(parts[0].getDecodeCoverage());
-			assertArrayEquals(
-				new String[]{BRAND, CATEGORY, CATEGORY, PARAMETER, PARAMETER},
-				referenceNamesOf(parts[0])
-			);
-			// every guarded question is answerable again, including the ones the key coverage would have refused
-			assertArrayEquals(new int[]{200, 201}, parts[0].getReferencedIds(CATEGORY));
-			assertFalse(parts[0].isEmpty());
-		}
-
-		@Test
 		@DisplayName("an unrestricted read nested inside a key-narrowed one leaves the narrowing intact")
 		void shouldRestoreOuterKeyCoverageAfterNestedUnrestrictedRead() {
 			final byte[] serialized = writeParts(firstPart(), secondPart(), firstPart());
@@ -1367,35 +1146,6 @@ class ReferencesStoragePartSerializerTest {
 			assertFalse(parts[2].isComplete());
 			assertArrayEquals(new int[]{201}, referencedIdsOf(parts[2]));
 			assertEquals(coverage, parts[2].getDecodeCoverage());
-		}
-	}
-
-	/**
-	 * Writes the historical UID and the unchanged payload without binary fixtures or byte patching.
-	 *
-	 * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
-	 */
-	private static class LegacyAttributeValueWriter extends Serializer<AttributeValue> {
-		/** Current payload writer shared by the unchanged historical attribute layout. */
-		private final AttributeValueSerializer payloadWriter;
-
-		/** Creates the legacy writer sharing the real compressor used by the current writer. */
-		private LegacyAttributeValueWriter(@Nonnull ReadWriteKeyCompressor keyCompressor) {
-			this.payloadWriter = new AttributeValueSerializer(keyCompressor);
-		}
-
-		/** Writes the historical discriminator and its unchanged attribute payload. */
-		@Override
-		public void write(@Nonnull Kryo kryo, @Nonnull Output output, @Nonnull AttributeValue value) {
-			output.writeLong(AttributeValueSerializer_2026_2Test.LEGACY_ATTRIBUTE_VALUE_UID);
-			this.payloadWriter.write(kryo, output, value);
-		}
-
-		/** This writer is replaced with production readers before any decoding. */
-		@Nonnull
-		@Override
-		public AttributeValue read(@Nonnull Kryo kryo, @Nonnull Input input, @Nonnull Class<? extends AttributeValue> type) {
-			throw new UnsupportedOperationException("writer only");
 		}
 	}
 

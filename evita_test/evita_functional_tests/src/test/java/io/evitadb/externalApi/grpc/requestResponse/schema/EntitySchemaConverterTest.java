@@ -44,6 +44,7 @@ import io.evitadb.dataType.Scope;
 import io.evitadb.dataType.expression.Expression;
 import io.evitadb.externalApi.grpc.generated.GrpcEntitySchema;
 import io.evitadb.externalApi.grpc.generated.GrpcNameVariant;
+import io.evitadb.externalApi.grpc.generated.GrpcNamingConvention;
 import io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema;
 import io.evitadb.externalApi.grpc.generated.GrpcScopedHistogramIndexDefinition;
 import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
@@ -629,13 +630,12 @@ class EntitySchemaConverterTest {
 		);
 
 		final Map<NamingConvention, String> expectedVariants = NamingConvention.generate(canonicalName);
-		final Map<NamingConvention, String> grpcVariants = new EnumMap<>(NamingConvention.class);
-		for (final GrpcNameVariant nv : grpcHist.getNameVariantsList()) {
-			grpcVariants.put(EvitaEnumConverter.toNamingConvention(nv.getNamingConvention()), nv.getName());
+		final Map<GrpcNamingConvention, String> grpcVariants = new EnumMap<>(GrpcNamingConvention.class);
+		for (final GrpcNameVariant variant : grpcHist.getNameVariantsList()) {
+			grpcVariants.put(variant.getNamingConvention(), variant.getName());
 		}
-		assertEquals(
-			expectedVariants, grpcVariants,
-			"gRPC nameVariants must match the NamingConvention.generate output"
+		expectedVariants.forEach((convention, name) ->
+			assertEquals(name, grpcVariants.get(EvitaEnumConverter.toGrpcNamingConvention(convention)))
 		);
 
 		// --- reverse direction: the reconstructed definition carries the same variants ---

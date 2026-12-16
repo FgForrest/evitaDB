@@ -29,6 +29,7 @@ import com.esotericsoftware.kryo.io.Input;
 import com.esotericsoftware.kryo.io.Output;
 import com.esotericsoftware.kryo.serializers.ImmutableSerializer;
 
+import javax.annotation.Nullable;
 import java.util.UUID;
 
 /**
@@ -52,6 +53,7 @@ public class UuidSerializer extends ImmutableSerializer<UUID> {
 		}
 	}
 
+	@Nullable
 	@Override
 	public UUID read (Kryo kryo, Input input, Class<? extends UUID> type) {
 		if (input.readBoolean()) {

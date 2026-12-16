@@ -68,6 +68,7 @@ import io.evitadb.index.price.PriceSuperIndex;
 import io.evitadb.index.trigram.TrigramIndex;
 import io.evitadb.spi.store.catalog.persistence.storageParts.StoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey;
+import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.PriceListAndCurrencySuperIndexStoragePart;
 import io.evitadb.utils.MemoryMeasuringConstants;
 import io.evitadb.utils.VMLayout;
@@ -314,7 +315,7 @@ public class GlobalEntityIndex extends EntityIndex
 	 * @param primaryKey              the primary key of this index
 	 * @param entityType              the type of entity being indexed
 	 * @param entityIndexKey          the key identifying this index
-	 * @param usageStatisticsTracking whether to allocate an {@link io.evitadb.index.IndexActivity} holder for it
+	 * @param usageStatisticsTracking whether to allocate an {@link IndexActivity} holder for it
 	 * @param normalizationResolver   the owner's resolver new attribute structures bind their key functions from
 	 */
 	public GlobalEntityIndex(
@@ -349,7 +350,7 @@ public class GlobalEntityIndex extends EntityIndex
 	 * Reconstructs a global entity index from persisted or committed state.
 	 *
 	 * @param activity the activity holder to keep counting into — the copied index's own instance on the commit-time
-	 *                 merge copy, a fresh one when loading from disk; see {@link io.evitadb.index.IndexActivity}
+	 *                 merge copy, a fresh one when loading from disk; see {@link IndexActivity}
 	 */
 	public GlobalEntityIndex(
 		int primaryKey,
@@ -382,7 +383,7 @@ public class GlobalEntityIndex extends EntityIndex
 	 *                               them — derived state, empty on a freshly loaded index until it is rebuilt
 	 * @param activity       the activity holder to keep counting into — the copied index's own instance on the
 	 *                       commit-time merge copy, a fresh one when loading from disk; see
-	 *                       {@link io.evitadb.index.IndexActivity}
+	 *                       {@link IndexActivity}
 	 */
 	public GlobalEntityIndex(
 		int primaryKey,
@@ -454,7 +455,7 @@ public class GlobalEntityIndex extends EntityIndex
 				(LoadedComponentBundle.Facet) bundles.get(LoadedComponentBundle.Facet.class);
 			final LoadedComponentBundle.FulltextIndexes fulltext =
 				(LoadedComponentBundle.FulltextIndexes) bundles.get(LoadedComponentBundle.FulltextIndexes.class);
-			final io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexStoragePart manifest =
+			final EntityIndexStoragePart manifest =
 				context.entityIndexStoragePart();
 			return new GlobalEntityIndex(
 				manifest.getPrimaryKey(),

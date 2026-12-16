@@ -60,6 +60,8 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Random;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 
 import static io.evitadb.api.functional.indexing.IndexingTestSupport.getGlobalIndex;
 import static io.evitadb.api.query.Query.query;
@@ -655,12 +657,12 @@ class EvitaConditionalFacetGenerationalTest implements EvitaTestSupport, TimeBou
 		@Nonnull Map<Integer, String> groupWidgetType
 	) {
 		// group -> (param -> set of product PKs)
-		final Map<Integer, Map<Integer, Set<Integer>>> byGroup = new java.util.TreeMap<>();
+		final Map<Integer, Map<Integer, Set<Integer>>> byGroup = new TreeMap<>();
 		for (Entry<Integer, Map<Integer, Integer>> pe : productRefGroups.entrySet()) {
 			final int productPK = pe.getKey();
 			for (Entry<Integer, Integer> re : pe.getValue().entrySet()) {
-				byGroup.computeIfAbsent(re.getValue(), k -> new java.util.TreeMap<>())
-					.computeIfAbsent(re.getKey(), k -> new java.util.TreeSet<>())
+				byGroup.computeIfAbsent(re.getValue(), k -> new TreeMap<>())
+					.computeIfAbsent(re.getKey(), k -> new TreeSet<>())
 					.add(productPK);
 			}
 		}

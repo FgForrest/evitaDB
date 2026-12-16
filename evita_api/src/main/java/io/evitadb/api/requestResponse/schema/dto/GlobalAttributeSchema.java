@@ -60,7 +60,7 @@ import java.util.Set;
 @ThreadSafe
 @EqualsAndHashCode(callSuper = true)
 public final class GlobalAttributeSchema extends AttributeSchema implements GlobalAttributeSchemaContract {
-	@Serial private static final long serialVersionUID = -6027390261318420824L;
+	@Serial private static final long serialVersionUID = -6027390261318420823L;
 	/**
 	 * A mapping of {@link Scope} to their corresponding {@link GlobalAttributeUniquenessType}.
 	 * This map specifies the global uniqueness constraints for attributes within given scopes.

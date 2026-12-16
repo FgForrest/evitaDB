@@ -37,6 +37,7 @@ import java.util.Random;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.DATA_TYPE;
 import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.TRANSACTION;
@@ -80,6 +81,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @DisplayName("Fulltext field length table (generational randomized proof)")
 @Tag(INDEXING)
 @Tag(DATA_TYPE)
+@Tag(FULLTEXT)
 class LongRunningFieldLengthTableTest implements TimeBoundedTestSupport {
 	/**
 	 * Bases of the lightly used blocks, including the top of the unsigned range a negative key falls into.

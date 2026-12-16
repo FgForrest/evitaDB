@@ -115,13 +115,13 @@ public class ServerSessionInterceptor implements ServerInterceptor {
 	private final Evita evita;
 
 	/**
-	 * Retrieves the client version information from the current gRPC metadata context.
+	 * Retrieves the client version from the metadata of the current gRPC call.
 	 *
-	 * The method fetches metadata associated with the client version and converts it into
-	 * a {@link SemVer} object, if available.
+	 * No server path depends on the client version at the moment. The accessor stays because the Java client sends
+	 * its version with every call, and a rule that serves older clients differently starts here.
 	 *
-	 * @return an {@link Optional} containing the client version as a {@link SemVer} object
-	 *         if the version metadata exists in the context; otherwise, an empty {@link Optional}
+	 * @return the version the client declared, or an empty {@link Optional} when the call carries no metadata or
+	 *         the client sent no version
 	 */
 	@Nonnull
 	public static Optional<SemVer> getClientVersion() {

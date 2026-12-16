@@ -31,9 +31,10 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import io.evitadb.api.requestResponse.data.PriceContract;
+import io.evitadb.dataType.ChainableType;
 import io.evitadb.dataType.ComplexDataObject;
+import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.EvitaDataTypes;
-import io.evitadb.dataType.Predecessor;
 import io.evitadb.dataType.Range;
 import io.evitadb.dataType.data.ComplexDataObjectToJsonConverter;
 import io.evitadb.dataType.expression.ExpressionNode;
@@ -146,7 +147,9 @@ public class ObjectJsonSerializer {
 		if (value instanceof ComplexDataObject complexDataObject) return serialize(complexDataObject);
 		if (value instanceof Range<?> range) return serialize(range);
 		if (value instanceof UUID uuid) return this.jsonNodeFactory.textNode(serialize(uuid));
-		if (value instanceof Predecessor predecessor) return this.jsonNodeFactory.numberNode(serialize(predecessor));
+		if (value instanceof ChainableType predecessor) {
+			return this.jsonNodeFactory.numberNode(predecessor.predecessorPk());
+		}
 		if (value instanceof PriceContract price) return serialize(price);
 		if (value instanceof ExpressionNode expression) return this.jsonNodeFactory.textNode(serialize(expression));
 		if (value instanceof Path path) return this.jsonNodeFactory.textNode(serialize(path));
@@ -187,7 +190,7 @@ public class ObjectJsonSerializer {
 	}
 
 	/**
-	 * Serialize {@link java.lang.reflect.Array} of values into JSON {@link ArrayNode}
+	 * Serialize {@link Array} of values into JSON {@link ArrayNode}
 	 *
 	 * @param values array of values
 	 * @return values in form of JsonNode
@@ -284,21 +287,21 @@ public class ObjectJsonSerializer {
 		return rangeNode;
 	}
 
-	private int serialize(@Nonnull Predecessor predecessor) {
-		return predecessor.predecessorPk();
-	}
-
 	private JsonNode serialize(@Nonnull PriceContract price) {
 		final ObjectNode priceNode = this.jsonNodeFactory.objectNode();
 		priceNode.putIfAbsent(PriceDescriptor.PRICE_ID.name(),serializeObject(price.priceId()));
 		priceNode.putIfAbsent(PriceDescriptor.PRICE_LIST.name(),serializeObject(price.priceList()));
 		priceNode.putIfAbsent(PriceDescriptor.CURRENCY.name(),serializeObject(price.currency()));
-		priceNode.putIfAbsent(PriceDescriptor.INNER_RECORD_ID.name(),price.innerRecordId() != null?serializeObject(price.innerRecordId()):null);
+		final Integer innerRecordId = price.innerRecordId();
+		priceNode.putIfAbsent(
+			PriceDescriptor.INNER_RECORD_ID.name(), innerRecordId == null ? null : serializeObject(innerRecordId)
+		);
 		priceNode.putIfAbsent(PriceDescriptor.INDEXED.name(),serializeObject(price.indexed()));
 		priceNode.putIfAbsent(PriceDescriptor.PRICE_WITHOUT_TAX.name(), serializeObject(price.priceWithoutTax()));
 		priceNode.putIfAbsent(PriceDescriptor.PRICE_WITH_TAX.name(),serializeObject(price.priceWithTax()));
 		priceNode.putIfAbsent(PriceDescriptor.TAX_RATE.name(),serializeObject(price.taxRate()));
-		priceNode.putIfAbsent(PriceDescriptor.VALIDITY.name(), price.validity() != null?serializeObject(price.validity()):null);
+		final DateTimeRange validity = price.validity();
+		priceNode.putIfAbsent(PriceDescriptor.VALIDITY.name(), validity == null ? null : serializeObject(validity));
 		return priceNode;
 	}
 }

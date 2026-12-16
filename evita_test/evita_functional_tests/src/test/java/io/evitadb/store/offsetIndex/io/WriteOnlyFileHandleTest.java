@@ -201,7 +201,8 @@ class WriteOnlyFileHandleTest implements EvitaTestSupport {
 		final Deflater compressor = Mockito.spy(new Deflater());
 		try {
 			if (initializationFailure) {
-				assertThrows(io.evitadb.exception.GenericEvitaInternalError.class, () ->
+				assertThrows(
+					GenericEvitaInternalError.class, () ->
 					WriteOnlyFileHandle.createObservableOutput(
 						file, 8, ChecksumFactory.NO_OP.createChecksum(), compressor));
 			} else {

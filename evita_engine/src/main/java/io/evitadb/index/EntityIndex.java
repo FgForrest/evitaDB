@@ -914,7 +914,7 @@ public abstract non-sealed class EntityIndex implements
 	 * {@link #components} is the flush ordering, and its slots hold two different kinds of thing. `hierarchyIndex`
 	 * and `facetIndex` register **themselves**, so those slots point at structures charged above and following them
 	 * would bill the index tree twice. Every other slot holds a **dedicated wrapper** — an
-	 * {@link io.evitadb.index.component.AttributeIndexComponent} here, a
+	 * {@link AttributeIndexComponent} here, a
 	 * {@link io.evitadb.index.component.PriceIndexComponent} and the cardinality and histogram components in the
 	 * subclasses — which is an object of its own that nothing else holds, and which must be charged for its shell.
 	 * Charging it is not optional: they are small, but there is one per index and a catalog has hundreds of
@@ -1231,8 +1231,11 @@ public abstract non-sealed class EntityIndex implements
 	 * {@link IndexComponent#announceKeys(EntityIndexManifest)}. Collecting is a persistence step: an emitter stamps
 	 * page sequences onto its leaves, clears their dirty flags and stages its next page list as it collects, so a
 	 * collect whose output is thrown away consumes the pending changes of every component that is dirty at that
-	 * point. A tree the commit-time merge carries across by reference keeps whatever dirtiness it had. Those ordinary
-	 * pending changes must survive until the next flush that writes this index, which is the
+	 * point. A component is dirty here more often than it looks - a load-time repair (the sub-millisecond bucket
+	 * collapse and the second-granularity range re-sort in
+	 * {@link io.evitadb.index.invertedIndex.InvertedIndex#fromPersistedPages}) leaves the shared filter tree dirty with
+	 * the pages it changed released, and a tree the commit-time merge carried across by reference keeps whatever
+	 * dirtiness it had. Those changes must survive until the next flush that writes this index, which is the
 	 * {@link #getModifiedStorageParts(TrappedChanges)} call on the flush path - and nothing else.
 	 *
 	 * The base {@link EntityIndex} constructors initialize all `original*` fields to empty placeholders

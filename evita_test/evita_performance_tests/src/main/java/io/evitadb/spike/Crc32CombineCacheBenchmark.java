@@ -23,6 +23,8 @@
 
 package io.evitadb.spike;
 
+import io.evitadb.utils.Crc32CWrapper;
+import org.openjdk.jmh.Main;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -36,6 +38,7 @@ import org.openjdk.jmh.annotations.Setup;
 import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.annotations.Warmup;
 
+import javax.annotation.Nullable;
 import java.util.HashMap;
 import java.util.Random;
 import java.util.concurrent.ConcurrentHashMap;
@@ -45,7 +48,7 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
 /**
  * Microbenchmark that settles the design questions for the CRC32C combine power-matrix cache
  * (plan `docs/plans/optimizations/crc32c-combine-instance-and-matrix-cache.md`). It reproduces the
- * exact GF(2) math of {@link io.evitadb.utils.Crc32CWrapper#combine(long, long, long)} (cross-checked
+ * exact GF(2) math of {@link Crc32CWrapper#combine(long, long, long)} (cross-checked
  * against the production method in {@link #verifyCorrectness()}), then measures the per-record combine
  * cost of every candidate storage strategy on a fully-warmed cache — i.e. the steady-state hot path of
  * `ObservableOutput.finishRecord`, where every distinct record length has already been seen.
@@ -144,7 +147,7 @@ public class Crc32CombineCacheBenchmark {
 	private static final int CRC32C_POLY = 0x82F63B78;
 
 	public static void main(String[] args) throws Exception {
-		org.openjdk.jmh.Main.main(args);
+		Main.main(args);
 	}
 
 	/* =============================== the eight candidate strategies ================================ */
@@ -328,6 +331,7 @@ public class Crc32CombineCacheBenchmark {
 			this.values[i] = value;
 		}
 
+		@Nullable
 		int[] get(int key) {
 			int i = key & this.mask;
 			int k;
@@ -506,7 +510,7 @@ public class Crc32CombineCacheBenchmark {
 
 	/**
 	 * Fails loudly at trial setup if any of this benchmark's combine paths diverges from the production
-	 * {@link io.evitadb.utils.Crc32CWrapper#combine(long, long, long)} — the empirical guarantee that we
+	 * {@link Crc32CWrapper#combine(long, long, long)} — the empirical guarantee that we
 	 * are benchmarking the correct math (and, incidentally, the §4.1/§4.4 cache-correctness proof).
 	 */
 	private static void verifyCorrectness() {
@@ -515,7 +519,7 @@ public class Crc32CombineCacheBenchmark {
 			final long crc1 = random.nextInt() & 0xFFFFFFFFL;
 			final long crc2 = random.nextInt() & 0xFFFFFFFFL;
 			final long len = random.nextInt(65_536);
-			final long expected = io.evitadb.utils.Crc32CWrapper.combine(crc1, crc2, len);
+			final long expected = Crc32CWrapper.combine(crc1, crc2, len);
 			check("recompute", expected, combineRecompute(crc1, crc2, len), crc1, crc2, len);
 			check("ladder", expected, combineViaLadder(crc1, crc2, len), crc1, crc2, len);
 			if (len > 0) {

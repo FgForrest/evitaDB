@@ -57,7 +57,6 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.index.FilterIndexLe
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.FilterIndexStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.LeafStreamKey;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.RangeIndexLeafPagePart;
-import io.evitadb.store.catalog.Migration_2025_6.NoChangeHeaderInfoSupplier;
 import io.evitadb.store.model.header.CollectionFileReference;
 import io.evitadb.test.EvitaTestSupport;
 import org.junit.jupiter.api.DisplayName;
@@ -72,7 +71,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serial;
-import java.io.Serializable;
 import java.lang.reflect.Array;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
@@ -86,7 +84,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
-import java.util.function.Function;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static io.evitadb.spi.store.catalog.persistence.PersistenceService.STORAGE_PROTOCOL_VERSION;
@@ -163,7 +161,7 @@ class Migration_2026_3_RangeCompanionUpgradeTest implements EvitaTestSupport {
 					assertEquals(paged, root.root().isRangePaged());
 					assertArrayEquals(inherited ? new int[0] : new int[]{2}, at(root.companion(), 4));
 					assertArrayEquals(inherited ? new int[]{2} : new int[0], at(root.companion(), 35));
-					root.assertBucketsPreservedOrCanonicalized(false, false);
+					root.assertBucketsUnchanged(false);
 				});
 				image.migrateAndInspect(root -> {
 					assertArrayEquals(new int[]{2}, at(root.companion(), 4),
@@ -172,7 +170,7 @@ class Migration_2026_3_RangeCompanionUpgradeTest implements EvitaTestSupport {
 						root.companion().getRecordsWithRangesOverlapping(3, 4).compute().getArray());
 					assertArrayEquals(new int[]{1}, at(root.companion(), 1));
 					assertArrayEquals(new int[0], at(root.companion(), 50));
-					root.assertBucketsPreservedOrCanonicalized(inherited, true);
+					root.assertBucketsUnchanged(inherited);
 				});
 			});
 	}
@@ -230,7 +228,7 @@ class Migration_2026_3_RangeCompanionUpgradeTest implements EvitaTestSupport {
 							new long[]{bounds.threshold(30)});
 					}
 					assertEquals(rangePaged && bounds != Bounds.BYTE, root.root().isRangePaged());
-					root.assertBucketsPreservedOrCanonicalized(true, true);
+					root.assertBucketsUnchanged(true);
 				});
 			});
 	}
@@ -300,7 +298,7 @@ class Migration_2026_3_RangeCompanionUpgradeTest implements EvitaTestSupport {
 					assertArrayEquals(new int[]{record}, at(new Stored(image, parts, version, root).companion(), point),
 						"The published release companion must retain the longer interval of its partition");
 					new Stored(image, parts, version, root).assertMatchesFreshWrites();
-					assertFalse(root.isSecondGranularityRangePages());
+					assertFalse(root.isSecondGranularityRangeThresholds());
 					return Boolean.TRUE;
 				});
 			}
@@ -434,7 +432,7 @@ class Migration_2026_3_RangeCompanionUpgradeTest implements EvitaTestSupport {
 					manifest.isHierarchyIndex(), manifest.getFacetIndexes(), manifest.getHistogramIndexes(),
 					manifest.getFulltextIndexes()));
 				final int[] bucketSequences = bucketPaged ? new int[]{3, 9} : new int[0];
-				final int[] valueIds = java.util.stream.IntStream.range(100, 100 + buckets.size()).toArray();
+				final int[] valueIds = IntStream.range(100, 100 + buckets.size()).toArray();
 				final ValueToRecordBitmap[] rows = buckets.toArray(ValueToRecordBitmap[]::new);
 				if (bucketPaged) {
 					final int middle = rows.length / 2;
@@ -592,45 +590,19 @@ class Migration_2026_3_RangeCompanionUpgradeTest implements EvitaTestSupport {
 				"Published range points must equal fresh filter writes, including repeated starts and ends");
 		}
 
-		/**
-		 * Preserves memberships and value ids while permitting the type-level key correction to replace bucket pages.
-		 * Unchanged keys retain their page metadata; corrected keys retire old pages above the persisted high-water.
-		 */
-		private void assertBucketsPreservedOrCanonicalized(boolean companionRewritten, boolean keysCanonicalized) {
+		/** Checks all bucket metadata and memberships, plus retirement and freshness of the independent range axis. */
+		private void assertBucketsUnchanged(boolean companionRewritten) {
 			final FilterIndexStoragePart original = this.image.original();
-			final Class<?> plainType = original.getAttributeType().isArray() ?
-				original.getAttributeType().getComponentType() : original.getAttributeType();
-			final Function<Object, Serializable> canonicalizer =
-				FilterIndex.getNormalizer(plainType, original.getIndexedDecimalPlaces());
-			final boolean bucketsCorrected = keysCanonicalized && Arrays.stream(this.image.rows())
-				.anyMatch(bucket -> !bucket.getValue().equals(canonicalizer.apply(bucket.getValue())));
 			assertEquals(original.getStoragePartPK(), this.root.getStoragePartPK());
 			assertEquals(original.getAttributeIndexKey(), this.root.getAttributeIndexKey());
 			assertEquals(original.getAttributeType(), this.root.getAttributeType());
 			assertEquals(original.isPaged(), this.root.isPaged());
-			if (!bucketsCorrected) {
-				assertEquals(original.getHighWaterPageSequence(), this.root.getHighWaterPageSequence());
-				assertArrayEquals(original.getLeafPageSequences(), this.root.getLeafPageSequences());
-			} else if (original.isPaged()) {
-				assertTrue(this.root.getHighWaterPageSequence() > original.getHighWaterPageSequence());
-				final int stream = this.parts.getReadOnlyKeyCompressor().getId(new LeafStreamKey(this.image.index(),
-					new AttributeKeyWithIndexType(this.root.getAttributeIndexKey(), AttributeIndexType.FILTER)));
-				for (final int sequence : original.getLeafPageSequences()) {
-					assertNull(this.parts.getStoragePart(this.version,
-						AbstractLeafPagePart.computeUniquePartId(stream, sequence), FilterIndexLeafPagePart.class),
-						"Canonicalization retires the old bucket pages from the new offset index");
-				}
-				for (final int sequence : this.root.getLeafPageSequences()) {
-					assertTrue(sequence > original.getHighWaterPageSequence());
-				}
-			} else {
-				assertEquals(original.getHighWaterPageSequence(), this.root.getHighWaterPageSequence());
-				assertArrayEquals(original.getLeafPageSequences(), this.root.getLeafPageSequences());
-			}
+			assertEquals(original.getHighWaterPageSequence(), this.root.getHighWaterPageSequence());
 			assertEquals(original.getNextValueId(), this.root.getNextValueId());
 			assertEquals(original.getIndexedDecimalPlaces(), this.root.getIndexedDecimalPlaces());
+			assertArrayEquals(original.getLeafPageSequences(), this.root.getLeafPageSequences());
 			assertArrayEquals(original.getInlineValueIds(), this.root.getInlineValueIds());
-			assertFalse(this.root.isSecondGranularityRangePages());
+			assertFalse(this.root.isSecondGranularityRangeThresholds());
 			final List<ValueToRecord> actual = new ArrayList<>();
 			final List<Integer> ids = new ArrayList<>();
 			if (this.root.isPaged()) {
@@ -648,8 +620,7 @@ class Migration_2026_3_RangeCompanionUpgradeTest implements EvitaTestSupport {
 			}
 			assertEquals(this.image.rows().length, actual.size());
 			for (int i = 0; i < actual.size(); i++) {
-				assertEquals(keysCanonicalized ? canonicalizer.apply(this.image.rows()[i].getValue()) :
-					this.image.rows()[i].getValue(), actual.get(i).getValue());
+				assertEquals(this.image.rows()[i].getValue(), actual.get(i).getValue());
 				assertArrayEquals(this.image.rows()[i].getRecordIds().getArray(),
 					actual.get(i).getRecordIds().getArray());
 			}

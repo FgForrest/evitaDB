@@ -77,9 +77,7 @@ message GrpcEntitySchema {
   // Contains index of all `AttributeSchema` that could be used as attributes of entity of this type.
   //
   // Entity (global) attributes allows defining set of data that are fetched in bulk along with the entity body.
-  // Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-  // (`AttributeSchema.sortable`). Attributes are not automatically indexed in order not to waste precious
-  // memory space for data that will never be used in search queries.
+  // `filterableInScopes` and `sortableInScopes` control where the attribute can be used for filtering and sorting.
   //
   // Filtering in attributes is executed by using constraints like `and`,
   // `not`, `attributeEquals`, `attributeContains`
@@ -149,9 +147,7 @@ message GrpcEntitySchema {
 // process where you can also at any moment see which fields and methods are available for the class.
 //
 // Entity attributes allows defining set of data that are fetched in bulk along with the entity body.
-// Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-// (`AttributeSchema.sortable`). Attributes are not automatically indexed in order not to waste precious
-// memory space for data that will never be used in search queries.
+// `filterableInScopes` and `sortableInScopes` control where the attribute can be used for filtering and sorting.
 //
 // Filtering in attributes is executed by using constraints like `and`,
 // `not`, `attributeEquals`, `attributeContains`
@@ -160,6 +156,15 @@ message GrpcEntitySchema {
 // Attributes are not recommended for bigger data as they are all loaded at once requested.
 // Large data that are occasionally used store in `associatedData`.
 message GrpcAttributeSchema {
+  reserved 5;
+  reserved "unique";
+  reserved 6;
+  reserved "uniqueGlobally";
+  reserved 7;
+  reserved "filterable";
+  reserved 8;
+  reserved "sortable";
+
   // Contains unique name of the model. Case-sensitive. Distinguishes one model item from another
   // within single entity instance.
   string name = 1;
@@ -173,34 +178,6 @@ message GrpcAttributeSchema {
   //
   // If notice is `null`, this schema is considered not deprecated.
   google.protobuf.StringValue deprecationNotice = 4;
-  // When attribute is unique it is automatically filterable, and it is ensured there is exactly one single entity
-  // having certain value of this attribute among other entities in the same collection.
-  //
-  // As an example of unique attribute can be EAN - there is no sense in having two entities with same EAN, and it's
-  // better to have this ensured by the database engine.
-  // Deprecated since 2024.12 - deprecated in favor of `uniqueInScopes`
-  GrpcAttributeUniquenessType unique = 5 [deprecated = true];
-  // When attribute is unique globally it is automatically filterable, and it is ensured there is exactly one single
-  // entity having certain value of this attribute in the entire catalog.
-  // The type of the unique attribute must implement the `Comparable` interface.
-  //
-  // As an example of unique attribute can be URL - there is no sense in having two entities with same URL, and it's
-  // better to have this ensured by the database engine.
-  // Deprecated since 2024.12 - deprecated in favor of `uniqueGloballyInScopes`
-  GrpcGlobalAttributeUniquenessType uniqueGlobally = 6 [deprecated = true];
-  // When attribute is filterable, it is possible to filter entities by this attribute. Do not mark attribute
-  // as filterable unless you know that you'll search entities by this attribute. Each filterable attribute occupies
-  // (memory/disk) space in the form of index.
-  //
-  // When attribute is filterable, extra result `attributeHistogram`
-  // can be requested for this attribute.
-  // Deprecated since 2024.12 - deprecated in favor of `filterableInScopes`
-  bool filterable = 7 [deprecated = true];
-  // When attribute is sortable, it is possible to sort entities by this attribute. Do not mark attribute
-  // as sortable unless you know that you'll sort entities along this attribute. Each sortable attribute occupies
-  // (memory/disk) space in the form of index.
-  // Deprecated since 2024.12 - deprecated in favor of `sortableInScopes`
-  bool sortable = 8 [deprecated = true];
   // When attribute is localized, it has to be ALWAYS used in connection with specific `Locale`.
   bool localized = 9;
   // When attribute is nullable, its values may be missing in the entities. Otherwise, the system will enforce
@@ -323,6 +300,17 @@ message GrpcAssociatedDataSchema {
 //
 // References may carry additional key-value data linked to this entity relation (fe. item count present on certain stock).
 message GrpcReferenceSchema {
+  reserved 6;
+  reserved "entityTypeRelatesToEntity";
+  reserved 8;
+  reserved "groupTypeRelatesToEntity";
+  reserved 9;
+  reserved "indexed";
+  reserved 10;
+  reserved "faceted";
+  reserved 26;
+  reserved "indexedInScopes";
+
   // Contains unique name of the model. Case-sensitive. Distinguishes one model item from another
   // within single entity instance.
   string name = 1;
@@ -343,39 +331,12 @@ message GrpcReferenceSchema {
   // Reference to `Entity.type` of the referenced entity. Might be also any `String`
   // that identifies type some external resource not maintained by Evita.
   string entityType = 5;
-  // Contains `true` if `entityType` refers to any existing entity that is maintained by Evita.
-  // Deprecated since 2024.10 - use referencedEntityTypeManaged instead
-  bool entityTypeRelatesToEntity = 6 [deprecated = true];
   // Reference to `Entity.type` of the referenced entity. Might be also `String` that identifies type some external
   // resource not maintained by Evita.
   google.protobuf.StringValue groupType = 7;
-  // Contains `true` if `groupType` refers to any existing entity that is maintained by Evita.
-  // Deprecated since 2024.10 - use referencedGroupTypeManaged instead
-  bool groupTypeRelatesToEntity = 8 [deprecated = true];
-  // Contains `true` if the index for this reference should be created and maintained allowing to filter by
-  // `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-  // `faceted`.
-  //
-  // Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-  // Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-  // the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-  // fetched.
-  // Deprecated since 2024.12 - deprecated in favor of `indexedInScopes`
-  bool indexed = 9 [deprecated = true];
-  // Contains `true` if the statistics data for this reference should be maintained and this allowing to get
-  // `facetStatistics` for this reference or use `facet_{reference name}_inSet`
-  // filtering constraint.
-  //
-  // Do not mark reference as faceted unless you want it among `facetStatistics`. Each faceted reference
-  // occupies (memory/disk) space in the form of index.
-  //
-  // Reference that was marked as faceted is called Facet.
-  // Deprecated since 2024.12 - deprecated in favor of `facetedInScopes`
-  bool faceted = 10 [deprecated = true];
   // Attributes related to reference allows defining set of data that are fetched in bulk along with the entity body.
-  // Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-  // (`AttributeSchema.filterable`). Attributes are not automatically indexed in order not to waste precious
-  // memory space for data that will never be used in search queries.
+  // `GrpcAttributeSchema.filterableInScopes` and `GrpcAttributeSchema.sortableInScopes` control where the
+  // attributes can be used for filtering and sorting. Attributes are indexed only in the configured scopes.
   //
   // Filtering in attributes is executed by using constraints like `and`,
   // `not`, `attributeEquals`, `attributeContains`
@@ -414,16 +375,6 @@ message GrpcReferenceSchema {
   repeated string attributeInheritanceFilter = 24;
   // Contains true if the indexed property settings of the reflected reference is inherited from the target reference.
   bool indexedInherited = 25;
-  // Contains `true` if the index for this reference should be created and maintained allowing to filter by
-  // `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-  // `faceted`.
-  //
-  // Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-  // Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-  // the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-  // fetched.
-  // Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-  repeated GrpcEntityScope indexedInScopes = 26 [deprecated = true];
   // Contains `true` if the statistics data for this reference should be maintained and this allowing to get
   // `facetStatistics` for this reference or use `facet_{reference name}_inSet`
   // filtering constraint.
@@ -434,7 +385,7 @@ message GrpcReferenceSchema {
   // Reference that was marked as faceted is called Facet.
   repeated GrpcEntityScope facetedInScopes = 27;
   // Scoped reference index types that define both the scope and the type of index for the reference.
-  // This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+  // An empty list means the reference has no indexed scopes.
   repeated GrpcScopedReferenceIndexType scopedIndexTypes = 28;
   // Scoped reference indexed components that specify which parts of a reference relationship
   // (referenced entity, referenced group entity) are indexed per scope.

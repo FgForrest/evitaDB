@@ -40,6 +40,8 @@ import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
 import io.evitadb.dataType.BigDecimalNumberRange;
+
+import java.io.Serializable;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -235,7 +237,7 @@ public class ReferenceAttributeIndexKeyCollisionFunctionalTest implements EvitaT
 	private static void defineSchemaWithAttribute(
 		@Nonnull EvitaSessionContract session,
 		@Nonnull String attributeName,
-		@Nonnull Class<? extends java.io.Serializable> attributeType,
+		@Nonnull Class<? extends Serializable> attributeType,
 		int indexDecimalPlaces
 	) {
 		session.defineEntitySchema(ENTITY_STOCK).updateVia(session);
@@ -261,7 +263,7 @@ public class ReferenceAttributeIndexKeyCollisionFunctionalTest implements EvitaT
 		@Nonnull EvitaSessionContract session,
 		int productPk,
 		@Nonnull String attributeName,
-		@Nonnull java.io.Serializable value
+		@Nonnull Serializable value
 	) {
 		session.getEntity(ENTITY_PRODUCT, productPk, referenceContentAllWithAttributes())
 			.map(SealedInstance::openForWrite)
@@ -310,7 +312,7 @@ public class ReferenceAttributeIndexKeyCollisionFunctionalTest implements EvitaT
 	private static Set<Integer> ownersMatchingValue(
 		@Nonnull EvitaSessionContract session,
 		@Nonnull String attributeName,
-		@Nonnull java.io.Serializable value
+		@Nonnull Serializable value
 	) {
 		final EvitaResponse<EntityReference> result = session.query(
 			query(

@@ -209,7 +209,7 @@ class DeclaredNormalizationWriteRoundTripTest implements EvitaTestSupport {
 						new ModifyReferenceAttributeSchemaMutation("external",
 							new ModifyAttributeSchemaNameMutation("code", "renamedCode"))));
 				} else {
-					session.getEntitySchemaOrThrow("Product").openForWrite()
+					session.getEntitySchemaOrThrowException("Product").openForWrite()
 						.withReferenceTo("external", "ExternalCategory", Cardinality.ZERO_OR_MORE,
 							r -> r.withoutAttribute("code")).updateVia(session);
 				}
@@ -219,14 +219,15 @@ class DeclaredNormalizationWriteRoundTripTest implements EvitaTestSupport {
 						new RemoveSortableAttributeCompoundSchemaMutation("compound"),
 						new ModifyAttributeSchemaNameMutation("rootElement", "renamedElement")));
 				} else {
-					session.getEntitySchemaOrThrow("Product").openForWrite()
+					session.getEntitySchemaOrThrowException("Product").openForWrite()
 						.withoutSortableAttributeCompound("compound").withoutAttribute("rootElement").updateVia(session);
 				}
 			} else if (rename) {
 				session.updateEntitySchema(new ModifyEntitySchemaMutation("Product",
 					new ModifyAttributeSchemaNameMutation(role, "renamed" + role)));
 			} else {
-				session.getEntitySchemaOrThrow("Product").openForWrite().withoutAttribute(role).updateVia(session);
+				session.getEntitySchemaOrThrowException("Product").openForWrite()
+					.withoutAttribute(role).updateVia(session);
 			}
 		});
 	}

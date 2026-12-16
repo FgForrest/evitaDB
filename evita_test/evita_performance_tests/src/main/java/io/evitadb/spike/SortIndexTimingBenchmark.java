@@ -32,6 +32,7 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.index.SortIndexStor
 import io.evitadb.spike.SortIndexBenchSupport.SerializedFull;
 import io.evitadb.spike.SortIndexBenchSupport.SerializerBundle;
 import io.evitadb.spike.SortIndexBenchSupport.ValueBlock;
+import org.openjdk.jmh.Main;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -278,6 +279,6 @@ public class SortIndexTimingBenchmark {
 	}
 
 	public static void main(String[] args) throws Exception {
-		org.openjdk.jmh.Main.main(args);
+		Main.main(args);
 	}
 }

@@ -53,7 +53,7 @@ public class RestClient extends ApiClient {
 		super(url, validateSsl, useConnectionPool, numberOfRetries);
 	}
 
-	@Nullable
+	@Nonnull
 	public Optional<JsonNode> call(@Nonnull String method, @Nonnull String resource, @Nullable String body) {
 		final Request request = createRequest(method, resource, body);
 

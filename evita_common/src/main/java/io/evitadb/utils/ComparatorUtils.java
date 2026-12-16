@@ -32,7 +32,7 @@ import java.util.Objects;
 import java.util.function.IntSupplier;
 
 /**
- * Comparator utils contains utility method that can be used in {@link java.util.Comparator} logic.
+ * Comparator utils contains utility method that can be used in {@link Comparator} logic.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */

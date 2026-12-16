@@ -23,35 +23,53 @@
 
 package io.evitadb.core.query.algebra.reference;
 
+import io.evitadb.api.exception.EntityCollectionRequiredException;
+import io.evitadb.api.index.EntityIndexType;
+import io.evitadb.api.requestResponse.schema.Cardinality;
+import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
+import io.evitadb.api.requestResponse.schema.dto.ReferenceSchema;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
+import io.evitadb.core.query.algebra.identity.FormulaKey;
+import io.evitadb.core.transaction.Transaction;
 import io.evitadb.dataType.Scope;
 import io.evitadb.index.EntityIndexKey;
-import io.evitadb.api.index.EntityIndexType;
+import io.evitadb.index.GlobalEntityIndex;
 import io.evitadb.index.ReferencedTypeEntityIndex;
 import io.evitadb.index.bitmap.ArrayBitmap;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
+import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.utils.ArrayUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.MockedStatic;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.util.Arrays;
+import java.util.Optional;
 import java.util.function.UnaryOperator;
-import org.junit.jupiter.api.Tag;
 
+import static io.evitadb.test.TestTags.ENGINE;
+import static io.evitadb.test.TestTags.QUERY;
+import static io.evitadb.test.TestTags.REFERENCE;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static io.evitadb.test.TestTags.ENGINE;
-import static io.evitadb.test.TestTags.QUERY;
-import static io.evitadb.test.TestTags.REFERENCE;
+import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 
 /**
  * Tests for {@link ReferencedEntityIndexPrimaryKeyTranslatingFormula} verifying computation,
@@ -68,6 +86,70 @@ class ReferencedEntityIndexPrimaryKeyTranslatingFormulaTest {
 	private static final long[] TRANSACTIONAL_IDS = {42L};
 	private static final long[] ALT_TRANSACTIONAL_IDS = {99L};
 	private static final int WORST_CARDINALITY = 100;
+
+	@Nested
+	@DisplayName("Managed target capture")
+	class ManagedTargetCaptureTest {
+
+		/**
+		 * Later writes in the same transaction leave the formula's captured target primary keys intact, including
+		 * the merged view of a scope with an existing overlay.
+		 */
+		@Test
+		@DisplayName("should ignore writes made after construction within a transaction")
+		void shouldIgnoreWritesMadeAfterConstructionWhenInTransaction() {
+			final GlobalEntityIndex liveIndex = GlobalEntityIndex.createEmptyIndex("testTarget", Scope.LIVE);
+			final GlobalEntityIndex archivedIndex = GlobalEntityIndex.createEmptyIndex("testTarget", Scope.ARCHIVED);
+			final ReferencedTypeEntityIndex typeIndex = createEmptyIndex();
+			typeIndex.insertPrimaryKeyIfMissing(10, 1);
+			typeIndex.insertPrimaryKeyIfMissing(20, 2);
+			typeIndex.insertPrimaryKeyIfMissing(30, 3);
+
+			try (Transaction transaction = new Transaction(typeIndex)) {
+				transaction.setRollbackOnly();
+				Transaction.executeInTransactionIfProvided(transaction, () -> {
+					archivedIndex.insertPrimaryKeyIfMissing(2);
+					final Formula formula = new ReferencedEntityIndexPrimaryKeyTranslatingFormula(
+						createReferenceSchema(true), "testTarget", true,
+						(type, scope) -> Optional.of(scope == Scope.LIVE ? liveIndex : archivedIndex),
+						typeIndex, new ConstantFormula(new ArrayBitmap(1, 2, 3)), null
+					);
+					liveIndex.insertPrimaryKeyIfMissing(1);
+					archivedIndex.insertPrimaryKeyIfMissing(3);
+
+					assertArrayEquals(new int[]{1}, liveIndex.getAllPrimaryKeys().getArray());
+					assertArrayEquals(new int[]{2, 3}, archivedIndex.getAllPrimaryKeys().getArray());
+					assertArrayEquals(new int[]{20}, formula.compute().getArray());
+				});
+			}
+		}
+
+		/**
+		 * Managed target resolution reports its refusal before the type index can report its own.
+		 */
+		@Test
+		@DisplayName("should report the managed target refusal before the type index refusal")
+		void shouldReportManagedTargetRefusalBeforeTypeIndexRefusal() {
+			final ReferencedTypeEntityIndex throwingIndex = ReferencedTypeEntityIndex.createThrowingStub(
+				EntitySchema._internalBuild("testEntity"),
+				new EntityIndexKey(EntityIndexType.REFERENCED_ENTITY_TYPE, Scope.LIVE, "testReference")
+			);
+			final EntityCollectionRequiredException missingCollection =
+				new EntityCollectionRequiredException("Missing collection testTarget");
+
+			assertSame(
+				missingCollection,
+				assertThrowsExactly(
+					EntityCollectionRequiredException.class,
+					() -> new ReferencedEntityIndexPrimaryKeyTranslatingFormula(
+						createReferenceSchema(true), "testTarget", true,
+						(type, scope) -> { throw missingCollection; },
+						throwingIndex, new ConstantFormula(new ArrayBitmap(1)), null
+					)
+				)
+			);
+		}
+	}
 
 	@Nested
 	@DisplayName("Computation")
@@ -150,6 +232,69 @@ class ReferencedEntityIndexPrimaryKeyTranslatingFormulaTest {
 	@DisplayName("Empty inputs")
 	class EmptyInputsTest {
 
+		/**
+		 * An empty type index still captures the scope versions of the managed target, so its key matches an
+		 * eagerly built formula. Its translation skips the union even when both scopes contribute keys.
+		 *
+		 * @param archivedScopeExists whether the archived scope contributes primary keys
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("should skip the superset when the referenced type index is empty")
+		void shouldSkipSupersetWhenReferencedTypeIndexIsEmpty(boolean archivedScopeExists) {
+			final GlobalEntityIndex liveIndex = GlobalEntityIndex.createEmptyIndex("testTarget", Scope.LIVE);
+			liveIndex.insertPrimaryKeyIfMissing(1);
+			final GlobalEntityIndex archivedIndex = GlobalEntityIndex.createEmptyIndex("testTarget", Scope.ARCHIVED);
+			archivedIndex.insertPrimaryKeyIfMissing(2);
+			final Optional<GlobalEntityIndex> archivedScope = archivedScopeExists ?
+				Optional.of(archivedIndex) : Optional.empty();
+			final ReferencedTypeEntityIndex emptyIndex = createEmptyIndex();
+			final Formula inner = new ConstantFormula(new ArrayBitmap(1));
+			final Formula withEagerSuperset = createFormula(
+				archivedScopeExists ? new BaseBitmap(1, 2) : new BaseBitmap(1),
+				new long[]{liveIndex.getId(), archivedScopeExists ? archivedIndex.getId() : 0L},
+				emptyIndex, 0, null, inner
+			);
+
+			try (
+				final MockedStatic<PersistentRoaringBitmap> roaring =
+					mockStatic(PersistentRoaringBitmap.class, CALLS_REAL_METHODS)
+			) {
+				final Formula formula = new ReferencedEntityIndexPrimaryKeyTranslatingFormula(
+					createReferenceSchema(true), "testTarget", true,
+					(type, scope) -> scope == Scope.LIVE ? Optional.of(liveIndex) : archivedScope,
+					emptyIndex, inner, null
+				);
+
+				assertEquals(withEagerSuperset.getKey(), formula.getKey());
+				assertSame(EmptyBitmap.INSTANCE, formula.compute());
+				roaring.verify(() -> PersistentRoaringBitmap.or(any(), any()), never());
+			}
+		}
+
+		/**
+		 * A zero estimate leaves a later transaction-local partition visible to the translation.
+		 */
+		@Test
+		@DisplayName("should translate a partition added after an empty estimate")
+		void shouldTranslatePartitionAddedAfterEmptyEstimate() {
+			final ReferencedTypeEntityIndex typeIndex = createEmptyIndex();
+			try (Transaction transaction = new Transaction(typeIndex)) {
+				transaction.setRollbackOnly();
+				Transaction.executeInTransactionIfProvided(transaction, () -> {
+					final Formula formula = new ReferencedEntityIndexPrimaryKeyTranslatingFormula(
+						createReferenceSchema(false), "testTarget", false,
+						(type, scope) -> Optional.empty(), typeIndex, new ConstantFormula(new ArrayBitmap(1)), null
+					);
+					assertEquals(0, formula.getEstimatedCardinality());
+					typeIndex.insertPrimaryKeyIfMissing(10, 1);
+
+					assertEquals(1, typeIndex.size());
+					assertArrayEquals(new int[]{10}, formula.compute().getArray());
+				});
+			}
+		}
+
 		@Test
 		@DisplayName("should return EmptyBitmap when inner formula produces empty result")
 		void shouldReturnEmptyBitmapWhenInnerFormulaProducesEmptyResult() {
@@ -226,87 +371,190 @@ class ReferencedEntityIndexPrimaryKeyTranslatingFormulaTest {
 		}
 	}
 
+	/**
+	 * Equal detached keys for equal semantic inputs.
+	 *
+	 * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
+	 */
 	@Nested
-	@DisplayName("Hash determinism")
-	class HashDeterminismTest {
+	@DisplayName("Key determinism")
+	class KeyDeterminismTest {
 
+		/**
+		 * A clone may evaluate the superset before its original. Both derive the same cache key as a formula
+		 * constructed with the already combined bitmap, and estimates leave the union unevaluated.
+		 */
 		@Test
-		@DisplayName("should produce identical hash for identically constructed formulas")
-		void shouldProduceIdenticalHashForIdenticallyConstructedFormulas() {
+		@DisplayName("should preserve the key and result when a clone computes the superset first")
+		void shouldPreserveKeyAndResultWhenCloneComputesSupersetFirst() {
+			final GlobalEntityIndex liveIndex = GlobalEntityIndex.createEmptyIndex("testTarget", Scope.LIVE);
+			liveIndex.insertPrimaryKeyIfMissing(1);
+			final GlobalEntityIndex archivedIndex = GlobalEntityIndex.createEmptyIndex("testTarget", Scope.ARCHIVED);
+			archivedIndex.insertPrimaryKeyIfMissing(2);
+			final ReferencedTypeEntityIndex index = createPopulatedIndex();
+			final Formula inner = new ConstantFormula(new ArrayBitmap(1, 2, 3));
+			final Formula withEagerSuperset = createFormula(
+				new BaseBitmap(1, 2), new long[]{liveIndex.getId(), archivedIndex.getId()}, index, index.size(),
+				null, inner
+			);
+
+			try (
+				final MockedStatic<PersistentRoaringBitmap> roaring =
+					mockStatic(PersistentRoaringBitmap.class, CALLS_REAL_METHODS)
+			) {
+				final Formula formula = new ReferencedEntityIndexPrimaryKeyTranslatingFormula(
+					createReferenceSchema(true), "testTarget", true,
+					(type, scope) -> Optional.of(scope == Scope.LIVE ? liveIndex : archivedIndex),
+					index, inner, null
+				);
+				final FormulaKey keyBeforeCompute = formula.getKey();
+				final Formula clone = formula.getCloneWithInnerFormulas(inner);
+
+				assertEquals(withEagerSuperset.getKey(), keyBeforeCompute);
+				assertEquals(keyBeforeCompute, clone.getKey());
+				assertEquals(withEagerSuperset.getEstimatedCardinality(), formula.getEstimatedCardinality());
+				assertEquals(withEagerSuperset.getEstimatedCost(), formula.getEstimatedCost());
+				assertEquals(withEagerSuperset.getCost(), formula.getCost());
+				roaring.verify(() -> PersistentRoaringBitmap.or(any(), any()), never());
+
+				final int[] expectedResult = {10, 11, 20, 21};
+				assertArrayEquals(expectedResult, withEagerSuperset.compute().getArray());
+				assertArrayEquals(expectedResult, clone.compute().getArray());
+				assertArrayEquals(expectedResult, formula.compute().getArray());
+				assertEquals(keyBeforeCompute, formula.getKey());
+				assertEquals(keyBeforeCompute, clone.getKey());
+				roaring.verify(() -> PersistentRoaringBitmap.or(any(), any()));
+			}
+		}
+
+		/** Verifies the corresponding detached key contract. */
+		@Test
+		@DisplayName("should produce identical key for identically constructed formulas")
+		void shouldProduceIdenticalKeyForIdenticallyConstructedFormulas() {
 			final ReferencedTypeEntityIndex index = createPopulatedIndex();
 			final ReferencedEntityIndexPrimaryKeyTranslatingFormula formulaA = createFormula(
 				null, TRANSACTIONAL_IDS, index, WORST_CARDINALITY,
-				UnaryOperator.identity(),
+				null,
 				new ConstantFormula(new ArrayBitmap(1, 2))
 			);
 			final ReferencedEntityIndexPrimaryKeyTranslatingFormula formulaB = createFormula(
 				null, TRANSACTIONAL_IDS, index, WORST_CARDINALITY,
-				UnaryOperator.identity(),
+				null,
 				new ConstantFormula(new ArrayBitmap(1, 2))
 			);
 
-			assertEquals(formulaA.getHash(), formulaB.getHash());
+			assertEquals(formulaA.getKey(), formulaB.getKey());
 			assertEquals(
-				formulaA.getTransactionalIdHash(),
-				formulaB.getTransactionalIdHash()
+				formulaA.getKey().getHash64(),
+				formulaB.getKey().getHash64()
 			);
 		}
 	}
 
+	/**
+	 * Sensitivity to every semantic input outside the formula children.
+	 *
+	 * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
+	 */
 	@Nested
-	@DisplayName("Hash sensitivity")
-	class HashSensitivityTest {
+	@DisplayName("Key sensitivity")
+	class KeySensitivityTest {
 
+		/** Verifies the corresponding detached key contract. */
 		@Test
-		@DisplayName("should produce different hash for different transactional IDs")
-		void shouldProduceDifferentHashForDifferentTransactionalIds() {
+		@DisplayName("should produce different key for different transactional IDs")
+		void shouldProduceDifferentKeyForDifferentTransactionalIds() {
 			final ReferencedTypeEntityIndex index = createPopulatedIndex();
 			final Formula inner = new ConstantFormula(new ArrayBitmap(1));
 			final ReferencedEntityIndexPrimaryKeyTranslatingFormula formulaA = createFormula(
 				null, TRANSACTIONAL_IDS, index, WORST_CARDINALITY,
-				UnaryOperator.identity(), inner
+				null, inner
 			);
 			final ReferencedEntityIndexPrimaryKeyTranslatingFormula formulaB = createFormula(
 				null, ALT_TRANSACTIONAL_IDS, index, WORST_CARDINALITY,
-				UnaryOperator.identity(), inner
+				null, inner
 			);
 
-			assertNotEquals(formulaA.getHash(), formulaB.getHash());
+			assertNotEquals(formulaA.getKey(), formulaB.getKey());
 		}
 
+		/** Verifies the corresponding detached key contract. */
 		@Test
-		@DisplayName("should produce different hash when empty vs non-empty transactional IDs")
-		void shouldProduceDifferentHashWhenEmptyVsNonEmptyTransactionalIds() {
+		@DisplayName("should produce different key when empty vs non-empty transactional IDs")
+		void shouldProduceDifferentKeyWhenEmptyVsNonEmptyTransactionalIds() {
 			final ReferencedTypeEntityIndex index = createPopulatedIndex();
 			final Formula inner = new ConstantFormula(new ArrayBitmap(1));
 			final ReferencedEntityIndexPrimaryKeyTranslatingFormula formulaA = createFormula(
 				null, ArrayUtils.EMPTY_LONG_ARRAY, index, WORST_CARDINALITY,
-				UnaryOperator.identity(), inner
+				null, inner
 			);
 			final ReferencedEntityIndexPrimaryKeyTranslatingFormula formulaB = createFormula(
 				null, TRANSACTIONAL_IDS, index, WORST_CARDINALITY,
-				UnaryOperator.identity(), inner
+				null, inner
 			);
 
-			assertNotEquals(formulaA.getHash(), formulaB.getHash());
+			assertNotEquals(formulaA.getKey(), formulaB.getKey());
 		}
 
+		/** Verifies the corresponding detached key contract. */
 		@Test
-		@DisplayName("should produce different hash for different inner formulas")
-		void shouldProduceDifferentHashForDifferentInnerFormulas() {
+		@DisplayName("should produce different key for different inner formulas")
+		void shouldProduceDifferentKeyForDifferentInnerFormulas() {
 			final ReferencedTypeEntityIndex index = createPopulatedIndex();
 			final ReferencedEntityIndexPrimaryKeyTranslatingFormula formulaA = createFormula(
 				null, TRANSACTIONAL_IDS, index, WORST_CARDINALITY,
-				UnaryOperator.identity(),
+				null,
 				new ConstantFormula(new ArrayBitmap(1))
 			);
 			final ReferencedEntityIndexPrimaryKeyTranslatingFormula formulaB = createFormula(
 				null, TRANSACTIONAL_IDS, index, WORST_CARDINALITY,
-				UnaryOperator.identity(),
+				null,
 				new ConstantFormula(new ArrayBitmap(999))
 			);
 
-			assertNotEquals(formulaA.getHash(), formulaB.getHash());
+			assertNotEquals(formulaA.getKey(), formulaB.getKey());
+		}
+	}
+
+	/**
+	 * Producer versions and expansion have independent identity roles.
+	 *
+	 * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
+	 */
+	@Nested
+	@DisplayName("Translation identity boundaries")
+	class TranslationIdentityTest {
+		/** The absent index token must not collide with a legal minus-one producer version. */
+		@Test
+		@DisplayName("Absent scope indexes remain distinct from producer id minus one")
+		void shouldDistinguishAbsentScopeFromMinusOneProducerId() {
+			final ReferencedTypeEntityIndex index =
+				ReferencedEntityIndexPrimaryKeyTranslatingFormulaIdentityFixture.index();
+			final ReferencedEntityIndexPrimaryKeyTranslatingFormula absent =
+				ReferencedEntityIndexPrimaryKeyTranslatingFormulaIdentityFixture.managed(index, false);
+			final long[] minusOne = new long[Scope.values().length];
+			Arrays.fill(minusOne, -1L);
+			final ReferencedEntityIndexPrimaryKeyTranslatingFormula legal =
+				ReferencedEntityIndexPrimaryKeyTranslatingFormulaIdentityFixture.internal(minusOne, index, null);
+			assertNotEquals(absent.getKey(), legal.getKey());
+			assertNotEquals(absent.getKey().getHash64(), legal.getKey().getHash64());
+			assertEquals(absent.getKey(), absent.getCloneWithInnerFormulas(absent.getInnerFormulas()).getKey());
+		}
+
+		/** Function objects have no detached value form, even for an identity function. */
+		@Test
+		@DisplayName("Expansion functions make original and clone instance unique")
+		void shouldKeepExpansionFunctionsOpaque() {
+			final ReferencedTypeEntityIndex index = createPopulatedIndex();
+			final UnaryOperator<Bitmap> expansion = UnaryOperator.identity();
+			final Formula child = new ConstantFormula(new BaseBitmap(1));
+			final Formula plain = createFormula(null, TRANSACTIONAL_IDS, index, 1, null, child);
+			final Formula opaque = createFormula(null, TRANSACTIONAL_IDS, index, 1, expansion, child);
+			assertNotEquals(plain.getKey(), opaque.getKey());
+			assertNotEquals(opaque.getKey(), opaque.getCloneWithInnerFormulas(child).getKey());
+			assertEquals(plain.getKey(), plain.getCloneWithInnerFormulas(child).getKey());
+			assertArrayEquals(new int[]{10, 11}, plain.compute().getArray());
+			assertArrayEquals(plain.compute().getArray(), opaque.compute().getArray());
 		}
 	}
 
@@ -373,12 +621,7 @@ class ReferencedEntityIndexPrimaryKeyTranslatingFormulaTest {
 	 */
 	@Nonnull
 	private static ReferencedTypeEntityIndex createPopulatedIndex() {
-		final EntityIndexKey indexKey = new EntityIndexKey(
-			EntityIndexType.REFERENCED_ENTITY_TYPE, Scope.DEFAULT_SCOPE, "testReference"
-		);
-		final ReferencedTypeEntityIndex index = new ReferencedTypeEntityIndex(
-			1, "testEntity", indexKey
-		);
+		final ReferencedTypeEntityIndex index = createEmptyIndex();
 		// insert index PK 10 pointing to referenced entity PK 1
 		index.insertPrimaryKeyIfMissing(10, 1);
 		// insert index PK 11 also pointing to referenced entity PK 1
@@ -393,12 +636,38 @@ class ReferencedEntityIndexPrimaryKeyTranslatingFormulaTest {
 	}
 
 	/**
+	 * Creates the type index for the fixture's owner and reference.
+	 *
+	 * @return empty referenced type index
+	 */
+	@Nonnull
+	private static ReferencedTypeEntityIndex createEmptyIndex() {
+		return new ReferencedTypeEntityIndex(
+			1, "testEntity",
+			new EntityIndexKey(EntityIndexType.REFERENCED_ENTITY_TYPE, Scope.LIVE, "testReference")
+		);
+	}
+
+	/**
+	 * Creates the reference schema supplied to the public formula constructor.
+	 *
+	 * @param managed whether evitaDB manages the target entity type
+	 * @return the fixture's reference schema
+	 */
+	@Nonnull
+	private static ReferenceSchema createReferenceSchema(boolean managed) {
+		return ReferenceSchema._internalBuild(
+			"testReference", "testTarget", managed, Cardinality.ZERO_OR_MORE, null, false, null, null
+		);
+	}
+
+	/**
 	 * Creates a {@link ReferencedEntityIndexPrimaryKeyTranslatingFormula} using the package-private
 	 * constructor, which allows direct control over all parameters without requiring complex
 	 * schema and scope setup.
 	 *
 	 * @param referencedEntitySuperSet optional superset bitmap to restrict the translation
-	 * @param transactionalIds         transactional IDs for cache-key hashing
+	 * @param transactionalIds         global index versions recorded in the detached identity
 	 * @param index                    target index for the translation
 	 * @param worstCardinality         worst-case cardinality estimate
 	 * @param expansionFunction        function applied to inner result before translation
@@ -411,11 +680,12 @@ class ReferencedEntityIndexPrimaryKeyTranslatingFormulaTest {
 		@Nonnull long[] transactionalIds,
 		@Nonnull ReferencedTypeEntityIndex index,
 		int worstCardinality,
-		@Nonnull UnaryOperator<Bitmap> expansionFunction,
+		@Nullable UnaryOperator<Bitmap> expansionFunction,
 		@Nonnull Formula innerFormula
 	) {
 		return new ReferencedEntityIndexPrimaryKeyTranslatingFormula(
-			referencedEntitySuperSet, transactionalIds, index,
+			referencedEntitySuperSet == null ? null : () -> referencedEntitySuperSet,
+			transactionalIds, index,
 			worstCardinality, expansionFunction, innerFormula
 		);
 	}

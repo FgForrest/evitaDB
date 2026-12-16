@@ -312,7 +312,7 @@ public class PriceListAndCurrencyPriceRefIndex
 	 *
 	 * This is the canonical borrowed-structure case. A reference index is built by copying references out of the
 	 * {@link PriceListAndCurrencyPriceSuperIndex} for its price list and currency, so its `priceRecords` tree holds the
-	 * very same {@link io.evitadb.index.price.model.priceRecord.PriceRecordContract} instances the super index owns and
+	 * very same {@link PriceRecordContract} instances the super index owns and
 	 * charges. Pricing them here as well would bill every price record once more for each scope and reduced index that
 	 * references it — a figure that would grow with the number of *views* of the data rather than with the data.
 	 *

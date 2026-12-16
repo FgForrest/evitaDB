@@ -40,6 +40,7 @@ import io.evitadb.api.requestResponse.mutation.EngineMutation;
 import io.evitadb.api.requestResponse.progress.Progress;
 import io.evitadb.api.requestResponse.schema.mutation.engine.DuplicateCatalogMutation;
 import io.evitadb.api.requestResponse.schema.mutation.engine.MakeCatalogAliveMutation;
+import io.evitadb.api.requestResponse.schema.mutation.engine.ModifyCatalogSchemaNameMutation;
 import io.evitadb.api.requestResponse.schema.mutation.engine.SetCatalogMutabilityMutation;
 import io.evitadb.api.requestResponse.schema.mutation.engine.SetCatalogStateMutation;
 import io.evitadb.core.Evita;
@@ -346,10 +347,12 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 									(__, throwable) -> {
 										if (throwable == null) {
 											responseObserver.onNext(GrpcDeleteCatalogIfExistsResponse.newBuilder().setSuccess(true).build());
+											responseObserver.onCompleted();
 										} else {
-											responseObserver.onError(throwable);
+											GlobalExceptionHandlerInterceptor.sendErrorToClient(
+												throwable, responseObserver
+											);
 										}
-										responseObserver.onCompleted();
 									}
 								),
 								() -> {
@@ -381,21 +384,20 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 			() -> {
 				final EngineMutation<?> engineMutation = DelegatingEngineMutationConverter.INSTANCE.convert(request.getMutation());
 				if (engineMutation == null) {
-					responseObserver.onError(new EvitaInvalidUsageException("Mutation is not set in the request!"));
-					responseObserver.onCompleted();
+					throw new EvitaInvalidUsageException("Mutation is not set in the request!");
 				} else {
 					this.evita.applyMutation(engineMutation)
-					          .onCompletion()
-					          .whenComplete(
-								  (__, throwable) -> {
-									  if (throwable == null) {
-										  responseObserver.onNext(GrpcApplyMutationResponse.newBuilder().build());
-									  } else {
-										  responseObserver.onError(throwable);
-									  }
-									  responseObserver.onCompleted();
-								  }
-					          );
+						.onCompletion()
+						.whenComplete(
+							(__, throwable) -> {
+								if (throwable == null) {
+									responseObserver.onNext(GrpcApplyMutationResponse.newBuilder().build());
+									responseObserver.onCompleted();
+								} else {
+									GlobalExceptionHandlerInterceptor.sendErrorToClient(throwable, responseObserver);
+								}
+							}
+						);
 				}
 			},
 			this.evita.getRequestExecutor(),
@@ -422,8 +424,7 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 				if (engineMutation == null) {
 					final EvitaInvalidUsageException ex = new EvitaInvalidUsageException("Mutation is not set in the request!");
 					applyMutationProgressRef.completeExceptionally(ex);
-					responseObserver.onError(ex);
-					responseObserver.onCompleted();
+					throw ex;
 				} else {
 					try {
 						final Progress<?> applyMutationProgress = this.evita.applyMutation(
@@ -460,10 +461,10 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 					(commitVersions, throwable) -> {
 						if (throwable == null) {
 							responseObserver.onNext(GrpcRenameCatalogResponse.newBuilder().setSuccess(true).build());
+							responseObserver.onCompleted();
 						} else {
-							responseObserver.onError(throwable);
+							GlobalExceptionHandlerInterceptor.sendErrorToClient(throwable, responseObserver);
 						}
-						responseObserver.onCompleted();
 					}
 				),
 			this.evita.getRequestExecutor(),
@@ -490,9 +491,11 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 		executeWithClientContext(
 			() -> {
 				try {
-					final Progress<CommitVersions> renameCatalogProgress = this.evita.renameCatalogWithProgress(
-						request.getCatalogName(),
-						request.getNewCatalogName()
+					final Progress<CommitVersions> renameCatalogProgress = this.evita.applyMutation(
+						new ModifyCatalogSchemaNameMutation(
+							request.getCatalogName(), request.getNewCatalogName(), false
+						),
+						progressObserver
 					);
 					applyMutationProgressRef.complete(renameCatalogProgress);
 					waitForFinish(responseObserver, renameCatalogProgress);
@@ -523,10 +526,10 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 					(commitVersions, throwable) -> {
 						if (throwable == null) {
 							responseObserver.onNext(GrpcReplaceCatalogResponse.newBuilder().setSuccess(true).build());
+							responseObserver.onCompleted();
 						} else {
-							responseObserver.onError(throwable);
+							GlobalExceptionHandlerInterceptor.sendErrorToClient(throwable, responseObserver);
 						}
-						responseObserver.onCompleted();
 					}
 				),
 			this.evita.getRequestExecutor(),
@@ -553,9 +556,11 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 		executeWithClientContext(
 			() -> {
 				try {
-					final Progress<CommitVersions> replaceCatalogProgress = this.evita.replaceCatalogWithProgress(
-						request.getCatalogNameToBeReplacedWith(),
-						request.getCatalogNameToBeReplaced()
+					final Progress<CommitVersions> replaceCatalogProgress = this.evita.applyMutation(
+						new ModifyCatalogSchemaNameMutation(
+							request.getCatalogNameToBeReplacedWith(), request.getCatalogNameToBeReplaced(), true
+						),
+						progressObserver
 					);
 					applyMutationProgressRef.complete(replaceCatalogProgress);
 					waitForFinish(responseObserver, replaceCatalogProgress);
@@ -1058,10 +1063,10 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 											.setCatalogSchemaVersion(Int32Value.of(commitVersions.catalogSchemaVersion()));
 									}
 									responseObserver.onNext(builder.build());
+									responseObserver.onCompleted();
 								} else {
-									responseObserver.onError(throwable);
+									GlobalExceptionHandlerInterceptor.sendErrorToClient(throwable, responseObserver);
 								}
-								responseObserver.onCompleted();
 							});
 				}
 			},
@@ -1125,10 +1130,10 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 								.setCatalogSchemaVersion(Int32Value.of(commitVersions.catalogSchemaVersion()));
 						}
 						responseObserver.onNext(responseBuilder.build());
+						responseObserver.onCompleted();
 					} else {
-						responseObserver.onError(throwable);
+						GlobalExceptionHandlerInterceptor.sendErrorToClient(throwable, responseObserver);
 					}
-					responseObserver.onCompleted();
 				});
 	}
 
@@ -1140,6 +1145,9 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 	 * Progress is measured as a percentage, and updates are throttled to occur only if:
 	 * - The new progress (percentage) is greater than the last reported progress.
 	 * - At least 1 second has passed since the last update.
+	 *
+	 * 100 % is never reported from here. It belongs to the final message, which carries the result and is sent once
+	 * the operation has completed successfully - the engine reports 100 % for a failed operation as well.
 	 */
 	private static class ApplyMutationProgressConsumer implements IntConsumer {
 		private final StreamObserver<GrpcApplyMutationWithProgressResponse> responseObserver;
@@ -1152,7 +1160,10 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 
 		@Override
 		public void accept(int percentDoneCurrently) {
-			if (percentDoneCurrently > this.percentDone && this.lastUpdate + 1000 < System.currentTimeMillis()) {
+			if (
+				percentDoneCurrently > this.percentDone && percentDoneCurrently < 100 &&
+					this.lastUpdate + 1000 < System.currentTimeMillis()
+			) {
 				this.percentDone = percentDoneCurrently;
 				final GrpcApplyMutationWithProgressResponse response =
 					GrpcApplyMutationWithProgressResponse.newBuilder()
@@ -1174,6 +1185,8 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 	 *       since the last update.</li>
 	 *   <li>Each progress update is encapsulated in a {@link GrpcGetProgressResponse}
 	 *       object and sent to the client via the {@link StreamObserver}.</li>
+	 *   <li>100 % is never reported from here, it belongs to the final message sent once the operation
+	 *       has completed successfully.</li>
 	 * </ul>
 	 */
 	private static class GetProgressConsumer implements IntConsumer {
@@ -1191,7 +1204,10 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 
 		@Override
 		public void accept(int percentDoneCurrently) {
-			if (percentDoneCurrently > this.percentDone && this.lastUpdate + 1000 < System.currentTimeMillis()) {
+			if (
+				percentDoneCurrently > this.percentDone && percentDoneCurrently < 100 &&
+					this.lastUpdate + 1000 < System.currentTimeMillis()
+			) {
 				this.percentDone = percentDoneCurrently;
 				final GrpcGetProgressResponse response =
 					GrpcGetProgressResponse

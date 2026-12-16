@@ -26,7 +26,7 @@ package io.evitadb.index.facet;
 import com.sun.management.ThreadMXBean;
 import io.evitadb.core.query.algebra.facet.FacetGroupAndFormula;
 import io.evitadb.core.query.algebra.facet.FacetGroupFormula;
-import io.evitadb.function.TriFunction;
+import io.evitadb.core.query.algebra.facet.FacetGroupFormulaFactory;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
 import org.junit.jupiter.api.DisplayName;
@@ -567,8 +567,8 @@ class FacetReferenceIndexTest {
 	}
 
 	/**
-	 * Tests for {@link FacetReferenceIndex#getFacetReferencingEntityIdsFormula(TriFunction, Bitmap)} covering
-	 * the bucketing by group id, the `null` key the ungrouped index is held under, the order the formulas come
+	 * Tests for {@link FacetReferenceIndex#getFacetReferencingEntityIdsFormula(FacetGroupFormulaFactory, Bitmap)}
+	 * covering the bucketing by group id, the `null` key the ungrouped index is held under, the order the formulas come
 	 * back in, and the positional alignment of the entity-id bitmaps with the facet ids they belong to.
 	 */
 	@Nested
@@ -605,7 +605,7 @@ class FacetReferenceIndexTest {
 		 * bitmap per facet id, so handing it in as the factory checks the array's alignment on every call below
 		 * without a single explicit assertion.
 		 */
-		private final TriFunction<Integer, Bitmap, Bitmap[], FacetGroupFormula> formulaFactory =
+		private final FacetGroupFormulaFactory formulaFactory =
 			(groupId, facetIds, bitmaps) -> new FacetGroupAndFormula(REFERENCE_NAME, groupId, facetIds, bitmaps);
 
 		@Test

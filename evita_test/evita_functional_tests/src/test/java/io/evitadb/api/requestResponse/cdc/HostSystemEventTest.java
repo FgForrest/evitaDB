@@ -33,6 +33,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import javax.annotation.Nonnull;
+
 import static io.evitadb.test.TestTags.CDC;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -72,7 +74,7 @@ class HostSystemEventTest implements EvitaTestSupport {
 		@ParameterizedTest(name = "should accept non-transient state {0}")
 		@DisplayName("should construct successfully for every non-transient state")
 		@EnumSource(value = CatalogState.class)
-		void shouldConstructWithEachNonTransientState(@javax.annotation.Nonnull final CatalogState state) {
+		void shouldConstructWithEachNonTransientState(@Nonnull final CatalogState state) {
 			// only non-transient states are valid input — transient ones are validated in a
 			// separate test below; here we filter them out via JUnit assumption
 			if (state.isTransitional()) {
@@ -90,7 +92,7 @@ class HostSystemEventTest implements EvitaTestSupport {
 		@ParameterizedTest(name = "should reject transient state {0}")
 		@DisplayName("should reject every transient state with internal error")
 		@EnumSource(value = CatalogState.class)
-		void shouldRejectTransientStates(@javax.annotation.Nonnull final CatalogState state) {
+		void shouldRejectTransientStates(@Nonnull final CatalogState state) {
 			// the test method runs against the entire enum and only asserts on the transient subset
 			if (!state.isTransitional()) {
 				return;

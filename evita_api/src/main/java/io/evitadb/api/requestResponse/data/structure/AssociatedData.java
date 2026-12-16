@@ -86,6 +86,7 @@ public class AssociatedData implements AssociatedDataContract {
 	/**
 	 * Contains locale insensitive associatedData values - simple key → value association map.
 	 */
+	@Nonnull
 	final Map<AssociatedDataKey, AssociatedDataValue> associatedDataValues;
 	/**
 	 * Contains associatedData definition that is built up along way with associatedData adding or it may be directly filled

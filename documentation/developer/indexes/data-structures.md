@@ -119,7 +119,7 @@ graph TD
     IV["InvertedIndex<br/>TransactionalBucketBPlusTree<br/>(columnar value→records)"]
     RI["RangeIndex<br/>TransactionalLongBPlusTree"]
     UI["UniqueIndex<br/>OwnerUniqueIndex: PersistentTransactionalMap&lt;Serializable, Integer&gt;<br/>UniqueIndexView: folded over filter view"]
-    SI["SortIndex<br/>OwnerSortIndex: sortedRecords + value→cardinality tree<br/>SortIndexView: sortedRecords over shared tree"]
+    SI["SortIndex<br/>OwnerSortIndex: sortedRecords + own value→records tree<br/>SortIndexView: sortedRecords over shared tree"]
     CI["ChainIndex<br/>predecessor chains<br/>SortedRecordsSupplier"]
     SVM --> IV
     SRM --> RI
@@ -206,7 +206,7 @@ as a signed count over them -- see
 
 ```
 io.evitadb.index.attribute.SortIndex        (abstract sealed)
-io.evitadb.index.attribute.OwnerSortIndex   (owns value→cardinality tree)
+io.evitadb.index.attribute.OwnerSortIndex   (owns a value→records tree)
 io.evitadb.index.attribute.SortIndexView    (shares the filter tree)
 ```
 
@@ -227,18 +227,17 @@ sealed** `TransactionalLayerProducer<SortIndexChanges, SortIndex>` permitting `O
 
 | Variant         | Value storage                                                                                  |
 |-----------------|------------------------------------------------------------------------------------------------|
-| `OwnerSortIndex`| `TransactionalObjectBPlusTree sortedValues` -- a single **value → cardinality** B+ tree (block 256) |
+| `OwnerSortIndex`| `InvertedIndex ownedTree` -- its own **value → records** tree; the cardinality of a value is the size of its bucket |
 | `SortIndexView` | `InvertedIndex sharedTree` -- a direct reference to the **shared filter tree**; values/cardinality read from it |
 
-`OwnerSortIndex` keeps the distinct values and their cardinalities in one comparator-ordered B+ tree,
-so each value is stored exactly once (not once per record block plus once in a cardinality map).
+`OwnerSortIndex` keeps the distinct values with their records in one comparator-ordered
+`InvertedIndex`, so each value is stored exactly once and its cardinality is the size of its bucket.
 `SortIndexView` keeps **no** value side at all and reads values/cardinalities from the `InvertedIndex`
 it shares with the attribute's `FilterIndex` (bound at commit via `bindSharedTree`), so a
 both-filterable-and-sortable attribute stores its value set exactly once across both indexes. `sortedRecords` (the record-ids-blocked-by-value array) is itself backed by the
-two-tree `UnorderedLookupTree`; placing a record at the right block offset needs the **rank** of its
-value, which `SortIndexChanges` answers in `O(log V)` with a `CumulativeWeightBPlusTree`
-(order-statistic tree -- see
-[bplus-tree-bucket-store.md](bplus-tree-bucket-store.md#order-statistic-ranking-for-sortindexchanges)).
+two-tree `UnorderedLookupTree`; a new record is placed after the record that precedes it in the sort
+order, which the value tree finds in `O(log V)` (see
+[bplus-tree-bucket-store.md](bplus-tree-bucket-store.md#the-position-of-a-record-in-sortindex)).
 Records sharing the same value are sorted naturally (ascending PK) within their block.
 
 **Sortable attribute compounds.** There is no separate `SortableAttributeCompoundIndex` class.
@@ -297,7 +296,7 @@ contribute the same attribute value (see [Cardinality Indexes](#cardinality-inde
    must no longer contain that id; if the bitmap becomes empty the entire entry must be evicted.
 
 3. **Sort value-tree consistency.** `sortedRecords.length` must always equal the sum of all
-   cardinalities held in the value tree (`OwnerSortIndex.sortedValues`, or the shared filter tree for a
+   cardinalities held in the value tree (`OwnerSortIndex.ownedTree`, or the shared filter tree for a
    `SortIndexView`). Inserting a record with a previously-unseen value must add exactly one entry to
    that value tree; inserting a record with an existing value must increment that value's cardinality by
    one without adding a tree entry.

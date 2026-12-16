@@ -46,6 +46,8 @@ import org.junit.jupiter.api.Test;
 import javax.annotation.Nonnull;
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
@@ -196,6 +198,36 @@ class ObjectAccessTest {
 	@Nested
 	@DisplayName("ElementAccessStep")
 	class ElementAccessStepTests {
+
+		/**
+		 * Exercises the indexed default through the map accessor selected by EvitaEL.
+		 */
+		@Test
+		@DisplayName("should report indexed access on a map")
+		void shouldThrowWhenMapIsAccessedByIndex() {
+			final ExpressionEvaluationContext context =
+				new MultiVariableEvaluationContext(Map.of("map", Map.of("a", 1)));
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class,
+				() -> ExpressionFactory.parse("$map[0]").compute(context)
+			);
+			assertEquals("Indexed access is not supported for this value.", exception.getPublicMessage());
+		}
+
+		/**
+		 * Exercises the keyed default through the list accessor selected by EvitaEL.
+		 */
+		@Test
+		@DisplayName("should report keyed access on a list")
+		void shouldThrowWhenListIsAccessedByKey() {
+			final ExpressionEvaluationContext context =
+				new MultiVariableEvaluationContext(Map.of("list", List.of("a")));
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class,
+				() -> ExpressionFactory.parse("$list['a']").compute(context)
+			);
+			assertEquals("Keyed access is not supported for this value.", exception.getPublicMessage());
+		}
 
 		@Test
 		@DisplayName(
@@ -484,8 +516,8 @@ class ObjectAccessTest {
 					42,
 					Map.of(
 						"list",
-						new java.util.ArrayList<>(
-							java.util.Arrays.asList(1, null, 3)
+						new ArrayList<>(
+							Arrays.asList(1, null, 3)
 						)
 					)
 				);

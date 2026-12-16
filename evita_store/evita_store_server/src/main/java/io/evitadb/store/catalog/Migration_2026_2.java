@@ -44,7 +44,6 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexSt
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.FilterIndexStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.SortIndexStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.schema.EntitySchemaStoragePart;
-import io.evitadb.store.catalog.Migration_2025_6.NoChangeHeaderInfoSupplier;
 import io.evitadb.store.model.header.CollectionFileReference;
 import io.evitadb.store.model.header.EntityCollectionFileHeader;
 import io.evitadb.store.model.reference.LogFileRecordReference;
@@ -126,9 +125,8 @@ import java.util.function.Supplier;
  * by an earlier migration step is detected by its `null` inline carrier and left untouched. This makes the eager
  * rewrite the single point of eviction, so no stale inline bitmaps survive to resurface at runtime.
  *
- * The shape follows {@link Migration_2025_6#upgradeFromStorageProtocolVersion_3_to_4} (the inline index-part rewrite
- * analogue), not the WAL-rewrite {@link Migration_2026_1}: per collection, re-key the affected filter parts, flush the
- * collection, then bump the catalog header to protocol 6. Crash-safety is inherited from the dispatch loop in
+ * This migration re-keys the affected filter parts and flushes each collection before publishing the catalog
+ * header at protocol 6. Crash-safety is inherited from the dispatch loop in
  * `DefaultCatalogPersistenceService.verifyAndUpgradeStorageFormat` — the header stays at 5 until the post-upgrade
  * action commits 6, so an interrupted upgrade simply re-runs. The same property makes the `BigDecimal` scaling abort
  * safely: if a stored value does not fit `int` at the schema's `indexedDecimalPlaces` (`NumberUtils.convertToInt` throws
@@ -212,10 +210,7 @@ public interface Migration_2026_2 {
 						"Entity index storage part for primary key " + indexPrimaryKey + " is missing!"
 					);
 				}
-				// the reference scope of every attribute indexed under this index is carried by the OWNING index key,
-				// not by the per-attribute key: a legacy-rehydrated AttributeIndexKey has a null reference name (the old
-				// AttributeKey form carried none), so a reference attribute would otherwise be looked up at entity level
-				// and missed. Resolved once per index and threaded into the scale resolver below.
+				// Resolve the reference scope once from the owning entity index and pass it to the scale resolver.
 				final String referenceName = indexPart.getEntityIndexKey().referenceName();
 				// the FILTER attribute keys of this index, used to tell sort-only BigDecimal parts (owner mode, persisted
 				// values read back on load) from both-flagged ones (view mode, persisted values ignored on load)
@@ -243,9 +238,8 @@ public interface Migration_2026_2 {
 				// evict the legacy inline entity-id bitmaps into a sibling EntityIdsStoragePart and rewrite
 				// the manifest in the modern bitmap-less form. A native 2026.1 (protocol 5) manifest is read
 				// by the backward-compatible serializer, which populates the inline carrier — a non-null
-				// carrier is the precise "still inline" signal. A manifest already evicted by an earlier
-				// migration step (e.g. Migration_2025_6) is read by the modern serializer, reports a null
-				// carrier, and is left untouched so its existing sibling part is not clobbered.
+				// carrier is the precise "still inline" signal. A manifest already written in the modern
+				// layout reports a null carrier, so its existing sibling part is preserved.
 				final Bitmap inlineEntityIds = indexPart.getEntityIds();
 				if (inlineEntityIds != null) {
 					collectionStoragePartService.putStoragePart(
@@ -515,15 +509,10 @@ public interface Migration_2026_2 {
 	 * `indexedDecimalPlaces`, the steady-state loader reads that scale verbatim from the storage part instead of
 	 * re-resolving it from the schema.
 	 *
-	 * The `referenceName` is the scope of the OWNING entity index (see
-	 * {@link io.evitadb.index.EntityIndexKey#referenceName()}), not the per-attribute storage key — a legacy-rehydrated
-	 * `AttributeIndexKey` carries a `null` reference name, so the scope must be taken from the owning index. A
-	 * reference-scoped entity index (`REFERENCED_ENTITY_TYPE` / `REFERENCED_ENTITY` / `…_GROUP_…`) holds BOTH the
-	 * reference's own attributes AND copies of the source entity's entity-level attributes; once the per-attribute key
-	 * has lost its reference name the two are indistinguishable, so the lookup tries the **reference scope first** and
-	 * **falls back to the entity level**. A reflected reference whose target is not wired up yet at migration time cannot
-	 * answer attribute queries (its inherited attributes come from the unavailable target), so its reference-scope lookup
-	 * is skipped and the resolution falls back to the entity level.
+	 * The `referenceName` comes from {@link io.evitadb.index.EntityIndexKey#referenceName()}. Reference-scoped entity
+	 * indexes hold the reference's attributes and copies of the source entity's attributes. The lookup checks the
+	 * reference scope first and falls back to the entity scope. When a reflected reference's target is unavailable
+	 * during migration, the lookup goes directly to the entity scope.
 	 *
 	 * Package-private rather than private because {@link Migration_2026_3} re-keys the cardinality counters sitting
 	 * beside these very indexes and needs the same lookup. It uses this only as a FALLBACK — it prefers the scale

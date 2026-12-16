@@ -230,11 +230,12 @@ abstract class AbstractEntityProxyState implements
 	 * Returns entity schema for the passed entity type.
 	 *
 	 * @param entityType name of the entity type
-	 * @return entity schema for the passed entity type or empty result
+	 * @return entity schema for the passed entity type
 	 * @throws CollectionNotFoundException when the collection (entity type) is unknown
 	 */
 	@Nonnull
-	public EntitySchemaContract getEntitySchemaOrThrow(@Nonnull String entityType) throws CollectionNotFoundException {
+	public EntitySchemaContract getEntitySchemaOrThrowException(@Nonnull String entityType)
+		throws CollectionNotFoundException {
 		return ofNullable(this.referencedEntitySchemas.get(entityType))
 			.orElseThrow(() -> new CollectionNotFoundException(entityType));
 	}

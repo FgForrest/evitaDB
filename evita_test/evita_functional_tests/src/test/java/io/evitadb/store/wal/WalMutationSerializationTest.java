@@ -86,6 +86,7 @@ import io.evitadb.api.requestResponse.schema.mutation.entity.ModifyEntitySchemaD
 import io.evitadb.api.requestResponse.schema.mutation.entity.SetEntitySchemaWithGeneratedPrimaryKeyMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReferenceSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReflectedReferenceSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSchemaDeprecationNoticeMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedBucketedPartially;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedFacetedPartially;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedHistogramIndexDefinition;
@@ -94,29 +95,33 @@ import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedReferenceI
 import io.evitadb.api.requestResponse.schema.mutation.reference.SetReferenceSchemaBucketedMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.SetReferenceSchemaFacetedMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.SetReferenceSchemaIndexedMutation;
+import io.evitadb.api.requestResponse.schema.mutation.sortableAttributeCompound.*;
 import io.evitadb.dataType.Scope;
 import io.evitadb.dataType.expression.Expression;
 import io.evitadb.store.shared.kryo.KryoFactory;
 import io.evitadb.store.wal.schema.MutationSerializationFunctions;
-import io.evitadb.store.wal.schema.reference.SetReferenceSchemaIndexedMutationSerializer_2024_11;
-import io.evitadb.store.wal.schema.reference.SetReferenceSchemaIndexedMutationSerializer_2025_5;
 import io.evitadb.store.wal.schema.reference.SetReferenceSchemaIndexedMutationSerializer_2026_1;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import java.io.ByteArrayOutputStream;
+import java.io.ObjectStreamClass;
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.time.OffsetDateTime;
 import java.util.Currency;
-import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Tag;
 import java.util.function.Consumer;
 
 import static io.evitadb.test.TestTags.HISTOGRAM;
@@ -594,68 +599,144 @@ public class WalMutationSerializationTest {
 	@Test
 	@DisplayName("Should read a mutation inheriting the index types from a format without components as declaring none")
 	void shouldReadInheritedIndexTypesFromFormatWithoutComponentsAsDeclaringNone() {
-		// the formats without components were written while such a mutation got an empty array of components from its
-		// constructor, so replaying them must keep declaring none
-		final List<Serializer<SetReferenceSchemaIndexedMutation>> formatsWithoutComponents = List.of(
-			new SetReferenceSchemaIndexedMutationSerializer_2024_11(),
-			new SetReferenceSchemaIndexedMutationSerializer_2025_5(),
-			new SetReferenceSchemaIndexedMutationSerializer_2026_1()
-		);
-		for (Serializer<SetReferenceSchemaIndexedMutation> format : formatsWithoutComponents) {
-			final ByteArrayOutputStream os = new ByteArrayOutputStream(64);
-			try (final Output output = new Output(os, 64)) {
-				// the name and the flag of absent index types, which all three formats write the same way
-				output.writeString("reference");
-				output.writeBoolean(false);
-			}
-			try (final Input input = new Input(os.toByteArray())) {
-				final SetReferenceSchemaIndexedMutation read =
-					format.read(this.kryo, input, SetReferenceSchemaIndexedMutation.class);
-				assertNull(read.getIndexedInScopes(), format.getClass().getSimpleName());
-				assertArrayEquals(
-					ScopedReferenceIndexedComponents.EMPTY, read.getIndexedComponentsInScopes(),
-					format.getClass().getSimpleName()
-				);
-			}
+		// the 2026.1 format, which has no components, was written while such a mutation got an empty array of
+		// components from its constructor, so replaying it must keep declaring none
+		final Serializer<SetReferenceSchemaIndexedMutation> format =
+			new SetReferenceSchemaIndexedMutationSerializer_2026_1();
+		final ByteArrayOutputStream os = new ByteArrayOutputStream(64);
+		try (final Output output = new Output(os, 64)) {
+			output.writeString("reference");
+			output.writeBoolean(false);
+		}
+		try (final Input input = new Input(os.toByteArray())) {
+			final SetReferenceSchemaIndexedMutation read =
+				format.read(this.kryo, input, SetReferenceSchemaIndexedMutation.class);
+			assertNull(read.getIndexedInScopes());
+			assertArrayEquals(ScopedReferenceIndexedComponents.EMPTY, read.getIndexedComponentsInScopes());
 		}
 	}
 
 	@Test
 	@DisplayName("Should read a mutation declaring the index types from a format without components as it was written")
 	void shouldReadDeclaredIndexTypesFromFormatWithoutComponentsUnchanged() {
-		// only the mutations inheriting the index types got an empty array of components when these formats were
+		// only the mutations inheriting the index types got an empty array of components when the 2026.1 format was
 		// written - declared index types without components kept the components inherited, and must still do so
 		final MutationSerializationFunctions functions = new MutationSerializationFunctions() { };
 		final ScopedReferenceIndexType[] liveIndexType = {
 			new ScopedReferenceIndexType(Scope.LIVE, ReferenceIndexType.FOR_FILTERING)
 		};
-		// how each format writes the index types of the live scope, after the name and the flag of their presence
-		final List<Map.Entry<Serializer<SetReferenceSchemaIndexedMutation>, Consumer<Output>>> formats = List.of(
-			Map.entry(new SetReferenceSchemaIndexedMutationSerializer_2024_11(), output -> output.writeBoolean(true)),
-			Map.entry(
-				new SetReferenceSchemaIndexedMutationSerializer_2025_5(),
-				output -> functions.writeScopeArray(this.kryo, output, new Scope[]{Scope.LIVE})
+		final Serializer<SetReferenceSchemaIndexedMutation> format =
+			new SetReferenceSchemaIndexedMutationSerializer_2026_1();
+		final ByteArrayOutputStream os = new ByteArrayOutputStream(64);
+		try (final Output output = new Output(os, 64)) {
+			output.writeString("reference");
+			output.writeBoolean(true);
+			functions.writeScopedReferenceIndexTypeArray(this.kryo, output, liveIndexType);
+		}
+		try (final Input input = new Input(os.toByteArray())) {
+			final SetReferenceSchemaIndexedMutation read =
+				format.read(this.kryo, input, SetReferenceSchemaIndexedMutation.class);
+			assertArrayEquals(liveIndexType, read.getIndexedInScopes());
+			assertNull(read.getIndexedComponentsInScopes());
+		}
+	}
+
+	/**
+	 * The engine WAL is not rewritten by a catalog rebuild, so it may still hold these schema mutations under the
+	 * former `serialVersionUID` of their class, which the WAL Kryo routes to the current reader.
+	 *
+	 * @param mutation the mutation to write
+	 * @param formerUid the former UID the written mutation carries
+	 */
+	@ParameterizedTest(name = "{0} under {1}")
+	@MethodSource("schemaMutationsUnderFormerUids")
+	@DisplayName("Should read a schema mutation written under a former serialVersionUID of its class")
+	void shouldReadSchemaMutationWrittenUnderFormerUid(@Nonnull Serializable mutation, long formerUid) {
+		final int uidOffset;
+		try (final Output output = new Output(64, -1)) {
+			this.kryo.writeClass(output, mutation.getClass());
+			uidOffset = output.position();
+		}
+		final byte[] bytes;
+		try (final Output output = new Output(4_096, -1)) {
+			this.kryo.writeClassAndObject(output, mutation);
+			bytes = output.toBytes();
+		}
+		final ByteBuffer uid = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+		assertEquals(
+			ObjectStreamClass.lookup(mutation.getClass()).getSerialVersionUID(), uid.getLong(uidOffset),
+			"the current UID must follow the class registration"
+		);
+
+		uid.putLong(uidOffset, formerUid);
+
+		try (final Input input = new Input(bytes)) {
+			assertEquals(mutation, this.kryo.readClassAndObject(input));
+		}
+	}
+
+	/**
+	 * Lists the schema mutations the WAL Kryo reads under a former `serialVersionUID`, each with that UID.
+	 *
+	 * @return the mutation and the former UID of its class
+	 */
+	@Nonnull
+	private static Stream<Arguments> schemaMutationsUnderFormerUids() {
+		return Stream.of(
+			formerUidCase(
+				new ModifyAssociatedDataSchemaDeprecationNoticeMutation("associatedData", "Deprecated"),
+				-4883997849814882447L
 			),
-			Map.entry(
-				new SetReferenceSchemaIndexedMutationSerializer_2026_1(),
-				output -> functions.writeScopedReferenceIndexTypeArray(this.kryo, output, liveIndexType)
+			formerUidCase(
+				new ModifyAssociatedDataSchemaDescriptionMutation("associatedData", "Description"),
+				-4883997849814882447L
+			),
+			formerUidCase(
+				new ModifyAssociatedDataSchemaNameMutation("associatedData", "renamedAssociatedData"),
+				-4883997849814882447L
+			),
+			formerUidCase(
+				new ModifyAttributeSchemaDescriptionMutation("attribute", "Description"),
+				-9180398601079510531L
+			),
+			formerUidCase(
+				new ModifyAttributeSchemaNameMutation("attribute", "renamedAttribute"),
+				-9180398601079510531L
+			),
+			formerUidCase(
+				new ModifyCatalogSchemaNameMutation("catalog", "renamedCatalog", true),
+				-5779012919587623154L
+			),
+			formerUidCase(
+				new ModifyReferenceSchemaDeprecationNoticeMutation("reference", "Deprecated"),
+				4496317134851290790L
+			),
+			formerUidCase(
+				new ModifySortableAttributeCompoundSchemaDeprecationNoticeMutation("compound", "Deprecated"),
+				-9180398601079510531L
+			),
+			formerUidCase(
+				new ModifySortableAttributeCompoundSchemaDescriptionMutation("compound", "Description"),
+				-9180398601079510531L
+			),
+			formerUidCase(
+				new ModifySortableAttributeCompoundSchemaNameMutation("compound", "renamedCompound"),
+				-9180398601079510531L
 			)
 		);
-		for (Map.Entry<Serializer<SetReferenceSchemaIndexedMutation>, Consumer<Output>> format : formats) {
-			final ByteArrayOutputStream os = new ByteArrayOutputStream(64);
-			try (final Output output = new Output(os, 64)) {
-				output.writeString("reference");
-				output.writeBoolean(true);
-				format.getValue().accept(output);
-			}
-			try (final Input input = new Input(os.toByteArray())) {
-				final SetReferenceSchemaIndexedMutation read =
-					format.getKey().read(this.kryo, input, SetReferenceSchemaIndexedMutation.class);
-				final String formatName = format.getKey().getClass().getSimpleName();
-				assertArrayEquals(liveIndexType, read.getIndexedInScopes(), formatName);
-				assertNull(read.getIndexedComponentsInScopes(), formatName);
-			}
-		}
+	}
+
+	/**
+	 * Creates one case of {@link #shouldReadSchemaMutationWrittenUnderFormerUid(Serializable, long)} named after the
+	 * class of the mutation.
+	 *
+	 * @param mutation the mutation to write
+	 * @param formerUid the former UID the written mutation carries
+	 * @return the arguments of the case
+	 */
+	@Nonnull
+	private static Arguments formerUidCase(@Nonnull Serializable mutation, long formerUid) {
+		return Arguments.of(Named.of(mutation.getClass().getSimpleName(), mutation), formerUid);
 	}
 
 	/**

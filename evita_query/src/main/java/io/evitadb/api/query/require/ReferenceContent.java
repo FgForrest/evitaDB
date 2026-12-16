@@ -624,38 +624,6 @@ public class ReferenceContent extends AbstractRequireConstraintContainer
 		);
 	}
 
-	/**
-	 * This constructor causes ambiguity with the constructor that takes {@link AttributeContent} as the first parameter
-	 * and is there only for backward compatibility and will be removed.
-	 *
-	 * @deprecated will be removed in the future
-	 */
-	@Deprecated(since = "2025.2", forRemoval = true)
-	public ReferenceContent(
-		@Nullable ManagedReferencesBehaviour managedReferences,
-		@Nonnull String referenceName,
-		@Nullable FilterBy filterBy,
-		@Nullable OrderBy orderBy,
-		@Nullable AttributeContent attributeContent,
-		@Nullable EntityFetch entityFetch,
-		@Nullable EntityGroupFetch entityGroupFetch
-	) {
-		super(
-			ArrayUtils.mergeArrays(
-				new Serializable[]{ofNullable(managedReferences).orElse(ManagedReferencesBehaviour.ANY)},
-				new String[]{referenceName}
-			),
-			new RequireConstraint[]{
-				attributeContent,
-				entityFetch,
-				entityGroupFetch,
-				null
-			},
-			filterBy,
-			orderBy
-		);
-	}
-
 	public ReferenceContent(
 		@Nullable ManagedReferencesBehaviour managedReferences,
 		@Nonnull String referenceName,
@@ -1407,19 +1375,31 @@ public class ReferenceContent extends AbstractRequireConstraintContainer
 	 * @return true if both requirements carry the same key
 	 */
 	private boolean hasSameKeyAs(@Nonnull ReferenceContent anotherReferenceContent) {
-		return Objects.equals(getInstanceName(), anotherReferenceContent.getInstanceName()) &&
-			getReferenceNamesAsSet().equals(anotherReferenceContent.getReferenceNamesAsSet());
+		if (!Objects.equals(getInstanceName(), anotherReferenceContent.getInstanceName())) {
+			return false;
+		}
+		final String[] referenceNames = getReferenceNames();
+		final int referenceCount = referenceNames.length;
+		final String[] anotherReferenceNames = anotherReferenceContent.getReferenceNames();
+		final int anotherReferenceCount = anotherReferenceNames.length;
+		if (referenceCount == 1 && anotherReferenceCount == 1) {
+			return Objects.equals(referenceNames[0], anotherReferenceNames[0]);
+		}
+		if (referenceCount == 0 && anotherReferenceCount == 0) {
+			return true;
+		}
+		return getReferenceNamesAsSet(referenceNames).equals(getReferenceNamesAsSet(anotherReferenceNames));
 	}
 
 	/**
 	 * Returns names of references which should be loaded along with entity as an order-insensitive set. An empty set
 	 * means that all references are requested.
 	 *
+	 * @param referenceNames names to compare
 	 * @return set of reference names, empty when all references are requested
 	 */
 	@Nonnull
-	private Set<String> getReferenceNamesAsSet() {
-		final String[] referenceNames = getReferenceNames();
+	private static Set<String> getReferenceNamesAsSet(@Nonnull String[] referenceNames) {
 		final Set<String> result = CollectionUtils.createHashSet(referenceNames.length);
 		Collections.addAll(result, referenceNames);
 		return result;

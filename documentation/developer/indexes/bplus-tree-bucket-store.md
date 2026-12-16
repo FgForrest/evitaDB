@@ -3,7 +3,7 @@
 This page documents the in-memory data-structure engine that backs the attribute search indexes:
 the family of transactional B+ trees, the columnar bucket store that decomposes inverted-index
 buckets into structure-of-arrays, and the supporting machinery (value columns, scaled-int decimal
-keys, order-statistic ranking, persistent maps).
+keys, the sort position of a record, persistent maps).
 
 It is the in-memory counterpart of [offset-index.md](offset-index.md) (the on-disk persistence
 engine). Where [data-structures.md](data-structures.md) describes **what** each `EntityIndex`
@@ -11,7 +11,7 @@ sub-index stores, this page describes the **shared low-level structures** those 
 built from and **why** they are shaped the way they are.
 
 > **Scope.** Everything here lives in `io.evitadb.index.bPlusTree` (engine),
-> `io.evitadb.dataType.bPlusTree` / `io.evitadb.dataType.champ` (common), and the attribute index
+> `io.evitadb.dataType.champ` (common), and the attribute index
 > classes that consume them. None of it changes the on-disk format -- serializers adapt, the indexes
 > rebuild their trees by ordered inserts at load. See [Persistence Contract](#persistence-contract).
 
@@ -49,14 +49,14 @@ memory optimization.
 |------|-----|-------|---------------|--------------------|
 | `TransactionalBucketBPlusTree<K>` | `K extends Comparable<K>` | record set (single `int` or `Bitmap`) | columnar inverted-index bucket store; pluggable `ValueColumn` for the key half | `InvertedIndex` |
 | `TransactionalLongBPlusTree<V>` | `long` (primitive) | `V` | primitive long key, no key boxing | `RangeIndex` (`<TransactionalRangePoint>`) |
-| `TransactionalObjectBPlusTree<K,V>` | `K extends Comparable<K>` | `V` | generic key/value with optional custom `Comparator` | `OwnerSortIndex` (value→cardinality), `TrafficRecordingIndex` |
+| `TransactionalObjectBPlusTree<K,V>` | `K extends Comparable<K>` | `V` | generic key/value with optional custom `Comparator` | `TrafficRecordingIndex` |
 | `TransactionalIntToLongBPlusTree` | `int` (primitive) | `long` (primitive) | zero-boxing both sides | `TransactionalUnorderedIntArray` value index (via `UnorderedLookupTree`) |
-| `CumulativeWeightBPlusTree<K>` | `K` (Comparator-ordered) | `int` weight | order-statistic / rank tree; **not transactional** (ephemeral diff helper) | `SortIndexChanges.valueLocationTree` |
+| `TransactionalElementBPlusTree<E>` | `int` derived from the element | `E` | no key column in the leaves; the key is read from the element | `priceRecords` of the price indexes |
 
 ### Shared transactional strategy
 
-The four *transactional* trees (`Bucket`, `Long`, `Object`, `IntToLong`) all use the **same** diff
-strategy, which differs from the diff-layer pattern of `TransactionalMap`/`TransactionalBitmap`:
+All five trees use the **same** diff strategy, which differs from the diff-layer pattern of
+`TransactionalMap`/`TransactionalBitmap`:
 
 - Their `TransactionalLayerProducer` diff type is `Void` -- they own **no** `Changes` layer.
 - Mutable state lives behind two `TransactionalReference` fields:
@@ -72,10 +72,6 @@ strategy, which differs from the diff-layer pattern of `TransactionalMap`/`Trans
 - On commit, the tree produces a copy of itself; the `TransactionalReference` fields produce their
   committed values as part of the recursive merge.
 
-`CumulativeWeightBPlusTree` is deliberately **non-transactional**: it is a transient helper rebuilt
-inside `SortIndexChanges` and never persisted, so it holds plain `root`/`size`/`totalWeight` fields
-and skips rebalancing on delete (it is discarded, not maintained).
-
 ### Leaf-array caching and block-size tuning
 
 All transactional trees cache the materialized leaf array for cursor iteration (forward and reverse)
@@ -84,8 +80,7 @@ and accept explicit block-size constructors. The block sizes were de-guessed wit
 
 | Tree usage | Value block size |
 |------------|------------------|
-| `InvertedIndex` buckets | 256 |
-| `OwnerSortIndex` value→cardinality | 256 |
+| `InvertedIndex` buckets (including the tree `OwnerSortIndex` owns) | 256 |
 | `RangeIndex` points | 512 |
 
 ---
@@ -232,15 +227,21 @@ decode at exactly the scale they were written with, independent of any later sch
 
 ---
 
-## Order-statistic ranking for `SortIndexChanges`
+## The position of a record in `SortIndex`
 
-`SortIndex` keeps its record ids blocked by value in a `TransactionalUnorderedIntArray`. To place a
-record at the right offset on insert/remove, it needs the **rank** of a value -- the cumulative count
-of all records with strictly-smaller values. `SortIndexChanges` answers that with a
-`CumulativeWeightBPlusTree<Serializable>`: an order-statistic tree that augments each internal node
-with the summed weight of its children, so `rankOf(value)` is `O(log V)` instead of an `O(V)` scan
-over the value array. Weights (cardinalities) are pulled lazily from the owning `SortIndex` value
-cursor.
+`SortIndex` keeps its record ids blocked by value in a `TransactionalUnorderedIntArray`. An insert does
+not compute an offset into that array; it names the record the new one goes **after**.
+`InvertedIndex.computePreviousRecord(value, recordId)` finds that record in the value tree of the index
+in `O(log V)`:
+
+1. the greatest record id lower than `recordId` in the bucket of `value`,
+2. otherwise the last record id of the closest preceding bucket, which may lie in the preceding leaf,
+3. otherwise `EvitaDataTypes.RESERVED_PRIMARY_KEY`, which means that the record goes first.
+
+The tree is read before the insert changes it, and the answer does not depend on whether `recordId` is
+already in the bucket. A removal needs no position, because `TransactionalUnorderedIntArray` finds the
+record by its id. `SortIndexChanges` therefore holds no structure keyed by value, only the memoized
+arrays for the two sort directions.
 
 ---
 
@@ -278,12 +279,11 @@ The in-memory structures above are independent of the on-disk catalog format:
   index rebuilds its tree (and its leaf columns) by **ordered inserts** at load; a `PAGED` one
   bulk-loads instead, each persisted leaf page becoming one leaf, so page identity survives a restart
   and only pages that actually changed are re-emitted on the next flush.
-- **Bulk loading requires strictly ascending, distinct persisted keys.** `Migration_2026_3` corrects
-  legacy bucket collisions and recognized second-granularity `DateTimeRange` inversions before loading,
-  through `LegacyInvertedIndexCorrection`. `InvertedIndex.fromPersistedPages` restores keys verbatim and
-  rejects unexplained inversions, including stale leaf-page twins. Inline restore re-inserts distinct keys in
-  comparator order and rejects duplicates, without validating stored order. Inline temporal range thresholds are
-  converted by versioned root readers; paged companions are replaced by the migration before loading.
+- **Bulk loading checks persisted key order.** `InvertedIndex.fromPersistedPages` repairs buckets
+  that now collapse onto one key and recognizes the former second-granularity `DateTimeRange`
+  ordering. An unexplained inversion is refused as a possible stale leaf-page twin. Legacy key repair
+  uses the type-level canonicalizer. The attribute's declared normalization chain serves writes and
+  probes. Filter and histogram loaders rescale marked temporal range companions.
 - `indexedDecimalPlaces` is persisted into three storage parts (`FilterIndexStoragePart`,
   `SortIndexStoragePart`, `HistogramIndexStoragePart`) and read back verbatim at load.
 - `SingleRecordBitmap` / `ValueToRecordPrimitive` are runtime-only compaction representations; the
@@ -318,8 +318,10 @@ machinery — is described in [bplus-tree-persistence.md](bplus-tree-persistence
    schema scale, reload: the index must decode at scale `2` (from the storage part), and a subsequent
    modification must throw `GenericEvitaInternalError` via `assertIndexedDecimalPlacesUnchanged`.
 
-6. **Rank correctness.** `CumulativeWeightBPlusTree.rankOf(value)` must equal the count of all records
-   with strictly-smaller values, after arbitrary interleaved inserts/removals.
+6. **Sort position correctness.** After arbitrary interleaved inserts/removals,
+   `InvertedIndex.computePreviousRecord(value, recordId)` must return the record directly preceding the
+   new one in the order by value and then by ascending id, also when that record lies in the preceding
+   leaf, and `RESERVED_PRIMARY_KEY` when the new record goes first.
 
 7. **Producer dirty-key sweep.** Mutating a producer value in a `PersistentTransactionalProducerMap`
    without calling `markValueMutated` (and without a key-level put/remove) must surface a

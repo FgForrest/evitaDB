@@ -249,7 +249,7 @@ final class CatalogIndexProjection {
 	 *
 	 * **The activity readings do not survive the `ARCHIVED` index's lazy creation.** That index is created the first
 	 * time something globally unique is indexed in that scope, so a handle that failed to resolve and later starts
-	 * resolving addresses an index whose counters begin at zero - see {@link io.evitadb.index.IndexActivity} for the
+	 * resolving addresses an index whose counters begin at zero - see {@link IndexActivity} for the
 	 * general since-catalog-load rule this is one case of.
 	 *
 	 * @param catalogIndex    the index to describe, already resolved by the caller from its handle

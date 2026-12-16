@@ -127,9 +127,8 @@ into a specific evitaDB's mutation implementation class. For more convention imp
 top of the key-value structure
 <SourceClass>evita_external_api/evita_external_api_core/src/main/java/io/evitadb/externalApi/api/resolver/mutation/Input.java</SourceClass>
 which handles of the common conversions and provides ways customize the non-common stuff. For example, to convert
-nested objects, there are:
+a list of nested objects, there is:
 
-- <SourceClass>evita_external_api/evita_external_api_core/src/main/java/io/evitadb/externalApi/api/resolver/mutation/PropertyObjectMapper.java</SourceClass>
 - <SourceClass>evita_external_api/evita_external_api_core/src/main/java/io/evitadb/externalApi/api/resolver/mutation/PropertyObjectListMapper.java</SourceClass>
 
 Of course, you can define your own mapper for each value.

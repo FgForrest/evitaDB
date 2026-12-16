@@ -52,7 +52,7 @@ import java.util.concurrent.CancellationException;
  * @param started                 The time when the task was started.
  * @param finished                The time when the task was finished.
  * @param progress                The progress of the task (0-100).
- * @param settings                The settings of the task.
+ * @param settings                The settings of the task, or null for a task without settings.
  * @param result                  The result of the task.
  * @param publicExceptionMessage  The public-facing exception message if the task failed.
  * @param exceptionWithStackTrace The exception with stack trace if the task failed.
@@ -71,7 +71,7 @@ public record TaskStatus<S, T>(
 	@Nullable OffsetDateTime started,
 	@Nullable OffsetDateTime finished,
 	int progress,
-	@Nonnull S settings,
+	@Nullable S settings,
 	@Nullable T result,
 	@Nullable String publicExceptionMessage,
 	@Nullable String exceptionWithStackTrace,

@@ -31,12 +31,16 @@ import com.linecorp.armeria.server.ServiceRequestContext;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.externalApi.http.RoutableWebSocket;
 import io.evitadb.externalApi.http.CorsService;
+import io.evitadb.externalApi.http.WebSocketEnablingService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import javax.annotation.Nonnull;
 import java.util.List;
+import java.util.Map;
 
 import static io.evitadb.externalApi.http.routing.RoutingTestSupport.*;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
@@ -195,7 +199,7 @@ class EndpointRoutingServiceTest {
 		final RoutingResult result = call(router, context, request);
 		assertSame(request, result.request());
 		assertEquals(List.of("client"), result.request().headers().getAll("internal_id"));
-		assertEquals(java.util.Map.of("id", "path"), parameters(result));
+		assertEquals(Map.of("id", "path"), parameters(result));
 		assertEquals("id=q1&id=q2", context.query());
 		final ProbeService literal = new ProbeService("literal");
 		final EndpointRoutingService noCaptures = new EndpointRoutingService.Builder()
@@ -270,7 +274,7 @@ class EndpointRoutingServiceTest {
 		final RoutingResult otherMethod = call(router, HttpMethod.POST, "/");
 		assertEquals(HttpStatus.NOT_FOUND, otherMethod.response().status());
 		assertNull(otherMethod.response().headers().get(HttpHeaderNames.ALLOW));
-		assertEquals(java.util.Map.of("id", "value"), parameters(call(router, HttpMethod.GET, "/value")));
+		assertEquals(Map.of("id", "value"), parameters(call(router, HttpMethod.GET, "/value")));
 	}
 
 	/** A wildcard must be the only route out of its node, independently of insertion order. */
@@ -417,13 +421,17 @@ class EndpointRoutingServiceTest {
 		final EndpointRoutingService wildcard = new EndpointRoutingService.Builder()
 			.add(HttpMethod.GET, "/a/{x}/*", service).build();
 
-		assertEquals(java.util.Map.of("x", "1", "y", "2"),
+		assertEquals(
+			Map.of("x", "1", "y", "2"),
 			parameters(call(router, HttpMethod.GET, "/a/1/b/c/2")));
-		assertEquals(java.util.Map.of("x", "p", "y", "", "z", "q"),
+		assertEquals(
+			Map.of("x", "p", "y", "", "z", "q"),
 			parameters(call(router, HttpMethod.GET, "/p//q")));
-		assertEquals(java.util.Map.of("x", "p", "y", "q", "z", "r?s"),
+		assertEquals(
+			Map.of("x", "p", "y", "q", "z", "r?s"),
 			parameters(call(router, HttpMethod.GET, "/p/q/r%3Fs")));
-		assertEquals(java.util.Map.of("x", "1"),
+		assertEquals(
+			Map.of("x", "1"),
 			parameters(call(wildcard, HttpMethod.GET, "/a/1/rest/of/path")));
 	}
 
@@ -576,15 +584,15 @@ class EndpointRoutingServiceTest {
 				WebSocket.of(StreamMessage.of()), context.path()
 			);
 			assertEquals("/api/cat%20alog/value%3Fignored", input.path());
-			final io.evitadb.externalApi.http.WebSocketEnablingService enabling =
-				new io.evitadb.externalApi.http.WebSocketEnablingService(root, root);
+			final WebSocketEnablingService enabling =
+				new WebSocketEnablingService(root, root);
 			assertSame(socket.output, enabling.handle(context, input.incomingWebSocket()));
 			assertEquals("/value%3Fignored", socket.incoming.path());
 		}
 	}
 	/** A compact encoded-target table checks captures, literal decoding and controlled malformed-input misses. */
-	@org.junit.jupiter.params.ParameterizedTest
-	@org.junit.jupiter.params.provider.CsvSource(delimiter = '|', value = {
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', value = {
 		"/PRODUCT/a%2Fb|a/b|200", "/PRODUCT/a%3Fb?real=query|a?b|200",
 		"/PRODUCT/a%20b|a b|200", "/PRODUCT/%C5%bE|ž|200", "/PRODUCT/%252F|%2F|200",
 		"/PRODUCT/a+b|a+b|200", "/%50RODUCT/%23%25|#%|200", "/PRODUCT/value///|value|200",

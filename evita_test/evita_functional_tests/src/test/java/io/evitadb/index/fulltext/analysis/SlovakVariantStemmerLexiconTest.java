@@ -31,6 +31,7 @@ import javax.annotation.Nonnull;
 import java.io.IOException;
 import java.text.Normalizer;
 
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -61,6 +62,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @DisplayName("Slovak variant stemmer — index-term coverage over the whole sk_SK lexicon")
 @Tag(io.evitadb.test.TestTags.ENGINE)
 @Tag(io.evitadb.test.TestTags.FULLTEXT)
+@Tag(FULLTEXT)
 class SlovakVariantStemmerLexiconTest {
 
 	@Test

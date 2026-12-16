@@ -35,6 +35,7 @@ import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
 import java.io.Serializable;
+import java.lang.reflect.Field;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -172,7 +173,7 @@ class ComparableArrayHashMapKeyTest {
 	 */
 	private static boolean hasTreeifiedBin(@Nonnull Map<Serializable, Integer> map) {
 		try {
-			final java.lang.reflect.Field tableField = HashMap.class.getDeclaredField("table");
+			final Field tableField = HashMap.class.getDeclaredField("table");
 			tableField.setAccessible(true);
 			final Object[] table = (Object[]) tableField.get(map);
 			if (table == null) {

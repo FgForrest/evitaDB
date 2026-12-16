@@ -111,13 +111,14 @@ public class GrpcHierarchyBuilderTest {
 			)
 		);
 
-		final GrpcHierarchy referenceSelfHierarchy = GrpcHierarchyStatisticsBuilder.buildHierarchy(hierarchy.getSelfHierarchy(), null);
+		final GrpcHierarchy referenceSelfHierarchy =
+			GrpcHierarchyStatisticsBuilder.buildHierarchy(hierarchy.getSelfHierarchy());
 
 		final Map<String, GrpcHierarchy> referenceHierarchies = new HashMap<>(hierarchy.getReferenceHierarchies().size());
 		for (Entry<String, Map<String, List<LevelInfo>>> entry : hierarchy.getReferenceHierarchies().entrySet()) {
 			referenceHierarchies.put(
 				entry.getKey(),
-				GrpcHierarchyStatisticsBuilder.buildHierarchy(entry.getValue(), null)
+				GrpcHierarchyStatisticsBuilder.buildHierarchy(entry.getValue())
 			);
 		}
 
@@ -168,13 +169,14 @@ public class GrpcHierarchyBuilderTest {
 			)
 		);
 
-		final GrpcHierarchy entitySelfHierarchy = GrpcHierarchyStatisticsBuilder.buildHierarchy(entityHierarchy.getSelfHierarchy(), null);
+		final GrpcHierarchy entitySelfHierarchy =
+			GrpcHierarchyStatisticsBuilder.buildHierarchy(entityHierarchy.getSelfHierarchy());
 
 		final Map<String, GrpcHierarchy> entityHierarchies = new HashMap<>(entityHierarchy.getReferenceHierarchies().size());
 		for (Entry<String, Map<String, List<LevelInfo>>> entry : entityHierarchy.getReferenceHierarchies().entrySet()) {
 			entityHierarchies.put(
 				entry.getKey(),
-				GrpcHierarchyStatisticsBuilder.buildHierarchy(entry.getValue(), null)
+				GrpcHierarchyStatisticsBuilder.buildHierarchy(entry.getValue())
 			);
 		}
 

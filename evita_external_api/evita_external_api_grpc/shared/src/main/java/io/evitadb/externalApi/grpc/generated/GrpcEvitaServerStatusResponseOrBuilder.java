@@ -120,8 +120,8 @@ public interface GrpcEvitaServerStatusResponseOrBuilder extends
 
   /**
    * <pre>
-   * Deprecated since 2025.7 - number of catalogs that are active and has been successfully loaded,
-   * renamed to `catalogsActive`
+   * Deprecated since 2025.7. Carries the same value as `catalogsActive` for clients that still read this field.
+   * New clients read `catalogsActive`.
    * </pre>
    *
    * <code>int32 catalogsOk = 6 [deprecated = true];</code>
@@ -285,7 +285,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue);
 
   /**
    * <pre>
-   * Number of catalogs that are active and has been successfully loaded
+   * Number of successfully loaded catalogs that are active.
    * </pre>
    *
    * <code>int32 catalogsActive = 11;</code>

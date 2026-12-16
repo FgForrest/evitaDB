@@ -105,7 +105,7 @@ class NormalizationSchemaValidationTest implements EvitaTestSupport {
 					)));
 				}));
 			NormalizationSchemaValidationTest.this.evita.queryCatalog(TEST_CATALOG, session -> {
-				assertTrue(session.getEntitySchemaOrThrow("Product").getAttribute("name").orElseThrow()
+				assertTrue(session.getEntitySchemaOrThrowException("Product").getAttribute("name").orElseThrow()
 					.getNormalization().isEmpty());
 			});
 		}
@@ -163,7 +163,8 @@ class NormalizationSchemaValidationTest implements EvitaTestSupport {
 				}));
 			NormalizationSchemaValidationTest.this.evita.queryCatalog(TEST_CATALOG, session -> {
 				assertTrue(session.getCatalogSchema().getAttribute("globalCode").orElseThrow().getNormalization().isEmpty());
-				assertTrue(session.getEntitySchemaOrThrow("Product").getAttribute("globalCode").orElseThrow()
+				assertTrue(session.getEntitySchemaOrThrowException("Product")
+					.getAttribute("globalCode").orElseThrow()
 					.getNormalization().isEmpty());
 			});
 		}
@@ -185,11 +186,13 @@ class NormalizationSchemaValidationTest implements EvitaTestSupport {
 					.withAttribute("globalCode", String.class, attribute -> attribute.normalized(trim())).updateVia(session);
 			});
 			NormalizationSchemaValidationTest.this.evita.queryCatalog(TEST_CATALOG, session -> {
-				assertEquals(List.of(trim()), session.getEntitySchemaOrThrow("Product").getAttribute("globalCode")
+				assertEquals(List.of(trim()), session.getEntitySchemaOrThrowException("Product")
+					.getAttribute("globalCode")
 					.orElseThrow().getNormalization());
-				assertEquals(List.of(steps), session.getEntitySchemaOrThrow("Product").getAttribute("name")
+				assertEquals(List.of(steps), session.getEntitySchemaOrThrowException("Product").getAttribute("name")
 					.orElseThrow().getNormalization());
-				assertEquals(List.of(steps), session.getEntitySchemaOrThrow("Product").getReference("brand").orElseThrow()
+				assertEquals(List.of(steps), session.getEntitySchemaOrThrowException("Product")
+					.getReference("brand").orElseThrow()
 					.getAttribute("referenceCode").orElseThrow().getNormalization());
 			});
 		}
@@ -211,7 +214,8 @@ class NormalizationSchemaValidationTest implements EvitaTestSupport {
 			});
 			NormalizationSchemaValidationTest.this.evita.queryCatalog(TEST_CATALOG, session -> {
 				assertEquals(
-					List.of(lowercase()), session.getEntitySchemaOrThrow("Category").getReference("products").orElseThrow()
+					List.of(lowercase()), session.getEntitySchemaOrThrowException("Category")
+						.getReference("products").orElseThrow()
 						.getAttribute("inheritedCode").orElseThrow().getNormalization()
 				);
 			});
@@ -249,7 +253,7 @@ class NormalizationSchemaValidationTest implements EvitaTestSupport {
 		assertNotSame(registry, ((Catalog) this.evita.getCatalogInstanceOrThrowException(TEST_CATALOG))
 			.getAnalysisStepRegistry());
 		this.evita.queryCatalog(TEST_CATALOG, session -> {
-			assertEquals(List.of(lowercase()), session.getEntitySchemaOrThrow("Product").getAttribute("name")
+			assertEquals(List.of(lowercase()), session.getEntitySchemaOrThrowException("Product").getAttribute("name")
 				.orElseThrow().getNormalization());
 		});
 	}

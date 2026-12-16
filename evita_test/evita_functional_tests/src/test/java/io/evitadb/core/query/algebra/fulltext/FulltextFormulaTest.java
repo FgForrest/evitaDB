@@ -26,7 +26,10 @@ package io.evitadb.core.query.algebra.fulltext;
 import io.evitadb.api.query.require.EntityFetchRequire;
 import io.evitadb.core.query.QueryExecutionContext;
 import io.evitadb.core.query.algebra.Formula;
-import io.evitadb.core.query.algebra.NonCacheableFormula;
+import io.evitadb.core.query.algebra.identity.IdentityExempt;
+import io.evitadb.core.query.algebra.identity.IdentityRecord;
+import io.evitadb.core.query.algebra.identity.IdentityToken;
+import io.evitadb.core.query.algebra.identity.KeyAccumulator;
 import io.evitadb.core.query.algebra.base.AndFormula;
 import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
@@ -81,7 +84,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Tests {@link FulltextFormula} - its strict match set, the scores it hands out through {@link FulltextScoreAccessor},
- * its hash - and the delegation of that accessor through the prefetch wrappers {@link SelectionFormula} and
+ * its identity - and the delegation of that accessor through the prefetch wrappers {@link SelectionFormula} and
  * {@link EntityFilteringFormula}, without which relevance would silently stop ordering whenever the planner chose
  * prefetch.
  *
@@ -341,40 +344,15 @@ class FulltextFormulaTest {
 	class Contract {
 
 		@Test
-		@DisplayName("The formula is non-cacheable, so no flattened ancestor can drop its scores")
-		void shouldBeNonCacheable() {
-			assertInstanceOf(NonCacheableFormula.class, sampleQuery());
-		}
+		@DisplayName("A fulltext key is instance-local and propagates through an ancestor")
+		void shouldKeepFulltextScoringInstanceLocal() {
+			final FulltextFormula first = sampleQuery();
+			final FulltextFormula second = sampleQuery();
 
-		@Test
-		@DisplayName("The hash does not depend on the order of tokens or of a token's terms")
-		void shouldHashIndependentlyOfOrder() {
-			final ExpandedTerm a = term("a", 0, 1, 1, 2, 1);
-			final ExpandedTerm b = term("b", 1, 3, 1);
-			final ExpandedTerm c = term("c", 0, 2, 1, 3, 1);
-
-			assertEquals(
-				query(token(a, b), token(c)).getHash(),
-				query(token(c), token(b, a)).getHash()
-			);
-		}
-
-		@Test
-		@DisplayName("The hash changes with the postings and with the edit distance")
-		void shouldHashPostingsAndDistance() {
-			final long base = query(token(term("a", 0, 1, 1, 2, 1))).getHash();
-
-			assertNotEquals(base, query(token(term("a", 0, 1, 1, 3, 1))).getHash());
-			assertNotEquals(base, query(token(term("a", 1, 1, 1, 2, 1))).getHash());
-		}
-
-		@Test
-		@DisplayName("Moving a term to another token changes the hash")
-		void shouldHashTheTokenGrouping() {
-			final ExpandedTerm a = term("a", 0, 1, 1);
-			final ExpandedTerm b = term("b", 0, 2, 1);
-
-			assertNotEquals(query(token(a, b)).getHash(), query(token(a), token(b)).getHash());
+			assertSame(first.getKey(), first.getKey());
+			assertTrue(first.getKey().isOpaque());
+			assertNotEquals(first.getKey(), second.getKey());
+			assertTrue(new AndFormula(first, new ConstantFormula(new ArrayBitmap(1, 2))).getKey().isQueryLocal());
 		}
 
 		@Test
@@ -757,7 +735,28 @@ class FulltextFormulaTest {
 	/**
 	 * An alternative filter that must never be used - every test here exercises the delegate path.
 	 */
-	private static final class FailingFilter implements EntityToBitmapFilter {
+	static final class FailingFilter implements EntityToBitmapFilter {
+
+		private static final long CLASS_ID = -7919462745826970021L;
+
+		@Override
+		public long getClassId() {
+			return CLASS_ID;
+		}
+
+		@Nonnull
+		@Override
+		public IdentityRecord identity() {
+			return new Identity();
+		}
+
+		record Identity() implements IdentityRecord {
+			@Override
+			public long classId() {
+				return CLASS_ID;
+			}
+		}
+
 
 		@Nullable
 		@Override
@@ -777,14 +776,42 @@ class FulltextFormulaTest {
 	 * An alternative filter that is also a fulltext score source, either backed by a formula or providing none, and
 	 * records whether it was asked for scores.
 	 */
-	private static final class ScoringFilter implements EntityToBitmapFilter, FulltextScoreAccessor {
+	static final class ScoringFilter implements EntityToBitmapFilter, FulltextScoreAccessor {
+
+		private static final long CLASS_ID = 5371071953893858952L;
+
+		@Override
+		public long getClassId() {
+			return CLASS_ID;
+		}
+
+		@Nonnull
+		@Override
+		public IdentityRecord identity() {
+			return new Identity(IdentityToken.OPAQUE);
+		}
+
+		record Identity(@Nonnull IdentityToken filter) implements IdentityRecord {
+			@Override
+			public long classId() {
+				return CLASS_ID;
+			}
+
+			@Override
+			public void describeTo(@Nonnull KeyAccumulator accumulator) {
+				accumulator.add(this.filter);
+			}
+		}
+
 		/**
 		 * The formula the scores come from, or null when this source provides none.
 		 */
+		@IdentityExempt(IdentityExempt.Reason.DECOMPOSED)
 		@Nullable private final FulltextFormula source;
 		/**
 		 * Whether scores were requested.
 		 */
+		@IdentityExempt(IdentityExempt.Reason.STATE)
 		private boolean asked;
 
 		ScoringFilter(@Nullable FulltextFormula source) {

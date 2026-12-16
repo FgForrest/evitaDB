@@ -719,11 +719,8 @@ class AttributeSchemaBuilderTest {
 			}
 
 			@Test
-			@DisplayName(
-				"should remove locale uniqueness via "
-					+ "nonUniqueWithinLocaleInScope"
-			)
-			void shouldMakeAttributeNonUniqueWithinLocaleInScope() {
+			@DisplayName("should remove locale uniqueness from LIVE scope")
+			void shouldRemoveLocaleUniquenessInScope() {
 				final EntitySchemaContract schema =
 					createEntitySchemaBuilder()
 						.withAttribute(
@@ -732,9 +729,7 @@ class AttributeSchemaBuilderTest {
 								.uniqueWithinLocaleInScope(
 									Scope.LIVE
 								)
-								.nonUniqueWithinLocaleInScope(
-									Scope.LIVE
-								)
+								.nonUniqueInScope(Scope.LIVE)
 						)
 						.toInstance();
 
@@ -1326,7 +1321,7 @@ class AttributeSchemaBuilderTest {
 					createEntitySchemaBuilder()
 						.withAttribute(
 							"price",
-							java.math.BigDecimal.class,
+							BigDecimal.class,
 							whichIs -> whichIs
 								.filterable()
 								.indexDecimalPlaces(4)

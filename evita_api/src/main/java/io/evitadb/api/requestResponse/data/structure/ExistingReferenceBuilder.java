@@ -155,7 +155,7 @@ public class ExistingReferenceBuilder implements ReferenceBuilder, Serializable 
 	 * - {@link AttributeMutation} for attribute changes on the reference
 	 * - {@link SetReferenceGroupMutation} and {@link RemoveReferenceMutation} for group changes
 	 *
-	 * Any other mutation type will cause an {@link io.evitadb.exception.EvitaInvalidUsageException}.
+	 * Any other mutation type will cause an {@link EvitaInvalidUsageException}.
 	 *
 	 * @param baseReference  reference to wrap and mutate, must be non-null
 	 * @param entitySchema   schema of the owning entity, must be non-null
@@ -184,7 +184,7 @@ public class ExistingReferenceBuilder implements ReferenceBuilder, Serializable 
 	 * - {@link AttributeMutation} for attribute changes on the reference
 	 * - {@link SetReferenceGroupMutation} and {@link RemoveReferenceMutation} for group changes
 	 *
-	 * Any other mutation type will cause an {@link io.evitadb.exception.EvitaInvalidUsageException}.
+	 * Any other mutation type will cause an {@link EvitaInvalidUsageException}.
 	 *
 	 * @param referenceKey  reference key of the reference to wrap and mutate, must be non-null
 	 * @param baseReference  reference to wrap and mutate, must be non-null

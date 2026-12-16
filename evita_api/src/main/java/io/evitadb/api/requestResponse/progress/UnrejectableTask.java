@@ -27,7 +27,7 @@ package io.evitadb.api.requestResponse.progress;
  * Marker interface for tasks that must not be rejected by the executor's queue limit check.
  * System-critical operations (catalog loading, flush, transactional pipeline, engine mutations)
  * implement this interface so they bypass the bounded queue rejection in
- * {@link io.evitadb.api.requestResponse.progress.ProgressingFuture} and the underlying executor.
+ * {@link ProgressingFuture} and the underlying executor.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */

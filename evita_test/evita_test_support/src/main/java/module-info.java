@@ -8,6 +8,7 @@ module evita.test.support {
 	exports io.evitadb.test.fulltext;
 	exports io.evitadb.test.diagnostics;
 	exports io.evitadb.test.upgrade;
+	exports io.evitadb.test.identity;
 
 	requires static lombok;
 	requires static jsr305;
@@ -20,6 +21,7 @@ module evita.test.support {
 	requires ch.qos.logback.core;
 	requires rest.assured;
 
+	requires com.thoughtworks.qdox;
 	requires evita.api;
 	requires evita.engine;
 	// the automaton and the folding filter of the typo-tolerance helpers; the engine requires both non-transitively
@@ -48,7 +50,7 @@ module evita.test.support {
 	requires evita.roaringbitmap;
 	requires org.reactivestreams;
 	requires io.netty.common;
-	requires awaitility;
+	requires org.awaitility;
 	requires java.management;
 	requires jdk.management;
 

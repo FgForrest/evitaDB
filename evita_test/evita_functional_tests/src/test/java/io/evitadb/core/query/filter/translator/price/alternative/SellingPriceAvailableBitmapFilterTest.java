@@ -23,6 +23,7 @@
 
 package io.evitadb.core.query.filter.translator.price.alternative;
 
+import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
@@ -35,12 +36,14 @@ import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.dto.CatalogSchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchemaProvider;
+import io.evitadb.core.query.algebra.identity.FormulaKey;
 import io.evitadb.core.query.algebra.price.filteredPriceRecords.ResolvedFilteredPriceRecords;
 import io.evitadb.core.query.algebra.price.predicate.PricePredicate;
 import io.evitadb.core.query.algebra.price.predicate.PricePredicate.PriceContractPredicate;
 import io.evitadb.core.query.filter.translator.TestQueryExecutionContext;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.index.bitmap.Bitmap;
+import io.evitadb.index.price.model.priceRecord.PriceRecordContract;
 import io.evitadb.index.price.model.priceRecord.CumulatedVirtualPriceRecord;
 import io.evitadb.index.price.model.priceRecord.PriceRecord;
 import io.evitadb.index.price.model.priceRecord.PriceRecordInnerRecordSpecific;
@@ -49,12 +52,14 @@ import io.evitadb.test.TestConstants;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
@@ -147,25 +152,24 @@ class SellingPriceAvailableBitmapFilterTest {
 
 	@Test
 	void shouldFilterEntitiesByCurrencyAndPriceList() {
-		final SellingPriceAvailableBitmapFilter filter = new SellingPriceAvailableBitmapFilter(null);
-		final Bitmap result = filter.filter(
-			new TestQueryExecutionContext(
-				PRODUCT_SCHEMA,
-				Query.query(
-					collection(Entities.PRODUCT),
-					filterBy(
-						and(
-							priceInCurrency(CZK),
-							priceInPriceLists(PRICE_LIST_BASIC, PRICE_LIST_REFERENCE)
-						)
-					),
-					require(
-						filter.getEntityRequire()
+		final TestQueryExecutionContext context = new TestQueryExecutionContext(
+			PRODUCT_SCHEMA,
+			Query.query(
+				collection(Entities.PRODUCT),
+				filterBy(
+					and(
+						priceInCurrency(CZK),
+						priceInPriceLists(PRICE_LIST_BASIC, PRICE_LIST_REFERENCE)
 					)
 				),
-				this.entities
-			)
+				require(entityFetch(priceContentRespectingFilter()))
+			),
+			this.entities
 		);
+		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
+			context.getEvitaRequest(), PRODUCT_SCHEMA.getIndexedPricePlaces(), PricePredicate.ALL_CONTRACT_FILTER, false
+		);
+		final Bitmap result = filter.filter(context);
 
 		Assertions.assertArrayEquals(
 			new int[]{1, 4, 5},
@@ -175,25 +179,24 @@ class SellingPriceAvailableBitmapFilterTest {
 
 	@Test
 	void shouldFilterEntitiesByCurrencyAndPriceListWithDifferentPriceLists() {
-		final SellingPriceAvailableBitmapFilter filter = new SellingPriceAvailableBitmapFilter(PRICE_LIST_REFERENCE);
-		final Bitmap result = filter.filter(
-			new TestQueryExecutionContext(
-				PRODUCT_SCHEMA,
-				Query.query(
-					collection(Entities.PRODUCT),
-					filterBy(
-						and(
-							priceInCurrency(CZK),
-							priceInPriceLists(PRICE_LIST_VIP)
-						)
-					),
-					require(
-						filter.getEntityRequire()
+		final TestQueryExecutionContext context = new TestQueryExecutionContext(
+			PRODUCT_SCHEMA,
+			Query.query(
+				collection(Entities.PRODUCT),
+				filterBy(
+					and(
+						priceInCurrency(CZK),
+						priceInPriceLists(PRICE_LIST_VIP)
 					)
 				),
-				this.entities
-			)
+				require(entityFetch(priceContentRespectingFilter(PRICE_LIST_REFERENCE)))
+			),
+			this.entities
 		);
+		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
+			context.getEvitaRequest(), PRODUCT_SCHEMA.getIndexedPricePlaces(), PricePredicate.ALL_CONTRACT_FILTER, false
+		);
+		final Bitmap result = filter.filter(context);
 
 		Assertions.assertArrayEquals(
 			new int[]{3, 4, 5},
@@ -203,31 +206,27 @@ class SellingPriceAvailableBitmapFilterTest {
 
 	@Test
 	void shouldFilterEntitiesByCurrencyAndPriceListAndPriceFilter() {
-		final SellingPriceAvailableBitmapFilter filter = new SellingPriceAvailableBitmapFilter(
-			new String[] {PRICE_LIST_REFERENCE},
-			new PriceContractPredicate(
-				new BigDecimal("90"), new BigDecimal("130"), QueryPriceMode.WITH_TAX, 0
-			)
-		);
-		final Bitmap result = filter.filter(
-			new TestQueryExecutionContext(
-				PRODUCT_SCHEMA,
-				Query.query(
-					collection(Entities.PRODUCT),
-					filterBy(
-						and(
-							priceInCurrency(CZK),
-							priceInPriceLists(PRICE_LIST_VIP, PRICE_LIST_BASIC),
-							priceBetween(new BigDecimal("90"), new BigDecimal("130"))
-						)
-					),
-					require(
-						filter.getEntityRequire()
+		final TestQueryExecutionContext context = new TestQueryExecutionContext(
+			PRODUCT_SCHEMA,
+			Query.query(
+				collection(Entities.PRODUCT),
+				filterBy(
+					and(
+						priceInCurrency(CZK),
+						priceInPriceLists(PRICE_LIST_VIP, PRICE_LIST_BASIC),
+						priceBetween(new BigDecimal("90"), new BigDecimal("130"))
 					)
 				),
-				this.entities
-			)
+				require(entityFetch(priceContentRespectingFilter(PRICE_LIST_REFERENCE)))
+			),
+			this.entities
 		);
+		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
+			context.getEvitaRequest(), PRODUCT_SCHEMA.getIndexedPricePlaces(), new PriceContractPredicate(
+				new BigDecimal("90"), new BigDecimal("130"), QueryPriceMode.WITH_TAX, 0
+			), false
+		);
+		final Bitmap result = filter.filter(context);
 
 		Assertions.assertArrayEquals(
 			new int[]{1, 3},
@@ -237,31 +236,27 @@ class SellingPriceAvailableBitmapFilterTest {
 
 	@Test
 	void shouldFilterEntitiesByCurrencyAndPriceListAndPriceFilterBasicFirst() {
-		final SellingPriceAvailableBitmapFilter filter = new SellingPriceAvailableBitmapFilter(
-			new String[] {PRICE_LIST_REFERENCE},
-			new PriceContractPredicate(
-				new BigDecimal("90"), new BigDecimal("130"), QueryPriceMode.WITH_TAX, 0
-			)
-		);
-		final Bitmap result = filter.filter(
-			new TestQueryExecutionContext(
-				PRODUCT_SCHEMA,
-				Query.query(
-					collection(Entities.PRODUCT),
-					filterBy(
-						and(
-							priceInCurrency(CZK),
-							priceInPriceLists(PRICE_LIST_BASIC, PRICE_LIST_VIP),
-							priceBetween(new BigDecimal("90"), new BigDecimal("130"))
-						)
-					),
-					require(
-						filter.getEntityRequire()
+		final TestQueryExecutionContext context = new TestQueryExecutionContext(
+			PRODUCT_SCHEMA,
+			Query.query(
+				collection(Entities.PRODUCT),
+				filterBy(
+					and(
+						priceInCurrency(CZK),
+						priceInPriceLists(PRICE_LIST_BASIC, PRICE_LIST_VIP),
+						priceBetween(new BigDecimal("90"), new BigDecimal("130"))
 					)
 				),
-				this.entities
-			)
+				require(entityFetch(priceContentRespectingFilter(PRICE_LIST_REFERENCE)))
+			),
+			this.entities
 		);
+		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
+			context.getEvitaRequest(), PRODUCT_SCHEMA.getIndexedPricePlaces(), new PriceContractPredicate(
+				new BigDecimal("90"), new BigDecimal("130"), QueryPriceMode.WITH_TAX, 0
+			), false
+		);
+		final Bitmap result = filter.filter(context);
 
 		Assertions.assertArrayEquals(
 			new int[]{1, 3},
@@ -271,26 +266,25 @@ class SellingPriceAvailableBitmapFilterTest {
 
 	@Test
 	void shouldFilterEntitiesByCurrencyAndPriceListAndValidity() {
-		final SellingPriceAvailableBitmapFilter filter = new SellingPriceAvailableBitmapFilter(PRICE_LIST_REFERENCE);
-		final Bitmap result = filter.filter(
-			new TestQueryExecutionContext(
-				PRODUCT_SCHEMA,
-				Query.query(
-					collection(Entities.PRODUCT),
-					filterBy(
-						and(
-							priceInCurrency(CZK),
-							priceInPriceLists(PRICE_LIST_BASIC, PRICE_LIST_VIP),
-							priceValidIn(OffsetDateTime.now())
-						)
-					),
-					require(
-						filter.getEntityRequire()
+		final TestQueryExecutionContext context = new TestQueryExecutionContext(
+			PRODUCT_SCHEMA,
+			Query.query(
+				collection(Entities.PRODUCT),
+				filterBy(
+					and(
+						priceInCurrency(CZK),
+						priceInPriceLists(PRICE_LIST_BASIC, PRICE_LIST_VIP),
+						priceValidIn(OffsetDateTime.now())
 					)
 				),
-				this.entities
-			)
+				require(entityFetch(priceContentRespectingFilter(PRICE_LIST_REFERENCE)))
+			),
+			this.entities
 		);
+		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
+			context.getEvitaRequest(), PRODUCT_SCHEMA.getIndexedPricePlaces(), PricePredicate.ALL_CONTRACT_FILTER, false
+		);
+		final Bitmap result = filter.filter(context);
 
 		Assertions.assertArrayEquals(
 			new int[]{1, 3, 4},
@@ -300,26 +294,25 @@ class SellingPriceAvailableBitmapFilterTest {
 
 	@Test
 	void shouldFilterEntitiesByCurrencyAndPriceListAndValidityInFarFuture() {
-		final SellingPriceAvailableBitmapFilter filter = new SellingPriceAvailableBitmapFilter(PRICE_LIST_REFERENCE);
-		final Bitmap result = filter.filter(
-			new TestQueryExecutionContext(
-				PRODUCT_SCHEMA,
-				Query.query(
-					collection(Entities.PRODUCT),
-					filterBy(
-						and(
-							priceInCurrency(CZK),
-							priceInPriceLists(PRICE_LIST_BASIC, PRICE_LIST_VIP),
-							priceValidIn(OffsetDateTime.now().plusYears(101))
-						)
-					),
-					require(
-						filter.getEntityRequire()
+		final TestQueryExecutionContext context = new TestQueryExecutionContext(
+			PRODUCT_SCHEMA,
+			Query.query(
+				collection(Entities.PRODUCT),
+				filterBy(
+					and(
+						priceInCurrency(CZK),
+						priceInPriceLists(PRICE_LIST_BASIC, PRICE_LIST_VIP),
+						priceValidIn(OffsetDateTime.now().plusYears(101))
 					)
 				),
-				this.entities
-			)
+				require(entityFetch(priceContentRespectingFilter(PRICE_LIST_REFERENCE)))
+			),
+			this.entities
 		);
+		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
+			context.getEvitaRequest(), PRODUCT_SCHEMA.getIndexedPricePlaces(), PricePredicate.ALL_CONTRACT_FILTER, false
+		);
+		final Bitmap result = filter.filter(context);
 
 		Assertions.assertArrayEquals(
 			new int[]{1, 3, 4, 5},
@@ -327,6 +320,227 @@ class SellingPriceAvailableBitmapFilterTest {
 		);
 	}
 
+	/** The filter uses local criteria even when the decorator exposes a complete selling-price context. */
+	@Test
+	@DisplayName("Applies local list and validity criteria to prices visible in a complete selling-price context")
+	void shouldUseLocalCriteriaWhenDecoratorHasSellingPriceContext() {
+		final TestQueryExecutionContext context = context(
+			this.entities, QueryPriceMode.WITH_TAX, null, CZK, PRICE_LIST_BASIC, PRICE_LIST_VIP
+		);
+		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forLocalCriteria(
+			context.getEvitaRequest(), PRODUCT_SCHEMA.getIndexedPricePlaces(),
+			new String[]{PRICE_LIST_VIP}, CZK, OffsetDateTime.now(),
+			PricePredicate.ALL_CONTRACT_FILTER
+		);
+		Assertions.assertArrayEquals(new int[]{3, 4}, filter.filter(context).getArray());
+	}
+
+	/**
+	 * The same prefetched bodies select different entities under different price-for-sale contexts, so the detached
+	 * key of the alternative must separate every context input the filter reads through the prefetched entities.
+	 */
+	@Nested
+	@DisplayName("Detached alternative key")
+	class KeyTest {
+
+		@Test
+		@DisplayName("Shares the key of alternatives built for the same price-for-sale context")
+		void shouldShareKeyForSamePriceForSaleContext() {
+			final OffsetDateTime moment = OffsetDateTime.now();
+			final TestQueryExecutionContext first = context(
+				SellingPriceAvailableBitmapFilterTest.this.entities, QueryPriceMode.WITH_TAX, moment, CZK,
+				PRICE_LIST_BASIC, PRICE_LIST_REFERENCE
+			);
+			final TestQueryExecutionContext second = context(
+				SellingPriceAvailableBitmapFilterTest.this.entities, QueryPriceMode.WITH_TAX, moment, CZK,
+				PRICE_LIST_BASIC, PRICE_LIST_REFERENCE
+			);
+
+			Assertions.assertEquals(key(alternativeFor(first)), key(alternativeFor(second)));
+		}
+
+		@Test
+		@DisplayName("Separates price-list priorities that select different entities")
+		void shouldDistinguishKeysWhenPriceListsSelectDifferentEntities() {
+			final TestQueryExecutionContext first = context(
+				SellingPriceAvailableBitmapFilterTest.this.entities, QueryPriceMode.WITH_TAX, null, CZK,
+				PRICE_LIST_BASIC, PRICE_LIST_REFERENCE
+			);
+			final TestQueryExecutionContext second = context(
+				SellingPriceAvailableBitmapFilterTest.this.entities, QueryPriceMode.WITH_TAX, null, CZK,
+				PRICE_LIST_VIP
+			);
+
+			assertDistinctKeysForDistinctSelections(first, new int[]{1, 4, 5}, second, new int[]{3, 4, 5});
+		}
+
+		@Test
+		@DisplayName("Separates currencies that select different entities")
+		void shouldDistinguishKeysWhenCurrencySelectsDifferentEntities() {
+			final TestQueryExecutionContext first = context(
+				SellingPriceAvailableBitmapFilterTest.this.entities, QueryPriceMode.WITH_TAX, null, CZK,
+				PRICE_LIST_BASIC, PRICE_LIST_REFERENCE
+			);
+			final TestQueryExecutionContext second = context(
+				SellingPriceAvailableBitmapFilterTest.this.entities, QueryPriceMode.WITH_TAX, null, EUR,
+				PRICE_LIST_BASIC, PRICE_LIST_REFERENCE
+			);
+
+			assertDistinctKeysForDistinctSelections(first, new int[]{1, 4, 5}, second, new int[]{2});
+		}
+
+		@Test
+		@DisplayName("Separates validity moments that select different entities")
+		void shouldDistinguishKeysWhenValidityMomentSelectsDifferentEntities() {
+			final OffsetDateTime now = OffsetDateTime.now();
+			final TestQueryExecutionContext first = context(
+				SellingPriceAvailableBitmapFilterTest.this.entities, QueryPriceMode.WITH_TAX, now, CZK,
+				PRICE_LIST_BASIC, PRICE_LIST_VIP
+			);
+			final TestQueryExecutionContext second = context(
+				SellingPriceAvailableBitmapFilterTest.this.entities, QueryPriceMode.WITH_TAX, now.plusYears(101), CZK,
+				PRICE_LIST_BASIC, PRICE_LIST_VIP
+			);
+
+			assertDistinctKeysForDistinctSelections(first, new int[]{1, 3, 4}, second, new int[]{1, 3, 4, 5});
+		}
+
+		@Test
+		@DisplayName("Separates query price modes that record different cumulated totals")
+		void shouldDistinguishKeysWhenPriceModeChangesCumulatedPrice() {
+			final Map<Integer, SealedEntity> sumEntity = Map.of(
+				6,
+				new InitialEntityBuilder(Entities.PRODUCT, 6)
+					.setPriceInnerRecordHandling(PriceInnerRecordHandling.SUM)
+					.setPrice(
+						60, PRICE_LIST_BASIC, CZK, 1,
+						new BigDecimal("100"), new BigDecimal("21"), new BigDecimal("121"), true
+					)
+					.setPrice(
+						61, PRICE_LIST_BASIC, CZK, 2,
+						new BigDecimal("50"), new BigDecimal("21"), new BigDecimal("60.5"), true
+					)
+					.toInstance()
+			);
+			final TestQueryExecutionContext withTax = context(
+				sumEntity, QueryPriceMode.WITH_TAX, null, CZK, PRICE_LIST_BASIC
+			);
+			final TestQueryExecutionContext withoutTax = context(
+				sumEntity, QueryPriceMode.WITHOUT_TAX, null, CZK, PRICE_LIST_BASIC
+			);
+			final SellingPriceAvailableBitmapFilter first = alternativeFor(withTax);
+			final SellingPriceAvailableBitmapFilter second = alternativeFor(withoutTax);
+
+			// both select the entity, but the cumulated selling price each one records carries a different total
+			Assertions.assertArrayEquals(new int[]{6}, first.filter(withTax).getArray());
+			Assertions.assertArrayEquals(new int[]{6}, second.filter(withoutTax).getArray());
+			final PriceRecordContract withTaxRecord = singleRecord(first, withTax);
+			final PriceRecordContract withoutTaxRecord = singleRecord(second, withoutTax);
+			Assertions.assertEquals(18150, withTaxRecord.priceWithTax());
+			Assertions.assertEquals(0, withTaxRecord.priceWithoutTax());
+			Assertions.assertEquals(0, withoutTaxRecord.priceWithTax());
+			Assertions.assertEquals(15000, withoutTaxRecord.priceWithoutTax());
+			assertDistinctKeys(first, second);
+		}
+	}
+
+	/**
+	 * Builds the alternative the way the price translators build it for the query of the passed context.
+	 */
+	@Nonnull
+	private static SellingPriceAvailableBitmapFilter alternativeFor(@Nonnull TestQueryExecutionContext context) {
+		return SellingPriceAvailableBitmapFilter.forRequest(
+			context.getEvitaRequest(), PRODUCT_SCHEMA.getIndexedPricePlaces(), PricePredicate.ALL_CONTRACT_FILTER, false
+		);
+	}
+
+	/**
+	 * Builds the same leaf side key that a selection formula builds for its alternative.
+	 */
+	@Nonnull
+	private static FormulaKey key(@Nonnull SellingPriceAvailableBitmapFilter filter) {
+		return FormulaKey.of(filter.identity(), filter.getClassId(), FormulaKey.NO_CHILDREN, filter);
+	}
+
+	/**
+	 * Asserts that the alternatives of the two contexts select the expected, different entities from the same
+	 * prefetched bodies and therefore have different keys.
+	 */
+	private static void assertDistinctKeysForDistinctSelections(
+		@Nonnull TestQueryExecutionContext firstContext,
+		@Nonnull int[] firstSelection,
+		@Nonnull TestQueryExecutionContext secondContext,
+		@Nonnull int[] secondSelection
+	) {
+		final SellingPriceAvailableBitmapFilter first = alternativeFor(firstContext);
+		final SellingPriceAvailableBitmapFilter second = alternativeFor(secondContext);
+
+		Assertions.assertArrayEquals(firstSelection, first.filter(firstContext).getArray());
+		Assertions.assertArrayEquals(secondSelection, second.filter(secondContext).getArray());
+		assertDistinctKeys(first, second);
+	}
+
+	/**
+	 * Asserts that two value keys differ; an opaque key would differ for any two instances and prove nothing.
+	 */
+	private static void assertDistinctKeys(
+		@Nonnull SellingPriceAvailableBitmapFilter first,
+		@Nonnull SellingPriceAvailableBitmapFilter second
+	) {
+		final FormulaKey firstKey = key(first);
+		final FormulaKey secondKey = key(second);
+		Assertions.assertFalse(firstKey.isOpaque());
+		Assertions.assertFalse(secondKey.isOpaque());
+		Assertions.assertNotEquals(firstKey, secondKey);
+		Assertions.assertNotEquals(firstKey.getHash64(), secondKey.getHash64());
+	}
+
+	/**
+	 * Returns the only selling price record the alternative collected while filtering.
+	 */
+	@Nonnull
+	private static PriceRecordContract singleRecord(
+		@Nonnull SellingPriceAvailableBitmapFilter filter,
+		@Nonnull TestQueryExecutionContext context
+	) {
+		final PriceRecordContract[] records =
+			((ResolvedFilteredPriceRecords) filter.getFilteredPriceRecords(context)).getPriceRecords();
+		Assertions.assertEquals(1, records.length);
+		return records[0];
+	}
+
+	/**
+	 * Creates the execution context of a query filtering by currency, price lists and an optional validity moment,
+	 * prefetching the entities with the prices that respect the filter.
+	 */
+	@Nonnull
+	private static TestQueryExecutionContext context(
+		@Nonnull Map<Integer, SealedEntity> entities,
+		@Nonnull QueryPriceMode priceMode,
+		@Nullable OffsetDateTime moment,
+		@Nonnull Currency currency,
+		@Nonnull String... priceLists
+	) {
+		final FilterConstraint[] constraints = moment == null ?
+			new FilterConstraint[]{priceInCurrency(currency), priceInPriceLists(priceLists)} :
+			new FilterConstraint[]{priceInCurrency(currency), priceInPriceLists(priceLists), priceValidIn(moment)};
+		return new TestQueryExecutionContext(
+			PRODUCT_SCHEMA,
+			Query.query(
+				collection(Entities.PRODUCT),
+				filterBy(and(constraints)),
+				require(entityFetch(priceContentRespectingFilter()), priceType(priceMode))
+			),
+			entities
+		) {
+			/** Reads the price mode of the request, as the planning context of a real query does. */
+			@Nonnull
+			@Override
+			public QueryPriceMode getQueryPriceMode() {
+				return getEvitaRequest().getQueryPriceMode();
+			}
+		};
+	}
 
 	/**
 	 * A null inner record and a positive inner record remain separately addressable after summation.
@@ -342,15 +556,12 @@ class SellingPriceAvailableBitmapFilterTest {
 			.setPrice(1, PRICE_LIST_BASIC, CZK, null, net, vat, gross, true)
 			.setPrice(2, PRICE_LIST_BASIC, CZK, 1, net.negate(), vat, gross.negate(), true)
 			.toInstance();
-		final SellingPriceAvailableBitmapFilter filter = new SellingPriceAvailableBitmapFilter(
-			null, new PriceContractPredicate(BigDecimal.ZERO, BigDecimal.ZERO, QueryPriceMode.WITHOUT_TAX, 2)
-		);
 		final TestQueryExecutionContext context = new TestQueryExecutionContext(
 			PRODUCT_SCHEMA,
 			Query.query(
 				collection(Entities.PRODUCT),
 				filterBy(priceInCurrency(CZK), priceInPriceLists(PRICE_LIST_BASIC)),
-				require(filter.getEntityRequire())
+				require(entityFetch(priceContentRespectingFilter()), priceType(QueryPriceMode.WITHOUT_TAX))
 			),
 			Map.of(1, bundle)
 		) {
@@ -360,6 +571,10 @@ class SellingPriceAvailableBitmapFilterTest {
 				return QueryPriceMode.WITHOUT_TAX;
 			}
 		};
+		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
+			context.getEvitaRequest(), PRODUCT_SCHEMA.getIndexedPricePlaces(),
+			new PriceContractPredicate(BigDecimal.ZERO, BigDecimal.ZERO, QueryPriceMode.WITHOUT_TAX, 2), false
+		);
 		Assertions.assertArrayEquals(new int[]{1}, filter.filter(context).getArray());
 		final ResolvedFilteredPriceRecords records = Assertions.assertInstanceOf(
 			ResolvedFilteredPriceRecords.class, filter.getFilteredPriceRecords(context)
@@ -396,15 +611,12 @@ class SellingPriceAvailableBitmapFilterTest {
 				new BigDecimal("1.22089"), true
 			)
 			.toInstance();
-		final SellingPriceAvailableBitmapFilter filter = new SellingPriceAvailableBitmapFilter(
-			null, PricePredicate.ALL_CONTRACT_FILTER, true
-		);
 		final TestQueryExecutionContext context = new TestQueryExecutionContext(
 			PRODUCT_SCHEMA,
 			Query.query(
 				collection(Entities.PRODUCT),
 				filterBy(priceInCurrency(CZK), priceInPriceLists(PRICE_LIST_BASIC)),
-				require(filter.getEntityRequire(), priceType(mode))
+				require(entityFetch(priceContentRespectingFilter()), priceType(mode))
 			),
 			Map.of(1, product)
 		) {
@@ -414,6 +626,10 @@ class SellingPriceAvailableBitmapFilterTest {
 				return mode;
 			}
 		};
+		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
+			context.getEvitaRequest(), PRODUCT_SCHEMA.getIndexedPricePlaces(),
+			PricePredicate.ALL_CONTRACT_FILTER, true
+		);
 		final boolean withTax = mode == QueryPriceMode.WITH_TAX;
 		final int expectedVariant = withTax ? 2 : 1;
 		Assertions.assertArrayEquals(new int[]{1}, filter.filter(context).getArray());
@@ -453,17 +669,18 @@ class SellingPriceAvailableBitmapFilterTest {
 			.setPriceInnerRecordHandling(handling)
 			.setPrice(1, PRICE_LIST_BASIC, CZK, 1, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, true)
 			.toInstance();
-		final SellingPriceAvailableBitmapFilter filter = new SellingPriceAvailableBitmapFilter(
-			null, PricePredicate.ALL_CONTRACT_FILTER, true
-		);
 		final TestQueryExecutionContext context = new TestQueryExecutionContext(
 			PRODUCT_SCHEMA,
 			Query.query(
 				collection(Entities.PRODUCT),
 				filterBy(priceInCurrency(CZK), priceInPriceLists(PRICE_LIST_BASIC)),
-				require(filter.getEntityRequire())
+				require(entityFetch(priceContentRespectingFilter()))
 			),
 			Map.of(1, product)
+		);
+		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
+			context.getEvitaRequest(), PRODUCT_SCHEMA.getIndexedPricePlaces(),
+			PricePredicate.ALL_CONTRACT_FILTER, true
 		);
 		Assertions.assertArrayEquals(new int[]{1}, filter.filter(context).getArray());
 		final boolean perInnerRecord = handling == PriceInnerRecordHandling.LOWEST_PRICE;
@@ -478,7 +695,6 @@ class SellingPriceAvailableBitmapFilterTest {
 			)
 		);
 	}
-
 
 	/**
 	 * @param net stored net amount

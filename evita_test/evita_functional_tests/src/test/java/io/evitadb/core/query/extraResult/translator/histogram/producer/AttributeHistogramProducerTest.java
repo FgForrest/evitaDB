@@ -33,7 +33,6 @@ import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.index.attribute.FilterIndex;
 import io.evitadb.index.attribute.OwnerFilterIndex;
 import io.evitadb.index.bitmap.BaseBitmap;
-import io.evitadb.index.invertedIndex.InvertedIndex;
 import io.evitadb.index.range.RangeIndex;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey;
 import io.evitadb.index.invertedIndex.ValueToRecord;
@@ -355,12 +354,11 @@ class AttributeHistogramProducerTest {
 
 	@Nonnull
 	private static FilterIndex filterIndex() {
-		return OwnerFilterIndex.fromPersistedPages(
-			new AttributeIndexKey(null, ATTRIBUTE_NAME, null), new InvertedIndex(
-				Integer.class, new ValueToRecordBitmap[]{new ValueToRecordBitmap(1, 1)},
-					FilterIndex.getNormalizer(Integer.class, 0),
-				FilterIndex.getComparator(new AttributeIndexKey(null, ATTRIBUTE_NAME, null), Integer.class), 0
-			), new RangeIndex(), Integer.class, 0
+		return new OwnerFilterIndex(
+			new AttributeIndexKey(null, ATTRIBUTE_NAME, null),
+			new ValueToRecordBitmap[]{new ValueToRecordBitmap(1, 1)},
+			new RangeIndex(),
+			Integer.class
 		);
 	}
 

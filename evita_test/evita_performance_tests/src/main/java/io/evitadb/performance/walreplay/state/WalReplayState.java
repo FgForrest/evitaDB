@@ -484,7 +484,8 @@ public class WalReplayState {
 		final LatencySamples visibleLatency = new LatencySamples();
 		final LatencySamples endToEndLatency = new LatencySamples();
 		final List<CompletableFuture<?>> pendingVisibility = new ArrayList<>(this.maxPendingVisibility);
-		final List<PerTxSample> perTxSamples = this.perTxCsv == null ? null : new ArrayList<>(2048);
+		final Path csvPath = this.perTxCsv;
+		final List<PerTxSample> perTxSamples = csvPath == null ? null : new ArrayList<>(2048);
 
 		final long replayStart = System.nanoTime();
 		for (final Path walSourceDir : this.walSourceDirs) {
@@ -552,8 +553,8 @@ public class WalReplayState {
 			pending.join();
 		}
 		final long replayNanos = System.nanoTime() - replayStart;
-		if (perTxSamples != null) {
-			writePerTxCsv(perTxSamples);
+		if (csvPath != null) {
+			writePerTxCsv(csvPath, perTxSamples);
 		}
 
 		this.statistics = new ReplayStatistics(
@@ -672,8 +673,11 @@ public class WalReplayState {
 	 * named by {@value #PER_TX_CSV_PROPERTY}, one row per successfully replayed transaction. All
 	 * asynchronously-filled fields are safely visible here because every visibility future has
 	 * been joined before this method runs.
+	 *
+	 * @param csvPath configured destination for the CSV
+	 * @param perTxSamples completed transaction samples
 	 */
-	private void writePerTxCsv(@Nonnull List<PerTxSample> perTxSamples) throws IOException {
+	private void writePerTxCsv(@Nonnull Path csvPath, @Nonnull List<PerTxSample> perTxSamples) throws IOException {
 		final StringBuilder csv = new StringBuilder(perTxSamples.size() * 64 + 128);
 		csv.append("version,mutations,apply_ms,conflict_ms,wal_ms,visible_ms,end_to_end_ms\n");
 		for (final PerTxSample sample : perTxSamples) {
@@ -685,8 +689,8 @@ public class WalReplayState {
 				.append(String.format("%.3f", sample.visibleNanos / 1_000_000.0)).append(',')
 				.append(String.format("%.3f", sample.endToEndNanos / 1_000_000.0)).append('\n');
 		}
-		Files.write(this.perTxCsv, csv.toString().getBytes(StandardCharsets.UTF_8));
-		log.info("Per-transaction latency CSV with {} rows written to `{}`.", perTxSamples.size(), this.perTxCsv);
+		Files.write(csvPath, csv.toString().getBytes(StandardCharsets.UTF_8));
+		log.info("Per-transaction latency CSV with {} rows written to `{}`.", perTxSamples.size(), csvPath);
 	}
 
 	/**

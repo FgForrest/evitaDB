@@ -50,6 +50,7 @@ import io.evitadb.core.query.algebra.base.OrFormula;
 import io.evitadb.core.query.algebra.facet.CombinedFacetFormula;
 import io.evitadb.core.query.algebra.facet.FacetGroupAndFormula;
 import io.evitadb.core.query.algebra.facet.FacetGroupFormula;
+import io.evitadb.core.query.algebra.facet.FacetGroupFormulaFactory;
 import io.evitadb.core.query.algebra.facet.FacetGroupOrFormula;
 import io.evitadb.core.query.algebra.facet.FacetHavingFormula;
 import io.evitadb.core.query.algebra.facet.FacetLocaleFormula;
@@ -59,9 +60,9 @@ import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.FilterByVisitor.ProcessingScope;
 import io.evitadb.core.query.filter.translator.FilteringConstraintTranslator;
 import io.evitadb.core.query.filter.translator.hierarchy.HierarchyWithinTranslator;
+import io.evitadb.core.query.filter.translator.reference.HavingTranslatorHelper;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
-import io.evitadb.function.TriFunction;
 import io.evitadb.index.EntityIndex;
 import io.evitadb.index.GlobalEntityIndex;
 import io.evitadb.index.Index;
@@ -108,6 +109,8 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 	 * Isolates and processes filtering constraints related to facet filtering for hierarchical and non-hierarchical references.
 	 * The method identifies inclusion and exclusion constraints specific to hierarchical facet references and ensures that references
 	 * are properly validated and managed within the given processing scope.
+	 *
+	 * In check mode it retains the node filter for schema validation without looking up hierarchy indexes.
 	 *
 	 * @param filterByVisitor an instance of {@link FilterByVisitor} used for schema and processing scope management
 	 * @param children        an array of {@link FilterConstraint} objects representing the constraints to be processed
@@ -159,6 +162,14 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 				() -> "FacetHaving must contain at least one filter constraint!"
 			);
 
+			if (filterByVisitor.isConstraintCheckOnly()) {
+				final FilterBy hierarchyNodeFilter = filterBy(
+					hierarchyIncludeConstraint == null ? null : and(hierarchyIncludeConstraint.getFiltering()),
+					hierarchyExcludeConstraint == null ? null : not(and(hierarchyExcludeConstraint.getFiltering()))
+				);
+				return new FacetFiltering(mainFiltering, null, targetSchema, null, hierarchyNodeFilter);
+			}
+
 			final HierarchySpecificationFilterConstraint[] hierarchyConstraints = Stream.of(
 					(HierarchySpecificationFilterConstraint) hierarchyIncludeConstraint,
 					hierarchyExcludeConstraint
@@ -182,7 +193,8 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 						.filter(Optional::isPresent)
 						.map(Optional::get)
 						.toArray(EntityIndex[]::new) :
-					null
+					null,
+				null
 			);
 		}
 	}
@@ -248,6 +260,11 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 		return new FilterBy(result);
 	}
 
+	/**
+	 * In a check the facet filter is translated over empty stand-ins and the hierarchy node filter of the facets is
+	 * checked against the target schema, so the query is refused and asks for capabilities as it does over data, but
+	 * {@link EmptyFormula} is returned without reading a facet index.
+	 */
 	@Nonnull
 	@Override
 	public Formula translate(@Nonnull FacetHaving facetHaving, @Nonnull FilterByVisitor filterByVisitor) {
@@ -300,6 +317,17 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 		final FacetFiltering facetFiltering = isolateFilteringConstraints(
 			filterByVisitor, facetHaving.getChildren(), referenceSchema, scopes
 		);
+		if (filterByVisitor.isConstraintCheckOnly()) {
+			filterByVisitor.getReferencedRecordIdFormula(entitySchema, referenceSchema, facetFiltering.mainFiltering());
+			final FilterBy hierarchyNodeFilter = facetFiltering.hierarchyNodeFilter();
+			if (hierarchyNodeFilter != null) {
+				HavingTranslatorHelper.checkNestedFilterInProcessingScopes(
+					referenceSchema.getReferencedEntityType(), hierarchyNodeFilter, filterByVisitor,
+					() -> "Checking hierarchy filters of facet reference `" + referenceSchema.getName() + "`"
+				);
+			}
+			return EmptyFormula.INSTANCE;
+		}
 		final Bitmap finalFacetIds = processingScope.doWithReferencedEntityExpansionFunction(
 			facetFiltering.includeChildren() ?
 				mainFacetIdsBitmap -> {
@@ -346,7 +374,7 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 			}
 		);
 
-		final TriFunction<Integer, Bitmap, Bitmap[], FacetGroupFormula> groupFormulaFactory =
+		final FacetGroupFormulaFactory groupFormulaFactory =
 			(groupId, theFacetIds, recordIdBitmaps) -> {
 				if (filterByVisitor.isFacetGroupConjunction(referenceSchema, groupId, WITH_DIFFERENT_FACETS_IN_GROUP)) {
 					// AND relation is requested for facet of this group
@@ -417,6 +445,7 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 	 * and so does a branch left with children-expansion specifications only (see {@link #isChildrenExpansionOnly}).
 	 * The locale guard stays outside the facet-selection carrier so summary impact recomposition retains it.
 	 * The any-facet universe exposes only ordinary bitmap unions, so it never marks a facet group as selected.
+	 * In check mode both branches are resolved without querying for the facet universe.
 	 */
 	@Nonnull
 	private Formula translateOwnerLocale(
@@ -429,6 +458,10 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 		final Formula allFacetsFormula = visitor.getReferencedRecordIdFormula(
 			entitySchema, referenceSchema, new FilterBy()
 		);
+		if (visitor.isConstraintCheckOnly()) {
+			checkOwnerLocaleBranches(facetHaving, visitor, referenceSchema);
+			return EmptyFormula.INSTANCE;
+		}
 		allFacetsFormula.initialize(visitor.getInternalExecutionContext());
 		final Bitmap allFacets = allFacetsFormula.compute();
 		if (allFacets.isEmpty()) {
@@ -457,6 +490,31 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 			}
 		}
 		return FormulaFactory.or(branches);
+	}
+
+	/**
+	 * Checks the two locale branches using syntactic truth values. Each remaining branch goes through the same
+	 * schema checks as a facet filter without an owner locale, including the handling of expansion specifications.
+	 */
+	private void checkOwnerLocaleBranches(
+		@Nonnull FacetHaving facetHaving,
+		@Nonnull FilterByVisitor visitor,
+		@Nonnull ReferenceSchemaContract referenceSchema
+	) {
+		// The check discards its formula, so the truth sentinel can name an arbitrary primary key.
+		final FilterConstraint truth = entityPrimaryKeyInSet(1);
+		final FilterConstraint falsity = not(truth);
+		final And facetFilter = new And(facetHaving.getChildren());
+		for (int branch = 0; branch < 2; branch++) {
+			final FilterConstraint resolved = resolveOwnerLocaleFilter(facetFilter, branch == 0, truth, falsity);
+			if (resolved != truth && resolved != falsity) {
+				if (isChildrenExpansionOnly(resolved)) {
+					assertReferenceIsHierarchical(visitor, referenceSchema, visitor.getProcessingScope().getScopes());
+				} else {
+					translate(new FacetHaving(facetHaving.getReferenceName(), resolved), visitor);
+				}
+			}
+		}
 	}
 
 	/**
@@ -617,7 +675,7 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 	 *
 	 * @param facetFiltering      the isolated constraints of the facet filter
 	 * @param collectedFormulas   the terms of the selected facets collected from the searched indexes and the scopes
-	 * @param groupFormulaFactory creates the formula of one group from its id, its facets and their entities
+	 * @param groupFormulaFactory the {@link FacetGroupFormulaFactory} used to build one formula per group
 	 * @return the term of the unreferenced named facets in the group of the facets without a group, or NULL when the
 	 * filter names no such facet
 	 */
@@ -625,7 +683,7 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 	private static FacetGroupFormula getTermOfUnreferencedNamedFacets(
 		@Nonnull FacetFiltering facetFiltering,
 		@Nonnull List<FacetGroupFormula> collectedFormulas,
-		@Nonnull TriFunction<Integer, Bitmap, Bitmap[], FacetGroupFormula> groupFormulaFactory
+		@Nonnull FacetGroupFormulaFactory groupFormulaFactory
 	) {
 		final FilterConstraint[] filterConstraints = facetFiltering.mainFiltering().getChildren();
 		if (facetFiltering.includeChildren() ||
@@ -650,7 +708,7 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 		}
 		final Bitmap[] noEntities = new Bitmap[unreferencedFacetIds.length];
 		Arrays.fill(noEntities, EmptyBitmap.INSTANCE);
-		return groupFormulaFactory.apply(null, new BaseBitmap(unreferencedFacetIds), noEntities);
+		return groupFormulaFactory.create(null, new BaseBitmap(unreferencedFacetIds), noEntities);
 	}
 
 	/**
@@ -667,7 +725,7 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 	 * @param entitySchema        the schema of the queried entity
 	 * @param referenceName       the name of the faceted reference
 	 * @param searchedIndexes     the indexes the selection is evaluated in
-	 * @param groupFormulaFactory creates the formula of one group from its id, its facets and their entities
+	 * @param groupFormulaFactory the {@link FacetGroupFormulaFactory} used to build one formula per group
 	 * @param selectedFacetIds    the primary keys of the selected facets
 	 * @return the terms of the selected facets in the groups the scopes of the reduced indexes give them, with no
 	 * entities, or an empty list when every searched index is a global one
@@ -678,7 +736,7 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 		@Nonnull EntitySchemaContract entitySchema,
 		@Nonnull String referenceName,
 		@Nonnull List<EntityIndex> searchedIndexes,
-		@Nonnull TriFunction<Integer, Bitmap, Bitmap[], FacetGroupFormula> groupFormulaFactory,
+		@Nonnull FacetGroupFormulaFactory groupFormulaFactory,
 		@Nonnull Bitmap selectedFacetIds
 	) {
 		final Set<Scope> scopesOfReducedIndexes = searchedIndexes.stream()
@@ -698,7 +756,7 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 							(groupId, theFacetIds, recordIdBitmaps) -> {
 								final Bitmap[] noEntities = new Bitmap[recordIdBitmaps.length];
 								Arrays.fill(noEntities, EmptyBitmap.INSTANCE);
-								return groupFormulaFactory.apply(groupId, theFacetIds, noEntities);
+								return groupFormulaFactory.create(groupId, theFacetIds, noEntities);
 							},
 							selectedFacetIds
 						)
@@ -859,14 +917,19 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 	 * @param targetSchema       the schema of the target entity
 	 * @param targetIndex        the global indexes of the target entity, present only when the hierarchical facets
 	 *                           include their children
+	 * @param hierarchyNodeFilter the hierarchy node predicate used for schema checking
 	 */
 	public record FacetFiltering(
 		@Nonnull FilterBy mainFiltering,
 		@Nullable Function<int[], HierarchyWithin> hierarchyFiltering,
 		@Nullable EntitySchemaContract targetSchema,
-		@Nullable EntityIndex[] targetIndex
+		@Nullable EntityIndex[] targetIndex,
+		@Nullable FilterBy hierarchyNodeFilter
 	) {
 
+		/**
+		 * Verifies that hierarchy expansion has the target schema and indexes needed to evaluate it.
+		 */
 		public FacetFiltering {
 			Assert.isPremiseValid(
 				hierarchyFiltering == null || (targetSchema != null && targetIndex != null),

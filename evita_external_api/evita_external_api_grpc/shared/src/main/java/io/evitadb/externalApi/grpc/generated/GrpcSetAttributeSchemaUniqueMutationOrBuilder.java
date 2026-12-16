@@ -55,33 +55,6 @@ public interface GrpcSetAttributeSchemaUniqueMutationOrBuilder extends
    * <pre>
    * When attribute is unique it is automatically filterable, and it is ensured there is exactly one single entity
    * having certain value of this attribute among other entities in the same collection.
-   * Deprecated since 2024.12 - deprecated in favor of `uniqueInScopes`
-   * </pre>
-   *
-   * <code>.io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType unique = 2 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation.unique is deprecated.
-   *     See GrpcAttributeSchemaMutations.proto;l=333
-   * @return The enum numeric value on the wire for unique.
-   */
-  @java.lang.Deprecated int getUniqueValue();
-  /**
-   * <pre>
-   * When attribute is unique it is automatically filterable, and it is ensured there is exactly one single entity
-   * having certain value of this attribute among other entities in the same collection.
-   * Deprecated since 2024.12 - deprecated in favor of `uniqueInScopes`
-   * </pre>
-   *
-   * <code>.io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType unique = 2 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation.unique is deprecated.
-   *     See GrpcAttributeSchemaMutations.proto;l=333
-   * @return The unique.
-   */
-  @java.lang.Deprecated io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType getUnique();
-
-  /**
-   * <pre>
-   * When attribute is unique it is automatically filterable, and it is ensured there is exactly one single entity
-   * having certain value of this attribute among other entities in the same collection.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeUniquenessType uniqueInScopes = 13;</code>

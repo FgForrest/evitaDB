@@ -2254,7 +2254,7 @@ public abstract sealed class AttributeIndex implements AttributeIndexContract,
 	 *
 	 * **Every walk here is a `forEach`, and that is deliberate**: this runs from every entity index constructor, and
 	 * asking a map for a `keySet` would leave a permanently cached view object on each of these five maps - see
-	 * {@link io.evitadb.index.map.TransactionalMap#forEach} for the arithmetic that makes sixteen bytes matter. The
+	 * {@link TransactionalMap#forEach} for the arithmetic that makes sixteen bytes matter. The
 	 * lambdas capture, so each call allocates five short-lived objects instead; that is eden garbage traded for
 	 * retained bytes on every index in the catalog.
 	 *

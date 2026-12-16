@@ -300,14 +300,12 @@ root:
    trees all have this method; `OwnerSortIndex` reloads through `InvertedIndex#fromPersistedPages`, and
    `ChainIndex` through `UnorderedLookupTree#assembleFromLeafPages`;
 4. restores the registry with `PageStreamRegistry.restoredFrom`, which clears every leaf's dirty flag and
-   seeds both the live set and the ordered baseline from the reassembled leaves.
+   seeds both the live set and the ordered baseline from the reassembled leaves. A repairing reload of
+   `InvertedIndex` uses the root's original page list so its first flush retires the superseded pages.
 
-The result is a boundary-stable reload: in-memory leaf *i* is persisted page *i*, a no-op commit after the
-load writes nothing, and the first real mutation rewrites only the leaves it touches. Legacy key correction
-belongs to `Migration_2026_3`, through `LegacyInvertedIndexCorrection`; loaders restore keys verbatim and
-reject duplicate keys and paged order violations. Inline restore re-inserts distinct keys in comparator order.
-Temporal range companions are converted by versioned readers when inline, and by the
-migration when paged. See the [persistence contract](bplus-tree-bucket-store.md#persistence-contract).
+Ordinary reload preserves leaf boundaries. A no-op commit writes nothing, and the first real mutation
+rewrites only the leaves it touches. The [persistence contract](bplus-tree-bucket-store.md#persistence-contract)
+describes the legacy key and threshold repairs applied during loading.
 
 ---
 

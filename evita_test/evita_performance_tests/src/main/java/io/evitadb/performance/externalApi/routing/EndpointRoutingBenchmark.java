@@ -27,6 +27,7 @@ import com.linecorp.armeria.common.*;
 import com.linecorp.armeria.server.HttpService;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import org.openjdk.jmh.annotations.*;
+import org.openjdk.jmh.infra.Blackhole;
 
 import javax.annotation.Nonnull;
 
@@ -97,7 +98,7 @@ public class EndpointRoutingBenchmark {
 	/** Dispatches the same real request through either implementation, returning its response to JMH. */
 	@Benchmark
 	@Nonnull
-	public HttpResponse endpoint(@Nonnull org.openjdk.jmh.infra.Blackhole sink) throws Exception {
+	public HttpResponse endpoint(@Nonnull Blackhole sink) throws Exception {
 		this.context.setAttr(BLACKHOLE, sink);
 		return this.router.serve(this.context, this.request);
 	}

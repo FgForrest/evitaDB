@@ -35,12 +35,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
 
 import javax.annotation.Nonnull;
 import java.nio.BufferOverflowException;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
@@ -195,8 +197,8 @@ class ClientChangeCapturePublisherTest implements TestConstants {
 				"delegate must be terminated by the overflow"
 			);
 			verify(harness.observer, times(1)).cancel(
-				org.mockito.ArgumentMatchers.anyString(),
-				org.mockito.ArgumentMatchers.any()
+				ArgumentMatchers.anyString(),
+				ArgumentMatchers.any()
 			);
 		}
 
@@ -327,7 +329,7 @@ class ClientChangeCapturePublisherTest implements TestConstants {
 					heartbeats, delegate.observedIndices.size(),
 					"every heartbeat must reach the sensor exactly once"
 				);
-				final List<Long> expected = new java.util.ArrayList<>(heartbeats);
+				final List<Long> expected = new ArrayList<>(heartbeats);
 				for (long index = 0; index < heartbeats; index++) {
 					expected.add(index);
 				}
@@ -407,8 +409,8 @@ class ClientChangeCapturePublisherTest implements TestConstants {
 			);
 			// the gRPC stream must have been released as well
 			verify(harness.observer, times(1)).cancel(
-				org.mockito.ArgumentMatchers.anyString(),
-				org.mockito.ArgumentMatchers.any()
+				ArgumentMatchers.anyString(),
+				ArgumentMatchers.any()
 			);
 		}
 

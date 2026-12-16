@@ -158,7 +158,6 @@ public class CatalogSchemaConverter {
 	private static GrpcGlobalAttributeSchema toGrpcGlobalAttributeSchema(@Nonnull GlobalAttributeSchemaContract attributeSchema, boolean includeNameVariants) {
 		final Builder builder = GrpcGlobalAttributeSchema.newBuilder()
 			.setName(attributeSchema.getName())
-			.setUnique(EvitaEnumConverter.toGrpcAttributeUniquenessType(attributeSchema.getUniquenessType()))
 			.addAllUniqueInScopes(
 				Arrays.stream(Scope.values())
 					.map(scope -> new ScopedAttributeUniquenessType(scope, attributeSchema.getUniquenessType(scope)))
@@ -172,7 +171,6 @@ public class CatalogSchemaConverter {
 					)
 					.toList()
 			)
-			.setUniqueGlobally(toGrpcGlobalAttributeUniquenessType(attributeSchema.getGlobalUniquenessType()))
 			.addAllUniqueGloballyInScopes(
 				Arrays.stream(Scope.values())
 					.map(scope -> new ScopedGlobalAttributeUniquenessType(scope, attributeSchema.getGlobalUniquenessType(scope)))
@@ -186,7 +184,6 @@ public class CatalogSchemaConverter {
 					)
 					.toList()
 			)
-			.setFilterable(attributeSchema.isFilterable())
 			.addAllFilterableInScopes(
 				Arrays.stream(Scope.values())
 					.filter(attributeSchema::isFilterableInScope)
@@ -199,7 +196,6 @@ public class CatalogSchemaConverter {
 					AttributeSchema.toAcceleratorsArray(attributeSchema.getAcceleratorsInScopes())
 				)
 			)
-			.setSortable(attributeSchema.isSortable())
 			.addAllSortableInScopes(
 				Arrays.stream(Scope.values())
 					.filter(attributeSchema::isSortableInScope)
@@ -235,15 +231,17 @@ public class CatalogSchemaConverter {
 	 */
 	@Nonnull
 	private static GlobalAttributeSchemaContract toGlobalAttributeSchema(@Nonnull GrpcGlobalAttributeSchema attributeSchema) {
-		final ScopedAttributeUniquenessType[] uniqueInScopes = toScopedAttributeUniquenessTypes(attributeSchema.getUniqueInScopesList(), attributeSchema.getUnique());
-		final ScopedGlobalAttributeUniquenessType[] uniqueGloballyInScopes = toScopedGlobalAttributeUniquenessTypes(attributeSchema.getUniqueGloballyInScopesList(), attributeSchema.getUniqueGlobally());
-		final Scope[] filterableInScopes = toBooleanScopes(attributeSchema.getFilterableInScopesList(), attributeSchema.getFilterable());
+		final ScopedAttributeUniquenessType[] uniqueInScopes =
+			toScopedAttributeUniquenessTypes(attributeSchema.getUniqueInScopesList());
+		final ScopedGlobalAttributeUniquenessType[] uniqueGloballyInScopes =
+			toScopedGlobalAttributeUniquenessTypes(attributeSchema.getUniqueGloballyInScopesList());
+		final Scope[] filterableInScopes = toScopes(attributeSchema.getFilterableInScopesList());
 		// absent on the wire for an older server - proto3 renders that as an empty list, which converts to `null`
 		final ScopedAttributeFilterAccelerators[] acceleratorsInScopes =
 			toScopedAttributeFilterAccelerators(attributeSchema.getAcceleratedList());
 		// searchability has no gRPC mirror, so a schema converted from the wire reports no attribute as searchable
 		final Scope[] searchableInScopes = null;
-		final Scope[] sortableInScopes = toBooleanScopes(attributeSchema.getSortableInScopesList(), attributeSchema.getSortable());
+		final Scope[] sortableInScopes = toScopes(attributeSchema.getSortableInScopesList());
 
 		return GlobalAttributeSchema._internalBuild(
 			attributeSchema.getName(),

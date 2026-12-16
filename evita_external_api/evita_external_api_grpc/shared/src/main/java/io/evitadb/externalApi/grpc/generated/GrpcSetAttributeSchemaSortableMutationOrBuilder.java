@@ -56,21 +56,6 @@ public interface GrpcSetAttributeSchemaSortableMutationOrBuilder extends
    * When attribute is sortable, it is possible to sort entities by this attribute. Do not mark attribute
    * as sortable unless you know that you'll sort entities along this attribute. Each sortable attribute occupies
    * (memory/disk) space in the form of index.
-   * Deprecated since 2024.12 - deprecated in favor of `sortableInScopes`
-   * </pre>
-   *
-   * <code>bool sortable = 2 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation.sortable is deprecated.
-   *     See GrpcAttributeSchemaMutations.proto;l=318
-   * @return The sortable.
-   */
-  @java.lang.Deprecated boolean getSortable();
-
-  /**
-   * <pre>
-   * When attribute is sortable, it is possible to sort entities by this attribute. Do not mark attribute
-   * as sortable unless you know that you'll sort entities along this attribute. Each sortable attribute occupies
-   * (memory/disk) space in the form of index.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope sortableInScopes = 3;</code>

@@ -177,7 +177,7 @@ class SearchableAttributeSchemaTest implements EvitaTestSupport {
 				() -> test.evita.updateCatalog(
 					TEST_CATALOG,
 					session -> {
-						session.getEntitySchemaOrThrow(Entities.PRODUCT)
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 							.openForWrite()
 							.withAttribute(ATTRIBUTE_DESCRIPTION, String.class, AttributeSchemaEditor::searchable)
 							.updateVia(session);
@@ -203,7 +203,7 @@ class SearchableAttributeSchemaTest implements EvitaTestSupport {
 			test.evita.updateCatalog(
 				TEST_CATALOG,
 				session -> {
-					session.getEntitySchemaOrThrow(Entities.PRODUCT)
+					session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 						.openForWrite()
 						.withAttribute(ATTRIBUTE_NAME, String.class, AttributeSchemaEditor::searchable)
 						.updateVia(session);
@@ -224,7 +224,7 @@ class SearchableAttributeSchemaTest implements EvitaTestSupport {
 			test.evita.updateCatalog(
 				TEST_CATALOG,
 				session -> {
-					session.getEntitySchemaOrThrow(Entities.PRODUCT)
+					session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 						.openForWrite()
 						.withAttribute(ATTRIBUTE_NAME, String.class, AttributeSchemaEditor::searchable)
 						.updateVia(session);
@@ -234,7 +234,7 @@ class SearchableAttributeSchemaTest implements EvitaTestSupport {
 			test.evita.updateCatalog(
 				TEST_CATALOG,
 				session -> {
-					session.getEntitySchemaOrThrow(Entities.PRODUCT)
+					session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 						.openForWrite()
 						.withAttribute(ATTRIBUTE_NAME, String.class, AttributeSchemaEditor::nonSearchable)
 						.updateVia(session);
@@ -278,7 +278,7 @@ class SearchableAttributeSchemaTest implements EvitaTestSupport {
 		return this.evita.queryCatalog(
 			TEST_CATALOG,
 			session -> {
-				return session.getEntitySchemaOrThrow(Entities.PRODUCT);
+				return session.getEntitySchemaOrThrowException(Entities.PRODUCT);
 			}
 		);
 	}

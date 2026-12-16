@@ -24,6 +24,7 @@
 package io.evitadb.spike;
 
 import lombok.Getter;
+import org.openjdk.jmh.Main;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Level;
@@ -246,7 +247,7 @@ public class RoaringBitmapGroup {
 	}
 
 	public static void main(String[] args) throws Exception {
-		org.openjdk.jmh.Main.main(args);
+		Main.main(args);
 	}
 
 	private static class DistinctUnsortedIntConsumer implements IntConsumer {

@@ -48,7 +48,8 @@ import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchema
 import io.evitadb.core.Evita;
 import io.evitadb.core.buffer.TrappedChanges;
 import io.evitadb.core.catalog.Catalog;
-import io.evitadb.core.collection.EntityCollection;
+import io.evitadb.core.catalog.ReflectedReferenceBinder;
+import io.evitadb.core.catalog.ReflectedReferenceBinder.BindingMode;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.EntityIndex;
@@ -73,7 +74,6 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.index.SortIndexStor
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.UniqueIndexStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.schema.EntitySchemaStoragePart;
 import io.evitadb.store.catalog.LegacyOwnerSortImages.LegacySortIndex;
-import io.evitadb.store.catalog.Migration_2025_6.NoChangeHeaderInfoSupplier;
 import io.evitadb.store.catalog.Migration_2026_3_UniqueUpgradeRoundTripTest.Shape;
 import io.evitadb.store.catalog.Migration_2026_3_UniqueUpgradeRoundTripTest.Spellings;
 import io.evitadb.store.catalog.Migration_2026_3_UniqueUpgradeRoundTripTest.StoredUniqueIndex;
@@ -1515,8 +1515,9 @@ class Migration_2026_3_VirtualPartitionsTest implements EvitaTestSupport {
 				for (final CollectionFileReference reference :
 					service.getCatalogHeader(catalogVersion).getEntityTypeFileIndexes()) {
 					final String entityType = reference.entityType();
-					final EntitySchema schema = EntityCollection.bindReflectedReferences(
-						storedSchemas.get(entityType), type -> Optional.ofNullable(storedSchemas.get(type))
+					final EntitySchema schema = ReflectedReferenceBinder.bind(
+						storedSchemas.get(entityType), type -> Optional.ofNullable(storedSchemas.get(type)),
+						BindingMode.STORED_STATE, Map.of()
 					);
 					final DefaultEntityCollectionPersistenceService collectionService =
 						collectionServiceOf(service, catalogVersion, entityType);
@@ -1718,8 +1719,9 @@ class Migration_2026_3_VirtualPartitionsTest implements EvitaTestSupport {
 					) {
 						final CollectionConversion conversion = VirtualReferencePartitionConversion.convertCollection(
 							catalogVersion, collectionHeader, collectionService,
-							EntityCollection.bindReflectedReferences(
-								storedSchemas.get(entityType), type -> Optional.ofNullable(storedSchemas.get(type))
+							ReflectedReferenceBinder.bind(
+								storedSchemas.get(entityType), type -> Optional.ofNullable(storedSchemas.get(type)),
+								BindingMode.STORED_STATE, Map.of()
 							),
 							flushThreshold
 						);

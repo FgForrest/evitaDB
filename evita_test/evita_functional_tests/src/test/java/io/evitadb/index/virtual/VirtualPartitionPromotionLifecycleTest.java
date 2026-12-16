@@ -286,7 +286,7 @@ class VirtualPartitionPromotionLifecycleTest implements EvitaTestSupport {
 			"the first owner leaves",
 			updateProduct(NEW_PRODUCT, it -> it.removeReference(REFERENCE_CATEGORIES, FREE_TARGET))
 		);
-		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(FREE_TARGET));
+		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(FREE_TARGET), NEW_PRODUCT);
 		assertNull(partitionObjectOf(theHistory.getEvita(), ENTITY_PRODUCT, Scope.LIVE, category(FREE_TARGET)));
 		assertNoPartitionObjectOfVirtualReference(theHistory.getEvita());
 	}
@@ -468,7 +468,7 @@ class VirtualPartitionPromotionLifecycleTest implements EvitaTestSupport {
 			)
 		);
 
-		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(3));
+		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(3), 3);
 		assertNull(
 			partitionObjectOf(theHistory.getEvita(), ENTITY_PRODUCT, Scope.LIVE, category(3)),
 			"the partition both owners left must have no index object"
@@ -1207,7 +1207,7 @@ class VirtualPartitionPromotionLifecycleTest implements EvitaTestSupport {
 
 		// the remaining owner does the same: its row goes with every value it held
 		theHistory.step("product 2 drops its title and its brand in one mutation", dropTitleAndBrand(2));
-		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, brand);
+		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, brand, 2);
 		assertNull(
 			partitionObjectOf(theHistory.getEvita(), ENTITY_PRODUCT, Scope.LIVE, brand),
 			"the partition its last owner left must have no index object"
@@ -1263,7 +1263,7 @@ class VirtualPartitionPromotionLifecycleTest implements EvitaTestSupport {
 				session.deleteEntity(ENTITY_CATEGORY, 2);
 			}
 		);
-		theHistory.assertNoRow(ENTITY_CATEGORY, Scope.LIVE, product(1));
+		theHistory.assertNoRow(ENTITY_CATEGORY, Scope.LIVE, product(1), 2);
 		assertNull(partitionObjectOf(theHistory.getEvita(), ENTITY_CATEGORY, Scope.LIVE, product(1)));
 		theHistory.restart();
 	}

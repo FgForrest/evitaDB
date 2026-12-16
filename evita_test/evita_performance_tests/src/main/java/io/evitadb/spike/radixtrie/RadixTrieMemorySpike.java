@@ -28,6 +28,7 @@ import io.evitadb.index.bPlusTree.TransactionalObjectBPlusTree;
 import org.openjdk.jol.info.GraphLayout;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.management.ManagementFactory;
@@ -87,7 +88,7 @@ public class RadixTrieMemorySpike {
 	@Nonnull
 	private static <K extends Comparable<K>> TransactionalObjectBPlusTree<K, Object> newBaselineTree(
 		@Nonnull Class<K> keyType,
-		Comparator<K> comparator
+		@Nullable Comparator<K> comparator
 	) {
 		return new TransactionalObjectBPlusTree<>(
 			VALUE_BLOCK_SIZE, MIN_VALUE_BLOCK_SIZE, MIN_VALUE_BLOCK_SIZE, MIN_INTERNAL_NODE_BLOCK_SIZE,
@@ -212,7 +213,7 @@ public class RadixTrieMemorySpike {
 		@Nonnull String label,
 		@Nonnull List<String> values,
 		@Nonnull TrieKeyCodec<String> codec,
-		Comparator<String> comparator
+		@Nullable Comparator<String> comparator
 	) {
 		final RadixTrie<Object> trie = new RadixTrie<>();
 		final long trieAlloc = measureAllocation(() -> {

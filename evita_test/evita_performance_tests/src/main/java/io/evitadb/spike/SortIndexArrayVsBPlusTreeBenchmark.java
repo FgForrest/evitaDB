@@ -29,6 +29,8 @@ import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
 import io.evitadb.index.invertedIndex.ValueToRecord;
 import io.evitadb.index.invertedIndex.ValueToRecordBitmap;
 import io.evitadb.index.invertedIndex.ValueToRecordPrimitive;
+import io.evitadb.roaringbitmap.IntIterator;
+import org.openjdk.jmh.Main;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -129,7 +131,7 @@ import java.util.function.Function;
 public class SortIndexArrayVsBPlusTreeBenchmark {
 
 	public static void main(String[] args) throws Exception {
-		org.openjdk.jmh.Main.main(args);
+		Main.main(args);
 	}
 
 	/* =========================================================================================== */
@@ -232,7 +234,7 @@ public class SortIndexArrayVsBPlusTreeBenchmark {
 			final PersistentRoaringBitmap matched = PersistentRoaringBitmap.and(
 				queryResult, RoaringBitmapBackedBitmap.getRoaringBitmap(bucket.getRecordIds())
 			);
-			final io.evitadb.roaringbitmap.IntIterator it = matched.getIntIterator();
+			final IntIterator it = matched.getIntIterator();
 			while (it.hasNext()) {
 				bh.consume(it.next());
 			}
@@ -245,12 +247,12 @@ public class SortIndexArrayVsBPlusTreeBenchmark {
 		final int[] sortedRecordIds = state.sortedRecordIds;
 		// build the position mask for the query-result records (the getMask step)
 		final PersistentRoaringBitmap positions = new PersistentRoaringBitmap();
-		final io.evitadb.roaringbitmap.IntIterator queryIt = state.queryResult.getIntIterator();
+		final IntIterator queryIt = state.queryResult.getIntIterator();
 		while (queryIt.hasNext()) {
 			positions.add(recordPositions[queryIt.next()]);
 		}
 		// resolve positions back to record ids in ascending sorted order (the fetchSlice step)
-		final io.evitadb.roaringbitmap.IntIterator posIt = positions.getIntIterator();
+		final IntIterator posIt = positions.getIntIterator();
 		while (posIt.hasNext()) {
 			bh.consume(sortedRecordIds[posIt.next()]);
 		}
