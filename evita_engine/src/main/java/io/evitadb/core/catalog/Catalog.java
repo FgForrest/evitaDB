@@ -5273,9 +5273,7 @@ public final class Catalog
 	 * Plans the bindings of an entity schema update, checks their effective namespaces when requested, hands the
 	 * finished pending schema to `checkAndInstallPendingSchema` and only then installs the bindings of the other
 	 * collections. A refusal in planning, in the namespace check or in the callback leaves the other collections
-	 * untouched.
-	 * A warm-up normalization refusal after planning a rebind of another collection bars publication and causes a
-	 * reload of the last published version.
+	 * untouched. The normalization descriptions are validated before any schema or binding is installed.
 	 *
 	 * @param pendingSchema the candidate for the collection being updated
 	 * @param addressedReferences reference names addressed by the change, keyed by owner entity type
@@ -5306,26 +5304,7 @@ public final class Catalog
 				break;
 			}
 		}
-		try {
-			getAnalysisStepRegistry().validateNormalizationDescriptions(finishedPendingSchema);
-		} catch (InvalidSchemaMutationException refusal) {
-			if (getCatalogState() == CatalogState.WARMING_UP && !Transaction.isTransactionAvailable() &&
-				rebindings.stream().anyMatch(rebind -> rebind.proposedSchema() != pendingSchema)) {
-				try {
-					if (recordUnpublishableCause(refusal)) {
-						log.error(
-							"Catalog `{}` will be deactivated because a warm-up schema update for `{}` was refused " +
-								"during normalization validation after planning changes to dependent reflections. " +
-								"Activating the catalog again loads the last published version.",
-							getName(), pendingType, refusal
-						);
-					}
-				} catch (RuntimeException | Error schedulingFailure) {
-					attachSuppressed(refusal, schedulingFailure);
-				}
-			}
-			throw refusal;
-		}
+		getAnalysisStepRegistry().validateNormalizationDescriptions(finishedPendingSchema);
 		checkAndInstallPendingSchema.accept(finishedPendingSchema);
 		installReflectedReferenceBindings(rebindings, pendingSchema);
 	}

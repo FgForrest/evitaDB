@@ -118,6 +118,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -184,48 +185,32 @@ class NormalizationAfterWarmUpSchemaRefusalTest implements EvitaTestSupport {
 			});
 		}
 
-		/** A normalization refusal after planning a dependent rebind reloads the published schema. */
+		/** Once the batch has exchanged a schema, the same refusal requires a reload from the bootstrap. */
 		@Test
-		@DisplayName("should reload the published schema after refusing a prospective reflected reference")
-		void shouldDeactivateAfterReflectedRebinding() {
-			evita.updateCatalog(TEST_CATALOG, session -> {
-				session.defineEntitySchema(CATEGORY).withReflectedReferenceToEntity(
-					"products", PRODUCT, "categories", reference -> reference.withAttributesInheritedExcept()
-				).updateVia(session);
-				session.defineEntitySchema(PRODUCT)
-					.withAttribute("unrelated", String.class, attribute -> attribute.nullable())
-					.withReferenceToEntity("categories", CATEGORY, Cardinality.ZERO_OR_MORE,
-						reference -> reference.indexedForFilteringAndPartitioning()
-							.withAttribute("code", String.class,
-								attribute -> attribute.filterable().normalized(trim())))
-					.updateVia(session);
-			});
+		@DisplayName("Reloads the published schemas when reflected rebind preflight is refused after an exchange")
+		void shouldDeactivateAfterLateReflectedRebindPreflightRefusal() {
+			publishReflectedNormalizationSchemas();
 			final Catalog original = catalog();
 			final InvalidSchemaMutationException failure = assertRefusalRaisesTheBarrier(
 				evita, TEST_CATALOG, InvalidSchemaMutationException.class,
 				() -> evita.updateCatalog(TEST_CATALOG, session -> {
-					session.updateCatalogSchema(new ModifyEntitySchemaMutation(PRODUCT,
-						new ModifyReferenceAttributeSchemaMutation(
-							"categories", new SetAttributeSchemaNormalizedMutation("code", lowercase())
+					session.updateCatalogSchema(
+						new ModifyEntitySchemaMutation(
+							PRODUCT, new ModifyAttributeSchemaDescriptionMutation("unrelated", "Accepted first")
 						),
-						new SetAttributeSchemaNormalizedMutation("unrelated", normalizingStep("not-installed"))
-					));
+						refusedReflectedNormalization()
+					);
 				})
 			);
 			assertTrue(failure.getMessage().contains("not-installed"));
 			assertBarrierCause(original, failure);
 			activateWithConflictRetry(evita, TEST_CATALOG);
-			evita.updateCatalog(TEST_CATALOG, session -> {
-				assertEquals(List.of(trim()), session.getEntitySchemaOrThrowException(PRODUCT)
-					.getReference("categories").orElseThrow().getAttribute("code").orElseThrow().getNormalization());
-				assertEquals(List.of(trim()), session.getEntitySchemaOrThrowException(CATEGORY)
-					.getReference("products").orElseThrow().getAttribute("code").orElseThrow().getNormalization());
-				session.createNewEntity(CATEGORY, 1).upsertVia(session);
-				session.createNewEntity(PRODUCT, 1)
-					.setReference("categories", 1, reference -> reference.setAttribute("code", " MiXeD "))
-					.upsertVia(session);
-				assertTrue(matchesReflectedCode(session, "MiXeD"));
-				assertFalse(matchesReflectedCode(session, "mixed"));
+			assertNotSame(original, catalog());
+			assertEquals(WARMING_UP, evita.getCatalogState(TEST_CATALOG).orElseThrow());
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				assertOriginalReflectedNormalizations(session);
+				assertNull(session.getEntitySchemaOrThrowException(PRODUCT)
+					.getAttribute("unrelated").orElseThrow().getDescription());
 			});
 		}
 
@@ -504,6 +489,33 @@ class NormalizationAfterWarmUpSchemaRefusalTest implements EvitaTestSupport {
 	@Nested
 	@DisplayName("Recoverable refusals")
 	class RecoverableRefusal {
+
+		/** A normalization refusal during preflight leaves the warm-up catalog writable. */
+		@Test
+		@DisplayName("Keeps the warm-up catalog active after a prospective reflected rebind is refused")
+		void shouldStayPublishableAfterReflectedRebindPreflightRefusal() {
+			publishReflectedNormalizationSchemas();
+			final Catalog original = catalog();
+			final InvalidSchemaMutationException failure = assertThrows(
+				InvalidSchemaMutationException.class,
+				() -> evita.updateCatalog(TEST_CATALOG, session -> {
+					session.updateCatalogSchema(refusedReflectedNormalization());
+				})
+			);
+			assertTrue(failure.getMessage().contains("not-installed"));
+			assertSame(original, catalog());
+			assertEquals(WARMING_UP, evita.getCatalogState(TEST_CATALOG).orElseThrow());
+			assertTrue(original.isPublishable());
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				assertOriginalReflectedNormalizations(session);
+				session.createNewEntity(CATEGORY, 1).upsertVia(session);
+				session.createNewEntity(PRODUCT, 1)
+					.setReference("categories", 1, reference -> reference.setAttribute("code", " MiXeD "))
+					.upsertVia(session);
+				assertTrue(matchesReflectedCode(session, "MiXeD"));
+				assertFalse(matchesReflectedCode(session, "mixed"));
+			});
+		}
 
 		/** The dry run must refuse before applying even an earlier valid mutation. */
 		@Test
@@ -963,6 +975,41 @@ class NormalizationAfterWarmUpSchemaRefusalTest implements EvitaTestSupport {
 			assertTrue(matchesAttribute(session, type, "code", PRODUCT.equals(type) ? "MiXeD" : " MiXeD "));
 			assertFalse(matchesAttribute(session, type, "code", "mixed"));
 		}
+	}
+
+	/** Publishes a source reference and an indexed reflection that inherits its normalization. */
+	private void publishReflectedNormalizationSchemas() {
+		evita.updateCatalog(TEST_CATALOG, session -> {
+			session.defineEntitySchema(CATEGORY).withReflectedReferenceToEntity(
+				"products", PRODUCT, "categories", reference -> reference.withAttributesInheritedExcept()
+			).updateVia(session);
+			session.defineEntitySchema(PRODUCT)
+				.withAttribute("unrelated", String.class, attribute -> attribute.nullable())
+				.withReferenceToEntity("categories", CATEGORY, Cardinality.ZERO_OR_MORE,
+					reference -> reference.indexedForFilteringAndPartitioning()
+						.withAttribute("code", String.class,
+							attribute -> attribute.filterable().normalized(trim())))
+				.updateVia(session);
+		});
+	}
+
+	/** Requests a dependent normalization change alongside an unavailable normalizer. */
+	@Nonnull
+	private ModifyEntitySchemaMutation refusedReflectedNormalization() {
+		return new ModifyEntitySchemaMutation(PRODUCT,
+			new ModifyReferenceAttributeSchemaMutation(
+				"categories", new SetAttributeSchemaNormalizedMutation("code", lowercase())
+			),
+			new SetAttributeSchemaNormalizedMutation("unrelated", normalizingStep("not-installed"))
+		);
+	}
+
+	/** Checks the normalization on both the source reference and its dependent reflection. */
+	private void assertOriginalReflectedNormalizations(@Nonnull EvitaSessionContract session) {
+		assertEquals(List.of(trim()), session.getEntitySchemaOrThrowException(PRODUCT)
+			.getReference("categories").orElseThrow().getAttribute("code").orElseThrow().getNormalization());
+		assertEquals(List.of(trim()), session.getEntitySchemaOrThrowException(CATEGORY)
+			.getReference("products").orElseThrow().getAttribute("code").orElseThrow().getNormalization());
 	}
 
 	/** Checks an inherited reference attribute through the reflecting collection's query index. */
