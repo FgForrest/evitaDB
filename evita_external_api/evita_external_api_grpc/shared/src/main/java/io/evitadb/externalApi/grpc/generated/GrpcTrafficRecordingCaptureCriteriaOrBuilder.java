@@ -54,7 +54,9 @@ public interface GrpcTrafficRecordingCaptureCriteriaOrBuilder extends
 
   /**
    * <pre>
-   * The lower time bound (inclusive) for returned traffic records. If unset, no time-based lower bound is applied.
+   * The time bound (inclusive) the reading starts from. Records created at this moment or later are returned, including
+   * those of a session opened earlier. `GetTrafficRecordingHistoryListReversed` reads backwards, so it returns records
+   * created at this moment or earlier. If unset, no time-based bound is applied.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcOffsetDateTime since = 2;</code>
@@ -63,7 +65,9 @@ public interface GrpcTrafficRecordingCaptureCriteriaOrBuilder extends
   boolean hasSince();
   /**
    * <pre>
-   * The lower time bound (inclusive) for returned traffic records. If unset, no time-based lower bound is applied.
+   * The time bound (inclusive) the reading starts from. Records created at this moment or later are returned, including
+   * those of a session opened earlier. `GetTrafficRecordingHistoryListReversed` reads backwards, so it returns records
+   * created at this moment or earlier. If unset, no time-based bound is applied.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcOffsetDateTime since = 2;</code>
@@ -72,7 +76,9 @@ public interface GrpcTrafficRecordingCaptureCriteriaOrBuilder extends
   io.evitadb.externalApi.grpc.generated.GrpcOffsetDateTime getSince();
   /**
    * <pre>
-   * The lower time bound (inclusive) for returned traffic records. If unset, no time-based lower bound is applied.
+   * The time bound (inclusive) the reading starts from. Records created at this moment or later are returned, including
+   * those of a session opened earlier. `GetTrafficRecordingHistoryListReversed` reads backwards, so it returns records
+   * created at this moment or earlier. If unset, no time-based bound is applied.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcOffsetDateTime since = 2;</code>
@@ -300,8 +306,9 @@ public interface GrpcTrafficRecordingCaptureCriteriaOrBuilder extends
 
   /**
    * <pre>
-   * The client labels the traffic recording must have (both name and value must match). If empty, no label filter
-   * is applied.
+   * The client labels the traffic recording must have (both name and value must match). A value is written in the
+   * format the server returns label values in, i.e. a text and a UUID are enclosed in single quotes; a text is
+   * accepted without the quotes as well. If empty, no label filter is applied.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcQueryLabel labels = 9;</code>
@@ -310,8 +317,9 @@ public interface GrpcTrafficRecordingCaptureCriteriaOrBuilder extends
       getLabelsList();
   /**
    * <pre>
-   * The client labels the traffic recording must have (both name and value must match). If empty, no label filter
-   * is applied.
+   * The client labels the traffic recording must have (both name and value must match). A value is written in the
+   * format the server returns label values in, i.e. a text and a UUID are enclosed in single quotes; a text is
+   * accepted without the quotes as well. If empty, no label filter is applied.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcQueryLabel labels = 9;</code>
@@ -319,8 +327,9 @@ public interface GrpcTrafficRecordingCaptureCriteriaOrBuilder extends
   io.evitadb.externalApi.grpc.generated.GrpcQueryLabel getLabels(int index);
   /**
    * <pre>
-   * The client labels the traffic recording must have (both name and value must match). If empty, no label filter
-   * is applied.
+   * The client labels the traffic recording must have (both name and value must match). A value is written in the
+   * format the server returns label values in, i.e. a text and a UUID are enclosed in single quotes; a text is
+   * accepted without the quotes as well. If empty, no label filter is applied.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcQueryLabel labels = 9;</code>
@@ -328,8 +337,9 @@ public interface GrpcTrafficRecordingCaptureCriteriaOrBuilder extends
   int getLabelsCount();
   /**
    * <pre>
-   * The client labels the traffic recording must have (both name and value must match). If empty, no label filter
-   * is applied.
+   * The client labels the traffic recording must have (both name and value must match). A value is written in the
+   * format the server returns label values in, i.e. a text and a UUID are enclosed in single quotes; a text is
+   * accepted without the quotes as well. If empty, no label filter is applied.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcQueryLabel labels = 9;</code>
@@ -338,8 +348,9 @@ public interface GrpcTrafficRecordingCaptureCriteriaOrBuilder extends
       getLabelsOrBuilderList();
   /**
    * <pre>
-   * The client labels the traffic recording must have (both name and value must match). If empty, no label filter
-   * is applied.
+   * The client labels the traffic recording must have (both name and value must match). A value is written in the
+   * format the server returns label values in, i.e. a text and a UUID are enclosed in single quotes; a text is
+   * accepted without the quotes as well. If empty, no label filter is applied.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcQueryLabel labels = 9;</code>

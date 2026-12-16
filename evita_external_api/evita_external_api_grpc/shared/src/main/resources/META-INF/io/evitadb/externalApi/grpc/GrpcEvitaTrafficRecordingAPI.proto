@@ -127,8 +127,8 @@ service GrpcEvitaTrafficRecordingService {
   // traffic records within the session are ordered from the newest to the oldest.
   rpc GetTrafficRecordingHistoryListReversed(GetTrafficHistoryListRequest) returns (GetTrafficHistoryListResponse);
   // Procedure that returns stream of all past traffic records that match the request criteria.
-  // Order of the returned records is from the newest sessions to the oldest,
-  // traffic records within the session are ordered from the newest to the oldest.
+  // Order of the returned records is from the oldest sessions to the newest,
+  // traffic records within the session are ordered from the oldest to the newest.
   rpc GetTrafficRecordingHistory(GetTrafficHistoryRequest) returns (stream GetTrafficHistoryResponse);
   // Procedure returns a list of top unique labels names ordered by cardinality of their values present in the traffic recording.
   rpc GetTrafficRecordingLabelsNamesOrderedByCardinality(GetTrafficRecordingLabelNamesRequest) returns (GetTrafficRecordingLabelNamesResponse);

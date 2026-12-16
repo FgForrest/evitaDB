@@ -623,17 +623,14 @@ public final class Evita implements EvitaContract {
 		// path as runtime mutations and is observable through CDC.
 		drainPendingCatalogInventoryDivergence(enginePersistenceService.getPendingCatalogInventoryDivergence());
 
-		// Spawn catalog load futures from the POST-divergence active catalogs — names that became
-		// MISSING above are no longer in the active list and must NOT be loaded.
+		// Load the active catalogs with the mutability recorded after WAL replay and inventory reconciliation.
 		final ExpandedEngineState postDivergence = this.engineState.get();
 		//noinspection unchecked
 		this.initialLoadCatalogFutures = new AtomicReference<>(
 			Arrays.stream(postDivergence.engineState().activeCatalogs())
 			      .map(catalogName -> this.loadCatalogInternal(
 				      catalogName,
-				      ArrayUtils.computeInsertPositionOfObjInOrderedArray(
-					      catalogName, postDivergence.engineState().readOnlyCatalogs()
-				      ).alreadyPresent()
+				      postDivergence.isReadOnly(catalogName)
 			      ))
 			      .toArray(ProgressingFuture[]::new)
 		);

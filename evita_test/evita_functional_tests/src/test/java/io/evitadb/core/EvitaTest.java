@@ -107,6 +107,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -1280,6 +1281,38 @@ class EvitaTest implements EvitaTestSupport {
 
 		// Clean up
 		this.evita.deleteCatalogIfExists(testCatalogName);
+	}
+
+	@Nested
+	@DisplayName("Inactive catalog mutability")
+	class InactiveCatalogMutability {
+
+		/**
+		 * Exercises both mutability changes while the catalog is unloaded, including a restart before activation.
+		 */
+		@Test
+		@DisplayName("should apply the stored mutability when an inactive catalog is activated")
+		void shouldApplyStoredMutabilityWhenInactiveCatalogIsActivated() {
+			final String catalogName = "inactiveMutability";
+			EvitaTest.this.evita.defineCatalog(catalogName);
+			EvitaTest.this.evita.makeCatalogAlive(catalogName);
+			EvitaTest.this.evita.deactivateCatalog(catalogName);
+			EvitaTest.this.evita.makeCatalogImmutable(catalogName);
+			assertEquals(CatalogState.INACTIVE, EvitaTest.this.evita.getCatalogState(catalogName).orElseThrow());
+
+			EvitaTest.this.evita.close();
+			EvitaTest.this.evita = new Evita(EvitaTest.this.getEvitaConfiguration());
+			EvitaTest.this.evita.waitUntilFullyInitialized();
+			EvitaTest.this.evita.activateCatalog(catalogName);
+			assertThrows(ReadOnlyException.class, () -> EvitaTest.this.evita.createReadWriteSession(catalogName));
+
+			EvitaTest.this.evita.deactivateCatalog(catalogName);
+			EvitaTest.this.evita.makeCatalogMutable(catalogName);
+			EvitaTest.this.evita.activateCatalog(catalogName);
+			try (final EvitaSessionContract session = EvitaTest.this.evita.createReadWriteSession(catalogName)) {
+				session.defineEntitySchema(Entities.PRODUCT).updateVia(session);
+			}
+		}
 	}
 
 	/**

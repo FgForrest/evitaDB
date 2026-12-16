@@ -131,14 +131,12 @@ import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
 import java.util.function.LongPredicate;
 import java.util.function.UnaryOperator;
-import java.util.stream.BaseStream;
 import java.util.stream.Stream;
 
 import static io.evitadb.api.query.QueryConstraints.head;
@@ -2141,7 +2139,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 	}
 
 	/**
-	 * Method returns current transaction id if any is opened.
+	 * Method returns current transaction id if any is opened, and whether that transaction can only be rolled back.
 	 *
 	 * @param request          empty request
 	 * @param responseObserver observer on which errors might be thrown and result returned
@@ -2157,6 +2155,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 				responseObserver.onNext(
 					builder
 						.setCatalogVersion(session.getCatalogVersion())
+						.setRollbackOnly(session.isRollbackOnly())
 						.build()
 				);
 				responseObserver.onCompleted();
@@ -2429,6 +2428,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 	 *
 	 * @param request                request containing the criteria
 	 * @param responseObserver       observer on which errors might be thrown and result returned
+	 * @param methodName             name of the history RPC being served
 	 * @param mutationsHistoryStream direction-resolved session method to open the capture stream with
 	 */
 	private void streamMutationsHistory(
@@ -2440,39 +2440,29 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 		final ServerCallStreamObserver<GetMutationsHistoryResponse> serverCallStreamObserver =
 			(ServerCallStreamObserver<GetMutationsHistoryResponse>) responseObserver;
 
-		final AtomicReference<Stream<ChangeCatalogCapture>> mutationsHistoryStreamRef = new AtomicReference<>();
-
-		// the gate paces the loop below to the client's consumption rate; it owns the call's cancel
-		// handler (gRPC keeps only the last one registered), so the stream cleanup that used to be
-		// registered here is handed to it. Both must happen synchronously, before this method returns.
+		// Cancellation wakes the worker. The worker closes the stream after it stops reading the WAL.
 		final GrpcOutboundGate outboundGate = GrpcOutboundGate.attach(
 			serverCallStreamObserver,
-			// the caller's own RPC name - this helper backs both the forward and the reversed variant,
-			// and a stall must name the one the client actually invoked
 			methodName,
-			// avoid returning error when client cancels the stream
-			() -> {
-				log.info("Client cancelled the mutation history request.");
-				ofNullable(mutationsHistoryStreamRef.get())
-					.ifPresent(BaseStream::close);
-			},
+			() -> log.info("Client cancelled the mutation history request."),
 			this.streamingRequestTimeoutInMillis
 		);
 
 		executeWithClientContext(
 			session -> {
+				if (outboundGate.isTransportGone()) {
+					return;
+				}
 				try (
 					final Stream<ChangeCatalogCapture> capturedMutations = mutationsHistoryStream.apply(
 						session, ChangeCaptureConverter.toChangeCaptureRequest(request)
 					)
 				) {
-					mutationsHistoryStreamRef.set(capturedMutations);
-
 					// pulled through an iterator rather than `forEach` so the loop can stop early when
 					// the client disappears - the captures are produced lazily, so abandoning it here
 					// also stops the underlying WAL reads
 					final Iterator<ChangeCatalogCapture> captureIterator = capturedMutations.iterator();
-					while (captureIterator.hasNext()) {
+					while (!outboundGate.isTransportGone() && captureIterator.hasNext()) {
 						if (!outboundGate.awaitWritable()) {
 							log.debug("Client of `{}` disconnected, abandoning stream.", methodName);
 							return;
@@ -2487,6 +2477,9 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						// see `GrpcOutboundGate#grantNextMessageWindow`
 						responseObserver.onNext(builder.build());
 					}
+				}
+				if (outboundGate.isTransportGone()) {
+					return;
 				}
 				// the final capture's window is the only one still standing - give the half-close a
 				// full budget of its own
