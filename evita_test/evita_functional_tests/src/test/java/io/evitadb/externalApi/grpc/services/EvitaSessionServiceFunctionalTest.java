@@ -1838,6 +1838,26 @@ class EvitaSessionServiceFunctionalTest {
 		));
 	}
 
+	/**
+	 * Checks that the state of the transaction tells a session that commits from one that can only roll back.
+	 *
+	 * @param dryRun        whether the session is opened for a dry run, which never commits
+	 * @param clientBuilder the builder for clients connected to the server
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = {false, true})
+	@UseDataSet(GRPC_THOUSAND_PRODUCTS)
+	@DisplayName("Reports whether the transaction can only be rolled back")
+	void shouldReportRollbackOnlyTransaction(boolean dryRun, @Nonnull GrpcClientBuilder clientBuilder) {
+		final EvitaSessionServiceGrpc.EvitaSessionServiceBlockingStub service =
+			clientBuilder.build(EvitaSessionServiceGrpc.EvitaSessionServiceBlockingStub.class);
+		SessionInitializer.setSession(clientBuilder, GrpcSessionType.READ_WRITE, dryRun);
+
+		final GrpcTransactionResponse transaction = service.getTransactionId(Empty.getDefaultInstance());
+		assertTrue(transaction.hasTransactionId());
+		assertEquals(dryRun, transaction.getRollbackOnly());
+	}
+
 	@Test
 	@UseDataSet(GRPC_THOUSAND_PRODUCTS)
 	@DisplayName("Should not be able to mutate entity with read-only session")

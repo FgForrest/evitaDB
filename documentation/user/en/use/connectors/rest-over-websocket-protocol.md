@@ -10,7 +10,7 @@ It is based on the [GraphQL Transport WS protocol](https://github.com/enisdenjo/
 
 ## Communication
 
-The WebSocket sub-protocol for this specification is: `rest-transport-ws`.
+Use the `rest-transport-ws` subprotocol and include an `Origin` header matching the server's HTTP(S) origin in the handshake.
 
 Messages are represented through the JSON structure and are stringified before being sent over the network. They are bidirectional, meaning both the server and the client must conform to the specified message structure.
 

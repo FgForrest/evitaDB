@@ -31,10 +31,10 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import io.evitadb.api.requestResponse.data.PriceContract;
+import io.evitadb.dataType.ChainableType;
 import io.evitadb.dataType.ComplexDataObject;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.EvitaDataTypes;
-import io.evitadb.dataType.Predecessor;
 import io.evitadb.dataType.Range;
 import io.evitadb.dataType.data.ComplexDataObjectToJsonConverter;
 import io.evitadb.dataType.expression.ExpressionNode;
@@ -147,7 +147,9 @@ public class ObjectJsonSerializer {
 		if (value instanceof ComplexDataObject complexDataObject) return serialize(complexDataObject);
 		if (value instanceof Range<?> range) return serialize(range);
 		if (value instanceof UUID uuid) return this.jsonNodeFactory.textNode(serialize(uuid));
-		if (value instanceof Predecessor predecessor) return this.jsonNodeFactory.numberNode(serialize(predecessor));
+		if (value instanceof ChainableType predecessor) {
+			return this.jsonNodeFactory.numberNode(predecessor.predecessorPk());
+		}
 		if (value instanceof PriceContract price) return serialize(price);
 		if (value instanceof ExpressionNode expression) return this.jsonNodeFactory.textNode(serialize(expression));
 		if (value instanceof Path path) return this.jsonNodeFactory.textNode(serialize(path));
@@ -283,10 +285,6 @@ public class ObjectJsonSerializer {
 		rangeNode.add(range.getPreciseFrom() != null ? serializeObject(range.getPreciseFrom()) : this.jsonNodeFactory.nullNode());
 		rangeNode.add(range.getPreciseTo() != null ? serializeObject(range.getPreciseTo()) : this.jsonNodeFactory.nullNode());
 		return rangeNode;
-	}
-
-	private int serialize(@Nonnull Predecessor predecessor) {
-		return predecessor.predecessorPk();
 	}
 
 	private JsonNode serialize(@Nonnull PriceContract price) {

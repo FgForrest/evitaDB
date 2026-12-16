@@ -28,10 +28,11 @@ import com.carrotsearch.hppc.ObjectIntHashMap;
 import com.carrotsearch.hppc.ObjectIntMap;
 import com.carrotsearch.hppc.cursors.ObjectIntCursor;
 import io.evitadb.api.requestResponse.trafficRecording.Label;
-import io.evitadb.api.requestResponse.trafficRecording.QueryContainer;
+import io.evitadb.api.requestResponse.trafficRecording.SessionCloseContainer;
 import io.evitadb.api.requestResponse.trafficRecording.SessionStartContainer;
 import io.evitadb.api.requestResponse.trafficRecording.TrafficRecording;
 import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingCaptureRequest;
+import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingWithLabels;
 import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingCaptureRequest.TrafficRecordingType;
 import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
 import io.evitadb.core.transaction.memory.TransactionalLayerProducer;
@@ -53,6 +54,7 @@ import javax.annotation.Nullable;
 import java.io.Serial;
 import java.io.Serializable;
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.function.BiConsumer;
 import java.util.function.UnaryOperator;
@@ -80,6 +82,7 @@ public class TrafficRecordingIndex implements
 	private final TransactionalMap<Long, SessionDescriptor> sessionUuidIndex;
 	private final TransactionalObjectBPlusTree<Long, Long> sessionSequenceOrderIndex;
 	private final TransactionalObjectBPlusTree<SessionCreation, Long> sessionCreationIndex;
+	private final TransactionalObjectBPlusTree<SessionCreation, Long> sessionEndIndex;
 	private final TransactionalObjectBPlusTree<SessionValue, Long> sessionDurationIndex;
 	private final TransactionalObjectBPlusTree<SessionValue, Long> sessionBytesFetchedIndex;
 	private final TransactionalObjectBPlusTree<Label, TransactionalObjectBPlusTree<Long, Long>> labelIndex;
@@ -131,6 +134,7 @@ public class TrafficRecordingIndex implements
 		this.sessionUuidIndex = new TransactionalMap<>(CollectionUtils.createHashMap(1_024));
 		this.sessionSequenceOrderIndex = new TransactionalObjectBPlusTree<>(Long.class, Long.class);
 		this.sessionCreationIndex = new TransactionalObjectBPlusTree<>(SessionCreation.class, Long.class);
+		this.sessionEndIndex = new TransactionalObjectBPlusTree<>(SessionCreation.class, Long.class);
 		this.sessionDurationIndex = new TransactionalObjectBPlusTree<>(SessionValue.class, Long.class);
 		this.sessionBytesFetchedIndex = new TransactionalObjectBPlusTree<>(SessionValue.class, Long.class);
 		//noinspection unchecked,rawtypes
@@ -158,6 +162,7 @@ public class TrafficRecordingIndex implements
 		@Nonnull Map<Long, SessionDescriptor> sessionUuidIndex,
 		@Nonnull TransactionalObjectBPlusTree<Long, Long> sessionSequenceOrderIndex,
 		@Nonnull TransactionalObjectBPlusTree<SessionCreation, Long> sessionCreationIndex,
+		@Nonnull TransactionalObjectBPlusTree<SessionCreation, Long> sessionEndIndex,
 		@Nonnull TransactionalObjectBPlusTree<SessionValue, Long> sessionDurationIndex,
 		@Nonnull TransactionalObjectBPlusTree<SessionValue, Long> sessionBytesFetchedIndex,
 		@Nonnull TransactionalObjectBPlusTree<Label, TransactionalObjectBPlusTree<Long, Long>> labelIndex,
@@ -169,6 +174,7 @@ public class TrafficRecordingIndex implements
 		this.sessionUuidIndex = new TransactionalMap<>(sessionUuidIndex);
 		this.sessionSequenceOrderIndex = sessionSequenceOrderIndex;
 		this.sessionCreationIndex = sessionCreationIndex;
+		this.sessionEndIndex = sessionEndIndex;
 		this.sessionDurationIndex = sessionDurationIndex;
 		this.sessionBytesFetchedIndex = sessionBytesFetchedIndex;
 		this.labelIndex = labelIndex;
@@ -231,6 +237,9 @@ public class TrafficRecordingIndex implements
 			);
 			this.sessionSequenceOrderIndex.insert(sessionSequenceOrder, sessionSequenceOrder);
 			this.sessionCreationIndex.insert(new SessionCreation(created, sessionSequenceOrder), sessionSequenceOrder);
+			this.sessionEndIndex.insert(
+				new SessionCreation(endOfSession(created, durationInMillis), sessionSequenceOrder), sessionSequenceOrder
+			);
 			this.sessionDurationIndex.insert(
 				new SessionValue(durationInMillis, sessionSequenceOrder), sessionSequenceOrder
 			);
@@ -274,26 +283,26 @@ public class TrafficRecordingIndex implements
 	 * @param recording            the traffic recording to be indexed
 	 */
 	public void indexRecording(long sessionSequenceOrder, @Nonnull TrafficRecording recording) {
+		final SessionDescriptor sessionDescriptor;
 		if (recording instanceof SessionStartContainer ssc) {
 			this.sessionIdIndex.put(ssc.sessionId(), sessionSequenceOrder);
-			final Set<TrafficRecordingType> recordingTypes = EnumSet.noneOf(TrafficRecordingType.class);
-			recordingTypes.add(TrafficRecordingType.SESSION_START);
-
-			this.sessionUuidIndex.put(
+			sessionDescriptor = new SessionDescriptor(
 				sessionSequenceOrder,
-				new SessionDescriptor(
-					sessionSequenceOrder,
-					ssc.sessionId(),
-					ssc.created(),
-					ssc.durationInMilliseconds(),
-					ssc.ioFetchedSizeBytes(),
-					recordingTypes,
-					CollectionUtils.createHashSet(16)
-				)
+				ssc.sessionId(),
+				ssc.created(),
+				ssc.durationInMilliseconds(),
+				ssc.ioFetchedSizeBytes(),
+				EnumSet.noneOf(TrafficRecordingType.class),
+				CollectionUtils.createHashSet(16)
 			);
+			this.sessionUuidIndex.put(sessionSequenceOrder, sessionDescriptor);
 			this.sessionSequenceOrderIndex.insert(sessionSequenceOrder, sessionSequenceOrder);
 			this.sessionCreationIndex.insert(
 				new SessionCreation(ssc.created(), sessionSequenceOrder), sessionSequenceOrder
+			);
+			this.sessionEndIndex.insert(
+				new SessionCreation(endOfSession(ssc.created(), ssc.durationInMilliseconds()), sessionSequenceOrder),
+				sessionSequenceOrder
 			);
 			this.sessionDurationIndex.insert(
 				new SessionValue(ssc.durationInMilliseconds(), sessionSequenceOrder), sessionSequenceOrder
@@ -302,9 +311,9 @@ public class TrafficRecordingIndex implements
 				new SessionValue(ssc.ioFetchedSizeBytes(), sessionSequenceOrder), sessionSequenceOrder
 			);
 		} else {
-			final SessionDescriptor sessionDescriptor = this.sessionUuidIndex.get(sessionSequenceOrder);
-			indexRecording(recording, sessionDescriptor);
+			sessionDescriptor = this.sessionUuidIndex.get(sessionSequenceOrder);
 		}
+		indexRecording(recording, sessionDescriptor);
 	}
 
 	/**
@@ -321,7 +330,7 @@ public class TrafficRecordingIndex implements
 		final List<PersistentLongRoaringBitmap> streams = Stream.of(
 				Stream.of(
 						request.sinceSessionSequenceId() == null ? null : this.sessionSequenceOrderIndex.greaterOrEqualValueIterator(request.sinceSessionSequenceId()),
-						request.since() == null ? null : this.sessionCreationIndex.greaterOrEqualValueIterator(
+						request.since() == null ? null : this.sessionEndIndex.greaterOrEqualValueIterator(
 							new SessionCreation(request.since(), Long.MIN_VALUE)
 						),
 						request.longerThan() == null ? null : this.sessionDurationIndex.greaterOrEqualValueIterator(
@@ -430,6 +439,7 @@ public class TrafficRecordingIndex implements
 		this.sessionUuidIndex.removeLayer(transactionalLayer);
 		this.sessionSequenceOrderIndex.removeLayer(transactionalLayer);
 		this.sessionCreationIndex.removeLayer(transactionalLayer);
+		this.sessionEndIndex.removeLayer(transactionalLayer);
 		this.sessionDurationIndex.removeLayer(transactionalLayer);
 		this.sessionBytesFetchedIndex.removeLayer(transactionalLayer);
 		this.labelIndex.removeLayer(transactionalLayer);
@@ -446,6 +456,7 @@ public class TrafficRecordingIndex implements
 			transactionalLayer.getStateCopyWithCommittedChanges(this.sessionUuidIndex),
 			transactionalLayer.getStateCopyWithCommittedChanges(this.sessionSequenceOrderIndex),
 			transactionalLayer.getStateCopyWithCommittedChanges(this.sessionCreationIndex),
+			transactionalLayer.getStateCopyWithCommittedChanges(this.sessionEndIndex),
 			transactionalLayer.getStateCopyWithCommittedChanges(this.sessionDurationIndex),
 			transactionalLayer.getStateCopyWithCommittedChanges(this.sessionBytesFetchedIndex),
 			transactionalLayer.getStateCopyWithCommittedChanges(this.labelIndex),
@@ -489,27 +500,19 @@ public class TrafficRecordingIndex implements
 	}
 
 	/**
-	 * Retrieves a stream of label values that match the given name and start with the specified prefix,
-	 * ordered by their cardinality.
+	 * Returns the formatted values of a label, ordered by the number of sessions that recorded each value.
 	 *
-	 * @param nameEquals        the exact name of the label to filter by, must not be null
-	 * @param valueStartingWith the prefix that the label values should start with, must not be null
-	 * @return a stream of label values that match the criteria, ordered by their cardinality, never null
+	 * @param nameEquals the exact label name
+	 * @param valueStartingWith prefix of the value, with or without the opening quote, or null for all values
+	 * @param limit maximum number of returned values
+	 * @return matching label values in cardinality order
 	 */
 	@Nonnull
 	public Collection<String> getLabelValuesOrderedByCardinality(@Nonnull String nameEquals, @Nullable String valueStartingWith, int limit) {
-		final Iterator<Entry<Label, TransactionalObjectBPlusTree<Long, Long>>> it = this.stringLabelIndex.greaterOrEqualEntryIterator(new Label(nameEquals, valueStartingWith));
 		final ObjectIntMap<String> cardinalities = new ObjectIntHashMap<>(256);
-		while (it.hasNext()) {
-			final Entry<Label, TransactionalObjectBPlusTree<Long, Long>> entry = it.next();
-			final Label nextLabel = entry.key();
-			final String valueAsString = (String) Objects.requireNonNull(nextLabel.value());
-			if (nextLabel.name().equals(nameEquals) && (valueStartingWith == null || valueAsString.startsWith(valueStartingWith))) {
-				final int labelCardinality = entry.value().size();
-				cardinalities.putOrAdd(valueAsString, labelCardinality, labelCardinality);
-			} else {
-				break;
-			}
+		collectLabelValues(nameEquals, valueStartingWith, cardinalities);
+		if (valueStartingWith != null && !valueStartingWith.isEmpty() && !valueStartingWith.startsWith("'")) {
+			collectLabelValues(nameEquals, "'" + valueStartingWith, cardinalities);
 		}
 		final List<LabelWithCardinality> labels = new ArrayList<>(cardinalities.size());
 		for (ObjectIntCursor<String> cardinality : cardinalities) {
@@ -525,13 +528,36 @@ public class TrafficRecordingIndex implements
 	}
 
 	/**
+	 * Collects one contiguous range of formatted values for the requested label.
+	 *
+	 * @param name the exact label name
+	 * @param prefix the formatted value prefix, or null to collect every value of the label
+	 * @param cardinalities the collected values and their session counts
+	 */
+	private void collectLabelValues(
+		@Nonnull String name, @Nullable String prefix, @Nonnull ObjectIntMap<String> cardinalities
+	) {
+		final Iterator<Entry<Label, TransactionalObjectBPlusTree<Long, Long>>> it =
+			this.stringLabelIndex.greaterOrEqualEntryIterator(new Label(name, prefix));
+		while (it.hasNext()) {
+			final Entry<Label, TransactionalObjectBPlusTree<Long, Long>> entry = it.next();
+			final Label label = entry.key();
+			final String value = (String) Objects.requireNonNull(label.value());
+			if (!label.name().equals(name) || (prefix != null && !value.startsWith(prefix))) {
+				break;
+			}
+			cardinalities.put(value, entry.value().size());
+		}
+	}
+
+	/**
 	 * Retrieves a stream of PersistentLongRoaringBitmap objects that represent the intersection of the results of searching
 	 * the label index for each label in the given array. Each label in the provided array is matched against
 	 * the internal label index. If the corresponding bitmaps for all matches can be intersected, the resulting
-	 * bitmap is returned as part of the stream. If the label array is null, an empty stream is returned.
+	 * bitmap is returned as part of the stream. A label name without any matching value contributes an empty bitmap.
 	 *
-	 * @param labels an array of Label objects to filter entries, may be null. If null, an empty stream is returned.
-	 * @return a Stream of PersistentLongRoaringBitmap objects representing the intersection of bitmaps matched by the given labels.
+	 * @param labels requested values grouped by label name
+	 * @return the intersection of matching sessions, or an empty stream when there is no label criterion
 	 */
 	@Nonnull
 	private Stream<PersistentLongRoaringBitmap> getLabelsMatchingStream(@Nonnull Map<String, List<Serializable>> labels) {
@@ -551,8 +577,7 @@ public class TrafficRecordingIndex implements
 				.map(TransactionalObjectBPlusTree::valueIterator)
 				.map(TrafficRecordingIndex::toRoaringBitmap)
 				.reduce((a, b) -> PersistentLongRoaringBitmap.or(a, b))
-				.orElse(null))
-			.filter(Objects::nonNull)
+				.orElseGet(PersistentLongRoaringBitmap::new))
 			.reduce((a, b) -> PersistentLongRoaringBitmap.and(a, b))
 			.stream();
 	}
@@ -572,12 +597,12 @@ public class TrafficRecordingIndex implements
 	private Stream<PersistentLongRoaringBitmap> getTypesMatchingStream(@Nullable TrafficRecordingType[] types) {
 		return types == null ?
 			Stream.empty() :
-			Arrays.stream(types).map(this.sessionRecordingTypeIndex::get)
+			Stream.of(Arrays.stream(types).map(this.sessionRecordingTypeIndex::get)
 				.filter(Objects::nonNull)
 				.map(TransactionalObjectBPlusTree::valueIterator)
 				.map(TrafficRecordingIndex::toRoaringBitmap)
 				.reduce((a, b) -> PersistentLongRoaringBitmap.or(a, b))
-				.stream();
+				.orElseGet(PersistentLongRoaringBitmap::new));
 	}
 
 	/**
@@ -627,17 +652,25 @@ public class TrafficRecordingIndex implements
 					.insert(sso, sso)
 		);
 
-		if (trafficRecording instanceof QueryContainer queryContainer) {
-			for (Label label : queryContainer.labels()) {
-				final Long sessionSequenceOrder = Objects.requireNonNull(queryContainer.sessionSequenceOrder());
+		final long sequence = sessionDescriptor.getSessionSequenceOrder();
+		final OffsetDateTime recordedAt = trafficRecording instanceof SessionCloseContainer close ?
+			endOfSession(close.created(), close.durationInMilliseconds()) : trafficRecording.created();
+		if (recordedAt.isAfter(sessionDescriptor.end)) {
+			this.sessionEndIndex.delete(new SessionCreation(sessionDescriptor.end, sequence));
+			this.sessionEndIndex.insert(new SessionCreation(recordedAt, sequence), sequence);
+			sessionDescriptor.end = recordedAt;
+		}
+
+		if (trafficRecording instanceof TrafficRecordingWithLabels labeledRecording) {
+			for (Label label : labeledRecording.labels()) {
 				sessionDescriptor.getLabels().add(label);
 				this.labelIndex.upsert(
 					label,
-					values -> insertSessionSequenceOrderToTree(values, sessionSequenceOrder)
+					values -> insertSessionSequenceOrderToTree(values, sequence)
 				);
 				this.stringLabelIndex.upsert(
 					new Label(label.name(), EvitaDataTypes.formatValue(label.value())),
-					values -> insertSessionSequenceOrderToTree(values, sessionSequenceOrder)
+					values -> insertSessionSequenceOrderToTree(values, sequence)
 				);
 			}
 		}
@@ -654,6 +687,7 @@ public class TrafficRecordingIndex implements
 			this.sessionIdIndex.remove(sessionDescriptor.getSessionId());
 			this.sessionSequenceOrderIndex.delete(sessionSequenceOrder);
 			this.sessionCreationIndex.delete(new SessionCreation(sessionDescriptor.getCreated(), sessionSequenceOrder));
+			this.sessionEndIndex.delete(new SessionCreation(sessionDescriptor.end, sessionSequenceOrder));
 			this.sessionDurationIndex.delete(
 				new SessionValue(sessionDescriptor.getMaxDurationInMillis(), sessionSequenceOrder)
 			);
@@ -699,6 +733,19 @@ public class TrafficRecordingIndex implements
 	}
 
 	/**
+	 * Bounds the end of a session using the whole milliseconds stored in the recording.
+	 *
+	 * @param created time when the session was opened
+	 * @param durationInMillis difference between the opening and closing epoch millisecond values
+	 * @return the latest possible instant in the recorded closing millisecond
+	 */
+	@Nonnull
+	private static OffsetDateTime endOfSession(@Nonnull OffsetDateTime created, int durationInMillis) {
+		return created.truncatedTo(ChronoUnit.MILLIS).plus((long) durationInMillis + 1, ChronoUnit.MILLIS)
+			.minusNanos(1);
+	}
+
+	/**
 	 * Holds the indexed session values so they can be updated while scanning or removed on eviction.
 	 */
 	@Getter
@@ -706,6 +753,7 @@ public class TrafficRecordingIndex implements
 		private final long sessionSequenceOrder;
 		private final UUID sessionId;
 		private final OffsetDateTime created;
+		private OffsetDateTime end;
 		private final Set<TrafficRecordingType> recordingTypes;
 		private final Set<Label> labels;
 		private int maxDurationInMillis;
@@ -723,6 +771,7 @@ public class TrafficRecordingIndex implements
 			this.sessionSequenceOrder = sessionSequenceOrder;
 			this.sessionId = sessionId;
 			this.created = created;
+			this.end = endOfSession(created, maxDurationInMillis);
 			this.maxDurationInMillis = maxDurationInMillis;
 			this.maxBytesFetchedTotal = maxBytesFetchedTotal;
 			this.recordingTypes = recordingTypes;

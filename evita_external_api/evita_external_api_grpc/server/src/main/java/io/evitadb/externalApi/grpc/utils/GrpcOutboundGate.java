@@ -379,7 +379,7 @@ public final class GrpcOutboundGate {
 	 *
 	 * @return true when nothing more can usefully be written to this call
 	 */
-	private boolean isTransportGone() {
+	public boolean isTransportGone() {
 		return this.transportTerminated || this.responseObserver.isCancelled();
 	}
 

@@ -256,6 +256,12 @@ public class TransactionManager implements Closeable {
 	 * emergency situation when some of the tasks was not processed.
 	 */
 	private final DelayedAsyncTask walDrainingTask;
+	/** Replay cursor of the last corruption seen by the drainer, guarded by the trunk incorporation lock. */
+	private long failedWalDrainVersion = -1;
+	/** Whether the repeated failure at that cursor has already been reported, guarded by the same lock. */
+	private boolean walDrainFailureReported;
+	/** Ticks to skip before retrying a repeatedly failing cursor, guarded by the same lock. */
+	private int walDrainRetryTicks;
 	/**
 	 * Periodic watchdog that fails entries in {@link #pendingCommitProgressRegistry} whose progress
 	 * has been pending for longer than the worst-case pipeline latency. Acts as the last line of
@@ -2297,10 +2303,10 @@ public class TransactionManager implements Closeable {
 	 * Publishes the retained snapshots in version order, stopping at the first whose predecessor is not live yet or
 	 * whose publication fails, then incorporates and publishes any remaining durable WAL transactions.
 	 *
-	 * @return `0` to run again when a retained snapshot (even of a suspended catalog) or the drained round could not
-	 * be published yet, when a timeout or a corrupt or unreadable WAL tail may clear by the next tick, or, unless the
-	 * catalog is suspended, when the replay lock is busy or newer durable work remains; otherwise `-1` to pause - once
-	 * drained, when the catalog is suspended, or when it has closed or left the live view
+	 * After reporting a repeated read failure at the same replay cursor, attempts that replay once every ten ticks.
+	 *
+	 * @return `0` to run again when publication or replay needs a retry, the replay lock is busy, or newer durable
+	 * work remains; `-1` to pause once drained or when the catalog is suspended, closed or unavailable
 	 */
 	long drainWal() {
 		try {
@@ -2318,7 +2324,13 @@ public class TransactionManager implements Closeable {
 			if (!this.trunkIncorporationLock.tryLock(0, TimeUnit.MILLISECONDS)) {
 				return this.suspension.get() == null ? 0 : -1;
 			}
+			final long replayVersion = getLastFinalizedCatalogVersion() + 1;
 			try {
+				if (this.suspension.get() == null && replayVersion <= durableVersion &&
+					this.failedWalDrainVersion == replayVersion && this.walDrainRetryTicks > 0) {
+					this.walDrainRetryTicks--;
+					return 0;
+				}
 				// the round reenters the replay lock this drainer already holds
 				result = this.processTransactions(
 					durableVersion,
@@ -2326,6 +2338,26 @@ public class TransactionManager implements Closeable {
 					true,
 					Functions.noOpLongConsumer()
 				);
+			} catch (WriteAheadLogCorruptedException ex) {
+				if (replayVersion > durableVersion) {
+					return 0;
+				}
+				if (this.failedWalDrainVersion != replayVersion) {
+					// The tail may become readable on the next tick.
+					this.failedWalDrainVersion = replayVersion;
+					this.walDrainFailureReported = false;
+					this.walDrainRetryTicks = 0;
+					return 0;
+				}
+				if (!this.walDrainFailureReported) {
+					this.walDrainFailureReported = true;
+					log.error(
+						"WAL drain for catalog `{}` will back off: replay from version {} through {} failed again.",
+						this.catalogName, replayVersion, durableVersion, ex
+					);
+				}
+				this.walDrainRetryTicks = 9;
+				return 0;
 			} finally {
 				this.trunkIncorporationLock.unlock();
 			}
@@ -2339,7 +2371,7 @@ public class TransactionManager implements Closeable {
 			if (this.suspension.get() == null && getLastFinalizedCatalogVersion() < getLastDurableCatalogVersion()) {
 				return 0;
 			}
-		} catch (TransactionTimedOutException | WriteAheadLogCorruptedException | UnexpectedIOException ex) {
+		} catch (TransactionTimedOutException | UnexpectedIOException ex) {
 			// A preceding publication or a momentarily unreadable WAL tail can clear by the next tick.
 			return 0;
 		} catch (InstanceTerminatedException | CatalogPublicationSkippedException ex) {

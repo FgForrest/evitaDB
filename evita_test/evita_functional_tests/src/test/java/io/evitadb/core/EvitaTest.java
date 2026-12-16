@@ -72,6 +72,7 @@ import io.evitadb.api.requestResponse.schema.mutation.engine.DuplicateCatalogMut
 import io.evitadb.api.requestResponse.schema.mutation.engine.SetCatalogStateMutation;
 import io.evitadb.api.task.TaskStatus;
 import io.evitadb.api.task.TaskStatus.TaskSimplifiedState;
+import io.evitadb.core.cdc.CatalogCaptureDemandTestSupport;
 import io.evitadb.core.engine.CatalogFolderReservation;
 import io.evitadb.core.exception.AttributeNotFilterableException;
 import io.evitadb.core.exception.AttributeNotSortableException;
@@ -106,6 +107,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -158,6 +160,7 @@ import static io.evitadb.core.session.task.SessionKillerTestSupport.awaitExpiry;
 import static io.evitadb.core.session.task.SessionKillerTestSupport.awaitInactivityPastTimeout;
 import static io.evitadb.core.session.task.SessionKillerTestSupport.internal;
 import static io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService.ENTITY_COLLECTION_FILE_SUFFIX;
+import static io.evitadb.test.TestTags.CDC;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.MANAGEMENT;
 import static org.junit.jupiter.api.Assertions.*;
@@ -207,6 +210,20 @@ class EvitaTest implements EvitaTestSupport {
 	void tearDown() {
 		this.evita.close();
 		cleanupTestPaths(this.paths);
+	}
+
+	/**
+	 * Subscribes to a large catalog transaction through the embedded API.
+	 *
+	 * @throws ExecutionException   if delivery fails
+	 * @throws InterruptedException if the waiting test thread is interrupted
+	 */
+	@Test
+	@Tag(CDC)
+	@DisplayName("Delivers a large transaction to an embedded subscriber requesting captures one by one")
+	void shouldDeliverLargeTransactionWhenSubscriberRequestsOneCaptureAtATime()
+		throws ExecutionException, InterruptedException {
+		CatalogCaptureDemandTestSupport.assertLargeTransactionDelivered(this.evita, this.evita);
 	}
 
 	/**
@@ -1264,6 +1281,38 @@ class EvitaTest implements EvitaTestSupport {
 
 		// Clean up
 		this.evita.deleteCatalogIfExists(testCatalogName);
+	}
+
+	@Nested
+	@DisplayName("Inactive catalog mutability")
+	class InactiveCatalogMutability {
+
+		/**
+		 * Exercises both mutability changes while the catalog is unloaded, including a restart before activation.
+		 */
+		@Test
+		@DisplayName("should apply the stored mutability when an inactive catalog is activated")
+		void shouldApplyStoredMutabilityWhenInactiveCatalogIsActivated() {
+			final String catalogName = "inactiveMutability";
+			EvitaTest.this.evita.defineCatalog(catalogName);
+			EvitaTest.this.evita.makeCatalogAlive(catalogName);
+			EvitaTest.this.evita.deactivateCatalog(catalogName);
+			EvitaTest.this.evita.makeCatalogImmutable(catalogName);
+			assertEquals(CatalogState.INACTIVE, EvitaTest.this.evita.getCatalogState(catalogName).orElseThrow());
+
+			EvitaTest.this.evita.close();
+			EvitaTest.this.evita = new Evita(EvitaTest.this.getEvitaConfiguration());
+			EvitaTest.this.evita.waitUntilFullyInitialized();
+			EvitaTest.this.evita.activateCatalog(catalogName);
+			assertThrows(ReadOnlyException.class, () -> EvitaTest.this.evita.createReadWriteSession(catalogName));
+
+			EvitaTest.this.evita.deactivateCatalog(catalogName);
+			EvitaTest.this.evita.makeCatalogMutable(catalogName);
+			EvitaTest.this.evita.activateCatalog(catalogName);
+			try (final EvitaSessionContract session = EvitaTest.this.evita.createReadWriteSession(catalogName)) {
+				session.defineEntitySchema(Entities.PRODUCT).updateVia(session);
+			}
+		}
 	}
 
 	/**

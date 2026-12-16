@@ -26,8 +26,11 @@ package io.evitadb.externalApi.grpc.services;
 import com.google.protobuf.Empty;
 import com.linecorp.armeria.client.grpc.GrpcClientBuilder;
 import io.evitadb.api.CatalogContract;
+import io.evitadb.api.CatalogState;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
+import io.evitadb.core.engine.ExpandedEngineState;
+import io.evitadb.core.exception.CatalogTransitioningException;
 import io.evitadb.driver.config.EvitaClientConfiguration;
 import io.evitadb.driver.interceptor.ClientSessionInterceptor;
 import io.evitadb.driver.interceptor.ClientSessionInterceptor.SessionIdHolder;
@@ -174,6 +177,26 @@ class EvitaServiceCatalogLifecycleTest {
 	}
 
 	/**
+	 * Changes the live view after a mutation has been accepted so that its worker sees the transition.
+	 *
+	 * @param evita the engine carrying out the mutation
+	 * @param ready the engine state that accepted the mutation
+	 * @param catalog the catalog whose live view is changing
+	 */
+	private static void showCatalogAsTransitioning(
+		@Nonnull Evita evita, @Nonnull ExpandedEngineState ready, @Nonnull String catalog
+	) {
+		final CatalogState transitioning = CatalogState.BEING_DEACTIVATED;
+		evita.setNextEngineState(ExpandedEngineState.builder(ready)
+			.withVersion(ready.version())
+			.withCatalog(evita.getCatalogFolderContext().createUnusableCatalog(
+				catalog, transitioning,
+				(name, folder, root) -> new CatalogTransitioningException(name, folder, root, transitioning)
+			))
+			.build());
+	}
+
+	/**
 	 * A catalog must reach the state the client asked for, whichever variant of the procedure it called.
 	 */
 	@Nested
@@ -248,6 +271,33 @@ class EvitaServiceCatalogLifecycleTest {
 			}
 		}
 
+		/**
+		 * Verifies that both entry points can set the read-only flag while a catalog is unloaded.
+		 *
+		 * @param variant       the variant of the procedures to call
+		 * @param evita         the engine behind the server
+		 * @param clientBuilder the builder of gRPC clients
+		 */
+		@ParameterizedTest
+		@EnumSource(Variant.class)
+		@UseDataSet(LIFECYCLE_SERVER)
+		@DisplayName("should set read-only mode on an inactive catalog")
+		void shouldSetReadOnlyModeWhenCatalogIsInactive(
+			@Nonnull Variant variant, @Nonnull Evita evita, @Nonnull GrpcClientBuilder clientBuilder
+		) {
+			try (final LifecycleClient client = new LifecycleClient(variant, evita, clientBuilder)) {
+				createCatalogWithOneBrand(evita, "dormant");
+				evita.deactivateCatalog("dormant");
+
+				client.performSuccessfully(Transition.MAKE_IMMUTABLE, "dormant");
+				assertTrue(evita.getEngineState().isReadOnly("dormant"));
+				client.performSuccessfully(Transition.MAKE_MUTABLE, "dormant");
+				client.performSuccessfully(Transition.MAKE_IMMUTABLE_BY_MUTATION, "dormant");
+				assertTrue(evita.getEngineState().isReadOnly("dormant"));
+				assertEquals(GrpcCatalogState.INACTIVE, client.getCatalogState("dormant"));
+			}
+		}
+
 	}
 
 	/**
@@ -315,29 +365,41 @@ class EvitaServiceCatalogLifecycleTest {
 		}
 
 		/**
-		 * An operation can also fail after the engine has accepted it, here because an inactive catalog is not loaded
-		 * in memory. The client has to learn the same as when the engine refuses the request at once.
+		 * Lets the worker encounter an unusable catalog after the server has accepted each mutation.
 		 *
-		 * @param variant       the variant of the procedures to call
-		 * @param evita         the engine behind the server
+		 * @param variant the variant of the procedures to call
+		 * @param evita the engine behind the server
 		 * @param clientBuilder the builder of gRPC clients
+		 * @throws Exception if the client call cannot finish
 		 */
 		@ParameterizedTest
 		@EnumSource(Variant.class)
 		@UseDataSet(LIFECYCLE_SERVER)
-		@DisplayName("should explain why an operation failed after the engine had accepted it")
-		void shouldExplainFailureOfAcceptedOperation(
+		@DisplayName("should explain why a mutability change failed after the engine accepted it")
+		void shouldExplainFailureWhenAcceptedCatalogBecomesUnavailable(
 			@Nonnull Variant variant, @Nonnull Evita evita, @Nonnull GrpcClientBuilder clientBuilder
-		) {
+		) throws Exception {
 			try (final LifecycleClient client = new LifecycleClient(variant, evita, clientBuilder)) {
 				createCatalogWithOneBrand(evita, "dormant");
-				evita.deactivateCatalog("dormant");
-
-				assertAll(
-					() -> client.assertRefused(Transition.MAKE_IMMUTABLE, "dormant", null),
-					() -> client.assertRefused(Transition.MAKE_IMMUTABLE_BY_MUTATION, "dormant", null)
-				);
-				client.performSuccessfully(Transition.ACTIVATE, "dormant");
+				for (final Transition transition : List.of(
+					Transition.MAKE_IMMUTABLE, Transition.MAKE_IMMUTABLE_BY_MUTATION
+				)) {
+					final ExpandedEngineState ready = evita.getEngineState();
+					try {
+						final CompletableFuture<Void> refused;
+						try (final StalledEngine ignored = new StalledEngine(evita)) {
+							refused = CompletableFuture.runAsync(
+								() -> client.assertRefused(transition, "dormant", null)
+							);
+							await().atMost(AWAIT_TIMEOUT_SECONDS, SECONDS)
+								.until(() -> evita.getEngineMutationProgress("dormant").isPresent());
+							showCatalogAsTransitioning(evita, ready, "dormant");
+						}
+						refused.get(AWAIT_TIMEOUT_SECONDS, SECONDS);
+					} finally {
+						evita.setNextEngineState(ready);
+					}
+				}
 			}
 		}
 
@@ -552,16 +614,22 @@ class EvitaServiceCatalogLifecycleTest {
 			final StreamRecorder<GrpcGetProgressResponse> attached = new StreamRecorder<>();
 			try (final LifecycleClient client = new LifecycleClient(Variant.WITH_PROGRESS, evita, clientBuilder)) {
 				createCatalogWithOneBrand(evita, "dormant");
-				evita.deactivateCatalog("dormant");
-				try (final StalledEngine ignored = new StalledEngine(evita)) {
-					client.service.makeCatalogImmutableWithProgress(
-						GrpcMakeCatalogImmutableRequest.newBuilder().setCatalogName("dormant").build(), started
-					);
-					client.attachToRunningOperation("dormant", attached);
+				final ExpandedEngineState ready = evita.getEngineState();
+				final Status startedEnd;
+				final Status attachedEnd;
+				try {
+					try (final StalledEngine ignored = new StalledEngine(evita)) {
+						client.service.makeCatalogImmutableWithProgress(
+							GrpcMakeCatalogImmutableRequest.newBuilder().setCatalogName("dormant").build(), started
+						);
+						client.attachToRunningOperation("dormant", attached);
+						showCatalogAsTransitioning(evita, ready, "dormant");
+					}
+					startedEnd = started.awaitEnd();
+					attachedEnd = attached.awaitEnd();
+				} finally {
+					evita.setNextEngineState(ready);
 				}
-
-				final Status startedEnd = started.awaitEnd();
-				final Status attachedEnd = attached.awaitEnd();
 				assertAll(
 					() -> assertEquals(0, countFinalMessages(started.messages), "received: " + started.messages),
 					() -> assertEquals(Code.INVALID_ARGUMENT, startedEnd.getCode()),

@@ -30,6 +30,7 @@ import io.evitadb.api.requestResponse.trafficRecording.MutationContainer;
 import io.evitadb.api.requestResponse.trafficRecording.QueryContainer;
 import io.evitadb.api.requestResponse.trafficRecording.SourceQueryStatisticsContainer;
 import io.evitadb.api.requestResponse.trafficRecording.TrafficRecording;
+import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingWithLabels;
 import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingCaptureRequest.TrafficRecordingType;
 import io.evitadb.api.requestResponse.trafficRecording.TransientTrafficRecording;
 import io.evitadb.dataType.array.CompositeIntArray;
@@ -317,7 +318,17 @@ public class SessionTraffic implements Closeable {
 	 * @throws RuntimeException if a queued record cannot be serialized
 	 */
 	public void finish() {
-		this.durationInMillis = (int) (System.currentTimeMillis() - this.created.toInstant().toEpochMilli());
+		finish(System.currentTimeMillis());
+	}
+
+	/**
+	 * Marks the session as finished at the supplied time and drains the serialization queue.
+	 *
+	 * @param closedAtMillis epoch milliseconds when the session ended
+	 * @throws RuntimeException if a queued record cannot be serialized
+	 */
+	public void finish(long closedAtMillis) {
+		this.durationInMillis = (int) (closedAtMillis - this.created.toInstant().toEpochMilli());
 		this.finished = FinishReason.REGULAR_FINISH;
 		// process the queue to ensure all records are serialized
 		this.processQueue(true);
@@ -474,6 +485,9 @@ public class SessionTraffic implements Closeable {
 			this.fetchCount += container.ioFetchCount();
 			this.bytesFetchedTotal += container.ioFetchedSizeBytes();
 		}
+		if (container instanceof TrafficRecordingWithLabels labeledRecording) {
+			this.labels.addAll(Arrays.asList(labeledRecording.labels()));
+		}
 		if (container instanceof QueryContainer queryContainer) {
 			this.queryCounter.incrementAndGet();
 			final UUID sourceQueryId = this.sourceQueryCounterIndex == null ?
@@ -492,7 +506,6 @@ public class SessionTraffic implements Closeable {
 				}
 			}
 
-			this.labels.addAll(Arrays.asList(queryContainer.labels()));
 		} else if (container instanceof MutationContainer) {
 			this.mutationCounter.incrementAndGet();
 		} else if (container instanceof EntityFetchContainer) {

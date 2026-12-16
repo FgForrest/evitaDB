@@ -36,6 +36,7 @@ import com.linecorp.armeria.common.websocket.WebSocketFrame;
 import com.linecorp.armeria.common.websocket.WebSocketFrameType;
 import com.linecorp.armeria.common.websocket.WebSocketWriter;
 import com.linecorp.armeria.server.ServiceRequestContext;
+import io.evitadb.externalApi.http.EventLoopSubscriber;
 import io.evitadb.externalApi.http.RoutableWebSocket;
 import io.evitadb.externalApi.http.WebSocketHandler;
 import org.reactivestreams.Subscriber;
@@ -43,7 +44,9 @@ import org.reactivestreams.Subscription;
 
 import javax.annotation.Nonnull;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -57,7 +60,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
-public final class WebSocketConversation {
+public final class WebSocketConversation implements AutoCloseable {
 	/** Longest wait for a frame that must arrive. */
 	private static final int TIMEOUT_SECONDS = 30;
 	/**
@@ -67,8 +70,13 @@ public final class WebSocketConversation {
 	private static final int SETTLE_ROUNDS = 10;
 	private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
+	/** One worker lets a submitted barrier await all previously scheduled subscription work. */
+	private final ScheduledExecutorService worker =
+		Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().factory());
 	/** Context of the upgrade request; its event loop processes all frames. */
 	private final ServiceRequestContext context;
+	/** Receives server frames and controls transport demand. */
+	private final FrameCollector collector = new FrameCollector();
 	/** Frames sent by the client. */
 	private final WebSocketWriter clientFrames = WebSocket.streaming();
 	/** Frames received from the server and not read by the test yet. */
@@ -82,13 +90,59 @@ public final class WebSocketConversation {
 	 * @throws Exception when the handler fails to accept the socket
 	 */
 	public WebSocketConversation(@Nonnull WebSocketHandler handler, @Nonnull String subprotocol) throws Exception {
-		this.context = ServiceRequestContext.of(
-			HttpRequest.of(RequestHeaders.of(HttpMethod.GET, "/", HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL, subprotocol))
-		);
-		final WebSocket outgoing = this.context.eventLoop()
-			.submit(() -> handler.handle(this.context, new RoutableWebSocket(this.clientFrames, "/")))
-			.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
-		outgoing.subscribe(new FrameCollector(), this.context.eventLoop());
+		this(handler, subprotocol, Long.MAX_VALUE);
+	}
+
+	/**
+	 * Opens a socket with an initial frame budget, which the client can replenish.
+	 *
+	 * @param handler handler serving the socket
+	 * @param subprotocol subprotocol requested by the client
+	 * @param initialDemand number of frames the client accepts immediately
+	 * @throws Exception when the handler fails to accept the socket
+	 */
+	public WebSocketConversation(
+		@Nonnull WebSocketHandler handler, @Nonnull String subprotocol, long initialDemand
+	) throws Exception {
+		try {
+			final HttpRequest request = HttpRequest.of(
+				RequestHeaders.of(HttpMethod.GET, "/", HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL, subprotocol)
+			);
+			this.context = ServiceRequestContext.builder(request).build();
+			this.context.setAttr(EventLoopSubscriber.SUBSCRIPTION_EXECUTOR, this.worker);
+			final WebSocket outgoing = this.context.eventLoop()
+				.submit(() -> handler.handle(this.context, new RoutableWebSocket(this.clientFrames, "/")))
+				.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+			outgoing.subscribe(this.collector, this.context.eventLoop());
+			runOnEventLoop(() -> this.collector.subscription.request(initialDemand));
+		} catch (Exception | Error failure) {
+			this.worker.shutdownNow();
+			throw failure;
+		}
+	}
+
+	/**
+	 * Allows the socket to deliver more server frames.
+	 *
+	 * @param count number of additional frames to accept
+	 * @throws Exception when the frame request fails
+	 */
+	public void requestFrames(long count) throws Exception {
+		runOnEventLoop(() -> this.collector.subscription.request(count));
+	}
+
+	/**
+	 * Requests frames and runs an action before the event loop can process the resulting callbacks.
+	 *
+	 * @param count number of additional frames to accept
+	 * @param afterRequest action to run immediately after requesting the frames
+	 * @throws Exception when the request or the action fails
+	 */
+	void requestFrames(long count, @Nonnull Runnable afterRequest) throws Exception {
+		runOnEventLoop(() -> {
+			this.collector.subscription.request(count);
+			afterRequest.run();
+		});
 	}
 
 	/**
@@ -135,9 +189,18 @@ public final class WebSocketConversation {
 	 *
 	 * @throws Exception when the frame cannot be processed
 	 */
+	@Override
 	public void close() throws Exception {
-		runOnEventLoop(this.clientFrames::close);
-		settle();
+		if (!this.worker.isShutdown()) {
+			try {
+				if (this.clientFrames.isOpen()) {
+					runOnEventLoop(this.clientFrames::close);
+				}
+				settle();
+			} finally {
+				this.worker.shutdownNow();
+			}
+		}
 	}
 
 	/**
@@ -180,9 +243,10 @@ public final class WebSocketConversation {
 	 * Waits for the server to close the socket; the closing frame must be the next one.
 	 *
 	 * @param expectedCode code the socket must be closed with
+	 * @return the reason carried by the frame
 	 * @throws InterruptedException when the waiting thread is interrupted
 	 */
-	public void awaitClose(int expectedCode) throws InterruptedException {
+	public String awaitClose(int expectedCode) throws InterruptedException {
 		final WebSocketFrame frame = nextFrame();
 		final CloseWebSocketFrame closeFrame = assertInstanceOf(
 			CloseWebSocketFrame.class, frame, () -> "Expected the closing frame, got " + frame.text()
@@ -190,6 +254,7 @@ public final class WebSocketConversation {
 		final WebSocketCloseStatus status = closeFrame.status();
 		assertNotNull(status, "The closing frame must carry a code");
 		assertEquals(expectedCode, status.code(), "The socket was closed with a wrong code");
+		return status.reasonPhrase();
 	}
 
 	/**
@@ -203,8 +268,8 @@ public final class WebSocketConversation {
 	}
 
 	/**
-	 * Waits until the server has processed everything that has happened so far. All the work of a socket runs on its
-	 * event loop, so a task submitted there is a reliable barrier.
+	 * Drains work alternating between the event loop and the subscription worker. Neither executor alone
+	 * covers the round trip from handling an input frame through publisher registration to the next frame.
 	 *
 	 * @throws Exception when the event loop does not settle
 	 */
@@ -212,7 +277,19 @@ public final class WebSocketConversation {
 		for (int i = 0; i < SETTLE_ROUNDS; i++) {
 			runOnEventLoop(() -> {
 			});
+			this.worker.submit(() -> {
+			}).get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
 		}
+	}
+
+	/**
+	 * Checks whether a thread belongs to this socket's event loop.
+	 *
+	 * @param thread thread performing a socket action
+	 * @return whether the thread owns the event loop
+	 */
+	public boolean isEventLoopThread(@Nonnull Thread thread) {
+		return this.context.eventLoop().inEventLoop(thread);
 	}
 
 	/**
@@ -221,7 +298,7 @@ public final class WebSocketConversation {
 	 * @param action the action
 	 * @throws Exception when the action fails
 	 */
-	private void runOnEventLoop(@Nonnull Runnable action) throws Exception {
+	public void runOnEventLoop(@Nonnull Runnable action) throws Exception {
 		this.context.eventLoop().submit(action).get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
 	}
 
@@ -230,9 +307,12 @@ public final class WebSocketConversation {
 	 */
 	private final class FrameCollector implements Subscriber<WebSocketFrame> {
 
+		/** Transport subscription used to grant demand for server frames. */
+		private Subscription subscription;
+
 		@Override
 		public void onSubscribe(@Nonnull Subscription subscription) {
-			subscription.request(Long.MAX_VALUE);
+			this.subscription = subscription;
 		}
 
 		@Override
