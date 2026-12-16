@@ -84,7 +84,6 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.entity.PricesStorag
 import io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIdsStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexStoragePart;
-import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexStoragePartDeprecated;
 import io.evitadb.store.entity.EntityFactory;
 import io.evitadb.store.entity.EntityStoragePartConfigurer;
 import io.evitadb.store.index.IndexStoragePartConfigurer;
@@ -871,7 +870,7 @@ public class DefaultEntityCollectionPersistenceService
 		if (versionDiffers) {
 			// build the enriched entity from scratch
 			return new EntityWithFetchCount(
-				io.evitadb.store.entity.EntityFactory.createEntityFrom(
+				EntityFactory.createEntityFrom(
 					entityDecorator.getDelegate().getSchema(),
 					bodyPart,
 					attributesStorageContainers,
@@ -1002,10 +1001,7 @@ public class DefaultEntityCollectionPersistenceService
 	 * to `GlobalEntityIndex`, `REFERENCED_*_TYPE` to `ReferencedTypeEntityIndex`,
 	 * `REFERENCED_GROUP_ENTITY` to `ReducedGroupEntityIndex`, `REFERENCED_ENTITY` to
 	 * `ReducedEntityIndex`, and `REFERENCED_GROUP_HISTOGRAM` to `GroupHistogramEntityIndex`, whose
-	 * plan refuses the persisted membership {@link #readEntityIndex} resolved unless it is empty. A
-	 * manifest written before 2024.12 under the retired `REFERENCED_HIERARCHY_NODE` type arrives here
-	 * already folded into `REFERENCED_ENTITY` by `EntityIndexTypeSerializer`, which is the subclass it
-	 * had always been reloaded as.
+	 * plan requires the persisted membership resolved by {@link #readEntityIndex} to be empty.
 	 *
 	 * @param type the `EntityIndexType` of the manifest being reloaded
 	 * @return the immutable reload plan for the matching subclass
@@ -1117,23 +1113,6 @@ public class DefaultEntityCollectionPersistenceService
 			awaitingDeletionBytes,
 			totalBytes - currentFileBytes - awaitingDeletionBytes
 		);
-	}
-
-	@Nonnull
-	@Override
-	public OptionalInt fetchLastAssignedInternalPriceIdFromGlobalIndex(long catalogVersion, int entityIndexId) {
-		return ofNullable(
-			this.storagePartPersistenceService.getStoragePart(
-				catalogVersion,
-				entityIndexId,
-				EntityIndexStoragePart.class
-			)
-		)
-			.filter(EntityIndexStoragePartDeprecated.class::isInstance)
-			.map(EntityIndexStoragePartDeprecated.class::cast)
-			.stream()
-			.mapToInt(EntityIndexStoragePartDeprecated::getInternalPriceIdSequence)
-			.findFirst();
 	}
 
 	@Override

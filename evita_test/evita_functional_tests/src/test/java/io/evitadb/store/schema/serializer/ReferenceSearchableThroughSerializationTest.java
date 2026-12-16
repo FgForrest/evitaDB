@@ -54,7 +54,7 @@ import io.evitadb.dataType.Scope;
 import io.evitadb.dataType.expression.Expression;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.store.catalog.CatalogHeaderKryoConfigurer;
-import io.evitadb.store.entity.exception.StoredVersionNotSupportedException;
+import io.evitadb.exception.StoredVersionNotSupportedException;
 import io.evitadb.store.entity.serializer.SerialVersionBasedSerializer;
 import io.evitadb.store.schema.SchemaKryoConfigurer;
 import io.evitadb.store.shared.kryo.KryoFactory;

@@ -561,7 +561,7 @@ class FulltextPostingsBudgetTest {
 			assertEquals(2, formula.getTokens().length);
 		}
 
-		/** Ordinary under-budget formulas preserve membership, ranking and cache identity. */
+		/** Under-budget formulas preserve ordered terms, membership and ranking, and keep an opaque key. */
 		@Test
 		@DisplayName("Leaves an ordinary query's formula unchanged")
 		void shouldLeaveOrdinaryFormulaUnchanged() {
@@ -573,7 +573,8 @@ class FulltextPostingsBudgetTest {
 			final FulltextFormula actual = FulltextPostingsBudget.toFormula(
 				FulltextPostingsBudget.retain(words, FulltextPostingsBudget.limit(2, 3), null), new int[]{1, 1},
 					defaultScoringPolicy(), Map.of(), null);
-			assertEquals(expected.getHash(), actual.getHash());
+			assertTrue(actual.getKey().isOpaque());
+			assertArrayEquals(expected.getTokens(), actual.getTokens());
 			assertArrayEquals(expected.compute().getArray(), actual.compute().getArray());
 			assertArrayEquals(rankedScores(expected, new int[]{1, 2}, 2).composites(),
 				rankedScores(actual, new int[]{1, 2}, 2).composites());

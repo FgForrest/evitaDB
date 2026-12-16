@@ -23,7 +23,6 @@
 
 package io.evitadb.index.bitmap;
 
-import com.carrotsearch.hppc.predicates.IntPredicate;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import net.openhft.hashing.Access;
 import net.openhft.hashing.LongHashFunction;
@@ -39,6 +38,7 @@ import java.io.Serial;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.PrimitiveIterator.OfInt;
 import java.util.Random;
 
@@ -405,6 +405,26 @@ class BaseBitmapTest {
 			final BaseBitmap tested = new BaseBitmap(3, 5, 8, 10);
 			final OfInt it = tested.iterator();
 			assertArrayEquals(new int[]{3, 5, 8, 10}, toArray(it, tested.size()));
+		}
+
+		@Test
+		@DisplayName("Reading past the end throws rather than answering a stale value")
+		void shouldThrowWhenIteratorIsExhausted() {
+			final OfInt it = new BaseBitmap(3, 5).iterator();
+
+			assertEquals(3, it.nextInt());
+			assertEquals(5, it.nextInt());
+			assertFalse(it.hasNext());
+			assertThrows(NoSuchElementException.class, it::nextInt);
+		}
+
+		@Test
+		@DisplayName("Reading an empty bitmap's iterator throws")
+		void shouldThrowWhenIteratorOfEmptyBitmapIsRead() {
+			final OfInt it = new BaseBitmap().iterator();
+
+			assertFalse(it.hasNext());
+			assertThrows(NoSuchElementException.class, it::nextInt);
 		}
 
 		@Test

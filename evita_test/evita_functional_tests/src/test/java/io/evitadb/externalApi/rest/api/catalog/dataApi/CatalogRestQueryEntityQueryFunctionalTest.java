@@ -93,6 +93,7 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
@@ -3555,8 +3556,8 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 				node(filterBy(entityPrimaryKeyInSet(2))),
 				entityFetch(attributeContent(ATTRIBUTE_CODE)),
 				stopAt(distance(2)),
-				statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-					new io.evitadb.api.query.require.HierarchyStatistics(
+				statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+					new HierarchyStatistics(
 						base, statisticsType.toArray(StatisticsType[]::new))
 			)
 		);
@@ -3612,8 +3613,8 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 				"megaMenu",
 				entityFetch(attributeContent(ATTRIBUTE_CODE)),
 				stopAt(distance(1)),
-				statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-					new io.evitadb.api.query.require.HierarchyStatistics(
+				statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+					new HierarchyStatistics(
 						base, statisticsType.toArray(StatisticsType[]::new))
 			)
 		);
@@ -3663,8 +3664,8 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 			parents(
 				"megaMenu",
 				entityFetch(attributeContent(ATTRIBUTE_CODE)),
-				statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-					new io.evitadb.api.query.require.HierarchyStatistics(
+				statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+					new HierarchyStatistics(
 						base, statisticsType.toArray(StatisticsType[]::new))
 			)
 		);
@@ -3718,12 +3719,12 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 				siblings(
 					entityFetch(attributeContent(ATTRIBUTE_CODE)),
 					stopAt(distance(2)),
-					statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-						new io.evitadb.api.query.require.HierarchyStatistics(
+					statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+						new HierarchyStatistics(
 							base, statisticsType.toArray(StatisticsType[]::new))
 				),
-				statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-					new io.evitadb.api.query.require.HierarchyStatistics(
+				statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+					new HierarchyStatistics(
 						base, statisticsType.toArray(StatisticsType[]::new))
 			)
 		);
@@ -3778,8 +3779,8 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 				"rootSiblings",
 				entityFetch(attributeContent(ATTRIBUTE_CODE)),
 				stopAt(distance(1)),
-				statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-					new io.evitadb.api.query.require.HierarchyStatistics(
+				statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+					new HierarchyStatistics(
 						base, statisticsType.toArray(StatisticsType[]::new))
 			)
 		);
@@ -3827,16 +3828,16 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 				"megaMenu",
 				entityFetch(attributeContent(ATTRIBUTE_CODE)),
 				stopAt(distance(2)),
-				statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-					new io.evitadb.api.query.require.HierarchyStatistics(
+				statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+					new HierarchyStatistics(
 						base, statisticsType.toArray(StatisticsType[]::new))
 			),
 			siblings(
 				"rootSiblings",
 				entityFetch(attributeContent(ATTRIBUTE_CODE)),
 				stopAt(distance(1)),
-				statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-					new io.evitadb.api.query.require.HierarchyStatistics(
+				statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+					new HierarchyStatistics(
 						base, statisticsType.toArray(StatisticsType[]::new))
 			)
 		);
@@ -3931,8 +3932,8 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 				"megaMenu",
 				entityFetch(attributeContent(ATTRIBUTE_CODE)),
 				stopAt(distance(2)),
-				statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-					new io.evitadb.api.query.require.HierarchyStatistics(
+				statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+					new HierarchyStatistics(
 						base, statisticsType.toArray(StatisticsType[]::new))
 			)
 		);
@@ -3985,8 +3986,8 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 				node(filterBy(entityPrimaryKeyInSet(2))),
 				entityFetch(attributeContent(ATTRIBUTE_CODE)),
 				stopAt(distance(2)),
-				statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-					new io.evitadb.api.query.require.HierarchyStatistics(
+				statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+					new HierarchyStatistics(
 						base, statisticsType.toArray(StatisticsType[]::new))
 			)
 		);
@@ -4044,8 +4045,8 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 				"megaMenu",
 				entityFetch(attributeContent(ATTRIBUTE_CODE)),
 				stopAt(distance(1)),
-				statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-					new io.evitadb.api.query.require.HierarchyStatistics(
+				statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+					new HierarchyStatistics(
 						base, statisticsType.toArray(StatisticsType[]::new))
 			)
 		);
@@ -4097,8 +4098,8 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 			parents(
 				"megaMenu",
 				entityFetch(attributeContent(ATTRIBUTE_CODE)),
-				statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-					new io.evitadb.api.query.require.HierarchyStatistics(
+				statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+					new HierarchyStatistics(
 						base, statisticsType.toArray(StatisticsType[]::new))
 			)
 		);
@@ -4153,12 +4154,12 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 				siblings(
 					entityFetch(attributeContent(ATTRIBUTE_CODE)),
 					stopAt(distance(2)),
-					statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-						new io.evitadb.api.query.require.HierarchyStatistics(
+					statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+						new HierarchyStatistics(
 							base, statisticsType.toArray(StatisticsType[]::new))
 				),
-				statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-					new io.evitadb.api.query.require.HierarchyStatistics(
+				statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+					new HierarchyStatistics(
 						base, statisticsType.toArray(StatisticsType[]::new))
 			)
 		);
@@ -4218,8 +4219,8 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 				"rootSiblings",
 				entityFetch(attributeContent(ATTRIBUTE_CODE)),
 				stopAt(distance(1)),
-				statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-					new io.evitadb.api.query.require.HierarchyStatistics(
+				statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+					new HierarchyStatistics(
 						base, statisticsType.toArray(StatisticsType[]::new))
 			)
 		);
@@ -4272,16 +4273,16 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 				"megaMenu",
 				entityFetch(attributeContent(ATTRIBUTE_CODE)),
 				stopAt(distance(2)),
-				statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-					new io.evitadb.api.query.require.HierarchyStatistics(
+				statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+					new HierarchyStatistics(
 						base, statisticsType.toArray(StatisticsType[]::new))
 			),
 			siblings(
 				"rootSiblings",
 				entityFetch(attributeContent(ATTRIBUTE_CODE)),
 				stopAt(distance(1)),
-				statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-					new io.evitadb.api.query.require.HierarchyStatistics(
+				statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+					new HierarchyStatistics(
 						base, statisticsType.toArray(StatisticsType[]::new))
 			)
 		);
@@ -4908,7 +4909,7 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 		final BigDecimal baselineMax = baselineHistogram.getMax();
 		final BigDecimal rangeFrom = baselineMin;
 		final BigDecimal rangeTo = baselineMin.add(
-			baselineMax.subtract(baselineMin).divide(new BigDecimal("2"), java.math.RoundingMode.HALF_UP)
+			baselineMax.subtract(baselineMin).divide(new BigDecimal("2"), RoundingMode.HALF_UP)
 		);
 		assertTrue(rangeFrom.compareTo(rangeTo) <= 0,
 			"computed narrowing range must be ordered; got from=" + rangeFrom + " to=" + rangeTo);

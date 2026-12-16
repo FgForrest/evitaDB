@@ -21,6 +21,12 @@ it is written down in the user documentation, and it is what lets a temporal ind
 `long`: `InstantValueColumn` and its parallel nanosecond array are deleted, and `RangeValueColumn`'s
 third `long[]` of zone offsets goes with them.
 
+
+> **Release baseline, December 2026.** The 2026.3.0 release shipped the protocol 9 migration and the remaining
+> legacy repair in the filter and histogram load paths. The October proposal below to move these repairs into
+> the migration is historical. The release-compatible loaders canonicalize stored keys with the type-level
+> function and rescale marked temporal companions. They use the declared String chain for new keys and probes.
+
 ## Why
 
 The question that started this was narrow: why does `InstantValueColumn` carry an `int[]` of nanoseconds

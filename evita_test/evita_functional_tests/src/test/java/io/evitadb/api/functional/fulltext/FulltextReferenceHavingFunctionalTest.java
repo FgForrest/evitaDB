@@ -24,6 +24,7 @@
 package io.evitadb.api.functional.fulltext;
 
 import java.math.BigDecimal;
+import com.github.benmanes.caffeine.cache.Ticker;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.CacheOptions;
 import io.evitadb.api.configuration.ThreadPoolOptions;
@@ -43,9 +44,8 @@ import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.EntitySchemaEditor.EntitySchemaBuilder;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.core.Evita;
-import io.evitadb.core.cache.CacheAnteroom;
 import io.evitadb.core.cache.CacheSupervisor;
-import io.evitadb.core.cache.HeapMemoryCacheSupervisor;
+import io.evitadb.core.cache.FormulaCacheSupervisor;
 import io.evitadb.core.cache.NoCacheSupervisor;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.collection.EntityCollection;
@@ -119,16 +119,18 @@ class FulltextReferenceHavingFunctionalTest {
 	private static final int SECOND_SHARED_TARGET = -10;
 
 	private static Scheduler scheduler;
-	private static HeapMemoryCacheSupervisor cache;
+	private static FormulaCacheSupervisor cache;
 
-	/** Enables the real formula cache with explicit synchronous promotion rather than time-based assertions. */
+	/** Enables immediate cache admission for eligible read-only queries. */
 	@BeforeAll
 	static void startCache() {
 		scheduler = new Scheduler(ThreadPoolOptions.requestThreadPoolBuilder()
 			.minThreadCount(1).maxThreadCount(2).build());
-		cache = new HeapMemoryCacheSupervisor(CacheOptions.builder().enabled(true)
-			.reevaluateEachSeconds(3600).anteroomRecordCount(10_000)
-			.minimalComplexityThreshold(1L).minimalUsageThreshold(1).cacheSizeInBytes(1_000_000L).build(), scheduler);
+		cache = new FormulaCacheSupervisor(
+			CacheOptions.builder().enabled(true).minimalComplexityThreshold(1L)
+				.cacheSizeInBytes(1_000_000L).dropEntriesAfterSecondsOfInactivity(0).build(),
+			scheduler, Ticker.systemTicker()
+		);
 	}
 
 	/** Releases both cache resources and its scheduler at the end of the shared fixture. */
@@ -1083,10 +1085,6 @@ class FulltextReferenceHavingFunctionalTest {
 					assertArrayEquals(expected, actual, "Scores must agree across prefetch and cache modes");
 					assertArrayEquals(expectedOrder, order, "Ranking must agree across prefetch and cache modes");
 				}
-				if (cached) {
-					final CacheAnteroom anteroom = field(cache, "cacheAnteroom");
-					anteroom.evaluateAssociatesSynchronously();
-				}
 			}
 		}
 		return expected;
@@ -1126,7 +1124,7 @@ class FulltextReferenceHavingFunctionalTest {
 	/**
 	 * Inspects existing state for routing and score assertions without adding production-only test accessors. The
 	 * number of score places and the hidden union preparation do not show in query results - a merged place scores
-	 * exactly as collapsed copies of it would - so the sorter's accessors, the cache anteroom and the collection's
+	 * exactly as collapsed copies of it would, so the sorter's accessors and the collection's
 	 * index maps are read here directly.
 	 */
 	@SuppressWarnings("unchecked")

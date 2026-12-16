@@ -74,9 +74,9 @@ public class FulltextSchemaFunctionalTestSupport {
 			new FulltextMutationFunctionalTestSupport.MutationCase(
 				FulltextMutationTestSupport.catalogMutations().findFirst().orElseThrow(), true));
 		evita.updateCatalog(catalog, session -> {
-			session.getEntitySchemaOrThrow("owner").openForWrite().withoutGeneratedPrimaryKey()
+			session.getEntitySchemaOrThrowException("owner").openForWrite().withoutGeneratedPrimaryKey()
 				.withLocale(Locale.ENGLISH).updateVia(session);
-			session.getEntitySchemaOrThrow("target").openForWrite().withoutGeneratedPrimaryKey()
+			session.getEntitySchemaOrThrowException("target").openForWrite().withoutGeneratedPrimaryKey()
 				.withLocale(Locale.ENGLISH).updateVia(session);
 		});
 		return catalog;

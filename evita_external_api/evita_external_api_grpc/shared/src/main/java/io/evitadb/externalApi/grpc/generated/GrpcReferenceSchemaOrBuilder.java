@@ -170,19 +170,6 @@ public interface GrpcReferenceSchemaOrBuilder extends
 
   /**
    * <pre>
-   * Contains `true` if `entityType` refers to any existing entity that is maintained by Evita.
-   * Deprecated since 2024.10 - use referencedEntityTypeManaged instead
-   * </pre>
-   *
-   * <code>bool entityTypeRelatesToEntity = 6 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.entityTypeRelatesToEntity is deprecated.
-   *     See GrpcEntitySchema.proto;l=376
-   * @return The entityTypeRelatesToEntity.
-   */
-  @java.lang.Deprecated boolean getEntityTypeRelatesToEntity();
-
-  /**
-   * <pre>
    * Reference to `Entity.type` of the referenced entity. Might be also `String` that identifies type some external
    * resource not maintained by Evita.
    * </pre>
@@ -213,63 +200,9 @@ public interface GrpcReferenceSchemaOrBuilder extends
 
   /**
    * <pre>
-   * Contains `true` if `groupType` refers to any existing entity that is maintained by Evita.
-   * Deprecated since 2024.10 - use referencedGroupTypeManaged instead
-   * </pre>
-   *
-   * <code>bool groupTypeRelatesToEntity = 8 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.groupTypeRelatesToEntity is deprecated.
-   *     See GrpcEntitySchema.proto;l=382
-   * @return The groupTypeRelatesToEntity.
-   */
-  @java.lang.Deprecated boolean getGroupTypeRelatesToEntity();
-
-  /**
-   * <pre>
-   * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-   * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-   * `faceted`.
-   *
-   * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-   * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-   * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-   * fetched.
-   * Deprecated since 2024.12 - deprecated in favor of `indexedInScopes`
-   * </pre>
-   *
-   * <code>bool indexed = 9 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexed is deprecated.
-   *     See GrpcEntitySchema.proto;l=392
-   * @return The indexed.
-   */
-  @java.lang.Deprecated boolean getIndexed();
-
-  /**
-   * <pre>
-   * Contains `true` if the statistics data for this reference should be maintained and this allowing to get
-   * `facetStatistics` for this reference or use `facet_{reference name}_inSet`
-   * filtering constraint.
-   *
-   * Do not mark reference as faceted unless you want it among `facetStatistics`. Each faceted reference
-   * occupies (memory/disk) space in the form of index.
-   *
-   * Reference that was marked as faceted is called Facet.
-   * Deprecated since 2024.12 - deprecated in favor of `facetedInScopes`
-   * </pre>
-   *
-   * <code>bool faceted = 10 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.faceted is deprecated.
-   *     See GrpcEntitySchema.proto;l=402
-   * @return The faceted.
-   */
-  @java.lang.Deprecated boolean getFaceted();
-
-  /**
-   * <pre>
    * Attributes related to reference allows defining set of data that are fetched in bulk along with the entity body.
-   * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-   * (`AttributeSchema.filterable`). Attributes are not automatically indexed in order not to waste precious
-   * memory space for data that will never be used in search queries.
+   * `GrpcAttributeSchema.filterableInScopes` and `GrpcAttributeSchema.sortableInScopes` control where the
+   * attributes can be used for filtering and sorting. Attributes are indexed only in the configured scopes.
    *
    * Filtering in attributes is executed by using constraints like `and`,
    * `not`, `attributeEquals`, `attributeContains`
@@ -284,9 +217,8 @@ public interface GrpcReferenceSchemaOrBuilder extends
   /**
    * <pre>
    * Attributes related to reference allows defining set of data that are fetched in bulk along with the entity body.
-   * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-   * (`AttributeSchema.filterable`). Attributes are not automatically indexed in order not to waste precious
-   * memory space for data that will never be used in search queries.
+   * `GrpcAttributeSchema.filterableInScopes` and `GrpcAttributeSchema.sortableInScopes` control where the
+   * attributes can be used for filtering and sorting. Attributes are indexed only in the configured scopes.
    *
    * Filtering in attributes is executed by using constraints like `and`,
    * `not`, `attributeEquals`, `attributeContains`
@@ -308,9 +240,8 @@ public interface GrpcReferenceSchemaOrBuilder extends
   /**
    * <pre>
    * Attributes related to reference allows defining set of data that are fetched in bulk along with the entity body.
-   * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-   * (`AttributeSchema.filterable`). Attributes are not automatically indexed in order not to waste precious
-   * memory space for data that will never be used in search queries.
+   * `GrpcAttributeSchema.filterableInScopes` and `GrpcAttributeSchema.sortableInScopes` control where the
+   * attributes can be used for filtering and sorting. Attributes are indexed only in the configured scopes.
    *
    * Filtering in attributes is executed by using constraints like `and`,
    * `not`, `attributeEquals`, `attributeContains`
@@ -326,9 +257,8 @@ public interface GrpcReferenceSchemaOrBuilder extends
   /**
    * <pre>
    * Attributes related to reference allows defining set of data that are fetched in bulk along with the entity body.
-   * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-   * (`AttributeSchema.filterable`). Attributes are not automatically indexed in order not to waste precious
-   * memory space for data that will never be used in search queries.
+   * `GrpcAttributeSchema.filterableInScopes` and `GrpcAttributeSchema.sortableInScopes` control where the
+   * attributes can be used for filtering and sorting. Attributes are indexed only in the configured scopes.
    *
    * Filtering in attributes is executed by using constraints like `and`,
    * `not`, `attributeEquals`, `attributeContains`
@@ -347,9 +277,8 @@ io.evitadb.externalApi.grpc.generated.GrpcAttributeSchema defaultValue);
   /**
    * <pre>
    * Attributes related to reference allows defining set of data that are fetched in bulk along with the entity body.
-   * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-   * (`AttributeSchema.filterable`). Attributes are not automatically indexed in order not to waste precious
-   * memory space for data that will never be used in search queries.
+   * `GrpcAttributeSchema.filterableInScopes` and `GrpcAttributeSchema.sortableInScopes` control where the
+   * attributes can be used for filtering and sorting. Attributes are indexed only in the configured scopes.
    *
    * Filtering in attributes is executed by using constraints like `and`,
    * `not`, `attributeEquals`, `attributeContains`
@@ -718,105 +647,6 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
 
   /**
    * <pre>
-   * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-   * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-   * `faceted`.
-   *
-   * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-   * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-   * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-   * fetched.
-   * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-   * </pre>
-   *
-   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 26 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexedInScopes is deprecated.
-   *     See GrpcEntitySchema.proto;l=454
-   * @return A list containing the indexedInScopes.
-   */
-  @java.lang.Deprecated java.util.List<io.evitadb.externalApi.grpc.generated.GrpcEntityScope> getIndexedInScopesList();
-  /**
-   * <pre>
-   * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-   * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-   * `faceted`.
-   *
-   * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-   * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-   * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-   * fetched.
-   * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-   * </pre>
-   *
-   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 26 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexedInScopes is deprecated.
-   *     See GrpcEntitySchema.proto;l=454
-   * @return The count of indexedInScopes.
-   */
-  @java.lang.Deprecated int getIndexedInScopesCount();
-  /**
-   * <pre>
-   * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-   * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-   * `faceted`.
-   *
-   * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-   * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-   * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-   * fetched.
-   * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-   * </pre>
-   *
-   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 26 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexedInScopes is deprecated.
-   *     See GrpcEntitySchema.proto;l=454
-   * @param index The index of the element to return.
-   * @return The indexedInScopes at the given index.
-   */
-  @java.lang.Deprecated io.evitadb.externalApi.grpc.generated.GrpcEntityScope getIndexedInScopes(int index);
-  /**
-   * <pre>
-   * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-   * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-   * `faceted`.
-   *
-   * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-   * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-   * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-   * fetched.
-   * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-   * </pre>
-   *
-   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 26 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexedInScopes is deprecated.
-   *     See GrpcEntitySchema.proto;l=454
-   * @return A list containing the enum numeric values on the wire for indexedInScopes.
-   */
-  @java.lang.Deprecated java.util.List<java.lang.Integer>
-  getIndexedInScopesValueList();
-  /**
-   * <pre>
-   * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-   * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-   * `faceted`.
-   *
-   * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-   * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-   * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-   * fetched.
-   * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-   * </pre>
-   *
-   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 26 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexedInScopes is deprecated.
-   *     See GrpcEntitySchema.proto;l=454
-   * @param index The index of the value to return.
-   * @return The enum numeric value on the wire of indexedInScopes at the given index.
-   */
-  @java.lang.Deprecated int getIndexedInScopesValue(int index);
-
-  /**
-   * <pre>
    * Contains `true` if the statistics data for this reference should be maintained and this allowing to get
    * `facetStatistics` for this reference or use `facet_{reference name}_inSet`
    * filtering constraint.
@@ -902,7 +732,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
   /**
    * <pre>
    * Scoped reference index types that define both the scope and the type of index for the reference.
-   * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+   * An empty list means the reference has no indexed scopes.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -912,7 +742,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
   /**
    * <pre>
    * Scoped reference index types that define both the scope and the type of index for the reference.
-   * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+   * An empty list means the reference has no indexed scopes.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -921,7 +751,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
   /**
    * <pre>
    * Scoped reference index types that define both the scope and the type of index for the reference.
-   * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+   * An empty list means the reference has no indexed scopes.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -930,7 +760,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
   /**
    * <pre>
    * Scoped reference index types that define both the scope and the type of index for the reference.
-   * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+   * An empty list means the reference has no indexed scopes.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -940,7 +770,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
   /**
    * <pre>
    * Scoped reference index types that define both the scope and the type of index for the reference.
-   * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+   * An empty list means the reference has no indexed scopes.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>

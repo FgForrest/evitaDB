@@ -71,7 +71,7 @@ final class FulltextRankingFixtures {
 				.setReference("r", 104, row -> row.setAttribute("text", Locale.ENGLISH, "quartz cobalt")));
 			session.upsertEntity(session.createNewEntity("Item", 8).setScope(Scope.ARCHIVED)
 				.setAttribute("text", Locale.ENGLISH, "quartz"));
-			session.getEntitySchemaOrThrow("Item").openForWrite()
+			session.getEntitySchemaOrThrowException("Item").openForWrite()
 				.withReferenceToEntity("grouped", "ItemBlock", Cardinality.ZERO_OR_MORE,
 					ref -> ref.indexedForFiltering()
 						.indexedWithComponents(ReferenceIndexedComponents.REFERENCED_ENTITY,

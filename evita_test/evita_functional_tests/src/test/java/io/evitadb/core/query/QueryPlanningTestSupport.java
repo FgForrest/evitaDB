@@ -34,7 +34,7 @@ import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.core.Evita;
-import io.evitadb.core.cache.NoCacheSupervisor;
+import io.evitadb.core.cache.CacheSupervisor;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand;
@@ -180,13 +180,14 @@ public final class QueryPlanningTestSupport {
 		final Map<Integer, EntityIndex> byPk = field(collection, "indexesByPrimaryKey");
 		final EvitaSessionContract actualSession = Proxy.isProxyClass(session.getClass()) ?
 			field(Proxy.getInvocationHandler(session), "evitaSession") : session;
+		final CacheSupervisor cache = field(collection, "cacheSupervisor");
 		final QueryTelemetry telemetry = request.isQueryTelemetryRequested() ?
 			QueryTelemetry.root(QueryPhase.OVERALL) : null;
 		return demand == null ?
-			new QueryPlanningContext(catalog, collection, actualSession, request, telemetry, indexes, byPk,
-				NoCacheSupervisor.INSTANCE) :
-			new QueryPlanningContext(catalog, collection, actualSession, request, telemetry, indexes, byPk,
-				NoCacheSupervisor.INSTANCE, demand);
+			new QueryPlanningContext(catalog, collection, actualSession, request, telemetry, indexes, byPk, cache) :
+			new QueryPlanningContext(
+				catalog, collection, actualSession, request, telemetry, indexes, byPk, cache, demand
+			);
 	}
 
 	/** Opens the same isolated planning context as the explanation writer for inspection before plan build. */

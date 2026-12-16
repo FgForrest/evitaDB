@@ -44,6 +44,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
@@ -460,15 +461,22 @@ class ReflectedReferenceSchemaConflictFunctionalTest implements EvitaTestSupport
 		}
 
 		/**
-		 * Verifies that a warm-up replacement disregards the reflections of the collection it drops: the category
+		 * Verifies that a replacement disregards the reflections of the collection it drops: the category
 		 * schema reflects its own categories reference, which the brand reflection would collide with once
 		 * retargeted, but the whole category collection is replaced by the brand collection.
+		 *
+		 * @param state the catalog state when applying the replacement
 		 */
-		@Test
-		@DisplayName("should replace a collection in warm-up whose own reflections would collide once retargeted")
-		void shouldAllowWarmUpReplacementWhenOnlyReplacedCollectionWouldCollide() {
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+		@DisplayName("should allow replacement when only the discarded collection's reflections would collide")
+		void shouldAllowReplacementWhenOnlyReplacedCollectionWouldCollide(@Nonnull CatalogState state) {
 			publishCategoryReflectingItself();
+			if (state == CatalogState.ALIVE) {
+				goLive();
+			}
 			final Evita runningEvita = ReflectedReferenceSchemaConflictFunctionalTest.this.evita;
+			assertEquals(state, runningEvita.getCatalogState(TEST_CATALOG).orElseThrow());
 
 			runningEvita.updateCatalog(TEST_CATALOG, session -> {
 				session.replaceCollection(CATEGORY, BRAND);
@@ -491,20 +499,27 @@ class ReflectedReferenceSchemaConflictFunctionalTest implements EvitaTestSupport
 		}
 
 		/**
-		 * Verifies that a warm-up replacement checks the reflections of the collection it renames, because the warm-up
-		 * notification retargets the renamed collection's own schema too: the category's reflection of its own
-		 * categories reference would collide with the product reflection.
+		 * Verifies that a replacement checks the reflections of the collection it renames. Retargeting the category's
+		 * reflection of its own categories reference would make it collide with the product reflection.
+		 *
+		 * @param state the catalog state when applying the replacement
 		 */
-		@Test
-		@DisplayName("should refuse a warm-up replacement when the renamed collection's own reflection would collide")
-		void shouldRefuseWarmUpReplacementWhenRenamedCollectionReflectionWouldCollide() {
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+		@DisplayName("should refuse replacement when the renamed collection's own reflection would collide")
+		void shouldRefuseReplacementWhenRenamedCollectionReflectionWouldCollide(@Nonnull CatalogState state) {
 			publishCategoryReflectingItself();
+			if (state == CatalogState.ALIVE) {
+				goLive();
+			}
+			final Evita runningEvita = ReflectedReferenceSchemaConflictFunctionalTest.this.evita;
+			assertEquals(state, runningEvita.getCatalogState(TEST_CATALOG).orElseThrow());
 
 			assertRefused(
 				"Reflected reference `referencingCategories` cannot be retargeted because `products` " +
 					"already reflects `PRODUCT.categories`.",
 				session -> session.replaceCollection(PRODUCT, CATEGORY),
-				true
+				state == CatalogState.WARMING_UP
 			);
 		}
 	}

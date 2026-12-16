@@ -71,7 +71,7 @@ import static java.util.Optional.empty;
 import static java.util.Optional.ofNullable;
 
 /**
- * Builder that is used to alter existing {@link io.evitadb.api.requestResponse.data.structure.Prices}. Prices is immutable object so there is need for another object
+ * Builder that is used to alter existing {@link Prices}. Prices is immutable object so there is need for another object
  * that would simplify the process of updating its contents. This is why the builder class exists.
  */
 

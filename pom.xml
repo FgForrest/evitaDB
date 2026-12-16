@@ -25,7 +25,7 @@
 	<modelVersion>4.0.0</modelVersion>
 	<groupId>io.evitadb</groupId>
 	<artifactId>evita_root</artifactId>
-	<version>2026.3-SNAPSHOT</version>
+	<version>2027.1-SNAPSHOT</version>
 	<packaging>pom</packaging>
 	<name>evitaDB - Root &amp; modules aggregator</name>
 	<url>https://evitadb.io</url>
@@ -156,10 +156,11 @@
 		<maven.compiler.version>3.16.0</maven.compiler.version>
 		<maven.toolchains.version>3.3.0</maven.toolchains.version>
 		<lombok.version>1.18.48</lombok.version>
-		<grpc.version>1.85.1</grpc.version>
-		<bouncyCastle.version>1.86</bouncyCastle.version>
+		<grpc.version>1.86.0</grpc.version>
+		<bouncyCastle.version>1.87</bouncyCastle.version>
 		<swagger.version>3.0.0</swagger.version>
 		<armeria.version>1.43.1</armeria.version>
+		<netty.version>4.2.22.Final</netty.version>
 		<prometheus.version>1.10.0</prometheus.version>
 		<micrometer.version>1.18.0</micrometer.version>
 		<byteBuddy.version>1.18.17</byteBuddy.version>
@@ -168,7 +169,7 @@
 		<okhttp.version>5.5.1</okhttp.version>
 		<opentelemetry.version>1.68.0</opentelemetry.version>
 		<opentelemetry.semconv.version>1.43.0</opentelemetry.semconv.version>
-		<minio.version>8.6.0</minio.version>
+		<minio.version>9.0.4</minio.version>
 		<jol.version>0.17</jol.version>
 		<!--
 			Thread fan-out for the `unit`/`unitAndFunctional` surefire profiles. Defaults to
@@ -360,6 +361,18 @@
 				<artifactId>armeria</artifactId>
 				<version>${armeria.version}</version>
 			</dependency>
+			<!--
+				Armeria brings in an older Netty transitively. This BOM keeps every Netty module and tcnative aligned.
+				Remove this import and the netty.version property once Armeria depends on Netty 4.2.22.Final or later.
+				Verify Armeria's resolved version with mvn dependency:tree -Dincludes=io.netty after removing the pin.
+			-->
+			<dependency>
+				<groupId>io.netty</groupId>
+				<artifactId>netty-bom</artifactId>
+				<version>${netty.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
 			<dependency>
 				<groupId>io.micrometer</groupId>
 				<artifactId>micrometer-bom</artifactId>
@@ -399,8 +412,7 @@
 			</dependency>
 			<!--
 				Force Bouncy Castle to ${bouncyCastle.version} across all modules.
-				Without this, io.minio:minio drags in a vulnerable bcprov-jdk18on
-				transitively into evita_export_s3 (CVE-2026-5598, CVE-2026-0636).
+				This keeps MinIO's transitive bcprov-jdk18on aligned with bcpkix-jdk18on and bcutil-jdk18on.
 			-->
 			<dependency>
 				<groupId>org.bouncycastle</groupId>
@@ -416,17 +428,6 @@
 				<groupId>org.bouncycastle</groupId>
 				<artifactId>bcutil-jdk18on</artifactId>
 				<version>${bouncyCastle.version}</version>
-			</dependency>
-			<!--
-				Force snappy-java past the 1.1.10.7 that io.minio:minio 8.6.0 drags in transitively
-				(GHSA-gwq9-9ffj-mvrv, GHSA-q233-g92q-qxp6, GHSA-xqrx-qh46-34m7). MinIO only touches it in
-				uploadSnowballObjects, which evitaDB never calls. Drop this pin with the move to MinIO 9.x, which
-				brings 1.1.10.12 itself.
-			-->
-			<dependency>
-				<groupId>org.xerial.snappy</groupId>
-				<artifactId>snappy-java</artifactId>
-				<version>1.1.10.12</version>
 			</dependency>
 			<!--
 				Ground truth for every heap-footprint estimate in the codebase - `MemoryMeasuringConstants`,
@@ -547,7 +548,12 @@
 					<plugin>
 						<groupId>org.apache.maven.plugins</groupId>
 						<artifactId>maven-gpg-plugin</artifactId>
-						<version>1.6</version>
+						<!--
+							3.2.0 is the oldest version that reads the passphrase from MAVEN_GPG_PASSPHRASE.
+							actions/setup-java v6 leaves it only there and no longer writes the gpg.passphrase
+							server into settings.xml.
+						-->
+						<version>3.2.8</version>
 						<executions>
 							<execution>
 								<id>sign-artifacts</id>
@@ -990,7 +996,7 @@
 			<plugin>
 				<groupId>org.codehaus.mojo</groupId>
 				<artifactId>versions-maven-plugin</artifactId>
-				<version>2.23.0</version>
+				<version>2.26.0</version>
 				<configuration>
 					<ignoredVersions>(?i).*[.-](alpha|beta|rc|ea|m)[.-]?\d*</ignoredVersions>
 				</configuration>

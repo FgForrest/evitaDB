@@ -322,7 +322,7 @@ public class EvitaClient implements EvitaContract {
 	 *
 	 * It is built once rather than per session because it carries no session identity of its own: the session id
 	 * travels in the gRPC metadata, put there per call by
-	 * {@link io.evitadb.driver.interceptor.ClientSessionInterceptor} from the `SessionIdHolder` thread local. Since
+	 * {@link ClientSessionInterceptor} from the `SessionIdHolder` thread local. Since
 	 * sessions are created per `queryCatalog(...)` call, building it per session would put a stub construction on
 	 * a hot path for the benefit of `registerChangeCatalogCapture` alone, which most sessions never call.
 	 */
@@ -1362,7 +1362,7 @@ public class EvitaClient implements EvitaContract {
 	 * exceptionally. That matches the embedded implementation, whose own rejecting handler throws from
 	 * `Evita#queryCatalogAsync` the same way.
 	 *
-	 * @throws io.evitadb.exception.EvitaInvalidUsageException if the client thread pool cannot accept the task.
+	 * @throws EvitaInvalidUsageException if the client thread pool cannot accept the task.
 	 *         The concrete type is `io.evitadb.driver.exception.EvitaClientPoolSaturatedException`, but that
 	 *         package is not exported by the driver's `module-info.java`, so consumers on the module path can
 	 *         only name the supertype - catch that unless you are on the class path.

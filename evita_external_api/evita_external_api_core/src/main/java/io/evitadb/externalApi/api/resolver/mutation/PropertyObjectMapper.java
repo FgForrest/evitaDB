@@ -23,7 +23,6 @@
 
 package io.evitadb.externalApi.api.resolver.mutation;
 
-import io.evitadb.externalApi.api.model.PropertyDescriptor;
 import io.evitadb.externalApi.api.model.mutation.MutationConverterContext;
 import io.evitadb.utils.Assert;
 
@@ -58,26 +57,16 @@ public class PropertyObjectMapper<T extends Serializable> implements Function<Ob
 	 */
 	@Nonnull private final Function<Input, T> objectMapper;
 
-	public PropertyObjectMapper(@Nonnull String mutationName,
-	                            @Nonnull MutationResolvingExceptionFactory exceptionFactory,
-	                            @Nonnull String propertyName,
-	                            @Nonnull Function<Input, T> objectMapper) {
+	public PropertyObjectMapper(
+		@Nonnull String mutationName,
+		@Nonnull MutationResolvingExceptionFactory exceptionFactory,
+		@Nonnull String propertyName,
+		@Nonnull Function<Input, T> objectMapper
+	) {
 		this.mutationName = mutationName;
 		this.exceptionFactory = exceptionFactory;
 		this.propertyName = propertyName;
 		this.objectMapper = objectMapper;
-	}
-
-	public PropertyObjectMapper(@Nonnull String mutationName,
-	                            @Nonnull MutationResolvingExceptionFactory exceptionFactory,
-	                            @Nonnull PropertyDescriptor property,
-	                            @Nonnull Function<Input, T> objectMapper) {
-		this(
-			mutationName,
-			exceptionFactory,
-			property.name(),
-			objectMapper
-		);
 	}
 
 	@SuppressWarnings("unchecked")
@@ -85,10 +74,15 @@ public class PropertyObjectMapper<T extends Serializable> implements Function<Ob
 	public T apply(Object rawPropertyValue) {
 		Assert.isTrue(
 			rawPropertyValue instanceof Map<?, ?>,
-			() -> this.exceptionFactory.createInvalidArgumentException("Item in property `" + this.propertyName + "` of mutation `" + this.mutationName + "` is expected to be an object.")
+			() -> this.exceptionFactory.createInvalidArgumentException(
+				"Item in property `" + this.propertyName + "` of mutation `" + this.mutationName +
+					"` is expected to be an object."
+			)
 		);
 
 		final Map<String, Object> element = (Map<String, Object>) rawPropertyValue;
-		return this.objectMapper.apply(new Input(this.mutationName, element, this.exceptionFactory, MutationConverterContext.EMPTY));
+		return this.objectMapper.apply(
+			new Input(this.mutationName, element, this.exceptionFactory, MutationConverterContext.EMPTY)
+		);
 	}
 }

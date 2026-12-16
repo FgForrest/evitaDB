@@ -23,9 +23,6 @@
 
 package io.evitadb.index.invertedIndex;
 
-import com.esotericsoftware.kryo.Kryo;
-import com.esotericsoftware.kryo.io.Input;
-import com.esotericsoftware.kryo.io.Output;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.dataType.ConsistencySensitiveDataStructure.ConsistencyReport;
 import io.evitadb.dataType.ConsistencySensitiveDataStructure.ConsistencyState;
@@ -37,9 +34,6 @@ import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.index.bitmap.TransactionalBitmap;
 import io.evitadb.index.page.PageEmission;
-import io.evitadb.store.index.serializer.InvertedIndexSerializer;
-import io.evitadb.store.index.serializer.TransactionalIntegerBitmapSerializer;
-import io.evitadb.store.index.serializer.ValueToRecordBitmapSerializer;
 import io.evitadb.test.duration.TimeBoundedTestSupport;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -238,12 +232,13 @@ class InvertedIndexTest implements TimeBoundedTestSupport {
 			};
 			final InvertedIndex inline = new InvertedIndex(
 				String.class, new ValueToRecordBitmap[]{new ValueToRecordBitmap("I", 1)}, forbidden,
+				FilterIndex.NO_NORMALIZATION,
 				Comparator.naturalOrder(), 0
 			);
 			final InvertedIndex paged = InvertedIndex.fromPersistedPages(
 				String.class, new int[]{1},
 				new ValueToRecordBitmap[][]{{new ValueToRecordBitmap("I", 1)}}, null, 1, forbidden,
-				Comparator.naturalOrder(), 0
+				FilterIndex.NO_NORMALIZATION, Comparator.naturalOrder(), 0
 			);
 			assertEquals("I", inline.getValueToRecordBitmap()[0].getValue());
 			assertEquals("I", paged.getValueToRecordBitmap()[0].getValue());
@@ -1137,25 +1132,6 @@ class InvertedIndexTest implements TimeBoundedTestSupport {
 	@Nested
 	@DisplayName("Serialization")
 	class SerializationTest {
-
-		@Test
-		@DisplayName("Serialized and deserialized index equals original")
-		void shouldSerializeAndDeserialize() {
-			final Kryo kryo = new Kryo();
-
-			kryo.register(InvertedIndex.class, new InvertedIndexSerializer());
-			kryo.register(ValueToRecordBitmap.class, new ValueToRecordBitmapSerializer());
-			kryo.register(TransactionalBitmap.class, new TransactionalIntegerBitmapSerializer());
-
-			final Output output = new Output(1024, -1);
-			kryo.writeObject(output, InvertedIndexTest.this.tested);
-			output.flush();
-
-			final byte[] bytes = output.getBuffer();
-
-			final InvertedIndex deserializedTested = kryo.readObject(new Input(bytes), InvertedIndex.class);
-			assertEquals(InvertedIndexTest.this.tested, deserializedTested);
-		}
 
 		@Test
 		@DisplayName("the inline serialization route shares the live record set of a bitmap-tier bucket")

@@ -444,7 +444,7 @@ private static final long serialVersionUID = 0L;
   public static final int SETATTRIBUTESCHEMAFILTERABLEMUTATION_FIELD_NUMBER = 10;
   /**
    * <pre>
-   * Mutation is responsible for setting value `AttributeSchema.filterable` in `EntitySchema`.
+   * Sets the scopes in which the attribute is filterable.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation setAttributeSchemaFilterableMutation = 10;</code>
@@ -456,7 +456,7 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Mutation is responsible for setting value `AttributeSchema.filterable` in `EntitySchema`.
+   * Sets the scopes in which the attribute is filterable.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation setAttributeSchemaFilterableMutation = 10;</code>
@@ -471,7 +471,7 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Mutation is responsible for setting value `AttributeSchema.filterable` in `EntitySchema`.
+   * Sets the scopes in which the attribute is filterable.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation setAttributeSchemaFilterableMutation = 10;</code>
@@ -616,7 +616,7 @@ private static final long serialVersionUID = 0L;
   public static final int SETATTRIBUTESCHEMASORTABLEMUTATION_FIELD_NUMBER = 14;
   /**
    * <pre>
-   * Mutation is responsible for setting value `AttributeSchema.sortable` in `EntitySchema`.
+   * Sets the scopes in which the attribute is sortable.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation setAttributeSchemaSortableMutation = 14;</code>
@@ -628,7 +628,7 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Mutation is responsible for setting value `AttributeSchema.sortable` in `EntitySchema`.
+   * Sets the scopes in which the attribute is sortable.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation setAttributeSchemaSortableMutation = 14;</code>
@@ -643,7 +643,7 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Mutation is responsible for setting value `AttributeSchema.sortable` in `EntitySchema`.
+   * Sets the scopes in which the attribute is sortable.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation setAttributeSchemaSortableMutation = 14;</code>
@@ -659,7 +659,7 @@ private static final long serialVersionUID = 0L;
   public static final int SETATTRIBUTESCHEMAUNIQUEMUTATION_FIELD_NUMBER = 15;
   /**
    * <pre>
-   * Mutation is responsible for setting value `AttributeSchema.unique` in `EntitySchema`.
+   * Sets the collection-level attribute uniqueness rules per scope.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation setAttributeSchemaUniqueMutation = 15;</code>
@@ -671,7 +671,7 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Mutation is responsible for setting value `AttributeSchema.unique` in `EntitySchema`.
+   * Sets the collection-level attribute uniqueness rules per scope.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation setAttributeSchemaUniqueMutation = 15;</code>
@@ -686,7 +686,7 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Mutation is responsible for setting value `AttributeSchema.unique` in `EntitySchema`.
+   * Sets the collection-level attribute uniqueness rules per scope.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation setAttributeSchemaUniqueMutation = 15;</code>
@@ -3101,7 +3101,7 @@ private static final long serialVersionUID = 0L;
         io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation, io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation.Builder, io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutationOrBuilder> setAttributeSchemaFilterableMutationBuilder_;
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.filterable` in `EntitySchema`.
+     * Sets the scopes in which the attribute is filterable.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation setAttributeSchemaFilterableMutation = 10;</code>
@@ -3113,7 +3113,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.filterable` in `EntitySchema`.
+     * Sets the scopes in which the attribute is filterable.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation setAttributeSchemaFilterableMutation = 10;</code>
@@ -3135,7 +3135,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.filterable` in `EntitySchema`.
+     * Sets the scopes in which the attribute is filterable.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation setAttributeSchemaFilterableMutation = 10;</code>
@@ -3155,7 +3155,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.filterable` in `EntitySchema`.
+     * Sets the scopes in which the attribute is filterable.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation setAttributeSchemaFilterableMutation = 10;</code>
@@ -3173,7 +3173,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.filterable` in `EntitySchema`.
+     * Sets the scopes in which the attribute is filterable.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation setAttributeSchemaFilterableMutation = 10;</code>
@@ -3200,7 +3200,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.filterable` in `EntitySchema`.
+     * Sets the scopes in which the attribute is filterable.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation setAttributeSchemaFilterableMutation = 10;</code>
@@ -3223,7 +3223,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.filterable` in `EntitySchema`.
+     * Sets the scopes in which the attribute is filterable.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation setAttributeSchemaFilterableMutation = 10;</code>
@@ -3233,7 +3233,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.filterable` in `EntitySchema`.
+     * Sets the scopes in which the attribute is filterable.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation setAttributeSchemaFilterableMutation = 10;</code>
@@ -3251,7 +3251,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.filterable` in `EntitySchema`.
+     * Sets the scopes in which the attribute is filterable.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation setAttributeSchemaFilterableMutation = 10;</code>
@@ -3813,7 +3813,7 @@ private static final long serialVersionUID = 0L;
         io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation, io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation.Builder, io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutationOrBuilder> setAttributeSchemaSortableMutationBuilder_;
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.sortable` in `EntitySchema`.
+     * Sets the scopes in which the attribute is sortable.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation setAttributeSchemaSortableMutation = 14;</code>
@@ -3825,7 +3825,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.sortable` in `EntitySchema`.
+     * Sets the scopes in which the attribute is sortable.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation setAttributeSchemaSortableMutation = 14;</code>
@@ -3847,7 +3847,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.sortable` in `EntitySchema`.
+     * Sets the scopes in which the attribute is sortable.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation setAttributeSchemaSortableMutation = 14;</code>
@@ -3867,7 +3867,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.sortable` in `EntitySchema`.
+     * Sets the scopes in which the attribute is sortable.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation setAttributeSchemaSortableMutation = 14;</code>
@@ -3885,7 +3885,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.sortable` in `EntitySchema`.
+     * Sets the scopes in which the attribute is sortable.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation setAttributeSchemaSortableMutation = 14;</code>
@@ -3912,7 +3912,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.sortable` in `EntitySchema`.
+     * Sets the scopes in which the attribute is sortable.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation setAttributeSchemaSortableMutation = 14;</code>
@@ -3935,7 +3935,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.sortable` in `EntitySchema`.
+     * Sets the scopes in which the attribute is sortable.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation setAttributeSchemaSortableMutation = 14;</code>
@@ -3945,7 +3945,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.sortable` in `EntitySchema`.
+     * Sets the scopes in which the attribute is sortable.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation setAttributeSchemaSortableMutation = 14;</code>
@@ -3963,7 +3963,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.sortable` in `EntitySchema`.
+     * Sets the scopes in which the attribute is sortable.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation setAttributeSchemaSortableMutation = 14;</code>
@@ -3991,7 +3991,7 @@ private static final long serialVersionUID = 0L;
         io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation, io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation.Builder, io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutationOrBuilder> setAttributeSchemaUniqueMutationBuilder_;
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.unique` in `EntitySchema`.
+     * Sets the collection-level attribute uniqueness rules per scope.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation setAttributeSchemaUniqueMutation = 15;</code>
@@ -4003,7 +4003,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.unique` in `EntitySchema`.
+     * Sets the collection-level attribute uniqueness rules per scope.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation setAttributeSchemaUniqueMutation = 15;</code>
@@ -4025,7 +4025,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.unique` in `EntitySchema`.
+     * Sets the collection-level attribute uniqueness rules per scope.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation setAttributeSchemaUniqueMutation = 15;</code>
@@ -4045,7 +4045,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.unique` in `EntitySchema`.
+     * Sets the collection-level attribute uniqueness rules per scope.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation setAttributeSchemaUniqueMutation = 15;</code>
@@ -4063,7 +4063,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.unique` in `EntitySchema`.
+     * Sets the collection-level attribute uniqueness rules per scope.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation setAttributeSchemaUniqueMutation = 15;</code>
@@ -4090,7 +4090,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.unique` in `EntitySchema`.
+     * Sets the collection-level attribute uniqueness rules per scope.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation setAttributeSchemaUniqueMutation = 15;</code>
@@ -4113,7 +4113,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.unique` in `EntitySchema`.
+     * Sets the collection-level attribute uniqueness rules per scope.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation setAttributeSchemaUniqueMutation = 15;</code>
@@ -4123,7 +4123,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.unique` in `EntitySchema`.
+     * Sets the collection-level attribute uniqueness rules per scope.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation setAttributeSchemaUniqueMutation = 15;</code>
@@ -4141,7 +4141,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Mutation is responsible for setting value `AttributeSchema.unique` in `EntitySchema`.
+     * Sets the collection-level attribute uniqueness rules per scope.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation setAttributeSchemaUniqueMutation = 15;</code>

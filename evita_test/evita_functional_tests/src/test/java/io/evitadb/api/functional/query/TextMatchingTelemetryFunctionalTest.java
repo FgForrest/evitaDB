@@ -327,7 +327,7 @@ class TextMatchingTelemetryFunctionalTest {
 				.setAttribute("title", Locale.GERMAN, "bernstein").setReference(CATEGORY_REF, 1));
 		});
 		evita.updateCatalog(CATALOG, session -> {
-			session.getEntitySchemaOrThrow(ARTICLE).openForWrite()
+			session.getEntitySchemaOrThrowException(ARTICLE).openForWrite()
 				.withAssociatedData("content", ComplexDataObject.class,
 					data -> data.searchable(ExpressionFactory.parse("$value.title")))
 				.updateVia(session);
@@ -1151,7 +1151,7 @@ class TextMatchingTelemetryFunctionalTest {
 				assertStoredTextOrder(evita, matching, missing, 3, "name", "storedPlain",
 					Set.of("zircon"), "zinnia canopy");
 
-				assertEquals("$value.title", session.getEntitySchemaOrThrow(ARTICLE)
+				assertEquals("$value.title", session.getEntitySchemaOrThrowException(ARTICLE)
 					.getAssociatedDataOrThrowException("content").getTextExpression().toExpressionString());
 				assertTrue(matching.preparation().places().stream()
 					.anyMatch(place -> place.name().equals("alias") && place.skipped() == OUTDATED));
@@ -3832,14 +3832,16 @@ class TextMatchingTelemetryFunctionalTest {
 	 * @param expected node from the baseline plan, which must be present
 	 * @param actual corresponding node from the plan under test, which must be present
 	 * @param query query being executed, for identifying a mismatch
+	 * @return whether the subtree contains an instance-local fulltext key or a reference to another plan node
 	 */
-	private static void assertSameFormulaPlan(
+	private static boolean assertSameFormulaPlan(
 		@Nullable FormulaPlan expected, @Nullable FormulaPlan actual, @Nonnull Query query
 	) {
 		assertNotNull(expected);
 		assertNotNull(actual);
 		final String description = expected.description();
-		if (description != null && description.startsWith("FULLTEXT MATCH OF ")) {
+		final boolean fulltext = description != null && description.startsWith("FULLTEXT MATCH OF ");
+		if (fulltext) {
 			assertNotNull(actual.description());
 			assertEquals(
 				description.replaceAll(" · sources [0-9]+(?:, [0-9]+)*| = word [0-9]+", ""),
@@ -3850,11 +3852,15 @@ class TextMatchingTelemetryFunctionalTest {
 		}
 		assertEquals(expected.id(), actual.id());
 		assertEquals(expected.refTo(), actual.refTo());
-		assertEquals(expected.hash(), actual.hash(), () -> query + " | " + expected.description());
 		assertEquals(expected.resultCount(), actual.resultCount());
 		assertEquals(expected.children().size(), actual.children().size());
+		boolean instanceLocal = fulltext || expected.isReference();
 		for (int i = 0; i < expected.children().size(); i++) {
-			assertSameFormulaPlan(expected.children().get(i), actual.children().get(i), query);
+			instanceLocal |= assertSameFormulaPlan(expected.children().get(i), actual.children().get(i), query);
 		}
+		if (!instanceLocal) {
+			assertEquals(expected.hash(), actual.hash(), () -> query + " | " + description);
+		}
+		return instanceLocal;
 	}
 }

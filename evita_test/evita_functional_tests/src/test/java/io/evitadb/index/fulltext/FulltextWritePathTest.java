@@ -432,7 +432,7 @@ class FulltextWritePathTest implements EvitaTestSupport {
 			);
 			final int staleFieldId = requireFulltextIndex(Scope.LIVE, Locale.ENGLISH).getFieldId(labelField());
 			write(
-				session -> session.getEntitySchemaOrThrow(PRODUCT)
+				session -> session.getEntitySchemaOrThrowException(PRODUCT)
 					.openForWrite()
 					.withReferenceTo(
 						REFERENCE_CATEGORIES, CATEGORY, Cardinality.ZERO_OR_MORE,
@@ -502,7 +502,7 @@ class FulltextWritePathTest implements EvitaTestSupport {
 		@Test
 		@DisplayName("should count duplicate array elements once through replacement and removal")
 		void shouldReconcileDuplicateArraysOnReplacementAndRemoval() {
-			write(session -> session.getEntitySchemaOrThrow(PRODUCT).openForWrite()
+			write(session -> session.getEntitySchemaOrThrowException(PRODUCT).openForWrite()
 				.withReferenceTo(REFERENCE_CATEGORIES, CATEGORY, Cardinality.ZERO_OR_MORE,
 					reference -> reference.indexedForFiltering().withAttribute("tags", String[].class,
 						attribute -> attribute.localized().nullable().searchable()))
@@ -556,7 +556,7 @@ class FulltextWritePathTest implements EvitaTestSupport {
 		@Test
 		@DisplayName("should skip non-searchable localized reference attributes during row reconciliation")
 		void shouldIgnoreNonSearchableReferencePayloadsDuringRowReconciliation() {
-			write(session -> session.getEntitySchemaOrThrow(PRODUCT).openForWrite()
+			write(session -> session.getEntitySchemaOrThrowException(PRODUCT).openForWrite()
 				.withReferenceTo(REFERENCE_CATEGORIES, CATEGORY, Cardinality.ZERO_OR_MORE,
 					reference -> reference.withAttribute("rank", Integer.class,
 						attribute -> attribute.localized().nullable()))
@@ -623,7 +623,7 @@ class FulltextWritePathTest implements EvitaTestSupport {
 		@Test
 		@DisplayName("should retain exact raw array values and combine fields only inside the same partition")
 		void shouldMaintainReferenceArraysAndSeparateFieldEnrollment() {
-			write(session -> session.getEntitySchemaOrThrow(PRODUCT).openForWrite()
+			write(session -> session.getEntitySchemaOrThrowException(PRODUCT).openForWrite()
 				.withReferenceTo(REFERENCE_CATEGORIES, CATEGORY, Cardinality.ZERO_OR_MORE,
 					reference -> reference.indexedForFiltering().withAttribute("tags", String[].class,
 						attribute -> attribute.localized().nullable().searchable()))
@@ -745,7 +745,7 @@ class FulltextWritePathTest implements EvitaTestSupport {
 		@Test
 		@DisplayName("should move reference provenance with a mixed scope mutation")
 		void shouldMoveProvenanceWithMixedScopeMutation() {
-			write(session -> session.getEntitySchemaOrThrow(PRODUCT).openForWrite()
+			write(session -> session.getEntitySchemaOrThrowException(PRODUCT).openForWrite()
 				.withReferenceTo(REFERENCE_CATEGORIES, CATEGORY, Cardinality.ZERO_OR_MORE,
 					ref -> ref.indexedForFilteringInScope(Scope.LIVE, Scope.ARCHIVED)
 						.withAttribute(ATTRIBUTE_LABEL, String.class,
@@ -841,7 +841,7 @@ class FulltextWritePathTest implements EvitaTestSupport {
 		@BeforeEach
 		void declareDuplicateReferenceAndGoLive() {
 			write(
-				session -> session.getEntitySchemaOrThrow(PRODUCT)
+				session -> session.getEntitySchemaOrThrowException(PRODUCT)
 					.openForWrite()
 					.withReferenceTo(
 						REFERENCE_DUPLICATE_CATEGORIES, CATEGORY, Cardinality.ZERO_OR_MORE_WITH_DUPLICATES,
@@ -921,7 +921,7 @@ class FulltextWritePathTest implements EvitaTestSupport {
 		@BeforeEach
 		void declareNonIndexedReferenceAndGoLive() {
 			write(
-				session -> session.getEntitySchemaOrThrow(PRODUCT)
+				session -> session.getEntitySchemaOrThrowException(PRODUCT)
 					.openForWrite()
 					.withReferenceTo(
 						REFERENCE_NOTES, CATEGORY, Cardinality.ZERO_OR_MORE,
@@ -970,7 +970,7 @@ class FulltextWritePathTest implements EvitaTestSupport {
 				)
 			);
 			write(
-				session -> session.getEntitySchemaOrThrow(PRODUCT)
+				session -> session.getEntitySchemaOrThrowException(PRODUCT)
 					.openForWrite()
 					.withReferenceTo(
 						REFERENCE_NOTES, CATEGORY, Cardinality.ZERO_OR_MORE,
@@ -1635,7 +1635,7 @@ class FulltextWritePathTest implements EvitaTestSupport {
 	 */
 	private void setNameSearchable(boolean searchable) {
 		write(
-			session -> session.getEntitySchemaOrThrow(PRODUCT)
+			session -> session.getEntitySchemaOrThrowException(PRODUCT)
 				.openForWrite()
 				.withAttribute(
 					ATTRIBUTE_NAME, String.class,

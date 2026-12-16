@@ -74,6 +74,7 @@ import io.evitadb.core.transaction.conflict.ConflictRingBuffer;
 import io.evitadb.core.transaction.conflict.ConflictRingBuffer.CatalogVersionIndex;
 import io.evitadb.core.transaction.conflict.ReferenceAttributeDeltaResolver;
 import io.evitadb.core.transaction.conflict.VersionedConflictKey;
+import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
 import io.evitadb.core.transaction.stage.ConflictResolutionAndWalAppendingTransactionStage;
 import io.evitadb.core.transaction.stage.ConflictResolutionAndWalAppendingTransactionStage.ConflictResolutionAndWalAppendingTransactionTask;
 import io.evitadb.core.transaction.stage.TransactionTask;
@@ -83,6 +84,7 @@ import io.evitadb.core.transaction.stage.mutation.ServerEntityRemoveMutation;
 import io.evitadb.core.transaction.stage.mutation.ServerEntityUpsertMutation;
 import io.evitadb.dataType.array.CompositeObjectArray;
 import io.evitadb.dataType.map.LazyHashMap;
+import io.evitadb.dataType.set.LazyHashSet;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.exception.UnexpectedIOException;
 import io.evitadb.function.Functions;
@@ -210,7 +212,7 @@ public class TransactionManager implements Closeable {
 	 */
 	private final SubmissionPublisher<ConflictResolutionAndWalAppendingTransactionTask> transactionalPipeline;
 	/**
-	 * Change observer that is used to notify all registered {@link io.evitadb.api.requestResponse.cdc.ChangeCapturePublisher} about changes in the
+	 * Change observer that is used to notify all registered {@link ChangeCapturePublisher} about changes in the
 	 * catalog.
 	 */
 	@Getter private final ChangeCatalogObserverContract changeObserver;
@@ -254,6 +256,12 @@ public class TransactionManager implements Closeable {
 	 * emergency situation when some of the tasks was not processed.
 	 */
 	private final DelayedAsyncTask walDrainingTask;
+	/** Replay cursor of the last corruption seen by the drainer, guarded by the trunk incorporation lock. */
+	private long failedWalDrainVersion = -1;
+	/** Whether the repeated failure at that cursor has already been reported, guarded by the same lock. */
+	private boolean walDrainFailureReported;
+	/** Ticks to skip before retrying a repeatedly failing cursor, guarded by the same lock. */
+	private int walDrainRetryTicks;
 	/**
 	 * Periodic watchdog that fails entries in {@link #pendingCommitProgressRegistry} whose progress
 	 * has been pending for longer than the worst-case pipeline latency. Acts as the last line of
@@ -1576,6 +1584,11 @@ public class TransactionManager implements Closeable {
 			try {
 				// prepare finalizer that doesn't finish the catalog automatically but on demand
 				final TransactionTrunkFinalizer transactionHandler = new TransactionTrunkFinalizer(latestCatalog);
+				// startup replay runs the whole WAL tail beyond the checkpoint in one round and compares each schema
+				// transaction with the previous one; a live round keeps comparing with its start, because each of its
+				// transactions was already checked against the schema it started from before it reached the WAL
+				final Consumer<TransactionalLayerMaintainer> reflectionChainValidator = alive ?
+					latestCatalog::validateReflectionChains : latestCatalog.createReplayReflectionChainValidator();
 				// read the mutations from the WAL since the last finalized version
 				// (but at least 2 - this is the first processable transaction number after going live)
 				// if the transaction failed we need to replay it again
@@ -1649,7 +1662,8 @@ public class TransactionManager implements Closeable {
 							latestCatalog,
 							transactionMutation,
 							lastTransaction,
-							mutationIterator
+							mutationIterator,
+							reflectionChainValidator
 						);
 						atomicMutationCount += processedCounts[0] + 1;
 						localMutationCount += processedCounts[1];
@@ -2289,10 +2303,10 @@ public class TransactionManager implements Closeable {
 	 * Publishes the retained snapshots in version order, stopping at the first whose predecessor is not live yet or
 	 * whose publication fails, then incorporates and publishes any remaining durable WAL transactions.
 	 *
-	 * @return `0` to run again when a retained snapshot (even of a suspended catalog) or the drained round could not
-	 * be published yet, when a timeout or a corrupt or unreadable WAL tail may clear by the next tick, or, unless the
-	 * catalog is suspended, when the replay lock is busy or newer durable work remains; otherwise `-1` to pause - once
-	 * drained, when the catalog is suspended, or when it has closed or left the live view
+	 * After reporting a repeated read failure at the same replay cursor, attempts that replay once every ten ticks.
+	 *
+	 * @return `0` to run again when publication or replay needs a retry, the replay lock is busy, or newer durable
+	 * work remains; `-1` to pause once drained or when the catalog is suspended, closed or unavailable
 	 */
 	long drainWal() {
 		try {
@@ -2310,7 +2324,13 @@ public class TransactionManager implements Closeable {
 			if (!this.trunkIncorporationLock.tryLock(0, TimeUnit.MILLISECONDS)) {
 				return this.suspension.get() == null ? 0 : -1;
 			}
+			final long replayVersion = getLastFinalizedCatalogVersion() + 1;
 			try {
+				if (this.suspension.get() == null && replayVersion <= durableVersion &&
+					this.failedWalDrainVersion == replayVersion && this.walDrainRetryTicks > 0) {
+					this.walDrainRetryTicks--;
+					return 0;
+				}
 				// the round reenters the replay lock this drainer already holds
 				result = this.processTransactions(
 					durableVersion,
@@ -2318,6 +2338,26 @@ public class TransactionManager implements Closeable {
 					true,
 					Functions.noOpLongConsumer()
 				);
+			} catch (WriteAheadLogCorruptedException ex) {
+				if (replayVersion > durableVersion) {
+					return 0;
+				}
+				if (this.failedWalDrainVersion != replayVersion) {
+					// The tail may become readable on the next tick.
+					this.failedWalDrainVersion = replayVersion;
+					this.walDrainFailureReported = false;
+					this.walDrainRetryTicks = 0;
+					return 0;
+				}
+				if (!this.walDrainFailureReported) {
+					this.walDrainFailureReported = true;
+					log.error(
+						"WAL drain for catalog `{}` will back off: replay from version {} through {} failed again.",
+						this.catalogName, replayVersion, durableVersion, ex
+					);
+				}
+				this.walDrainRetryTicks = 9;
+				return 0;
 			} finally {
 				this.trunkIncorporationLock.unlock();
 			}
@@ -2331,7 +2371,7 @@ public class TransactionManager implements Closeable {
 			if (this.suspension.get() == null && getLastFinalizedCatalogVersion() < getLastDurableCatalogVersion()) {
 				return 0;
 			}
-		} catch (TransactionTimedOutException | WriteAheadLogCorruptedException | UnexpectedIOException ex) {
+		} catch (TransactionTimedOutException | UnexpectedIOException ex) {
 			// A preceding publication or a momentarily unreadable WAL tail can clear by the next tick.
 			return 0;
 		} catch (InstanceTerminatedException | CatalogPublicationSkippedException ex) {
@@ -2484,13 +2524,16 @@ public class TransactionManager implements Closeable {
 	}
 
 	/**
-	 * Replays mutations in the given transaction on the current catalog.
+	 * Replays mutations in the given transaction on the current catalog. The WAL stores schema records without
+	 * schema-call boundaries. Consecutive schema records share their trigger rebuilds so a repair in the same call
+	 * can take effect. Entity records see the rebuilt triggers, and no trigger rebuild crosses a commit boundary.
 	 *
 	 * @param evita               The engine the replayed mutations are applied by.
 	 * @param lastFinalizedCatalog snapshot captured with the replay cursor
 	 * @param transactionMutation The transaction mutation containing the catalog version and mutation details.
 	 * @param transaction         The transaction object to execute the mutations in.
 	 * @param mutationIterator    The iterator containing the mutations to replay.
+	 * @param reflectionChainValidator refuses reflection chains added by a transaction that changed the schema
 	 * @return a two-element array: the number of replayed atomic mutations, not counting the transaction mutation
 	 * itself, and the number of local mutations they contain, where a catalog schema mutation counts as one
 	 */
@@ -2500,7 +2543,8 @@ public class TransactionManager implements Closeable {
 		@Nonnull Catalog lastFinalizedCatalog,
 		@Nonnull TransactionMutation transactionMutation,
 		@Nonnull Transaction transaction,
-		@Nonnull Iterator<CatalogBoundMutation> mutationIterator
+		@Nonnull Iterator<CatalogBoundMutation> mutationIterator,
+		@Nonnull Consumer<TransactionalLayerMaintainer> reflectionChainValidator
 	) {
 		return Transaction.executeInTransactionIfProvided(
 			transaction,
@@ -2512,12 +2556,17 @@ public class TransactionManager implements Closeable {
 				int atomicMutationCount = 0;
 				int localMutationCount = 0;
 				CompositeObjectArray<LocalCatalogSchemaMutation> schemaMutations = null;
+				Set<String> pendingTriggerRebuilds = null;
 				while (atomicMutationCount < transactionMutation.getMutationCount() && mutationIterator.hasNext()) {
 					final CatalogBoundMutation mutation = mutationIterator.next();
 					log.debug("Processing mutation: {}", mutation);
 					atomicMutationCount++;
 					// a single large transaction may take long to replay - keep the watchdog from taking it for lost
 					this.pendingCommitProgressRegistry.recordPipelineProgress();
+					if (pendingTriggerRebuilds != null && !(mutation instanceof LocalCatalogSchemaMutation)) {
+						lastFinalizedCatalog.drainTriggerRebuildFrame(pendingTriggerRebuilds);
+						pendingTriggerRebuilds = null;
+					}
 					if (mutation instanceof EntityUpsertMutation entityUpsertMutation) {
 						lastFinalizedCatalog.applyMutation(
 							evita,
@@ -2537,8 +2586,13 @@ public class TransactionManager implements Closeable {
 						);
 						localMutationCount += entityRemoveMutation.getLocalMutations().size();
 					} else if (mutation instanceof LocalCatalogSchemaMutation lcsm) {
-						lastFinalizedCatalog.updateSchema(evita, null, lcsm);
-						schemaMutations = schemaMutations == null ? new CompositeObjectArray<>(LocalCatalogSchemaMutation.class) : schemaMutations;
+						if (pendingTriggerRebuilds == null) {
+							pendingTriggerRebuilds = new LazyHashSet<>(4);
+						}
+						lastFinalizedCatalog.replaySchemaMutation(evita, lcsm, pendingTriggerRebuilds);
+						if (schemaMutations == null) {
+							schemaMutations = new CompositeObjectArray<>(LocalCatalogSchemaMutation.class);
+						}
 						schemaMutations.add(lcsm);
 						localMutationCount++;
 					} else {
@@ -2556,11 +2610,14 @@ public class TransactionManager implements Closeable {
 						"Transaction mutation mutation count: " + transactionMutation.getMutationCount() + ", " +
 						"actual mutation count: " + atomicMutationCount + "."
 				);
+				if (pendingTriggerRebuilds != null) {
+					lastFinalizedCatalog.drainTriggerRebuildFrame(pendingTriggerRebuilds);
+				}
 				if (schemaMutations != null) {
 					// replaying a WAL written before reflection chains were refused can introduce one, and it is
-					// refused here as on the live path - against the schema before this replay round, because the
-					// transactions of a round share one transactional memory
-					lastFinalizedCatalog.validateReflectionChains(
+					// refused here as on the live path; the transactions of a round share one transactional memory,
+					// so the round's validator decides which earlier schema this transaction is compared with
+					reflectionChainValidator.accept(
 						transaction.getTransactionalMemory().getTransactionalLayerMaintainer()
 					);
 					final SealedCatalogSchema actualSchema = lastFinalizedCatalog.getSchema();

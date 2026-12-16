@@ -392,14 +392,17 @@ public abstract class ConstraintSchemaBuilder<CTX extends ConstraintSchemaBuildi
 	protected List<OBJECT_FIELD> buildGroupChildren(@Nonnull ConstraintBuildContext buildContext,
 	                                                @Nonnull AllowedConstraintPredicate allowedChildrenPredicate) {
 		final DataLocator parentDataLocator = buildContext.dataLocator();
-		if (!(parentDataLocator instanceof final DataLocatorWithReference dataLocatorWithReference) ||
-			dataLocatorWithReference.referenceName() == null) {
+		if (!(parentDataLocator instanceof final DataLocatorWithReference dataLocatorWithReference)) {
+			return List.of();
+		}
+		final String referenceName = dataLocatorWithReference.referenceName();
+		if (referenceName == null) {
 			return List.of();
 		}
 
 		final ReferenceSchemaContract referenceSchema = this.sharedContext
 			.getEntitySchemaOrThrowException(parentDataLocator.entityType())
-			.getReferenceOrThrowException(dataLocatorWithReference.referenceName());
+			.getReferenceOrThrowException(referenceName);
 		final String referencedGroupType = referenceSchema.getReferencedGroupType();
 		if (referencedGroupType == null) {
 			// the reference has no group type configured, so there's no group entity to filter/order/require by
@@ -1384,7 +1387,7 @@ public abstract class ConstraintSchemaBuilder<CTX extends ConstraintSchemaBuildi
 	}
 
 	/**
-	 * Checks if Evita's data type is pseudo generic i.e. it is a {@link java.io.Serializable} interface or is array
+	 * Checks if Evita's data type is pseudo generic i.e. it is a {@link Serializable} interface or is array
 	 * of pseudo generic types. {@link Serializable} is common ancestor for all Evita data types.
 	 */
 	protected boolean isJavaTypeGeneric(@Nonnull Class<?> javaType) {

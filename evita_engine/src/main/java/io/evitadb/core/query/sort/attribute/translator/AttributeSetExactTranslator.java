@@ -46,6 +46,7 @@ import io.evitadb.index.VirtualReferencePartition;
 import io.evitadb.index.attribute.AttributeIndex;
 import io.evitadb.index.attribute.SortIndex;
 import io.evitadb.index.bitmap.Bitmap;
+import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey;
 import io.evitadb.utils.Assert;
 
@@ -273,7 +274,7 @@ public class AttributeSetExactTranslator implements OrderingConstraintTranslator
 	 * @param referenceSchema the reference the attribute belongs to, `null` for an entity attribute
 	 * @param attributeSchema the attribute the sorter sorts along
 	 * @param locale          the locale of the ordering
-	 * @return the lookup
+	 * @return the lookup, which finds no matches if the attribute has no sort index
 	 */
 	@Nonnull
 	private static Function<Serializable, Bitmap> getRecordsEqualToOfIndex(
@@ -283,9 +284,8 @@ public class AttributeSetExactTranslator implements OrderingConstraintTranslator
 		@Nullable Locale locale
 	) {
 		final SortIndex sortIndex = index.getSortIndex(referenceSchema, attributeSchema, locale);
-		// a lambda rather than a method reference keeps a missing sort index failing where it always failed - when
-		// the sorter reads it
-		return value -> sortIndex.getRecordsEqualTo(value);
+		// Without an attribute sort index, no entities match a listed value and the next sorter handles them.
+		return sortIndex == null ? value -> EmptyBitmap.INSTANCE : sortIndex::getRecordsEqualTo;
 	}
 
 	/**

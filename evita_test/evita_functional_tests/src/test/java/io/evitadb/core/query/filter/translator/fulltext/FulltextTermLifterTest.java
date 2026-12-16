@@ -232,12 +232,18 @@ class FulltextTermLifterTest {
 		final FulltextFormula b = formula(changed, new BaseBitmap(7));
 		final FulltextFormula c = formula(changed, new BaseBitmap(7, 8));
 		final FulltextFormula d = formula(changed, new BaseBitmap(8));
-		assertNotEquals(a.getHash(), b.getHash());
-		assertFalse(Arrays.equals(a.gatherTransactionalIds(), b.gatherTransactionalIds()));
-		assertNotEquals(b.getHash(), c.getHash());
-		assertFalse(Arrays.equals(b.gatherTransactionalIds(), c.gatherTransactionalIds()));
-		assertNotEquals(c.getHash(), d.getHash());
-		assertFalse(Arrays.equals(c.gatherTransactionalIds(), d.gatherTransactionalIds()));
+		assertNotEquals(a.getKey(), b.getKey());
+		assertNotEquals(
+			a.getTokens()[0][0].dependencyId(), b.getTokens()[0][0].dependencyId()
+		);
+		assertNotEquals(b.getKey(), c.getKey());
+		assertNotEquals(
+			b.getTokens()[0][0].dependencyId(), c.getTokens()[0][0].dependencyId()
+		);
+		assertNotEquals(c.getKey(), d.getKey());
+		assertNotEquals(
+			c.getTokens()[0][0].dependencyId(), d.getTokens()[0][0].dependencyId()
+		);
 	}
 
 	/** Reports uncapped common-word work and verifies filtering does no impact aggregation. */

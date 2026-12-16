@@ -130,6 +130,18 @@ class FulltextCompositionFunctionalTest implements EvitaTestSupport {
 	private TestPaths paths;
 	private Evita evita;
 
+	/**
+	 * Reads the target and owner dependency fingerprints retained by composition.
+	 *
+	 * @param formula current fulltext preparation
+	 * @return the dependency fingerprints of the lifted terms
+	 */
+	@Nonnull
+	private static long[] liftedDependencies(@Nonnull FulltextFormula formula) {
+		return Arrays.stream(formula.getTokens()).flatMap(Arrays::stream)
+			.mapToLong(FulltextFormula.ExpandedTerm::dependencyId).filter(id -> id != 0L).toArray();
+	}
+
 	/** Builds one realistic catalog shared by all cases; mutating cases roll back to this fixture. */
 	@BeforeAll
 	void setUp() {
@@ -170,7 +182,7 @@ class FulltextCompositionFunctionalTest implements EvitaTestSupport {
 				}
 				schema.updateVia(session);
 			}
-			session.getEntitySchemaOrThrow(BLOCK).openForWrite()
+			session.getEntitySchemaOrThrowException(BLOCK).openForWrite()
 				.withReflectedReferenceToEntity("products", PRODUCT, "blocks", r -> r.indexedForFilteringInScope(BOTH))
 				.updateVia(session);
 			addBlock(session, 101, "tailored", Scope.LIVE, "jacket");
@@ -423,7 +435,7 @@ class FulltextCompositionFunctionalTest implements EvitaTestSupport {
 			rollback(session -> {
 				assertArrayEquals(new int[]{1, 2, 6, 8}, ids(session, PRODUCT, textMatches("tailored "), BOTH),
 					"The archived owner 6 reaches the live block 101 while its own scope declares composition");
-				session.getEntitySchemaOrThrow(PRODUCT).openForWrite().withReferenceToEntity("blocks", BLOCK,
+				session.getEntitySchemaOrThrowException(PRODUCT).openForWrite().withReferenceToEntity("blocks", BLOCK,
 					Cardinality.ZERO_OR_MORE, r -> r.nonSearchableThroughInScope(Scope.ARCHIVED)).updateVia(session);
 				// the archived owner stops matching once its own scope no longer declares composition;
 				// live owners keep matching
@@ -505,12 +517,12 @@ class FulltextCompositionFunctionalTest implements EvitaTestSupport {
 			rollback(session -> {
 				final FulltextFormula before = plannedFormula(session, PRODUCT, "craftsmanship ");
 				assertEquals(2f, before.getTokens()[0][0].weight());
-				session.getEntitySchemaOrThrow(BLOCK).openForWrite().withReferenceTo("tags", "Tag",
+				session.getEntitySchemaOrThrowException(BLOCK).openForWrite().withReferenceTo("tags", "Tag",
 					Cardinality.ZERO_OR_MORE, r -> r.withAttribute("note", String.class,
 						a -> a.searchWeight(valueOf(0.25)))).updateVia(session);
 				assertEquals(0.25f, plannedFormula(session, PRODUCT, "craftsmanship ").getTokens()[0][0].weight());
 				weight(session, new BigDecimal(Float.toString(Float.MAX_VALUE)));
-				session.getEntitySchemaOrThrow(BLOCK).openForWrite().withReferenceTo("tags", "Tag",
+				session.getEntitySchemaOrThrowException(BLOCK).openForWrite().withReferenceTo("tags", "Tag",
 					Cardinality.ZERO_OR_MORE, r -> r.withAttribute("note", String.class,
 						a -> a.searchWeight(new BigDecimal(Float.toString(Float.MAX_VALUE))))).updateVia(session);
 				assertEquals(Float.MAX_VALUE,
@@ -621,8 +633,8 @@ class FulltextCompositionFunctionalTest implements EvitaTestSupport {
 				assertArrayEquals(new int[]{3, 4, 7, 9, 10},
 					ids(session, PRODUCT, textMatches("jacket "), Scope.LIVE));
 				final FulltextFormula after = plannedFormula(session, PRODUCT, "jacket ");
-				assertNotEquals(before.getHash(), after.getHash());
-				assertFalse(Arrays.equals(before.gatherTransactionalIds(), after.gatherTransactionalIds()));
+				assertNotEquals(before.getKey(), after.getKey());
+				assertFalse(Arrays.equals(liftedDependencies(before), liftedDependencies(after)));
 				session.upsertEntity(session.getEntity(PRODUCT, 16, entityFetchAllContent()).orElseThrow()
 					.openForWrite()
 					.setReference("blocks", 999));
@@ -634,15 +646,15 @@ class FulltextCompositionFunctionalTest implements EvitaTestSupport {
 				session.upsertEntity(session.getEntity(PRODUCT, 2, entityFetchAllContent()).orElseThrow().openForWrite()
 					.setReference("blocks", 999));
 				final FulltextFormula added = plannedFormula(session, PRODUCT, "cashmere ");
-				assertNotEquals(referenced.getHash(), added.getHash());
-				assertFalse(Arrays.equals(referenced.gatherTransactionalIds(), added.gatherTransactionalIds()));
+				assertNotEquals(referenced.getKey(), added.getKey());
+				assertFalse(Arrays.equals(liftedDependencies(referenced), liftedDependencies(added)));
 				assertArrayEquals(new int[]{2, 16}, ids(session, PRODUCT, textMatches("cashmere "), Scope.LIVE));
 				session.upsertEntity(session.getEntity(PRODUCT, 16, entityFetchAllContent()).orElseThrow()
 					.openForWrite()
 					.removeReference("blocks", 999));
 				final FulltextFormula removed = plannedFormula(session, PRODUCT, "cashmere ");
-				assertNotEquals(added.getHash(), removed.getHash());
-				assertFalse(Arrays.equals(added.gatherTransactionalIds(), removed.gatherTransactionalIds()));
+				assertNotEquals(added.getKey(), removed.getKey());
+				assertFalse(Arrays.equals(liftedDependencies(added), liftedDependencies(removed)));
 				assertArrayEquals(new int[]{2}, ids(session, PRODUCT, textMatches("cashmere "), Scope.LIVE));
 				session.deleteEntity(BLOCK, 999);
 				assertArrayEquals(new int[0], ids(session, PRODUCT, textMatches("cashmere "), Scope.LIVE));
@@ -751,17 +763,18 @@ class FulltextCompositionFunctionalTest implements EvitaTestSupport {
 		void shouldComposeIndependentReflectedReference() {
 			rollback(session -> {
 				assertArrayEquals(new int[0], ids(session, BLOCK, textMatches("leather "), Scope.LIVE));
-				session.getEntitySchemaOrThrow(BLOCK).openForWrite().withReflectedReferenceToEntity("products", PRODUCT,
+				session.getEntitySchemaOrThrowException(BLOCK).openForWrite()
+					.withReflectedReferenceToEntity("products", PRODUCT,
 					"blocks", r -> r.searchableThroughInScope(COMPOSITION, valueOf(1), BOTH)).updateVia(session);
 				assertArrayEquals(new int[]{101, 102, 103}, ids(session, BLOCK, textMatches("leather "), Scope.LIVE));
 				final QueryPlanningContext context = context(session, BLOCK, "leather ");
-				final EntitySchemaContract schema = session.getEntitySchemaOrThrow(BLOCK);
+				final EntitySchemaContract schema = session.getEntitySchemaOrThrowException(BLOCK);
 				final ReferenceSchemaContract reflected = schema.getReferenceOrThrowException("products");
 				assertInstanceOf(ReducedEntityIndex.class,
 					context.resolvePartitionsOfTargetForRead(schema, reflected, Scope.LIVE, 1)[0]);
 				assertInstanceOf(VirtualReferencePartition.class,
 					context.resolvePartitionsOfTargetForRead(schema, reflected, Scope.LIVE, 3)[0]);
-				session.getEntitySchemaOrThrow(PRODUCT).openForWrite().withReferenceToEntity("blocks", BLOCK,
+				session.getEntitySchemaOrThrowException(PRODUCT).openForWrite().withReferenceToEntity("blocks", BLOCK,
 					Cardinality.ZERO_OR_MORE, r -> r.nonSearchableThrough()).updateVia(session);
 				assertArrayEquals(new int[]{101, 102, 103}, ids(session, BLOCK, textMatches("leather "), Scope.LIVE));
 				assertArrayEquals(new int[]{4}, ids(session, PRODUCT, textMatches("leather winter "), Scope.LIVE));
@@ -781,7 +794,7 @@ class FulltextCompositionFunctionalTest implements EvitaTestSupport {
 					.withAttribute("name", String.class, a -> a.localized().searchableInScope(BOTH))
 					.withReferenceToEntity("blocks", "IncompleteBlock", Cardinality.ZERO_OR_MORE,
 						r -> r.indexedForFilteringInScope(BOTH)).updateVia(session);
-				session.getEntitySchemaOrThrow("IncompleteBlock").openForWrite()
+				session.getEntitySchemaOrThrowException("IncompleteBlock").openForWrite()
 					.withReflectedReferenceToEntity("owners", "IncompleteOwner", "blocks",
 						r -> r.searchableThroughInScope(COMPOSITION, Scope.ARCHIVED)).updateVia(session);
 				session.upsertEntity(session.createNewEntity("IncompleteBlock", 1).setScope(Scope.ARCHIVED)
@@ -789,7 +802,7 @@ class FulltextCompositionFunctionalTest implements EvitaTestSupport {
 				session.upsertEntity(session.createNewEntity("IncompleteOwner", 1)
 					.setAttribute("name", Locale.ENGLISH, "leather").setReference("blocks", 1));
 				assertArrayEquals(new int[]{1}, ids(session, "IncompleteBlock", textMatches("leather "), BOTH));
-				session.getEntitySchemaOrThrow("IncompleteOwner").openForWrite()
+				session.getEntitySchemaOrThrowException("IncompleteOwner").openForWrite()
 					.withReferenceToEntity("blocks", "IncompleteBlock", Cardinality.ZERO_OR_MORE,
 						r -> r.nonIndexed(Scope.ARCHIVED)).updateVia(session);
 				assertArrayEquals(new int[0], ids(session, "IncompleteBlock", textMatches("leather "), BOTH));
@@ -867,7 +880,7 @@ class FulltextCompositionFunctionalTest implements EvitaTestSupport {
 						r.withAttributesInherited();
 					}
 				}).updateVia(session);
-				final EntitySchemaContract schema = session.getEntitySchemaOrThrow("LocalReflection");
+				final EntitySchemaContract schema = session.getEntitySchemaOrThrowException("LocalReflection");
 				final ReflectedReferenceSchema reference =
 					(ReflectedReferenceSchema) schema.getReferenceOrThrowException("owners");
 				assertFalse(reference.isReflectedReferenceAvailable());
@@ -879,7 +892,7 @@ class FulltextCompositionFunctionalTest implements EvitaTestSupport {
 					.weight(FulltextFieldKey.referenceAttribute("owners", "localText")));
 				if (specifiesInheritance && !declaresOwnField) {
 					// Enabling inheritance must preserve exactly the same locally available place.
-					session.getEntitySchemaOrThrow("LocalReflection").openForWrite()
+					session.getEntitySchemaOrThrowException("LocalReflection").openForWrite()
 						.withReflectedReferenceToEntity("owners", "FutureOwner", "blocks",
 							r -> r.withAttributesInherited()).updateVia(session);
 					final QueryPlanningContext inherited = context(session, "LocalReflection", "winter ");
@@ -911,7 +924,7 @@ class FulltextCompositionFunctionalTest implements EvitaTestSupport {
 				session.upsertEntity(session.createNewEntity("SplitOwner", 1)
 					.setAttribute("text", Locale.ENGLISH, "bright-winter"));
 				assertArrayEquals(new int[]{1}, ids(session, "SplitOwner", textMatches("bright-winter "), Scope.LIVE));
-				session.getEntitySchemaOrThrow("SplitOwner").openForWrite()
+				session.getEntitySchemaOrThrowException("SplitOwner").openForWrite()
 					.withReferenceToEntity("target", "SplitTarget", Cardinality.ZERO_OR_MORE,
 						r -> r.searchableThrough(COMPOSITION)).updateVia(session);
 				assertArrayEquals(new int[0], ids(session, "SplitOwner", textMatches("bright-winter "), Scope.LIVE));
@@ -953,7 +966,7 @@ class FulltextCompositionFunctionalTest implements EvitaTestSupport {
 		@DisplayName("Compiles all analyzers on the check-only path without opening a data index")
 		void shouldCheckTargetAnalyzersWithoutReadingData() {
 			rollback(session -> {
-				session.getEntitySchemaOrThrow(BLOCK).openForWrite().withAttribute("title", String.class,
+				session.getEntitySchemaOrThrowException(BLOCK).openForWrite().withAttribute("title", String.class,
 					a -> a.analyzer("html-text")).updateVia(session);
 				final QueryPlanningContext context = spy(context(session, PRODUCT, "jacket "));
 				doThrow(new AssertionError("A check must not read a data index"))
@@ -971,7 +984,7 @@ class FulltextCompositionFunctionalTest implements EvitaTestSupport {
 		@DisplayName("Reads each plain-query scope's global and fulltext indexes only once")
 		void shouldResolvePlainQueryIndexesOnce() {
 			rollback(session -> {
-				session.getEntitySchemaOrThrow("Plain").openForWrite()
+				session.getEntitySchemaOrThrowException("Plain").openForWrite()
 					.withAssociatedData("description", String[].class, a -> a.analyzer("html-text"))
 					.updateVia(session);
 				final QueryPlanningContext context = spy(context(session, "Plain", "jacket "));
@@ -1000,9 +1013,10 @@ class FulltextCompositionFunctionalTest implements EvitaTestSupport {
 		void shouldSurviveRestart() {
 			reopen();
 			evita().queryCatalog(TEST_CATALOG, session -> {
-				assertEquals(COMPOSITION, session.getEntitySchemaOrThrow(PRODUCT).getReferenceOrThrowException("blocks")
+				assertEquals(COMPOSITION, session.getEntitySchemaOrThrowException(PRODUCT)
+					.getReferenceOrThrowException("blocks")
 					.getSearchableThrough(Scope.LIVE));
-				assertEquals(BigDecimal.ONE, session.getEntitySchemaOrThrow(PRODUCT)
+				assertEquals(BigDecimal.ONE, session.getEntitySchemaOrThrowException(PRODUCT)
 					.getReferenceOrThrowException("blocks")
 					.getSearchableThroughWeight());
 				assertArrayEquals(sorted(oracle("leather winter", BOTH)),
@@ -1143,7 +1157,7 @@ class FulltextCompositionFunctionalTest implements EvitaTestSupport {
 	 * @param weight decimal ranking contribution supplied by this case
 	 */
 	private static void weight(EvitaSessionContract session, @Nonnull BigDecimal weight) {
-		session.getEntitySchemaOrThrow(PRODUCT).openForWrite().withReferenceToEntity("blocks", BLOCK,
+		session.getEntitySchemaOrThrowException(PRODUCT).openForWrite().withReferenceToEntity("blocks", BLOCK,
 			Cardinality.ZERO_OR_MORE, r -> r.searchableThroughInScope(COMPOSITION, weight, BOTH)).updateVia(session);
 	}
 

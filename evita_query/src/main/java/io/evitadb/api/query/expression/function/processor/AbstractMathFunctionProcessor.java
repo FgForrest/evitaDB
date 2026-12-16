@@ -23,7 +23,7 @@
 
 package io.evitadb.api.query.expression.function.processor;
 
-import io.evitadb.dataType.EvitaDataTypes;
+import io.evitadb.dataType.expression.ExpressionNode;
 import io.evitadb.exception.ExpressionEvaluationException;
 
 import javax.annotation.Nonnull;
@@ -100,7 +100,7 @@ abstract class AbstractMathFunctionProcessor implements NumericFunctionProcessor
 					" to be a number, but got `" + argument.getClass().getSimpleName() + "`."
 			);
 		}
-		return Objects.requireNonNull(EvitaDataTypes.toTargetType(argument, BigDecimal.class));
+		return Objects.requireNonNull(ExpressionNode.convertOperand(argument, BigDecimal.class));
 	}
 
 	/**
@@ -123,6 +123,6 @@ abstract class AbstractMathFunctionProcessor implements NumericFunctionProcessor
 					" to be a number, but got `" + argument.getClass().getSimpleName() + "`."
 			);
 		}
-		return Objects.requireNonNull(EvitaDataTypes.toTargetType(argument, Long.class));
+		return Objects.requireNonNull(ExpressionNode.convertOperand(argument, Long.class));
 	}
 }

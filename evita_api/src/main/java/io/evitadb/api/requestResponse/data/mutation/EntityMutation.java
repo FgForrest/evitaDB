@@ -26,6 +26,7 @@ package io.evitadb.api.requestResponse.data.mutation;
 import io.evitadb.api.exception.InvalidMutationException;
 import io.evitadb.api.requestResponse.data.mutation.associatedData.UpsertAssociatedDataMutation;
 import io.evitadb.api.requestResponse.data.mutation.attribute.UpsertAttributeMutation;
+import io.evitadb.api.requestResponse.data.mutation.reference.InsertReferenceMutation;
 import io.evitadb.api.requestResponse.data.structure.Entity;
 import io.evitadb.api.requestResponse.mutation.CatalogBoundMutation;
 import io.evitadb.api.requestResponse.mutation.conflict.CollectionConflictKey;
@@ -35,8 +36,10 @@ import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
 import io.evitadb.api.requestResponse.mutation.conflict.EntityConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.EntityResidualConflictKey;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
+import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaEditor.EntitySchemaBuilder;
+import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.SealedCatalogSchema;
 import io.evitadb.api.requestResponse.schema.SealedEntitySchema;
 import io.evitadb.api.requestResponse.schema.mutation.LocalEntitySchemaMutation;
@@ -72,9 +75,14 @@ public non-sealed interface EntityMutation extends CatalogBoundMutation {
 	 *
 	 * Because there may be multiple mutations that target the same schema settings, concept of skipToken is introduced
 	 * that allows repeated schema checks to be skipped. Attribute and associated data upserts verify every value,
-	 * including mutations that share the same token.
+	 * including mutations that share the same token. A repeated reference insert is verified again
+	 * when it requests a wider cardinality than the current schema.
 	 *
-	 * @param catalogSchema to check entity against
+	 * @param catalogSchema the catalog schema used for validation
+	 * @param entitySchema the entity schema used for validation
+	 * @param localMutations the local mutations to verify
+	 * @return the required schema mutations, or empty when the schema needs no change
+	 * @throws InvalidMutationException when a mutation violates the schema
 	 */
 	@Nonnull
 	static Optional<LocalEntitySchemaMutation[]> verifyOrEvolveSchema(
@@ -87,11 +95,20 @@ public non-sealed interface EntityMutation extends CatalogBoundMutation {
 		for (LocalMutation<?, ?> localMutation : localMutations) {
 			if (localMutation instanceof final SchemaEvolvingLocalMutation<?, ?> evolvingMutation) {
 				final Serializable skipToken = evolvingMutation.getSkipToken(catalogSchema, entitySchemaBuilder);
-				// Every upsert value must match the schema even when mutations target the same field.
-				if (evolvingMutation instanceof UpsertAssociatedDataMutation ||
-					evolvingMutation instanceof UpsertAttributeMutation || !skipList.contains(skipToken)) {
+				if (skipList.add(skipToken) ||
+					evolvingMutation instanceof UpsertAssociatedDataMutation ||
+					evolvingMutation instanceof UpsertAttributeMutation) {
 					evolvingMutation.verifyOrEvolveSchema(catalogSchema, entitySchemaBuilder);
-					skipList.add(skipToken);
+				} else if (evolvingMutation instanceof InsertReferenceMutation insert) {
+					// A later insert can widen the same reference even when its skip token has already been seen.
+					final Cardinality requested = insert.getReferenceCardinality();
+					if (requested != null) {
+						final ReferenceSchemaContract referenceSchema = entitySchemaBuilder
+							.getReferenceOrThrowException(insert.getReferenceKey().referenceName());
+						if (requested.isWiderThan(referenceSchema.getCardinality())) {
+							insert.verifyOrEvolveSchema(catalogSchema, entitySchemaBuilder);
+						}
+					}
 				}
 			}
 		}

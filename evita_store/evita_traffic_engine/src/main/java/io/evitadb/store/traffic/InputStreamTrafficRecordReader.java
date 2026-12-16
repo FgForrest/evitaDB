@@ -30,6 +30,8 @@ import io.evitadb.api.exception.TemporalDataNotAvailableException;
 import io.evitadb.api.requestResponse.trafficRecording.TrafficRecording;
 import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingCaptureRequest;
 import io.evitadb.api.traffic.TrafficRecordingReader;
+import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.exception.StoredVersionNotSupportedException;
 import io.evitadb.exception.UnexpectedIOException;
 import io.evitadb.spi.store.catalog.trafficRecorder.TrafficRecorder.StreamDirection;
 import io.evitadb.spi.store.catalog.trafficRecorder.model.SessionFileLocation;
@@ -94,6 +96,25 @@ public class InputStreamTrafficRecordReader implements TrafficRecordingReader, C
 	 */
 	private final AbstractRandomAccessInputStream inputStream;
 
+	/**
+	 * Describes the two possible origins of a UID that this reader cannot resolve.
+	 *
+	 * @param cause version failure raised while decoding a record
+	 * @return exception naming both possible origins, the encountered UID and the class it was stamped for
+	 */
+	@Nonnull
+	private static EvitaInvalidUsageException unsupportedRecordingFormat(
+		@Nonnull StoredVersionNotSupportedException cause
+	) {
+		return new EvitaInvalidUsageException(
+			"Cannot read the traffic recording. It was written by evitaDB 2026.3 or older, which did not version "
+				+ "the traffic recording format, or by a newer evitaDB version whose format this version "
+				+ "does not know. Encountered serial version UID " + cause.getEncounteredVersion() + " for "
+				+ cause.getSerializedClass().getName() + ".",
+			cause
+		);
+	}
+
 	public InputStreamTrafficRecordReader(@Nonnull AbstractRandomAccessInputStream inputStream) throws IOException {
 		this.inputStream = inputStream;
 		this.sessionIndex = new TrafficRecordingIndex();
@@ -112,7 +133,7 @@ public class InputStreamTrafficRecordReader implements TrafficRecordingReader, C
 			descriptorByteBuffer.clear();
 			descriptorByteBuffer.put(descriptorByteBufferArray);
 			descriptorByteBuffer.flip();
-			long sessionSequenceOrder = descriptorByteBuffer.getLong();
+			final long sessionSequenceOrder = descriptorByteBuffer.getLong();
 			final int sessionRecordsCount = descriptorByteBuffer.getInt();
 			final int totalSize = descriptorByteBuffer.getInt();
 			this.sessionIndex.setupSession(
@@ -132,16 +153,13 @@ public class InputStreamTrafficRecordReader implements TrafficRecordingReader, C
 
 			this.input.seekWithUnknownLength(position);
 			position += totalSize;
-			StorageRecord<TrafficRecording> theRecord;
 			for (int i = 0; i < sessionRecordsCount; i++) {
-				theRecord = StorageRecord.read(
-					this.input,
-					(theInput, recordLength) -> CurrentSessionRecordContext.fetch(
-						sessionSequenceOrder,
-						sessionRecordsCount,
-						() -> (TrafficRecording) this.trafficRecorderKryo.readClassAndObject(this.input)
-					)
-				);
+				final StorageRecord<TrafficRecording> theRecord;
+				try {
+					theRecord = this.readSessionRecord(sessionSequenceOrder, sessionRecordsCount);
+				} catch (StoredVersionNotSupportedException ex) {
+					throw unsupportedRecordingFormat(ex);
+				}
 				ofNullable(theRecord.payload()).ifPresent(
 					recording -> this.sessionIndex.indexRecording(sessionSequenceOrder, recording)
 				);
@@ -195,6 +213,26 @@ public class InputStreamTrafficRecordReader implements TrafficRecordingReader, C
 	}
 
 	/**
+	 * Reads one framed traffic record using the metadata from its session descriptor.
+	 *
+	 * @param sequenceOrder sequence order of the session the record belongs to
+	 * @param recordCount   number of records in that session
+	 * @return the storage record read at the current input position
+	 * @throws StoredVersionNotSupportedException when a stamped UID in the record has no registered reader
+	 */
+	@Nonnull
+	private StorageRecord<TrafficRecording> readSessionRecord(long sequenceOrder, int recordCount) {
+		return StorageRecord.read(
+			this.input,
+			(theInput, recordLength) -> CurrentSessionRecordContext.fetch(
+				sequenceOrder,
+				recordCount,
+				() -> (TrafficRecording) this.trafficRecorderKryo.readClassAndObject(theInput)
+			)
+		);
+	}
+
+	/**
 	 * Reads session records from a specified file location and provides a stream of TrafficRecording objects.
 	 * The method ensures that the records are read only if the session exists and the file location is updated
 	 * accordingly to prevent redundant reads.
@@ -222,17 +260,13 @@ public class InputStreamTrafficRecordReader implements TrafficRecordingReader, C
 							fileLocation.startingPosition() : lastFileLocation;
 						try {
 							this.input.seekWithUnknownLength(startPosition);
-							final StorageRecord<TrafficRecording> tr = StorageRecord.read(
-								this.input,
-								(theInput, recordLength) -> CurrentSessionRecordContext.fetch(
-									sessionSequenceId,
-									sessionRecordsCount,
-									() -> (TrafficRecording) this.trafficRecorderKryo.readClassAndObject(this.input)
-								)
-							);
+							final StorageRecord<TrafficRecording> tr =
+								this.readSessionRecord(sessionSequenceId, sessionRecordsCount);
 							lastLocationRead.set(startPosition + tr.fileLocation().recordLength());
 							// return the payload of the record
 							return tr.payload();
+						} catch (StoredVersionNotSupportedException ex) {
+							throw unsupportedRecordingFormat(ex);
 						} catch (Exception ex) {
 							log.error(
 								"Error reading session #{} traffic record from disk buffer at position {}: {}",

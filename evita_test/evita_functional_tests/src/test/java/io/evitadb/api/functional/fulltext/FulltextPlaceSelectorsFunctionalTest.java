@@ -421,9 +421,9 @@ class FulltextPlaceSelectorsFunctionalTest implements EvitaTestSupport {
 				scores(session, "AllPlaces", duplicates, candidates));
 			assertNotEquals(
 				plannedFormula(session, "AllPlaces", textMatches("quartz ", inAttribute("shared")))
-					.getHash(),
+					.getKey(),
 				plannedFormula(session, "AllPlaces", textMatches("quartz ", inAssociatedData("shared")))
-					.getHash());
+					.getKey());
 		});
 	}
 
@@ -731,7 +731,7 @@ class FulltextPlaceSelectorsFunctionalTest implements EvitaTestSupport {
 						.withAttribute("localText", String.class, a -> a.localized().nullable().searchable())
 						.withAttribute("hidden", String.class, a -> a.localized().nullable())).updateVia(session);
 				final ReferenceSchemaContract reference =
-					session.getEntitySchemaOrThrow("UnboundSelector").getReferenceOrThrowException("owners");
+					session.getEntitySchemaOrThrowException("UnboundSelector").getReferenceOrThrowException("owners");
 				// These are the guarded getters HEAD's reference-body resolver calls before constructing fields.
 				assertThrows(EvitaInvalidUsageException.class, reference::getAttributes);
 				assertThrows(EvitaInvalidUsageException.class, () -> reference.getAttribute("localText"));

@@ -94,7 +94,7 @@ class TextMatchingExplanationFactoryTest {
 			TextMatchesOccurrence.enumerate(FILTER), Map.of(0, List.of(binding)), false, Map.of()
 		));
 
-		assertEquals("Formula " + formula.getHash() + " has unfilled fulltext preparation evidence.",
+		assertEquals("Formula " + formula.getKey().getHash64() + " has unfilled fulltext preparation evidence.",
 			assertThrows(GenericEvitaInternalError.class, () -> FormulaPlanVisitor.toPlan(formula, ids)).getMessage());
 	}
 

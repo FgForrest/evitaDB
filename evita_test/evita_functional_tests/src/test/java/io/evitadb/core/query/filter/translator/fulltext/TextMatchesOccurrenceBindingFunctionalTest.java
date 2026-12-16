@@ -40,6 +40,7 @@ import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.EmptyR
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.QueryWord;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TextSearch;
 import io.evitadb.api.requestResponse.schema.Cardinality;
+import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordInGroup;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
@@ -120,6 +121,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class TextMatchesOccurrenceBindingFunctionalTest {
 	private static final String CATALOG = "testCatalog";
 	private static final String DATA = "occurrenceBindings";
+	private static final String EMPTY_GROUP = "EmptyTargetGroup";
 	private static final TextMatchesOccurrenceDemand ACTIVE = TextMatchesOccurrenceDemand.of(OCCURRENCE_FORMULAS);
 
 	/** Creates the shared searchable dataset. */
@@ -127,13 +129,21 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 	void createDataSet(@Nonnull Evita evita) {
 		QueryPlanningTestSupport.createDataSet(evita, CATALOG);
 		evita.updateCatalog(CATALOG, session -> {
+			session.defineEntitySchema(EMPTY_GROUP).withLocale(Locale.ENGLISH)
+				.withAttribute("name", String.class, attr -> attr.localized().searchableInScope(LIVE, ARCHIVED))
+				.updateVia(session);
 			session.defineEntitySchema("RankedOwner").withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
 				.withAttribute("label", String.class, attr -> attr.localized())
 				.withReferenceToEntity("targets", TARGET, Cardinality.ZERO_OR_MORE,
 					ref -> ref.indexedForFiltering().searchableThrough(COMPOSITION))
+				.withReferenceToEntity("emptyGroups", TARGET, Cardinality.ZERO_OR_MORE,
+					ref -> ref.indexedForFiltering().withGroupTypeRelatedToEntity(EMPTY_GROUP)
+						.indexedWithComponents(ReferenceIndexedComponents.REFERENCED_ENTITY,
+							ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY))
 				.updateVia(session);
 			session.upsertEntity(session.createNewEntity("RankedOwner", 1)
-				.setAttribute("label", Locale.ENGLISH, "first").setReference("targets", 1));
+				.setAttribute("label", Locale.ENGLISH, "first").setReference("targets", 1)
+				.setReference("emptyGroups", 1));
 		});
 	}
 
@@ -520,12 +530,35 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 		});
 	}
 
-	/** The owner scope lacks a target index, so one empty formula covers the explicit target scopes. */
+	/** One empty formula covers explicit target scopes that have no target index. */
 	@Test
 	@Tag(REFERENCE)
 	@UseDataSet(DATA)
 	@DisplayName("Associates one empty formula with both target scopes when no starter index exists")
 	void shouldAssociateNestedTextWhenNestedScopeIsEmpty(@Nonnull Evita evita) {
+		evita.queryCatalog(CATALOG, session -> {
+			final Query query = query(collection("RankedOwner"), filterBy(entityLocaleEquals(Locale.ENGLISH),
+				or(entityPrimaryKeyInSet(1), referenceHaving("emptyGroups",
+					groupHaving(scope(LIVE, ARCHIVED), textMatches("silver "))))));
+			final QueryPlanningContext context = context(evita, CATALOG, session, query, ACTIVE);
+			assertTrue(context.getGlobalEntityIndexIfExists(EMPTY_GROUP, LIVE).isEmpty());
+			assertTrue(context.getGlobalEntityIndexIfExists(EMPTY_GROUP, ARCHIVED).isEmpty());
+			final TextMatchesOccurrences snapshot = QueryPlanner.planQuery(context).getTextMatchesOccurrences();
+			assertEquals(1, snapshot.bindings(0).size());
+			final NestedBinding association = assertInstanceOf(NestedBinding.class, snapshot.bindings(0).getFirst());
+			assertEquals(LIVE, association.scope());
+			assertEquals(EMPTY_GROUP, association.targetEntityType());
+			assertEquals(Set.of(LIVE, ARCHIVED), association.targetScopes());
+			assertSame(EmptyFormula.INSTANCE, association.formula());
+		});
+	}
+
+	/** An explicit target scope set can start from an index in a different scope than the owner. */
+	@Test
+	@Tag(REFERENCE)
+	@UseDataSet(DATA)
+	@DisplayName("Associates one target formula when an explicit target scope supplies the starter index")
+	void shouldAssociateNestedTextWhenAnExplicitScopeHasAnIndex(@Nonnull Evita evita) {
 		evita.queryCatalog(CATALOG, session -> {
 			final Query query = search(scope(ARCHIVED), or(entityPrimaryKeyInSet(4),
 				referenceHaving(LABELS, groupHaving(scope(LIVE, ARCHIVED), textMatches("silver ")))));
@@ -537,7 +570,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 			assertEquals(ARCHIVED, association.scope());
 			assertEquals(GROUP, association.targetEntityType());
 			assertEquals(Set.of(LIVE, ARCHIVED), association.targetScopes());
-			assertSame(EmptyFormula.INSTANCE, association.formula());
+			assertArrayEquals(new int[]{1}, association.formula().compute().getArray());
 		});
 	}
 

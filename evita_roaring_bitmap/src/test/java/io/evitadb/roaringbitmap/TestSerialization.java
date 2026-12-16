@@ -204,7 +204,7 @@ public class TestSerialization {
 	}
 
 	@Test
-	public void testRunSerializationDeserialization() throws java.io.IOException {
+	public void testRunSerializationDeserialization() throws IOException {
 		final int[] data = takeSortedAndDistinct(new Random(07734), 100000);
 		PersistentRoaringBitmap bitmap_a = PersistentRoaringBitmap.bitmapOf(data);
 		PersistentRoaringBitmap bitmap_ar = PersistentRoaringBitmap.bitmapOf(data);

@@ -103,6 +103,7 @@ import io.evitadb.store.kryo.ObservableOutputKeeper;
 import io.evitadb.store.model.header.CollectionFileReference;
 import io.evitadb.store.model.header.EntityCollectionFileHeader;
 import io.evitadb.store.model.reference.LogFileRecordReference;
+import io.evitadb.store.offsetIndex.exception.CorruptedRecordException;
 import io.evitadb.store.offsetIndex.io.CatalogOffHeapMemoryManager;
 import io.evitadb.store.offsetIndex.io.OffHeapWithFileBackupReference;
 import io.evitadb.store.offsetIndex.io.ReadOnlyFileHandle;
@@ -1925,6 +1926,44 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 		}
 
 		/**
+		 * Verifies that a failed bootstrap read retains its checksum error and explains the legacy format.
+		 *
+		 * @throws IOException when the bootstrap file cannot be read or changed
+		 */
+		@Test
+		@DisplayName("preserves the bootstrap checksum failure and gives legacy upgrade guidance")
+		void shouldPreserveBootstrapCorruptionCauseAndGiveUpgradeGuidance() throws IOException {
+			final String catalogName = "corruptedBootstrap";
+			final Path bootstrapFile;
+			try (final DefaultCatalogPersistenceService service = createServiceWithRecordedVersions(
+				getStorageOptions(), catalogName
+			)) {
+				bootstrapFile = service.getCatalogStoragePath().resolve(getCatalogBootstrapFileName(catalogName));
+			}
+			final long latestRecord = CatalogBootstrap.getLastMeaningfulPosition(Files.size(bootstrapFile));
+			flipByte(bootstrapFile, latestRecord + CatalogBootstrap.BOOTSTRAP_RECORD_SIZE / 2);
+			final byte[] corruptedBytes = Files.readAllBytes(bootstrapFile);
+
+			final CorruptedRecordException failure = assertThrows(
+				CorruptedRecordException.class,
+				() -> new DefaultCatalogPersistenceService(
+					Mockito.mock(CatalogContract.class), catalogName, new CatalogFolderId(catalogName),
+					getStorageOptions(), getTransactionOptions(), Mockito.mock(Scheduler.class),
+					Mockito.mock(ExportFileService.class)
+				)
+			);
+			final CorruptedRecordException cause = assertInstanceOf(CorruptedRecordException.class, failure.getCause());
+			assertTrue(cause.getMessage().contains("Invalid checksum"), cause.getMessage());
+			assertTrue(failure.getMessage().contains(cause.getMessage()), failure.getMessage());
+			assertTrue(failure.getMessage().contains("older than 2025.4"), failure.getMessage());
+			assertTrue(
+				failure.getMessage().contains("Rebuild it from source data with evitaDB 2026.1 or newer"),
+				failure.getMessage()
+			);
+			assertArrayEquals(corruptedBytes, Files.readAllBytes(bootstrapFile));
+		}
+
+		/**
 		 * Lists the files the process holds open, as the kernel names them in its descriptor folder.
 		 *
 		 * @param openDescriptors the descriptor folder of this process
@@ -2820,7 +2859,7 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 
 	/**
 	 * Verifies that the `timeTravelSizeLimitBytes` guard reclaims history on real files, exercising the plumbing the
-	 * pure {@link io.evitadb.store.catalog.TimeTravelRetention} tests cannot reach: the directory scan, the generation
+	 * pure {@link TimeTravelRetention} tests cannot reach: the directory scan, the generation
 	 * pins read out of real catalog headers, and the seam that trims the bootstrap file and deletes the files.
 	 *
 	 * The guard is invoked synchronously here rather than through its {@link Scheduler} task, which is mocked away -

@@ -23,7 +23,6 @@
 
 package io.evitadb.api.requestResponse.schema.dto;
 
-import java.math.BigDecimal;
 import io.evitadb.dataType.ComplexDataObject;
 import io.evitadb.utils.NamingConvention;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;
@@ -34,6 +33,8 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
+import java.math.BigDecimal;
+import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
 
@@ -149,9 +150,7 @@ class AssociatedDataSchemaTest {
 		@DisplayName("should use ComplexDataObject for unsupported types")
 		void shouldUseComplexDataObjectForUnsupportedTypes() {
 			final AssociatedDataSchema schema = AssociatedDataSchema._internalBuild(
-				"metadata", null, null, java.util.HashMap.class, false, false,
-				null,
-				null,
+				"metadata", null, null, HashMap.class, false, false, null, null,
 				ConflictResolutionOverride.INHERITED,
 				FulltextAnalyzerSchemaContract.TEXT, AttributeSchemaContract.DEFAULT_LENGTH_PIVOT,
 				AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT

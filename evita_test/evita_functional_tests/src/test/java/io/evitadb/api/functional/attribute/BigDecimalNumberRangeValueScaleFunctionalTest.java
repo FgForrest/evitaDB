@@ -35,6 +35,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import javax.annotation.Nonnull;
+import java.io.Serializable;
 import java.math.BigDecimal;
 import java.util.List;
 
@@ -644,7 +645,7 @@ class BigDecimalNumberRangeValueScaleFunctionalTest {
 		 */
 		private static void defineSchema(
 			@Nonnull Evita evita,
-			@Nonnull Class<? extends java.io.Serializable> rangeAttributeType,
+			@Nonnull Class<? extends Serializable> rangeAttributeType,
 			@Nonnull String attributeName
 		) {
 			evita.updateCatalog(

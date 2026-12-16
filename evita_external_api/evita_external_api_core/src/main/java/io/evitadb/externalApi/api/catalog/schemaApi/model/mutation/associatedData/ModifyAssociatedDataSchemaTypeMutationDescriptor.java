@@ -31,7 +31,7 @@ import static io.evitadb.externalApi.api.catalog.model.CatalogRootDescriptor.SCA
 import static io.evitadb.externalApi.api.model.TypePropertyDataTypeDescriptor.nonNullRef;
 
 /**
- * Descriptor representing {@link io.evitadb.api.requestResponse.schema.mutation.associatedData.ModifyAssociatedDataSchemaTypeMutation}.
+ * Descriptor representing {@link ModifyAssociatedDataSchemaTypeMutation}.
  *
  * Note: this descriptor has static structure.
  *

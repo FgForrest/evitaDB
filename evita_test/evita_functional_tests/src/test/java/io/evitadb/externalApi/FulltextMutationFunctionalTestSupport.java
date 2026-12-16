@@ -175,16 +175,16 @@ public class FulltextMutationFunctionalTestSupport {
 					.withAttribute("text", String.class, attribute -> attribute.localized().nullable())
 					.updateVia(session);
 			} else if (mutation instanceof SetAttributeSchemaSearchableMutation) {
-				session.getEntitySchemaOrThrow("owner").openForWrite()
+				session.getEntitySchemaOrThrowException("owner").openForWrite()
 					.withAttribute("text", String.class, attribute -> attribute.localized().nullable())
 					.updateVia(session);
 			} else if (mutation instanceof SetAssociatedDataSchemaSearchableMutation) {
-				session.getEntitySchemaOrThrow("owner").openForWrite()
+				session.getEntitySchemaOrThrowException("owner").openForWrite()
 					.withAssociatedData("text", ComplexDataObject.class, data -> data.localized().nullable())
 					.updateVia(session);
 			} else if (mutation instanceof SetReferenceSchemaSearchableThroughMutation ||
 				mutation instanceof ModifyReferenceAttributeSchemaMutation) {
-				session.getEntitySchemaOrThrow("owner").openForWrite()
+				session.getEntitySchemaOrThrowException("owner").openForWrite()
 					.withReferenceToEntity("related", "target", Cardinality.ZERO_OR_MORE, reference -> {
 						reference.indexedForFilteringInScope(Scope.LIVE, Scope.ARCHIVED);
 						if (mutation instanceof ModifyReferenceAttributeSchemaMutation wrapper &&

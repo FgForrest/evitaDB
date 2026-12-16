@@ -936,8 +936,9 @@ public class EvitaClientManagement implements EvitaManagementContract, Closeable
 	 *
 	 * @param lambda function that holds a logic passed by the caller
 	 * @param <T>    return type of the function
-	 * @return result of the applied function
+	 * @return result of the applied function, or null if the function performs a side effect only
 	 */
+	@Nullable
 	private <T> T executeWithEvitaBlockingService(
 		@Nonnull AsyncCallFunction<EvitaManagementServiceStub, T> lambda
 	) {

@@ -50,6 +50,7 @@ import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.StepMetric;
 import io.evitadb.api.requestResponse.schema.AssociatedDataSchemaContract;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
+import io.evitadb.api.requestResponse.schema.AttributeUniquenessType;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntityAttributeSchemaContract;
@@ -57,12 +58,14 @@ import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.EvolutionMode;
 import io.evitadb.api.requestResponse.schema.AttributeFilterAccelerator;
 import io.evitadb.api.requestResponse.schema.GlobalAttributeSchemaContract;
+import io.evitadb.api.requestResponse.schema.GlobalAttributeUniquenessType;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
+import io.evitadb.api.requestResponse.schema.dto.AttributeSchema;
+import io.evitadb.api.requestResponse.schema.dto.GlobalAttributeSchema;
 import io.evitadb.api.requestResponse.schema.dto.HistogramIndexDefinition;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.Scope;
 import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
-import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter.AssociatedDataForm;
 import io.evitadb.externalApi.grpc.generated.*;
 import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
 import io.evitadb.externalApi.grpc.requestResponse.RankingExplanationConverter;
@@ -86,6 +89,7 @@ import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import static io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter.GRPC_MAX_INSTANT;
 import static io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter.GRPC_MIN_INSTANT;
@@ -147,19 +151,63 @@ public class GrpcAssertions {
 			} else {
 				assertEquals(expectedAttributeSchema.getDeprecationNotice(), actualAttributeSchema.getDeprecationNotice().getValue());
 			}
-			assertEquals(expectedAttributeSchema.isUnique(), actualAttributeSchema.getUnique());
-			assertEquals(expectedAttributeSchema.isFilterable(), actualAttributeSchema.getFilterable());
+			assertAttributeScopes(
+				expectedAttributeSchema, actualAttributeSchema.getUniqueInScopesList(),
+				actualAttributeSchema.getFilterableInScopesList(), actualAttributeSchema.getSortableInScopesList()
+			);
 			assertEquals(expectedAttributeSchema.getNormalization(),
 				toAnalysisSteps(actualAttributeSchema.getNormalizedList()));
-			assertEquals(expectedAttributeSchema.isSortable(), actualAttributeSchema.getSortable());
+
 			assertEquals(expectedAttributeSchema.isLocalized(), actualAttributeSchema.getLocalized());
 			assertEquals(expectedAttributeSchema.isNullable(), actualAttributeSchema.getNullable());
 			assertEquals(EvitaDataTypesConverter.toGrpcEvitaDataType(expectedAttributeSchema.getType()), actualAttributeSchema.getType());
 			assertEquals(expectedAttributeSchema.getIndexedDecimalPlaces(), actualAttributeSchema.getIndexedDecimalPlaces());
 			assertEquals(expectedAttributeSchema.isRepresentative(), actualAttributeSchema.getRepresentative());
-			assertEquals(expectedAttributeSchema.isUniqueGlobally(), actualAttributeSchema.getUniqueGlobally());
+			assertGlobalUniqueness(expectedAttributeSchema, actualAttributeSchema.getUniqueGloballyInScopesList());
 			assertAccelerators(
 				expectedAttributeSchema, actualAttributeSchema.getAcceleratedList()
+			);
+		}
+	}
+
+	/**
+	 * Asserts local uniqueness, filtering and sorting for every scope.
+	 */
+	private static void assertAttributeScopes(
+		@Nonnull AttributeSchemaContract expected,
+		@Nonnull List<GrpcScopedAttributeUniquenessType> unique,
+		@Nonnull List<GrpcEntityScope> filterable,
+		@Nonnull List<GrpcEntityScope> sortable
+	) {
+		final Map<Scope, AttributeUniquenessType> uniqueByScope =
+			AttributeSchema.toUniquenessEnumMap(EvitaEnumConverter.toScopedAttributeUniquenessTypes(unique));
+		for (final Scope scope : Scope.values()) {
+			assertEquals(
+				expected.getUniquenessType(scope),
+				uniqueByScope.getOrDefault(scope, AttributeUniquenessType.NOT_UNIQUE)
+			);
+			assertEquals(
+				expected.isFilterableInScope(scope), filterable.contains(EvitaEnumConverter.toGrpcScope(scope))
+			);
+			assertEquals(expected.isSortableInScope(scope), sortable.contains(EvitaEnumConverter.toGrpcScope(scope)));
+		}
+	}
+
+	/**
+	 * Asserts global uniqueness for every scope.
+	 */
+	private static void assertGlobalUniqueness(
+		@Nonnull GlobalAttributeSchemaContract expected,
+		@Nonnull List<GrpcScopedGlobalAttributeUniquenessType> unique
+	) {
+		final Map<Scope, GlobalAttributeUniquenessType> uniqueByScope =
+			GlobalAttributeSchema.toGlobalUniquenessEnumMap(
+				EvitaEnumConverter.toScopedGlobalAttributeUniquenessTypes(unique)
+			);
+		for (final Scope scope : Scope.values()) {
+			assertEquals(
+				expected.getGlobalUniquenessType(scope),
+				uniqueByScope.getOrDefault(scope, GlobalAttributeUniquenessType.NOT_UNIQUE)
 			);
 		}
 	}
@@ -212,7 +260,7 @@ public class GrpcAssertions {
 			if (expectedAttributeSchema instanceof GlobalAttributeSchemaContract globalAttributeSchema) {
 				assertEquals(GrpcAttributeSchemaType.GLOBAL_SCHEMA, actualAttributeSchema.getSchemaType());
 				assertEquals(globalAttributeSchema.isRepresentative(), actualAttributeSchema.getRepresentative());
-				assertEquals(globalAttributeSchema.isUniqueGlobally(), actualAttributeSchema.getUniqueGlobally());
+				assertGlobalUniqueness(globalAttributeSchema, actualAttributeSchema.getUniqueGloballyInScopesList());
 			} else if (expectedAttributeSchema instanceof EntityAttributeSchemaContract entityAttributeSchema) {
 				assertEquals(GrpcAttributeSchemaType.ENTITY_SCHEMA, actualAttributeSchema.getSchemaType());
 				assertEquals(entityAttributeSchema.isRepresentative(), actualAttributeSchema.getRepresentative());
@@ -231,11 +279,13 @@ public class GrpcAssertions {
 			} else {
 				assertEquals(expectedAttributeSchema.getDeprecationNotice(), actualAttributeSchema.getDeprecationNotice().getValue());
 			}
-			assertEquals(expectedAttributeSchema.isUnique(), actualAttributeSchema.getUnique());
-			assertEquals(expectedAttributeSchema.isFilterable(), actualAttributeSchema.getFilterable());
+			assertAttributeScopes(
+				expectedAttributeSchema, actualAttributeSchema.getUniqueInScopesList(),
+				actualAttributeSchema.getFilterableInScopesList(), actualAttributeSchema.getSortableInScopesList()
+			);
 			assertEquals(expectedAttributeSchema.getNormalization(),
 				toAnalysisSteps(actualAttributeSchema.getNormalizedList()));
-			assertEquals(expectedAttributeSchema.isSortable(), actualAttributeSchema.getSortable());
+
 			assertEquals(expectedAttributeSchema.isLocalized(), actualAttributeSchema.getLocalized());
 			assertEquals(expectedAttributeSchema.isNullable(), actualAttributeSchema.getNullable());
 			assertEquals(EvitaDataTypesConverter.toGrpcEvitaDataType(expectedAttributeSchema.getType()), actualAttributeSchema.getType());
@@ -293,8 +343,17 @@ public class GrpcAssertions {
 				assertEquals(expectedReferenceSchema.getReferencedGroupType(), actualReferenceSchema.getGroupType().getValue());
 			}
 			assertEquals(expectedReferenceSchema.isReferencedGroupTypeManaged(), actualReferenceSchema.getReferencedGroupTypeManaged());
-			assertEquals(expectedReferenceSchema.isIndexed(), actualReferenceSchema.getIndexed());
-			assertEquals(expectedReferenceSchema.isFaceted(), actualReferenceSchema.getFaceted());
+			assertEquals(
+				expectedReferenceSchema.getReferenceIndexTypeInScopes(),
+				actualReferenceSchema.getScopedIndexTypesList().stream().collect(Collectors.toMap(
+					it -> EvitaEnumConverter.toScope(it.getScope()),
+					it -> EvitaEnumConverter.toReferenceIndexType(it.getIndexType())
+				))
+			);
+			assertEquals(
+				expectedReferenceSchema.getFacetedInScopes(),
+				Set.of(EvitaEnumConverter.toScopes(actualReferenceSchema.getFacetedInScopesList()))
+			);
 			assertEquals(
 				expectedReferenceSchema.getIndexedComponentsInScopes().size(),
 				actualReferenceSchema.getScopedIndexedComponentsList().size(),
@@ -680,8 +739,7 @@ public class GrpcAssertions {
 	public static void assertAssociatedData(@Nonnull AssociatedDataContract.AssociatedDataValue expectedAssociatedDataValue, @Nonnull GrpcEvitaAssociatedDataValue actualAssociatedDataValue) {
 		final GrpcEvitaAssociatedDataValue expectedValue = EvitaDataTypesConverter.toGrpcEvitaAssociatedDataValue(
 			expectedAssociatedDataValue.value(),
-			expectedAssociatedDataValue.version(),
-			AssociatedDataForm.STRUCTURED_VALUE
+			expectedAssociatedDataValue.version()
 		);
 		assertEquals(expectedValue, actualAssociatedDataValue);
 	}
@@ -704,7 +762,6 @@ public class GrpcAssertions {
 		final Integer priceInnerRecordId = actualPrice.hasInnerRecordId() ? actualPrice.getInnerRecordId().getValue() : null;
 
 		assertEquals(expectedPrice.innerRecordId(), priceInnerRecordId);
-		assertEquals(expectedPrice.indexed(), actualPrice.getSellable());
 		assertEquals(expectedPrice.indexed(), actualPrice.getIndexed());
 
 		final DateTimeRange expectedDateTimeRange = expectedPrice.validity();

@@ -90,7 +90,7 @@ public class LocalDateCoercing implements Coercing<LocalDate, String> {
         @Nonnull Locale locale
     ) throws CoercingParseLiteralException {
         if (!(input instanceof StringValue stringValue)) {
-            throw new CoercingParseValueException("Local date input is not a StringValue.");
+			throw new CoercingParseLiteralException("Local date input is not a StringValue.");
         }
         try {
             return LocalDate.parse(stringValue.getValue(), FORMATTER);

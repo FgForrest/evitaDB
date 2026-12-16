@@ -285,7 +285,7 @@ public class OffsetIndex {
 	private volatile OffsetIndexDescriptor fileOffsetDescriptor;
 	/**
 	 * Lazily cached read-only view over the current
-	 * {@link io.evitadb.spi.store.catalog.persistence.storageParts.compressor.ReadWriteKeyCompressor} held by
+	 * {@link ReadWriteKeyCompressor} held by
 	 * {@link #fileOffsetDescriptor}. The view delegates all read-only methods directly to the live write compressor
 	 * while preventing mutation via {@link KeyCompressor#getId(Comparable)}. This field is reset to {@code null}
 	 * whenever {@link #fileOffsetDescriptor} is reassigned. That reset is belt-and-braces rather than a correctness
@@ -626,7 +626,7 @@ public class OffsetIndex {
 	 * Returns the **live** index of compressed keys.
 	 *
 	 * The compressor does **not** synchronize this access - see the class JavaDoc of
-	 * {@link io.evitadb.spi.store.catalog.persistence.storageParts.compressor.ReadWriteKeyCompressor} for which half
+	 * {@link ReadWriteKeyCompressor} for which half
 	 * of its API is self-synchronized and which half is the caller's responsibility. Every mint originates inside an
 	 * `executeWithWriteAccess` session opened by this class, so a live view is coherent exactly as long as the caller
 	 * consumes it outside such a session or from within one. Callers that retain the map past their own consumption
@@ -817,7 +817,12 @@ public class OffsetIndex {
 	 * @param <T>            the record type
 	 * @return the raw payload bytes for `primaryKey` at `catalogVersion`, or {@code null} if none exists
 	 * @throws RecordNotYetWrittenException if the record was written but not yet flushed and cannot be read back
+	 * @deprecated the engine decodes its records through {@link #get(long, long, Class)}; the method is kept only for
+	 * the tests of the 2026.3 storage migration, which prove that a record
+	 * the migration must not touch keeps its stored
+	 * bytes, and is removed together with that migration
 	 */
+	@Deprecated(since = "2026.3", forRemoval = true)
 	@Nullable
 	public <T extends StoragePart> byte[] getBinary(
 		long catalogVersion, long primaryKey, @Nonnull Class<T> recordType) throws RecordNotYetWrittenException {

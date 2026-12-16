@@ -23,6 +23,7 @@
 
 package io.evitadb.index.mutation.local.handler;
 
+import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.mutation.reference.InsertReferenceMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceAttributeMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
@@ -98,7 +99,10 @@ final class ReferenceMutationFanOut {
 		if (!referenceSchema.isIndexedInScope(executor.getScope())) {
 			return;
 		}
-		executor.updateReferences(mutation, globalIndex);
+		if (!executor.updateReferences(mutation, globalIndex)) {
+			// A surviving row of the same target and group still supplies the facet in sibling indexes.
+			return;
+		}
 		final ReferenceIndexConsumer crossRefConsumer =
 			(theReferenceSchema, indexForRemoval, indexForUpsert) -> executor.updateReferencesInReferenceIndex(
 				mutation, theReferenceSchema,
@@ -106,7 +110,7 @@ final class ReferenceMutationFanOut {
 				indexForUpsert
 			);
 		// avoid indexing the referenced index that got updated by updateReferences method
-		final Predicate<io.evitadb.api.requestResponse.data.ReferenceContract> crossRefPredicate =
+		final Predicate<ReferenceContract> crossRefPredicate =
 			referenceContract -> !referenceKey.equalsInGeneral(referenceContract.getReferenceKey());
 		final boolean presenceExpected = !(mutation instanceof InsertReferenceMutation);
 		// per-reference: facet add/remove is keyed by the individual reference key, so when N

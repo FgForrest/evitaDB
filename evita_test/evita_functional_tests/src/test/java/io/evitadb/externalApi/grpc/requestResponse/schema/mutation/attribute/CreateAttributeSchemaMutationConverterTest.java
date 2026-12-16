@@ -30,6 +30,7 @@ import io.evitadb.api.requestResponse.schema.mutation.attribute.CreateAttributeS
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedAttributeFilterAccelerators;
 import io.evitadb.dataType.Scope;
 import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
+import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
 import io.evitadb.externalApi.grpc.generated.GrpcCreateAttributeSchemaMutation;
 import io.evitadb.externalApi.grpc.generated.GrpcAttributeFilterAccelerator;
 import org.junit.jupiter.api.BeforeAll;
@@ -155,14 +156,14 @@ class CreateAttributeSchemaMutationConverterTest {
 	 */
 	@Test
 	void shouldConvertMutationOmittingAccelerators() {
-		final GrpcCreateAttributeSchemaMutation legacyMutation = GrpcCreateAttributeSchemaMutation.newBuilder()
+		final GrpcCreateAttributeSchemaMutation grpcMutation = GrpcCreateAttributeSchemaMutation.newBuilder()
 			.setName("code")
-			.setFilterable(true)
+			.addFilterableInScopes(EvitaEnumConverter.toGrpcScope(Scope.LIVE))
 			.setType(EvitaDataTypesConverter.toGrpcEvitaDataType(String.class))
 			.build();
-		assertTrue(legacyMutation.getAcceleratorsInScopesList().isEmpty());
+		assertTrue(grpcMutation.getAcceleratorsInScopesList().isEmpty());
 
-		final CreateAttributeSchemaMutation mutation = converter.convert(legacyMutation);
+		final CreateAttributeSchemaMutation mutation = converter.convert(grpcMutation);
 		assertArrayEquals(ScopedAttributeFilterAccelerators.EMPTY, mutation.getAcceleratorsInScopes());
 	}
 }

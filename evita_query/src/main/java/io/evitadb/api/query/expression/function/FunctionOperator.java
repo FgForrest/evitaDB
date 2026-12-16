@@ -87,7 +87,7 @@ public class FunctionOperator implements ExpressionNode {
 	public BigDecimalNumberRange determinePossibleRange() throws UnsupportedDataTypeException {
 		if (this.functionProcessor instanceof NumericFunctionProcessor numericFunctionProcessor) {
 			final List<BigDecimalNumberRange> ranges =
-				new java.util.ArrayList<>(this.argumentOperands.size());
+				new ArrayList<>(this.argumentOperands.size());
 			for (final ExpressionNode operand : this.argumentOperands) {
 				ranges.add(operand.determinePossibleRange());
 			}

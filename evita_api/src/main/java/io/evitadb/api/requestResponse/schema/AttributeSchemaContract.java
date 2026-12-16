@@ -619,7 +619,7 @@ public interface AttributeSchemaContract extends NamedSchemaWithDeprecationContr
 	Set<Scope> getSortableInScopes();
 
 	/**
-	 * When attribute is localized, it has to be ALWAYS used in connection with specific {@link java.util.Locale}.
+	 * When attribute is localized, it has to be ALWAYS used in connection with specific {@link Locale}.
 	 */
 	boolean isLocalized();
 
@@ -657,8 +657,8 @@ public interface AttributeSchemaContract extends NamedSchemaWithDeprecationContr
 
 	/**
 	 * Determines how many fractional places are important when entities are compared during filtering or sorting. It is
-	 * significant to know that all values of this attribute will be converted to {@link java.lang.Integer}, so the attribute
-	 * number must not ever exceed maximum limits of {@link java.lang.Integer} type when scaling the number by the power
+	 * significant to know that all values of this attribute will be converted to {@link Integer}, so the attribute
+	 * number must not ever exceed maximum limits of {@link Integer} type when scaling the number by the power
 	 * of ten using `indexedDecimalPlaces` as exponent.
 	 */
 	int getIndexedDecimalPlaces();

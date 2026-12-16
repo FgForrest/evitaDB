@@ -235,7 +235,7 @@ public class ValueIdAllocator
 	 * A leaked id would not corrupt anything — ids are monotonic **with holes** by design (see the class JavaDoc), so
 	 * a hole left by a rolled-back entity is indistinguishable from one left by a deleted value. Two reasons to
 	 * restore it anyway: the high-water mark is persisted with the tree and decides whether the root storage part has
-	 * to be rewritten ({@link io.evitadb.index.invertedIndex.InvertedIndex#isValueIdHighWaterDirty()}), so a mark that
+	 * to be rewritten ({@link InvertedIndex#isValueIdHighWaterDirty()}), so a mark that
 	 * advanced for a mutation that never happened forces a root out for nothing; and
 	 * {@link ValueIdAllocatorChanges} already gives them back on a transactional abort, so warm-up doing otherwise
 	 * would make the two paths disagree about the same question for no gain.

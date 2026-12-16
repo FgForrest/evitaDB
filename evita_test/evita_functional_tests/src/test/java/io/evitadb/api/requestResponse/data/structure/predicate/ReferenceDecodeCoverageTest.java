@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
@@ -278,10 +279,10 @@ class ReferenceDecodeCoverageTest {
 		@Test
 		@DisplayName("Hash code does not depend on the iteration order of the narrowed names")
 		void shouldHashIndependentlyOfEntryOrder() {
-			final java.util.LinkedHashMap<String, int[]> oneOrder = new java.util.LinkedHashMap<>();
+			final LinkedHashMap<String, int[]> oneOrder = new LinkedHashMap<>();
 			oneOrder.put("products", new int[]{1});
 			oneOrder.put("categories", new int[]{2});
-			final java.util.LinkedHashMap<String, int[]> otherOrder = new java.util.LinkedHashMap<>();
+			final LinkedHashMap<String, int[]> otherOrder = new LinkedHashMap<>();
 			otherOrder.put("categories", new int[]{2});
 			otherOrder.put("products", new int[]{1});
 
@@ -356,7 +357,7 @@ class ReferenceDecodeCoverageTest {
 			assertEquals(coverage.hashCode(), twin.hashCode());
 		}
 
-	
+
 
 	}
 

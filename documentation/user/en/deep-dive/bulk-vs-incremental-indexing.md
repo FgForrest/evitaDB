@@ -70,7 +70,16 @@ Moving a catalog to the inactive state is itself an engine-level operation, and 
 
 The bulk indexing phase earns its speed by leaving out the machinery a narrower recovery would need.
 
-There is no transaction to roll back. A schema change is applied to each entity collection separately, together with the structural work it implies — root nodes for an entity that becomes hierarchical, reference indexes, capability registries — and only then is the catalog validated as a whole. Sending a corrective schema change afterwards repeats that work on top of what already ran rather than reversing it, and nothing guarantees the result matches what a clean path would have produced. Reloading the last published state is the only recovery that is consistent by construction.
+There is no transaction to roll back in warm-up. An entity schema update completes its child mutations, compound and
+namespace checks, reference bindings and collection checks before applying them. A collection rename or replacement
+also completes its schema and binding checks before applying its changes. Expression triggers compile later, at the
+end of the catalog batch. A refusal there raises the publication barrier in warm-up and rolls back the transaction
+in a live catalog. When `ADDING_ENTITY_TYPES` implicitly creates a collection for an entity schema update,
+that separate operation may already have published the empty collection before the schema update is refused.
+The catalog is validated as a whole after these updates and their structural work have been applied. Sending a
+corrective schema change afterwards repeats that work on top of what already ran rather than reversing it, and nothing
+guarantees the result matches what a clean path would have produced. Reloading the last published state is the only
+recovery that is consistent by construction.
 
 Reload discards the work buffered since the most recent successful warm-up flush. That flush may come from a session
 close or a validated inline DDL operation. Frequent closes reduce how much work a failure leaves to replay, while

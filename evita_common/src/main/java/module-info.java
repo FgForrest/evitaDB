@@ -8,7 +8,6 @@ module evita.common {
 	exports io.evitadb.dataType.data;
 	exports io.evitadb.dataType.map;
 	exports io.evitadb.dataType.set;
-	exports io.evitadb.dataType.trie;
 	exports io.evitadb.dataType.exception;
 	exports io.evitadb.dataType.expression;
 	exports io.evitadb.function;
@@ -17,7 +16,6 @@ module evita.common {
 	exports io.evitadb.utils;
 	exports io.evitadb.dataType.array;
 	exports io.evitadb.dataType.iterator;
-	exports io.evitadb.dataType.bPlusTree;
 	exports io.evitadb.dataType.champ;
 	exports io.evitadb.stream;
 

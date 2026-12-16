@@ -545,9 +545,9 @@ public class EntityNestedQueryComparator implements ReferenceComparator {
 
 		/**
 		 * Creates a standalone {@link OrderBy} constraint that can be used in the main query.
-		 * @return a standalone {@link OrderBy} constraint
+		 * @return a standalone {@link OrderBy} constraint, or null when the entity ordering has no children
 		 */
-		@Nonnull
+		@Nullable
 		public OrderBy createStandaloneOrderBy() {
 			return QueryConstraints.orderBy(this.orderBy.getChildren());
 		}
@@ -567,9 +567,9 @@ public class EntityNestedQueryComparator implements ReferenceComparator {
 
 		/**
 		 * Creates a standalone {@link OrderBy} constraint that can be used in the main query.
-		 * @return a standalone {@link OrderBy} constraint
+		 * @return a standalone {@link OrderBy} constraint, or null when the group ordering has no children
 		 */
-		@Nonnull
+		@Nullable
 		public OrderBy createStandaloneOrderBy() {
 			return QueryConstraints.orderBy(this.orderBy.getChildren());
 		}

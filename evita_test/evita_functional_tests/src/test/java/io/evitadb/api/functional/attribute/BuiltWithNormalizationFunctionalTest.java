@@ -213,7 +213,8 @@ class BuiltWithNormalizationFunctionalTest implements EvitaTestSupport {
 						new SetAttributeSchemaNormalizedMutation("code"))));
 			}
 			session.updateCatalogSchema(new SetAttributeSchemaNormalizedMutation("global"));
-			session.getEntitySchemaOrThrow("Product").openForWrite().withoutAttribute("orphan").updateVia(session);
+			session.getEntitySchemaOrThrowException("Product").openForWrite()
+				.withoutAttribute("orphan").updateVia(session);
 			session.createNewEntity("Category", count + 1).upsertVia(session);
 			product(session, count + 1)
 				.setReference("virtual", count + 1, r -> r.setAttribute("code", "NEW"))
@@ -226,7 +227,7 @@ class BuiltWithNormalizationFunctionalTest implements EvitaTestSupport {
 		assertEquals(List.of(lowercase()), row("orphan"));
 		assertEquals(List.of(lowercase()), catalog().getGlobalAttributeNormalizationRows().get("global"));
 		this.evita.queryCatalog(TEST_CATALOG, session -> {
-			assertTrue(session.getEntitySchemaOrThrow("Product").getAttribute("code").orElseThrow()
+			assertTrue(session.getEntitySchemaOrThrowException("Product").getAttribute("code").orElseThrow()
 				.getNormalization().isEmpty(), "Schema reports the accepted declaration");
 			assertEquals(List.of(1), session.queryListOfEntityReferences(query(collection("Product"),
 				filterBy(attributeEquals("code", "ITEM1")))).stream().map(EntityReferenceContract::getPrimaryKey).toList());
@@ -243,7 +244,7 @@ class BuiltWithNormalizationFunctionalTest implements EvitaTestSupport {
 			this.evita.updateCatalog(TEST_CATALOG, session -> {
 				setNormalization(session, "Product", "vacant", lowercase());
 			});
-			assertTrue(reader.getEntitySchemaOrThrow("Product").getAttribute("vacant").orElseThrow()
+			assertTrue(reader.getEntitySchemaOrThrowException("Product").getAttribute("vacant").orElseThrow()
 				.getNormalization().isEmpty());
 			assertEquals("TITLE", oldCollection.getAttributeNormalizationResolver().resolve(null,
 				oldCollection.getSchema().getAttribute("vacant").orElseThrow(), null).apply("TITLE"));
@@ -260,7 +261,7 @@ class BuiltWithNormalizationFunctionalTest implements EvitaTestSupport {
 	 */
 	private void assertRetainedPoliciesAfterRestart(int count) {
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			session.getEntitySchemaOrThrow("Product").openForWrite()
+			session.getEntitySchemaOrThrowException("Product").openForWrite()
 				.withoutSortableAttributeCompound("compound")
 				.withSortableAttributeCompound("compound", element("unstable"), element("number")).updateVia(session);
 		});
@@ -299,7 +300,7 @@ class BuiltWithNormalizationFunctionalTest implements EvitaTestSupport {
 			session.updateEntitySchema(new ModifyEntitySchemaMutation("Product",
 				new ModifyAttributeSchemaTypeMutation("retyped", String.class, 0),
 				new SetAttributeSchemaNormalizedMutation("retyped", lowercase())));
-			session.getEntitySchemaOrThrow("Product").openForWrite()
+			session.getEntitySchemaOrThrowException("Product").openForWrite()
 				.withoutSortableAttributeCompound("compound")
 				.withSortableAttributeCompound("compound", element("compoundOnly"), element("number"))
 				.withAttribute("orphan", String.class,

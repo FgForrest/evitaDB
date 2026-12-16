@@ -397,9 +397,16 @@ public class OffHeapTrafficRecorder
 
 	@Override
 	public void closeSession(@Nonnull UUID sessionId, @Nullable String finishedWithError) {
+		closeSession(sessionId, finishedWithError, System.currentTimeMillis());
+	}
+
+	@Override
+	public void closeSession(
+		@Nonnull UUID sessionId, @Nullable String finishedWithError, long closedAtMillis
+	) {
 		final SessionTraffic sessionTraffic = this.trackedSessionsIndex.remove(sessionId);
 		if (sessionTraffic != null && !sessionTraffic.isFinished()) {
-			sessionTraffic.finish();
+			sessionTraffic.finish(closedAtMillis);
 			sessionTraffic.record(
 				new SessionCloseContainer(
 					sessionId,
@@ -852,7 +859,6 @@ public class OffHeapTrafficRecorder
 									finalizedSession.getDurationInMillis(),
 									finalizedSession.getRecordingTypes(),
 									finalizedSession.getLabels(),
-									finalizedSession.getFetchCount(),
 									finalizedSession.getBytesFetchedTotal()
 								);
 							} catch (MemoryNotAvailableException | UnexpectedIOException ex) {

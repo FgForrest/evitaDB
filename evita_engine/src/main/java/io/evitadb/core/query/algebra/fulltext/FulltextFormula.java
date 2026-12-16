@@ -27,9 +27,12 @@ import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.api.requestResponse.extraResult.RankingExplanation.WeightOrigin;
 import io.evitadb.core.query.algebra.AbstractFormula;
 import io.evitadb.core.query.algebra.Formula;
-import io.evitadb.core.query.algebra.NonCacheableFormula;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.FormulaScores;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.PlaceWeight;
+import io.evitadb.core.query.algebra.identity.IdentityExempt;
+import io.evitadb.core.query.algebra.identity.IdentityRecord;
+import io.evitadb.core.query.algebra.identity.IdentityToken;
+import io.evitadb.core.query.algebra.identity.KeyAccumulator;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.bPlusTree.ImpactView;
 import io.evitadb.index.bitmap.BaseBitmap;
@@ -47,7 +50,6 @@ import io.evitadb.index.fulltext.FulltextScoringPolicy.Place;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
-import net.openhft.hashing.LongHashFunction;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -86,13 +88,11 @@ import java.util.function.IntUnaryOperator;
  * whole word. For strength, each place sums the best weighted impact of each word; a split word contributes
  * once through the best impact of its original or parts. These saturating place sums combine by best + t × others.
  *
- * ## Why it is never cached
+ * ## Result identity
  *
- * The formula implements {@link NonCacheableFormula}, which keeps it and every formula above it out of the result
- * cache. A cached sub-tree is flattened into a bitmap and the flattened form would keep the match set but drop the
- * terms and impacts the scores are computed from, so relevance would silently stop ordering anything on a cache
- * hit. Caching a fulltext result means a flattened form that carries the scores, as the price formulas' flattened
- * forms carry their price records.
+ * The identity is bound to this formula instance. Its expanded terms own the posting lists and aligned impacts that
+ * determine both membership and scores. The result cache cannot restore this scoring state, and copying the lists
+ * to make a detached key would make planning proportional to the number of postings.
  *
  * Composed reference places arrive as owner-space postings, with negative query-local field/place ids and lazy
  * maximum impacts across the referenced items. They participate in the same word intersection and scoring source.
@@ -104,9 +104,9 @@ import java.util.function.IntUnaryOperator;
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
-public class FulltextFormula extends AbstractFormula implements NonCacheableFormula, FulltextScoreAccessor {
+public class FulltextFormula extends AbstractFormula implements FulltextScoreAccessor {
 	/**
-	 * Unique identifier of this formula used in {@link AbstractFormula#getClassId()} for hash computation.
+	 * Unique identifier of this formula used in {@link AbstractFormula#getClassId()} as the identity discriminator.
 	 */
 	private static final long CLASS_ID = 3355763462417010376L;
 	/**
@@ -125,26 +125,32 @@ public class FulltextFormula extends AbstractFormula implements NonCacheableForm
 	/**
 	 * The query tokens, each as the terms it expanded into.
 	 */
+	@IdentityExempt(IdentityExempt.Reason.DECOMPOSED)
 	@Nonnull private final ExpandedTerm[][] tokens;
 	/**
 	 * Exclusive expansion ends of each split word's original and then each of its parts, one row per token: `null`
 	 * when no word is split, and an empty row for an ordinary word beside a split one. Validated by
 	 * {@link FulltextPhaseOneScorer#validatePartEnds}.
 	 */
+	@IdentityExempt(IdentityExempt.Reason.DECOMPOSED)
 	@Nullable private final int[][] partEnds;
 	/**
 	 * Scorer expansions memoized by the complete immutable override map, so one prepared search can serve several
 	 * relevance orderings. Like other formula memos, these belong to the one thread evaluating the query.
 	 */
+	@IdentityExempt(IdentityExempt.Reason.STATE)
 	@Nonnull private final Map<Map<Place, Float>, Expansion[][]> memoizedExpansions = CollectionUtils.createHashMap(2);
 	/** Place identities of stored and synthetic field ids, independent of ordering weights. */
+	@IdentityExempt(IdentityExempt.Reason.DECOMPOSED)
 	@Nonnull private final Map<Integer, Place> places;
 	/**
-	 * Schema defaults and tie breaker; query overrides never enter this formula's structural identity.
+	 * Schema defaults and tie breaker. Each scoring call supplies its own ordering overrides.
 	 */
+	@IdentityExempt(IdentityExempt.Reason.DECOMPOSED)
 	@Nonnull private final FulltextScoringPolicy scoringPolicy;
 
-	/** Origin metadata for score-source grouping, separate from scope-sensitive preparation and membership hashes. */
+	/** Origin metadata for score-source grouping. */
+	@IdentityExempt(IdentityExempt.Reason.DECOMPOSED)
 	@Nullable private final SourceIdentity sourceIdentity;
 
 	/**
@@ -528,70 +534,29 @@ public class FulltextFormula extends AbstractFormula implements NonCacheableForm
 		return getEstimatedCostInternal();
 	}
 
+	/** Binds the complete expanded query and its scoring inputs to this formula instance. */
 	@Nonnull
 	@Override
-	protected long[] gatherBitmapIdsInternal() {
-		int termCount = 0;
-		for (final ExpandedTerm[] token : this.tokens) {
-			for (final ExpandedTerm term : token) {
-				termCount += term.dependencyId() == 0L ? 1 : 2;
-			}
-		}
-		final long[] result = new long[termCount];
-		int index = 0;
-		for (final ExpandedTerm[] token : this.tokens) {
-			for (final ExpandedTerm term : token) {
-				result[index++] = bitmapIdentityToken(term.postings(), HASH_FUNCTION);
-				if (term.dependencyId() != 0L) {
-					result[index++] = term.dependencyId();
-				}
-			}
-		}
-		return result;
+	protected IdentityRecord identity() {
+		return new Identity(IdentityToken.OPAQUE);
 	}
 
-	@Override
-	protected long includeAdditionalHash(@Nonnull LongHashFunction hashFunction) {
-		// neither the order of the tokens nor the order of the terms within one range changes the match set or the
-		// scores, so both are hashed order-independently; which range a term falls into does change the scores, so
-		// the range structure is hashed too. Field and term distinguish buckets sharing posting contents. The
-		// dependency id of a lifted term separates owner lists whose union is equal while the target input differs.
-		// The immutable impact view is a conservative query-local version token: distinct views remain distinct
-		// even when their bytes happen to agree. This avoids reading impacts or allocating an identity wrapper.
-		final long[] tokenHashes = new long[this.tokens.length];
-		for (int i = 0; i < this.tokens.length; i++) {
-			final ExpandedTerm[] token = this.tokens[i];
-			final long[] termHashes = new long[token.length];
-			for (int j = 0; j < token.length; j++) {
-				termHashes[j] = hashFunction.hashLongs(
-					new long[]{bitmapIdentityToken(token[j].postings(), hashFunction), token[j].fieldId(),
-						hashFunction.hashChars(token[j].term()), token[j].distance(), token[j].exactness().ordinal(),
-						token[j].placeId(), Float.floatToIntBits(token[j].weight()), token[j].dependencyId(),
-						Integer.toUnsignedLong(System.identityHashCode(token[j].impacts()))}
-				);
-			}
-			final int[] ends = this.partEnds == null ? new int[0] : this.partEnds[i];
-			final long[] groupingHashes = new long[ends.length + 1];
-			int start = 0;
-			for (int part = 0; part < ends.length; part++) {
-				final long[] partHashes = Arrays.copyOfRange(termHashes, start, ends[part]);
-				Arrays.sort(partHashes);
-				groupingHashes[part + 1] = hashFunction.hashLongs(partHashes);
-				start = ends[part];
-			}
-			Arrays.sort(termHashes);
-			groupingHashes[0] = hashFunction.hashLongs(termHashes);
-			// slot 0 is the whole word's membership, slot 1 the original's range and the slots from 2 the ranges of
-			// the parts, sorted because coverage counts parts whatever their order; the original's range keeps its
-			// slot, as its hit covers every part
-			if (ends.length > 1) {
-				Arrays.sort(groupingHashes, 2, groupingHashes.length);
-			}
-			tokenHashes[i] = hashFunction.hashLongs(groupingHashes);
+	/**
+	 * Instance-local identity for the expanded query and its scoring inputs.
+	 *
+	 * @param expansions instance-local token covering terms, splits, postings, impacts, places, scoring policy
+	 *                   and source
+	 */
+	public record Identity(@Nonnull IdentityToken expansions) implements IdentityRecord {
+		@Override
+		public long classId() {
+			return CLASS_ID;
 		}
-		Arrays.sort(tokenHashes);
-		return hashFunction.hashLongs(new long[]{hashFunction.hashLongs(tokenHashes),
-			this.scoringPolicy.computeHash(hashFunction)});
+
+		@Override
+		public void describeTo(@Nonnull KeyAccumulator accumulator) {
+			accumulator.add(this.expansions);
+		}
 	}
 
 	@Override

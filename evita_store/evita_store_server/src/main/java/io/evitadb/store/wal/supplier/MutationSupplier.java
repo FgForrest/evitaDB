@@ -65,14 +65,11 @@ import java.util.function.IntFunction;
  * has already been durably written. Until it has actually been delivered, any inability to advance — a truncated
  * read, a next record that is not there, or running out of WAL files — is surfaced as an exception rather than a
  * silent {@code null}, so such a caller cannot mistake "not there" for "nothing left to process". Once the
- * requested version has been delivered, or when none was named (a greedy read), the same conditions are treated
- * as a normal, graceful end of the stream.
+ * requested version has been delivered, or when none was named (a greedy read), an exhausted WAL ends the stream.
  *
- * **Which exception depends on who named the version**, not on what the log looks like: see
- * {@link #missingBoundedVersion(String, String)}. A bound the engine chose for itself is one it has already
- * observed to be durable, so its absence is a {@link WriteAheadLogCorruptedException}; a bound that arrived from
- * a client is an {@link io.evitadb.exception.EvitaInvalidUsageException}, because nobody promised it and no
- * operator can act on it.
+ * A missing version or WAL file raises {@link WriteAheadLogCorruptedException} for an internal bound.
+ * A gap between WAL files raises the same exception during a greedy read. For a client-supplied bound,
+ * the exception is {@link EvitaInvalidUsageException}.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2024
  */
@@ -134,7 +131,8 @@ public final class MutationSupplier<T extends Mutation> extends AbstractMutation
 	@Nullable
 	@Override
 	public T get() {
-		if (this.transactionMutation == null) {
+		final TransactionMutationWithLocation currentTransaction = this.transactionMutation;
+		if (currentTransaction == null) {
 			return null;
 		} else if (this.transactionMutationRead == 0) {
 			// the version ceiling has to be tested here as well as in the advance below, because the transaction
@@ -142,15 +140,15 @@ public final class MutationSupplier<T extends Mutation> extends AbstractMutation
 			// When the start version sits above the ceiling the interval is empty, and without this the reader
 			// answers it with the start transaction and all of its mutations, which is the one thing a bound is
 			// supposed to prevent
-			if (this.requestedVersion != null && this.transactionMutation.getVersion() > this.requestedVersion) {
+			if (this.requestedVersion != null && currentTransaction.getVersion() > this.requestedVersion) {
 				return null;
 			}
 			// Phase 1: return the transaction mutation header
 			this.transactionMutationRead++;
 			//noinspection unchecked
-			return (T) this.transactionMutation;
+			return (T) currentTransaction;
 		} else {
-			if (this.transactionMutationRead <= this.transactionMutation.getMutationCount()) {
+			if (this.transactionMutationRead <= currentTransaction.getMutationCount()) {
 				// Phase 2: read individual mutations sequentially
 				this.transactionMutationRead++;
 				//noinspection unchecked
@@ -163,33 +161,23 @@ public final class MutationSupplier<T extends Mutation> extends AbstractMutation
 				// requested version could not be read and MUST surface. Swallowing it into a silent "no more
 				// data" is what makes the trunk-incorporation stage misread a durably-written transaction as
 				// "already processed", hang, and spin forever.
-				final long lastDeliveredVersion = this.transactionMutation.getVersion();
+				final long lastDeliveredVersion = currentTransaction.getVersion();
 				final Long theRequestedVersion = this.requestedVersion;
 				final boolean mayEndGracefully = theRequestedVersion == null
 					|| lastDeliveredVersion >= theRequestedVersion;
+				boolean missingNextWalFile = false;
 				try {
-					final long readCumulativeChecksum = getObservableInput().simpleLongRead();
-					final Checksum checksum = Objects.requireNonNull(this.cumulativeChecksum);
-					Assert.isPremiseValid(
-						checksum.equalsTo(readCumulativeChecksum),
-						() -> new WriteAheadLogCorruptedException(
-							this.walKind,
-							this.walFile.toPath(),
-							this.transactionMutation.getTransactionSpan().endPosition(),
-							checksum.getValue(),
-							readCumulativeChecksum
-						)
-					);
-					this.transactionMutation.withCumulativeChecksum(readCumulativeChecksum);
-					// feed the validated checksum back into cumulative — it is part of the WAL format
-					// and participates in the cumulative computation for the next transaction
-					checksum.update(readCumulativeChecksum);
-
-					this.filePosition = this.transactionMutation.getTransactionSpan().endPosition();
-					long currentFileLength = this.walFile.length();
+					finishCurrentTransaction();
+					long currentFileLength = getObservableInput().getInputStream().getLength();
 					// check if there is enough room for another transaction (content + WAL tail marker)
 					if (currentFileLength <= this.filePosition + AbstractMutationLog.WAL_TAIL_LENGTH) {
 						if (!moveToNextWalFile(1)) {
+							if (theRequestedVersion == null || !mayEndGracefully) {
+								missingNextWalFile = hasMissingNextWalFile();
+								if (missingNextWalFile) {
+									throw missingNextWalFile();
+								}
+							}
 							if (mayEndGracefully) {
 								return null;
 							}
@@ -209,7 +197,7 @@ public final class MutationSupplier<T extends Mutation> extends AbstractMutation
 						// rotation threshold. Left stale, it is handed to readAndRecordTransactionMutation and to
 						// the canProceed test below as the new file's size, which disables both of their
 						// end-of-file guards for the first record of every rotated file.
-						currentFileLength = this.walFile.length();
+						currentFileLength = this.observableInput.getInputStream().getLength();
 					}
 					this.transactionMutation = readAndRecordTransactionMutation(
 						this.filePosition, currentFileLength
@@ -265,7 +253,7 @@ public final class MutationSupplier<T extends Mutation> extends AbstractMutation
 					// (UnsupportedDataTypeException among them) from deeper in the read path, and for a reader
 					// that named no version those are simply where the data stops making sense. So the graceful
 					// arm still wins wherever it applies, and only a caller still owed a version sees this.
-					if (mayEndGracefully) {
+					if (mayEndGracefully && !missingNextWalFile) {
 						return null;
 					}
 					throw ex;
@@ -287,6 +275,35 @@ public final class MutationSupplier<T extends Mutation> extends AbstractMutation
 				}
 			}
 		}
+	}
+
+	/**
+	 * Reads and validates the current transaction's trailing cumulative checksum. Call once after consuming
+	 * the header and all mutations. The input stays at the end of the current transaction.
+	 *
+	 * @throws WriteAheadLogCorruptedException if the stored checksum does not match the computed value
+	 */
+	public void finishCurrentTransaction() {
+		final TransactionMutationWithLocation currentTransaction = Objects.requireNonNull(this.transactionMutation);
+		final long readCumulativeChecksum = getObservableInput().simpleLongRead();
+		final Checksum checksum = Objects.requireNonNull(this.cumulativeChecksum);
+		Assert.isPremiseValid(
+			checksum.equalsTo(readCumulativeChecksum) ||
+				acceptUncheckedTransaction(checksum, readCumulativeChecksum),
+			() -> new WriteAheadLogCorruptedException(
+				this.walKind,
+				this.walFile.toPath(),
+				currentTransaction.getTransactionSpan().endPosition(),
+				checksum.getValue(),
+				readCumulativeChecksum
+			)
+		);
+		currentTransaction.withCumulativeChecksum(readCumulativeChecksum);
+		// feed the validated checksum back into cumulative — it is part of the WAL format
+		// and participates in the cumulative computation for the next transaction
+		checksum.update(readCumulativeChecksum);
+
+		this.filePosition = currentTransaction.getTransactionSpan().endPosition();
 	}
 
 	/**

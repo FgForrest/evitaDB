@@ -45,11 +45,19 @@ import static java.util.Optional.ofNullable;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2023
  */
 public class PortManager {
-	private final Random random = new Random(1L);
 	/**
-	 * Guards allocation and deferred release; allocation re-enters release under the same lock.
+	 * System property selecting the first allocated port (default `5560`, inclusive range `1024..65000`).
+	 * Parallel test runs on one machine should pass different bases to avoid overlapping port allocations.
+	 * Read once when a manager is constructed.
 	 */
-	private final ReentrantLock allocationLock = new ReentrantLock();
+	public static final String PORT_BASE_PROPERTY = "evita.test.portBase";
+
+	/**
+	 * First port this manager hands out, read from {@link #PORT_BASE_PROPERTY} once at construction.
+	 */
+	private final int portBase;
+	private final Random random = new Random(1L);
+	private final ReentrantLock lock = new ReentrantLock();
 	private final Map<String, int[]> portAllocationTable = CollectionUtils.createConcurrentHashMap(64);
 	private final Set<Integer> allocatedPorts = new ConcurrentSkipListSet<>();
 	private final Map<String, CompletableFuture<Void>> pendingReleases = CollectionUtils.createConcurrentHashMap(64);
@@ -57,24 +65,55 @@ public class PortManager {
 	@Getter private int peak;
 
 	/**
-	 * Allocates new set of port for particular `dataSetName`.
+	 * Creates a manager using the base port from {@link #PORT_BASE_PROPERTY}.
 	 *
-	 * @param dataSetName dataset whose ports are reserved
-	 * @param count number of ports to reserve
-	 * @return allocated ports
+	 * @throws IllegalArgumentException if the property is not an integer within `1024..65000`
+	 */
+	public PortManager() {
+		final String configuredBase = System.getProperty(PORT_BASE_PROPERTY, "5560");
+		final String errorMessage = "System property `" + PORT_BASE_PROPERTY +
+			"` must be an integer within 1024..65000 (inclusive), but was `" + configuredBase + "`.";
+		try {
+			this.portBase = Integer.parseInt(configuredBase);
+		} catch (NumberFormatException ex) {
+			throw new IllegalArgumentException(errorMessage, ex);
+		}
+		Assert.isTrue(this.portBase >= 1024 && this.portBase <= 65000, errorMessage);
+	}
+
+	/**
+	 * Allocates a new set of ports for a particular `dataSetName`.
+	 *
+	 * @param dataSetName the dataset label retained as the allocation owner; must not already own ports
+	 * @param count the nonnegative number of ports to reserve from the configured base through `65535`
+	 * @return a fresh array of ascending reserved ports, also retained in the allocation table; empty for zero
+	 * @throws IllegalStateException if the requested ports exceed the available range through `65535`
 	 */
 	@Nonnull
 	public int[] allocatePorts(@Nonnull String dataSetName, int count) {
-		this.allocationLock.lock();
+		this.lock.lock();
 		try {
 			Assert.isPremiseValid(
 				!this.portAllocationTable.containsKey(dataSetName),
 				"Ports for dataset " + dataSetName + " already allocated."
 			);
 
+			int availablePorts = 65536 - this.portBase - this.allocatedPorts.size();
+			for (Entry<String, CompletableFuture<Void>> entry : this.pendingReleases.entrySet()) {
+				if (entry.getValue() != null && entry.getValue().isDone()) {
+					availablePorts += this.portAllocationTable.get(entry.getKey()).length;
+				}
+			}
+			if (count > availablePorts) {
+				throw new IllegalStateException(
+					"Cannot allocate " + count + " ports for dataset " + dataSetName +
+						": only " + availablePorts + " ports remain in range " + this.portBase + "..65535."
+				);
+			}
+
 			final Iterator<Entry<String, CompletableFuture<Void>>> it = this.pendingReleases.entrySet().iterator();
 			while (it.hasNext()) {
-				final Entry<String, CompletableFuture<Void>> entry = it.next();
+				Entry<String, CompletableFuture<Void>> entry = it.next();
 				final CompletableFuture<Void> future = entry.getValue();
 				if (future != null && future.isDone()) {
 					releasePorts(entry.getKey());
@@ -87,7 +126,7 @@ public class PortManager {
 
 			final int[] ports = new int[count];
 			int index = 0;
-			int port = 5560;
+			int port = this.portBase;
 			while (index < count) {
 				if (this.allocatedPorts.contains(port)) {
 					port++;
@@ -100,17 +139,15 @@ public class PortManager {
 			this.portAllocationTable.put(dataSetName, ports);
 			return ports;
 		} finally {
-			this.allocationLock.unlock();
+			this.lock.unlock();
 		}
 	}
 
 	/**
 	 * Frees all ports allocated for `dataSetName`.
-	 *
-	 * @param dataSetName dataset whose ports are released
 	 */
 	public void releasePorts(@Nonnull String dataSetName) {
-		this.allocationLock.lock();
+		this.lock.lock();
 		try {
 			ofNullable(this.portAllocationTable.remove(dataSetName))
 				.ifPresent(ports -> {
@@ -119,7 +156,7 @@ public class PortManager {
 					}
 				});
 		} finally {
-			this.allocationLock.unlock();
+			this.lock.unlock();
 		}
 	}
 
@@ -129,7 +166,7 @@ public class PortManager {
 	 * @param whenCompleted future that triggers port release
 	 */
 	public void releasePortsOnCompletion(@Nonnull String dataSetName, @Nonnull CompletableFuture<Void> whenCompleted) {
-		this.allocationLock.lock();
+		this.lock.lock();
 		try {
 			final int random = this.random.nextInt();
 			final String randomizedDataSetName = dataSetName + "_" + random;
@@ -139,7 +176,7 @@ public class PortManager {
 			);
 			this.pendingReleases.put(randomizedDataSetName, whenCompleted);
 		} finally {
-			this.allocationLock.unlock();
+			this.lock.unlock();
 		}
 	}
 

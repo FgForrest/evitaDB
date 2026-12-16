@@ -169,7 +169,7 @@ class ReferenceSearchableThroughSchemaTest implements EvitaTestSupport {
 		defineComposedReferences();
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
 			final InvalidSchemaMutationException error = assertThrows(InvalidSchemaMutationException.class,
-				() -> session.getEntitySchemaOrThrow(PRODUCT).openForWrite()
+				() -> session.getEntitySchemaOrThrowException(PRODUCT).openForWrite()
 					.withReferenceToEntity(BLOCKS, BLOCK, Cardinality.ZERO_OR_MORE,
 						reference -> reference.nonIndexed(Scope.ARCHIVED)).updateVia(session));
 			assertContext(error, "ARCHIVED");
@@ -183,7 +183,7 @@ class ReferenceSearchableThroughSchemaTest implements EvitaTestSupport {
 		defineComposedReferences();
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
 			final InvalidSchemaMutationException error = assertThrows(InvalidSchemaMutationException.class,
-				() -> session.getEntitySchemaOrThrow(PRODUCT).openForWrite()
+				() -> session.getEntitySchemaOrThrowException(PRODUCT).openForWrite()
 					.withReferenceToEntity(BLOCKS, BLOCK, Cardinality.ZERO_OR_MORE,
 						reference -> reference.indexedWithComponentsInScope(
 							Scope.LIVE, ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY)).updateVia(session));
@@ -197,17 +197,17 @@ class ReferenceSearchableThroughSchemaTest implements EvitaTestSupport {
 	void shouldKeepNormalAndReflectedSettingsAfterRestart() {
 		defineComposedReferences();
 		this.evita.queryCatalog(TEST_CATALOG, session -> {
-			final ReferenceSchemaContract original = session.getEntitySchemaOrThrow(PRODUCT)
+			final ReferenceSchemaContract original = session.getEntitySchemaOrThrowException(PRODUCT)
 				.getReference(BLOCKS).orElseThrow();
 			final ReflectedReferenceSchemaContract reflected = assertInstanceOf(ReflectedReferenceSchemaContract.class,
-				session.getEntitySchemaOrThrow(BLOCK).getReference(PRODUCTS).orElseThrow());
+				session.getEntitySchemaOrThrowException(BLOCK).getReference(PRODUCTS).orElseThrow());
 			assertEquals(COMPOSITION, original.getSearchableThrough());
 			assertTrue(reflected.getSearchableThroughInScopes().isEmpty());
 			assertEquals(valueOf(0.5), reflected.getSearchableThroughWeight());
 			return null;
 		});
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			session.getEntitySchemaOrThrow(BLOCK).openForWrite()
+			session.getEntitySchemaOrThrowException(BLOCK).openForWrite()
 				.withReflectedReferenceToEntity(PRODUCTS, PRODUCT, BLOCKS,
 					reference -> reference.searchableThroughInScope(COMPOSITION, valueOf(0), Scope.ARCHIVED)
 					.withDescription("Referenced products").deprecated("Explicit composition"))
@@ -226,7 +226,7 @@ class ReferenceSearchableThroughSchemaTest implements EvitaTestSupport {
 		defineComposedReferences();
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
 			final InvalidSchemaMutationException error = assertThrows(InvalidSchemaMutationException.class,
-				() -> session.getEntitySchemaOrThrow(BLOCK).openForWrite()
+				() -> session.getEntitySchemaOrThrowException(BLOCK).openForWrite()
 					.withReflectedReferenceToEntity(PRODUCTS, PRODUCT, BLOCKS,
 						reference -> reference.searchableThrough(COMPOSITION, new BigDecimal("1E+39")))
 					.updateVia(session));
@@ -241,7 +241,7 @@ class ReferenceSearchableThroughSchemaTest implements EvitaTestSupport {
 		defineComposedReferences();
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
 			final InvalidSchemaMutationException error = assertThrows(InvalidSchemaMutationException.class,
-				() -> session.getEntitySchemaOrThrow(BLOCK).openForWrite()
+				() -> session.getEntitySchemaOrThrowException(BLOCK).openForWrite()
 					.withReflectedReferenceToEntity(PRODUCTS, PRODUCT, BLOCKS,
 						reference -> reference.nonIndexed().searchableThrough(COMPOSITION)).updateVia(session));
 			assertTrue(error.getMessage().contains(PRODUCTS), error.getMessage());
@@ -255,14 +255,14 @@ class ReferenceSearchableThroughSchemaTest implements EvitaTestSupport {
 	void shouldRefuseReflectedIndexWithdrawalImmediately() {
 		defineComposedReferences();
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			session.getEntitySchemaOrThrow(BLOCK).openForWrite()
+			session.getEntitySchemaOrThrowException(BLOCK).openForWrite()
 				.withReflectedReferenceToEntity(PRODUCTS, PRODUCT, BLOCKS,
 					reference -> reference.searchableThroughInScope(COMPOSITION, Scope.ARCHIVED))
 				.updateVia(session);
 		});
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
 			final InvalidSchemaMutationException error = assertThrows(InvalidSchemaMutationException.class,
-				() -> session.getEntitySchemaOrThrow(BLOCK).openForWrite()
+				() -> session.getEntitySchemaOrThrowException(BLOCK).openForWrite()
 					.withReflectedReferenceToEntity(PRODUCTS, PRODUCT, BLOCKS,
 						reference -> reference.nonIndexed(Scope.ARCHIVED)
 							.indexedWithComponentsInScope(Scope.LIVE, ReferenceIndexedComponents.REFERENCED_ENTITY))
@@ -278,17 +278,17 @@ class ReferenceSearchableThroughSchemaTest implements EvitaTestSupport {
 	void shouldWithdrawReflectedCompositionBeforeIndex() {
 		defineComposedReferences();
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			session.getEntitySchemaOrThrow(BLOCK).openForWrite()
+			session.getEntitySchemaOrThrowException(BLOCK).openForWrite()
 				.withReflectedReferenceToEntity(PRODUCTS, PRODUCT, BLOCKS,
 					reference -> reference.searchableThroughInScope(COMPOSITION, Scope.ARCHIVED)).updateVia(session);
 		});
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			session.getEntitySchemaOrThrow(BLOCK).openForWrite()
+			session.getEntitySchemaOrThrowException(BLOCK).openForWrite()
 				.withReflectedReferenceToEntity(PRODUCTS, PRODUCT, BLOCKS,
 					reference -> reference.nonSearchableThroughInScope(Scope.ARCHIVED).nonIndexed(Scope.ARCHIVED)
 						.indexedWithComponentsInScope(Scope.LIVE, ReferenceIndexedComponents.REFERENCED_ENTITY))
 				.updateVia(session);
-			final ReferenceSchemaContract reference = session.getEntitySchemaOrThrow(BLOCK)
+			final ReferenceSchemaContract reference = session.getEntitySchemaOrThrowException(BLOCK)
 				.getReferenceOrThrowException(PRODUCTS);
 			assertNull(reference.getSearchableThrough(Scope.ARCHIVED));
 			assertFalse(reference.isIndexedInScope(Scope.ARCHIVED));
@@ -301,12 +301,12 @@ class ReferenceSearchableThroughSchemaTest implements EvitaTestSupport {
 	void shouldRefuseInvalidReflectedCreateImmediately() {
 		defineComposedReferences();
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			session.getEntitySchemaOrThrow(BLOCK).openForWrite()
+			session.getEntitySchemaOrThrowException(BLOCK).openForWrite()
 				.withoutReferenceTo(PRODUCTS).updateVia(session);
 		});
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
 			final InvalidSchemaMutationException error = assertThrows(InvalidSchemaMutationException.class,
-				() -> session.getEntitySchemaOrThrow(BLOCK).openForWrite()
+				() -> session.getEntitySchemaOrThrowException(BLOCK).openForWrite()
 					.withReflectedReferenceToEntity(PRODUCTS, PRODUCT, BLOCKS,
 						reference -> reference.indexedForFilteringInScope(Scope.LIVE)
 							.searchableThroughInScope(COMPOSITION, Scope.ARCHIVED)).updateVia(session));
@@ -328,7 +328,7 @@ class ReferenceSearchableThroughSchemaTest implements EvitaTestSupport {
 					reference -> reference.indexedForFiltering()).updateVia(session);
 		});
 		this.evita.queryCatalog(TEST_CATALOG, session -> {
-			final ReferenceSchemaContract reflected = session.getEntitySchemaOrThrow(BLOCK)
+			final ReferenceSchemaContract reflected = session.getEntitySchemaOrThrowException(BLOCK)
 				.getReferenceOrThrowException(PRODUCTS);
 			assertEquals(COMPOSITION, reflected.getSearchableThrough());
 			assertEquals(valueOf(0.7), reflected.getSearchableThroughWeight());
@@ -346,7 +346,7 @@ class ReferenceSearchableThroughSchemaTest implements EvitaTestSupport {
 				.withReferenceToEntity(BLOCKS, BLOCK, Cardinality.ZERO_OR_MORE,
 					reference -> reference.indexedForFilteringInScope(Scope.LIVE, Scope.ARCHIVED))
 				.updateVia(session);
-			session.getEntitySchemaOrThrow(BLOCK).openForWrite()
+			session.getEntitySchemaOrThrowException(BLOCK).openForWrite()
 				.withReflectedReferenceToEntity(PRODUCTS, PRODUCT, BLOCKS,
 					reference -> reference.searchableThroughInScope(COMPOSITION, Scope.ARCHIVED))
 				.updateVia(session);
@@ -354,7 +354,7 @@ class ReferenceSearchableThroughSchemaTest implements EvitaTestSupport {
 		});
 		final RollbackException rollback = assertThrows(RollbackException.class,
 			() -> this.evita.updateCatalog(TEST_CATALOG, session -> {
-				session.getEntitySchemaOrThrow(PRODUCT).openForWrite()
+				session.getEntitySchemaOrThrowException(PRODUCT).openForWrite()
 					.withReferenceToEntity(BLOCKS, BLOCK, Cardinality.ZERO_OR_MORE,
 						reference -> reference.nonIndexed(Scope.ARCHIVED)).updateVia(session);
 			}));
@@ -371,9 +371,10 @@ class ReferenceSearchableThroughSchemaTest implements EvitaTestSupport {
 	void shouldRejectRetargetingToUnmanagedType() {
 		defineComposedReferences();
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			session.getEntitySchemaOrThrow(BLOCK).openForWrite().withoutReferenceTo(PRODUCTS).updateVia(session);
+			session.getEntitySchemaOrThrowException(BLOCK).openForWrite()
+				.withoutReferenceTo(PRODUCTS).updateVia(session);
 			final InvalidSchemaMutationException error = assertThrows(InvalidSchemaMutationException.class,
-				() -> session.getEntitySchemaOrThrow(PRODUCT).openForWrite()
+				() -> session.getEntitySchemaOrThrowException(PRODUCT).openForWrite()
 					.withReferenceTo(BLOCKS, "ExternalContent", Cardinality.ZERO_OR_MORE).updateVia(session));
 			assertContext(error, "LIVE");
 		});
@@ -389,23 +390,23 @@ class ReferenceSearchableThroughSchemaTest implements EvitaTestSupport {
 			session.goLiveAndClose();
 		});
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			session.getEntitySchemaOrThrow(PRODUCT).openForWrite()
+			session.getEntitySchemaOrThrowException(PRODUCT).openForWrite()
 				.withReferenceToEntity(BLOCKS, BLOCK, Cardinality.ZERO_OR_MORE,
 					reference -> reference.indexedForFilteringInScope(Scope.LIVE, Scope.ARCHIVED)
 						.searchableThroughInScope(COMPOSITION, valueOf(0.75), Scope.LIVE, Scope.ARCHIVED))
 				.updateVia(session);
-			session.getEntitySchemaOrThrow(BLOCK).openForWrite()
+			session.getEntitySchemaOrThrowException(BLOCK).openForWrite()
 				.withReflectedReferenceToEntity(PRODUCTS, PRODUCT, BLOCKS,
 					reference -> reference.searchableThroughInScope(COMPOSITION, valueOf(0.125), Scope.ARCHIVED))
 				.updateVia(session);
 		});
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			session.getEntitySchemaOrThrow(PRODUCT).openForWrite()
+			session.getEntitySchemaOrThrowException(PRODUCT).openForWrite()
 				.withReferenceToEntity(BLOCKS, BLOCK, Cardinality.ZERO_OR_MORE,
 					reference -> reference.searchableThroughInScope(
 						COMPOSITION, valueOf(1.25), Scope.LIVE, Scope.ARCHIVED))
 				.updateVia(session);
-			session.getEntitySchemaOrThrow(BLOCK).openForWrite()
+			session.getEntitySchemaOrThrowException(BLOCK).openForWrite()
 				.withReflectedReferenceToEntity(PRODUCTS, PRODUCT, BLOCKS,
 					reference -> reference.searchableThroughInScope(COMPOSITION, valueOf(0.25), Scope.ARCHIVED))
 				.updateVia(session);
@@ -440,17 +441,18 @@ class ReferenceSearchableThroughSchemaTest implements EvitaTestSupport {
 	void shouldAllowTargetFieldsToBecomeNonSearchable() {
 		defineComposedReferences();
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			session.getEntitySchemaOrThrow(BLOCK).openForWrite().withLocale(Locale.ENGLISH)
+			session.getEntitySchemaOrThrowException(BLOCK).openForWrite().withLocale(Locale.ENGLISH)
 				.withAssociatedData("content", String.class, data -> data.localized().searchable()).updateVia(session);
 		});
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			session.getEntitySchemaOrThrow(BLOCK).openForWrite()
+			session.getEntitySchemaOrThrowException(BLOCK).openForWrite()
 				.withAssociatedData("content", String.class, data -> data.nonSearchable()).updateVia(session);
 		});
 		this.evita.queryCatalog(TEST_CATALOG, session -> {
-			assertEquals(COMPOSITION, session.getEntitySchemaOrThrow(PRODUCT).getReference(BLOCKS).orElseThrow()
+			assertEquals(COMPOSITION, session.getEntitySchemaOrThrowException(PRODUCT)
+				.getReference(BLOCKS).orElseThrow()
 				.getSearchableThrough());
-			assertFalse(session.getEntitySchemaOrThrow(BLOCK).getAssociatedData("content").orElseThrow()
+			assertFalse(session.getEntitySchemaOrThrowException(BLOCK).getAssociatedData("content").orElseThrow()
 				.isSearchableInAnyScope());
 			return null;
 		});
@@ -487,7 +489,7 @@ class ReferenceSearchableThroughSchemaTest implements EvitaTestSupport {
 		final byte[] contentImpacts = impactsOf(blockText, contentId, "amber");
 		for (final BigDecimal weight : new BigDecimal[]{valueOf(0.5), valueOf(2), valueOf(0)}) {
 			this.evita.updateCatalog(TEST_CATALOG, session -> {
-				session.getEntitySchemaOrThrow(PRODUCT).openForWrite()
+				session.getEntitySchemaOrThrowException(PRODUCT).openForWrite()
 					.withReferenceToEntity(BLOCKS, BLOCK, Cardinality.ZERO_OR_MORE,
 						reference -> reference.searchableThrough(COMPOSITION, weight)).updateVia(session);
 			});
@@ -499,7 +501,7 @@ class ReferenceSearchableThroughSchemaTest implements EvitaTestSupport {
 			assertMatches(BLOCK, "amber", 1);
 		}
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			session.getEntitySchemaOrThrow(PRODUCT).openForWrite()
+			session.getEntitySchemaOrThrowException(PRODUCT).openForWrite()
 				.withReferenceToEntity(BLOCKS, BLOCK, Cardinality.ZERO_OR_MORE,
 					ReferenceSchemaEditor::nonSearchableThrough).updateVia(session);
 		});
@@ -530,7 +532,7 @@ class ReferenceSearchableThroughSchemaTest implements EvitaTestSupport {
 					reference -> reference.indexedForFilteringInScope(Scope.LIVE, Scope.ARCHIVED)
 						.searchableThroughInScope(COMPOSITION, valueOf(0.75), Scope.LIVE, Scope.ARCHIVED))
 				.updateVia(session);
-			session.getEntitySchemaOrThrow(BLOCK).openForWrite()
+			session.getEntitySchemaOrThrowException(BLOCK).openForWrite()
 				.withReflectedReferenceToEntity(PRODUCTS, PRODUCT, BLOCKS).updateVia(session);
 			session.goLiveAndClose();
 		});
@@ -564,13 +566,13 @@ class ReferenceSearchableThroughSchemaTest implements EvitaTestSupport {
 	 */
 	private static void assertComposedSettings(Evita engine, BigDecimal originalWeight, BigDecimal reflectedWeight) {
 		engine.queryCatalog(TEST_CATALOG, session -> {
-			final ReferenceSchemaContract original = session.getEntitySchemaOrThrow(PRODUCT)
+			final ReferenceSchemaContract original = session.getEntitySchemaOrThrowException(PRODUCT)
 				.getReference(BLOCKS).orElseThrow();
 			assertEquals(Map.of(Scope.LIVE, COMPOSITION, Scope.ARCHIVED, COMPOSITION),
 				original.getSearchableThroughInScopes());
 			assertEquals(originalWeight, original.getSearchableThroughWeight());
 			final ReflectedReferenceSchemaContract reflected = assertInstanceOf(ReflectedReferenceSchemaContract.class,
-				session.getEntitySchemaOrThrow(BLOCK).getReference(PRODUCTS).orElseThrow());
+				session.getEntitySchemaOrThrowException(BLOCK).getReference(PRODUCTS).orElseThrow());
 			assertEquals(Map.of(Scope.ARCHIVED, COMPOSITION), reflected.getSearchableThroughInScopes());
 			assertEquals(reflectedWeight, reflected.getSearchableThroughWeight());
 			assertTrue(reflected.isIndexedInherited());

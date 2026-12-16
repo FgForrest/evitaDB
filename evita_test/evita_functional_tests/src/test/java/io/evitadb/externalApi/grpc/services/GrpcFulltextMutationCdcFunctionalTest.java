@@ -283,8 +283,10 @@ class GrpcFulltextMutationCdcFunctionalTest
 					actual.getFulltextAnalyzers().get("custom").getLanguages().get("en").text());
 				assertEquals(List.of(), actual.getFulltextAnalyzers().get("custom").getLanguages().get("en").words());
 				for (final String type : List.of("owner", "target")) {
-					final EntitySchemaDecorator server = (EntitySchemaDecorator) local.getEntitySchemaOrThrow(type);
-					final EntitySchemaDecorator received = (EntitySchemaDecorator) remote.getEntitySchemaOrThrow(type);
+					final EntitySchemaDecorator server =
+						(EntitySchemaDecorator) local.getEntitySchemaOrThrowException(type);
+					final EntitySchemaDecorator received =
+						(EntitySchemaDecorator) remote.getEntitySchemaOrThrowException(type);
 					assertEquals(server.getDelegate(), received.getDelegate());
 					assertEquals(server.getAttributes(), received.getAttributes());
 					assertEquals(server.getAssociatedData(), received.getAssociatedData());

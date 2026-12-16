@@ -75,6 +75,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongConsumer;
 import java.util.stream.Stream;
@@ -1723,6 +1724,22 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 			CatalogWriteAheadLogTest.this.tested = createTestWal();
 		}
 
+		/** The append position is relative to the file that actually received the transaction. */
+		@Test
+		@DisplayName("An append that rotates the log returns its position in the new file")
+		void shouldReturnPositionInNewFileWhenAppendRotatesLog() throws IOException {
+			final CatalogWriteAheadLogTest outer = CatalogWriteAheadLogTest.this;
+			outer.tested.close();
+			final long rotationLimit = Files.size(outer.walFilePath);
+			outer.tested = createTestWalWithCustomSize(rotationLimit);
+			final TransactionWithData transaction = createTestTransaction(outer.txSizes.length, 100);
+			final LogFileRecordReference reference = outer.tested.append(transaction.mutation(), transaction.data());
+
+			assertEquals(1, reference.fileIndex());
+			assertEquals(AbstractMutationLog.CUMULATIVE_CRC32_SIZE, reference.fileLocation().startingPosition());
+			assertEquals(Files.size(outer.tested.getWalFilePath()), reference.fileLocation().endPosition());
+		}
+
 		/**
 		 * Verifies that a processed version reported after the log closed is accepted, deletes no file inline and
 		 * submits no removal to the scheduler. Files 0 and 1 are queued but not yet due when the log closes, so they
@@ -1901,6 +1918,48 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 				}, "The log must reopen after the removal of its oldest rotated file failed"),
 				() -> assertTrue(Files.exists(secondWalFile), "File 1 must survive both removal passes")
 			);
+		}
+
+		/**
+		 * A due file can be gone before the remover gets to it - an operator short of disk space deletes the oldest
+		 * log files by hand. The files behind it are due all the same, so the retention must go on with them.
+		 *
+		 * @throws IOException if fixture setup fails
+		 */
+		@Test
+		@DisplayName("should remove the following due WAL files when the oldest one was already deleted by hand")
+		void shouldRemoveFollowingWalFilesWhenOldestOneIsAlreadyGone() throws IOException {
+			final Path walDirectory = Files.createDirectory(
+				CatalogWriteAheadLogTest.this.walDirectory.resolve("oldest-already-gone")
+			);
+			final Path firstWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 0));
+			final Path secondWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 1));
+			final Path thirdWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 2));
+			final Path fourthWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 3));
+			final AtomicLong historyHorizon = new AtomicLong(-1L);
+
+			try (final CatalogWriteAheadLog wal = createTestWal(
+				walDirectory, 0L, new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)),
+				4_096L, 2, historyHorizon::set
+			)) {
+				appendUntilWalFileAppears(wal, fourthWalFile, 3L);
+				final long firstVersionInThirdFile = wal.getFirstVersionOf(2);
+				Files.delete(firstWalFile);
+
+				wal.walProcessedUntil(firstVersionInThirdFile);
+				wal.removeWalFiles();
+
+				assertFalse(
+					Files.exists(secondWalFile),
+					"File 1 is due as well. Keeping it because file 0 is missing stops the retention for good and " +
+						"the log grows until the disk is full."
+				);
+				assertTrue(Files.exists(thirdWalFile), "File 2 is one of the two files to keep.");
+				assertEquals(
+					firstVersionInThirdFile, historyHorizon.get(),
+					"History older than the oldest file left cannot be replayed any more and has to be given up."
+				);
+			}
 		}
 
 		/**

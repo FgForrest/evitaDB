@@ -32,6 +32,7 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeInde
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.FilterIndexStoragePart;
 import io.evitadb.store.index.IndexStoragePartConfigurer;
 import io.evitadb.store.shared.kryo.KryoFactory;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -54,9 +55,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Current-format roots and ordinary constructors require a concrete type. A versioned reader may create a transient
- * legacy carrier awaiting schema resolution, but the current writer refuses to persist that unresolved carrier.
- * These tests preserve the ordinary constructor's null refusal and the current wire's type and page metadata.
+ * Round-trip coverage for {@link FilterIndexStoragePartSerializer}. The storage part requires a concrete type.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
@@ -204,14 +203,14 @@ class FilterIndexStoragePartSerializerTest {
 
 	/** Constructors reject a null type because support for the type-less 2024.5 format was dropped. */
 	@Test
-	@DisplayName("the constructor rejects a null attributeType (the dropped 2024.5 type-less format)")
+	@DisplayName("the constructor rejects a null attributeType")
 	void shouldRejectNullAttributeTypeAtConstruction() {
 		final AttributeIndexKey key = new AttributeIndexKey(null, "code", null);
 		final ValueToRecordBitmap[] histogramPoints = {new ValueToRecordBitmap("apple", 1)};
 		assertThrows(
 			NullPointerException.class,
 			() -> new FilterIndexStoragePart(42, key, null, histogramPoints, null, 1L),
-			"a null attributeType must be rejected at construction — the type-less 2024.5 format is unsupported"
+			"a null attributeType must be rejected at construction"
 		);
 	}
 }

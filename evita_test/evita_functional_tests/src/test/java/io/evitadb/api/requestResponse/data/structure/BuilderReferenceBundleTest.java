@@ -30,6 +30,7 @@ import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.dto.AttributeSchema;
+import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedAttributeUniquenessType;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;
@@ -69,7 +70,7 @@ class BuilderReferenceBundleTest {
 			"country",
 			AttributeSchema._internalBuild(
 				"country", null, null,
-				new io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedAttributeUniquenessType[0],
+				new ScopedAttributeUniquenessType[0],
 				Scope.NO_SCOPE,
 				null,
 				null,
@@ -90,7 +91,7 @@ class BuilderReferenceBundleTest {
 			"note",
 			AttributeSchema._internalBuild(
 				"note", null, null,
-				new io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedAttributeUniquenessType[0],
+				new ScopedAttributeUniquenessType[0],
 				Scope.NO_SCOPE,
 				null,
 				null,

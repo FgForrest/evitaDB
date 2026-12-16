@@ -51,7 +51,7 @@ import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.QUERY;
 
 /**
- * Tests for {@link io.evitadb.externalApi.rest.api.catalog.dataApi.resolver.constraint.RequireConstraintResolver}.
+ * Tests for {@link RequireConstraintResolver}.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2022
  */
@@ -60,7 +60,7 @@ import static io.evitadb.test.TestTags.QUERY;
 @Tag(QUERY)
 class RequireConstraintResolverTest extends AbstractConstraintResolverTest {
 
-	private io.evitadb.externalApi.rest.api.catalog.dataApi.resolver.constraint.RequireConstraintResolver resolver;
+	private RequireConstraintResolver resolver;
 
 	@BeforeEach
 	void init() {

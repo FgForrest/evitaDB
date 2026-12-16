@@ -72,8 +72,8 @@ public class TestQueryExecutionContext extends QueryExecutionContext {
 		Map<Integer, SealedEntity> entities
 	) {
 		super(
-			Mockito.mock(QueryPlanningContext.class), false, null,
-			(aClass, sealedEntity) -> new UnsupportedOperationException(), false
+			Mockito.mock(QueryPlanningContext.class), false, false, null,
+			(aClass, sealedEntity) -> new UnsupportedOperationException()
 		);
 		this.schema = entitySchema;
 		this.evitaRequest = new EvitaRequest(

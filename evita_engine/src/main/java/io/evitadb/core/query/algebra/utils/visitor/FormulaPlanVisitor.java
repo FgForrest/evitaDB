@@ -140,7 +140,7 @@ public class FormulaPlanVisitor implements FormulaVisitor {
 			// pointer - descending into it once more would triple-count a shared subtree in the reader's head
 			emit(
 				new FormulaPlan(
-					alreadySeenId, alreadySeenId, formula.getHash(),
+					alreadySeenId, alreadySeenId, formula.getKey().getHash64(),
 					null, formula.getEstimatedCost(), null, null, List.of()
 				)
 			);
@@ -167,7 +167,7 @@ public class FormulaPlanVisitor implements FormulaVisitor {
 		final Bitmap memoizedResult = formula.getMemoizedResult();
 		emit(
 			new FormulaPlan(
-				id, null, formula.getHash(),
+				id, null, formula.getKey().getHash64(),
 				describePlanNode(formula),
 				formula.getEstimatedCost(),
 				formula.getMemoizedCost(),
@@ -193,7 +193,7 @@ public class FormulaPlanVisitor implements FormulaVisitor {
 			}
 			final FulltextPreparationEvidence evidence = binding.evidence();
 			Assert.isPremiseValid(evidence == null || evidence.isFilled(),
-				() -> "Formula " + formula.getHash() + " has unfilled fulltext preparation evidence.");
+				() -> "Formula " + formula.getKey().getHash64() + " has unfilled fulltext preparation evidence.");
 			return fulltext.describeForPlan(
 				binding.sources(),
 				evidence == null ? null : token -> this.textMatchesIds.wordId(binding, token)

@@ -93,7 +93,7 @@ class FulltextSchemaWireFallbackTest implements EvitaTestSupport {
 			evita.queryCatalog(catalogName, session -> {
 				this.catalog = CatalogSchemaConverter.convert(session.getCatalogSchema(), true);
 				this.owner = EntitySchemaConverter.convert(
-					session.getCatalogSchema(), session.getEntitySchemaOrThrow("owner"), true);
+					session.getCatalogSchema(), session.getEntitySchemaOrThrowException("owner"), true);
 				return null;
 			});
 		} finally {

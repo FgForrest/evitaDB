@@ -72,7 +72,7 @@ import java.util.stream.Collectors;
 @ThreadSafe
 public sealed class AttributeSchema implements AttributeSchemaContract
 	permits EntityAttributeSchema, GlobalAttributeSchema {
-	@Serial private static final long serialVersionUID = -4825670975814791472L;
+	@Serial private static final long serialVersionUID = -4825670975814791471L;
 	/**
 	 * Per-item override of the conflict resolution granularity applied to this attribute. It never carries `null`;
 	 * the default is {@link ConflictResolutionOverride#INHERITED}. See
@@ -139,13 +139,13 @@ public sealed class AttributeSchema implements AttributeSchemaContract
 	@Getter @Nonnull protected final BigDecimal searchWeight;
 
 	/**
-	 * Number of fractional places important for indexing numeric values (especially {@link java.math.BigDecimal}).
+	 * Number of fractional places important for indexing numeric values (especially {@link BigDecimal}).
 	 * Values are scaled by 10^indexedDecimalPlaces and stored as integers, therefore the scaled value must fit into
 	 * {@link Integer} range. See {@link AttributeSchemaContract#getIndexedDecimalPlaces()}.
 	 */
 	@Getter protected final int indexedDecimalPlaces;
 	/**
-	 * Flag specifying that the attribute is tied to a particular {@link java.util.Locale}. Localized attributes must
+	 * Flag specifying that the attribute is tied to a particular {@link Locale}. Localized attributes must
 	 * always be used together with a locale. See {@link AttributeSchemaContract#isLocalized()}.
 	 */
 	@Getter protected final boolean localized;

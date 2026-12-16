@@ -41,7 +41,7 @@ import static io.evitadb.externalApi.api.model.TypePropertyDataTypeDescriptor.nu
  * a recursive `steps` field would force every client to write a selection set as deep as the deepest query it ever
  * expects to profile, silently truncating anything deeper. The tree is therefore emitted as a pre-order list of
  * nodes carrying {@link #LEVEL}, which is the same trade
- * {@link io.evitadb.externalApi.graphql.api.catalog.dataApi.model.extraResult.LevelInfoDescriptor} already makes for
+ * {@link LevelInfoDescriptor} already makes for
  * the hierarchy extra result, and the shape a flame chart consumes directly.
  *
  * Every property except {@link #LEVEL} and {@link #STEPS_COUNT} is reused verbatim from

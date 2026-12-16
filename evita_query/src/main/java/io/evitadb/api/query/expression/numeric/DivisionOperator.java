@@ -31,7 +31,7 @@ import io.evitadb.dataType.BigDecimalNumberRange;
 import io.evitadb.dataType.exception.UnsupportedDataTypeException;
 import io.evitadb.dataType.expression.ExpressionEvaluationContext;
 import io.evitadb.dataType.expression.ExpressionNode;
-
+import io.evitadb.exception.ExpressionEvaluationException;
 import lombok.EqualsAndHashCode;
 
 import javax.annotation.Nonnull;
@@ -69,7 +69,15 @@ public class DivisionOperator extends AbstractBinaryOperator {
 	public BigDecimal compute(@Nonnull ExpressionEvaluationContext context) {
 		final BigDecimal leftOperand = computeLeft(context, BigDecimal.class);
 		final BigDecimal rightOperand = computeRight(context, BigDecimal.class);
-		return divide(leftOperand, rightOperand);
+		try {
+			return divide(leftOperand, rightOperand);
+		} catch (ArithmeticException e) {
+			throw new ExpressionEvaluationException(
+				e.getMessage(),
+				rightOperand.signum() == 0 ? "Division by zero." : "Cannot divide the expression operands.",
+				e
+			);
+		}
 	}
 
 	@Nonnull

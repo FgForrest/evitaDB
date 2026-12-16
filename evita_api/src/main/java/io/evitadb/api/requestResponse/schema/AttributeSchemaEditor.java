@@ -492,35 +492,6 @@ public interface AttributeSchemaEditor<T extends AttributeSchemaEditor<T>> exten
 	T uniqueWithinLocaleInScope(@Nonnull Scope... inScope);
 
 	/**
-	 * Makes attribute values not unique among other values in particular locale in all scopes. This method resets all
-	 * unique constraints on the attribute, no matter whether they are global or locale specific. This means there might
-	 * be duplicate values for this type of attribute.
-	 *
-	 * Use `nonUniqueInScope(Scope...)` instead. This method will be removed in future versions.
-	 *
-	 * @return builder to continue with configuration
-	 */
-	@Deprecated(since = "2025.6", forRemoval = true)
-	@Nonnull
-	default T nonUniqueWithinLocale() {
-		return nonUniqueWithinLocaleInScope(Scope.values());
-	}
-
-	/**
-	 * Makes attribute values not unique among other values in particular locale in particular scope(s). This method
-	 * resets all unique constraints on the attribute, no matter whether they are global or locale specific. This means
-	 * there might be duplicate values for this type of attribute.
-	 *
-	 * Use `nonUniqueInScope(Scope...)` instead. This method will be removed in future versions.
-	 *
-	 * @param inScope one or more scopes in which the attribute should not be unique within particular locale
-	 * @return builder to continue with configuration
-	 */
-	@Deprecated(since = "2025.6", forRemoval = true)
-	@Nonnull
-	T nonUniqueWithinLocaleInScope(@Nonnull Scope... inScope);
-
-	/**
 	 * When attribute is unique it is automatically filterable, and it is ensured there is exactly one single entity
 	 * having certain value of this attribute among other entities in the same collection.
 	 *
@@ -542,7 +513,7 @@ public interface AttributeSchemaEditor<T extends AttributeSchemaEditor<T>> exten
 	@Nonnull
 	default T uniqueWithinLocale(@Nonnull BooleanSupplier decider) {
 		return decider.getAsBoolean() ?
-			uniqueWithinLocale() : nonUniqueWithinLocale();
+			uniqueWithinLocale() : nonUnique();
 	}
 
 	/**

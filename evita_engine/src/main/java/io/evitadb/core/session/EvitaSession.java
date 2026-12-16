@@ -234,14 +234,20 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 */
 	private final AtomicReference<CompletableFuture<CompletionStage<CommitVersions>>> closingSequenceFuture = new AtomicReference<>();
 	/**
+	 * Claims termination once per session across go-live and commit progress completion. The first attempt owns
+	 * all cleanup even if a step throws. A later caller finds termination running or finished elsewhere.
+	 */
+	private final AtomicBoolean terminationStarted = new AtomicBoolean(false);
+	/**
 	 * Flag is set to true, when the session is being closed and only termination callback is executing. The session
 	 * should still be operative until the termination callback is finished.
 	 */
 	private final AtomicBoolean beingClosed = new AtomicBoolean(false);
 	/**
-	 * Future that is instantiated when the session is closed.
-	 * When initialized, subsequent calls of the close method will return the same future.
-	 * When the future is non-null any calls after {@link #close()} method has been called.
+	 * The stage of {@link #commitProgress} at which a close of this session counts as done, or an already completed
+	 * future when a go-live closes the session. A close assigns it before completing {@link #closingSequenceFuture},
+	 * also when its flush or commit fails. The session is active while this is `null`, and afterwards only while its
+	 * termination callback runs - see {@link #isActive()}.
 	 */
 	private volatile CompletionStage<CommitVersions> closedFuture;
 	/** Thread settling a refused go-live, including its synchronous progress listeners. */
@@ -415,11 +421,9 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		this.commitBehaviour = commitBehaviour;
 		this.sessionTraits = sessionTraits;
 		this.terminationCallback = terminationCallback;
-		this.commitProgress = new CommitProgressRecord((commitVersions, throwable) -> {
-			if (this.goLiveCloseFailure == null) {
-				executeTerminationSteps(throwable, catalog);
-			}
-		});
+		this.commitProgress = new CommitProgressRecord(
+			(commitVersions, throwable) -> executeTerminationSteps(throwable, catalog)
+		);
 		this.catalogConsumerControl = catalogConsumerControl;
 		// when the transaction is controlled by an external client (e.g. the gRPC driver), pin the base nesting level
 		// to 1 so that every individual operation runs as a nested call — a recoverable per-operation failure is then
@@ -489,8 +493,8 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 * Validates this session's final schema against its starting declarations before terminating and going live.
 	 * A refusal raises the warm-up publication barrier before session termination can release the writer slot.
 	 * When this go-live owns the close, it submits deactivation after termination so the registry can still resolve
-	 * the warming-up catalog. When another close owns the sequence, deactivation is submitted immediately because
-	 * a stream-close exception can prevent that close from settling.
+	 * the warming-up catalog. When another close owns the sequence, it settles the close and deactivation is
+	 * submitted immediately.
 	 *
 	 * @param progressObserver optional observer of the engine go-live operation
 	 * @return progress of the catalog's transition and its committed versions
@@ -530,11 +534,19 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 					closeAfterGoLiveRefusal(theCatalog, refusal);
 					throw refusal;
 				}
+				final boolean terminated;
 				try {
-					executeTerminationSteps(null, theCatalog);
+					terminated = this.closingSequenceFuture.get() == null && executeTerminationSteps(null, theCatalog);
 				} catch (Throwable ex) {
 					closeAfterFailedGoLiveTermination(theCatalog, ex);
 					throw ex;
+				}
+				// A lost claim means another closer, such as a registry drain, may still be running this termination:
+				// refuse before `closedFuture`, the suspension or the mutation, so the catalog stays `WARMING_UP`.
+				if (!terminated) {
+					throw new TransactionException(
+						"The session is already being closed by another caller and cannot go live."
+					);
 				}
 				this.closedFuture = CompletableFuture.completedFuture(
 					new CommitVersions(this.catalog.getVersion() + 1, this.catalog.getSchema().version())
@@ -1367,7 +1379,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	@Override
 	public int deleteEntityAndItsHierarchy(@Nonnull String entityType, int primaryKey) {
 		return deleteEntityAndItsHierarchyInternal(
-			entityType, EntityReference.class, primaryKey
+			entityType, SealedEntity.class, primaryKey
 		).deletedEntities();
 	}
 
@@ -2004,8 +2016,15 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 * termination callbacks. Ensures that the closing operation is executed only once
 	 * and performs cleanup, validation, and transaction operations if applicable.
 	 *
+	 * Returned streams the session can still reach are closed first, before any flush or commit. A stream whose close
+	 * fails is logged and skipped, so it neither leaves the other streams open nor stops the session from closing.
+	 *
 	 * A repeated call - the owner closing twice, or the session drain forcing a close on a session whose own close is
 	 * still running - returns the progress of the close already under way and never completes it ahead of that close.
+	 *
+	 * Once this call has claimed the closing sequence, it publishes the close - assigns {@link #closedFuture}, then
+	 * completes {@link #closingSequenceFuture} - also when the warm-up flush, its dispatch or the transaction cleanup
+	 * fails, so that no repeated or concurrent close waits forever. Publishing does not swallow the failure.
 	 *
 	 * @param commitBehavior determines in which commit stage the session should be considered as closed
 	 * @return A {@code CommitProgress} instance, representing the progress and
@@ -2021,15 +2040,37 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		if (this.closedFuture == null && this.closingSequenceFuture.get() == null) {
 			if (this.closingSequenceFuture.compareAndSet(null, new CompletableFuture<>())) {
 				closeReturnedStreams();
+				final GoLiveCloseFailure refusedGoLive = this.goLiveCloseFailure;
+				if (refusedGoLive != null) {
+					// A stream close attempted go-live and the catalog refused publication. Complete the same
+					// close progress for other callers, then report that refusal to the caller that initiated it.
+					this.goLiveCloseOwner = Thread.currentThread();
+					try {
+						this.commitProgress.setTerminationStage(commitBehavior);
+						publishClosingSequence(commitBehavior);
+						failWarmUpClose(refusedGoLive.cause());
+					} finally {
+						this.goLiveCloseOwner = null;
+					}
+					throw switch (refusedGoLive.cause()) {
+						case Error error -> throw error;
+						case RuntimeException exception -> exception;
+						default -> new CompletionException(refusedGoLive.cause());
+					};
+				}
 				// flush changes if we're not in transactional mode
 				final Transaction transaction = this.transactionAccessor.get();
 				this.commitProgress.setTerminationStage(commitBehavior);
 
 				if (this.catalog.getCatalogState() == CatalogState.WARMING_UP) {
-					isPremiseValid(
-						transaction == null,
-						"In warming-up mode no transaction is expected to be opened!"
-					);
+					if (transaction != null) {
+						final GenericEvitaInternalError failure = new GenericEvitaInternalError(
+							"In warming-up mode no transaction is expected to be opened!"
+						);
+						failWarmUpClose(failure);
+						publishClosingSequence(commitBehavior);
+						throw failure;
+					}
 					final ProgressingFuture<Void> flushFuture;
 					try {
 						try {
@@ -2082,8 +2123,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 						flushFuture = this.catalog.flush();
 					} catch (Throwable ex) {
 						failWarmUpClose(ex);
-						this.closedFuture = this.commitProgress.on(commitBehavior);
-						this.closingSequenceFuture.get().complete(this.closedFuture);
+						publishClosingSequence(commitBehavior);
 						return this.commitProgress;
 					}
 					// register the completion callback BEFORE dispatching to the executor — otherwise a
@@ -2115,13 +2155,13 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 					try {
 						flushFuture.execute(this.evita.getTransactionExecutor());
 					} catch (Throwable ex) {
-						// execute() threw synchronously (e.g. RejectedExecutionException from a shut-down
-						// executor) — the flush will never run, so we must fail the progress record
-						// ourselves to unblock any client awaiting it. The flush itself is settled too: it has
-						// popped changes no later flush can recover, and its own failure handler is what bars
-						// the catalog from publishing and counts the flush out of the ones in progress
+						// ProgressingFuture#execute dispatches nested collection flushes one at a time.
+						// A later rejection can leave an earlier flush running. The failure handler raises
+						// the publication barrier so writes by any running nested flush are never published,
+						// and counts this flush out. Fail the close progress to release its waiters.
 						flushFuture.completeExceptionally(ex);
 						failWarmUpClose(ex);
+						publishClosingSequence(commitBehavior);
 						throw ex;
 					}
 				} else {
@@ -2133,6 +2173,14 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 							}
 						} catch (Exception ex) {
 							this.commitProgress.completeExceptionally(ex);
+						} catch (Error error) {
+							// TransactionWalFinalizer#commit closes resources before Catalog#commitWal, and
+							// closeRegisteredCloseables catches only Exception. TransactionManager#commit runs
+							// nothing after SubmissionPublisher#offer. If offer throws an Error, the task can
+							// never be consumed. If rollback already settled the progress, its outcome is preserved.
+							this.commitProgress.completeExceptionally(error);
+							publishClosingSequence(commitBehavior);
+							throw error;
 						}
 					} else {
 						// immediately complete future
@@ -2144,12 +2192,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 						);
 					}
 				}
-				// join both futures together and apply termination callback
-				this.closedFuture = this.commitProgress
-					// complete session on desired commit behaviour
-					.on(commitBehavior);
-
-				this.closingSequenceFuture.get().complete(this.closedFuture);
+				publishClosingSequence(commitBehavior);
 			} else {
 				// wait until the closed future is finally created
 				this.closingSequenceFuture.get().join();
@@ -2203,6 +2246,16 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	}
 
 	/**
+	 * Publishes the selected close stage before releasing callers waiting for the closing sequence to be set up.
+	 *
+	 * @param commitBehavior the stage at which the session is considered closed
+	 */
+	private void publishClosingSequence(@Nonnull CommitBehavior commitBehavior) {
+		this.closedFuture = this.commitProgress.on(commitBehavior);
+		this.closingSequenceFuture.get().complete(this.closedFuture);
+	}
+
+	/**
 	 * Completes the commit progress of a warm-up close that has finished, or that a go-live made unnecessary - with
 	 * `commitVersions`, unless the logic this session ran has failed ({@link #logicFailure}). The progress then ends
 	 * with that failure even when the close or the go-live has published: the caller is owed the failure of its own
@@ -2249,9 +2302,8 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	/**
 	 * Claims the close sequence and raises the barrier before releasing the warm-up slot. When this go-live owns
 	 * the close, deactivation waits for termination so the registry can still resolve the catalog during removal.
-	 * When another close owns the sequence, deactivation is submitted immediately because a stream-close exception
-	 * can strand that close before settlement. The owning go-live publishes the final failure after teardown, before
-	 * the original progress notifies its listeners.
+	 * When another close owns the sequence, it settles the refusal and deactivation is submitted immediately.
+	 * The owning go-live publishes the final failure after teardown, before progress notifies its listeners.
 	 *
 	 * @param theCatalog the warming-up catalog whose final schema was refused
 	 * @param refusal the failure that prevented schema validation
@@ -2261,20 +2313,17 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		final boolean ownsClose = this.closingSequenceFuture.compareAndSet(null, sequence);
 		if (!ownsClose) {
 			markInvalidGoLiveSchema(theCatalog, refusal, null);
+			if (this.goLiveCloseFailure == null) {
+				this.goLiveCloseFailure = new GoLiveCloseFailure(refusal, failedCloseProgress(refusal));
+			}
 			return;
 		}
 		final CompletableFuture<Void> terminated = new CompletableFuture<>();
 		markInvalidGoLiveSchema(theCatalog, refusal, terminated);
 		this.goLiveCloseOwner = Thread.currentThread();
-		try {
-			closeReturnedStreams();
-		} catch (Throwable streamFailure) {
-			if (streamFailure != refusal) {
-				refusal.addSuppressed(streamFailure);
-			}
-		}
 		Throwable failure = refusal;
 		try {
+			closeReturnedStreams();
 			executeTerminationSteps(null, theCatalog);
 		} catch (Throwable terminationFailure) {
 			failure = terminationFailure;
@@ -2287,8 +2336,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 				terminated.complete(null);
 				final CommitProgress failed = failedCloseProgress(failure);
 				this.goLiveCloseFailure = new GoLiveCloseFailure(failure, failed);
-				this.closedFuture = this.commitProgress.on(this.commitBehaviour);
-				sequence.complete(this.closedFuture);
+				publishClosingSequence(this.commitBehaviour);
 				this.commitProgress.completeExceptionally(failure);
 			} finally {
 				this.goLiveCloseOwner = null;
@@ -2366,34 +2414,48 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	}
 
 	/**
-	 * Closes the stateful streams that the caller still holds.
+	 * Closes every returned stream still held by the caller, logging individual failures.
 	 */
 	private void closeReturnedStreams() {
 		if (this.returnedStreams != null) {
-			// Closing a stream removes it from the original collection.
-			for (final WeakReference<Stream<?>> reference : new ArrayList<>(this.returnedStreams)) {
-				final Stream<?> stream = reference.get();
+			// take a snapshot because closing a stream unregisters it
+			for (final WeakReference<Stream<?>> weakReference : new ArrayList<>(this.returnedStreams)) {
+				final Stream<?> stream = weakReference.get();
 				if (stream != null) {
-					stream.close();
+					try {
+						stream.close();
+					} catch (Throwable ex) {
+						// Like CommitProgressRecord#invokeTerminationSequence, log the failure and continue.
+						log.error(
+							"Failed to close a returned stream for session {} in catalog {}.",
+							this.id, this.catalog.getName(), ex
+						);
+					}
 				}
 			}
 		}
 	}
 
 	/**
-	 * Executes termination steps for the current transaction session. This involves running termination
-	 * callbacks, closing traffic recording sessions, and handling any exceptions that may have occurred
-	 * during the process. If certain exception types are encountered, they are rethrown for further handling.
+	 * Claims termination once per session. The first attempt runs the callback and owns all cleanup even if a step
+	 * throws. The first failure propagates and every later one is only logged. A failure passed in by the caller counts
+	 * as the first and stays the caller's to report: it may be an instance shared by all callers, so it is never thrown
+	 * or modified here.
 	 *
-	 * @param throwable an optional throwable that may have occurred during the execution of the transaction;
-	 *                  it will be processed, and relevant exceptions will be rethrown if applicable
-	 * @param theCatalog a non-null catalog instance used to manage state and close traffic recording sessions
+	 * @param throwable the transaction failure already owed to the caller, if any
+	 * @param theCatalog the catalog whose traffic recording and schema notification belong to this session
+	 * @return true if this call ran termination, false if termination is running or finished elsewhere
 	 */
-	private void executeTerminationSteps(
+	private boolean executeTerminationSteps(
 		@Nullable Throwable throwable,
 		@Nonnull Catalog theCatalog
 	) {
+		if (!this.terminationStarted.compareAndSet(false, true)) {
+			return false;
+		}
+
 		// then apply termination callbacks
+		Throwable failure = throwable;
 		String finishedWithError = null;
 		try {
 			isPremiseValid(
@@ -2404,31 +2466,56 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 				.ifPresent(it -> it.onTermination(this));
 		} catch (Throwable tcException) {
 			finishedWithError = tcException.getClass().getName() + ": " + (tcException.getMessage() == null ? "no message" : tcException.getMessage());
-			log.error("Error occurred while executing termination callback!", tcException);
-			if (throwable == null) {
-				throw new TransactionException("Error occurred while executing termination callback!", tcException);
-			} else {
-				throwable.addSuppressed(tcException);
+			log.error(
+				"Error occurred while executing termination callback of session `{}` of catalog `{}`!",
+				this.id, theCatalog.getName(), tcException
+			);
+			if (failure == null) {
+				final TransactionException callbackFailure =
+					new TransactionException("Error occurred while executing termination callback!", tcException);
+				failure = callbackFailure;
+				throw callbackFailure;
 			}
 		} finally {
-			theCatalog.getTrafficRecordingEngine().closeSession(this.id, finishedWithError);
-			isPremiseValid(
-				this.beingClosed.compareAndSet(true, false),
-				"Expectation failed!"
-			);
-			// emit inside `finally` so a throwing termination callback does not
-			// swallow the schema-update signal — the schema mutation is already persistent at
-			// this point, so downstream observers must be notified regardless of callback
-			// success. ALIVE sessions are owned by the transaction-commit path
-			// (`Evita#replaceCatalogReference`) so we skip them here to avoid double-emit;
-			// read-only and pure data sessions trivially fall through
-			// (newSchemaVersion == startCatalogSchemaVersion).
-			final int newSchemaVersion = theCatalog.getSchema().version();
-			if (theCatalog.getCatalogState() != CatalogState.ALIVE
-					&& newSchemaVersion > this.startCatalogSchemaVersion) {
-				this.evita.notifyCatalogSchemaUpdated(theCatalog.getName(), newSchemaVersion);
+			try {
+				theCatalog.getTrafficRecordingEngine().closeSession(this.id, finishedWithError);
+			} catch (Throwable recorderFailure) {
+				if (failure == null) {
+					failure = recorderFailure;
+					throw recorderFailure;
+				}
+				logLaterTerminationFailure("close its traffic recording", theCatalog, recorderFailure);
+			} finally {
+				// Only the termination claimant writes this flag.
+				this.beingClosed.set(false);
+				try {
+					// Emitted in cleanup, so a throwing callback or recorder does not swallow the signal for a schema
+					// already visible on this host. ALIVE sessions notify through the transaction commit
+					// (`Evita#replaceCatalogReference`); sessions that changed no schema fall through.
+					final int newSchemaVersion = theCatalog.getSchema().version();
+					if (theCatalog.getCatalogState() != CatalogState.ALIVE
+						&& newSchemaVersion > this.startCatalogSchemaVersion) {
+						this.evita.notifyCatalogSchemaUpdated(theCatalog.getName(), newSchemaVersion);
+					}
+				} catch (Throwable notificationFailure) {
+					if (failure == null) {
+						throw notificationFailure;
+					}
+					logLaterTerminationFailure("notify its schema update", theCatalog, notificationFailure);
+				}
 			}
 		}
+		return true;
+	}
+
+	/**
+	 * Logs a termination step failure that follows an earlier failure of the transaction or of another step.
+	 */
+	private void logLaterTerminationFailure(@Nonnull String step, @Nonnull Catalog theCatalog, @Nonnull Throwable ex) {
+		log.error(
+			"Terminating session `{}` of catalog `{}` failed to {} after an earlier failure.",
+			this.id, theCatalog.getName(), step, ex
+		);
 	}
 
 	/**
@@ -2626,8 +2713,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		return executeInTransactionIfPossible(session -> {
 			final EntityCollectionContract collection = this.catalog.getOrCreateCollectionForEntity(session, entityType);
 			// and return result
-			//noinspection unchecked
-			return (Optional<T>) collection.deleteEntity(
+			final Optional<SealedEntity> affectedEntity = collection.deleteEntity(
 				this, new EvitaRequest(
 					Query.query(
 						collection(entityType),
@@ -2642,6 +2728,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 						.orElse(null)
 				)
 			);
+			return affectedEntity.map(it -> toExpectedType(expectedType, it));
 		});
 	}
 
@@ -2659,15 +2746,13 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		EntityContentRequire... require
 	) {
 		assertActive();
-		//noinspection unchecked
-		return (DeletedHierarchy<T>) executeInTransactionIfPossible(session -> {
+		return executeInTransactionIfPossible(session -> {
 			final EntityCollectionContract collection = this.catalog.getOrCreateCollectionForEntity(session, entityType);
 			isTrue(
 				collection.getSchema().isWithHierarchy(),
 				"Entity type " + entityType + " doesn't represent a hierarchical entity!"
 			);
-			// and return response
-			return collection.deleteEntityAndItsHierarchy(
+			final DeletedHierarchy<SealedEntity> deletedHierarchy = collection.deleteEntityAndItsHierarchy(
 				new EvitaRequest(
 					Query.query(
 						collection(entityType),
@@ -2682,6 +2767,14 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 						.orElse(null)
 				),
 				this
+			);
+			// and return response
+			return new DeletedHierarchy<>(
+				deletedHierarchy.deletedEntities(),
+				deletedHierarchy.deletedEntityPrimaryKeys(),
+				ofNullable(deletedHierarchy.deletedRootEntity())
+					.map(it -> toExpectedType(expectedType, it))
+					.orElse(null)
 			);
 		});
 	}
@@ -2702,8 +2795,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		assertActive();
 		return executeInTransactionIfPossible(session -> {
 			final EntityCollectionContract collection = this.catalog.getOrCreateCollectionForEntity(session, entityType);
-			//noinspection unchecked
-			return (Optional<T>) collection.archiveEntity(
+			final Optional<SealedEntity> affectedEntity = collection.archiveEntity(
 				this, new EvitaRequest(
 					Query.query(
 						collection(entityType),
@@ -2718,6 +2810,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 						.orElse(null)
 				)
 			);
+			return affectedEntity.map(it -> toExpectedType(expectedType, it));
 		});
 	}
 
@@ -2737,8 +2830,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		assertActive();
 		return executeInTransactionIfPossible(session -> {
 			final EntityCollectionContract collection = this.catalog.getOrCreateCollectionForEntity(session, entityType);
-			//noinspection unchecked
-			return (Optional<T>) collection.restoreEntity(
+			final Optional<SealedEntity> affectedEntity = collection.restoreEntity(
 				this, new EvitaRequest(
 					Query.query(
 						collection(entityType),
@@ -2753,7 +2845,22 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 						.orElse(null)
 				)
 			);
+			return affectedEntity.map(it -> toExpectedType(expectedType, it));
 		});
+	}
+
+	/**
+	 * Returns the entity in the form the caller asked for - unchanged when it already has the type, otherwise wrapped
+	 * into a proxy of the custom contract.
+	 *
+	 * @param expectedType the type requested by the caller
+	 * @param entity       the entity returned by the collection
+	 * @return the entity of the requested type
+	 */
+	@Nonnull
+	private <T> T toExpectedType(@Nonnull Class<T> expectedType, @Nonnull SealedEntity entity) {
+		return expectedType.isInstance(entity) ?
+			expectedType.cast(entity) : createEntityProxy(expectedType, entity);
 	}
 
 	/**

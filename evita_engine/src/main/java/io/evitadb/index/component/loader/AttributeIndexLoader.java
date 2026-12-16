@@ -27,6 +27,7 @@ import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.dataType.BigDecimalNumberRange;
 import io.evitadb.dataType.DateTimeRange;
+import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.attribute.ChainIndex;
 import io.evitadb.index.attribute.FilterIndex;
@@ -51,12 +52,17 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 
 import static io.evitadb.utils.Assert.isPremiseValid;
@@ -347,7 +353,7 @@ public final class AttributeIndexLoader implements ComponentLoader {
 
 	/**
 	 * Restores a single FILTER part (first pass). Rebuilds the owned shared value→`ValueToRecord`
-	 * tree from persisted histogram points verbatim, binding the raw-input function
+	 * tree from persisted histogram points using the legacy canonicalizer, binding the raw-input function
 	 * for future writes and probes. Keeps the optional shared range and wraps both in a
 	 * {@link FilterIndexView}. Populates `sharedValueIndexes`, `sharedRangeIndexes` and
 	 * `filterIndexes` so the second pass can detect view mode for SORT/UNIQUE under the same key.
@@ -393,10 +399,17 @@ public final class AttributeIndexLoader implements ComponentLoader {
 
 		// the OWNED shared value→ValueToRecord tree (bucket axis) and the optional shared range companion (range axis)
 		// are reloaded independently of each other, then wrapped together in a FilterIndexView
-		final InvertedIndex shared = loadInvertedIndex(
-			catalogVersion, entityIndexId, service, part, attributeIndexKey, key,
-			plainType, normalizer, comparator, indexedDecimalPlaces
-		);
+		final InvertedIndex shared;
+		try {
+			shared = loadInvertedIndex(
+				catalogVersion, entityIndexId, service, part, attributeIndexKey, key,
+				plainType, normalizer, comparator, indexedDecimalPlaces
+			);
+		} catch (GenericEvitaInternalError ex) {
+			throw new GenericEvitaInternalError(
+				"Cannot load filter index " + key.attribute() + ": " + ex.getMessage(), ex
+			);
+		}
 		sharedValueIndexes.put(attributeIndexKey, shared);
 		final RangeIndex rangeIndex = loadRangeIndex(
 			catalogVersion, entityIndexId, service, part, attributeIndexKey, key, plainType
@@ -412,40 +425,7 @@ public final class AttributeIndexLoader implements ComponentLoader {
 	}
 
 	/**
-	 * Loads stored filter keys and attaches the attribute identity to corruption diagnostics.
-	 *
-	 * @param catalogVersion the version to read
-	 * @param entityIndexId the owning entity index
-	 * @param service the source of persisted parts
-	 * @param part the filter root
-	 * @param attributeIndexKey the attribute identity
-	 * @param key the manifest entry naming the tree
-	 * @param plainType the declared non-array type
-	 * @param normalizer the future raw-input function
-	 * @param comparator the stored-key order
-	 * @param indexedDecimalPlaces the frozen key scale
-	 * @return the restored tree
-	 */
-	@Nonnull
-	private static InvertedIndex loadInvertedIndex(
-		long catalogVersion, int entityIndexId, @Nonnull StoragePartPersistenceService<?> service,
-		@Nonnull FilterIndexStoragePart part, @Nonnull AttributeIndexKey attributeIndexKey,
-		@Nonnull AttributeIndexStorageKey key, @Nonnull Class<?> plainType,
-		@Nonnull Function<Object, Serializable> normalizer, @Nonnull Comparator<?> comparator,
-		int indexedDecimalPlaces
-	) {
-		try {
-			return restoreInvertedIndex(
-				catalogVersion, entityIndexId, service, part, attributeIndexKey, key, plainType, normalizer,
-				comparator, indexedDecimalPlaces
-			);
-		} catch (GenericEvitaInternalError ex) {
-			throw new GenericEvitaInternalError("Cannot load filter index " + key.attribute() + ": " + ex.getMessage(),
-				ex);
-		}
-	}
-
-	/**
+	 * Re-canonicalizing here heals keys written by older versions and must use the legacy function only.
 	 * Loads the OWNED shared value→`ValueToRecord` tree (the bucket axis) of a FILTER part. A `SINGLE` part carries its
 	 * buckets inline and is rebuilt via the standard buckets constructor; a `PAGED` part reads every listed leaf page in
 	 * order — keyed by `pack(streamId, pageSequence)`, the stream id recomputed from the sub-index identity via the read-only
@@ -466,7 +446,7 @@ public final class AttributeIndexLoader implements ComponentLoader {
 	 * @return the reloaded owned value tree
 	 */
 	@Nonnull
-	private static InvertedIndex restoreInvertedIndex(
+	private static InvertedIndex loadInvertedIndex(
 		long catalogVersion,
 		int entityIndexId,
 		@Nonnull StoragePartPersistenceService<?> service,
@@ -478,9 +458,20 @@ public final class AttributeIndexLoader implements ComponentLoader {
 		@Nonnull Comparator<?> comparator,
 		int indexedDecimalPlaces
 	) {
+		final Function<Object, Serializable> legacyCanonicalizer =
+			FilterIndex.getNormalizer(plainType, indexedDecimalPlaces);
 		if (!part.isPaged()) {
+			// Some legacy temporal keys have already converged by the time the part is loaded.
+			final Set<Serializable> storedKeys = CollectionUtils.createHashSet(part.getHistogramPoints().length);
+			for (final ValueToRecord bucket : part.getHistogramPoints()) {
+				final Serializable value = bucket.getValue();
+				isPremiseValid(
+					storedKeys.add(value) || canBeLegacyTemporalCollision(value),
+					() -> "Corrupted persisted inverted index: duplicate stored key '" + value + "'."
+				);
+			}
 			final InvertedIndex inlineIndex = new InvertedIndex(
-				plainType, part.getHistogramPoints(), normalizer, comparator, indexedDecimalPlaces
+				plainType, part.getHistogramPoints(), normalizer, legacyCanonicalizer, comparator, indexedDecimalPlaces
 			);
 			// the root's high-water mark and its inline column must agree about whether the tree carries ids at all,
 			// exactly as the root and the leaf pages must in the PAGED branch below. A column under a root claiming
@@ -496,12 +487,15 @@ public final class AttributeIndexLoader implements ComponentLoader {
 					(part.getInlineValueIds() != null ? "carry" : "do not carry") + " an id column."
 			);
 			// the inline shape replays its buckets through the ordinary insert path, which carries no ids - so the
-			// persisted column is stamped back on afterwards, unchanged and in the ascending key order it was written
-			// in: a load never merges buckets or realigns their ids
+			// persisted column is stamped back on afterwards, in the ascending key order it was written in. The
+			// column is realigned first: the replay can legitimately end up with fewer buckets than were written when
+			// two persisted values collapse onto one tree key, and the stamping refuses a column that does not align
 			if (part.getInlineValueIds() != null) {
 				inlineIndex.restoreValueIds(
 					part.getNextValueId(),
-					part.getInlineValueIds()
+					InvertedIndex.alignPersistedValueIds(
+						part.getHistogramPoints(), part.getInlineValueIds(), legacyCanonicalizer, comparator
+					)
 				);
 			}
 			return inlineIndex;
@@ -513,6 +507,7 @@ public final class AttributeIndexLoader implements ComponentLoader {
 		final ValueToRecord[][] perPageBuckets = new ValueToRecord[orderedPageSequences.length][];
 		final int[][] perPageValueIds = new int[orderedPageSequences.length][];
 		int pagesWithValueIds = 0;
+		Serializable previousValue = null;
 		for (int i = 0; i < orderedPageSequences.length; i++) {
 			final int pageSequence = orderedPageSequences[i];
 			final FilterIndexLeafPagePart leafPage = service.getStoragePart(
@@ -524,7 +519,17 @@ public final class AttributeIndexLoader implements ComponentLoader {
 				"Filter index leaf page " + pageSequence + " (stream " + streamId + ") for key " + key.attribute() +
 					" was not found in persistent storage!"
 			);
-			perPageBuckets[i] = leafPage.getBuckets();
+			final ValueToRecord[] buckets = leafPage.getBuckets();
+			for (final ValueToRecord bucket : buckets) {
+				final Serializable value = bucket.getValue();
+				isPremiseValid(
+					!Objects.equals(previousValue, value) || canBeLegacyTemporalCollision(value),
+					() -> "Corrupted persisted inverted index on leaf page " + pageSequence +
+						": duplicate stored key '" + value + "' is index corruption."
+				);
+				previousValue = value;
+			}
+			perPageBuckets[i] = buckets;
 			final int[] pageValueIds = leafPage.getValueIds();
 			perPageValueIds[i] = pageValueIds;
 			if (pageValueIds != null) {
@@ -555,7 +560,7 @@ public final class AttributeIndexLoader implements ComponentLoader {
 		);
 		final InvertedIndex pagedIndex = InvertedIndex.fromPersistedPages(
 			plainType, orderedPageSequences, perPageBuckets, anyValueIds ? perPageValueIds : null,
-			part.getHighWaterPageSequence(), normalizer, comparator, indexedDecimalPlaces
+			part.getHighWaterPageSequence(), normalizer, legacyCanonicalizer, comparator, indexedDecimalPlaces
 		);
 		if (anyValueIds) {
 			// the ids came back inside the pages; this only re-attaches the allocator at the persisted high-water so
@@ -566,13 +571,49 @@ public final class AttributeIndexLoader implements ComponentLoader {
 	}
 
 	/**
+	 * Identifies identical keys that a released temporal format can produce during upgrade. Legacy open ranges can
+	 * converge when their offset-derived thresholds are recalculated. Values beyond the scalar time window can
+	 * already have been clamped to its edges before the loader sees the buckets.
+	 *
+	 * @param value decoded duplicate key
+	 * @return whether the existing legacy bucket merge can accept the key
+	 */
+	private static boolean canBeLegacyTemporalCollision(@Nonnull Serializable value) {
+		if (value instanceof DateTimeRange range) {
+			return range.getPreciseFrom() == null || range.getPreciseTo() == null;
+		}
+		final Instant instant = switch (value) {
+			case Instant it -> it;
+			case LocalDateTime local -> local.toInstant(ZoneOffset.UTC);
+			case OffsetDateTime offset -> offset.toInstant();
+			default -> null;
+		};
+		return instant != null && (instant.equals(EvitaDataTypes.clampToSupportedWindow(Instant.MIN)) ||
+			instant.equals(EvitaDataTypes.clampToSupportedWindow(Instant.MAX)));
+	}
+
+	/**
 	 * Loads the optional shared range companion (the range axis) of a FILTER part, mirroring {@link #loadInvertedIndex}.
 	 * A non-range-paged part carries the range inline (or has none at all → `null`); a range-`PAGED` part reads every
 	 * listed {@link RangeIndexLeafPagePart} in order — keyed by `join(rangeStreamId, pageSequence)`, the stream id resolved
 	 * with {@link StreamKind#RANGE} — and reassembles boundary-stable.
 	 *
-	 * Legacy inline companions are converted by their versioned readers. Legacy paged companions must have been
-	 * replaced by the storage migration before reaching this loader; an unconverted root is refused by name.
+	 * ## Where an attribute filter index's legacy threshold scale is repaired
+	 *
+	 * A range threshold is an untyped `long`: the same {@link RangeIndex} serves `DateTimeRange` and all five
+	 * `NumberRange` subtypes, and only for `DateTimeRange` did the scale ever change (epoch seconds → epoch
+	 * milliseconds). Rescaling the wrong type would inflate a numeric range's bounds by a thousand and answer every
+	 * `attributeInRange` over it with the wrong records — silently. Two independent facts must therefore meet, and for
+	 * a filter index this method is the only place both are known: **which reader produced the part**
+	 * ({@link FilterIndexStoragePart#isSecondGranularityRangeThresholds()}, set by every backward-compatible
+	 * serializer and by none other) and **the declared attribute type** the part persists.
+	 *
+	 * Both shapes are repaired here rather than inside the serializers, because a range-`PAGED` axis keeps its
+	 * thresholds in leaf-page records the root's serializer never reads.
+	 *
+	 * A histogram's RANGE axis uses the same repair in {@code HistogramIndexMapLoader#reloadOwnerFilterIndex}.
+	 * {@code PriceIndexHeaderSerializer#readWithSecondGranularityValidity} always rescales legacy price validity
+	 * thresholds because they always represent a `DateTimeRange`.
 	 *
 	 * @param catalogVersion    the catalog version to read pages at
 	 * @param entityIndexId     the owning entity index pk (part of the page-stream key)
@@ -594,13 +635,16 @@ public final class AttributeIndexLoader implements ComponentLoader {
 		@Nonnull AttributeIndexStorageKey key,
 		@Nonnull Class<?> plainType
 	) {
+		// a part read by a backward-compatible serializer carries second-granularity thresholds, but only a
+		// `DateTimeRange` index ever measured its thresholds in seconds - every NumberRange threshold is the bound's
+		// own numeric value and must be left exactly as persisted
+		final boolean rescaleThresholds =
+			part.isSecondGranularityRangeThresholds() && DateTimeRange.class.equals(plainType);
 		if (!part.isRangePaged()) {
-			return part.getRangeIndex();
-		}
-		if (part.isSecondGranularityRangePages() && DateTimeRange.class.equals(plainType)) {
-			throw new GenericEvitaInternalError(
-				"Cannot load filter index " + attributeIndexKey + ": catalog was not migrated."
-			);
+			final RangeIndex inlineRange = part.getRangeIndex();
+			return rescaleThresholds && inlineRange != null
+				? RangeIndex.rescaledFromSecondGranularity(inlineRange)
+				: inlineRange;
 		}
 		final int rangeStreamId = service.getReadOnlyKeyCompressor().getId(
 			new LeafStreamKey(
@@ -624,10 +668,16 @@ public final class AttributeIndexLoader implements ComponentLoader {
 			);
 			perPagePoints[i] = leafPage.getPoints();
 		}
-		return RangeIndex.fromPersistedPages(
-			"attribute " + attributeIndexKey, rangePageSequences, perPagePoints,
-			part.getRangeHighWaterPageSequence()
-		);
+		// the rescaled reload is deliberately NOT boundary-stable - see the method's javadoc for why root and pages
+		// have to move to the millisecond form in one commit
+		return rescaleThresholds
+			? RangeIndex.rescaledFromSecondGranularityPages(
+				rangePageSequences, perPagePoints, part.getRangeHighWaterPageSequence()
+			)
+			: RangeIndex.fromPersistedPages(
+				"attribute " + attributeIndexKey, rangePageSequences, perPagePoints,
+				part.getRangeHighWaterPageSequence()
+			);
 	}
 
 	/**

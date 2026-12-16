@@ -27,7 +27,7 @@ import io.evitadb.api.requestResponse.schema.mutation.attribute.UseGlobalAttribu
 import io.evitadb.externalApi.api.model.ObjectDescriptor;
 
 /**
- * Descriptor representing {@link io.evitadb.api.requestResponse.schema.mutation.attribute.UseGlobalAttributeSchemaMutation}.
+ * Descriptor representing {@link UseGlobalAttributeSchemaMutation}.
  *
  * Note: this descriptor has static structure.
  *

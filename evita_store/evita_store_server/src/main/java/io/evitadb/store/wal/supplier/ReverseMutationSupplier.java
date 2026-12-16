@@ -86,6 +86,7 @@ public final class ReverseMutationSupplier<T extends Mutation> extends AbstractM
 	/**
 	 * Creates a new reverse mutation supplier that reads transactions backwards starting from
 	 * the given catalog version.
+	 * A request outside the retained history yields an empty stream.
 	 *
 	 * @param catalogVersion             the catalog version to start reading from (in reverse)
 	 * @param walFileNameProvider         function to generate WAL file names from file index
@@ -96,6 +97,7 @@ public final class ReverseMutationSupplier<T extends Mutation> extends AbstractM
 	 * @param transactionLocationsCache   cache of transaction locations within WAL files
 	 * @param onClose                     optional callback to run when the supplier is closed
 	 * @param walKind                     flavor of WAL being read — stamped on every corruption exception
+	 * @throws WriteAheadLogCorruptedException if the initial scan skips the requested starting version
 	 */
 	public ReverseMutationSupplier(
 		long catalogVersion,
@@ -109,14 +111,26 @@ public final class ReverseMutationSupplier<T extends Mutation> extends AbstractM
 		@Nonnull WalKind walKind
 	) {
 		super(
-			// reverse reads walk finished history backwards, never a moving tail, so there is no version whose
-			// durability the caller could be asserting
 			catalogVersion, walFileNameProvider, catalogStoragePath, storageSettings,
 			walFileIndex, catalogKryoPool, transactionLocationsCache,
-			// a reverse read never names a version, so it never reports one as missing; the source it carries
-			// only decides the flavor of an exception this supplier has no path to throw
+			// The internal scan locates the start without asserting that the requested version was written.
 			null, VersionSource.INTERNAL, onClose, walKind
 		);
+		if (this.transactionMutation != null && this.transactionMutation.getVersion() > catalogVersion) {
+			if (this.walFileIndex == walFileIndex &&
+				this.transactionMutation.getTransactionSpan().startingPosition() == CUMULATIVE_CRC32_SIZE) {
+				this.transactionMutation = null;
+			} else {
+				try (final ReverseMutationSupplier<T> ignored = this) {
+					throw new WriteAheadLogCorruptedException(
+						walKind,
+						"Reverse read from version " + catalogVersion + " found version " +
+							this.transactionMutation.getVersion() + " in WAL file `" + this.walFile + "`!",
+						"Missing transaction for version " + catalogVersion + "!"
+					);
+				}
+			}
+		}
 		this.mutationIndex = this.transactionMutation == null ?
 			0: this.transactionMutation.getMutationCount();
 	}
@@ -137,19 +151,20 @@ public final class ReverseMutationSupplier<T extends Mutation> extends AbstractM
 	@Nullable
 	@Override
 	public T get() {
-		if (this.transactionMutation == null) {
+		final TransactionMutationWithLocation currentTransaction = this.transactionMutation;
+		if (currentTransaction == null) {
 			return null;
 		} else {
 			final FileLocationsWithChecksums mappedPositionsWithChecksums = getMappedPositions();
 			final FileLocation[] mappedPositions = mappedPositionsWithChecksums.locations();
 			// checksum array layout: [0] = cumulative checksum before tx, [1..N] = per-mutation checksums
 			final long[] txChecksums = mappedPositionsWithChecksums.checksums();
-			if (this.mutationIndex == this.transactionMutation.getMutationCount()) {
+			if (this.mutationIndex == currentTransaction.getMutationCount()) {
 				// Phase 1: return the transaction mutation itself and capture pre-tx cumulative checksum
 				this.mutationIndex--;
 				txChecksums[0] = Objects.requireNonNull(this.cumulativeChecksum).getValue();
 				//noinspection unchecked
-				return (T) this.transactionMutation;
+				return (T) currentTransaction;
 			} else if (this.mutationIndex >= 0) {
 				// Phase 2: read individual mutations in reverse using pre-mapped positions
 				Assert.isPremiseValid(
@@ -172,14 +187,14 @@ public final class ReverseMutationSupplier<T extends Mutation> extends AbstractM
 				final ObservableInput<RandomAccessFileInputStream> theInput = getObservableInput();
 				// seek to the trailing cumulative checksum stored at end of transaction
 				theInput.seekWithUnknownLength(
-					this.transactionMutation.getTransactionSpan().endPosition() -
+					currentTransaction.getTransactionSpan().endPosition() -
 						CUMULATIVE_CRC32_SIZE
 				);
 				final long readCumulativeChecksum = theInput.simpleLongRead();
 				// reconstruct the cumulative checksum by replaying individual checksums in forward order
 				final Checksum theCumulativeChecksum = Objects.requireNonNull(this.cumulativeChecksum);
 				theCumulativeChecksum.reset(txChecksums[0]);
-				for (int i = 0; i < this.transactionMutation.getMutationCount(); i++) {
+				for (int i = 0; i < currentTransaction.getMutationCount(); i++) {
 					theCumulativeChecksum.combine(
 						txChecksums[i + 1],
 						mappedPositions[i].recordLength()
@@ -187,17 +202,18 @@ public final class ReverseMutationSupplier<T extends Mutation> extends AbstractM
 				}
 				// validate reconstructed checksum against the stored value
 				Assert.isPremiseValid(
-					theCumulativeChecksum.equalsTo(readCumulativeChecksum),
+					theCumulativeChecksum.equalsTo(readCumulativeChecksum) ||
+						acceptUncheckedTransaction(theCumulativeChecksum, readCumulativeChecksum),
 					() -> new WriteAheadLogCorruptedException(this.walKind,
 						this.walFile.toPath(),
-						this.transactionMutation.getTransactionSpan().endPosition(),
+						currentTransaction.getTransactionSpan().endPosition(),
 						theCumulativeChecksum.getValue(),
 						readCumulativeChecksum
 					)
 				);
-				this.transactionMutation.withCumulativeChecksum(readCumulativeChecksum);
+				currentTransaction.withCumulativeChecksum(readCumulativeChecksum);
 				// transition to the previous transaction
-				this.transactionMutation = findPreviousTransactionMutation(this.transactionMutation);
+				this.transactionMutation = findPreviousTransactionMutation(currentTransaction);
 				this.mappedPositionsWithChecksums = null;
 				this.mutationIndex = this.transactionMutation == null ?
 					0 : this.transactionMutation.getMutationCount();
@@ -282,11 +298,12 @@ public final class ReverseMutationSupplier<T extends Mutation> extends AbstractM
 	 *    {@link AbstractMutationLog#CUMULATIVE_CRC32_SIZE CUMULATIVE_CRC32_SIZE}), attempts to move to
 	 *    the previous WAL file. Returns {@code null} if no previous file exists.
 	 * 2. Looks up the nearest cached {@link TransactionLocations} entry for the target version.
-	 * 3. Scans forward from that cached position, reading and recording each transaction until the target
-	 *    version is found or the end of the file is reached.
+	 * 3. Scans forward from that cached position until it finds the target version. If the scan reaches
+	 *    the end of the file or passes the target version, throws `WriteAheadLogCorruptedException`.
 	 *
 	 * @param currentTxMutation the transaction mutation whose predecessor is being sought
-	 * @return the previous transaction mutation, or {@code null} if the beginning of all WAL files is reached
+	 * @return the previous transaction mutation, or {@code null} at the start of retained history
+	 * @throws WriteAheadLogCorruptedException if an open WAL file cannot supply the preceding transaction
 	 */
 	@Nullable
 	private TransactionMutationWithLocation findPreviousTransactionMutation(
@@ -322,7 +339,8 @@ public final class ReverseMutationSupplier<T extends Mutation> extends AbstractM
 		theCumulativeChecksum.update(initialCumulativeChecksum);
 
 		// scan forward through transactions until we find the target version or reach EOF
-		final long walFileLength = this.walFile.length();
+		// Retention can unlink the path while the open file still holds the transactions.
+		final long walFileLength = this.observableInput.getInputStream().getLength();
 		Optional<TransactionMutationWithLocation> examinedTxMutation =
 			readAndRecordTransactionMutation(this.filePosition, walFileLength);
 		while (
@@ -343,15 +361,14 @@ public final class ReverseMutationSupplier<T extends Mutation> extends AbstractM
 			theCumulativeChecksum.update(readCumulativeChecksum);
 			// read the next transaction's content length and leading mutation
 			examinedTxMutation = readAndRecordTransactionMutation(this.filePosition, walFileLength);
-			// check if the file has enough room for the full transaction plus tail
-			if (walFileLength < this.filePosition + transactionSpan.recordLength() +
-				AbstractMutationLog.WAL_TAIL_LENGTH) {
-				break;
-			}
 		}
 		return examinedTxMutation
 			.filter(it -> it.getVersion() == previousCatalogVersion)
-			.orElse(null);
+			.orElseThrow(() -> new WriteAheadLogCorruptedException(
+				this.walKind,
+				"Missing transaction for version " + previousCatalogVersion + " in `" + this.walFile + "`.",
+				"Missing transaction for version " + previousCatalogVersion + " in the " + this.walKind.fileLabel + "."
+			));
 	}
 
 	/**

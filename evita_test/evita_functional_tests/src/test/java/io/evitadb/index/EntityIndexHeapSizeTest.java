@@ -64,6 +64,7 @@ import java.lang.reflect.Field;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Currency;
 import java.util.EnumSet;
 import java.util.List;
@@ -72,6 +73,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.IntFunction;
 
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.lowercase;
 import static io.evitadb.index.IndexHeapSizeAssertions.AUTOBOX_CACHE_CEILING;
@@ -351,12 +353,12 @@ class EntityIndexHeapSizeTest {
 				index.insertValue(Locale.GERMAN, recordId, histogramValue(recordId));
 			}
 			final List<Object> roots = new ArrayList<>(16);
-			java.util.Collections.addAll(
+			Collections.addAll(
 				roots, excluded(index, concatPaths(HISTOGRAM_BASE_EXCLUSIONS, LOCALIZED_OWN_EXCLUSIONS))
 			);
 			for (final Locale locale : new Locale[]{Locale.ENGLISH, Locale.GERMAN}) {
 				final OwnerFilterIndex filterIndex = (OwnerFilterIndex) index.getFilterIndex(locale);
-				java.util.Collections.addAll(roots, excluded(filterIndex, OWNER_FILTER_EXCLUSIONS));
+				Collections.addAll(roots, excluded(filterIndex, OWNER_FILTER_EXCLUSIONS));
 				// the interned locale both maps key on, reached from inside two charged maps
 				roots.add(locale);
 			}
@@ -455,7 +457,7 @@ class EntityIndexHeapSizeTest {
 		 */
 		private void assertPricesItsKeys(
 			@Nonnull String attributeName,
-			@Nonnull java.util.function.IntFunction<Serializable> valueFactory
+			@Nonnull IntFunction<Serializable> valueFactory
 		) {
 			final GlobalEntityIndex empty = newGlobalIndex();
 			final long emptySize = empty.getHeapSizeInBytes();
@@ -737,18 +739,18 @@ class EntityIndexHeapSizeTest {
 				index.insertHistogramValue("weight", Locale.ENGLISH, value, recordId, Integer.class, 0);
 			}
 			final List<Object> roots = new ArrayList<>(32);
-			java.util.Collections.addAll(roots, excluded(index, groupHistogramStoreExclusions()));
+			Collections.addAll(roots, excluded(index, groupHistogramStoreExclusions()));
 			// each histogram reaches scaffolding it does not own (trap 4), resolved by a plain map lookup (trap 6)
 			final HistogramIndex price = Objects.requireNonNull(index.getHistogramIndex("price"));
-			java.util.Collections.addAll(roots, excluded(price, HISTOGRAM_BASE_EXCLUSIONS));
-			java.util.Collections.addAll(
+			Collections.addAll(roots, excluded(price, HISTOGRAM_BASE_EXCLUSIONS));
+			Collections.addAll(
 				roots, excluded(Objects.requireNonNull(price.getFilterIndex(null)), OWNER_FILTER_EXCLUSIONS)
 			);
 			final HistogramIndex weight = Objects.requireNonNull(index.getHistogramIndex("weight"));
-			java.util.Collections.addAll(
+			Collections.addAll(
 				roots, excluded(weight, concat(HISTOGRAM_BASE_EXCLUSIONS, HistogramIndexes.LOCALIZED_OWN_EXCLUSIONS))
 			);
-			java.util.Collections.addAll(
+			Collections.addAll(
 				roots, excluded(Objects.requireNonNull(weight.getFilterIndex(Locale.ENGLISH)), OWNER_FILTER_EXCLUSIONS)
 			);
 			// the interned locale the localized histogram keys on, reached from inside a charged map
@@ -859,10 +861,10 @@ class EntityIndexHeapSizeTest {
 				);
 			}
 			final List<Object> roots = new ArrayList<>(32);
-			java.util.Collections.addAll(roots, excluded(index, globalExclusions()));
+			Collections.addAll(roots, excluded(index, globalExclusions()));
 			final FilterIndex filterIndex = index.getFilterIndex(null, attribute("code"), null);
-			java.util.Collections.addAll(roots, excluded(filterIndex, "normalizer", "comparator"));
-			java.util.Collections.addAll(
+			Collections.addAll(roots, excluded(filterIndex, "normalizer", "comparator"));
+			Collections.addAll(
 				roots, excluded(index, "attributeIndex.sharedValueIndex.transactionalLayerWrapper")
 			);
 			// the interned locale the language map keys on, reached from inside a charged map

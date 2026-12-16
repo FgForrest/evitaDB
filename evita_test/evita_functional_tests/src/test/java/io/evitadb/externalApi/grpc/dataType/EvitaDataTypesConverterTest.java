@@ -32,11 +32,13 @@ import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.dataType.IntegerNumberRange;
 import io.evitadb.dataType.LongNumberRange;
 import io.evitadb.dataType.ShortNumberRange;
+import io.evitadb.dataType.data.DataItem;
+import io.evitadb.dataType.data.DataItemArray;
 import io.evitadb.dataType.data.DataItemMap;
 import io.evitadb.dataType.data.DataItemValue;
 import io.evitadb.exception.EvitaInvalidUsageException;
-import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter.AssociatedDataForm;
 import io.evitadb.externalApi.grpc.generated.GrpcBigDecimalNumberRange;
+import io.evitadb.externalApi.grpc.generated.GrpcDataItem;
 import io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataDataType;
 import io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataValue;
 import io.evitadb.externalApi.grpc.generated.GrpcEvitaDataType;
@@ -80,12 +82,39 @@ import static org.junit.jupiter.api.Assertions.*;
  *
  * @author Tomáš Pozler, 2022
  */
+@DisplayName("gRPC data type conversion")
 @Tag(GRPC)
 @Tag(EXTERNAL_API)
 @Tag(QUERY)
 class EvitaDataTypesConverterTest {
 
 	private final ComplexDataObject complexDataObjectValue = new ComplexDataObject(new DataItemMap(Map.of("value", new DataItemValue("test"))));
+
+	/**
+	 * Checks how the converter handles type numbers unknown to this version.
+	 */
+	@Nested
+	@DisplayName("Unknown type numbers")
+	class UnknownTypes {
+
+		/** A type with no corresponding Java class is invalid input. */
+		@Test
+		@DisplayName("Rejects an unknown data type")
+		void shouldRefuseUnknownDataType() {
+			assertThrows(
+				EvitaInvalidUsageException.class,
+				() -> EvitaDataTypesConverter.toEvitaDataType(GrpcEvitaDataType.UNRECOGNIZED)
+			);
+		}
+
+		/** A value whose declared type is unknown is invalid input. */
+		@Test
+		@DisplayName("Rejects a value with an unknown data type")
+		void shouldRefuseValueWhenDataTypeIsUnknown() {
+			final GrpcEvitaValue value = GrpcEvitaValue.newBuilder().setTypeValue(99).build();
+			assertThrows(EvitaInvalidUsageException.class, () -> EvitaDataTypesConverter.toEvitaValue(value));
+		}
+	}
 
 	@Test
 	void shouldConvertWithVersion() {
@@ -116,20 +145,28 @@ class EvitaDataTypesConverterTest {
 		assertThrows(EvitaInvalidUsageException.class, () -> EvitaDataTypesConverter.toGrpcEvitaValue(this.complexDataObjectValue, 1));
 		Assertions.assertEquals(
 			GrpcEvitaAssociatedDataValue.newBuilder()
-				.setJsonValue(ComplexDataObjectConverter.convertComplexDataObjectToJson(this.complexDataObjectValue).toString())
-				.setType(GrpcEvitaAssociatedDataDataType.GrpcEvitaDataType.COMPLEX_DATA_OBJECT)
-				.setVersion(Int32Value.of(1))
-				.build(),
-			EvitaDataTypesConverter.toGrpcEvitaAssociatedDataValue(this.complexDataObjectValue, 1, AssociatedDataForm.JSON)
-		);
-		Assertions.assertEquals(
-			GrpcEvitaAssociatedDataValue.newBuilder()
 				.setRoot(EvitaDataTypesConverter.toGrpcDataItem(this.complexDataObjectValue.root()))
 				.setType(GrpcEvitaAssociatedDataDataType.GrpcEvitaDataType.COMPLEX_DATA_OBJECT)
 				.setVersion(Int32Value.of(1))
 				.build(),
-			EvitaDataTypesConverter.toGrpcEvitaAssociatedDataValue(this.complexDataObjectValue, 1, AssociatedDataForm.STRUCTURED_VALUE)
+			EvitaDataTypesConverter.toGrpcEvitaAssociatedDataValue(this.complexDataObjectValue, 1)
 		);
+	}
+
+	/**
+	 * Verifies the encoded null marker and the order of the decoded array children.
+	 */
+	@Test
+	@DisplayName("preserves null array positions through structured gRPC conversion")
+	void shouldRoundTripNullArrayElement() {
+		final ComplexDataObject value = new ComplexDataObject(
+			new DataItemArray(new DataItem[]{new DataItemValue("front"), null, new DataItemValue("back")})
+		);
+		final GrpcEvitaAssociatedDataValue grpcValue = EvitaDataTypesConverter.toGrpcEvitaAssociatedDataValue(value);
+
+		assertEquals(3, grpcValue.getRoot().getArrayValue().getChildrenCount());
+		assertEquals(GrpcDataItem.getDefaultInstance(), grpcValue.getRoot().getArrayValue().getChildren(1));
+		assertEquals(value, EvitaDataTypesConverter.toEvitaValue(grpcValue));
 	}
 
 	@Test
@@ -242,12 +279,9 @@ class EvitaDataTypesConverterTest {
 
 		assertEquals(
 			this.complexDataObjectValue,
-			EvitaDataTypesConverter.toEvitaValue(EvitaDataTypesConverter.toGrpcEvitaAssociatedDataValue(this.complexDataObjectValue, AssociatedDataForm.STRUCTURED_VALUE))
-		);
-
-		assertEquals(
-			this.complexDataObjectValue,
-			EvitaDataTypesConverter.toEvitaValue(EvitaDataTypesConverter.toGrpcEvitaAssociatedDataValue(this.complexDataObjectValue, AssociatedDataForm.JSON))
+			EvitaDataTypesConverter.toEvitaValue(
+				EvitaDataTypesConverter.toGrpcEvitaAssociatedDataValue(this.complexDataObjectValue)
+			)
 		);
 	}
 

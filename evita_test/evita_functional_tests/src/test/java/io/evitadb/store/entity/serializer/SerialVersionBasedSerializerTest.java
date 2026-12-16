@@ -33,7 +33,7 @@ import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverri
 import com.esotericsoftware.kryo.serializers.DefaultSerializers.StringSerializer;
 import io.evitadb.api.requestResponse.schema.dto.AttributeSchema;
 import io.evitadb.exception.GenericEvitaInternalError;
-import io.evitadb.store.entity.exception.StoredVersionNotSupportedException;
+import io.evitadb.exception.StoredVersionNotSupportedException;
 import io.evitadb.store.schema.serializer.AttributeSchemaSerializer;
 import lombok.Data;
 import org.junit.jupiter.api.BeforeEach;
@@ -75,13 +75,15 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 @Tag(SERIALIZATION)
 class SerialVersionBasedSerializerTest {
 	private final Kryo kryo = new Kryo();
-	private io.evitadb.store.entity.serializer.SerialVersionBasedSerializer<AttributeSchema> attributeSchemaSerializer;
+	private SerialVersionBasedSerializer<AttributeSchema> attributeSchemaSerializer;
 
 	@BeforeEach
 	void setUp() {
-		this.attributeSchemaSerializer = new io.evitadb.store.entity.serializer.SerialVersionBasedSerializer<>(new AttributeSchemaSerializer(), AttributeSchema.class);
+		this.attributeSchemaSerializer = new SerialVersionBasedSerializer<>(new AttributeSchemaSerializer(),
+			AttributeSchema.class);
 		this.kryo.register(AttributeSchema.class, this.attributeSchemaSerializer);
-		this.kryo.register(OldAttributeSchema.class, new io.evitadb.store.entity.serializer.SerialVersionBasedSerializer<>(new OldAttributeSchemaSerializer(), OldAttributeSchema.class));
+		this.kryo.register(OldAttributeSchema.class,
+			new SerialVersionBasedSerializer<>(new OldAttributeSchemaSerializer(), OldAttributeSchema.class));
 	}
 
 	@Test

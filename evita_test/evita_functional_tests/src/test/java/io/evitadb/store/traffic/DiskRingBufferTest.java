@@ -23,11 +23,28 @@
 
 package io.evitadb.store.traffic;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import io.evitadb.api.exception.IndexNotReady;
+import io.evitadb.api.requestResponse.trafficRecording.Label;
+import io.evitadb.api.requestResponse.trafficRecording.QueryContainer;
+import io.evitadb.api.requestResponse.trafficRecording.SessionStartContainer;
+import io.evitadb.api.requestResponse.trafficRecording.TrafficRecording;
+import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingCaptureRequest;
+import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingCaptureRequest.TrafficRecordingType;
+import io.evitadb.core.transaction.Transaction;
+import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
+import io.evitadb.dataType.EvitaDataTypes;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.UnexpectedIOException;
 import io.evitadb.spi.store.catalog.trafficRecorder.model.SessionFileLocation;
 import io.evitadb.spi.store.catalog.trafficRecorder.model.SessionLocation;
+import io.evitadb.store.offsetIndex.model.StorageRecord;
 import io.evitadb.store.shared.model.FileLocation;
 import io.evitadb.store.traffic.OffHeapTrafficRecorder.MemoryNotAvailableException;
+import io.evitadb.stream.RandomAccessFileInputStream;
 import io.evitadb.utils.FileUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,32 +53,45 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 
+import javax.annotation.Nonnull;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.AbstractSet;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Deque;
 import java.util.EnumSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
+import static io.evitadb.api.query.Query.query;
+import static io.evitadb.api.query.QueryConstraints.collection;
 import static io.evitadb.store.traffic.DiskRingBuffer.LEAD_DESCRIPTOR_BYTE_SIZE;
 import static io.evitadb.store.traffic.DiskRingBuffer.segmentsOverlap;
 import static io.evitadb.test.TestTags.STORAGE;
@@ -90,6 +120,330 @@ class DiskRingBufferTest {
 	void teardown() throws Exception {
 		this.diskRingBuffer.close(FileUtils::deleteFileIfExists);
 		Files.deleteIfExists(this.tempFile);
+	}
+
+	@Nested
+	@DisplayName("Index lifetime")
+	class IndexLifetime {
+
+		/** The first retained session remains readable when it wraps and evicts the last resident session. */
+		@Test
+		@DisplayName("should rebuild the index with a wrapped session that evicted the last resident")
+		void shouldRebuildIndexWhenWrappedSessionEvictsLastResident() {
+			final DiskRingBuffer buffer = DiskRingBufferTest.this.diskRingBuffer;
+			final OffsetDateTime created = OffsetDateTime.now();
+			final int replacementSize = 800 - LEAD_DESCRIPTOR_BYTE_SIZE;
+			CommittedLabels.appendIndexedSession(buffer, 300 - LEAD_DESCRIPTOR_BYTE_SIZE, created, Set.of());
+			CommittedLabels.appendIndexedSession(buffer, replacementSize, created, Set.of());
+
+			assertEquals(1, buffer.getResidentSessionCount());
+			buffer.indexData((sequence, count, position, input) -> indexedRecord(
+				sequence, position, replacementSize, created
+			));
+			assertEquals(List.of(2L), readSessionSequences(buffer, replacementSize, created));
+		}
+
+		/**
+		 * Checks that an error in index selection does not open a file handle.
+		 *
+		 * @param reversed whether to select sessions in reverse order
+		 * @throws IOException if a temporary ring buffer cannot be created
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("should select sessions before opening the file in either direction")
+		void shouldSelectSessionsBeforeOpeningFile(boolean reversed) throws IOException {
+			final Path file = Files.createTempFile("traffic-session-selection", ".tmp");
+			final List<RandomAccessFileInputStream> opened = new ArrayList<>();
+			final DiskRingBuffer buffer = new DiskRingBuffer(file, 1000) {
+				@Override
+				public RandomAccessFileInputStream getDiskBufferFileReadInputStream() {
+					final RandomAccessFileInputStream input = super.getDiskBufferFileReadInputStream();
+					opened.add(input);
+					return input;
+				}
+			};
+			try {
+				buffer.indexData((sequence, count, position, input) -> null);
+				opened.clear();
+				final TrafficRecordingCaptureRequest request = TrafficRecordingCaptureRequest.builder()
+					.longerThan(Duration.ofMillis((long) Integer.MAX_VALUE + 1))
+					.build();
+				assertThrows(ArithmeticException.class, () -> {
+					try (final Stream<TrafficRecording> records = reversed
+						? buffer.getSessionRecordsReversedStream(request, (seq, count, pos, input) -> null)
+						: buffer.getSessionRecordsStream(request, (seq, count, pos, input) -> null)) {
+						records.count();
+					}
+				});
+				assertTrue(opened.isEmpty(), "Session selection opened a file handle");
+			} finally {
+				opened.forEach(RandomAccessFileInputStream::close);
+				buffer.close(FileUtils::deleteFileIfExists);
+			}
+		}
+
+		/**
+		 * Checks that an invalid request never opens a read handle.
+		 *
+		 * @param reversed whether to read the session backwards
+		 * @throws IOException if a temporary ring buffer cannot be created
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("should validate the record offset before opening a file")
+		void shouldValidateRecordOffsetBeforeOpeningFile(boolean reversed) throws IOException {
+			final Path file = Files.createTempFile("invalid-traffic-request", ".tmp");
+			final List<RandomAccessFileInputStream> opened = new ArrayList<>();
+			final DiskRingBuffer buffer = new DiskRingBuffer(file, 1000) {
+				@Override
+				public RandomAccessFileInputStream getDiskBufferFileReadInputStream() {
+					final RandomAccessFileInputStream input = super.getDiskBufferFileReadInputStream();
+					opened.add(input);
+					return input;
+				}
+			};
+			try {
+				buffer.indexData((sequence, count, position, input) -> null);
+				opened.clear();
+				final TrafficRecordingCaptureRequest request = TrafficRecordingCaptureRequest.builder()
+					.sinceRecordSessionOffset(1).build();
+				assertThrows(EvitaInvalidUsageException.class, () -> {
+					try (final Stream<TrafficRecording> records = reversed ?
+						buffer.getSessionRecordsReversedStream(request, (seq, count, pos, input) -> null) :
+						buffer.getSessionRecordsStream(request, (seq, count, pos, input) -> null)) {
+						records.count();
+					}
+				});
+				assertTrue(opened.isEmpty(), "An invalid request opened a file handle");
+			} finally {
+				opened.forEach(RandomAccessFileInputStream::close);
+				buffer.close(FileUtils::deleteFileIfExists);
+			}
+		}
+
+		/** Evicts an already inspected session while the index builder is still reading the following one. */
+		@Test
+		@DisplayName("should forget a session evicted while the index is building")
+		void shouldForgetSessionWhenEvictedDuringIndexBuild() {
+			final DiskRingBuffer buffer = DiskRingBufferTest.this.diskRingBuffer;
+			final OffsetDateTime created = OffsetDateTime.now();
+			final int bodySize = 500 - LEAD_DESCRIPTOR_BYTE_SIZE;
+			final SessionLocation first = buffer.appendSession(2, bodySize);
+			buffer.append(ByteBuffer.allocate(bodySize));
+			buffer.sessionWritten(first, new UUID(0, 1), created, 0, Set.of(), Set.of(), 0);
+			writeSession(buffer, bodySize, (byte) 'b');
+			buffer.indexData((sequence, count, position, input) -> {
+				if (sequence == 2) {
+					awaitWriter(() -> CommittedLabels.appendIndexedSession(buffer, bodySize, created, Set.of()));
+					return indexedRecord(sequence, position, bodySize, created);
+				}
+				if (position == LEAD_DESCRIPTOR_BYTE_SIZE) {
+					return indexedRecord(sequence, position, bodySize / 2, created);
+				}
+				return new StorageRecord<>(
+					0, true, new QueryContainer(
+						1L, new UUID(0, 1), 1, 2, "query", query(collection("Product")),
+						new Label[]{new Label("session", "first")}, created, 0, 0, 0, 0, new int[0], null
+					), new FileLocation(position, bodySize / 2)
+				);
+			});
+			assertEquals(List.of(2L, 3L), readSessionSequences(buffer, bodySize, created));
+			final TrafficRecordingCaptureRequest request = TrafficRecordingCaptureRequest.builder()
+				.sessionId(new UUID(0, 1)).build();
+			try (final Stream<TrafficRecording> records = buffer.getSessionRecordsStream(
+				request, (sequence, count, position, input) -> fail("An evicted session was read")
+			)) {
+				assertEquals(0, records.count());
+			}
+			assertEquals(List.of(), List.copyOf(buffer.getLabelValuesOrderedByCardinality("session", null, 10)));
+		}
+
+		/** Adds a session while the builder is applying an earlier deferred addition. */
+		@Test
+		@DisplayName("should index a session written while postponed updates are being applied")
+		void shouldIndexSessionWhenWrittenDuringPostponedUpdates() {
+			final DiskRingBuffer buffer = DiskRingBufferTest.this.diskRingBuffer;
+			final OffsetDateTime created = OffsetDateTime.now();
+			final int bodySize = 100;
+			writeSession(buffer, bodySize, (byte) 'a');
+			final AtomicBoolean appended = new AtomicBoolean();
+			final Set<Label> labels = new AbstractSet<>() {
+				@Override
+				public int size() {
+					return 1;
+				}
+
+				@Override
+				public Iterator<Label> iterator() {
+					if (appended.compareAndSet(false, true)) {
+						awaitWriter(() -> CommittedLabels.appendIndexedSession(buffer, bodySize, created, Set.of()));
+					}
+					return Set.of(new Label("session", "second")).iterator();
+				}
+			};
+			buffer.indexData((sequence, count, position, input) -> {
+				if (sequence == 1) {
+					awaitWriter(() -> CommittedLabels.appendIndexedSession(buffer, bodySize, created, labels));
+				}
+				return indexedRecord(sequence, position, bodySize, created);
+			});
+			assertTrue(appended.get());
+			assertEquals(List.of(1L, 2L, 3L), readSessionSequences(buffer, bodySize, created));
+		}
+
+		/** A rolled-back index write cannot restore sessions whose disk slots the write has reused. */
+		@Test
+		@DisplayName("should rebuild the index when a rolled-back drain has evicted a session")
+		void shouldRebuildIndexWhenRolledBackDrainEvictsSession() {
+			final DiskRingBuffer buffer = DiskRingBufferTest.this.diskRingBuffer;
+			final OffsetDateTime created = OffsetDateTime.now();
+			final int bodySize = 500 - LEAD_DESCRIPTOR_BYTE_SIZE;
+			buffer.indexData((sequence, count, position, input) -> null);
+			buffer.updateIndexTransactionally(() -> {
+				CommittedLabels.appendIndexedSession(buffer, bodySize, created, Set.of(new Label("region", "west")));
+				CommittedLabels.appendIndexedSession(buffer, bodySize, created, Set.of(new Label("region", "east")));
+			});
+			buffer.updateIndexTransactionally(() -> {
+				CommittedLabels.appendIndexedSession(buffer, bodySize, created, Set.of());
+				throw new IllegalStateException("Abort drain");
+			});
+			assertThrows(IndexNotReady.class, () -> buffer.getLabelsNamesOrderedByCardinality(null, 10));
+			buffer.indexData(
+				(sequence, count, position, input) -> indexedRecord(sequence, position, bodySize, created)
+			);
+			assertEquals(List.of(2L, 3L), readSessionSequences(buffer, bodySize, created));
+		}
+
+		/**
+		 * Runs a complete append on another thread before the index builder continues.
+		 *
+		 * @param append the writer operation
+		 */
+		private void awaitWriter(@Nonnull Runnable append) {
+			assertDoesNotThrow(() -> CompletableFuture.runAsync(append).get(30, TimeUnit.SECONDS));
+		}
+
+		/**
+		 * Reads the sequences visible through the session index.
+		 *
+		 * @param buffer the disk buffer to query
+		 * @param size the body size used by the fixture
+		 * @param created timestamp for decoded fixture records
+		 * @return the indexed sequences in their forward order
+		 */
+		@Nonnull
+		private List<Long> readSessionSequences(
+			@Nonnull DiskRingBuffer buffer, int size, @Nonnull OffsetDateTime created
+		) {
+			try (final Stream<TrafficRecording> records = buffer.getSessionRecordsStream(
+				TrafficRecordingCaptureRequest.builder().build(),
+				(sequence, count, position, input) -> indexedRecord(sequence, position, size, created)
+			)) {
+				return records.map(record -> record.sessionId().getLeastSignificantBits()).toList();
+			}
+		}
+
+		/**
+		 * Decodes the test payload as one record at its known position.
+		 *
+		 * @param sequence the session being read
+		 * @param position the offset of its first payload byte
+		 * @param size the payload byte count
+		 * @param created timestamp for the decoded record
+		 * @return the record with its physical location
+		 */
+		@Nonnull
+		private StorageRecord<TrafficRecording> indexedRecord(
+			long sequence, long position, int size, @Nonnull OffsetDateTime created
+		) {
+			return new StorageRecord<>(
+				0, true, new SessionStartContainer(new UUID(0, sequence), 0, 0, created),
+				new FileLocation(position, size)
+			);
+		}
+	}
+
+	/** Exercises label visibility after transactional disk evictions. */
+	@Nested
+	@DisplayName("Committed labels")
+	class CommittedLabels {
+
+		/** A wrap must commit even when it removes a label tree written in the same transaction. */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("An eviction forgets exclusive labels and preserves shared labels")
+		void shouldCommitIndexWhenAddedSessionIsEvicted(boolean sharedLabel) {
+			final DiskRingBuffer buffer = DiskRingBufferTest.this.diskRingBuffer;
+			final OffsetDateTime created = OffsetDateTime.now();
+			final int bodySize = 500 - LEAD_DESCRIPTOR_BYTE_SIZE;
+			final Label shared = new Label("page", 42);
+			final Label exclusive = new Label("route", "old");
+			final Label recent = new Label("action", "recent");
+			final Logger logger = (Logger) LoggerFactory.getLogger(DiskRingBuffer.class);
+			final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+			appender.start();
+			logger.addAppender(appender);
+			try {
+				buffer.indexData((sequence, count, position, input) -> null);
+				final AtomicReference<TransactionalLayerMaintainer> layers = new AtomicReference<>();
+				buffer.updateIndexTransactionally(() -> {
+					layers.set(Transaction.getTransactionalLayerMaintainer());
+					appendIndexedSession(buffer, bodySize, created, Set.of(exclusive, shared));
+					appendIndexedSession(buffer, bodySize, created, sharedLabel ? Set.of(shared) : Set.of());
+					appendIndexedSession(buffer, bodySize, created, Set.of(recent));
+				});
+
+				assertTrue(
+					appender.list.stream().noneMatch(event -> event.getLevel() == Level.ERROR),
+					() -> appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList().toString()
+				);
+				assertNotNull(layers.get());
+				layers.get().verifyLayerWasFullySwept();
+				assertEquals(
+					sharedLabel ? Set.of("action", "page") : Set.of("action"),
+					Set.copyOf(buffer.getLabelsNamesOrderedByCardinality(null, 10))
+				);
+				assertEquals(List.of(), List.copyOf(buffer.getLabelValuesOrderedByCardinality("route", null, 10)));
+				assertEquals(
+					sharedLabel ? List.of(EvitaDataTypes.formatValue(shared.value())) : List.of(),
+					List.copyOf(buffer.getLabelValuesOrderedByCardinality("page", null, 10))
+				);
+				try (final Stream<TrafficRecording> records = buffer.getSessionRecordsStream(
+					TrafficRecordingCaptureRequest.builder().build(),
+					(sequence, count, position, input) -> new StorageRecord<>(
+						0, true, new SessionStartContainer(new UUID(0, sequence), 0, 0, created),
+						new FileLocation(position, bodySize)
+					)
+				)) {
+					assertEquals(
+						List.of(new UUID(0, 2), new UUID(0, 3)), records.map(TrafficRecording::sessionId).toList()
+					);
+				}
+			} finally {
+				logger.detachAppender(appender);
+				appender.stop();
+			}
+		}
+
+		/**
+		 * Appends a fixed-size session and feeds its metadata into the live index.
+		 *
+		 * @param buffer the disk ring buffer
+		 * @param bodySize the serialized payload size
+		 * @param created the time when the session was opened
+		 * @param labels the labels observed in the session
+		 */
+		private static void appendIndexedSession(
+			@Nonnull DiskRingBuffer buffer, int bodySize, @Nonnull OffsetDateTime created, @Nonnull Set<Label> labels
+		) {
+			final SessionLocation location = buffer.appendSession(1, bodySize);
+			buffer.append(ByteBuffer.allocate(bodySize));
+			buffer.sessionWritten(
+				location, new UUID(0, location.sequenceOrder()), created, 0,
+				Set.of(TrafficRecordingType.SESSION_START), labels, 0
+			);
+		}
 	}
 
 	/**
@@ -140,7 +494,10 @@ class DiskRingBufferTest {
 			buffer.flip();
 			final SessionLocation sessionLocation = DiskRingBufferTest.this.diskRingBuffer.appendSession(theFilledSize, theFilledSize);
 			DiskRingBufferTest.this.diskRingBuffer.append(buffer);
-			DiskRingBufferTest.this.diskRingBuffer.sessionWritten(sessionLocation, UUID.randomUUID(), OffsetDateTime.now(), 0, Set.of(), Set.of(), 0, 0);
+			DiskRingBufferTest.this.diskRingBuffer.sessionWritten(
+				sessionLocation, UUID.randomUUID(), OffsetDateTime.now(),
+				0, Set.of(), Set.of(), 0
+			);
 			assertEquals(theFilledSize + LEAD_DESCRIPTOR_BYTE_SIZE, DiskRingBufferTest.this.diskRingBuffer.getRingBufferTail());
 
 			final int totalSpace = (int) DiskRingBufferTest.this.tempFile.toFile().length();
@@ -190,7 +547,10 @@ class DiskRingBufferTest {
 			final BiConsumer<Integer, Integer> writer = (index, length) -> {
 				final SessionLocation sessionLocation = DiskRingBufferTest.this.diskRingBuffer.appendSession(0, length);
 				DiskRingBufferTest.this.diskRingBuffer.append(buffer.slice(index, length));
-				DiskRingBufferTest.this.diskRingBuffer.sessionWritten(sessionLocation, UUID.randomUUID(), OffsetDateTime.now(), 0, Set.of(), Set.of(), 0, 0);
+				DiskRingBufferTest.this.diskRingBuffer.sessionWritten(
+					sessionLocation, UUID.randomUUID(), OffsetDateTime.now(),
+					0, Set.of(), Set.of(), 0
+				);
 
 				bufferWithDescriptors.putLong(sessionLocation.sequenceOrder());
 				bufferWithDescriptors.putInt(0);
@@ -228,7 +588,10 @@ class DiskRingBufferTest {
 		@DisplayName("Should append session with zero records and zero body size")
 		void shouldAppendSessionWithZeroRecords() throws IOException {
 			final SessionLocation sessionLocation = DiskRingBufferTest.this.diskRingBuffer.appendSession(0, 0);
-			DiskRingBufferTest.this.diskRingBuffer.sessionWritten(sessionLocation, UUID.randomUUID(), OffsetDateTime.now(), 0, Set.of(), Set.of(), 0, 0);
+			DiskRingBufferTest.this.diskRingBuffer.sessionWritten(
+				sessionLocation, UUID.randomUUID(), OffsetDateTime.now(),
+				0, Set.of(), Set.of(), 0
+			);
 
 			// only descriptor was written (16 bytes)
 			assertEquals(LEAD_DESCRIPTOR_BYTE_SIZE, DiskRingBufferTest.this.diskRingBuffer.getRingBufferTail());
@@ -261,7 +624,10 @@ class DiskRingBufferTest {
 			final ByteBuffer body = createFilledBuffer(bodySize, (byte) 'X');
 			final SessionLocation sessionA = DiskRingBufferTest.this.diskRingBuffer.appendSession(1, bodySize);
 			DiskRingBufferTest.this.diskRingBuffer.append(body);
-			DiskRingBufferTest.this.diskRingBuffer.sessionWritten(sessionA, UUID.randomUUID(), OffsetDateTime.now(), 0, Set.of(), Set.of(), 0, 0);
+			DiskRingBufferTest.this.diskRingBuffer.sessionWritten(
+				sessionA, UUID.randomUUID(), OffsetDateTime.now(),
+				0, Set.of(), Set.of(), 0
+			);
 
 			// tail should wrap exactly to 0
 			assertEquals(0, DiskRingBufferTest.this.diskRingBuffer.getRingBufferTail());
@@ -271,7 +637,10 @@ class DiskRingBufferTest {
 			final ByteBuffer smallBody = createFilledBuffer(smallBodySize, (byte) 'Y');
 			final SessionLocation sessionB = DiskRingBufferTest.this.diskRingBuffer.appendSession(1, smallBodySize);
 			DiskRingBufferTest.this.diskRingBuffer.append(smallBody);
-			DiskRingBufferTest.this.diskRingBuffer.sessionWritten(sessionB, UUID.randomUUID(), OffsetDateTime.now(), 0, Set.of(), Set.of(), 0, 0);
+			DiskRingBufferTest.this.diskRingBuffer.sessionWritten(
+				sessionB, UUID.randomUUID(), OffsetDateTime.now(),
+				0, Set.of(), Set.of(), 0
+			);
 
 			// tail should advance by the small session size
 			assertEquals(smallBodySize + LEAD_DESCRIPTOR_BYTE_SIZE, DiskRingBufferTest.this.diskRingBuffer.getRingBufferTail());
@@ -299,7 +668,7 @@ class DiskRingBufferTest {
 			DiskRingBufferTest.this.diskRingBuffer.append(bodyA);
 			DiskRingBufferTest.this.diskRingBuffer.sessionWritten(
 				sessionA, UUID.randomUUID(), OffsetDateTime.now(),
-				0, Set.of(), Set.of(), 0, 0
+				0, Set.of(), Set.of(), 0
 			);
 			assertEquals(500, DiskRingBufferTest.this.diskRingBuffer.getRingBufferTail());
 
@@ -309,7 +678,7 @@ class DiskRingBufferTest {
 			DiskRingBufferTest.this.diskRingBuffer.append(bodyB);
 			DiskRingBufferTest.this.diskRingBuffer.sessionWritten(
 				sessionB, UUID.randomUUID(), OffsetDateTime.now(),
-				0, Set.of(), Set.of(), 0, 0
+				0, Set.of(), Set.of(), 0
 			);
 			assertEquals(0, DiskRingBufferTest.this.diskRingBuffer.getRingBufferTail());
 
@@ -323,7 +692,7 @@ class DiskRingBufferTest {
 			DiskRingBufferTest.this.diskRingBuffer.append(bodyC);
 			DiskRingBufferTest.this.diskRingBuffer.sessionWritten(
 				sessionC, UUID.randomUUID(), OffsetDateTime.now(),
-				0, Set.of(), Set.of(), 0, 0
+				0, Set.of(), Set.of(), 0
 			);
 
 			// Session B should still be present; only Session A was overwritten
@@ -352,7 +721,7 @@ class DiskRingBufferTest {
 				smallBuffer.append(bufA);
 				smallBuffer.sessionWritten(
 					sessionA, UUID.randomUUID(), OffsetDateTime.now(),
-					0, Set.of(), Set.of(), 0, 0
+					0, Set.of(), Set.of(), 0
 				);
 
 				// Session B: [100, 200)
@@ -361,7 +730,7 @@ class DiskRingBufferTest {
 				smallBuffer.append(bufB);
 				smallBuffer.sessionWritten(
 					sessionB, UUID.randomUUID(), OffsetDateTime.now(),
-					0, Set.of(), Set.of(), 0, 0
+					0, Set.of(), Set.of(), 0
 				);
 
 				// Session C: [200, 300)
@@ -370,7 +739,7 @@ class DiskRingBufferTest {
 				smallBuffer.append(bufC);
 				smallBuffer.sessionWritten(
 					sessionC, UUID.randomUUID(), OffsetDateTime.now(),
-					0, Set.of(), Set.of(), 0, 0
+					0, Set.of(), Set.of(), 0
 				);
 				assertEquals(0, smallBuffer.getRingBufferTail(), "Tail should wrap to 0");
 
@@ -383,7 +752,7 @@ class DiskRingBufferTest {
 				smallBuffer.append(bufD);
 				smallBuffer.sessionWritten(
 					sessionD, UUID.randomUUID(), OffsetDateTime.now(),
-					0, Set.of(), Set.of(), 0, 0
+					0, Set.of(), Set.of(), 0
 				);
 
 				// Only Session A should be evicted; B, C, and D should remain
@@ -417,7 +786,7 @@ class DiskRingBufferTest {
 				smallBuffer.append(bufA);
 				smallBuffer.sessionWritten(
 					sessionA, UUID.randomUUID(), OffsetDateTime.now(),
-					0, Set.of(), Set.of(), 0, 0
+					0, Set.of(), Set.of(), 0
 				);
 				assertEquals(184, smallBuffer.getRingBufferTail());
 
@@ -426,7 +795,7 @@ class DiskRingBufferTest {
 				final SessionLocation sessionB = smallBuffer.appendSession(0, 0);
 				smallBuffer.sessionWritten(
 					sessionB, UUID.randomUUID(), OffsetDateTime.now(),
-					0, Set.of(), Set.of(), 0, 0
+					0, Set.of(), Set.of(), 0
 				);
 				assertEquals(0, smallBuffer.getRingBufferTail());
 
@@ -441,7 +810,7 @@ class DiskRingBufferTest {
 				smallBuffer.append(bufC);
 				smallBuffer.sessionWritten(
 					sessionC, UUID.randomUUID(), OffsetDateTime.now(),
-					0, Set.of(), Set.of(), 0, 0
+					0, Set.of(), Set.of(), 0
 				);
 
 				// Both Sessions A and B should be evicted, only Session C remains
@@ -473,7 +842,7 @@ class DiskRingBufferTest {
 					smallBuffer.append(buf);
 					smallBuffer.sessionWritten(
 						sessions[i], UUID.randomUUID(), OffsetDateTime.now(),
-						0, Set.of(), Set.of(), 0, 0
+						0, Set.of(), Set.of(), 0
 					);
 				}
 				assertEquals(0, smallBuffer.getRingBufferTail(), "Tail should wrap to 0 after 5x100=500");
@@ -485,7 +854,7 @@ class DiskRingBufferTest {
 				smallBuffer.append(bufF);
 				smallBuffer.sessionWritten(
 					sessionF, UUID.randomUUID(), OffsetDateTime.now(),
-					0, Set.of(), Set.of(), 0, 0
+					0, Set.of(), Set.of(), 0
 				);
 
 				final Deque<SessionLocation> locsAfter = getSessionLocations(smallBuffer);
@@ -558,7 +927,7 @@ class DiskRingBufferTest {
 				smallBuffer.append(bufC);
 				smallBuffer.sessionWritten(
 					sessionC, UUID.randomUUID(), OffsetDateTime.now(),
-					0, Set.of(), Set.of(), 0, 0
+					0, Set.of(), Set.of(), 0
 				);
 
 				final Deque<SessionLocation> locsAfter = getSessionLocations(smallBuffer);
@@ -840,7 +1209,7 @@ class DiskRingBufferTest {
 				DiskRingBufferTest.this.diskRingBuffer.append(body);
 				DiskRingBufferTest.this.diskRingBuffer.sessionWritten(
 					sessionLocation, UUID.randomUUID(), OffsetDateTime.now(),
-					0, Set.of(), Set.of(), 0, 0
+					0, Set.of(), Set.of(), 0
 				);
 
 				assertTrue(
@@ -867,7 +1236,7 @@ class DiskRingBufferTest {
 					smallBuffer.append(body);
 					smallBuffer.sessionWritten(
 						session, UUID.randomUUID(), OffsetDateTime.now(),
-						0, Set.of(), Set.of(), 0, 0
+						0, Set.of(), Set.of(), 0
 					);
 
 					final Deque<SessionLocation> locs = getSessionLocations(smallBuffer);
@@ -979,7 +1348,7 @@ class DiskRingBufferTest {
 			DiskRingBufferTest.this.diskRingBuffer.append(body);
 			DiskRingBufferTest.this.diskRingBuffer.sessionWritten(
 				session, UUID.randomUUID(), OffsetDateTime.now(),
-				0, Set.of(), Set.of(), 0, 0
+				0, Set.of(), Set.of(), 0
 			);
 
 			// verify session exists
@@ -1251,7 +1620,7 @@ class DiskRingBufferTest {
 				sessions[i] = DiskRingBufferTest.this.diskRingBuffer.appendSession(1, bodySize);
 				DiskRingBufferTest.this.diskRingBuffer.append(body);
 				DiskRingBufferTest.this.diskRingBuffer.sessionWritten(
-					sessions[i], UUID.randomUUID(), OffsetDateTime.now(), 0, Set.of(), Set.of(), 0, 0
+					sessions[i], UUID.randomUUID(), OffsetDateTime.now(), 0, Set.of(), Set.of(), 0
 				);
 			}
 
@@ -1294,14 +1663,14 @@ class DiskRingBufferTest {
 				// evicted), not on A (which the test asserts on).
 				final SessionLocation sessionP = smallBuffer.appendSession(1, 4);
 				smallBuffer.append(createFilledBuffer(4, (byte) 'P'));
-				smallBuffer.sessionWritten(sessionP, UUID.randomUUID(), OffsetDateTime.now(), 0, Set.of(), Set.of(), 0, 0);
+				smallBuffer.sessionWritten(sessionP, UUID.randomUUID(), OffsetDateTime.now(), 0, Set.of(), Set.of(), 0);
 				assertEquals(20, smallBuffer.getRingBufferTail());
 
 				// Session A: total size 150 (16 header + 134 body), occupies [20,170)
 				final int bodyASize = 134;
 				final SessionLocation sessionA = smallBuffer.appendSession(1, bodyASize);
 				smallBuffer.append(createFilledBuffer(bodyASize, (byte) 'A'));
-				smallBuffer.sessionWritten(sessionA, UUID.randomUUID(), OffsetDateTime.now(), 0, Set.of(), Set.of(), 0, 0);
+				smallBuffer.sessionWritten(sessionA, UUID.randomUUID(), OffsetDateTime.now(), 0, Set.of(), Set.of(), 0);
 				assertEquals(170, smallBuffer.getRingBufferTail());
 
 				// Session B: total size 100 (16 header + 84 body), occupies [170,270) - wraps past 250, but
@@ -1317,7 +1686,7 @@ class DiskRingBufferTest {
 
 				final SessionLocation sessionB = smallBuffer.appendSession(1, bodyBSize);
 				smallBuffer.append(bodyB);
-				smallBuffer.sessionWritten(sessionB, UUID.randomUUID(), OffsetDateTime.now(), 0, Set.of(), Set.of(), 0, 0);
+				smallBuffer.sessionWritten(sessionB, UUID.randomUUID(), OffsetDateTime.now(), 0, Set.of(), Set.of(), 0);
 				assertTrue(sessionB.location().endPosition() > 250, "Session B must wrap the physical buffer end");
 
 				final List<byte[]> exportedPayloads = new ArrayList<>();
@@ -1349,7 +1718,10 @@ class DiskRingBufferTest {
 			final int bodySize = 50;
 			final SessionLocation session = DiskRingBufferTest.this.diskRingBuffer.appendSession(1, bodySize);
 			DiskRingBufferTest.this.diskRingBuffer.append(createFilledBuffer(bodySize, (byte) 'A'));
-			DiskRingBufferTest.this.diskRingBuffer.sessionWritten(session, UUID.randomUUID(), OffsetDateTime.now(), 0, Set.of(), Set.of(), 0, 0);
+			DiskRingBufferTest.this.diskRingBuffer.sessionWritten(
+				session, UUID.randomUUID(), OffsetDateTime.now(),
+				0, Set.of(), Set.of(), 0
+			);
 
 			final RingBufferSpanLock spanLock = getSpanLock(DiskRingBufferTest.this.diskRingBuffer);
 			final RingBufferSpanLock.Token heldToken = spanLock.acquireExclusive(
@@ -1380,7 +1752,7 @@ class DiskRingBufferTest {
 			final SessionLocation session = DiskRingBufferTest.this.diskRingBuffer.appendSession(1, bodySize);
 			DiskRingBufferTest.this.diskRingBuffer.append(createFilledBuffer(bodySize, (byte) 'A'));
 			DiskRingBufferTest.this.diskRingBuffer.sessionWritten(
-				session, UUID.randomUUID(), OffsetDateTime.now(), 0, Set.of(), Set.of(), 0, 0
+				session, UUID.randomUUID(), OffsetDateTime.now(), 0, Set.of(), Set.of(), 0
 			);
 
 			// simulate a logical eviction that raced ahead of this session's turn in the export walk:
@@ -1411,7 +1783,7 @@ class DiskRingBufferTest {
 			final SessionLocation session = DiskRingBufferTest.this.diskRingBuffer.appendSession(1, bodySize);
 			DiskRingBufferTest.this.diskRingBuffer.append(createFilledBuffer(bodySize, (byte) 'A'));
 			DiskRingBufferTest.this.diskRingBuffer.sessionWritten(
-				session, UUID.randomUUID(), OffsetDateTime.now(), 0, Set.of(), Set.of(), 0, 0
+				session, UUID.randomUUID(), OffsetDateTime.now(), 0, Set.of(), Set.of(), 0
 			);
 
 			// the session's byte range is still fully inside the live ring-buffer window (head/tail
@@ -1447,7 +1819,7 @@ class DiskRingBufferTest {
 		 * simulating a completed eviction+reuse of that physical slot by a newer session.
 		 */
 		private void overwriteOnDiskSequenceOrder(long startingPosition, long newSequenceOrder) throws IOException {
-			try (final java.io.RandomAccessFile raf = new java.io.RandomAccessFile(DiskRingBufferTest.this.tempFile.toFile(), "rw")) {
+			try (final RandomAccessFile raf = new RandomAccessFile(DiskRingBufferTest.this.tempFile.toFile(), "rw")) {
 				raf.seek(startingPosition);
 				raf.writeLong(newSequenceOrder);
 			}
@@ -1487,7 +1859,7 @@ class DiskRingBufferTest {
 		buffer.append(body);
 		buffer.sessionWritten(
 			sessionLocation, UUID.randomUUID(), OffsetDateTime.now(),
-			0, Set.of(), Set.of(), 0, 0
+			0, Set.of(), Set.of(), 0
 		);
 		return sessionLocation;
 	}
@@ -1623,7 +1995,7 @@ class DiskRingBufferTest {
 	private static void closeFileChannel(DiskRingBuffer buffer) throws Exception {
 		final Field field = DiskRingBuffer.class.getDeclaredField("fileChannel");
 		field.setAccessible(true);
-		((java.nio.channels.FileChannel) field.get(buffer)).close();
+		((FileChannel) field.get(buffer)).close();
 	}
 
 	/**

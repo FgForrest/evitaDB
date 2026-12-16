@@ -41,6 +41,7 @@ import javax.annotation.Nonnull;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.DATA_TYPE;
 import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.INDEXING;
@@ -96,6 +97,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
 @DisplayName("Fulltext index (generational randomized proof)")
+@Tag(FULLTEXT)
 @Tag(INDEXING)
 @Tag(DATA_TYPE)
 @Tag(FULLTEXT)

@@ -23,6 +23,7 @@
 
 package io.evitadb.api.functional.fulltext;
 
+import com.github.benmanes.caffeine.cache.Ticker;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.CacheOptions;
 import io.evitadb.api.configuration.ThreadPoolOptions;
@@ -41,9 +42,8 @@ import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.core.Evita;
-import io.evitadb.core.cache.CacheAnteroom;
 import io.evitadb.core.cache.CacheSupervisor;
-import io.evitadb.core.cache.HeapMemoryCacheSupervisor;
+import io.evitadb.core.cache.FormulaCacheSupervisor;
 import io.evitadb.core.cache.NoCacheSupervisor;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.collection.EntityCollection;
@@ -106,7 +106,7 @@ class FulltextPlaceWeightsFunctionalTest implements EvitaTestSupport {
 	private TestPaths paths;
 	private Evita evita;
 	private Scheduler scheduler;
-	private HeapMemoryCacheSupervisor cache;
+	private FormulaCacheSupervisor cache;
 
 	/** Shares one small catalog, identical records and real cache infrastructure across the tests. */
 	@BeforeAll
@@ -115,13 +115,16 @@ class FulltextPlaceWeightsFunctionalTest implements EvitaTestSupport {
 		this.evita = new Evita(newTestEvitaConfigurationBuilder(this.paths).build());
 		this.scheduler = new Scheduler(ThreadPoolOptions.requestThreadPoolBuilder()
 			.minThreadCount(1).maxThreadCount(2).build());
-		this.cache = new HeapMemoryCacheSupervisor(CacheOptions.builder().enabled(true)
-			.reevaluateEachSeconds(3600).anteroomRecordCount(10_000).minimalComplexityThreshold(1L)
-			.minimalUsageThreshold(1).cacheSizeInBytes(1_000_000L).build(), this.scheduler);
+		this.cache = new FormulaCacheSupervisor(
+			CacheOptions.builder().enabled(true).minimalComplexityThreshold(1L)
+				.cacheSizeInBytes(1_000_000L).dropEntriesAfterSecondsOfInactivity(0).build(),
+			this.scheduler, Ticker.systemTicker()
+		);
 		this.evita.defineCatalog(TEST_CATALOG);
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
 			FulltextRankingFixtures.definePlaceWeights(session, TYPES, ALL);
 		});
+		this.evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
 	}
 
 	/** Releases the shared catalog, cache, scheduler and temporary fixture files. */
@@ -233,7 +236,7 @@ class FulltextPlaceWeightsFunctionalTest implements EvitaTestSupport {
 		});
 	}
 
-	/** Cache promotion is explicit, and alternating weights run in the same read-only session. */
+	/** Alternating weights run in the same read-only session with the result cache enabled. */
 	@Test
 	@DisplayName("Separates different effective weights through the real formula cache")
 	void shouldSeparateWeightsInOneCachedSession() {
@@ -244,6 +247,7 @@ class FulltextPlaceWeightsFunctionalTest implements EvitaTestSupport {
 					final Query baseline = request("Item", textMatches("quartz "), override(kind, BigDecimal.ONE));
 					final QueryPlanningContext weightedContext = context(session, weighted, this.cache);
 					final QueryPlanningContext baselineContext = context(session, baseline, this.cache);
+					assertTrue(weightedContext.isFormulaCacheEnabled());
 					final QueryPlan weightedPlan = QueryPlanner.planQuery(weightedContext);
 					final QueryPlan baselinePlan = QueryPlanner.planQuery(baselineContext);
 					assertEquals(weightedContext.getFulltextScoringPolicy()
@@ -262,8 +266,6 @@ class FulltextPlaceWeightsFunctionalTest implements EvitaTestSupport {
 					assertArrayEquals(DEFAULT_ORDER, execute(baselinePlan));
 					assertArrayEquals(weightedPlan.getFilter().compute().getArray(),
 						baselinePlan.getFilter().compute().getArray());
-					final CacheAnteroom anteroom = field(this.cache, "cacheAnteroom");
-					anteroom.evaluateAssociatesSynchronously();
 				}
 			}
 		});
@@ -1078,7 +1080,7 @@ class FulltextPlaceWeightsFunctionalTest implements EvitaTestSupport {
 		).composites();
 	}
 
-	/** Constructs the same production planning context while allowing deterministic cache promotion in tests. */
+	/** Constructs a production planning context with the configured test cache supervisor. */
 	@Nonnull
 	private QueryPlanningContext context(
 		@Nonnull EvitaSessionContract session, @Nonnull Query query, @Nonnull CacheSupervisor supervisor

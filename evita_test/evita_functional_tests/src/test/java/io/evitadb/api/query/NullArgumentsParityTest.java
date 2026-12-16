@@ -41,6 +41,7 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.lang.reflect.Array;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -132,7 +133,7 @@ class NullArgumentsParityTest {
 					() -> histogramStatistics(20, (HistogramBehavior) null, "priceIndex"), 20, null, "priceIndex"),
 				row("page(?, ?)", RequireConstraint.class, () -> page(null, null), null, null),
 				row("strip(?, ?)", RequireConstraint.class, () -> strip(null, null), null, null),
-				row("priceBetween(?, ?)", FilterConstraint.class, () -> priceBetween(null, java.math.BigDecimal.TEN),
+				row("priceBetween(?, ?)", FilterConstraint.class, () -> priceBetween(null, BigDecimal.TEN),
 					null, 10),
 				row("entityPrimaryKeyGreaterThan(?)", FilterConstraint.class,
 					() -> entityPrimaryKeyGreaterThan(null), (Object) null),
@@ -235,7 +236,7 @@ class NullArgumentsParityTest {
 				row("attributeContent(?)", RequireConstraint.class, () -> null,
 					(Object) new Serializable[]{new String[]{"code"}}),
 				row("attributeContent(?)", RequireConstraint.class, () -> null,
-					(Object) new Object[]{new java.util.ArrayList<>(List.of("code"))}),
+					(Object) new Object[]{new ArrayList<>(List.of("code"))}),
 				row("attributeContent(?)", RequireConstraint.class, () -> null,
 					(Object) new Object[]{null, new String[]{"code"}}),
 				row("attributeContent(?)", RequireConstraint.class, () -> null,

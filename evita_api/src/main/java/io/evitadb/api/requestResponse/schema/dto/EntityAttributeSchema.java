@@ -56,7 +56,7 @@ import java.util.Set;
 @ThreadSafe
 @EqualsAndHashCode(callSuper = true)
 public final class EntityAttributeSchema extends AttributeSchema implements EntityAttributeSchemaContract {
-	@Serial private static final long serialVersionUID = 8168305590483159084L;
+	@Serial private static final long serialVersionUID = 8168305590483159085L;
 
 	/**
 	 * This method is for internal purposes only. It could be used for reconstruction of EntityAttributeSchema from

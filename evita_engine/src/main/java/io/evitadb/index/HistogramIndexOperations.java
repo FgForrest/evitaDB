@@ -47,7 +47,7 @@ import java.util.Locale;
  * This helper is the single scale-normalization boundary for histogram-index writes: both
  * {@link #insertHistogramValue} and {@link #removeHistogramValue} re-encode the value to the source
  * attribute's `indexedDecimalPlaces` via
- * {@link NumberUtils#normalizeForIndexing(java.io.Serializable, int)} exactly once before delegating
+ * {@link NumberUtils#normalizeForIndexing(Serializable, int)} exactly once before delegating
  * to {@link HistogramIndex}. This mirrors {@code AttributeIndexMutator.executeAttributeUpsert}, which
  * is the equivalent boundary for the standard attribute-index path — both paths share the same
  * {@code normalizeForIndexing} primitive at their respective write boundaries rather than relying on

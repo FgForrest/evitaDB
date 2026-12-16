@@ -286,7 +286,6 @@ public class EntitySchemaConverter {
 		final GrpcAttributeSchema.Builder builder = GrpcAttributeSchema.newBuilder()
 			.setName(attributeSchema.getName())
 			.setSchemaType(EvitaEnumConverter.toGrpcAttributeSchemaType(attributeSchema.getClass()))
-			.setUnique(EvitaEnumConverter.toGrpcAttributeUniquenessType(attributeSchema.getUniquenessType()))
 			.addAllUniqueInScopes(
 				Arrays.stream(Scope.values())
 					.map(scope -> new ScopedAttributeUniquenessType(scope, attributeSchema.getUniquenessType(scope)))
@@ -300,7 +299,6 @@ public class EntitySchemaConverter {
 					)
 					.toList()
 			)
-			.setFilterable(attributeSchema.isFilterable())
 			.addAllFilterableInScopes(
 				Arrays.stream(Scope.values())
 					.filter(attributeSchema::isFilterableInScope)
@@ -318,7 +316,6 @@ public class EntitySchemaConverter {
 					AttributeSchema.toAcceleratorsArray(attributeSchema.getAcceleratorsInScopes())
 				)
 			)
-			.setSortable(attributeSchema.isSortable())
 			.addAllSortableInScopes(
 				Arrays.stream(Scope.values())
 					.filter(attributeSchema::isSortableInScope)
@@ -343,7 +340,6 @@ public class EntitySchemaConverter {
 		if (isGlobal) {
 			final GlobalAttributeSchemaContract globalAttributeSchema = (GlobalAttributeSchemaContract) attributeSchema;
 			builder.setRepresentative(globalAttributeSchema.isRepresentative());
-			builder.setUniqueGlobally(EvitaEnumConverter.toGrpcGlobalAttributeUniquenessType(globalAttributeSchema.getGlobalUniquenessType()));
 			builder.addAllUniqueGloballyInScopes(
 				Arrays.stream(Scope.values())
 					.map(scope -> new ScopedGlobalAttributeUniquenessType(scope, globalAttributeSchema.getGlobalUniquenessType(scope)))
@@ -526,11 +522,8 @@ public class EntitySchemaConverter {
 			.setName(referenceSchema.getName())
 			.setCardinality(toGrpcCardinality(referenceSchema.getCardinality()))
 			.setEntityType(referenceSchema.getReferencedEntityType())
-			.setEntityTypeRelatesToEntity(referenceSchema.isReferencedEntityTypeManaged())
 			.setReferencedEntityTypeManaged(referenceSchema.isReferencedEntityTypeManaged())
-			.setGroupTypeRelatesToEntity(referenceSchema.isReferencedGroupTypeManaged())
 			.setReferencedGroupTypeManaged(referenceSchema.isReferencedGroupTypeManaged())
-			.addAllIndexedInScopes(Arrays.stream(Scope.values()).filter(referenceSchema::isIndexedInScope).map(EvitaEnumConverter::toGrpcScope).toList())
 			.addAllScopedIndexTypes(
 				referenceSchema.getReferenceIndexTypeInScopes()
 					.entrySet()
@@ -559,9 +552,7 @@ public class EntitySchemaConverter {
 					)
 					.toList()
 			)
-			.setIndexed(referenceSchema.isIndexed())
 			.addAllFacetedInScopes(Arrays.stream(Scope.values()).filter(referenceSchema::isFacetedInScope).map(EvitaEnumConverter::toGrpcScope).toList())
-			.setFaceted(referenceSchema.isFaceted())
 			.setConflictResolutionOverride(EvitaEnumConverter.toGrpcConflictResolutionOverride(referenceSchema.getConflictResolutionOverride()));
 
 		// convert facetedPartially expressions per scope
@@ -703,15 +694,17 @@ public class EntitySchemaConverter {
 	 */
 	@Nonnull
 	static <T extends AttributeSchemaContract> T toAttributeSchema(@Nonnull GrpcAttributeSchema attributeSchema, @Nonnull Class<T> expectedType) {
-		final ScopedAttributeUniquenessType[] uniqueInScopes = toScopedAttributeUniquenessTypes(attributeSchema.getUniqueInScopesList(), attributeSchema.getUnique());
-		final ScopedGlobalAttributeUniquenessType[] uniqueGloballyInScopes = toScopedGlobalAttributeUniquenessTypes(attributeSchema.getUniqueGloballyInScopesList(), attributeSchema.getUniqueGlobally());
-		final Scope[] filterableInScopes = toBooleanScopes(attributeSchema.getFilterableInScopesList(), attributeSchema.getFilterable());
+		final ScopedAttributeUniquenessType[] uniqueInScopes =
+			toScopedAttributeUniquenessTypes(attributeSchema.getUniqueInScopesList());
+		final ScopedGlobalAttributeUniquenessType[] uniqueGloballyInScopes =
+			toScopedGlobalAttributeUniquenessTypes(attributeSchema.getUniqueGloballyInScopesList());
+		final Scope[] filterableInScopes = toScopes(attributeSchema.getFilterableInScopesList());
 		// absent on the wire for an older server - proto3 renders that as an empty list, which converts to `null`
 		final ScopedAttributeFilterAccelerators[] acceleratorsInScopes =
 			toScopedAttributeFilterAccelerators(attributeSchema.getAcceleratedList());
 		final Scope[] searchableInScopes = attributeSchema.getSearchableInScopesList().stream()
 			.map(EvitaEnumConverter::toScope).toArray(Scope[]::new);
-		final Scope[] sortableInScopes = toBooleanScopes(attributeSchema.getSortableInScopesList(), attributeSchema.getSortable());
+		final Scope[] sortableInScopes = toScopes(attributeSchema.getSortableInScopesList());
 
 		if (attributeSchema.getSchemaType() == GrpcAttributeSchemaType.GLOBAL_SCHEMA) {
 			if (expectedType.isAssignableFrom(GlobalAttributeSchema.class)) {
@@ -848,16 +841,11 @@ public class EntitySchemaConverter {
 	@Nonnull
 	private static ReferenceSchemaContract toReferenceSchema(@Nonnull GrpcReferenceSchema referenceSchema) {
 		final Optional<Cardinality> cardinality = toCardinality(referenceSchema.getCardinality());
-		final ScopedReferenceIndexType[] indexedInScopes = getIndexedInScopes(referenceSchema);
+		final ScopedReferenceIndexType[] indexedInScopes =
+			toScopedReferenceIndexTypes(referenceSchema.getScopedIndexTypesList());
 		final ScopedReferenceIndexedComponents[] indexedComponentsInScopes =
 			getIndexedComponentsInScopes(referenceSchema);
-		final Scope[] facetedInScopes = referenceSchema.getFacetedInScopesList().isEmpty() ?
-			(referenceSchema.getFaceted() ? Scope.DEFAULT_SCOPES : Scope.NO_SCOPE)
-			:
-			referenceSchema.getFacetedInScopesList()
-				.stream()
-				.map(EvitaEnumConverter::toScope)
-				.toArray(Scope[]::new);
+		final Scope[] facetedInScopes = toScopes(referenceSchema.getFacetedInScopesList());
 		final ScopedFacetedPartially[] facetedPartiallyInScopes = parseFacetedPartially(
 			referenceSchema.getFacetedPartiallyList()
 		);
@@ -1008,48 +996,6 @@ public class EntitySchemaConverter {
 					? EvitaDataTypesConverter.toBigDecimal(referenceSchema.getSearchableThroughWeight()) :
 					ReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
-		}
-	}
-
-	/**
-	 * Retrieves an array of {@link ScopedReferenceIndexType} objects based on the scoped index types
-	 * and indexed scopes provided within the given {@link GrpcReferenceSchema}. This method checks
-	 * for the most recent representation of scoped index types, followed by older representations,
-	 * to ensure backward compatibility.
-	 *
-	 * @param referenceSchema the {@link GrpcReferenceSchema} from which the scoped index types
-	 *                        or indexed scopes are extracted. Must not be null.
-	 * @return an array of {@link ScopedReferenceIndexType} objects derived from the provided
-	 *         reference schema. If no scoped index types or indexed scopes are defined, it returns
-	 *         an empty array or default representations based on older schema formats.
-	 */
-	@Nonnull
-	private static ScopedReferenceIndexType[] getIndexedInScopes(@Nonnull GrpcReferenceSchema referenceSchema) {
-		if (!referenceSchema.getScopedIndexTypesList().isEmpty()) {
-			// first check the actual implementation of the reference schema
-			return referenceSchema.getScopedIndexTypesList()
-				.stream()
-				.map(
-					scopedType -> new ScopedReferenceIndexType(
-						EvitaEnumConverter.toScope(scopedType.getScope()),
-						EvitaEnumConverter.toReferenceIndexType(scopedType.getIndexType())
-					)
-				)
-				.toArray(ScopedReferenceIndexType[]::new);
-		} else if (!referenceSchema.getIndexedInScopesList().isEmpty()) {
-			// now check the previous representation (to maintain backward compatibility)
-			return referenceSchema.getIndexedInScopesList()
-				.stream()
-				.map(EvitaEnumConverter::toScope)
-				.map(it -> new ScopedReferenceIndexType(it, ReferenceIndexType.FOR_FILTERING))
-				.toArray(ScopedReferenceIndexType[]::new);
-		} else {
-			// finally, try the oldest representation (to maintain backward compatibility)
-			return referenceSchema.getIndexed() ?
-				new ScopedReferenceIndexType[]{
-					new ScopedReferenceIndexType(Scope.DEFAULT_SCOPE, ReferenceIndexType.FOR_FILTERING)
-				} :
-				ScopedReferenceIndexType.EMPTY;
 		}
 	}
 

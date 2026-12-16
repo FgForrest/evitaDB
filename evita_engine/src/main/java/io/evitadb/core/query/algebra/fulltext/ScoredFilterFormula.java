@@ -25,12 +25,14 @@ package io.evitadb.core.query.algebra.fulltext;
 
 import io.evitadb.core.query.algebra.AbstractFormula;
 import io.evitadb.core.query.algebra.Formula;
-import io.evitadb.core.query.algebra.NonCacheableFormula;
+import io.evitadb.core.query.algebra.identity.IdentityExempt;
+import io.evitadb.core.query.algebra.identity.IdentityRecord;
+import io.evitadb.core.query.algebra.identity.IdentityToken;
+import io.evitadb.core.query.algebra.identity.KeyAccumulator;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreAccessor.SourceIdentity;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.utils.Assert;
-import net.openhft.hashing.LongHashFunction;
 
 import javax.annotation.Nonnull;
 import java.util.Collections;
@@ -42,15 +44,18 @@ import java.util.Map;
  * Additional owner-space sources are otherwise absent from the formula tree. The wrapper is never flattened
  * into a cache bitmap, and weights are supplied by each segment's sorter only when it requests scores.
  */
-public final class ScoredFilterFormula extends AbstractFormula implements NonCacheableFormula {
+public final class ScoredFilterFormula extends AbstractFormula {
 	/** Generated structural formula identity. */
 	private static final long CLASS_ID = -4912435561419412826L;
 	/** Sources absent from the membership tree, retained for cloning. */
+	@IdentityExempt(IdentityExempt.Reason.DECOMPOSED)
 	@Nonnull private final Map<?, FulltextScoreAccessor> additionalSources;
 	/** Structurally distinct formula-tree sources in the predicate's owner space. */
+	@IdentityExempt(IdentityExempt.Reason.DERIVED)
 	@Nonnull private final Map<SourceIdentity, FulltextScoreAccessor> accessors;
 
 	/** Relative-path bindings of this predicate, or the shared empty value when collection was disabled. */
+	@IdentityExempt(IdentityExempt.Reason.DECOMPOSED)
 	@Nonnull private final TextMatchesOccurrences textMatchesOccurrences;
 
 	/**
@@ -126,10 +131,28 @@ public final class ScoredFilterFormula extends AbstractFormula implements NonCac
 		return 0;
 	}
 
-	/** Membership identity comes from the predicate subtree; ordering weights never affect it. */
+	/** Binds the reference score accessors and occurrence bindings to this formula instance. */
+	@Nonnull
 	@Override
-	protected long includeAdditionalHash(@Nonnull LongHashFunction hashFunction) {
-		return 0L;
+	protected IdentityRecord identity() {
+		return new Identity(IdentityToken.OPAQUE);
+	}
+
+	/**
+	 * Instance-local identity.
+	 *
+	 * @param scoring opaque input describing the reference score accessors and occurrence bindings
+	 */
+	public record Identity(@Nonnull IdentityToken scoring) implements IdentityRecord {
+		@Override
+		public long classId() {
+			return CLASS_ID;
+		}
+
+		@Override
+		public void describeTo(@Nonnull KeyAccumulator accumulator) {
+			accumulator.add(this.scoring);
+		}
 	}
 
 	/** Returns the generated formula identity. */

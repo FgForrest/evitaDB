@@ -151,9 +151,8 @@ public interface Bitmap extends Iterable<Integer>, Serializable {
 	 * Returns hash of the record ids this bitmap holds, computed with the passed `hashFunction`.
 	 *
 	 * The hash identifies the bitmap by its **contents**: two bitmaps holding the same record ids answer with
-	 * the same value regardless of their identity, class or internal representation. That is what makes it usable
-	 * as the discriminating part of a formula cache key for bitmaps that carry no transactional identity of their
-	 * own — an aggregated result computed on the fly has no id to key on, only its contents.
+	 * the same value regardless of their identity, class or internal representation. Fulltext lifting uses it
+	 * to describe postings provenance. Formula cache keys use detached identities.
 	 *
 	 * The default implementation materializes the whole record id array and is therefore `O(size)`. An
 	 * implementation that is handed out repeatedly — an index memo answering the same query over and over — should

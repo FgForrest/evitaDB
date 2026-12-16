@@ -256,13 +256,18 @@ class TextMatchMetricFunctionalTest implements EvitaTestSupport {
 				require(debug(VERIFY_ALTERNATIVE_INDEX_RESULTS, VERIFY_POSSIBLE_CACHING_TREES));
 			final Query verified = query(base.getCollection(), base.getFilterBy(), verification);
 			evita.queryCatalog(CATALOG, session -> {
-				final IndexSelectionVisitor selection = new IndexSelectionVisitor(context(evita, session, verified));
+				final QueryPlanningContext context = context(evita, session, verified);
+				final IndexSelectionVisitor selection = new IndexSelectionVisitor(context);
 				selection.visit(verified.getFilterBy());
 				assertEquals(2, selection.getTargetIndexes().stream()
 					.filter(TargetIndexes::isEligibleForSeparateQueryPlan).count());
+				assertTrue(context.isAlternativeIndexVerificationRequired());
+				assertTrue(context.isFormulaSharingVerificationRequired());
+				assertNull(QueryPlanner.planQuery(context(evita, session, base)).getFilter().getMemoizedResult());
+				assertNotNull(QueryPlanner.planQuery(context).getFilter().getMemoizedResult());
 			});
 			final List<RecordedEvent> events = record(() -> runQuery(evita, verified, 1));
-			assertTrue(finished(events).size() >= 3, "The existing finished hook must demonstrate dry-run execution.");
+			assertEquals(1, finished(events).size());
 			assertEquals(List.of("matched"), classes(events));
 		} finally {
 			cleanupTestPaths(paths);
@@ -285,7 +290,7 @@ class TextMatchMetricFunctionalTest implements EvitaTestSupport {
 				.build();
 			final List<QueryPlan> plans = new ArrayList<>(2);
 			final List<RecordedEvent> events = record(() -> {
-				// Reuse the same index snapshot because formula hashes include index bitmap identities.
+				// Reuse the same index snapshot to compare membership under both metric settings.
 				ReflectionUtils.setFieldValue(catalog, "evitaConfiguration", disabled);
 				try {
 					plans.add(plan(evita, query, true));
@@ -296,7 +301,8 @@ class TextMatchMetricFunctionalTest implements EvitaTestSupport {
 			});
 			assertArrayEquals(plans.getFirst().getPrimaryKeys(), plans.getLast().getPrimaryKeys());
 			assertEquals(plans.getFirst().getTotalRecordCount(), plans.getLast().getTotalRecordCount());
-			assertEquals(plans.getFirst().getFilter().getHash(), plans.getLast().getFilter().getHash());
+			assertArrayEquals(plans.getFirst().getFilter().compute().getArray(),
+					plans.getLast().getFilter().compute().getArray());
 			assertEquals(List.of("matched"), classes(events));
 			final List<RecordedEvent> finished = finished(events);
 			assertEquals(2, finished.size());

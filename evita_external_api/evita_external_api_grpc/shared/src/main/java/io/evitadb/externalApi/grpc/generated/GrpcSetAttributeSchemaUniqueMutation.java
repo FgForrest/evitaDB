@@ -29,7 +29,7 @@ package io.evitadb.externalApi.grpc.generated;
 
 /**
  * <pre>
- * Mutation is responsible for setting value to a `AttributeSchema.unique` in `EntitySchema`.
+ * Sets the collection-level attribute uniqueness rules per scope.
  * Mutation can be used for altering also the existing `AttributeSchema` or `GlobalAttributeSchema` alone.
  * </pre>
  *
@@ -46,7 +46,6 @@ private static final long serialVersionUID = 0L;
   }
   private GrpcSetAttributeSchemaUniqueMutation() {
     name_ = "";
-    unique_ = 0;
     uniqueInScopes_ = java.util.Collections.emptyList();
   }
 
@@ -115,40 +114,6 @@ private static final long serialVersionUID = 0L;
     } else {
       return (com.google.protobuf.ByteString) ref;
     }
-  }
-
-  public static final int UNIQUE_FIELD_NUMBER = 2;
-  private int unique_ = 0;
-  /**
-   * <pre>
-   * When attribute is unique it is automatically filterable, and it is ensured there is exactly one single entity
-   * having certain value of this attribute among other entities in the same collection.
-   * Deprecated since 2024.12 - deprecated in favor of `uniqueInScopes`
-   * </pre>
-   *
-   * <code>.io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType unique = 2 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation.unique is deprecated.
-   *     See GrpcAttributeSchemaMutations.proto;l=351
-   * @return The enum numeric value on the wire for unique.
-   */
-  @java.lang.Override @java.lang.Deprecated public int getUniqueValue() {
-    return unique_;
-  }
-  /**
-   * <pre>
-   * When attribute is unique it is automatically filterable, and it is ensured there is exactly one single entity
-   * having certain value of this attribute among other entities in the same collection.
-   * Deprecated since 2024.12 - deprecated in favor of `uniqueInScopes`
-   * </pre>
-   *
-   * <code>.io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType unique = 2 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation.unique is deprecated.
-   *     See GrpcAttributeSchemaMutations.proto;l=351
-   * @return The unique.
-   */
-  @java.lang.Override @java.lang.Deprecated public io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType getUnique() {
-    io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType result = io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType.forNumber(unique_);
-    return result == null ? io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType.UNRECOGNIZED : result;
   }
 
   public static final int UNIQUEINSCOPES_FIELD_NUMBER = 13;
@@ -234,9 +199,6 @@ private static final long serialVersionUID = 0L;
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(name_)) {
       com.google.protobuf.GeneratedMessageV3.writeString(output, 1, name_);
     }
-    if (unique_ != io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType.NOT_UNIQUE.getNumber()) {
-      output.writeEnum(2, unique_);
-    }
     for (int i = 0; i < uniqueInScopes_.size(); i++) {
       output.writeMessage(13, uniqueInScopes_.get(i));
     }
@@ -251,10 +213,6 @@ private static final long serialVersionUID = 0L;
     size = 0;
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(name_)) {
       size += com.google.protobuf.GeneratedMessageV3.computeStringSize(1, name_);
-    }
-    if (unique_ != io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType.NOT_UNIQUE.getNumber()) {
-      size += com.google.protobuf.CodedOutputStream
-        .computeEnumSize(2, unique_);
     }
     for (int i = 0; i < uniqueInScopes_.size(); i++) {
       size += com.google.protobuf.CodedOutputStream
@@ -277,7 +235,6 @@ private static final long serialVersionUID = 0L;
 
     if (!getName()
         .equals(other.getName())) return false;
-    if (unique_ != other.unique_) return false;
     if (!getUniqueInScopesList()
         .equals(other.getUniqueInScopesList())) return false;
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
@@ -293,8 +250,6 @@ private static final long serialVersionUID = 0L;
     hash = (19 * hash) + getDescriptor().hashCode();
     hash = (37 * hash) + NAME_FIELD_NUMBER;
     hash = (53 * hash) + getName().hashCode();
-    hash = (37 * hash) + UNIQUE_FIELD_NUMBER;
-    hash = (53 * hash) + unique_;
     if (getUniqueInScopesCount() > 0) {
       hash = (37 * hash) + UNIQUEINSCOPES_FIELD_NUMBER;
       hash = (53 * hash) + getUniqueInScopesList().hashCode();
@@ -398,7 +353,7 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Mutation is responsible for setting value to a `AttributeSchema.unique` in `EntitySchema`.
+   * Sets the collection-level attribute uniqueness rules per scope.
    * Mutation can be used for altering also the existing `AttributeSchema` or `GlobalAttributeSchema` alone.
    * </pre>
    *
@@ -436,14 +391,13 @@ private static final long serialVersionUID = 0L;
       super.clear();
       bitField0_ = 0;
       name_ = "";
-      unique_ = 0;
       if (uniqueInScopesBuilder_ == null) {
         uniqueInScopes_ = java.util.Collections.emptyList();
       } else {
         uniqueInScopes_ = null;
         uniqueInScopesBuilder_.clear();
       }
-      bitField0_ = (bitField0_ & ~0x00000004);
+      bitField0_ = (bitField0_ & ~0x00000002);
       return this;
     }
 
@@ -478,9 +432,9 @@ private static final long serialVersionUID = 0L;
 
     private void buildPartialRepeatedFields(io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation result) {
       if (uniqueInScopesBuilder_ == null) {
-        if (((bitField0_ & 0x00000004) != 0)) {
+        if (((bitField0_ & 0x00000002) != 0)) {
           uniqueInScopes_ = java.util.Collections.unmodifiableList(uniqueInScopes_);
-          bitField0_ = (bitField0_ & ~0x00000004);
+          bitField0_ = (bitField0_ & ~0x00000002);
         }
         result.uniqueInScopes_ = uniqueInScopes_;
       } else {
@@ -492,9 +446,6 @@ private static final long serialVersionUID = 0L;
       int from_bitField0_ = bitField0_;
       if (((from_bitField0_ & 0x00000001) != 0)) {
         result.name_ = name_;
-      }
-      if (((from_bitField0_ & 0x00000002) != 0)) {
-        result.unique_ = unique_;
       }
     }
 
@@ -547,14 +498,11 @@ private static final long serialVersionUID = 0L;
         bitField0_ |= 0x00000001;
         onChanged();
       }
-      if (other.unique_ != 0) {
-        setUniqueValue(other.getUniqueValue());
-      }
       if (uniqueInScopesBuilder_ == null) {
         if (!other.uniqueInScopes_.isEmpty()) {
           if (uniqueInScopes_.isEmpty()) {
             uniqueInScopes_ = other.uniqueInScopes_;
-            bitField0_ = (bitField0_ & ~0x00000004);
+            bitField0_ = (bitField0_ & ~0x00000002);
           } else {
             ensureUniqueInScopesIsMutable();
             uniqueInScopes_.addAll(other.uniqueInScopes_);
@@ -567,7 +515,7 @@ private static final long serialVersionUID = 0L;
             uniqueInScopesBuilder_.dispose();
             uniqueInScopesBuilder_ = null;
             uniqueInScopes_ = other.uniqueInScopes_;
-            bitField0_ = (bitField0_ & ~0x00000004);
+            bitField0_ = (bitField0_ & ~0x00000002);
             uniqueInScopesBuilder_ = 
               com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
                  getUniqueInScopesFieldBuilder() : null;
@@ -607,11 +555,6 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00000001;
               break;
             } // case 10
-            case 16: {
-              unique_ = input.readEnum();
-              bitField0_ |= 0x00000002;
-              break;
-            } // case 16
             case 106: {
               io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeUniquenessType m =
                   input.readMessage(
@@ -734,105 +677,12 @@ private static final long serialVersionUID = 0L;
       return this;
     }
 
-    private int unique_ = 0;
-    /**
-     * <pre>
-     * When attribute is unique it is automatically filterable, and it is ensured there is exactly one single entity
-     * having certain value of this attribute among other entities in the same collection.
-     * Deprecated since 2024.12 - deprecated in favor of `uniqueInScopes`
-     * </pre>
-     *
-     * <code>.io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType unique = 2 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation.unique is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=351
-     * @return The enum numeric value on the wire for unique.
-     */
-    @java.lang.Override @java.lang.Deprecated public int getUniqueValue() {
-      return unique_;
-    }
-    /**
-     * <pre>
-     * When attribute is unique it is automatically filterable, and it is ensured there is exactly one single entity
-     * having certain value of this attribute among other entities in the same collection.
-     * Deprecated since 2024.12 - deprecated in favor of `uniqueInScopes`
-     * </pre>
-     *
-     * <code>.io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType unique = 2 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation.unique is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=351
-     * @param value The enum numeric value on the wire for unique to set.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder setUniqueValue(int value) {
-      unique_ = value;
-      bitField0_ |= 0x00000002;
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * When attribute is unique it is automatically filterable, and it is ensured there is exactly one single entity
-     * having certain value of this attribute among other entities in the same collection.
-     * Deprecated since 2024.12 - deprecated in favor of `uniqueInScopes`
-     * </pre>
-     *
-     * <code>.io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType unique = 2 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation.unique is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=351
-     * @return The unique.
-     */
-    @java.lang.Override
-    @java.lang.Deprecated public io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType getUnique() {
-      io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType result = io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType.forNumber(unique_);
-      return result == null ? io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType.UNRECOGNIZED : result;
-    }
-    /**
-     * <pre>
-     * When attribute is unique it is automatically filterable, and it is ensured there is exactly one single entity
-     * having certain value of this attribute among other entities in the same collection.
-     * Deprecated since 2024.12 - deprecated in favor of `uniqueInScopes`
-     * </pre>
-     *
-     * <code>.io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType unique = 2 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation.unique is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=351
-     * @param value The unique to set.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder setUnique(io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType value) {
-      if (value == null) {
-        throw new NullPointerException();
-      }
-      bitField0_ |= 0x00000002;
-      unique_ = value.getNumber();
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * When attribute is unique it is automatically filterable, and it is ensured there is exactly one single entity
-     * having certain value of this attribute among other entities in the same collection.
-     * Deprecated since 2024.12 - deprecated in favor of `uniqueInScopes`
-     * </pre>
-     *
-     * <code>.io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType unique = 2 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation.unique is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=351
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder clearUnique() {
-      bitField0_ = (bitField0_ & ~0x00000002);
-      unique_ = 0;
-      onChanged();
-      return this;
-    }
-
     private java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeUniquenessType> uniqueInScopes_ =
       java.util.Collections.emptyList();
     private void ensureUniqueInScopesIsMutable() {
-      if (!((bitField0_ & 0x00000004) != 0)) {
+      if (!((bitField0_ & 0x00000002) != 0)) {
         uniqueInScopes_ = new java.util.ArrayList<io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeUniquenessType>(uniqueInScopes_);
-        bitField0_ |= 0x00000004;
+        bitField0_ |= 0x00000002;
        }
     }
 
@@ -1037,7 +887,7 @@ private static final long serialVersionUID = 0L;
     public Builder clearUniqueInScopes() {
       if (uniqueInScopesBuilder_ == null) {
         uniqueInScopes_ = java.util.Collections.emptyList();
-        bitField0_ = (bitField0_ & ~0x00000004);
+        bitField0_ = (bitField0_ & ~0x00000002);
         onChanged();
       } else {
         uniqueInScopesBuilder_.clear();
@@ -1149,7 +999,7 @@ private static final long serialVersionUID = 0L;
         uniqueInScopesBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
             io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeUniquenessType, io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeUniquenessType.Builder, io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeUniquenessTypeOrBuilder>(
                 uniqueInScopes_,
-                ((bitField0_ & 0x00000004) != 0),
+                ((bitField0_ & 0x00000002) != 0),
                 getParentForChildren(),
                 isClean());
         uniqueInScopes_ = null;

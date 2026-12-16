@@ -46,7 +46,6 @@ private static final long serialVersionUID = 0L;
   }
   private GrpcCreateAttributeSchemaMutation() {
     name_ = "";
-    unique_ = 0;
     type_ = 0;
     uniqueInScopes_ = java.util.Collections.emptyList();
     filterableInScopes_ = java.util.Collections.emptyList();
@@ -205,80 +204,6 @@ private static final long serialVersionUID = 0L;
   @java.lang.Override
   public com.google.protobuf.StringValueOrBuilder getDeprecationNoticeOrBuilder() {
     return deprecationNotice_ == null ? com.google.protobuf.StringValue.getDefaultInstance() : deprecationNotice_;
-  }
-
-  public static final int UNIQUE_FIELD_NUMBER = 4;
-  private int unique_ = 0;
-  /**
-   * <pre>
-   * When attribute is unique it is automatically filterable, and it is ensured there is exactly one single entity
-   * having certain value of this attribute among other entities in the same collection.
-   * Deprecated since 2024.12 - deprecated in favor of `uniqueInScopes`
-   * </pre>
-   *
-   * <code>.io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType unique = 4 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateAttributeSchemaMutation.unique is deprecated.
-   *     See GrpcAttributeSchemaMutations.proto;l=24
-   * @return The enum numeric value on the wire for unique.
-   */
-  @java.lang.Override @java.lang.Deprecated public int getUniqueValue() {
-    return unique_;
-  }
-  /**
-   * <pre>
-   * When attribute is unique it is automatically filterable, and it is ensured there is exactly one single entity
-   * having certain value of this attribute among other entities in the same collection.
-   * Deprecated since 2024.12 - deprecated in favor of `uniqueInScopes`
-   * </pre>
-   *
-   * <code>.io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType unique = 4 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateAttributeSchemaMutation.unique is deprecated.
-   *     See GrpcAttributeSchemaMutations.proto;l=24
-   * @return The unique.
-   */
-  @java.lang.Override @java.lang.Deprecated public io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType getUnique() {
-    io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType result = io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType.forNumber(unique_);
-    return result == null ? io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType.UNRECOGNIZED : result;
-  }
-
-  public static final int FILTERABLE_FIELD_NUMBER = 5;
-  private boolean filterable_ = false;
-  /**
-   * <pre>
-   * When attribute is filterable, it is possible to filter entities by this attribute. Do not mark attribute
-   * as filterable unless you know that you'll search entities by this attribute. Each filterable attribute occupies
-   * (memory/disk) space in the form of index.
-   * Deprecated since 2024.12 - deprecated in favor of `filterableInScopes`
-   * </pre>
-   *
-   * <code>bool filterable = 5 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateAttributeSchemaMutation.filterable is deprecated.
-   *     See GrpcAttributeSchemaMutations.proto;l=29
-   * @return The filterable.
-   */
-  @java.lang.Override
-  @java.lang.Deprecated public boolean getFilterable() {
-    return filterable_;
-  }
-
-  public static final int SORTABLE_FIELD_NUMBER = 6;
-  private boolean sortable_ = false;
-  /**
-   * <pre>
-   * When attribute is sortable, it is possible to sort entities by this attribute. Do not mark attribute
-   * as sortable unless you know that you'll sort entities along this attribute. Each sortable attribute occupies
-   * (memory/disk) space in the form of index.
-   * Deprecated since 2024.12 - deprecated in favor of `sortableInScopes`
-   * </pre>
-   *
-   * <code>bool sortable = 6 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateAttributeSchemaMutation.sortable is deprecated.
-   *     See GrpcAttributeSchemaMutations.proto;l=34
-   * @return The sortable.
-   */
-  @java.lang.Override
-  @java.lang.Deprecated public boolean getSortable() {
-    return sortable_;
   }
 
   public static final int LOCALIZED_FIELD_NUMBER = 7;
@@ -1043,15 +968,6 @@ private static final long serialVersionUID = 0L;
     if (((bitField0_ & 0x00000002) != 0)) {
       output.writeMessage(3, getDeprecationNotice());
     }
-    if (unique_ != io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType.NOT_UNIQUE.getNumber()) {
-      output.writeEnum(4, unique_);
-    }
-    if (filterable_ != false) {
-      output.writeBool(5, filterable_);
-    }
-    if (sortable_ != false) {
-      output.writeBool(6, sortable_);
-    }
     if (localized_ != false) {
       output.writeBool(7, localized_);
     }
@@ -1131,18 +1047,6 @@ private static final long serialVersionUID = 0L;
     if (((bitField0_ & 0x00000002) != 0)) {
       size += com.google.protobuf.CodedOutputStream
         .computeMessageSize(3, getDeprecationNotice());
-    }
-    if (unique_ != io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType.NOT_UNIQUE.getNumber()) {
-      size += com.google.protobuf.CodedOutputStream
-        .computeEnumSize(4, unique_);
-    }
-    if (filterable_ != false) {
-      size += com.google.protobuf.CodedOutputStream
-        .computeBoolSize(5, filterable_);
-    }
-    if (sortable_ != false) {
-      size += com.google.protobuf.CodedOutputStream
-        .computeBoolSize(6, sortable_);
     }
     if (localized_ != false) {
       size += com.google.protobuf.CodedOutputStream
@@ -1259,11 +1163,6 @@ private static final long serialVersionUID = 0L;
       if (!getDeprecationNotice()
           .equals(other.getDeprecationNotice())) return false;
     }
-    if (unique_ != other.unique_) return false;
-    if (getFilterable()
-        != other.getFilterable()) return false;
-    if (getSortable()
-        != other.getSortable()) return false;
     if (getLocalized()
         != other.getLocalized()) return false;
     if (getNullable()
@@ -1324,14 +1223,6 @@ private static final long serialVersionUID = 0L;
       hash = (37 * hash) + DEPRECATIONNOTICE_FIELD_NUMBER;
       hash = (53 * hash) + getDeprecationNotice().hashCode();
     }
-    hash = (37 * hash) + UNIQUE_FIELD_NUMBER;
-    hash = (53 * hash) + unique_;
-    hash = (37 * hash) + FILTERABLE_FIELD_NUMBER;
-    hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
-        getFilterable());
-    hash = (37 * hash) + SORTABLE_FIELD_NUMBER;
-    hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
-        getSortable());
     hash = (37 * hash) + LOCALIZED_FIELD_NUMBER;
     hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
         getLocalized());
@@ -1548,9 +1439,6 @@ private static final long serialVersionUID = 0L;
         deprecationNoticeBuilder_.dispose();
         deprecationNoticeBuilder_ = null;
       }
-      unique_ = 0;
-      filterable_ = false;
-      sortable_ = false;
       localized_ = false;
       nullable_ = false;
       representative_ = false;
@@ -1567,11 +1455,11 @@ private static final long serialVersionUID = 0L;
         uniqueInScopes_ = null;
         uniqueInScopesBuilder_.clear();
       }
-      bitField0_ = (bitField0_ & ~0x00001000);
+      bitField0_ = (bitField0_ & ~0x00000200);
       filterableInScopes_ = java.util.Collections.emptyList();
-      bitField0_ = (bitField0_ & ~0x00002000);
+      bitField0_ = (bitField0_ & ~0x00000400);
       sortableInScopes_ = java.util.Collections.emptyList();
-      bitField0_ = (bitField0_ & ~0x00004000);
+      bitField0_ = (bitField0_ & ~0x00000800);
       conflictResolutionOverride_ = 0;
       if (acceleratorsInScopesBuilder_ == null) {
         acceleratorsInScopes_ = java.util.Collections.emptyList();
@@ -1579,16 +1467,16 @@ private static final long serialVersionUID = 0L;
         acceleratorsInScopes_ = null;
         acceleratorsInScopesBuilder_.clear();
       }
-      bitField0_ = (bitField0_ & ~0x00010000);
+      bitField0_ = (bitField0_ & ~0x00002000);
       if (normalizationBuilder_ == null) {
         normalization_ = java.util.Collections.emptyList();
       } else {
         normalization_ = null;
         normalizationBuilder_.clear();
       }
-      bitField0_ = (bitField0_ & ~0x00020000);
+      bitField0_ = (bitField0_ & ~0x00004000);
       searchableInScopes_ = java.util.Collections.emptyList();
-      bitField0_ = (bitField0_ & ~0x00040000);
+      bitField0_ = (bitField0_ & ~0x00008000);
       analyzer_ = null;
       if (analyzerBuilder_ != null) {
         analyzerBuilder_.dispose();
@@ -1638,45 +1526,45 @@ private static final long serialVersionUID = 0L;
 
     private void buildPartialRepeatedFields(io.evitadb.externalApi.grpc.generated.GrpcCreateAttributeSchemaMutation result) {
       if (uniqueInScopesBuilder_ == null) {
-        if (((bitField0_ & 0x00001000) != 0)) {
+        if (((bitField0_ & 0x00000200) != 0)) {
           uniqueInScopes_ = java.util.Collections.unmodifiableList(uniqueInScopes_);
-          bitField0_ = (bitField0_ & ~0x00001000);
+          bitField0_ = (bitField0_ & ~0x00000200);
         }
         result.uniqueInScopes_ = uniqueInScopes_;
       } else {
         result.uniqueInScopes_ = uniqueInScopesBuilder_.build();
       }
-      if (((bitField0_ & 0x00002000) != 0)) {
+      if (((bitField0_ & 0x00000400) != 0)) {
         filterableInScopes_ = java.util.Collections.unmodifiableList(filterableInScopes_);
-        bitField0_ = (bitField0_ & ~0x00002000);
+        bitField0_ = (bitField0_ & ~0x00000400);
       }
       result.filterableInScopes_ = filterableInScopes_;
-      if (((bitField0_ & 0x00004000) != 0)) {
+      if (((bitField0_ & 0x00000800) != 0)) {
         sortableInScopes_ = java.util.Collections.unmodifiableList(sortableInScopes_);
-        bitField0_ = (bitField0_ & ~0x00004000);
+        bitField0_ = (bitField0_ & ~0x00000800);
       }
       result.sortableInScopes_ = sortableInScopes_;
       if (acceleratorsInScopesBuilder_ == null) {
-        if (((bitField0_ & 0x00010000) != 0)) {
+        if (((bitField0_ & 0x00002000) != 0)) {
           acceleratorsInScopes_ = java.util.Collections.unmodifiableList(acceleratorsInScopes_);
-          bitField0_ = (bitField0_ & ~0x00010000);
+          bitField0_ = (bitField0_ & ~0x00002000);
         }
         result.acceleratorsInScopes_ = acceleratorsInScopes_;
       } else {
         result.acceleratorsInScopes_ = acceleratorsInScopesBuilder_.build();
       }
       if (normalizationBuilder_ == null) {
-        if (((bitField0_ & 0x00020000) != 0)) {
+        if (((bitField0_ & 0x00004000) != 0)) {
           normalization_ = java.util.Collections.unmodifiableList(normalization_);
-          bitField0_ = (bitField0_ & ~0x00020000);
+          bitField0_ = (bitField0_ & ~0x00004000);
         }
         result.normalization_ = normalization_;
       } else {
         result.normalization_ = normalizationBuilder_.build();
       }
-      if (((bitField0_ & 0x00040000) != 0)) {
+      if (((bitField0_ & 0x00008000) != 0)) {
         searchableInScopes_ = java.util.Collections.unmodifiableList(searchableInScopes_);
-        bitField0_ = (bitField0_ & ~0x00040000);
+        bitField0_ = (bitField0_ & ~0x00008000);
       }
       result.searchableInScopes_ = searchableInScopes_;
     }
@@ -1700,51 +1588,42 @@ private static final long serialVersionUID = 0L;
         to_bitField0_ |= 0x00000002;
       }
       if (((from_bitField0_ & 0x00000008) != 0)) {
-        result.unique_ = unique_;
-      }
-      if (((from_bitField0_ & 0x00000010) != 0)) {
-        result.filterable_ = filterable_;
-      }
-      if (((from_bitField0_ & 0x00000020) != 0)) {
-        result.sortable_ = sortable_;
-      }
-      if (((from_bitField0_ & 0x00000040) != 0)) {
         result.localized_ = localized_;
       }
-      if (((from_bitField0_ & 0x00000080) != 0)) {
+      if (((from_bitField0_ & 0x00000010) != 0)) {
         result.nullable_ = nullable_;
       }
-      if (((from_bitField0_ & 0x00000100) != 0)) {
+      if (((from_bitField0_ & 0x00000020) != 0)) {
         result.representative_ = representative_;
       }
-      if (((from_bitField0_ & 0x00000200) != 0)) {
+      if (((from_bitField0_ & 0x00000040) != 0)) {
         result.type_ = type_;
       }
-      if (((from_bitField0_ & 0x00000400) != 0)) {
+      if (((from_bitField0_ & 0x00000080) != 0)) {
         result.indexedDecimalPlaces_ = indexedDecimalPlaces_;
       }
-      if (((from_bitField0_ & 0x00000800) != 0)) {
+      if (((from_bitField0_ & 0x00000100) != 0)) {
         result.defaultValue_ = defaultValueBuilder_ == null
             ? defaultValue_
             : defaultValueBuilder_.build();
         to_bitField0_ |= 0x00000004;
       }
-      if (((from_bitField0_ & 0x00008000) != 0)) {
+      if (((from_bitField0_ & 0x00001000) != 0)) {
         result.conflictResolutionOverride_ = conflictResolutionOverride_;
       }
-      if (((from_bitField0_ & 0x00080000) != 0)) {
+      if (((from_bitField0_ & 0x00010000) != 0)) {
         result.analyzer_ = analyzerBuilder_ == null
             ? analyzer_
             : analyzerBuilder_.build();
         to_bitField0_ |= 0x00000008;
       }
-      if (((from_bitField0_ & 0x00100000) != 0)) {
+      if (((from_bitField0_ & 0x00020000) != 0)) {
         result.lengthPivot_ = lengthPivotBuilder_ == null
             ? lengthPivot_
             : lengthPivotBuilder_.build();
         to_bitField0_ |= 0x00000010;
       }
-      if (((from_bitField0_ & 0x00200000) != 0)) {
+      if (((from_bitField0_ & 0x00040000) != 0)) {
         result.searchWeight_ = searchWeightBuilder_ == null
             ? searchWeight_
             : searchWeightBuilder_.build();
@@ -1808,15 +1687,6 @@ private static final long serialVersionUID = 0L;
       if (other.hasDeprecationNotice()) {
         mergeDeprecationNotice(other.getDeprecationNotice());
       }
-      if (other.unique_ != 0) {
-        setUniqueValue(other.getUniqueValue());
-      }
-      if (other.getFilterable() != false) {
-        setFilterable(other.getFilterable());
-      }
-      if (other.getSortable() != false) {
-        setSortable(other.getSortable());
-      }
       if (other.getLocalized() != false) {
         setLocalized(other.getLocalized());
       }
@@ -1839,7 +1709,7 @@ private static final long serialVersionUID = 0L;
         if (!other.uniqueInScopes_.isEmpty()) {
           if (uniqueInScopes_.isEmpty()) {
             uniqueInScopes_ = other.uniqueInScopes_;
-            bitField0_ = (bitField0_ & ~0x00001000);
+            bitField0_ = (bitField0_ & ~0x00000200);
           } else {
             ensureUniqueInScopesIsMutable();
             uniqueInScopes_.addAll(other.uniqueInScopes_);
@@ -1852,7 +1722,7 @@ private static final long serialVersionUID = 0L;
             uniqueInScopesBuilder_.dispose();
             uniqueInScopesBuilder_ = null;
             uniqueInScopes_ = other.uniqueInScopes_;
-            bitField0_ = (bitField0_ & ~0x00001000);
+            bitField0_ = (bitField0_ & ~0x00000200);
             uniqueInScopesBuilder_ = 
               com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
                  getUniqueInScopesFieldBuilder() : null;
@@ -1864,7 +1734,7 @@ private static final long serialVersionUID = 0L;
       if (!other.filterableInScopes_.isEmpty()) {
         if (filterableInScopes_.isEmpty()) {
           filterableInScopes_ = other.filterableInScopes_;
-          bitField0_ = (bitField0_ & ~0x00002000);
+          bitField0_ = (bitField0_ & ~0x00000400);
         } else {
           ensureFilterableInScopesIsMutable();
           filterableInScopes_.addAll(other.filterableInScopes_);
@@ -1874,7 +1744,7 @@ private static final long serialVersionUID = 0L;
       if (!other.sortableInScopes_.isEmpty()) {
         if (sortableInScopes_.isEmpty()) {
           sortableInScopes_ = other.sortableInScopes_;
-          bitField0_ = (bitField0_ & ~0x00004000);
+          bitField0_ = (bitField0_ & ~0x00000800);
         } else {
           ensureSortableInScopesIsMutable();
           sortableInScopes_.addAll(other.sortableInScopes_);
@@ -1888,7 +1758,7 @@ private static final long serialVersionUID = 0L;
         if (!other.acceleratorsInScopes_.isEmpty()) {
           if (acceleratorsInScopes_.isEmpty()) {
             acceleratorsInScopes_ = other.acceleratorsInScopes_;
-            bitField0_ = (bitField0_ & ~0x00010000);
+            bitField0_ = (bitField0_ & ~0x00002000);
           } else {
             ensureAcceleratorsInScopesIsMutable();
             acceleratorsInScopes_.addAll(other.acceleratorsInScopes_);
@@ -1901,7 +1771,7 @@ private static final long serialVersionUID = 0L;
             acceleratorsInScopesBuilder_.dispose();
             acceleratorsInScopesBuilder_ = null;
             acceleratorsInScopes_ = other.acceleratorsInScopes_;
-            bitField0_ = (bitField0_ & ~0x00010000);
+            bitField0_ = (bitField0_ & ~0x00002000);
             acceleratorsInScopesBuilder_ = 
               com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
                  getAcceleratorsInScopesFieldBuilder() : null;
@@ -1914,7 +1784,7 @@ private static final long serialVersionUID = 0L;
         if (!other.normalization_.isEmpty()) {
           if (normalization_.isEmpty()) {
             normalization_ = other.normalization_;
-            bitField0_ = (bitField0_ & ~0x00020000);
+            bitField0_ = (bitField0_ & ~0x00004000);
           } else {
             ensureNormalizationIsMutable();
             normalization_.addAll(other.normalization_);
@@ -1927,7 +1797,7 @@ private static final long serialVersionUID = 0L;
             normalizationBuilder_.dispose();
             normalizationBuilder_ = null;
             normalization_ = other.normalization_;
-            bitField0_ = (bitField0_ & ~0x00020000);
+            bitField0_ = (bitField0_ & ~0x00004000);
             normalizationBuilder_ = 
               com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
                  getNormalizationFieldBuilder() : null;
@@ -1939,7 +1809,7 @@ private static final long serialVersionUID = 0L;
       if (!other.searchableInScopes_.isEmpty()) {
         if (searchableInScopes_.isEmpty()) {
           searchableInScopes_ = other.searchableInScopes_;
-          bitField0_ = (bitField0_ & ~0x00040000);
+          bitField0_ = (bitField0_ & ~0x00008000);
         } else {
           ensureSearchableInScopesIsMutable();
           searchableInScopes_.addAll(other.searchableInScopes_);
@@ -2000,51 +1870,36 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00000004;
               break;
             } // case 26
-            case 32: {
-              unique_ = input.readEnum();
-              bitField0_ |= 0x00000008;
-              break;
-            } // case 32
-            case 40: {
-              filterable_ = input.readBool();
-              bitField0_ |= 0x00000010;
-              break;
-            } // case 40
-            case 48: {
-              sortable_ = input.readBool();
-              bitField0_ |= 0x00000020;
-              break;
-            } // case 48
             case 56: {
               localized_ = input.readBool();
-              bitField0_ |= 0x00000040;
+              bitField0_ |= 0x00000008;
               break;
             } // case 56
             case 64: {
               nullable_ = input.readBool();
-              bitField0_ |= 0x00000080;
+              bitField0_ |= 0x00000010;
               break;
             } // case 64
             case 72: {
               representative_ = input.readBool();
-              bitField0_ |= 0x00000100;
+              bitField0_ |= 0x00000020;
               break;
             } // case 72
             case 80: {
               type_ = input.readEnum();
-              bitField0_ |= 0x00000200;
+              bitField0_ |= 0x00000040;
               break;
             } // case 80
             case 88: {
               indexedDecimalPlaces_ = input.readInt32();
-              bitField0_ |= 0x00000400;
+              bitField0_ |= 0x00000080;
               break;
             } // case 88
             case 98: {
               input.readMessage(
                   getDefaultValueFieldBuilder().getBuilder(),
                   extensionRegistry);
-              bitField0_ |= 0x00000800;
+              bitField0_ |= 0x00000100;
               break;
             } // case 98
             case 106: {
@@ -2096,7 +1951,7 @@ private static final long serialVersionUID = 0L;
             } // case 122
             case 128: {
               conflictResolutionOverride_ = input.readEnum();
-              bitField0_ |= 0x00008000;
+              bitField0_ |= 0x00001000;
               break;
             } // case 128
             case 138: {
@@ -2146,21 +2001,21 @@ private static final long serialVersionUID = 0L;
               input.readMessage(
                   getAnalyzerFieldBuilder().getBuilder(),
                   extensionRegistry);
-              bitField0_ |= 0x00080000;
+              bitField0_ |= 0x00010000;
               break;
             } // case 162
             case 170: {
               input.readMessage(
                   getLengthPivotFieldBuilder().getBuilder(),
                   extensionRegistry);
-              bitField0_ |= 0x00100000;
+              bitField0_ |= 0x00020000;
               break;
             } // case 170
             case 178: {
               input.readMessage(
                   getSearchWeightFieldBuilder().getBuilder(),
                   extensionRegistry);
-              bitField0_ |= 0x00200000;
+              bitField0_ |= 0x00040000;
               break;
             } // case 178
             default: {
@@ -2604,217 +2459,6 @@ private static final long serialVersionUID = 0L;
       return deprecationNoticeBuilder_;
     }
 
-    private int unique_ = 0;
-    /**
-     * <pre>
-     * When attribute is unique it is automatically filterable, and it is ensured there is exactly one single entity
-     * having certain value of this attribute among other entities in the same collection.
-     * Deprecated since 2024.12 - deprecated in favor of `uniqueInScopes`
-     * </pre>
-     *
-     * <code>.io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType unique = 4 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateAttributeSchemaMutation.unique is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=24
-     * @return The enum numeric value on the wire for unique.
-     */
-    @java.lang.Override @java.lang.Deprecated public int getUniqueValue() {
-      return unique_;
-    }
-    /**
-     * <pre>
-     * When attribute is unique it is automatically filterable, and it is ensured there is exactly one single entity
-     * having certain value of this attribute among other entities in the same collection.
-     * Deprecated since 2024.12 - deprecated in favor of `uniqueInScopes`
-     * </pre>
-     *
-     * <code>.io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType unique = 4 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateAttributeSchemaMutation.unique is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=24
-     * @param value The enum numeric value on the wire for unique to set.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder setUniqueValue(int value) {
-      unique_ = value;
-      bitField0_ |= 0x00000008;
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * When attribute is unique it is automatically filterable, and it is ensured there is exactly one single entity
-     * having certain value of this attribute among other entities in the same collection.
-     * Deprecated since 2024.12 - deprecated in favor of `uniqueInScopes`
-     * </pre>
-     *
-     * <code>.io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType unique = 4 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateAttributeSchemaMutation.unique is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=24
-     * @return The unique.
-     */
-    @java.lang.Override
-    @java.lang.Deprecated public io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType getUnique() {
-      io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType result = io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType.forNumber(unique_);
-      return result == null ? io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType.UNRECOGNIZED : result;
-    }
-    /**
-     * <pre>
-     * When attribute is unique it is automatically filterable, and it is ensured there is exactly one single entity
-     * having certain value of this attribute among other entities in the same collection.
-     * Deprecated since 2024.12 - deprecated in favor of `uniqueInScopes`
-     * </pre>
-     *
-     * <code>.io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType unique = 4 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateAttributeSchemaMutation.unique is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=24
-     * @param value The unique to set.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder setUnique(io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType value) {
-      if (value == null) {
-        throw new NullPointerException();
-      }
-      bitField0_ |= 0x00000008;
-      unique_ = value.getNumber();
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * When attribute is unique it is automatically filterable, and it is ensured there is exactly one single entity
-     * having certain value of this attribute among other entities in the same collection.
-     * Deprecated since 2024.12 - deprecated in favor of `uniqueInScopes`
-     * </pre>
-     *
-     * <code>.io.evitadb.externalApi.grpc.generated.GrpcAttributeUniquenessType unique = 4 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateAttributeSchemaMutation.unique is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=24
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder clearUnique() {
-      bitField0_ = (bitField0_ & ~0x00000008);
-      unique_ = 0;
-      onChanged();
-      return this;
-    }
-
-    private boolean filterable_ ;
-    /**
-     * <pre>
-     * When attribute is filterable, it is possible to filter entities by this attribute. Do not mark attribute
-     * as filterable unless you know that you'll search entities by this attribute. Each filterable attribute occupies
-     * (memory/disk) space in the form of index.
-     * Deprecated since 2024.12 - deprecated in favor of `filterableInScopes`
-     * </pre>
-     *
-     * <code>bool filterable = 5 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateAttributeSchemaMutation.filterable is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=29
-     * @return The filterable.
-     */
-    @java.lang.Override
-    @java.lang.Deprecated public boolean getFilterable() {
-      return filterable_;
-    }
-    /**
-     * <pre>
-     * When attribute is filterable, it is possible to filter entities by this attribute. Do not mark attribute
-     * as filterable unless you know that you'll search entities by this attribute. Each filterable attribute occupies
-     * (memory/disk) space in the form of index.
-     * Deprecated since 2024.12 - deprecated in favor of `filterableInScopes`
-     * </pre>
-     *
-     * <code>bool filterable = 5 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateAttributeSchemaMutation.filterable is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=29
-     * @param value The filterable to set.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder setFilterable(boolean value) {
-
-      filterable_ = value;
-      bitField0_ |= 0x00000010;
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * When attribute is filterable, it is possible to filter entities by this attribute. Do not mark attribute
-     * as filterable unless you know that you'll search entities by this attribute. Each filterable attribute occupies
-     * (memory/disk) space in the form of index.
-     * Deprecated since 2024.12 - deprecated in favor of `filterableInScopes`
-     * </pre>
-     *
-     * <code>bool filterable = 5 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateAttributeSchemaMutation.filterable is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=29
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder clearFilterable() {
-      bitField0_ = (bitField0_ & ~0x00000010);
-      filterable_ = false;
-      onChanged();
-      return this;
-    }
-
-    private boolean sortable_ ;
-    /**
-     * <pre>
-     * When attribute is sortable, it is possible to sort entities by this attribute. Do not mark attribute
-     * as sortable unless you know that you'll sort entities along this attribute. Each sortable attribute occupies
-     * (memory/disk) space in the form of index.
-     * Deprecated since 2024.12 - deprecated in favor of `sortableInScopes`
-     * </pre>
-     *
-     * <code>bool sortable = 6 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateAttributeSchemaMutation.sortable is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=34
-     * @return The sortable.
-     */
-    @java.lang.Override
-    @java.lang.Deprecated public boolean getSortable() {
-      return sortable_;
-    }
-    /**
-     * <pre>
-     * When attribute is sortable, it is possible to sort entities by this attribute. Do not mark attribute
-     * as sortable unless you know that you'll sort entities along this attribute. Each sortable attribute occupies
-     * (memory/disk) space in the form of index.
-     * Deprecated since 2024.12 - deprecated in favor of `sortableInScopes`
-     * </pre>
-     *
-     * <code>bool sortable = 6 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateAttributeSchemaMutation.sortable is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=34
-     * @param value The sortable to set.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder setSortable(boolean value) {
-
-      sortable_ = value;
-      bitField0_ |= 0x00000020;
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * When attribute is sortable, it is possible to sort entities by this attribute. Do not mark attribute
-     * as sortable unless you know that you'll sort entities along this attribute. Each sortable attribute occupies
-     * (memory/disk) space in the form of index.
-     * Deprecated since 2024.12 - deprecated in favor of `sortableInScopes`
-     * </pre>
-     *
-     * <code>bool sortable = 6 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateAttributeSchemaMutation.sortable is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=34
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder clearSortable() {
-      bitField0_ = (bitField0_ & ~0x00000020);
-      sortable_ = false;
-      onChanged();
-      return this;
-    }
-
     private boolean localized_ ;
     /**
      * <pre>
@@ -2842,7 +2486,7 @@ private static final long serialVersionUID = 0L;
     public Builder setLocalized(boolean value) {
 
       localized_ = value;
-      bitField0_ |= 0x00000040;
+      bitField0_ |= 0x00000008;
       onChanged();
       return this;
     }
@@ -2856,7 +2500,7 @@ private static final long serialVersionUID = 0L;
      * @return This builder for chaining.
      */
     public Builder clearLocalized() {
-      bitField0_ = (bitField0_ & ~0x00000040);
+      bitField0_ = (bitField0_ & ~0x00000008);
       localized_ = false;
       onChanged();
       return this;
@@ -2889,7 +2533,7 @@ private static final long serialVersionUID = 0L;
     public Builder setNullable(boolean value) {
 
       nullable_ = value;
-      bitField0_ |= 0x00000080;
+      bitField0_ |= 0x00000010;
       onChanged();
       return this;
     }
@@ -2903,7 +2547,7 @@ private static final long serialVersionUID = 0L;
      * @return This builder for chaining.
      */
     public Builder clearNullable() {
-      bitField0_ = (bitField0_ & ~0x00000080);
+      bitField0_ = (bitField0_ & ~0x00000010);
       nullable_ = false;
       onChanged();
       return this;
@@ -2942,7 +2586,7 @@ private static final long serialVersionUID = 0L;
     public Builder setRepresentative(boolean value) {
 
       representative_ = value;
-      bitField0_ |= 0x00000100;
+      bitField0_ |= 0x00000020;
       onChanged();
       return this;
     }
@@ -2959,7 +2603,7 @@ private static final long serialVersionUID = 0L;
      * @return This builder for chaining.
      */
     public Builder clearRepresentative() {
-      bitField0_ = (bitField0_ & ~0x00000100);
+      bitField0_ = (bitField0_ & ~0x00000020);
       representative_ = false;
       onChanged();
       return this;
@@ -2988,7 +2632,7 @@ private static final long serialVersionUID = 0L;
      */
     public Builder setTypeValue(int value) {
       type_ = value;
-      bitField0_ |= 0x00000200;
+      bitField0_ |= 0x00000040;
       onChanged();
       return this;
     }
@@ -3018,7 +2662,7 @@ private static final long serialVersionUID = 0L;
       if (value == null) {
         throw new NullPointerException();
       }
-      bitField0_ |= 0x00000200;
+      bitField0_ |= 0x00000040;
       type_ = value.getNumber();
       onChanged();
       return this;
@@ -3032,7 +2676,7 @@ private static final long serialVersionUID = 0L;
      * @return This builder for chaining.
      */
     public Builder clearType() {
-      bitField0_ = (bitField0_ & ~0x00000200);
+      bitField0_ = (bitField0_ & ~0x00000040);
       type_ = 0;
       onChanged();
       return this;
@@ -3069,7 +2713,7 @@ private static final long serialVersionUID = 0L;
     public Builder setIndexedDecimalPlaces(int value) {
 
       indexedDecimalPlaces_ = value;
-      bitField0_ |= 0x00000400;
+      bitField0_ |= 0x00000080;
       onChanged();
       return this;
     }
@@ -3085,7 +2729,7 @@ private static final long serialVersionUID = 0L;
      * @return This builder for chaining.
      */
     public Builder clearIndexedDecimalPlaces() {
-      bitField0_ = (bitField0_ & ~0x00000400);
+      bitField0_ = (bitField0_ & ~0x00000080);
       indexedDecimalPlaces_ = 0;
       onChanged();
       return this;
@@ -3104,7 +2748,7 @@ private static final long serialVersionUID = 0L;
      * @return Whether the defaultValue field is set.
      */
     public boolean hasDefaultValue() {
-      return ((bitField0_ & 0x00000800) != 0);
+      return ((bitField0_ & 0x00000100) != 0);
     }
     /**
      * <pre>
@@ -3139,7 +2783,7 @@ private static final long serialVersionUID = 0L;
       } else {
         defaultValueBuilder_.setMessage(value);
       }
-      bitField0_ |= 0x00000800;
+      bitField0_ |= 0x00000100;
       onChanged();
       return this;
     }
@@ -3158,7 +2802,7 @@ private static final long serialVersionUID = 0L;
       } else {
         defaultValueBuilder_.setMessage(builderForValue.build());
       }
-      bitField0_ |= 0x00000800;
+      bitField0_ |= 0x00000100;
       onChanged();
       return this;
     }
@@ -3172,7 +2816,7 @@ private static final long serialVersionUID = 0L;
      */
     public Builder mergeDefaultValue(io.evitadb.externalApi.grpc.generated.GrpcEvitaValue value) {
       if (defaultValueBuilder_ == null) {
-        if (((bitField0_ & 0x00000800) != 0) &&
+        if (((bitField0_ & 0x00000100) != 0) &&
           defaultValue_ != null &&
           defaultValue_ != io.evitadb.externalApi.grpc.generated.GrpcEvitaValue.getDefaultInstance()) {
           getDefaultValueBuilder().mergeFrom(value);
@@ -3183,7 +2827,7 @@ private static final long serialVersionUID = 0L;
         defaultValueBuilder_.mergeFrom(value);
       }
       if (defaultValue_ != null) {
-        bitField0_ |= 0x00000800;
+        bitField0_ |= 0x00000100;
         onChanged();
       }
       return this;
@@ -3197,7 +2841,7 @@ private static final long serialVersionUID = 0L;
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEvitaValue defaultValue = 12;</code>
      */
     public Builder clearDefaultValue() {
-      bitField0_ = (bitField0_ & ~0x00000800);
+      bitField0_ = (bitField0_ & ~0x00000100);
       defaultValue_ = null;
       if (defaultValueBuilder_ != null) {
         defaultValueBuilder_.dispose();
@@ -3215,7 +2859,7 @@ private static final long serialVersionUID = 0L;
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEvitaValue defaultValue = 12;</code>
      */
     public io.evitadb.externalApi.grpc.generated.GrpcEvitaValue.Builder getDefaultValueBuilder() {
-      bitField0_ |= 0x00000800;
+      bitField0_ |= 0x00000100;
       onChanged();
       return getDefaultValueFieldBuilder().getBuilder();
     }
@@ -3260,9 +2904,9 @@ private static final long serialVersionUID = 0L;
     private java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeUniquenessType> uniqueInScopes_ =
       java.util.Collections.emptyList();
     private void ensureUniqueInScopesIsMutable() {
-      if (!((bitField0_ & 0x00001000) != 0)) {
+      if (!((bitField0_ & 0x00000200) != 0)) {
         uniqueInScopes_ = new java.util.ArrayList<io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeUniquenessType>(uniqueInScopes_);
-        bitField0_ |= 0x00001000;
+        bitField0_ |= 0x00000200;
        }
     }
 
@@ -3467,7 +3111,7 @@ private static final long serialVersionUID = 0L;
     public Builder clearUniqueInScopes() {
       if (uniqueInScopesBuilder_ == null) {
         uniqueInScopes_ = java.util.Collections.emptyList();
-        bitField0_ = (bitField0_ & ~0x00001000);
+        bitField0_ = (bitField0_ & ~0x00000200);
         onChanged();
       } else {
         uniqueInScopesBuilder_.clear();
@@ -3579,7 +3223,7 @@ private static final long serialVersionUID = 0L;
         uniqueInScopesBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
             io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeUniquenessType, io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeUniquenessType.Builder, io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeUniquenessTypeOrBuilder>(
                 uniqueInScopes_,
-                ((bitField0_ & 0x00001000) != 0),
+                ((bitField0_ & 0x00000200) != 0),
                 getParentForChildren(),
                 isClean());
         uniqueInScopes_ = null;
@@ -3590,9 +3234,9 @@ private static final long serialVersionUID = 0L;
     private java.util.List<java.lang.Integer> filterableInScopes_ =
       java.util.Collections.emptyList();
     private void ensureFilterableInScopesIsMutable() {
-      if (!((bitField0_ & 0x00002000) != 0)) {
+      if (!((bitField0_ & 0x00000400) != 0)) {
         filterableInScopes_ = new java.util.ArrayList<java.lang.Integer>(filterableInScopes_);
-        bitField0_ |= 0x00002000;
+        bitField0_ |= 0x00000400;
       }
     }
     /**
@@ -3710,7 +3354,7 @@ private static final long serialVersionUID = 0L;
      */
     public Builder clearFilterableInScopes() {
       filterableInScopes_ = java.util.Collections.emptyList();
-      bitField0_ = (bitField0_ & ~0x00002000);
+      bitField0_ = (bitField0_ & ~0x00000400);
       onChanged();
       return this;
     }
@@ -3802,9 +3446,9 @@ private static final long serialVersionUID = 0L;
     private java.util.List<java.lang.Integer> sortableInScopes_ =
       java.util.Collections.emptyList();
     private void ensureSortableInScopesIsMutable() {
-      if (!((bitField0_ & 0x00004000) != 0)) {
+      if (!((bitField0_ & 0x00000800) != 0)) {
         sortableInScopes_ = new java.util.ArrayList<java.lang.Integer>(sortableInScopes_);
-        bitField0_ |= 0x00004000;
+        bitField0_ |= 0x00000800;
       }
     }
     /**
@@ -3922,7 +3566,7 @@ private static final long serialVersionUID = 0L;
      */
     public Builder clearSortableInScopes() {
       sortableInScopes_ = java.util.Collections.emptyList();
-      bitField0_ = (bitField0_ & ~0x00004000);
+      bitField0_ = (bitField0_ & ~0x00000800);
       onChanged();
       return this;
     }
@@ -4034,7 +3678,7 @@ private static final long serialVersionUID = 0L;
      */
     public Builder setConflictResolutionOverrideValue(int value) {
       conflictResolutionOverride_ = value;
-      bitField0_ |= 0x00008000;
+      bitField0_ |= 0x00001000;
       onChanged();
       return this;
     }
@@ -4064,7 +3708,7 @@ private static final long serialVersionUID = 0L;
       if (value == null) {
         throw new NullPointerException();
       }
-      bitField0_ |= 0x00008000;
+      bitField0_ |= 0x00001000;
       conflictResolutionOverride_ = value.getNumber();
       onChanged();
       return this;
@@ -4078,7 +3722,7 @@ private static final long serialVersionUID = 0L;
      * @return This builder for chaining.
      */
     public Builder clearConflictResolutionOverride() {
-      bitField0_ = (bitField0_ & ~0x00008000);
+      bitField0_ = (bitField0_ & ~0x00001000);
       conflictResolutionOverride_ = 0;
       onChanged();
       return this;
@@ -4087,9 +3731,9 @@ private static final long serialVersionUID = 0L;
     private java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators> acceleratorsInScopes_ =
       java.util.Collections.emptyList();
     private void ensureAcceleratorsInScopesIsMutable() {
-      if (!((bitField0_ & 0x00010000) != 0)) {
+      if (!((bitField0_ & 0x00002000) != 0)) {
         acceleratorsInScopes_ = new java.util.ArrayList<io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators>(acceleratorsInScopes_);
-        bitField0_ |= 0x00010000;
+        bitField0_ |= 0x00002000;
        }
     }
 
@@ -4305,7 +3949,7 @@ private static final long serialVersionUID = 0L;
     public Builder clearAcceleratorsInScopes() {
       if (acceleratorsInScopesBuilder_ == null) {
         acceleratorsInScopes_ = java.util.Collections.emptyList();
-        bitField0_ = (bitField0_ & ~0x00010000);
+        bitField0_ = (bitField0_ & ~0x00002000);
         onChanged();
       } else {
         acceleratorsInScopesBuilder_.clear();
@@ -4424,7 +4068,7 @@ private static final long serialVersionUID = 0L;
         acceleratorsInScopesBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
             io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators, io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAccelerators.Builder, io.evitadb.externalApi.grpc.generated.GrpcScopedAttributeFilterAcceleratorsOrBuilder>(
                 acceleratorsInScopes_,
-                ((bitField0_ & 0x00010000) != 0),
+                ((bitField0_ & 0x00002000) != 0),
                 getParentForChildren(),
                 isClean());
         acceleratorsInScopes_ = null;
@@ -4435,9 +4079,9 @@ private static final long serialVersionUID = 0L;
     private java.util.List<io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep> normalization_ =
       java.util.Collections.emptyList();
     private void ensureNormalizationIsMutable() {
-      if (!((bitField0_ & 0x00020000) != 0)) {
+      if (!((bitField0_ & 0x00004000) != 0)) {
         normalization_ = new java.util.ArrayList<io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep>(normalization_);
-        bitField0_ |= 0x00020000;
+        bitField0_ |= 0x00004000;
        }
     }
 
@@ -4653,7 +4297,7 @@ private static final long serialVersionUID = 0L;
     public Builder clearNormalization() {
       if (normalizationBuilder_ == null) {
         normalization_ = java.util.Collections.emptyList();
-        bitField0_ = (bitField0_ & ~0x00020000);
+        bitField0_ = (bitField0_ & ~0x00004000);
         onChanged();
       } else {
         normalizationBuilder_.clear();
@@ -4772,7 +4416,7 @@ private static final long serialVersionUID = 0L;
         normalizationBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
             io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep, io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.Builder, io.evitadb.externalApi.grpc.generated.GrpcAnalysisStepOrBuilder>(
                 normalization_,
-                ((bitField0_ & 0x00020000) != 0),
+                ((bitField0_ & 0x00004000) != 0),
                 getParentForChildren(),
                 isClean());
         normalization_ = null;
@@ -4783,9 +4427,9 @@ private static final long serialVersionUID = 0L;
     private java.util.List<java.lang.Integer> searchableInScopes_ =
       java.util.Collections.emptyList();
     private void ensureSearchableInScopesIsMutable() {
-      if (!((bitField0_ & 0x00040000) != 0)) {
+      if (!((bitField0_ & 0x00008000) != 0)) {
         searchableInScopes_ = new java.util.ArrayList<java.lang.Integer>(searchableInScopes_);
-        bitField0_ |= 0x00040000;
+        bitField0_ |= 0x00008000;
       }
     }
     /**
@@ -4889,7 +4533,7 @@ private static final long serialVersionUID = 0L;
      */
     public Builder clearSearchableInScopes() {
       searchableInScopes_ = java.util.Collections.emptyList();
-      bitField0_ = (bitField0_ & ~0x00040000);
+      bitField0_ = (bitField0_ & ~0x00008000);
       onChanged();
       return this;
     }
@@ -4980,7 +4624,7 @@ private static final long serialVersionUID = 0L;
      * @return Whether the analyzer field is set.
      */
     public boolean hasAnalyzer() {
-      return ((bitField0_ & 0x00080000) != 0);
+      return ((bitField0_ & 0x00010000) != 0);
     }
     /**
      * <pre>
@@ -5013,7 +4657,7 @@ private static final long serialVersionUID = 0L;
       } else {
         analyzerBuilder_.setMessage(value);
       }
-      bitField0_ |= 0x00080000;
+      bitField0_ |= 0x00010000;
       onChanged();
       return this;
     }
@@ -5031,7 +4675,7 @@ private static final long serialVersionUID = 0L;
       } else {
         analyzerBuilder_.setMessage(builderForValue.build());
       }
-      bitField0_ |= 0x00080000;
+      bitField0_ |= 0x00010000;
       onChanged();
       return this;
     }
@@ -5044,7 +4688,7 @@ private static final long serialVersionUID = 0L;
      */
     public Builder mergeAnalyzer(com.google.protobuf.StringValue value) {
       if (analyzerBuilder_ == null) {
-        if (((bitField0_ & 0x00080000) != 0) &&
+        if (((bitField0_ & 0x00010000) != 0) &&
           analyzer_ != null &&
           analyzer_ != com.google.protobuf.StringValue.getDefaultInstance()) {
           getAnalyzerBuilder().mergeFrom(value);
@@ -5055,7 +4699,7 @@ private static final long serialVersionUID = 0L;
         analyzerBuilder_.mergeFrom(value);
       }
       if (analyzer_ != null) {
-        bitField0_ |= 0x00080000;
+        bitField0_ |= 0x00010000;
         onChanged();
       }
       return this;
@@ -5068,7 +4712,7 @@ private static final long serialVersionUID = 0L;
      * <code>.google.protobuf.StringValue analyzer = 20;</code>
      */
     public Builder clearAnalyzer() {
-      bitField0_ = (bitField0_ & ~0x00080000);
+      bitField0_ = (bitField0_ & ~0x00010000);
       analyzer_ = null;
       if (analyzerBuilder_ != null) {
         analyzerBuilder_.dispose();
@@ -5085,7 +4729,7 @@ private static final long serialVersionUID = 0L;
      * <code>.google.protobuf.StringValue analyzer = 20;</code>
      */
     public com.google.protobuf.StringValue.Builder getAnalyzerBuilder() {
-      bitField0_ |= 0x00080000;
+      bitField0_ |= 0x00010000;
       onChanged();
       return getAnalyzerFieldBuilder().getBuilder();
     }
@@ -5137,7 +4781,7 @@ private static final long serialVersionUID = 0L;
      * @return Whether the lengthPivot field is set.
      */
     public boolean hasLengthPivot() {
-      return ((bitField0_ & 0x00100000) != 0);
+      return ((bitField0_ & 0x00020000) != 0);
     }
     /**
      * <pre>
@@ -5170,7 +4814,7 @@ private static final long serialVersionUID = 0L;
       } else {
         lengthPivotBuilder_.setMessage(value);
       }
-      bitField0_ |= 0x00100000;
+      bitField0_ |= 0x00020000;
       onChanged();
       return this;
     }
@@ -5188,7 +4832,7 @@ private static final long serialVersionUID = 0L;
       } else {
         lengthPivotBuilder_.setMessage(builderForValue.build());
       }
-      bitField0_ |= 0x00100000;
+      bitField0_ |= 0x00020000;
       onChanged();
       return this;
     }
@@ -5201,7 +4845,7 @@ private static final long serialVersionUID = 0L;
      */
     public Builder mergeLengthPivot(com.google.protobuf.Int32Value value) {
       if (lengthPivotBuilder_ == null) {
-        if (((bitField0_ & 0x00100000) != 0) &&
+        if (((bitField0_ & 0x00020000) != 0) &&
           lengthPivot_ != null &&
           lengthPivot_ != com.google.protobuf.Int32Value.getDefaultInstance()) {
           getLengthPivotBuilder().mergeFrom(value);
@@ -5212,7 +4856,7 @@ private static final long serialVersionUID = 0L;
         lengthPivotBuilder_.mergeFrom(value);
       }
       if (lengthPivot_ != null) {
-        bitField0_ |= 0x00100000;
+        bitField0_ |= 0x00020000;
         onChanged();
       }
       return this;
@@ -5225,7 +4869,7 @@ private static final long serialVersionUID = 0L;
      * <code>.google.protobuf.Int32Value lengthPivot = 21;</code>
      */
     public Builder clearLengthPivot() {
-      bitField0_ = (bitField0_ & ~0x00100000);
+      bitField0_ = (bitField0_ & ~0x00020000);
       lengthPivot_ = null;
       if (lengthPivotBuilder_ != null) {
         lengthPivotBuilder_.dispose();
@@ -5242,7 +4886,7 @@ private static final long serialVersionUID = 0L;
      * <code>.google.protobuf.Int32Value lengthPivot = 21;</code>
      */
     public com.google.protobuf.Int32Value.Builder getLengthPivotBuilder() {
-      bitField0_ |= 0x00100000;
+      bitField0_ |= 0x00020000;
       onChanged();
       return getLengthPivotFieldBuilder().getBuilder();
     }
@@ -5294,7 +4938,7 @@ private static final long serialVersionUID = 0L;
      * @return Whether the searchWeight field is set.
      */
     public boolean hasSearchWeight() {
-      return ((bitField0_ & 0x00200000) != 0);
+      return ((bitField0_ & 0x00040000) != 0);
     }
     /**
      * <pre>
@@ -5327,7 +4971,7 @@ private static final long serialVersionUID = 0L;
       } else {
         searchWeightBuilder_.setMessage(value);
       }
-      bitField0_ |= 0x00200000;
+      bitField0_ |= 0x00040000;
       onChanged();
       return this;
     }
@@ -5345,7 +4989,7 @@ private static final long serialVersionUID = 0L;
       } else {
         searchWeightBuilder_.setMessage(builderForValue.build());
       }
-      bitField0_ |= 0x00200000;
+      bitField0_ |= 0x00040000;
       onChanged();
       return this;
     }
@@ -5358,7 +5002,7 @@ private static final long serialVersionUID = 0L;
      */
     public Builder mergeSearchWeight(io.evitadb.externalApi.grpc.generated.GrpcBigDecimal value) {
       if (searchWeightBuilder_ == null) {
-        if (((bitField0_ & 0x00200000) != 0) &&
+        if (((bitField0_ & 0x00040000) != 0) &&
           searchWeight_ != null &&
           searchWeight_ != io.evitadb.externalApi.grpc.generated.GrpcBigDecimal.getDefaultInstance()) {
           getSearchWeightBuilder().mergeFrom(value);
@@ -5369,7 +5013,7 @@ private static final long serialVersionUID = 0L;
         searchWeightBuilder_.mergeFrom(value);
       }
       if (searchWeight_ != null) {
-        bitField0_ |= 0x00200000;
+        bitField0_ |= 0x00040000;
         onChanged();
       }
       return this;
@@ -5382,7 +5026,7 @@ private static final long serialVersionUID = 0L;
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal searchWeight = 22;</code>
      */
     public Builder clearSearchWeight() {
-      bitField0_ = (bitField0_ & ~0x00200000);
+      bitField0_ = (bitField0_ & ~0x00040000);
       searchWeight_ = null;
       if (searchWeightBuilder_ != null) {
         searchWeightBuilder_.dispose();
@@ -5399,7 +5043,7 @@ private static final long serialVersionUID = 0L;
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal searchWeight = 22;</code>
      */
     public io.evitadb.externalApi.grpc.generated.GrpcBigDecimal.Builder getSearchWeightBuilder() {
-      bitField0_ |= 0x00200000;
+      bitField0_ |= 0x00040000;
       onChanged();
       return getSearchWeightFieldBuilder().getBuilder();
     }

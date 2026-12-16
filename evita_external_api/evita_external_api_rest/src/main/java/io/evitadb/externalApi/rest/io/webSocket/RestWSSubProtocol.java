@@ -25,11 +25,15 @@ package io.evitadb.externalApi.rest.io.webSocket;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.linecorp.armeria.common.stream.StreamMessage;
 import com.linecorp.armeria.common.websocket.WebSocketCloseStatus;
 import com.linecorp.armeria.common.websocket.WebSocketWriter;
 import com.linecorp.armeria.server.ServiceRequestContext;
+import io.evitadb.exception.EvitaError;
+import io.evitadb.exception.EvitaInternalError;
+import io.evitadb.externalApi.http.EventLoopSubscriber;
+import io.evitadb.externalApi.rest.RestProvider;
 import io.evitadb.externalApi.rest.io.RestHandlingContext;
+import io.evitadb.utils.ExceptionUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.reactivestreams.Publisher;
 
@@ -39,11 +43,11 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
-import static com.linecorp.armeria.internal.common.websocket.WebSocketUtil.maybeTruncate;
+import static io.evitadb.externalApi.http.WebSocketHandler.privateUseCloseStatus;
 
 /**
- * Handles the graphql-ws sub protocol within a web socket.
- * Handles potentially multiple subscriptions through the same web socket.
+ * Handles the REST-over-WebSocket protocol (`rest-transport-ws`), derived from GraphQL over WebSocket.
+ * A socket can carry multiple subscriptions.
  *
  * Note: Inspired by Armeria's GraphQL WebSocket implementation
  */
@@ -51,6 +55,10 @@ import static com.linecorp.armeria.internal.common.websocket.WebSocketUtil.maybe
 class RestWSSubProtocol<CTX extends RestHandlingContext> {
 
     private final HashMap<String, ExecutionResultSubscriber> graphqlSubscriptions = new HashMap<>();
+
+	/** Public fallback that keeps internal failure details on the server. */
+	private static final String UNEXPECTED_ERROR_MESSAGE =
+		"Unexpected internal Evita " + RestProvider.CODE + " error occurred.";
 
     private static final TypeReference<Map<String, Object>> JSON_MAP = new TypeReference<>() {};
 
@@ -71,14 +79,15 @@ class RestWSSubProtocol<CTX extends RestHandlingContext> {
     }
 
     /**
-     * Called when a binary frame is received. Binary frames are not supported by the graphql-ws protocol.
+	 * Cancels active REST operations and closes the socket when a binary frame arrives.
      */
     public void handleBinary(WebSocketWriter out) {
+		cancel();
         out.close(WebSocketCloseStatus.INVALID_MESSAGE_TYPE, "Binary frames are not supported");
     }
 
     /**
-     * Receives an event and returns a response if one should be sent.
+	 * Processes a text event and writes any response to `out`.
      */
     public void handleText(String event, WebSocketWriter out) {
         if (!out.isOpen()) {
@@ -97,7 +106,7 @@ class RestWSSubProtocol<CTX extends RestHandlingContext> {
                 case "connection_init":
                     if (this.connectionInitiated) {
                         // Already initiated, that's an error
-                        throw new RestWebSocketCloseException(4429, "Already initiated");
+						throw new RestWebSocketCloseException(4429, "Too many initialisation requests");
                     }
 	                this.connectionInitiated = true;
                     writeConnectionAck(out);
@@ -114,32 +123,15 @@ class RestWSSubProtocol<CTX extends RestHandlingContext> {
                         throw new RestWebSocketCloseException(4400, "id is required");
                     }
                     final Map<String, Object> payload = toMapFromJson(eventMap.get("payload"));
-                    try {
-                        if (this.graphqlSubscriptions.containsKey(id)) {
-                            // Subscription already exists
-                            throw new RestWebSocketCloseException(4409, "Already subscribed");
-                        }
+					if (this.graphqlSubscriptions.containsKey(id)) {
+						throw new RestWebSocketCloseException(4409, "Subscriber for " + id + " already exists");
+					}
 
-                        try {
-	                        final Publisher<?> publisher = this.restWebSocketExecutor.subscribe(payload);
-                            handleExecutionResult(out, id, publisher, null);
-                        } catch (Throwable e) {
-                            handleExecutionResult(out, id, null, e);
-                        }
-                    } catch (RestWebSocketCloseException e) {
-                        log.debug("Error handling subscription", e);
-                        // Also cancel subscription if present before closing websocket
-                        final ExecutionResultSubscriber s = this.graphqlSubscriptions.remove(id);
-                        if (s != null) {
-                            s.setCompleted();
-                        }
-                        out.close(e.getWebSocketCloseStatus());
-                    } catch (Exception e) {
-                        log.debug("Error handling subscription", e);
-                        // Unknown but possibly recoverable error
-                        writeError(out, id, e);
-                        return;
-                    }
+					try {
+						handleExecutionResult(out, id, this.restWebSocketExecutor.subscribe(payload));
+					} catch (Throwable e) {
+						writeError(out, id, e);
+					}
                     break;
                 case "complete":
                     ensureInitiated();
@@ -154,39 +146,29 @@ class RestWSSubProtocol<CTX extends RestHandlingContext> {
                     }
                     return;
                 default:
-                    final String reasonPhrase = maybeTruncate("Unknown event type: " + type);
-                    assert reasonPhrase != null;
-                    throw new RestWebSocketCloseException(4400, reasonPhrase);
+					throw new RestWebSocketCloseException(4400, "Unknown event type: " + type);
             }
         } catch (RestWebSocketCloseException e) {
             log.debug("Error while handling event", e);
+			cancel();
             out.close(e.getWebSocketCloseStatus());
         } catch (Exception e) {
-            log.debug("Error while handling event", e);
-            out.close(e);
+			log.error("Error while handling event", e);
+			cancel();
+			out.close(WebSocketCloseStatus.INTERNAL_SERVER_ERROR, UNEXPECTED_ERROR_MESSAGE);
         }
     }
 
-    private void handleExecutionResult(
-        @Nonnull WebSocketWriter out,
-        @Nonnull String id,
-        @Nullable Publisher<?> publisher,
-        @Nullable Throwable t
-    ) {
-        if (t != null) {
-            log.debug("Error handling subscription", t);
-            writeError(out, id, t);
-            return;
-        }
-
-        if (publisher == null) {
-            log.debug("ExecutionResult was null but no error was thrown");
-            writeError(out, id, new IllegalArgumentException("ExecutionResult was null"));
-            return;
-        }
-
-        final StreamMessage<?> streamMessage = StreamMessage.of(publisher);
-
+	/**
+	 * Registers the operation before attaching to a publisher that may finish immediately.
+	 *
+	 * @param out the client's socket
+	 * @param id the operation id
+	 * @param publisher the source of events
+	 */
+	private void handleExecutionResult(
+		@Nonnull WebSocketWriter out, @Nonnull String id, @Nonnull Publisher<?> publisher
+	) {
         final ExecutionResultSubscriber executionResultSubscriber =
                 new ExecutionResultSubscriber(id, new RestSubProtocol() {
                     boolean completed;
@@ -216,10 +198,10 @@ class RestWSSubProtocol<CTX extends RestHandlingContext> {
                         writeComplete(out, id);
 	                    RestWSSubProtocol.this.graphqlSubscriptions.remove(id);
                     }
-                });
+				}, out, this.serviceContext.eventLoop());
 
-	    this.graphqlSubscriptions.put(id, executionResultSubscriber);
-        streamMessage.subscribe(executionResultSubscriber, this.serviceContext.eventLoop());
+		this.graphqlSubscriptions.put(id, executionResultSubscriber);
+		EventLoopSubscriber.subscribe(publisher, executionResultSubscriber, this.serviceContext);
     }
 
     void cancel() {
@@ -277,7 +259,12 @@ class RestWSSubProtocol<CTX extends RestHandlingContext> {
     private <T> T parseJsonString(String content, TypeReference<T> typeReference)
             throws RestWebSocketCloseException {
         try {
-            return this.restHandlingContext.getObjectMapper().readValue(content, typeReference);
+			final T value = this.restHandlingContext.getObjectMapper().readValue(content, typeReference);
+			if (value == null) {
+				// the literal `null` is a valid JSON, but not a message
+				throw new RestWebSocketCloseException(4400, "Invalid message");
+			}
+			return value;
         } catch (JsonProcessingException e) {
             throw new RestWebSocketCloseException(4400, "Invalid JSON");
         }
@@ -294,6 +281,7 @@ class RestWSSubProtocol<CTX extends RestHandlingContext> {
     private void writeNext(WebSocketWriter out, String operationId, Object executionResult)
             throws JsonProcessingException {
         final Map<String, Object> payload = new HashMap<>();
+		payload.put("error", null);
         payload.put("data", this.restHandlingContext.getObjectMapper().convertValue(executionResult, Map.class));
 
         final Map<String, Object> response = Map.of(
@@ -306,13 +294,33 @@ class RestWSSubProtocol<CTX extends RestHandlingContext> {
         out.tryWrite(event);
     }
 
-    private void writeError(WebSocketWriter out, String operationId, Throwable t) {
+	/**
+	 * Logs the cause and sends the public evitaDB error message or a generic failure to the client.
+	 *
+	 * @param out the client socket
+	 * @param operationId the operation that failed
+	 * @param t the failure to report
+	 */
+	private void writeError(WebSocketWriter out, String operationId, Throwable t) {
+		final Throwable cause = ExceptionUtils.unwrapCompletionWrappers(t);
+		final String message;
+		if (cause instanceof EvitaError evitaError) {
+			if (cause instanceof EvitaInternalError) {
+				log.error("Error handling subscription", cause);
+			} else {
+				log.debug("Error handling subscription", cause);
+			}
+			message = evitaError.getPublicMessage();
+		} else {
+			log.error("Unexpected failure handling subscription", cause);
+			message = UNEXPECTED_ERROR_MESSAGE;
+		}
         final Map<String, Object> errorResponse = Map.of(
                 "type", "error",
                 "id", operationId,
                 "payload", Map.of(
 					"error", Map.of(
-						"message", new RestExecutionError(t.getMessage()).message()
+						"message", new RestExecutionError(message).message()
 					)
                 ));
         try {
@@ -320,8 +328,8 @@ class RestWSSubProtocol<CTX extends RestHandlingContext> {
             log.trace("ERROR: {}", event);
             out.tryWrite(event);
         } catch (JsonProcessingException e) {
-            log.warn("Error serializing error event", e);
-            out.close(e);
+			log.error("Error serializing error event", e);
+			out.close(WebSocketCloseStatus.INTERNAL_SERVER_ERROR, UNEXPECTED_ERROR_MESSAGE);
         }
     }
 
@@ -330,9 +338,9 @@ class RestWSSubProtocol<CTX extends RestHandlingContext> {
             final String json = serializeToJson(Map.of("type", "complete", "id", operationId));
             out.tryWrite(json);
         } catch (JsonProcessingException e) {
-            log.warn("Unexpected exception while serializing complete event. operationId: {}",
+			log.error("Unexpected exception while serializing complete event. operationId: {}",
                         operationId, e);
-            out.close(e);
+			out.close(WebSocketCloseStatus.INTERNAL_SERVER_ERROR, UNEXPECTED_ERROR_MESSAGE);
         }
     }
 
@@ -342,7 +350,7 @@ class RestWSSubProtocol<CTX extends RestHandlingContext> {
         private final WebSocketCloseStatus webSocketCloseStatus;
 
         RestWebSocketCloseException(int code, String reason) {
-	        this.webSocketCloseStatus = WebSocketCloseStatus.ofPrivateUse(code, reason);
+	        this.webSocketCloseStatus = privateUseCloseStatus(code, reason);
         }
 
         WebSocketCloseStatus getWebSocketCloseStatus() {

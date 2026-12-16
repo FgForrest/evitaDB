@@ -28,7 +28,10 @@ import io.evitadb.api.query.require.EntityFetchRequire;
 import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.core.query.QueryExecutionContext;
 import io.evitadb.core.query.algebra.Formula;
-import io.evitadb.core.query.algebra.NonCacheableFormula;
+import io.evitadb.core.query.algebra.identity.IdentityExempt;
+import io.evitadb.core.query.algebra.identity.IdentityRecord;
+import io.evitadb.core.query.algebra.identity.IdentityToken;
+import io.evitadb.core.query.algebra.identity.KeyAccumulator;
 import io.evitadb.core.query.algebra.base.AndFormula;
 import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
@@ -102,7 +105,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Tests {@link FulltextFormula} - its strict match set, the scores it hands out through {@link FulltextScoreAccessor},
- * its hash - and the delegation of that accessor through the prefetch wrappers {@link SelectionFormula} and
+ * its identity - and the delegation of that accessor through the prefetch wrappers {@link SelectionFormula} and
  * {@link EntityFilteringFormula}, without which relevance would silently stop ordering whenever the planner chose
  * prefetch.
  *
@@ -949,10 +952,10 @@ class FulltextFormulaTest {
 	@Nested
 	@DisplayName("Split-group coverage")
 	class SplitCoverage {
-		/** Structural identity must reuse operand hashes without visiting their coverage union. */
+		/** The opaque key is available without reading any postings. */
 		@Test
-		@DisplayName("Constructs and hashes split coverage without materializing its postings")
-		void shouldHashSplitGroupingWithoutReadingCoverage() {
+		@DisplayName("Constructs and keys split coverage without materializing its postings")
+		void shouldKeySplitGroupingWithoutReadingCoverage() {
 			final ReadCountingBitmap original = new ReadCountingBitmap(1);
 			final ReadCountingBitmap letters = new ReadCountingBitmap(2);
 			final ReadCountingBitmap common = new ReadCountingBitmap(
@@ -961,8 +964,6 @@ class FulltextFormulaTest {
 			final ExpandedTerm b = countedTerm("uhd", letters);
 			final ExpandedTerm c = countedTerm("7800", common);
 			final ExpandedTerm[][] words = {{a, b, c}};
-			// Prime only the existing operand hashes. No split coverage is involved in this ordinary formula.
-			new FulltextFormula(words, null, defaultScoringPolicy(), Map.of(), null).getHash();
 			original.resetReads();
 			letters.resetReads();
 			common.resetReads();
@@ -970,9 +971,10 @@ class FulltextFormulaTest {
 				words, new int[][]{{1, 2, 3}}, defaultScoringPolicy(), Map.of(), null);
 			final FulltextFormula reordered = new FulltextFormula(
 				new ExpandedTerm[][]{{a, c, b}}, new int[][]{{1, 2, 3}}, defaultScoringPolicy(), Map.of(), null);
-			assertEquals(first.getHash(), reordered.getHash());
-			assertNotEquals(first.getHash(), new FulltextFormula(words, new int[][]{{0, 2, 3}},
-				defaultScoringPolicy(), Map.of(), null).getHash());
+			assertTrue(first.getKey().isOpaque());
+			assertNotEquals(first.getKey(), reordered.getKey());
+			assertNotEquals(first.getKey(), new FulltextFormula(words, new int[][]{{0, 2, 3}},
+				defaultScoringPolicy(), Map.of(), null).getKey());
 			final int roaring = original.roaringReads + letters.roaringReads + common.roaringReads;
 			final int arrays = original.arrayReads + letters.arrayReads + common.arrayReads;
 			final int other = original.contentReads + letters.contentReads + common.contentReads;
@@ -981,6 +983,7 @@ class FulltextFormulaTest {
 			assertArrayEquals(new int[]{1, 2, 3}, rankedScores(first, new int[]{1, 2, 3}, 3).primaryKeys());
 			final int[] candidates = java.util.stream.IntStream.rangeClosed(1, 10000).toArray();
 			final Result ranked = rankedScores(first, candidates, 3);
+			assertSameScores(ranked, rankedScores(reordered, candidates, 3));
 			assertArrayEquals(new int[]{1, 2, 3}, ranked.primaryKeys());
 			assertEquals(2, (ranked.composites()[0] >>> 56) & 255);
 			assertEquals(2, (ranked.composites()[1] >>> 56) & 255);
@@ -1039,7 +1042,7 @@ class FulltextFormulaTest {
 					FulltextTermExactness.EXACT, 0, 1.0f);
 				default -> throw new IllegalArgumentException("Unknown score-source component");
 			};
-			assertNotEquals(query(token(original)).getHash(), query(token(changed)).getHash());
+			assertNotEquals(query(token(original)).getKey(), query(token(changed)).getKey());
 		}
 
 		/** Equal records cannot make opposite impact distributions interchangeable, including original-only groups. */
@@ -1057,7 +1060,7 @@ class FulltextFormulaTest {
 				defaultScoringPolicy(), Map.of(), null);
 			assertArrayEquals(new int[]{2, 1}, rankedScores(first, new int[]{1, 2}, 2).primaryKeys());
 			assertArrayEquals(new int[]{1, 2}, rankedScores(second, new int[]{1, 2}, 2).primaryKeys());
-			assertNotEquals(first.getHash(), second.getHash());
+			assertNotEquals(first.getKey(), second.getKey());
 		}
 	}
 
@@ -1078,57 +1081,73 @@ class FulltextFormulaTest {
 	class Contract {
 
 		@Test
-		@DisplayName("The formula is non-cacheable, so no flattened ancestor can drop its scores")
-		void shouldBeNonCacheable() {
-			assertInstanceOf(NonCacheableFormula.class, sampleQuery());
+		@DisplayName("A fulltext key is instance-local and propagates through an ancestor")
+		void shouldKeepFulltextScoringInstanceLocal() {
+			final FulltextFormula first = sampleQuery();
+			final FulltextFormula second = sampleQuery();
+
+			assertSame(first.getKey(), first.getKey());
+			assertTrue(first.getKey().isOpaque());
+			assertNotEquals(first.getKey(), second.getKey());
+			assertTrue(new AndFormula(first, new ConstantFormula(new ArrayBitmap(1, 2))).getKey().isQueryLocal());
 		}
 
 		@Test
-		@DisplayName("The hash does not depend on the order of tokens or of a token's terms")
-		void shouldHashIndependentlyOfOrder() {
+		@DisplayName("Token and term order preserve membership and scores")
+		void shouldScoreIndependentlyOfOrder() {
 			final ExpandedTerm a = term("a", 0, 1, 1, 2, 1);
 			final ExpandedTerm b = term("b", 1, 3, 1);
 			final ExpandedTerm c = term("c", 0, 2, 1, 3, 1);
 
-			assertEquals(
-				query(token(a, b), token(c)).getHash(),
-				query(token(c), token(b, a)).getHash()
+			final FulltextFormula first = query(token(a, b), token(c));
+			final FulltextFormula reordered = query(token(c), token(b, a));
+			assertArrayEquals(first.compute().getArray(), reordered.compute().getArray());
+			assertSameScores(
+				rankedScores(first, new int[]{1, 2, 3}, 3), rankedScores(reordered, new int[]{1, 2, 3}, 3)
 			);
 		}
 
 		@Test
-		@DisplayName("The hash changes with the postings and with the edit distance")
-		void shouldHashPostingsAndDistance() {
+		@DisplayName("Postings and edit distance affect membership and scores")
+		void shouldRespectPostingsAndDistance() {
 			final Bitmap postings = new ArrayBitmap(1, 2);
 			final ImpactView impacts = ImpactView.of(new byte[]{1, 1});
-			final long base = query(token(new ExpandedTerm(0, "a", postings, impacts, 0, FulltextTermExactness.EXACT, 0,
-				1.0f))).getHash();
-			assertNotEquals(base, query(token(new ExpandedTerm(0, "a", new ArrayBitmap(1, 3), impacts, 0,
-				FulltextTermExactness.EXACT, 0, 1.0f))).getHash());
-			assertNotEquals(base, query(token(new ExpandedTerm(0, "a", postings, impacts, 1,
-				FulltextTermExactness.FUZZY, 0, 1.0f))).getHash());
+			final FulltextFormula exact = query(token(new ExpandedTerm(0, "a", postings, impacts, 0,
+				FulltextTermExactness.EXACT, 0, 1f)));
+			final FulltextFormula other = query(token(new ExpandedTerm(0, "a", new ArrayBitmap(1, 3), impacts, 0,
+				FulltextTermExactness.EXACT, 0, 1f)));
+			final FulltextFormula fuzzy = query(token(new ExpandedTerm(0, "a", postings, impacts, 1,
+				FulltextTermExactness.FUZZY, 0, 1f)));
+			assertArrayEquals(new int[]{1, 2}, exact.compute().getArray());
+			assertArrayEquals(new int[]{1, 3}, other.compute().getArray());
+			assertNotEquals(
+				rankedScores(exact, new int[]{1}, 1).composites()[0],
+				rankedScores(fuzzy, new int[]{1}, 1).composites()[0]
+			);
 		}
 
 		@Test
-		@DisplayName("The hash changes with the matching class of a zero-distance term")
-		void shouldHashExactness() {
+		@DisplayName("Matching classes differ for exact and prefix expansions with zero edits")
+		void shouldRespectExactness() {
 			final Bitmap postings = new ArrayBitmap(1, 2);
 			final ImpactView impacts = ImpactView.of(new byte[]{1, 1});
 			final ExpandedTerm exact = new ExpandedTerm(0, "a", postings, impacts, 0, FulltextTermExactness.EXACT, 0,
-				1.0f);
+				1f);
 			final ExpandedTerm prefix = new ExpandedTerm(0, "a", postings, impacts, 0, FulltextTermExactness.PREFIX, 0,
-				1.0f);
-
-			assertNotEquals(query(token(exact)).getHash(), query(token(prefix)).getHash());
+				1f);
+			assertArrayEquals(new FulltextTermExactness[]{FulltextTermExactness.EXACT},
+				query(token(exact)).getWordClasses(1));
+			assertArrayEquals(new FulltextTermExactness[]{FulltextTermExactness.PREFIX},
+				query(token(prefix)).getWordClasses(1));
 		}
 
 		@Test
-		@DisplayName("Moving a term to another token changes the hash")
-		void shouldHashTheTokenGrouping() {
+		@DisplayName("Moving a term to another token requires matching both tokens")
+		void shouldRespectTokenGrouping() {
 			final ExpandedTerm a = term("a", 0, 1, 1);
 			final ExpandedTerm b = term("b", 0, 2, 1);
-
-			assertNotEquals(query(token(a, b)).getHash(), query(token(a), token(b)).getHash());
+			assertArrayEquals(new int[]{1, 2}, query(token(a, b)).compute().getArray());
+			assertTrue(query(token(a), token(b)).compute().isEmpty());
 		}
 
 		@Test
@@ -1653,7 +1672,28 @@ class FulltextFormulaTest {
 	/**
 	 * An alternative filter that must never be used - every test here exercises the delegate path.
 	 */
-	private static final class FailingFilter implements EntityToBitmapFilter {
+	static final class FailingFilter implements EntityToBitmapFilter {
+
+		private static final long CLASS_ID = -7919462745826970021L;
+
+		@Override
+		public long getClassId() {
+			return CLASS_ID;
+		}
+
+		@Nonnull
+		@Override
+		public IdentityRecord identity() {
+			return new Identity();
+		}
+
+		record Identity() implements IdentityRecord {
+			@Override
+			public long classId() {
+				return CLASS_ID;
+			}
+		}
+
 
 		@Nullable
 		@Override
@@ -1673,14 +1713,42 @@ class FulltextFormulaTest {
 	 * An alternative filter that is also a fulltext score source, either backed by a formula or providing none, and
 	 * records whether it was asked for scores.
 	 */
-	private static final class ScoringFilter implements EntityToBitmapFilter, FulltextScoreAccessor {
+	static final class ScoringFilter implements EntityToBitmapFilter, FulltextScoreAccessor {
+
+		private static final long CLASS_ID = 5371071953893858952L;
+
+		@Override
+		public long getClassId() {
+			return CLASS_ID;
+		}
+
+		@Nonnull
+		@Override
+		public IdentityRecord identity() {
+			return new Identity(IdentityToken.OPAQUE);
+		}
+
+		record Identity(@Nonnull IdentityToken filter) implements IdentityRecord {
+			@Override
+			public long classId() {
+				return CLASS_ID;
+			}
+
+			@Override
+			public void describeTo(@Nonnull KeyAccumulator accumulator) {
+				accumulator.add(this.filter);
+			}
+		}
+
 		/**
 		 * The formula the scores come from, or null when this source provides none.
 		 */
+		@IdentityExempt(IdentityExempt.Reason.DECOMPOSED)
 		@Nullable private final FulltextFormula source;
 		/**
 		 * Whether scores were requested.
 		 */
+		@IdentityExempt(IdentityExempt.Reason.STATE)
 		private boolean asked;
 
 		ScoringFilter(@Nullable FulltextFormula source) {

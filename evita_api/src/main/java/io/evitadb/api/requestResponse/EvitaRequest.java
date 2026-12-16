@@ -693,13 +693,6 @@ public class EvitaRequest {
 	}
 
 	/**
-	 * Returns true if query targets specific entity type.
-	 */
-	public boolean isEntityTypeRequested() {
-		return this.entityType != null;
-	}
-
-	/**
 	 * Returns type of the entity this query targets. Allows to choose
 	 * proper {@link EntityCollectionContract}.
 	 */
@@ -1056,23 +1049,23 @@ public class EvitaRequest {
 	 *
 	 * @return the price content mode requested for the main entities, {@link PriceContentMode#NONE} when the query
 	 *         fetches no prices at all
-	 * @throws EvitaInvalidUsageException when two content requirements of the same kind contradict each other
+	 * @throws EvitaInvalidUsageException when content requirements conflict or default accompanying lists are missing
 	 */
 	@Nonnull
 	public PriceContentMode getRequiresEntityPrices() {
 		if (this.entityPrices == null) {
 			final EntityFetch entityFetch = getEntityRequirement();
 			if (entityFetch == null) {
-				this.entityPrices = PriceContentMode.NONE;
 				this.additionalPriceLists = ArrayUtils.EMPTY_STRING_ARRAY;
 				this.accompanyingPrices = AccompanyingPrice.EMPTY_ARRAY;
+				this.entityPrices = PriceContentMode.NONE;
 			} else {
 				final Optional<PriceContent> priceContentRequirement =
 					ofNullable(QueryUtils.findConstraint(
 						entityFetch, PriceContent.class,
 						SeparateEntityContentRequireContainer.class
 					));
-				this.entityPrices = priceContentRequirement
+				final PriceContentMode fetchMode = priceContentRequirement
 					.map(PriceContent::getFetchMode)
 					.orElse(PriceContentMode.NONE);
 				final String[] theDefaultAccompaniedPriceLists =
@@ -1083,11 +1076,11 @@ public class EvitaRequest {
 						AccompanyingPriceContent.class,
 						SeparateEntityContentRequireContainer.class
 					);
+				final AccompanyingPrice[] accompanyingResult;
 				if (accompanyingPriceContents.isEmpty()) {
-					this.accompanyingPrices = AccompanyingPrice.EMPTY_ARRAY;
+					accompanyingResult = AccompanyingPrice.EMPTY_ARRAY;
 				} else {
-					final AccompanyingPrice[] accompanyingResult =
-						new AccompanyingPrice[accompanyingPriceContents.size()];
+					accompanyingResult = new AccompanyingPrice[accompanyingPriceContents.size()];
 					for (int i = 0; i < accompanyingPriceContents.size(); i++) {
 						final AccompanyingPriceContent apc = accompanyingPriceContents.get(i);
 						final String priceName =
@@ -1109,32 +1102,33 @@ public class EvitaRequest {
 							);
 						}
 					}
-					this.accompanyingPrices = accompanyingResult;
 				}
-				if (theDefaultAccompaniedPriceLists.length == 0 &&
-					this.accompanyingPrices.length == 0) {
-					this.additionalPriceLists = priceContentRequirement
-						.map(PriceContent::getAdditionalPriceListsToFetch)
-						.orElse(ArrayUtils.EMPTY_STRING_ARRAY);
+
+				final String[] additionalFromRequirement = priceContentRequirement
+					.map(PriceContent::getAdditionalPriceListsToFetch)
+					.orElse(ArrayUtils.EMPTY_STRING_ARRAY);
+				final String[] additionalResult;
+				if (theDefaultAccompaniedPriceLists.length == 0 && accompanyingResult.length == 0) {
+					additionalResult = additionalFromRequirement;
 				} else {
-					// default accompanying price lists are always fetched,
-					// so we can merge them with additional price lists
-					final String[] additionalFromRequirement = priceContentRequirement
-						.map(PriceContent::getAdditionalPriceListsToFetch)
-						.orElse(ArrayUtils.EMPTY_STRING_ARRAY);
+					// Default accompanying price lists are always fetched, so merge them with additional price lists.
 					int estimatedSize = theDefaultAccompaniedPriceLists.length + additionalFromRequirement.length;
-					for (final AccompanyingPrice ap : this.accompanyingPrices) {
+					for (final AccompanyingPrice ap : accompanyingResult) {
 						estimatedSize += ap.priceListPriority().length;
 					}
-					final LinkedHashSet<String> merged =
-						CollectionUtils.createLinkedHashSet(estimatedSize);
+					final LinkedHashSet<String> merged = CollectionUtils.createLinkedHashSet(estimatedSize);
 					Collections.addAll(merged, theDefaultAccompaniedPriceLists);
 					Collections.addAll(merged, additionalFromRequirement);
-					for (final AccompanyingPrice ap : this.accompanyingPrices) {
+					for (final AccompanyingPrice ap : accompanyingResult) {
 						Collections.addAll(merged, ap.priceListPriority());
 					}
-					this.additionalPriceLists = merged.toArray(String[]::new);
+					additionalResult = merged.toArray(String[]::new);
 				}
+
+				// Publish only after every requested price list has been validated.
+				this.additionalPriceLists = additionalResult;
+				this.accompanyingPrices = accompanyingResult;
+				this.entityPrices = fetchMode;
 			}
 		}
 		return this.entityPrices;
@@ -1453,7 +1447,7 @@ public class EvitaRequest {
 	 * is the same set as negating the group's own disjunction (`!(a || b)`). A constraint declared at one level is
 	 * consequently returned for the other one too, so that the engine reaches the same answer whichever level the
 	 * code path asking happens to be deciding. The equivalence holds while the *other* relation stays at its
-	 * system default; {@link io.evitadb.api.query.require.FacetCalculationRules} can break it, and a query that
+	 * system default; {@link FacetCalculationRules} can break it, and a query that
 	 * changes the defaults has to state the level it means.
 	 *
 	 * The three other relations are keyed by reference name **and** level, because for them the two levels are
@@ -1561,7 +1555,7 @@ public class EvitaRequest {
 
 	/**
 	 * Returns TRUE if requirement {@link QueryTelemetry} is present in the query **and** asks for the formula plan
-	 * via its {@link io.evitadb.api.query.require.QueryTelemetryPlan} child. Accessor method caches the found result
+	 * via its {@link QueryTelemetryPlan} child. Accessor method caches the found result
 	 * so that consecutive calls of this method are pretty fast.
 	 *
 	 * This is the single guard that keeps plan rendering off every query that did not ask for it - a plain

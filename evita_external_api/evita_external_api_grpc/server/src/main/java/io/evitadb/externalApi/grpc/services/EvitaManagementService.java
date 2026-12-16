@@ -252,6 +252,7 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 				final ReadinessState readinessState =
 					CatalogRoutingSettlement.resolveReadinessState(reportedReadiness, routingSettled);
 
+				@SuppressWarnings("deprecation")
 				final GrpcEvitaServerStatusResponse.Builder responseBuilder = GrpcEvitaServerStatusResponse
 					.newBuilder()
 					.setVersion(systemStatus.version())
@@ -692,7 +693,6 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 			);
 			return GrpcCatalogStatistics.newBuilder()
 				.setCatalogName(catalog.getName())
-				.setCorrupted(true)
 				.setUnusable(true)
 				.setReadOnly(false)
 				.setCatalogState(EvitaEnumConverter.toGrpcCatalogState(catalog.getCatalogState()))
@@ -1142,7 +1142,7 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 	}
 
 	/**
-	 * Returns list of reserved keywords from {@link io.evitadb.utils.ClassifierUtils}.
+	 * Returns list of reserved keywords from {@link ClassifierUtils}.
 	 *
 	 * @param request          the request for reserved keywords
 	 * @param responseObserver the observer for receiving the reserved keywords response

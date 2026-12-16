@@ -30,6 +30,8 @@ import com.esotericsoftware.kryo.io.Output;
 import com.esotericsoftware.kryo.serializers.ImmutableSerializer;
 import io.evitadb.dataType.Predecessor;
 
+import javax.annotation.Nullable;
+
 /**
  * This {@link Serializer} implementation reads/writes Predecessor type.
  *
@@ -50,6 +52,7 @@ public class PredecessorSerializer extends ImmutableSerializer<Predecessor> {
 		}
 	}
 
+	@Nullable
 	@Override
 	public Predecessor read (Kryo kryo, Input input, Class<? extends Predecessor> type) {
 		if (input.readBoolean()) {

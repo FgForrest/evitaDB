@@ -84,7 +84,7 @@ import javax.annotation.Nonnull;
  * ```
  *
  * @see WithScope
- * @see io.evitadb.dataType.Scope
+ * @see Scope
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2023
  */
 public interface WithScopeEditor extends WithScope {

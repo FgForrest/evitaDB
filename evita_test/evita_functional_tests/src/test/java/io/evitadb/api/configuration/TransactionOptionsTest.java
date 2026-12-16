@@ -289,23 +289,6 @@ class TransactionOptionsTest {
 
 		@Test
 		@DisplayName(
-			"should delegate deprecated flushFrequency to " +
-				"flushFrequencyInMillis"
-		)
-		@SuppressWarnings("deprecation")
-		void shouldDelegateDeprecatedFlushFrequency() {
-			final TransactionOptions options =
-				TransactionOptions.builder()
-					.flushFrequency(750L)
-					.build();
-
-			assertEquals(
-				750L, options.flushFrequencyInMillis()
-			);
-		}
-
-		@Test
-		@DisplayName(
 			"should set conflict resolution with granularity"
 		)
 		void shouldSetConflictResolutionWithGranularity() {

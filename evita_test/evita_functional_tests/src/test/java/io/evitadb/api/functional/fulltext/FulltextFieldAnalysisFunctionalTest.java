@@ -638,7 +638,8 @@ class FulltextFieldAnalysisFunctionalTest implements EvitaTestSupport {
 		});
 		final FulltextIndex before = index(this.evita, Locale.ENGLISH);
 		assertRanked(1, 2);
-		this.evita.updateCatalog(TEST_CATALOG, session -> { session.getEntitySchemaOrThrow(PRODUCT).openForWrite()
+		this.evita.updateCatalog(TEST_CATALOG, session -> {
+			session.getEntitySchemaOrThrowException(PRODUCT).openForWrite()
 			.withAttribute("title", String.class, a -> a.searchWeight(valueOf(0)))
 			.withAssociatedData("article", String.class, a -> a.searchWeight(valueOf(4))).updateVia(session); });
 		assertRanked(2, 1);
@@ -755,13 +756,13 @@ class FulltextFieldAnalysisFunctionalTest implements EvitaTestSupport {
 		final long articleFingerprint = before.getIndexFingerprint(articleId);
 		for (final BigDecimal weight : new BigDecimal[]{valueOf(2.5), BigDecimal.ZERO}) {
 			this.evita.updateCatalog(TEST_CATALOG, session -> {
-				session.getEntitySchemaOrThrow(PRODUCT).openForWrite()
+				session.getEntitySchemaOrThrowException(PRODUCT).openForWrite()
 					.withAttribute("title", String.class, a -> a.searchWeight(weight))
 					.withAssociatedData("article", String.class, a -> a.searchWeight(weight))
 					.updateVia(session);
 			});
 			this.evita.queryCatalog(TEST_CATALOG, session -> {
-				final EntitySchemaContract committed = session.getEntitySchemaOrThrow(PRODUCT);
+				final EntitySchemaContract committed = session.getEntitySchemaOrThrowException(PRODUCT);
 				assertEquals(weight, committed.getAttribute("title").orElseThrow().getSearchWeight());
 				assertEquals(weight, committed.getAssociatedData("article").orElseThrow().getSearchWeight());
 				return null;
@@ -782,7 +783,7 @@ class FulltextFieldAnalysisFunctionalTest implements EvitaTestSupport {
 			assertFalse(after.isFieldRetired(titleId));
 			assertFalse(after.isFieldRetired(articleId));
 			this.evita.queryCatalog(TEST_CATALOG, session -> {
-				final EntitySchemaContract committed = session.getEntitySchemaOrThrow(PRODUCT);
+				final EntitySchemaContract committed = session.getEntitySchemaOrThrowException(PRODUCT);
 				assertEquals(weight, committed.getAttribute("title").orElseThrow().getSearchWeight());
 				assertEquals(weight, committed.getAssociatedData("article").orElseThrow().getSearchWeight());
 				return null;

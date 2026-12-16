@@ -642,7 +642,7 @@ public class ExtraResultsJsonSerializer {
 	 * The requirement is what tells the entity serializer whether an ancestor arriving without a body is a bodyless
 	 * pointer standing in for a body that could not be materialized, or a plain primary key of a chain no body was
 	 * ever asked for; a node's ancestor axis is reported under
-	 * {@link io.evitadb.api.query.require.HierarchyParentsBehaviour#COMPLETE} and the two are indistinguishable in
+	 * {@link HierarchyParentsBehaviour#COMPLETE} and the two are indistinguishable in
 	 * the data itself.
 	 *
 	 * @param hierarchyConstraints the constraints the hierarchies were computed for, empty when the query carries none

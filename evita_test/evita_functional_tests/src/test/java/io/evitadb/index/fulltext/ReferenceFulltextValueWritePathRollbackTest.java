@@ -105,7 +105,7 @@ class ReferenceFulltextValueWritePathRollbackTest implements EvitaTestSupport {
 		}
 		if (retire) {
 			this.evita.updateCatalog(CATALOG, session -> {
-				session.getEntitySchemaOrThrow("product").openForWrite()
+				session.getEntitySchemaOrThrowException("product").openForWrite()
 				.withReferenceTo("categories", "category", Cardinality.ZERO_OR_MORE,
 					reference -> reference.indexedForFiltering().withAttribute("label", String.class,
 						attribute -> attribute.localized().nullable().searchable().lengthPivot(100)))

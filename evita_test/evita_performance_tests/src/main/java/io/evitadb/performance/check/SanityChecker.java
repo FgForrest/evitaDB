@@ -32,11 +32,14 @@ import io.evitadb.api.configuration.StorageOptions;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.require.EntityContentRequire;
 import io.evitadb.api.query.require.ExtraResultRequireConstraint;
+import io.evitadb.api.query.require.Require;
 import io.evitadb.api.query.visitor.FinderVisitor;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.core.Evita;
+import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.exception.StoredVersionNotSupportedException;
 import io.evitadb.store.query.QuerySerializationKryoConfigurer;
 import io.evitadb.store.shared.kryo.KryoFactory;
 import io.evitadb.test.EvitaTestSupport;
@@ -44,6 +47,7 @@ import io.evitadb.utils.Assert;
 import lombok.RequiredArgsConstructor;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
@@ -71,15 +75,13 @@ import java.util.stream.Stream;
  */
 public class SanityChecker implements EvitaTestSupport {
 	private static final int PRELOADED_QUERY_COUNT = 100_000;
-	/**
-	 * Guards query deserialization and stream state.
-	 */
-	private final ReentrantLock queryLock = new ReentrantLock();
+	private final ReentrantLock queryReadLock = new ReentrantLock();
 	private int queryLimit;
 	private int preloadedQueryCount;
 	private Kryo kryo;
 	private Input input;
 	private boolean finished;
+	@Nullable private EvitaInvalidUsageException corpusFormatFailure;
 	private int queriesFetched;
 
 	public static void main(String[] args) throws FileNotFoundException {
@@ -113,6 +115,9 @@ public class SanityChecker implements EvitaTestSupport {
 
 			countDownLatch.await();
 			statusWriter.interrupt();
+			if (this.corpusFormatFailure != null) {
+				throw this.corpusFormatFailure;
+			}
 
 			System.out.println("-".repeat(80));
 			System.out.println(" T O T A L   R E S U L T S :");
@@ -139,10 +144,7 @@ public class SanityChecker implements EvitaTestSupport {
 				.cache(
 					CacheOptions.builder()
 						.enabled(true)
-						.reevaluateEachSeconds(60)
-						.anteroomRecordCount(10_000)
 						.minimalComplexityThreshold(50_000)
-						.minimalUsageThreshold(5)
 						.cacheSizeInBytes(1_000_000_000L)
 						.build()
 				)
@@ -152,27 +154,17 @@ public class SanityChecker implements EvitaTestSupport {
 		return evita;
 	}
 
-	/**
-	 * Periodically prints aggregate worker statistics until interrupted.
-	 */
 	@RequiredArgsConstructor
 	private static class StatusWriter implements Runnable {
-		/**
-		 * Serializes status printing and the reporting interval.
-		 */
-		private final ReentrantLock statusLock = new ReentrantLock();
 		private final Statistics overallStatistics;
 
 		@Override
 		public void run() {
 			try {
 				while (true) {
-					this.statusLock.lock();
-					try {
+					synchronized (this) {
 						System.out.println(this.overallStatistics.toString());
 						Thread.sleep(10_000);
-					} finally {
-						this.statusLock.unlock();
 					}
 				}
 			} catch (InterruptedException e) {
@@ -202,7 +194,12 @@ public class SanityChecker implements EvitaTestSupport {
 						this.catalogName, session -> {
 							while (!this.preloadedQueries.isEmpty()) {
 								final Query theQuery = this.preloadedQueries.removeFirst();
-								final boolean pkOnly = FinderVisitor.findConstraints(theQuery.getRequire(), EntityContentRequire.class::isInstance, ExtraResultRequireConstraint.class::isInstance).isEmpty();
+								final Require require = theQuery.getRequire();
+								final boolean pkOnly = require == null || FinderVisitor.findConstraints(
+									require,
+									EntityContentRequire.class::isInstance,
+									ExtraResultRequireConstraint.class::isInstance
+								).isEmpty();
 								final long start = System.nanoTime();
 								if (pkOnly) {
 									final EvitaResponse<EntityReference> response = session.query(theQuery, EntityReference.class);
@@ -236,14 +233,19 @@ public class SanityChecker implements EvitaTestSupport {
 	}
 
 	/**
-	 * Reads the next batch of queries from the shared input.
+	 * Reads the next batch of queries for a worker. When the corpus predates the versioned query format, the failure
+	 * is not thrown on the worker thread: it is kept in `corpusFormatFailure`, the reader is marked finished and the
+	 * input closed, so every worker drains to an empty batch and `execute` rethrows the failure on the main thread
+	 * once all workers have finished.
 	 *
-	 * @return the next batch, empty once the input or query limit is exhausted
+	 * @return the batch read; empty once the corpus is exhausted, the query limit is reached or the corpus is
+	 * unreadable
 	 */
+	@Nonnull
 	private Deque<Query> fetchNewQueries() {
-		this.queryLock.lock();
+		final LinkedList<Query> fetchedQueries = new LinkedList<>();
+		this.queryReadLock.lock();
 		try {
-			final LinkedList<Query> fetchedQueries = new LinkedList<>();
 			if (!this.finished) {
 				for (int i = 0; i < this.preloadedQueryCount && this.queriesFetched++ < this.queryLimit; i++) {
 					if (!this.input.canReadInt()) {
@@ -254,10 +256,17 @@ public class SanityChecker implements EvitaTestSupport {
 					fetchedQueries.add(this.kryo.readObject(this.input, Query.class));
 				}
 			}
-			return fetchedQueries;
+		} catch (StoredVersionNotSupportedException ex) {
+			this.corpusFormatFailure = new EvitaInvalidUsageException(
+				"The queries.kryo corpus predates the versioned query format and must be regenerated.", ex
+			);
+			this.finished = true;
+			fetchedQueries.clear();
+			this.input.close();
 		} finally {
-			this.queryLock.unlock();
+			this.queryReadLock.unlock();
 		}
+		return fetchedQueries;
 	}
 
 }

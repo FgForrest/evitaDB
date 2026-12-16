@@ -82,7 +82,7 @@ public class ByteCoercing implements Coercing<Byte, Integer> {
         @Nonnull Locale locale
     ) throws CoercingParseLiteralException {
         if (!(input instanceof IntValue intValue)) {
-            throw new CoercingParseValueException("Byte input value is not a integer.");
+			throw new CoercingParseLiteralException("Byte input value must be an integer.");
         }
         try {
             return intValue.getValue().byteValueExact();

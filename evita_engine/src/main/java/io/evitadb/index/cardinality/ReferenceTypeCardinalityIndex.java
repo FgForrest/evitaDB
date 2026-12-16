@@ -248,7 +248,7 @@ public class ReferenceTypeCardinalityIndex
 	 * Reconstructs the index from a previously-persisted SINGLE-shape state: the composed-key → cardinality count map is
 	 * replayed into a fresh bucket tree (insert order is arbitrary; the UNIQUE tree handles it) and the companion
 	 * `referencedEntityPrimaryKey → reduced-index-PK bitmap` map is re-wrapped. Used by the SINGLE reload path in
-	 * {@link io.evitadb.index.component.loader.ReferenceTypeCardinalityLoader} and by `Migration_2025_6`.
+	 * {@link io.evitadb.index.component.loader.ReferenceTypeCardinalityLoader}.
 	 *
 	 * @param cardinalities         the persisted composed-key → cardinality count map
 	 * @param referencedPrimaryKeys the persisted `referencedEntityPrimaryKey → reduced-index-PK bitmap` companion map
@@ -501,6 +501,23 @@ public class ReferenceTypeCardinalityIndex
 		return ofNullable(this.referencedPrimaryKeysIndex.get(referencedEntityPrimaryKey))
 			.map(TransactionalBitmap::getArray)
 			.orElse(ArrayUtils.EMPTY_INT_ARRAY);
+	}
+
+	/**
+	 * Iterates a target's advertised partition primary keys in the current transaction view, without the `int[]`
+	 * copy {@link #getAllReferenceIndexes(int)} makes.
+	 *
+	 * The iterator is a view over the target's bitmap, not a copy, so the index must not be mutated while it is
+	 * consumed. Its `nextInt()` throws `NoSuchElementException` past the last key.
+	 *
+	 * @param referencedEntityPrimaryKey the primary key of the referenced entity
+	 * @return the partition primary key iterator, empty when the target has no advertisements
+	 */
+	@Nonnull
+	public OfInt getReferenceIndexPrimaryKeyIterator(int referencedEntityPrimaryKey) {
+		final TransactionalBitmap partitionPrimaryKeys =
+			this.referencedPrimaryKeysIndex.get(referencedEntityPrimaryKey);
+		return partitionPrimaryKeys == null ? EmptyBitmap.INSTANCE.iterator() : partitionPrimaryKeys.iterator();
 	}
 
 	/**

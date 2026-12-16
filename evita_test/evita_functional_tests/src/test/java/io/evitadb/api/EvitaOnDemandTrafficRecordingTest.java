@@ -345,12 +345,10 @@ public class EvitaOnDemandTrafficRecordingTest implements EvitaTestSupport {
 		final String[] fileNames = listAndVerifyFilesInArchive(fileForFetch);
 
 		assertTrue(fileForFetch.totalSizeInBytes() > 8000);
-		// the chunk file size of 32 kB combined with the deterministic traffic produced by
-		// `generateSomeTraffic()` lands close to the 3↔4 chunk boundary; sub-millisecond timing
-		// jitter (encoded in `now` and `duration` of every record via Kryo varint) shifts the
-		// chunk-3 close point by one session, so accept either count
+		// The seeded traffic fills four 32 kB chunks and nearly fills a fifth. Timing jitter in the
+		// Kryo varints for `now` and `duration` can shift a boundary by one session, leaving a sixth chunk.
 		final long chunkCount = Arrays.stream(fileNames).filter(name -> name.startsWith("traffic_recording_")).count();
-		assertTrue(chunkCount == 3 || chunkCount == 4, "Expected 3 or 4 traffic recording chunks, got " + chunkCount);
+		assertTrue(chunkCount == 5 || chunkCount == 6, "Expected 5 or 6 traffic recording chunks, got " + chunkCount);
 		assertEquals(1, Arrays.stream(fileNames).filter(name -> name.equals("metadata.txt")).count());
 	}
 
@@ -383,13 +381,14 @@ public class EvitaOnDemandTrafficRecordingTest implements EvitaTestSupport {
 
 	@Test
 	void manualTrafficRecordingStartAndAutomaticStopWhenFileSizeIsReached() throws IOException {
+		final long exportFileSizeLimit = 4_000L;
 		final ServerTask<TrafficRecordingSettings, FileForFetch> recordingTask = this.evita.updateCatalog(
 			TEST_CATALOG,
 			session -> {
 				final EvitaInternalSessionContract internalSession = (EvitaInternalSessionContract) session;
 				// start recording
 				return internalSession.startRecording(
-					100, true, null, 4000L, 32_000L
+					100, true, null, exportFileSizeLimit, 32_000L
 				);
 			}
 		);
@@ -411,12 +410,25 @@ public class EvitaOnDemandTrafficRecordingTest implements EvitaTestSupport {
 		// list files in the ZIP archive
 		final String[] fileNames = listAndVerifyFilesInArchive(fileForFetch);
 
+		// The size check sees flushed ZIP bytes. Flushing the first closed entry trips the limit in this fixture.
+		// The largest measured compressed chunk fits in 5,000 bytes.
+		final long compressedChunkBudget = 5_000L;
+		final long firstChunkOvershoot = compressedChunkBudget - exportFileSizeLimit;
+		// The ring buffer drain can add two more chunks. Allow one session to spill into its own entry,
+		// rounding the largest measured uncompressed session up to 4,200 bytes.
+		final long extraSessionBudget = 4_200L;
+		final long drainBudget = 2 * compressedChunkBudget + extraSessionBudget;
+		// Allow for the measured ZIP framing and metadata, plus the framing of one extra entry.
+		final long zipOverheadBudget = 1_000L;
+		final long maxZipSize = exportFileSizeLimit + firstChunkOvershoot + drainBudget + zipOverheadBudget;
+		final long zipSize = fileForFetch.totalSizeInBytes();
 		assertTrue(
-			// the size might be bigger because we flush entire sessions and deflater has its own 8KB buffer
-			fileForFetch.totalSizeInBytes() > 4000L && fileForFetch.totalSizeInBytes() < 4000L + 8192L,
-			"File size: " + fileForFetch.totalSizeInBytes()
+			zipSize > exportFileSizeLimit && zipSize <= maxZipSize,
+			"Expected ZIP size in (" + exportFileSizeLimit + ", " + maxZipSize + "], got " + zipSize
 		);
-		assertEquals(2, Arrays.stream(fileNames).filter(name -> name.startsWith("traffic_recording_")).count());
+		// The drain nearly fills the third chunk. A boundary shift of one session can open a fourth.
+		final long chunkCount = Arrays.stream(fileNames).filter(name -> name.startsWith("traffic_recording_")).count();
+		assertTrue(chunkCount == 3 || chunkCount == 4, "Expected 3 or 4 traffic recording chunks, got " + chunkCount);
 		assertEquals(1, Arrays.stream(fileNames).filter(name -> name.equals("metadata.txt")).count());
 	}
 
@@ -493,8 +505,6 @@ public class EvitaOnDemandTrafficRecordingTest implements EvitaTestSupport {
 
 	@Nonnull
 	private String[] listAndVerifyFilesInArchive(@Nonnull FileForFetch fileForFetch) throws IOException {
-		System.out.println("Verifying the content of the ZIP archive: " + fileForFetch);
-
 		final byte[] buffer = new byte[4_096];
 		final List<String> filesInZip = new ArrayList<>(16);
 		try (
@@ -506,7 +516,7 @@ public class EvitaOnDemandTrafficRecordingTest implements EvitaTestSupport {
 				filesInZip.add(nextEntry.getName());
 				if (nextEntry.getName().endsWith(".bin")) {
 					// extract the entry
-					final Path tempFile = Files.createTempFile("evitaTrafficRecordingTest", nextEntry.getName());
+					final Path tempFile = Files.createTempFile(this.paths.work(), "traffic-", nextEntry.getName());
 					try (final OutputStream outputStream = new BufferedOutputStream(
 						Files.newOutputStream(tempFile, StandardOpenOption.TRUNCATE_EXISTING), 4_096)) {
 						IOUtils.copy(zipInputStream, outputStream, buffer);
@@ -526,7 +536,6 @@ public class EvitaOnDemandTrafficRecordingTest implements EvitaTestSupport {
 						) {
 							final long count = recordings.count();
 							assertTrue(count > 0, "The file " + nextEntry.getName() + " contains no records.");
-							System.out.println(" - " + nextEntry.getName() + " contains " + count + " records.");
 						}
 					}
 				}

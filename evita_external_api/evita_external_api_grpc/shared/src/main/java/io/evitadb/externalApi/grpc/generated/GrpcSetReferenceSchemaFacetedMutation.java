@@ -29,7 +29,7 @@ package io.evitadb.externalApi.grpc.generated;
 
 /**
  * <pre>
- * Mutation is responsible for setting value to a `ReferenceSchema.faceted in `EntitySchema`.
+ * Sets the scopes in which the reference is faceted.
  * Mutation can be used for altering also the existing `ReferenceSchema` alone.
  * </pre>
  *
@@ -117,37 +117,13 @@ private static final long serialVersionUID = 0L;
     }
   }
 
-  public static final int FACETED_FIELD_NUMBER = 2;
-  private boolean faceted_ = false;
-  /**
-   * <pre>
-   * Whether the statistics data for this reference should be maintained and this allowing to get
-   * `referenceSummary` for this reference or use `facet_{reference name}_inSet`
-   * filtering query.
-   *
-   * Do not mark reference as faceted unless you want it among `FacetStatistics`. Each faceted reference
-   * occupies (memory/disk) space in the form of index.
-   * Reference that was marked as faceted is called Facet.
-   * Deprecated since 2024.12 - deprecated in favor of `facetedInScopes`
-   * </pre>
-   *
-   * <code>bool faceted = 2 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetReferenceSchemaFacetedMutation.faceted is deprecated.
-   *     See GrpcReferenceSchemaMutations.proto;l=297
-   * @return The faceted.
-   */
-  @java.lang.Override
-  @java.lang.Deprecated public boolean getFaceted() {
-    return faceted_;
-  }
-
   public static final int INHERITED_FIELD_NUMBER = 3;
   private boolean inherited_ = false;
   /**
    * <pre>
    * Set to true when the faceted property should be inherited from the original.
    * This property makes sense only for inherited reference attributes on reflected reference. For all other cases it
-   * must be left as false. When set to TRUE the value of `faceted` field is ignored.
+   * must be left as false. When true, `facetedInScopes` is ignored.
    * </pre>
    *
    * <code>bool inherited = 3;</code>
@@ -350,9 +326,6 @@ private static final long serialVersionUID = 0L;
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(name_)) {
       com.google.protobuf.GeneratedMessageV3.writeString(output, 1, name_);
     }
-    if (faceted_ != false) {
-      output.writeBool(2, faceted_);
-    }
     if (inherited_ != false) {
       output.writeBool(3, inherited_);
     }
@@ -377,10 +350,6 @@ private static final long serialVersionUID = 0L;
     size = 0;
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(name_)) {
       size += com.google.protobuf.GeneratedMessageV3.computeStringSize(1, name_);
-    }
-    if (faceted_ != false) {
-      size += com.google.protobuf.CodedOutputStream
-        .computeBoolSize(2, faceted_);
     }
     if (inherited_ != false) {
       size += com.google.protobuf.CodedOutputStream
@@ -419,8 +388,6 @@ private static final long serialVersionUID = 0L;
 
     if (!getName()
         .equals(other.getName())) return false;
-    if (getFaceted()
-        != other.getFaceted()) return false;
     if (getInherited()
         != other.getInherited()) return false;
     if (!facetedInScopes_.equals(other.facetedInScopes_)) return false;
@@ -439,9 +406,6 @@ private static final long serialVersionUID = 0L;
     hash = (19 * hash) + getDescriptor().hashCode();
     hash = (37 * hash) + NAME_FIELD_NUMBER;
     hash = (53 * hash) + getName().hashCode();
-    hash = (37 * hash) + FACETED_FIELD_NUMBER;
-    hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
-        getFaceted());
     hash = (37 * hash) + INHERITED_FIELD_NUMBER;
     hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
         getInherited());
@@ -552,7 +516,7 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Mutation is responsible for setting value to a `ReferenceSchema.faceted in `EntitySchema`.
+   * Sets the scopes in which the reference is faceted.
    * Mutation can be used for altering also the existing `ReferenceSchema` alone.
    * </pre>
    *
@@ -590,17 +554,16 @@ private static final long serialVersionUID = 0L;
       super.clear();
       bitField0_ = 0;
       name_ = "";
-      faceted_ = false;
       inherited_ = false;
       facetedInScopes_ = java.util.Collections.emptyList();
-      bitField0_ = (bitField0_ & ~0x00000008);
+      bitField0_ = (bitField0_ & ~0x00000004);
       if (facetedPartiallyBuilder_ == null) {
         facetedPartially_ = java.util.Collections.emptyList();
       } else {
         facetedPartially_ = null;
         facetedPartiallyBuilder_.clear();
       }
-      bitField0_ = (bitField0_ & ~0x00000010);
+      bitField0_ = (bitField0_ & ~0x00000008);
       return this;
     }
 
@@ -634,15 +597,15 @@ private static final long serialVersionUID = 0L;
     }
 
     private void buildPartialRepeatedFields(io.evitadb.externalApi.grpc.generated.GrpcSetReferenceSchemaFacetedMutation result) {
-      if (((bitField0_ & 0x00000008) != 0)) {
+      if (((bitField0_ & 0x00000004) != 0)) {
         facetedInScopes_ = java.util.Collections.unmodifiableList(facetedInScopes_);
-        bitField0_ = (bitField0_ & ~0x00000008);
+        bitField0_ = (bitField0_ & ~0x00000004);
       }
       result.facetedInScopes_ = facetedInScopes_;
       if (facetedPartiallyBuilder_ == null) {
-        if (((bitField0_ & 0x00000010) != 0)) {
+        if (((bitField0_ & 0x00000008) != 0)) {
           facetedPartially_ = java.util.Collections.unmodifiableList(facetedPartially_);
-          bitField0_ = (bitField0_ & ~0x00000010);
+          bitField0_ = (bitField0_ & ~0x00000008);
         }
         result.facetedPartially_ = facetedPartially_;
       } else {
@@ -656,9 +619,6 @@ private static final long serialVersionUID = 0L;
         result.name_ = name_;
       }
       if (((from_bitField0_ & 0x00000002) != 0)) {
-        result.faceted_ = faceted_;
-      }
-      if (((from_bitField0_ & 0x00000004) != 0)) {
         result.inherited_ = inherited_;
       }
     }
@@ -712,16 +672,13 @@ private static final long serialVersionUID = 0L;
         bitField0_ |= 0x00000001;
         onChanged();
       }
-      if (other.getFaceted() != false) {
-        setFaceted(other.getFaceted());
-      }
       if (other.getInherited() != false) {
         setInherited(other.getInherited());
       }
       if (!other.facetedInScopes_.isEmpty()) {
         if (facetedInScopes_.isEmpty()) {
           facetedInScopes_ = other.facetedInScopes_;
-          bitField0_ = (bitField0_ & ~0x00000008);
+          bitField0_ = (bitField0_ & ~0x00000004);
         } else {
           ensureFacetedInScopesIsMutable();
           facetedInScopes_.addAll(other.facetedInScopes_);
@@ -732,7 +689,7 @@ private static final long serialVersionUID = 0L;
         if (!other.facetedPartially_.isEmpty()) {
           if (facetedPartially_.isEmpty()) {
             facetedPartially_ = other.facetedPartially_;
-            bitField0_ = (bitField0_ & ~0x00000010);
+            bitField0_ = (bitField0_ & ~0x00000008);
           } else {
             ensureFacetedPartiallyIsMutable();
             facetedPartially_.addAll(other.facetedPartially_);
@@ -745,7 +702,7 @@ private static final long serialVersionUID = 0L;
             facetedPartiallyBuilder_.dispose();
             facetedPartiallyBuilder_ = null;
             facetedPartially_ = other.facetedPartially_;
-            bitField0_ = (bitField0_ & ~0x00000010);
+            bitField0_ = (bitField0_ & ~0x00000008);
             facetedPartiallyBuilder_ = 
               com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
                  getFacetedPartiallyFieldBuilder() : null;
@@ -785,14 +742,9 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00000001;
               break;
             } // case 10
-            case 16: {
-              faceted_ = input.readBool();
-              bitField0_ |= 0x00000002;
-              break;
-            } // case 16
             case 24: {
               inherited_ = input.readBool();
-              bitField0_ |= 0x00000004;
+              bitField0_ |= 0x00000002;
               break;
             } // case 24
             case 32: {
@@ -934,83 +886,12 @@ private static final long serialVersionUID = 0L;
       return this;
     }
 
-    private boolean faceted_ ;
-    /**
-     * <pre>
-     * Whether the statistics data for this reference should be maintained and this allowing to get
-     * `referenceSummary` for this reference or use `facet_{reference name}_inSet`
-     * filtering query.
-     *
-     * Do not mark reference as faceted unless you want it among `FacetStatistics`. Each faceted reference
-     * occupies (memory/disk) space in the form of index.
-     * Reference that was marked as faceted is called Facet.
-     * Deprecated since 2024.12 - deprecated in favor of `facetedInScopes`
-     * </pre>
-     *
-     * <code>bool faceted = 2 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetReferenceSchemaFacetedMutation.faceted is deprecated.
-     *     See GrpcReferenceSchemaMutations.proto;l=297
-     * @return The faceted.
-     */
-    @java.lang.Override
-    @java.lang.Deprecated public boolean getFaceted() {
-      return faceted_;
-    }
-    /**
-     * <pre>
-     * Whether the statistics data for this reference should be maintained and this allowing to get
-     * `referenceSummary` for this reference or use `facet_{reference name}_inSet`
-     * filtering query.
-     *
-     * Do not mark reference as faceted unless you want it among `FacetStatistics`. Each faceted reference
-     * occupies (memory/disk) space in the form of index.
-     * Reference that was marked as faceted is called Facet.
-     * Deprecated since 2024.12 - deprecated in favor of `facetedInScopes`
-     * </pre>
-     *
-     * <code>bool faceted = 2 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetReferenceSchemaFacetedMutation.faceted is deprecated.
-     *     See GrpcReferenceSchemaMutations.proto;l=297
-     * @param value The faceted to set.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder setFaceted(boolean value) {
-
-      faceted_ = value;
-      bitField0_ |= 0x00000002;
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * Whether the statistics data for this reference should be maintained and this allowing to get
-     * `referenceSummary` for this reference or use `facet_{reference name}_inSet`
-     * filtering query.
-     *
-     * Do not mark reference as faceted unless you want it among `FacetStatistics`. Each faceted reference
-     * occupies (memory/disk) space in the form of index.
-     * Reference that was marked as faceted is called Facet.
-     * Deprecated since 2024.12 - deprecated in favor of `facetedInScopes`
-     * </pre>
-     *
-     * <code>bool faceted = 2 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetReferenceSchemaFacetedMutation.faceted is deprecated.
-     *     See GrpcReferenceSchemaMutations.proto;l=297
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder clearFaceted() {
-      bitField0_ = (bitField0_ & ~0x00000002);
-      faceted_ = false;
-      onChanged();
-      return this;
-    }
-
     private boolean inherited_ ;
     /**
      * <pre>
      * Set to true when the faceted property should be inherited from the original.
      * This property makes sense only for inherited reference attributes on reflected reference. For all other cases it
-     * must be left as false. When set to TRUE the value of `faceted` field is ignored.
+     * must be left as false. When true, `facetedInScopes` is ignored.
      * </pre>
      *
      * <code>bool inherited = 3;</code>
@@ -1024,7 +905,7 @@ private static final long serialVersionUID = 0L;
      * <pre>
      * Set to true when the faceted property should be inherited from the original.
      * This property makes sense only for inherited reference attributes on reflected reference. For all other cases it
-     * must be left as false. When set to TRUE the value of `faceted` field is ignored.
+     * must be left as false. When true, `facetedInScopes` is ignored.
      * </pre>
      *
      * <code>bool inherited = 3;</code>
@@ -1034,7 +915,7 @@ private static final long serialVersionUID = 0L;
     public Builder setInherited(boolean value) {
 
       inherited_ = value;
-      bitField0_ |= 0x00000004;
+      bitField0_ |= 0x00000002;
       onChanged();
       return this;
     }
@@ -1042,14 +923,14 @@ private static final long serialVersionUID = 0L;
      * <pre>
      * Set to true when the faceted property should be inherited from the original.
      * This property makes sense only for inherited reference attributes on reflected reference. For all other cases it
-     * must be left as false. When set to TRUE the value of `faceted` field is ignored.
+     * must be left as false. When true, `facetedInScopes` is ignored.
      * </pre>
      *
      * <code>bool inherited = 3;</code>
      * @return This builder for chaining.
      */
     public Builder clearInherited() {
-      bitField0_ = (bitField0_ & ~0x00000004);
+      bitField0_ = (bitField0_ & ~0x00000002);
       inherited_ = false;
       onChanged();
       return this;
@@ -1058,9 +939,9 @@ private static final long serialVersionUID = 0L;
     private java.util.List<java.lang.Integer> facetedInScopes_ =
       java.util.Collections.emptyList();
     private void ensureFacetedInScopesIsMutable() {
-      if (!((bitField0_ & 0x00000008) != 0)) {
+      if (!((bitField0_ & 0x00000004) != 0)) {
         facetedInScopes_ = new java.util.ArrayList<java.lang.Integer>(facetedInScopes_);
-        bitField0_ |= 0x00000008;
+        bitField0_ |= 0x00000004;
       }
     }
     /**
@@ -1206,7 +1087,7 @@ private static final long serialVersionUID = 0L;
      */
     public Builder clearFacetedInScopes() {
       facetedInScopes_ = java.util.Collections.emptyList();
-      bitField0_ = (bitField0_ & ~0x00000008);
+      bitField0_ = (bitField0_ & ~0x00000004);
       onChanged();
       return this;
     }
@@ -1318,9 +1199,9 @@ private static final long serialVersionUID = 0L;
     private java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedFacetedPartially> facetedPartially_ =
       java.util.Collections.emptyList();
     private void ensureFacetedPartiallyIsMutable() {
-      if (!((bitField0_ & 0x00000010) != 0)) {
+      if (!((bitField0_ & 0x00000008) != 0)) {
         facetedPartially_ = new java.util.ArrayList<io.evitadb.externalApi.grpc.generated.GrpcScopedFacetedPartially>(facetedPartially_);
-        bitField0_ |= 0x00000010;
+        bitField0_ |= 0x00000008;
        }
     }
 
@@ -1525,7 +1406,7 @@ private static final long serialVersionUID = 0L;
     public Builder clearFacetedPartially() {
       if (facetedPartiallyBuilder_ == null) {
         facetedPartially_ = java.util.Collections.emptyList();
-        bitField0_ = (bitField0_ & ~0x00000010);
+        bitField0_ = (bitField0_ & ~0x00000008);
         onChanged();
       } else {
         facetedPartiallyBuilder_.clear();
@@ -1637,7 +1518,7 @@ private static final long serialVersionUID = 0L;
         facetedPartiallyBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
             io.evitadb.externalApi.grpc.generated.GrpcScopedFacetedPartially, io.evitadb.externalApi.grpc.generated.GrpcScopedFacetedPartially.Builder, io.evitadb.externalApi.grpc.generated.GrpcScopedFacetedPartiallyOrBuilder>(
                 facetedPartially_,
-                ((bitField0_ & 0x00000010) != 0),
+                ((bitField0_ & 0x00000008) != 0),
                 getParentForChildren(),
                 isClean());
         facetedPartially_ = null;

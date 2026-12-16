@@ -184,7 +184,7 @@ class NormalizationAfterWarmUpSchemaRefusalTest implements EvitaTestSupport {
 			});
 		}
 
-		/** Refusing the source can leave a reflected collection rebound before the source itself exchanges. */
+		/** A normalization refusal after planning a dependent rebind reloads the published schema. */
 		@Test
 		@DisplayName("should reload the published schema after refusing a prospective reflected reference")
 		void shouldDeactivateAfterReflectedRebinding() {

@@ -47,7 +47,6 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.entity.EntityStorag
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serializable;
-import java.util.OptionalInt;
 import java.util.function.IntConsumer;
 
 /**
@@ -55,13 +54,13 @@ import java.util.function.IntConsumer;
  * the data stored in one entity collection data file:
  *
  * - **Entity bodies**: loading and enriching entity domain objects
- * - **Entity indexes**: reconstructing individual {@link io.evitadb.index.EntityIndex} instances from storage parts
+ * - **Entity indexes**: reconstructing individual {@link EntityIndex} instances from storage parts
  * - **Bulk operations**: flushing trapped in-memory changes to persistent storage during initial load or WAL replay
  *
  * An instance is obtained via {@link CatalogPersistenceService#getOrCreateEntityCollectionPersistenceService} and
  * lives as long as the owning {@link EntityCollection}. It must be closed with {@link #close()} when the collection
  * is removed or the catalog shuts down. Unflushed in-memory changes are lost if the service is closed before
- * {@link #flushTrappedUpdates(long, io.evitadb.core.buffer.TrappedChanges, java.util.function.IntConsumer)} is called.
+ * {@link #flushTrappedUpdates(long, TrappedChanges, IntConsumer)} is called.
  *
  * @param <S> the concrete {@link StorageDescriptor} type produced by the underlying offset-index implementation
  * @param <T> the concrete {@link EntityCollectionHeader} type carrying per-collection metadata
@@ -282,17 +281,6 @@ public non-sealed interface EntityCollectionPersistenceService<S extends Storage
 	 */
 	@Nonnull
 	CompactionForecast measureCompactionForecast();
-
-	/**
-	 * Fetches the last assigned price id from the global index (if this is present in the entity collection storage
-	 * file). This method is only temporary and will be removed in the future.
-	 *
-	 * @return the last assigned price id from the global index
-	 * @deprecated connected with old storage format, will be removed in the future
-	 */
-	@Deprecated(since = "2024.12", forRemoval = true)
-	@Nonnull
-	OptionalInt fetchLastAssignedInternalPriceIdFromGlobalIndex(long catalogVersion, int entityIndexId);
 
 	/**
 	 * Closes the entity collection persistent storage. If you don't call {@link #flushTrappedUpdates(long, TrappedChanges, IntConsumer)}

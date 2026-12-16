@@ -37,6 +37,7 @@ module evita.store.traffic {
 	requires evita.common;
 	requires evita.engine;
 	requires evita.query;
+	requires evita.store.entity;
 	requires evita.store.key.value;
 	requires evita.store.server;
 

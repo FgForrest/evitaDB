@@ -38,6 +38,7 @@ import javax.annotation.Nonnull;
 import java.util.Locale;
 import java.util.Random;
 
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.DATA_TYPE;
 import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.INDEXING;
@@ -65,6 +66,7 @@ import static io.evitadb.test.TestTags.TRANSACTION;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
 @DisplayName("Fulltext index savepoint rollback/commit (generational fuzz)")
+@Tag(FULLTEXT)
 @Tag(INDEXING)
 @Tag(DATA_TYPE)
 @Tag(TRANSACTION)

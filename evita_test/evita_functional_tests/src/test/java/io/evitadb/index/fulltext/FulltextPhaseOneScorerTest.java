@@ -614,23 +614,24 @@ class FulltextPhaseOneScorerTest {
 
 		/** A coefficient and each effective place weight / grouping participate even with identical postings. */
 		@Test
-		@DisplayName("Hashes effective weight bits, place grouping and the coefficient")
+		@DisplayName("Keeps score inputs instance-local and fingerprints the schema policy")
 		void shouldHashEffectivePolicy() {
 			final ExpandedTerm base = weightedTerm(0, 1, 0, 1, 200);
 			final ExpandedTerm weight = new ExpandedTerm(base.fieldId(), base.term(), base.postings(), base.impacts(),
 				base.distance(), base.exactness(), base.placeId(), 3);
 			final ExpandedTerm grouping = new ExpandedTerm(base.fieldId(), base.term(), base.postings(), base.impacts(),
 				base.distance(), base.exactness(), 1, base.weight());
-			final long hash = formula(defaultScoringPolicy(), base).getHash();
-			assertNotEquals(hash, formula(defaultScoringPolicy(), weight).getHash());
-			assertNotEquals(hash, formula(defaultScoringPolicy(), grouping).getHash());
-			assertNotEquals(hash, formula(new FulltextScoringPolicy(Map.of(), 0), base).getHash());
+			final var key = formula(defaultScoringPolicy(), base).getKey();
+			assertTrue(key.isOpaque());
+			assertNotEquals(key, formula(defaultScoringPolicy(), weight).getKey());
+			assertNotEquals(key, formula(defaultScoringPolicy(), grouping).getKey());
+			assertNotEquals(key, formula(new FulltextScoringPolicy(Map.of(), 0), base).getKey());
 			final FulltextScoringPolicy schema = new FulltextScoringPolicy(Map.of(FulltextFieldKey.attribute("name"),
 				3f), Map.of());
-			assertNotEquals(hash, formula(schema, base).getHash());
+			assertNotEquals(key, formula(schema, base).getKey());
 			final FulltextScoringPolicy changed = new FulltextScoringPolicy(
 				Map.of(FulltextFieldKey.attribute("name"), 4f), Map.of());
-			assertNotEquals(formula(schema, base).getHash(), formula(changed, base).getHash(),
+			assertNotEquals(formula(schema, base).getKey(), formula(changed, base).getKey(),
 				"Identical keys, terms and postings must still distinguish changed policy weight bits");
 			for (final LongHashFunction function : new LongHashFunction[]{
 				LongHashFunction.xx3(), LongHashFunction.xx(), LongHashFunction.city_1_1()}) {

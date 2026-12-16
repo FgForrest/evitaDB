@@ -345,69 +345,6 @@ private static final long serialVersionUID = 0L;
     }
   }
 
-  public static final int FACETED_FIELD_NUMBER = 7;
-  private com.google.protobuf.BoolValue faceted_;
-  /**
-   * <pre>
-   * Whether the statistics data for this reference should be maintained and this allowing to get
-   * `referenceSummary` for this reference or use `facetInSet`
-   * filtering query.
-   *
-   * Do not mark reference as faceted unless you want it among `FacetStatistics`. Each faceted reference
-   * occupies (memory/disk) space in the form of index.
-   * Reference that was marked as faceted is called Facet.
-   * Deprecated since 2024.12 - deprecated in favor of `facetedInScopes`
-   * </pre>
-   *
-   * <code>.google.protobuf.BoolValue faceted = 7 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateReflectedReferenceSchemaMutation.faceted is deprecated.
-   *     See GrpcReferenceSchemaMutations.proto;l=133
-   * @return Whether the faceted field is set.
-   */
-  @java.lang.Override
-  @java.lang.Deprecated public boolean hasFaceted() {
-    return ((bitField0_ & 0x00000004) != 0);
-  }
-  /**
-   * <pre>
-   * Whether the statistics data for this reference should be maintained and this allowing to get
-   * `referenceSummary` for this reference or use `facetInSet`
-   * filtering query.
-   *
-   * Do not mark reference as faceted unless you want it among `FacetStatistics`. Each faceted reference
-   * occupies (memory/disk) space in the form of index.
-   * Reference that was marked as faceted is called Facet.
-   * Deprecated since 2024.12 - deprecated in favor of `facetedInScopes`
-   * </pre>
-   *
-   * <code>.google.protobuf.BoolValue faceted = 7 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateReflectedReferenceSchemaMutation.faceted is deprecated.
-   *     See GrpcReferenceSchemaMutations.proto;l=133
-   * @return The faceted.
-   */
-  @java.lang.Override
-  @java.lang.Deprecated public com.google.protobuf.BoolValue getFaceted() {
-    return faceted_ == null ? com.google.protobuf.BoolValue.getDefaultInstance() : faceted_;
-  }
-  /**
-   * <pre>
-   * Whether the statistics data for this reference should be maintained and this allowing to get
-   * `referenceSummary` for this reference or use `facetInSet`
-   * filtering query.
-   *
-   * Do not mark reference as faceted unless you want it among `FacetStatistics`. Each faceted reference
-   * occupies (memory/disk) space in the form of index.
-   * Reference that was marked as faceted is called Facet.
-   * Deprecated since 2024.12 - deprecated in favor of `facetedInScopes`
-   * </pre>
-   *
-   * <code>.google.protobuf.BoolValue faceted = 7 [deprecated = true];</code>
-   */
-  @java.lang.Override
-  @java.lang.Deprecated public com.google.protobuf.BoolValueOrBuilder getFacetedOrBuilder() {
-    return faceted_ == null ? com.google.protobuf.BoolValue.getDefaultInstance() : faceted_;
-  }
-
   public static final int ATTRIBUTEINHERITANCEBEHAVIOR_FIELD_NUMBER = 8;
   private int attributeInheritanceBehavior_ = 0;
   /**
@@ -495,8 +432,7 @@ private static final long serialVersionUID = 0L;
   private boolean indexedInherited_ = false;
   /**
    * <pre>
-   * when set to true, the value of `indexedInScope` field is ignored and the settings are inherited from the original
-   * reference.
+   * When true, indexing settings are inherited from the original reference and both scope lists are ignored.
    * </pre>
    *
    * <code>bool indexedInherited = 10;</code>
@@ -521,20 +457,13 @@ private static final long serialVersionUID = 0L;
           };
   /**
    * <pre>
-   * Whether the index for this reference should be created and maintained allowing to filter by
-   * `referenceHaving` filtering constraints. Index is also required when reference is
-   * `faceted`.
-   *
-   * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-   * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-   * the entity cannot be looked up by reference attributes or relation existence itself, but the data is loaded
-   * alongside other references if requested.
-   * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
+   * Deprecated since 2025.6 - use `scopedIndexTypes` to specify which indexes to maintain in each scope.
+   * Carries indexing scopes for clients that do not send `scopedIndexTypes`.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 11 [deprecated = true];</code>
    * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateReflectedReferenceSchemaMutation.indexedInScopes is deprecated.
-   *     See GrpcReferenceSchemaMutations.proto;l=151
+   *     See GrpcReferenceSchemaMutations.proto;l=115
    * @return A list containing the indexedInScopes.
    */
   @java.lang.Override
@@ -544,20 +473,13 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Whether the index for this reference should be created and maintained allowing to filter by
-   * `referenceHaving` filtering constraints. Index is also required when reference is
-   * `faceted`.
-   *
-   * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-   * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-   * the entity cannot be looked up by reference attributes or relation existence itself, but the data is loaded
-   * alongside other references if requested.
-   * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
+   * Deprecated since 2025.6 - use `scopedIndexTypes` to specify which indexes to maintain in each scope.
+   * Carries indexing scopes for clients that do not send `scopedIndexTypes`.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 11 [deprecated = true];</code>
    * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateReflectedReferenceSchemaMutation.indexedInScopes is deprecated.
-   *     See GrpcReferenceSchemaMutations.proto;l=151
+   *     See GrpcReferenceSchemaMutations.proto;l=115
    * @return The count of indexedInScopes.
    */
   @java.lang.Override
@@ -566,20 +488,13 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Whether the index for this reference should be created and maintained allowing to filter by
-   * `referenceHaving` filtering constraints. Index is also required when reference is
-   * `faceted`.
-   *
-   * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-   * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-   * the entity cannot be looked up by reference attributes or relation existence itself, but the data is loaded
-   * alongside other references if requested.
-   * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
+   * Deprecated since 2025.6 - use `scopedIndexTypes` to specify which indexes to maintain in each scope.
+   * Carries indexing scopes for clients that do not send `scopedIndexTypes`.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 11 [deprecated = true];</code>
    * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateReflectedReferenceSchemaMutation.indexedInScopes is deprecated.
-   *     See GrpcReferenceSchemaMutations.proto;l=151
+   *     See GrpcReferenceSchemaMutations.proto;l=115
    * @param index The index of the element to return.
    * @return The indexedInScopes at the given index.
    */
@@ -589,20 +504,13 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Whether the index for this reference should be created and maintained allowing to filter by
-   * `referenceHaving` filtering constraints. Index is also required when reference is
-   * `faceted`.
-   *
-   * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-   * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-   * the entity cannot be looked up by reference attributes or relation existence itself, but the data is loaded
-   * alongside other references if requested.
-   * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
+   * Deprecated since 2025.6 - use `scopedIndexTypes` to specify which indexes to maintain in each scope.
+   * Carries indexing scopes for clients that do not send `scopedIndexTypes`.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 11 [deprecated = true];</code>
    * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateReflectedReferenceSchemaMutation.indexedInScopes is deprecated.
-   *     See GrpcReferenceSchemaMutations.proto;l=151
+   *     See GrpcReferenceSchemaMutations.proto;l=115
    * @return A list containing the enum numeric values on the wire for indexedInScopes.
    */
   @java.lang.Override
@@ -612,20 +520,13 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Whether the index for this reference should be created and maintained allowing to filter by
-   * `referenceHaving` filtering constraints. Index is also required when reference is
-   * `faceted`.
-   *
-   * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-   * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-   * the entity cannot be looked up by reference attributes or relation existence itself, but the data is loaded
-   * alongside other references if requested.
-   * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
+   * Deprecated since 2025.6 - use `scopedIndexTypes` to specify which indexes to maintain in each scope.
+   * Carries indexing scopes for clients that do not send `scopedIndexTypes`.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 11 [deprecated = true];</code>
    * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateReflectedReferenceSchemaMutation.indexedInScopes is deprecated.
-   *     See GrpcReferenceSchemaMutations.proto;l=151
+   *     See GrpcReferenceSchemaMutations.proto;l=115
    * @param index The index of the value to return.
    * @return The enum numeric value on the wire of indexedInScopes at the given index.
    */
@@ -639,8 +540,7 @@ private static final long serialVersionUID = 0L;
   private boolean facetedInherited_ = false;
   /**
    * <pre>
-   * when set to true, the value of `facetedInScope` field is ignored and the settings are inherited from the original
-   * reference.
+   * When true, faceting settings are inherited from the original reference and `facetedInScopes` is ignored.
    * </pre>
    *
    * <code>bool facetedInherited = 12;</code>
@@ -1096,7 +996,7 @@ private static final long serialVersionUID = 0L;
    */
   @java.lang.Override
   public boolean hasSearchableThroughInScopes() {
-    return ((bitField0_ & 0x00000008) != 0);
+    return ((bitField0_ & 0x00000004) != 0);
   }
   /**
    * <pre>
@@ -1134,7 +1034,7 @@ private static final long serialVersionUID = 0L;
    */
   @java.lang.Override
   public boolean hasSearchableThroughWeight() {
-    return ((bitField0_ & 0x00000010) != 0);
+    return ((bitField0_ & 0x00000008) != 0);
   }
   /**
    * <pre>
@@ -1193,9 +1093,6 @@ private static final long serialVersionUID = 0L;
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(reflectedReferenceName_)) {
       com.google.protobuf.GeneratedMessageV3.writeString(output, 6, reflectedReferenceName_);
     }
-    if (((bitField0_ & 0x00000004) != 0)) {
-      output.writeMessage(7, getFaceted());
-    }
     if (attributeInheritanceBehavior_ != io.evitadb.externalApi.grpc.generated.GrpcAttributeInheritanceBehavior.INHERIT_ALL_EXCEPT.getNumber()) {
       output.writeEnum(8, attributeInheritanceBehavior_);
     }
@@ -1237,10 +1134,10 @@ private static final long serialVersionUID = 0L;
     for (int i = 0; i < bucketedPartiallyInScopes_.size(); i++) {
       output.writeMessage(18, bucketedPartiallyInScopes_.get(i));
     }
-    if (((bitField0_ & 0x00000008) != 0)) {
+    if (((bitField0_ & 0x00000004) != 0)) {
       output.writeMessage(19, getSearchableThroughInScopes());
     }
-    if (((bitField0_ & 0x00000010) != 0)) {
+    if (((bitField0_ & 0x00000008) != 0)) {
       output.writeMessage(20, getSearchableThroughWeight());
     }
     getUnknownFields().writeTo(output);
@@ -1272,10 +1169,6 @@ private static final long serialVersionUID = 0L;
     }
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(reflectedReferenceName_)) {
       size += com.google.protobuf.GeneratedMessageV3.computeStringSize(6, reflectedReferenceName_);
-    }
-    if (((bitField0_ & 0x00000004) != 0)) {
-      size += com.google.protobuf.CodedOutputStream
-        .computeMessageSize(7, getFaceted());
     }
     if (attributeInheritanceBehavior_ != io.evitadb.externalApi.grpc.generated.GrpcAttributeInheritanceBehavior.INHERIT_ALL_EXCEPT.getNumber()) {
       size += com.google.protobuf.CodedOutputStream
@@ -1341,11 +1234,11 @@ private static final long serialVersionUID = 0L;
       size += com.google.protobuf.CodedOutputStream
         .computeMessageSize(18, bucketedPartiallyInScopes_.get(i));
     }
-    if (((bitField0_ & 0x00000008) != 0)) {
+    if (((bitField0_ & 0x00000004) != 0)) {
       size += com.google.protobuf.CodedOutputStream
         .computeMessageSize(19, getSearchableThroughInScopes());
     }
-    if (((bitField0_ & 0x00000010) != 0)) {
+    if (((bitField0_ & 0x00000008) != 0)) {
       size += com.google.protobuf.CodedOutputStream
         .computeMessageSize(20, getSearchableThroughWeight());
     }
@@ -1381,11 +1274,6 @@ private static final long serialVersionUID = 0L;
         .equals(other.getReferencedEntityType())) return false;
     if (!getReflectedReferenceName()
         .equals(other.getReflectedReferenceName())) return false;
-    if (hasFaceted() != other.hasFaceted()) return false;
-    if (hasFaceted()) {
-      if (!getFaceted()
-          .equals(other.getFaceted())) return false;
-    }
     if (attributeInheritanceBehavior_ != other.attributeInheritanceBehavior_) return false;
     if (!getAttributeInheritanceFilterList()
         .equals(other.getAttributeInheritanceFilterList())) return false;
@@ -1442,10 +1330,6 @@ private static final long serialVersionUID = 0L;
     hash = (53 * hash) + getReferencedEntityType().hashCode();
     hash = (37 * hash) + REFLECTEDREFERENCENAME_FIELD_NUMBER;
     hash = (53 * hash) + getReflectedReferenceName().hashCode();
-    if (hasFaceted()) {
-      hash = (37 * hash) + FACETED_FIELD_NUMBER;
-      hash = (53 * hash) + getFaceted().hashCode();
-    }
     hash = (37 * hash) + ATTRIBUTEINHERITANCEBEHAVIOR_FIELD_NUMBER;
     hash = (53 * hash) + attributeInheritanceBehavior_;
     if (getAttributeInheritanceFilterCount() > 0) {
@@ -1631,7 +1515,6 @@ private static final long serialVersionUID = 0L;
               .alwaysUseFieldBuilders) {
         getDescriptionFieldBuilder();
         getDeprecationNoticeFieldBuilder();
-        getFacetedFieldBuilder();
         getScopedIndexTypesFieldBuilder();
         getScopedIndexedComponentsFieldBuilder();
         getFacetedPartiallyFieldBuilder();
@@ -1659,55 +1542,50 @@ private static final long serialVersionUID = 0L;
       cardinality_ = 0;
       referencedEntityType_ = "";
       reflectedReferenceName_ = "";
-      faceted_ = null;
-      if (facetedBuilder_ != null) {
-        facetedBuilder_.dispose();
-        facetedBuilder_ = null;
-      }
       attributeInheritanceBehavior_ = 0;
       attributeInheritanceFilter_ =
           com.google.protobuf.LazyStringArrayList.emptyList();
       indexedInherited_ = false;
       indexedInScopes_ = java.util.Collections.emptyList();
-      bitField0_ = (bitField0_ & ~0x00000400);
+      bitField0_ = (bitField0_ & ~0x00000200);
       facetedInherited_ = false;
       facetedInScopes_ = java.util.Collections.emptyList();
-      bitField0_ = (bitField0_ & ~0x00001000);
+      bitField0_ = (bitField0_ & ~0x00000800);
       if (scopedIndexTypesBuilder_ == null) {
         scopedIndexTypes_ = java.util.Collections.emptyList();
       } else {
         scopedIndexTypes_ = null;
         scopedIndexTypesBuilder_.clear();
       }
-      bitField0_ = (bitField0_ & ~0x00002000);
+      bitField0_ = (bitField0_ & ~0x00001000);
       if (scopedIndexedComponentsBuilder_ == null) {
         scopedIndexedComponents_ = java.util.Collections.emptyList();
       } else {
         scopedIndexedComponents_ = null;
         scopedIndexedComponentsBuilder_.clear();
       }
-      bitField0_ = (bitField0_ & ~0x00004000);
+      bitField0_ = (bitField0_ & ~0x00002000);
       if (facetedPartiallyBuilder_ == null) {
         facetedPartially_ = java.util.Collections.emptyList();
       } else {
         facetedPartially_ = null;
         facetedPartiallyBuilder_.clear();
       }
-      bitField0_ = (bitField0_ & ~0x00008000);
+      bitField0_ = (bitField0_ & ~0x00004000);
       if (bucketedInScopesBuilder_ == null) {
         bucketedInScopes_ = java.util.Collections.emptyList();
       } else {
         bucketedInScopes_ = null;
         bucketedInScopesBuilder_.clear();
       }
-      bitField0_ = (bitField0_ & ~0x00010000);
+      bitField0_ = (bitField0_ & ~0x00008000);
       if (bucketedPartiallyInScopesBuilder_ == null) {
         bucketedPartiallyInScopes_ = java.util.Collections.emptyList();
       } else {
         bucketedPartiallyInScopes_ = null;
         bucketedPartiallyInScopesBuilder_.clear();
       }
-      bitField0_ = (bitField0_ & ~0x00020000);
+      bitField0_ = (bitField0_ & ~0x00010000);
       searchableThroughInScopes_ = null;
       if (searchableThroughInScopesBuilder_ != null) {
         searchableThroughInScopesBuilder_.dispose();
@@ -1751,56 +1629,56 @@ private static final long serialVersionUID = 0L;
     }
 
     private void buildPartialRepeatedFields(io.evitadb.externalApi.grpc.generated.GrpcCreateReflectedReferenceSchemaMutation result) {
-      if (((bitField0_ & 0x00000400) != 0)) {
+      if (((bitField0_ & 0x00000200) != 0)) {
         indexedInScopes_ = java.util.Collections.unmodifiableList(indexedInScopes_);
-        bitField0_ = (bitField0_ & ~0x00000400);
+        bitField0_ = (bitField0_ & ~0x00000200);
       }
       result.indexedInScopes_ = indexedInScopes_;
-      if (((bitField0_ & 0x00001000) != 0)) {
+      if (((bitField0_ & 0x00000800) != 0)) {
         facetedInScopes_ = java.util.Collections.unmodifiableList(facetedInScopes_);
-        bitField0_ = (bitField0_ & ~0x00001000);
+        bitField0_ = (bitField0_ & ~0x00000800);
       }
       result.facetedInScopes_ = facetedInScopes_;
       if (scopedIndexTypesBuilder_ == null) {
-        if (((bitField0_ & 0x00002000) != 0)) {
+        if (((bitField0_ & 0x00001000) != 0)) {
           scopedIndexTypes_ = java.util.Collections.unmodifiableList(scopedIndexTypes_);
-          bitField0_ = (bitField0_ & ~0x00002000);
+          bitField0_ = (bitField0_ & ~0x00001000);
         }
         result.scopedIndexTypes_ = scopedIndexTypes_;
       } else {
         result.scopedIndexTypes_ = scopedIndexTypesBuilder_.build();
       }
       if (scopedIndexedComponentsBuilder_ == null) {
-        if (((bitField0_ & 0x00004000) != 0)) {
+        if (((bitField0_ & 0x00002000) != 0)) {
           scopedIndexedComponents_ = java.util.Collections.unmodifiableList(scopedIndexedComponents_);
-          bitField0_ = (bitField0_ & ~0x00004000);
+          bitField0_ = (bitField0_ & ~0x00002000);
         }
         result.scopedIndexedComponents_ = scopedIndexedComponents_;
       } else {
         result.scopedIndexedComponents_ = scopedIndexedComponentsBuilder_.build();
       }
       if (facetedPartiallyBuilder_ == null) {
-        if (((bitField0_ & 0x00008000) != 0)) {
+        if (((bitField0_ & 0x00004000) != 0)) {
           facetedPartially_ = java.util.Collections.unmodifiableList(facetedPartially_);
-          bitField0_ = (bitField0_ & ~0x00008000);
+          bitField0_ = (bitField0_ & ~0x00004000);
         }
         result.facetedPartially_ = facetedPartially_;
       } else {
         result.facetedPartially_ = facetedPartiallyBuilder_.build();
       }
       if (bucketedInScopesBuilder_ == null) {
-        if (((bitField0_ & 0x00010000) != 0)) {
+        if (((bitField0_ & 0x00008000) != 0)) {
           bucketedInScopes_ = java.util.Collections.unmodifiableList(bucketedInScopes_);
-          bitField0_ = (bitField0_ & ~0x00010000);
+          bitField0_ = (bitField0_ & ~0x00008000);
         }
         result.bucketedInScopes_ = bucketedInScopes_;
       } else {
         result.bucketedInScopes_ = bucketedInScopesBuilder_.build();
       }
       if (bucketedPartiallyInScopesBuilder_ == null) {
-        if (((bitField0_ & 0x00020000) != 0)) {
+        if (((bitField0_ & 0x00010000) != 0)) {
           bucketedPartiallyInScopes_ = java.util.Collections.unmodifiableList(bucketedPartiallyInScopes_);
-          bitField0_ = (bitField0_ & ~0x00020000);
+          bitField0_ = (bitField0_ & ~0x00010000);
         }
         result.bucketedPartiallyInScopes_ = bucketedPartiallyInScopes_;
       } else {
@@ -1836,35 +1714,29 @@ private static final long serialVersionUID = 0L;
         result.reflectedReferenceName_ = reflectedReferenceName_;
       }
       if (((from_bitField0_ & 0x00000040) != 0)) {
-        result.faceted_ = facetedBuilder_ == null
-            ? faceted_
-            : facetedBuilder_.build();
-        to_bitField0_ |= 0x00000004;
-      }
-      if (((from_bitField0_ & 0x00000080) != 0)) {
         result.attributeInheritanceBehavior_ = attributeInheritanceBehavior_;
       }
-      if (((from_bitField0_ & 0x00000100) != 0)) {
+      if (((from_bitField0_ & 0x00000080) != 0)) {
         attributeInheritanceFilter_.makeImmutable();
         result.attributeInheritanceFilter_ = attributeInheritanceFilter_;
       }
-      if (((from_bitField0_ & 0x00000200) != 0)) {
+      if (((from_bitField0_ & 0x00000100) != 0)) {
         result.indexedInherited_ = indexedInherited_;
       }
-      if (((from_bitField0_ & 0x00000800) != 0)) {
+      if (((from_bitField0_ & 0x00000400) != 0)) {
         result.facetedInherited_ = facetedInherited_;
       }
-      if (((from_bitField0_ & 0x00040000) != 0)) {
+      if (((from_bitField0_ & 0x00020000) != 0)) {
         result.searchableThroughInScopes_ = searchableThroughInScopesBuilder_ == null
             ? searchableThroughInScopes_
             : searchableThroughInScopesBuilder_.build();
-        to_bitField0_ |= 0x00000008;
+        to_bitField0_ |= 0x00000004;
       }
-      if (((from_bitField0_ & 0x00080000) != 0)) {
+      if (((from_bitField0_ & 0x00040000) != 0)) {
         result.searchableThroughWeight_ = searchableThroughWeightBuilder_ == null
             ? searchableThroughWeight_
             : searchableThroughWeightBuilder_.build();
-        to_bitField0_ |= 0x00000010;
+        to_bitField0_ |= 0x00000008;
       }
       result.bitField0_ |= to_bitField0_;
     }
@@ -1937,16 +1809,13 @@ private static final long serialVersionUID = 0L;
         bitField0_ |= 0x00000020;
         onChanged();
       }
-      if (other.hasFaceted()) {
-        mergeFaceted(other.getFaceted());
-      }
       if (other.attributeInheritanceBehavior_ != 0) {
         setAttributeInheritanceBehaviorValue(other.getAttributeInheritanceBehaviorValue());
       }
       if (!other.attributeInheritanceFilter_.isEmpty()) {
         if (attributeInheritanceFilter_.isEmpty()) {
           attributeInheritanceFilter_ = other.attributeInheritanceFilter_;
-          bitField0_ |= 0x00000100;
+          bitField0_ |= 0x00000080;
         } else {
           ensureAttributeInheritanceFilterIsMutable();
           attributeInheritanceFilter_.addAll(other.attributeInheritanceFilter_);
@@ -1959,7 +1828,7 @@ private static final long serialVersionUID = 0L;
       if (!other.indexedInScopes_.isEmpty()) {
         if (indexedInScopes_.isEmpty()) {
           indexedInScopes_ = other.indexedInScopes_;
-          bitField0_ = (bitField0_ & ~0x00000400);
+          bitField0_ = (bitField0_ & ~0x00000200);
         } else {
           ensureIndexedInScopesIsMutable();
           indexedInScopes_.addAll(other.indexedInScopes_);
@@ -1972,7 +1841,7 @@ private static final long serialVersionUID = 0L;
       if (!other.facetedInScopes_.isEmpty()) {
         if (facetedInScopes_.isEmpty()) {
           facetedInScopes_ = other.facetedInScopes_;
-          bitField0_ = (bitField0_ & ~0x00001000);
+          bitField0_ = (bitField0_ & ~0x00000800);
         } else {
           ensureFacetedInScopesIsMutable();
           facetedInScopes_.addAll(other.facetedInScopes_);
@@ -1983,7 +1852,7 @@ private static final long serialVersionUID = 0L;
         if (!other.scopedIndexTypes_.isEmpty()) {
           if (scopedIndexTypes_.isEmpty()) {
             scopedIndexTypes_ = other.scopedIndexTypes_;
-            bitField0_ = (bitField0_ & ~0x00002000);
+            bitField0_ = (bitField0_ & ~0x00001000);
           } else {
             ensureScopedIndexTypesIsMutable();
             scopedIndexTypes_.addAll(other.scopedIndexTypes_);
@@ -1996,7 +1865,7 @@ private static final long serialVersionUID = 0L;
             scopedIndexTypesBuilder_.dispose();
             scopedIndexTypesBuilder_ = null;
             scopedIndexTypes_ = other.scopedIndexTypes_;
-            bitField0_ = (bitField0_ & ~0x00002000);
+            bitField0_ = (bitField0_ & ~0x00001000);
             scopedIndexTypesBuilder_ = 
               com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
                  getScopedIndexTypesFieldBuilder() : null;
@@ -2009,7 +1878,7 @@ private static final long serialVersionUID = 0L;
         if (!other.scopedIndexedComponents_.isEmpty()) {
           if (scopedIndexedComponents_.isEmpty()) {
             scopedIndexedComponents_ = other.scopedIndexedComponents_;
-            bitField0_ = (bitField0_ & ~0x00004000);
+            bitField0_ = (bitField0_ & ~0x00002000);
           } else {
             ensureScopedIndexedComponentsIsMutable();
             scopedIndexedComponents_.addAll(other.scopedIndexedComponents_);
@@ -2022,7 +1891,7 @@ private static final long serialVersionUID = 0L;
             scopedIndexedComponentsBuilder_.dispose();
             scopedIndexedComponentsBuilder_ = null;
             scopedIndexedComponents_ = other.scopedIndexedComponents_;
-            bitField0_ = (bitField0_ & ~0x00004000);
+            bitField0_ = (bitField0_ & ~0x00002000);
             scopedIndexedComponentsBuilder_ = 
               com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
                  getScopedIndexedComponentsFieldBuilder() : null;
@@ -2035,7 +1904,7 @@ private static final long serialVersionUID = 0L;
         if (!other.facetedPartially_.isEmpty()) {
           if (facetedPartially_.isEmpty()) {
             facetedPartially_ = other.facetedPartially_;
-            bitField0_ = (bitField0_ & ~0x00008000);
+            bitField0_ = (bitField0_ & ~0x00004000);
           } else {
             ensureFacetedPartiallyIsMutable();
             facetedPartially_.addAll(other.facetedPartially_);
@@ -2048,7 +1917,7 @@ private static final long serialVersionUID = 0L;
             facetedPartiallyBuilder_.dispose();
             facetedPartiallyBuilder_ = null;
             facetedPartially_ = other.facetedPartially_;
-            bitField0_ = (bitField0_ & ~0x00008000);
+            bitField0_ = (bitField0_ & ~0x00004000);
             facetedPartiallyBuilder_ = 
               com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
                  getFacetedPartiallyFieldBuilder() : null;
@@ -2061,7 +1930,7 @@ private static final long serialVersionUID = 0L;
         if (!other.bucketedInScopes_.isEmpty()) {
           if (bucketedInScopes_.isEmpty()) {
             bucketedInScopes_ = other.bucketedInScopes_;
-            bitField0_ = (bitField0_ & ~0x00010000);
+            bitField0_ = (bitField0_ & ~0x00008000);
           } else {
             ensureBucketedInScopesIsMutable();
             bucketedInScopes_.addAll(other.bucketedInScopes_);
@@ -2074,7 +1943,7 @@ private static final long serialVersionUID = 0L;
             bucketedInScopesBuilder_.dispose();
             bucketedInScopesBuilder_ = null;
             bucketedInScopes_ = other.bucketedInScopes_;
-            bitField0_ = (bitField0_ & ~0x00010000);
+            bitField0_ = (bitField0_ & ~0x00008000);
             bucketedInScopesBuilder_ = 
               com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
                  getBucketedInScopesFieldBuilder() : null;
@@ -2087,7 +1956,7 @@ private static final long serialVersionUID = 0L;
         if (!other.bucketedPartiallyInScopes_.isEmpty()) {
           if (bucketedPartiallyInScopes_.isEmpty()) {
             bucketedPartiallyInScopes_ = other.bucketedPartiallyInScopes_;
-            bitField0_ = (bitField0_ & ~0x00020000);
+            bitField0_ = (bitField0_ & ~0x00010000);
           } else {
             ensureBucketedPartiallyInScopesIsMutable();
             bucketedPartiallyInScopes_.addAll(other.bucketedPartiallyInScopes_);
@@ -2100,7 +1969,7 @@ private static final long serialVersionUID = 0L;
             bucketedPartiallyInScopesBuilder_.dispose();
             bucketedPartiallyInScopesBuilder_ = null;
             bucketedPartiallyInScopes_ = other.bucketedPartiallyInScopes_;
-            bitField0_ = (bitField0_ & ~0x00020000);
+            bitField0_ = (bitField0_ & ~0x00010000);
             bucketedPartiallyInScopesBuilder_ = 
               com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
                  getBucketedPartiallyInScopesFieldBuilder() : null;
@@ -2175,16 +2044,9 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00000020;
               break;
             } // case 50
-            case 58: {
-              input.readMessage(
-                  getFacetedFieldBuilder().getBuilder(),
-                  extensionRegistry);
-              bitField0_ |= 0x00000040;
-              break;
-            } // case 58
             case 64: {
               attributeInheritanceBehavior_ = input.readEnum();
-              bitField0_ |= 0x00000080;
+              bitField0_ |= 0x00000040;
               break;
             } // case 64
             case 74: {
@@ -2195,7 +2057,7 @@ private static final long serialVersionUID = 0L;
             } // case 74
             case 80: {
               indexedInherited_ = input.readBool();
-              bitField0_ |= 0x00000200;
+              bitField0_ |= 0x00000100;
               break;
             } // case 80
             case 88: {
@@ -2217,7 +2079,7 @@ private static final long serialVersionUID = 0L;
             } // case 90
             case 96: {
               facetedInherited_ = input.readBool();
-              bitField0_ |= 0x00000800;
+              bitField0_ |= 0x00000400;
               break;
             } // case 96
             case 104: {
@@ -2306,14 +2168,14 @@ private static final long serialVersionUID = 0L;
               input.readMessage(
                   getSearchableThroughInScopesFieldBuilder().getBuilder(),
                   extensionRegistry);
-              bitField0_ |= 0x00040000;
+              bitField0_ |= 0x00020000;
               break;
             } // case 154
             case 162: {
               input.readMessage(
                   getSearchableThroughWeightFieldBuilder().getBuilder(),
                   extensionRegistry);
-              bitField0_ |= 0x00080000;
+              bitField0_ |= 0x00040000;
               break;
             } // case 162
             default: {
@@ -3049,230 +2911,6 @@ private static final long serialVersionUID = 0L;
       return this;
     }
 
-    private com.google.protobuf.BoolValue faceted_;
-    private com.google.protobuf.SingleFieldBuilderV3<
-        com.google.protobuf.BoolValue, com.google.protobuf.BoolValue.Builder, com.google.protobuf.BoolValueOrBuilder> facetedBuilder_;
-    /**
-     * <pre>
-     * Whether the statistics data for this reference should be maintained and this allowing to get
-     * `referenceSummary` for this reference or use `facetInSet`
-     * filtering query.
-     *
-     * Do not mark reference as faceted unless you want it among `FacetStatistics`. Each faceted reference
-     * occupies (memory/disk) space in the form of index.
-     * Reference that was marked as faceted is called Facet.
-     * Deprecated since 2024.12 - deprecated in favor of `facetedInScopes`
-     * </pre>
-     *
-     * <code>.google.protobuf.BoolValue faceted = 7 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateReflectedReferenceSchemaMutation.faceted is deprecated.
-     *     See GrpcReferenceSchemaMutations.proto;l=133
-     * @return Whether the faceted field is set.
-     */
-    @java.lang.Deprecated public boolean hasFaceted() {
-      return ((bitField0_ & 0x00000040) != 0);
-    }
-    /**
-     * <pre>
-     * Whether the statistics data for this reference should be maintained and this allowing to get
-     * `referenceSummary` for this reference or use `facetInSet`
-     * filtering query.
-     *
-     * Do not mark reference as faceted unless you want it among `FacetStatistics`. Each faceted reference
-     * occupies (memory/disk) space in the form of index.
-     * Reference that was marked as faceted is called Facet.
-     * Deprecated since 2024.12 - deprecated in favor of `facetedInScopes`
-     * </pre>
-     *
-     * <code>.google.protobuf.BoolValue faceted = 7 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateReflectedReferenceSchemaMutation.faceted is deprecated.
-     *     See GrpcReferenceSchemaMutations.proto;l=133
-     * @return The faceted.
-     */
-    @java.lang.Deprecated public com.google.protobuf.BoolValue getFaceted() {
-      if (facetedBuilder_ == null) {
-        return faceted_ == null ? com.google.protobuf.BoolValue.getDefaultInstance() : faceted_;
-      } else {
-        return facetedBuilder_.getMessage();
-      }
-    }
-    /**
-     * <pre>
-     * Whether the statistics data for this reference should be maintained and this allowing to get
-     * `referenceSummary` for this reference or use `facetInSet`
-     * filtering query.
-     *
-     * Do not mark reference as faceted unless you want it among `FacetStatistics`. Each faceted reference
-     * occupies (memory/disk) space in the form of index.
-     * Reference that was marked as faceted is called Facet.
-     * Deprecated since 2024.12 - deprecated in favor of `facetedInScopes`
-     * </pre>
-     *
-     * <code>.google.protobuf.BoolValue faceted = 7 [deprecated = true];</code>
-     */
-    @java.lang.Deprecated public Builder setFaceted(com.google.protobuf.BoolValue value) {
-      if (facetedBuilder_ == null) {
-        if (value == null) {
-          throw new NullPointerException();
-        }
-        faceted_ = value;
-      } else {
-        facetedBuilder_.setMessage(value);
-      }
-      bitField0_ |= 0x00000040;
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * Whether the statistics data for this reference should be maintained and this allowing to get
-     * `referenceSummary` for this reference or use `facetInSet`
-     * filtering query.
-     *
-     * Do not mark reference as faceted unless you want it among `FacetStatistics`. Each faceted reference
-     * occupies (memory/disk) space in the form of index.
-     * Reference that was marked as faceted is called Facet.
-     * Deprecated since 2024.12 - deprecated in favor of `facetedInScopes`
-     * </pre>
-     *
-     * <code>.google.protobuf.BoolValue faceted = 7 [deprecated = true];</code>
-     */
-    @java.lang.Deprecated public Builder setFaceted(
-        com.google.protobuf.BoolValue.Builder builderForValue) {
-      if (facetedBuilder_ == null) {
-        faceted_ = builderForValue.build();
-      } else {
-        facetedBuilder_.setMessage(builderForValue.build());
-      }
-      bitField0_ |= 0x00000040;
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * Whether the statistics data for this reference should be maintained and this allowing to get
-     * `referenceSummary` for this reference or use `facetInSet`
-     * filtering query.
-     *
-     * Do not mark reference as faceted unless you want it among `FacetStatistics`. Each faceted reference
-     * occupies (memory/disk) space in the form of index.
-     * Reference that was marked as faceted is called Facet.
-     * Deprecated since 2024.12 - deprecated in favor of `facetedInScopes`
-     * </pre>
-     *
-     * <code>.google.protobuf.BoolValue faceted = 7 [deprecated = true];</code>
-     */
-    @java.lang.Deprecated public Builder mergeFaceted(com.google.protobuf.BoolValue value) {
-      if (facetedBuilder_ == null) {
-        if (((bitField0_ & 0x00000040) != 0) &&
-          faceted_ != null &&
-          faceted_ != com.google.protobuf.BoolValue.getDefaultInstance()) {
-          getFacetedBuilder().mergeFrom(value);
-        } else {
-          faceted_ = value;
-        }
-      } else {
-        facetedBuilder_.mergeFrom(value);
-      }
-      if (faceted_ != null) {
-        bitField0_ |= 0x00000040;
-        onChanged();
-      }
-      return this;
-    }
-    /**
-     * <pre>
-     * Whether the statistics data for this reference should be maintained and this allowing to get
-     * `referenceSummary` for this reference or use `facetInSet`
-     * filtering query.
-     *
-     * Do not mark reference as faceted unless you want it among `FacetStatistics`. Each faceted reference
-     * occupies (memory/disk) space in the form of index.
-     * Reference that was marked as faceted is called Facet.
-     * Deprecated since 2024.12 - deprecated in favor of `facetedInScopes`
-     * </pre>
-     *
-     * <code>.google.protobuf.BoolValue faceted = 7 [deprecated = true];</code>
-     */
-    @java.lang.Deprecated public Builder clearFaceted() {
-      bitField0_ = (bitField0_ & ~0x00000040);
-      faceted_ = null;
-      if (facetedBuilder_ != null) {
-        facetedBuilder_.dispose();
-        facetedBuilder_ = null;
-      }
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * Whether the statistics data for this reference should be maintained and this allowing to get
-     * `referenceSummary` for this reference or use `facetInSet`
-     * filtering query.
-     *
-     * Do not mark reference as faceted unless you want it among `FacetStatistics`. Each faceted reference
-     * occupies (memory/disk) space in the form of index.
-     * Reference that was marked as faceted is called Facet.
-     * Deprecated since 2024.12 - deprecated in favor of `facetedInScopes`
-     * </pre>
-     *
-     * <code>.google.protobuf.BoolValue faceted = 7 [deprecated = true];</code>
-     */
-    @java.lang.Deprecated public com.google.protobuf.BoolValue.Builder getFacetedBuilder() {
-      bitField0_ |= 0x00000040;
-      onChanged();
-      return getFacetedFieldBuilder().getBuilder();
-    }
-    /**
-     * <pre>
-     * Whether the statistics data for this reference should be maintained and this allowing to get
-     * `referenceSummary` for this reference or use `facetInSet`
-     * filtering query.
-     *
-     * Do not mark reference as faceted unless you want it among `FacetStatistics`. Each faceted reference
-     * occupies (memory/disk) space in the form of index.
-     * Reference that was marked as faceted is called Facet.
-     * Deprecated since 2024.12 - deprecated in favor of `facetedInScopes`
-     * </pre>
-     *
-     * <code>.google.protobuf.BoolValue faceted = 7 [deprecated = true];</code>
-     */
-    @java.lang.Deprecated public com.google.protobuf.BoolValueOrBuilder getFacetedOrBuilder() {
-      if (facetedBuilder_ != null) {
-        return facetedBuilder_.getMessageOrBuilder();
-      } else {
-        return faceted_ == null ?
-            com.google.protobuf.BoolValue.getDefaultInstance() : faceted_;
-      }
-    }
-    /**
-     * <pre>
-     * Whether the statistics data for this reference should be maintained and this allowing to get
-     * `referenceSummary` for this reference or use `facetInSet`
-     * filtering query.
-     *
-     * Do not mark reference as faceted unless you want it among `FacetStatistics`. Each faceted reference
-     * occupies (memory/disk) space in the form of index.
-     * Reference that was marked as faceted is called Facet.
-     * Deprecated since 2024.12 - deprecated in favor of `facetedInScopes`
-     * </pre>
-     *
-     * <code>.google.protobuf.BoolValue faceted = 7 [deprecated = true];</code>
-     */
-    private com.google.protobuf.SingleFieldBuilderV3<
-        com.google.protobuf.BoolValue, com.google.protobuf.BoolValue.Builder, com.google.protobuf.BoolValueOrBuilder> 
-        getFacetedFieldBuilder() {
-      if (facetedBuilder_ == null) {
-        facetedBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
-            com.google.protobuf.BoolValue, com.google.protobuf.BoolValue.Builder, com.google.protobuf.BoolValueOrBuilder>(
-                getFaceted(),
-                getParentForChildren(),
-                isClean());
-        faceted_ = null;
-      }
-      return facetedBuilder_;
-    }
-
     private int attributeInheritanceBehavior_ = 0;
     /**
      * <pre>
@@ -3296,7 +2934,7 @@ private static final long serialVersionUID = 0L;
      */
     public Builder setAttributeInheritanceBehaviorValue(int value) {
       attributeInheritanceBehavior_ = value;
-      bitField0_ |= 0x00000080;
+      bitField0_ |= 0x00000040;
       onChanged();
       return this;
     }
@@ -3326,7 +2964,7 @@ private static final long serialVersionUID = 0L;
       if (value == null) {
         throw new NullPointerException();
       }
-      bitField0_ |= 0x00000080;
+      bitField0_ |= 0x00000040;
       attributeInheritanceBehavior_ = value.getNumber();
       onChanged();
       return this;
@@ -3340,7 +2978,7 @@ private static final long serialVersionUID = 0L;
      * @return This builder for chaining.
      */
     public Builder clearAttributeInheritanceBehavior() {
-      bitField0_ = (bitField0_ & ~0x00000080);
+      bitField0_ = (bitField0_ & ~0x00000040);
       attributeInheritanceBehavior_ = 0;
       onChanged();
       return this;
@@ -3352,7 +2990,7 @@ private static final long serialVersionUID = 0L;
       if (!attributeInheritanceFilter_.isModifiable()) {
         attributeInheritanceFilter_ = new com.google.protobuf.LazyStringArrayList(attributeInheritanceFilter_);
       }
-      bitField0_ |= 0x00000100;
+      bitField0_ |= 0x00000080;
     }
     /**
      * <pre>
@@ -3423,7 +3061,7 @@ private static final long serialVersionUID = 0L;
       if (value == null) { throw new NullPointerException(); }
       ensureAttributeInheritanceFilterIsMutable();
       attributeInheritanceFilter_.set(index, value);
-      bitField0_ |= 0x00000100;
+      bitField0_ |= 0x00000080;
       onChanged();
       return this;
     }
@@ -3442,7 +3080,7 @@ private static final long serialVersionUID = 0L;
       if (value == null) { throw new NullPointerException(); }
       ensureAttributeInheritanceFilterIsMutable();
       attributeInheritanceFilter_.add(value);
-      bitField0_ |= 0x00000100;
+      bitField0_ |= 0x00000080;
       onChanged();
       return this;
     }
@@ -3461,7 +3099,7 @@ private static final long serialVersionUID = 0L;
       ensureAttributeInheritanceFilterIsMutable();
       com.google.protobuf.AbstractMessageLite.Builder.addAll(
           values, attributeInheritanceFilter_);
-      bitField0_ |= 0x00000100;
+      bitField0_ |= 0x00000080;
       onChanged();
       return this;
     }
@@ -3477,7 +3115,7 @@ private static final long serialVersionUID = 0L;
     public Builder clearAttributeInheritanceFilter() {
       attributeInheritanceFilter_ =
         com.google.protobuf.LazyStringArrayList.emptyList();
-      bitField0_ = (bitField0_ & ~0x00000100);;
+      bitField0_ = (bitField0_ & ~0x00000080);;
       onChanged();
       return this;
     }
@@ -3497,7 +3135,7 @@ private static final long serialVersionUID = 0L;
       checkByteStringIsUtf8(value);
       ensureAttributeInheritanceFilterIsMutable();
       attributeInheritanceFilter_.add(value);
-      bitField0_ |= 0x00000100;
+      bitField0_ |= 0x00000080;
       onChanged();
       return this;
     }
@@ -3505,8 +3143,7 @@ private static final long serialVersionUID = 0L;
     private boolean indexedInherited_ ;
     /**
      * <pre>
-     * when set to true, the value of `indexedInScope` field is ignored and the settings are inherited from the original
-     * reference.
+     * When true, indexing settings are inherited from the original reference and both scope lists are ignored.
      * </pre>
      *
      * <code>bool indexedInherited = 10;</code>
@@ -3518,8 +3155,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * when set to true, the value of `indexedInScope` field is ignored and the settings are inherited from the original
-     * reference.
+     * When true, indexing settings are inherited from the original reference and both scope lists are ignored.
      * </pre>
      *
      * <code>bool indexedInherited = 10;</code>
@@ -3529,21 +3165,20 @@ private static final long serialVersionUID = 0L;
     public Builder setIndexedInherited(boolean value) {
 
       indexedInherited_ = value;
-      bitField0_ |= 0x00000200;
+      bitField0_ |= 0x00000100;
       onChanged();
       return this;
     }
     /**
      * <pre>
-     * when set to true, the value of `indexedInScope` field is ignored and the settings are inherited from the original
-     * reference.
+     * When true, indexing settings are inherited from the original reference and both scope lists are ignored.
      * </pre>
      *
      * <code>bool indexedInherited = 10;</code>
      * @return This builder for chaining.
      */
     public Builder clearIndexedInherited() {
-      bitField0_ = (bitField0_ & ~0x00000200);
+      bitField0_ = (bitField0_ & ~0x00000100);
       indexedInherited_ = false;
       onChanged();
       return this;
@@ -3552,27 +3187,20 @@ private static final long serialVersionUID = 0L;
     private java.util.List<java.lang.Integer> indexedInScopes_ =
       java.util.Collections.emptyList();
     private void ensureIndexedInScopesIsMutable() {
-      if (!((bitField0_ & 0x00000400) != 0)) {
+      if (!((bitField0_ & 0x00000200) != 0)) {
         indexedInScopes_ = new java.util.ArrayList<java.lang.Integer>(indexedInScopes_);
-        bitField0_ |= 0x00000400;
+        bitField0_ |= 0x00000200;
       }
     }
     /**
      * <pre>
-     * Whether the index for this reference should be created and maintained allowing to filter by
-     * `referenceHaving` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data is loaded
-     * alongside other references if requested.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
+     * Deprecated since 2025.6 - use `scopedIndexTypes` to specify which indexes to maintain in each scope.
+     * Carries indexing scopes for clients that do not send `scopedIndexTypes`.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 11 [deprecated = true];</code>
      * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateReflectedReferenceSchemaMutation.indexedInScopes is deprecated.
-     *     See GrpcReferenceSchemaMutations.proto;l=151
+     *     See GrpcReferenceSchemaMutations.proto;l=115
      * @return A list containing the indexedInScopes.
      */
     @java.lang.Deprecated public java.util.List<io.evitadb.externalApi.grpc.generated.GrpcEntityScope> getIndexedInScopesList() {
@@ -3581,20 +3209,13 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Whether the index for this reference should be created and maintained allowing to filter by
-     * `referenceHaving` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data is loaded
-     * alongside other references if requested.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
+     * Deprecated since 2025.6 - use `scopedIndexTypes` to specify which indexes to maintain in each scope.
+     * Carries indexing scopes for clients that do not send `scopedIndexTypes`.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 11 [deprecated = true];</code>
      * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateReflectedReferenceSchemaMutation.indexedInScopes is deprecated.
-     *     See GrpcReferenceSchemaMutations.proto;l=151
+     *     See GrpcReferenceSchemaMutations.proto;l=115
      * @return The count of indexedInScopes.
      */
     @java.lang.Deprecated public int getIndexedInScopesCount() {
@@ -3602,20 +3223,13 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Whether the index for this reference should be created and maintained allowing to filter by
-     * `referenceHaving` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data is loaded
-     * alongside other references if requested.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
+     * Deprecated since 2025.6 - use `scopedIndexTypes` to specify which indexes to maintain in each scope.
+     * Carries indexing scopes for clients that do not send `scopedIndexTypes`.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 11 [deprecated = true];</code>
      * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateReflectedReferenceSchemaMutation.indexedInScopes is deprecated.
-     *     See GrpcReferenceSchemaMutations.proto;l=151
+     *     See GrpcReferenceSchemaMutations.proto;l=115
      * @param index The index of the element to return.
      * @return The indexedInScopes at the given index.
      */
@@ -3624,20 +3238,13 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Whether the index for this reference should be created and maintained allowing to filter by
-     * `referenceHaving` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data is loaded
-     * alongside other references if requested.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
+     * Deprecated since 2025.6 - use `scopedIndexTypes` to specify which indexes to maintain in each scope.
+     * Carries indexing scopes for clients that do not send `scopedIndexTypes`.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 11 [deprecated = true];</code>
      * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateReflectedReferenceSchemaMutation.indexedInScopes is deprecated.
-     *     See GrpcReferenceSchemaMutations.proto;l=151
+     *     See GrpcReferenceSchemaMutations.proto;l=115
      * @param index The index to set the value at.
      * @param value The indexedInScopes to set.
      * @return This builder for chaining.
@@ -3654,20 +3261,13 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Whether the index for this reference should be created and maintained allowing to filter by
-     * `referenceHaving` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data is loaded
-     * alongside other references if requested.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
+     * Deprecated since 2025.6 - use `scopedIndexTypes` to specify which indexes to maintain in each scope.
+     * Carries indexing scopes for clients that do not send `scopedIndexTypes`.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 11 [deprecated = true];</code>
      * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateReflectedReferenceSchemaMutation.indexedInScopes is deprecated.
-     *     See GrpcReferenceSchemaMutations.proto;l=151
+     *     See GrpcReferenceSchemaMutations.proto;l=115
      * @param value The indexedInScopes to add.
      * @return This builder for chaining.
      */
@@ -3682,20 +3282,13 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Whether the index for this reference should be created and maintained allowing to filter by
-     * `referenceHaving` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data is loaded
-     * alongside other references if requested.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
+     * Deprecated since 2025.6 - use `scopedIndexTypes` to specify which indexes to maintain in each scope.
+     * Carries indexing scopes for clients that do not send `scopedIndexTypes`.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 11 [deprecated = true];</code>
      * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateReflectedReferenceSchemaMutation.indexedInScopes is deprecated.
-     *     See GrpcReferenceSchemaMutations.proto;l=151
+     *     See GrpcReferenceSchemaMutations.proto;l=115
      * @param values The indexedInScopes to add.
      * @return This builder for chaining.
      */
@@ -3710,44 +3303,30 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Whether the index for this reference should be created and maintained allowing to filter by
-     * `referenceHaving` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data is loaded
-     * alongside other references if requested.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
+     * Deprecated since 2025.6 - use `scopedIndexTypes` to specify which indexes to maintain in each scope.
+     * Carries indexing scopes for clients that do not send `scopedIndexTypes`.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 11 [deprecated = true];</code>
      * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateReflectedReferenceSchemaMutation.indexedInScopes is deprecated.
-     *     See GrpcReferenceSchemaMutations.proto;l=151
+     *     See GrpcReferenceSchemaMutations.proto;l=115
      * @return This builder for chaining.
      */
     @java.lang.Deprecated public Builder clearIndexedInScopes() {
       indexedInScopes_ = java.util.Collections.emptyList();
-      bitField0_ = (bitField0_ & ~0x00000400);
+      bitField0_ = (bitField0_ & ~0x00000200);
       onChanged();
       return this;
     }
     /**
      * <pre>
-     * Whether the index for this reference should be created and maintained allowing to filter by
-     * `referenceHaving` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data is loaded
-     * alongside other references if requested.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
+     * Deprecated since 2025.6 - use `scopedIndexTypes` to specify which indexes to maintain in each scope.
+     * Carries indexing scopes for clients that do not send `scopedIndexTypes`.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 11 [deprecated = true];</code>
      * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateReflectedReferenceSchemaMutation.indexedInScopes is deprecated.
-     *     See GrpcReferenceSchemaMutations.proto;l=151
+     *     See GrpcReferenceSchemaMutations.proto;l=115
      * @return A list containing the enum numeric values on the wire for indexedInScopes.
      */
     @java.lang.Deprecated public java.util.List<java.lang.Integer>
@@ -3756,20 +3335,13 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Whether the index for this reference should be created and maintained allowing to filter by
-     * `referenceHaving` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data is loaded
-     * alongside other references if requested.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
+     * Deprecated since 2025.6 - use `scopedIndexTypes` to specify which indexes to maintain in each scope.
+     * Carries indexing scopes for clients that do not send `scopedIndexTypes`.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 11 [deprecated = true];</code>
      * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateReflectedReferenceSchemaMutation.indexedInScopes is deprecated.
-     *     See GrpcReferenceSchemaMutations.proto;l=151
+     *     See GrpcReferenceSchemaMutations.proto;l=115
      * @param index The index of the value to return.
      * @return The enum numeric value on the wire of indexedInScopes at the given index.
      */
@@ -3778,20 +3350,13 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Whether the index for this reference should be created and maintained allowing to filter by
-     * `referenceHaving` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data is loaded
-     * alongside other references if requested.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
+     * Deprecated since 2025.6 - use `scopedIndexTypes` to specify which indexes to maintain in each scope.
+     * Carries indexing scopes for clients that do not send `scopedIndexTypes`.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 11 [deprecated = true];</code>
      * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateReflectedReferenceSchemaMutation.indexedInScopes is deprecated.
-     *     See GrpcReferenceSchemaMutations.proto;l=151
+     *     See GrpcReferenceSchemaMutations.proto;l=115
      * @param index The index to set the value at.
      * @param value The enum numeric value on the wire for indexedInScopes to set.
      * @return This builder for chaining.
@@ -3805,20 +3370,13 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Whether the index for this reference should be created and maintained allowing to filter by
-     * `referenceHaving` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data is loaded
-     * alongside other references if requested.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
+     * Deprecated since 2025.6 - use `scopedIndexTypes` to specify which indexes to maintain in each scope.
+     * Carries indexing scopes for clients that do not send `scopedIndexTypes`.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 11 [deprecated = true];</code>
      * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateReflectedReferenceSchemaMutation.indexedInScopes is deprecated.
-     *     See GrpcReferenceSchemaMutations.proto;l=151
+     *     See GrpcReferenceSchemaMutations.proto;l=115
      * @param value The enum numeric value on the wire for indexedInScopes to add.
      * @return This builder for chaining.
      */
@@ -3830,20 +3388,13 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Whether the index for this reference should be created and maintained allowing to filter by
-     * `referenceHaving` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data is loaded
-     * alongside other references if requested.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
+     * Deprecated since 2025.6 - use `scopedIndexTypes` to specify which indexes to maintain in each scope.
+     * Carries indexing scopes for clients that do not send `scopedIndexTypes`.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 11 [deprecated = true];</code>
      * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCreateReflectedReferenceSchemaMutation.indexedInScopes is deprecated.
-     *     See GrpcReferenceSchemaMutations.proto;l=151
+     *     See GrpcReferenceSchemaMutations.proto;l=115
      * @param values The enum numeric values on the wire for indexedInScopes to add.
      * @return This builder for chaining.
      */
@@ -3860,8 +3411,7 @@ private static final long serialVersionUID = 0L;
     private boolean facetedInherited_ ;
     /**
      * <pre>
-     * when set to true, the value of `facetedInScope` field is ignored and the settings are inherited from the original
-     * reference.
+     * When true, faceting settings are inherited from the original reference and `facetedInScopes` is ignored.
      * </pre>
      *
      * <code>bool facetedInherited = 12;</code>
@@ -3873,8 +3423,7 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * when set to true, the value of `facetedInScope` field is ignored and the settings are inherited from the original
-     * reference.
+     * When true, faceting settings are inherited from the original reference and `facetedInScopes` is ignored.
      * </pre>
      *
      * <code>bool facetedInherited = 12;</code>
@@ -3884,21 +3433,20 @@ private static final long serialVersionUID = 0L;
     public Builder setFacetedInherited(boolean value) {
 
       facetedInherited_ = value;
-      bitField0_ |= 0x00000800;
+      bitField0_ |= 0x00000400;
       onChanged();
       return this;
     }
     /**
      * <pre>
-     * when set to true, the value of `facetedInScope` field is ignored and the settings are inherited from the original
-     * reference.
+     * When true, faceting settings are inherited from the original reference and `facetedInScopes` is ignored.
      * </pre>
      *
      * <code>bool facetedInherited = 12;</code>
      * @return This builder for chaining.
      */
     public Builder clearFacetedInherited() {
-      bitField0_ = (bitField0_ & ~0x00000800);
+      bitField0_ = (bitField0_ & ~0x00000400);
       facetedInherited_ = false;
       onChanged();
       return this;
@@ -3907,9 +3455,9 @@ private static final long serialVersionUID = 0L;
     private java.util.List<java.lang.Integer> facetedInScopes_ =
       java.util.Collections.emptyList();
     private void ensureFacetedInScopesIsMutable() {
-      if (!((bitField0_ & 0x00001000) != 0)) {
+      if (!((bitField0_ & 0x00000800) != 0)) {
         facetedInScopes_ = new java.util.ArrayList<java.lang.Integer>(facetedInScopes_);
-        bitField0_ |= 0x00001000;
+        bitField0_ |= 0x00000800;
       }
     }
     /**
@@ -4055,7 +3603,7 @@ private static final long serialVersionUID = 0L;
      */
     public Builder clearFacetedInScopes() {
       facetedInScopes_ = java.util.Collections.emptyList();
-      bitField0_ = (bitField0_ & ~0x00001000);
+      bitField0_ = (bitField0_ & ~0x00000800);
       onChanged();
       return this;
     }
@@ -4167,9 +3715,9 @@ private static final long serialVersionUID = 0L;
     private java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType> scopedIndexTypes_ =
       java.util.Collections.emptyList();
     private void ensureScopedIndexTypesIsMutable() {
-      if (!((bitField0_ & 0x00002000) != 0)) {
+      if (!((bitField0_ & 0x00001000) != 0)) {
         scopedIndexTypes_ = new java.util.ArrayList<io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType>(scopedIndexTypes_);
-        bitField0_ |= 0x00002000;
+        bitField0_ |= 0x00001000;
        }
     }
 
@@ -4385,7 +3933,7 @@ private static final long serialVersionUID = 0L;
     public Builder clearScopedIndexTypes() {
       if (scopedIndexTypesBuilder_ == null) {
         scopedIndexTypes_ = java.util.Collections.emptyList();
-        bitField0_ = (bitField0_ & ~0x00002000);
+        bitField0_ = (bitField0_ & ~0x00001000);
         onChanged();
       } else {
         scopedIndexTypesBuilder_.clear();
@@ -4504,7 +4052,7 @@ private static final long serialVersionUID = 0L;
         scopedIndexTypesBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
             io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType, io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType.Builder, io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexTypeOrBuilder>(
                 scopedIndexTypes_,
-                ((bitField0_ & 0x00002000) != 0),
+                ((bitField0_ & 0x00001000) != 0),
                 getParentForChildren(),
                 isClean());
         scopedIndexTypes_ = null;
@@ -4515,9 +4063,9 @@ private static final long serialVersionUID = 0L;
     private java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexedComponents> scopedIndexedComponents_ =
       java.util.Collections.emptyList();
     private void ensureScopedIndexedComponentsIsMutable() {
-      if (!((bitField0_ & 0x00004000) != 0)) {
+      if (!((bitField0_ & 0x00002000) != 0)) {
         scopedIndexedComponents_ = new java.util.ArrayList<io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexedComponents>(scopedIndexedComponents_);
-        bitField0_ |= 0x00004000;
+        bitField0_ |= 0x00002000;
        }
     }
 
@@ -4733,7 +4281,7 @@ private static final long serialVersionUID = 0L;
     public Builder clearScopedIndexedComponents() {
       if (scopedIndexedComponentsBuilder_ == null) {
         scopedIndexedComponents_ = java.util.Collections.emptyList();
-        bitField0_ = (bitField0_ & ~0x00004000);
+        bitField0_ = (bitField0_ & ~0x00002000);
         onChanged();
       } else {
         scopedIndexedComponentsBuilder_.clear();
@@ -4852,7 +4400,7 @@ private static final long serialVersionUID = 0L;
         scopedIndexedComponentsBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
             io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexedComponents, io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexedComponents.Builder, io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexedComponentsOrBuilder>(
                 scopedIndexedComponents_,
-                ((bitField0_ & 0x00004000) != 0),
+                ((bitField0_ & 0x00002000) != 0),
                 getParentForChildren(),
                 isClean());
         scopedIndexedComponents_ = null;
@@ -4863,9 +4411,9 @@ private static final long serialVersionUID = 0L;
     private java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedFacetedPartially> facetedPartially_ =
       java.util.Collections.emptyList();
     private void ensureFacetedPartiallyIsMutable() {
-      if (!((bitField0_ & 0x00008000) != 0)) {
+      if (!((bitField0_ & 0x00004000) != 0)) {
         facetedPartially_ = new java.util.ArrayList<io.evitadb.externalApi.grpc.generated.GrpcScopedFacetedPartially>(facetedPartially_);
-        bitField0_ |= 0x00008000;
+        bitField0_ |= 0x00004000;
        }
     }
 
@@ -5059,7 +4607,7 @@ private static final long serialVersionUID = 0L;
     public Builder clearFacetedPartially() {
       if (facetedPartiallyBuilder_ == null) {
         facetedPartially_ = java.util.Collections.emptyList();
-        bitField0_ = (bitField0_ & ~0x00008000);
+        bitField0_ = (bitField0_ & ~0x00004000);
         onChanged();
       } else {
         facetedPartiallyBuilder_.clear();
@@ -5164,7 +4712,7 @@ private static final long serialVersionUID = 0L;
         facetedPartiallyBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
             io.evitadb.externalApi.grpc.generated.GrpcScopedFacetedPartially, io.evitadb.externalApi.grpc.generated.GrpcScopedFacetedPartially.Builder, io.evitadb.externalApi.grpc.generated.GrpcScopedFacetedPartiallyOrBuilder>(
                 facetedPartially_,
-                ((bitField0_ & 0x00008000) != 0),
+                ((bitField0_ & 0x00004000) != 0),
                 getParentForChildren(),
                 isClean());
         facetedPartially_ = null;
@@ -5175,9 +4723,9 @@ private static final long serialVersionUID = 0L;
     private java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedHistogramIndexDefinition> bucketedInScopes_ =
       java.util.Collections.emptyList();
     private void ensureBucketedInScopesIsMutable() {
-      if (!((bitField0_ & 0x00010000) != 0)) {
+      if (!((bitField0_ & 0x00008000) != 0)) {
         bucketedInScopes_ = new java.util.ArrayList<io.evitadb.externalApi.grpc.generated.GrpcScopedHistogramIndexDefinition>(bucketedInScopes_);
-        bitField0_ |= 0x00010000;
+        bitField0_ |= 0x00008000;
        }
     }
 
@@ -5371,7 +4919,7 @@ private static final long serialVersionUID = 0L;
     public Builder clearBucketedInScopes() {
       if (bucketedInScopesBuilder_ == null) {
         bucketedInScopes_ = java.util.Collections.emptyList();
-        bitField0_ = (bitField0_ & ~0x00010000);
+        bitField0_ = (bitField0_ & ~0x00008000);
         onChanged();
       } else {
         bucketedInScopesBuilder_.clear();
@@ -5476,7 +5024,7 @@ private static final long serialVersionUID = 0L;
         bucketedInScopesBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
             io.evitadb.externalApi.grpc.generated.GrpcScopedHistogramIndexDefinition, io.evitadb.externalApi.grpc.generated.GrpcScopedHistogramIndexDefinition.Builder, io.evitadb.externalApi.grpc.generated.GrpcScopedHistogramIndexDefinitionOrBuilder>(
                 bucketedInScopes_,
-                ((bitField0_ & 0x00010000) != 0),
+                ((bitField0_ & 0x00008000) != 0),
                 getParentForChildren(),
                 isClean());
         bucketedInScopes_ = null;
@@ -5487,9 +5035,9 @@ private static final long serialVersionUID = 0L;
     private java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedBucketedPartially> bucketedPartiallyInScopes_ =
       java.util.Collections.emptyList();
     private void ensureBucketedPartiallyInScopesIsMutable() {
-      if (!((bitField0_ & 0x00020000) != 0)) {
+      if (!((bitField0_ & 0x00010000) != 0)) {
         bucketedPartiallyInScopes_ = new java.util.ArrayList<io.evitadb.externalApi.grpc.generated.GrpcScopedBucketedPartially>(bucketedPartiallyInScopes_);
-        bitField0_ |= 0x00020000;
+        bitField0_ |= 0x00010000;
        }
     }
 
@@ -5683,7 +5231,7 @@ private static final long serialVersionUID = 0L;
     public Builder clearBucketedPartiallyInScopes() {
       if (bucketedPartiallyInScopesBuilder_ == null) {
         bucketedPartiallyInScopes_ = java.util.Collections.emptyList();
-        bitField0_ = (bitField0_ & ~0x00020000);
+        bitField0_ = (bitField0_ & ~0x00010000);
         onChanged();
       } else {
         bucketedPartiallyInScopesBuilder_.clear();
@@ -5788,7 +5336,7 @@ private static final long serialVersionUID = 0L;
         bucketedPartiallyInScopesBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
             io.evitadb.externalApi.grpc.generated.GrpcScopedBucketedPartially, io.evitadb.externalApi.grpc.generated.GrpcScopedBucketedPartially.Builder, io.evitadb.externalApi.grpc.generated.GrpcScopedBucketedPartiallyOrBuilder>(
                 bucketedPartiallyInScopes_,
-                ((bitField0_ & 0x00020000) != 0),
+                ((bitField0_ & 0x00010000) != 0),
                 getParentForChildren(),
                 isClean());
         bucketedPartiallyInScopes_ = null;
@@ -5808,7 +5356,7 @@ private static final long serialVersionUID = 0L;
      * @return Whether the searchableThroughInScopes field is set.
      */
     public boolean hasSearchableThroughInScopes() {
-      return ((bitField0_ & 0x00040000) != 0);
+      return ((bitField0_ & 0x00020000) != 0);
     }
     /**
      * <pre>
@@ -5841,7 +5389,7 @@ private static final long serialVersionUID = 0L;
       } else {
         searchableThroughInScopesBuilder_.setMessage(value);
       }
-      bitField0_ |= 0x00040000;
+      bitField0_ |= 0x00020000;
       onChanged();
       return this;
     }
@@ -5859,7 +5407,7 @@ private static final long serialVersionUID = 0L;
       } else {
         searchableThroughInScopesBuilder_.setMessage(builderForValue.build());
       }
-      bitField0_ |= 0x00040000;
+      bitField0_ |= 0x00020000;
       onChanged();
       return this;
     }
@@ -5872,7 +5420,7 @@ private static final long serialVersionUID = 0L;
      */
     public Builder mergeSearchableThroughInScopes(io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes value) {
       if (searchableThroughInScopesBuilder_ == null) {
-        if (((bitField0_ & 0x00040000) != 0) &&
+        if (((bitField0_ & 0x00020000) != 0) &&
           searchableThroughInScopes_ != null &&
           searchableThroughInScopes_ != io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes.getDefaultInstance()) {
           getSearchableThroughInScopesBuilder().mergeFrom(value);
@@ -5883,7 +5431,7 @@ private static final long serialVersionUID = 0L;
         searchableThroughInScopesBuilder_.mergeFrom(value);
       }
       if (searchableThroughInScopes_ != null) {
-        bitField0_ |= 0x00040000;
+        bitField0_ |= 0x00020000;
         onChanged();
       }
       return this;
@@ -5896,7 +5444,7 @@ private static final long serialVersionUID = 0L;
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 19;</code>
      */
     public Builder clearSearchableThroughInScopes() {
-      bitField0_ = (bitField0_ & ~0x00040000);
+      bitField0_ = (bitField0_ & ~0x00020000);
       searchableThroughInScopes_ = null;
       if (searchableThroughInScopesBuilder_ != null) {
         searchableThroughInScopesBuilder_.dispose();
@@ -5913,7 +5461,7 @@ private static final long serialVersionUID = 0L;
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 19;</code>
      */
     public io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes.Builder getSearchableThroughInScopesBuilder() {
-      bitField0_ |= 0x00040000;
+      bitField0_ |= 0x00020000;
       onChanged();
       return getSearchableThroughInScopesFieldBuilder().getBuilder();
     }
@@ -5965,7 +5513,7 @@ private static final long serialVersionUID = 0L;
      * @return Whether the searchableThroughWeight field is set.
      */
     public boolean hasSearchableThroughWeight() {
-      return ((bitField0_ & 0x00080000) != 0);
+      return ((bitField0_ & 0x00040000) != 0);
     }
     /**
      * <pre>
@@ -5998,7 +5546,7 @@ private static final long serialVersionUID = 0L;
       } else {
         searchableThroughWeightBuilder_.setMessage(value);
       }
-      bitField0_ |= 0x00080000;
+      bitField0_ |= 0x00040000;
       onChanged();
       return this;
     }
@@ -6016,7 +5564,7 @@ private static final long serialVersionUID = 0L;
       } else {
         searchableThroughWeightBuilder_.setMessage(builderForValue.build());
       }
-      bitField0_ |= 0x00080000;
+      bitField0_ |= 0x00040000;
       onChanged();
       return this;
     }
@@ -6029,7 +5577,7 @@ private static final long serialVersionUID = 0L;
      */
     public Builder mergeSearchableThroughWeight(io.evitadb.externalApi.grpc.generated.GrpcBigDecimal value) {
       if (searchableThroughWeightBuilder_ == null) {
-        if (((bitField0_ & 0x00080000) != 0) &&
+        if (((bitField0_ & 0x00040000) != 0) &&
           searchableThroughWeight_ != null &&
           searchableThroughWeight_ != io.evitadb.externalApi.grpc.generated.GrpcBigDecimal.getDefaultInstance()) {
           getSearchableThroughWeightBuilder().mergeFrom(value);
@@ -6040,7 +5588,7 @@ private static final long serialVersionUID = 0L;
         searchableThroughWeightBuilder_.mergeFrom(value);
       }
       if (searchableThroughWeight_ != null) {
-        bitField0_ |= 0x00080000;
+        bitField0_ |= 0x00040000;
         onChanged();
       }
       return this;
@@ -6053,7 +5601,7 @@ private static final long serialVersionUID = 0L;
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal searchableThroughWeight = 20;</code>
      */
     public Builder clearSearchableThroughWeight() {
-      bitField0_ = (bitField0_ & ~0x00080000);
+      bitField0_ = (bitField0_ & ~0x00040000);
       searchableThroughWeight_ = null;
       if (searchableThroughWeightBuilder_ != null) {
         searchableThroughWeightBuilder_.dispose();
@@ -6070,7 +5618,7 @@ private static final long serialVersionUID = 0L;
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal searchableThroughWeight = 20;</code>
      */
     public io.evitadb.externalApi.grpc.generated.GrpcBigDecimal.Builder getSearchableThroughWeightBuilder() {
-      bitField0_ |= 0x00080000;
+      bitField0_ |= 0x00040000;
       onChanged();
       return getSearchableThroughWeightFieldBuilder().getBuilder();
     }

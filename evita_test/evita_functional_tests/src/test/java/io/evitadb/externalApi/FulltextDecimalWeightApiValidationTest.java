@@ -187,7 +187,7 @@ class FulltextDecimalWeightApiValidationTest {
 	DataCarrier setUp(@Nonnull Evita evita, @Nonnull EvitaServer server) {
 		final String catalog = FulltextSchemaFunctionalTestSupport.prepare(evita);
 		evita.updateCatalog(catalog, session -> {
-			session.getEntitySchemaOrThrow("owner").openForWrite()
+			session.getEntitySchemaOrThrowException("owner").openForWrite()
 				.withAttribute("text", String.class)
 				.withAssociatedData("text", String.class)
 				.withReferenceToEntity("related", "target", Cardinality.ZERO_OR_MORE)

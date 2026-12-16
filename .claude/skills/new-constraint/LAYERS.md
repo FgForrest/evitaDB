@@ -98,6 +98,9 @@ prefetch, the entity filtering and the reference row to the same answer.
 | 10 | Serializer | `evita_store/evita_store_server/.../serializer/{filter,order,require}/` |
 | 11 | Registration | `evita_store/.../QuerySerializationKryoConfigurer.java` — **APPEND AT END** |
 
+Register the constraint through `SerialVersionBasedSerializer`, and give the class an explicit `serialVersionUID`.
+Enums are the exception: they stay on `EnumSerializer`.
+
 ### Layer 4: External APIs
 
 GraphQL/REST schemas are auto-generated from constraint descriptors. No manual code for basic leaf constraints.

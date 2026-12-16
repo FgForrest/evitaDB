@@ -69,7 +69,7 @@ import static java.util.Optional.ofNullable;
  * immutable {@link ChampMap} by path-copying only the keys in `removedKeys ∪ modifiedKeys ∪ valueMutatedKeys`. A
  * producer that was not mutated is never visited, so its node is shared by reference, not rebuilt. Commit therefore
  * costs true `O(Δ·log₃₂ N)` — no per-value probe walk — versus the plain
- * {@link io.evitadb.index.map.TransactionalMap}, which rebuilds a fresh `O(N)` {@link java.util.HashMap} every commit.
+ * {@link TransactionalMap}, which rebuilds a fresh `O(N)` {@link java.util.HashMap} every commit.
  *
  * **Forgotten-mark safety (loud, not silent).** If a value mutates but its key is never marked (and nothing else
  * touched the map), this layer is never created, the `null` early-out returns {@link #sealed()} without sweeping the

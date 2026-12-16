@@ -43,6 +43,7 @@ import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.DataCarrier;
 import io.evitadb.test.extension.EvitaParameterResolver;
 import io.evitadb.utils.VersionUtils.SemVer;
+import io.grpc.Status.Code;
 import io.grpc.StatusRuntimeException;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.AfterEach;
@@ -100,6 +101,44 @@ class EvitaServiceFunctionalTest {
 	@AfterEach
 	public void afterEach() {
 		SessionIdHolder.reset();
+	}
+
+	/**
+	 * Uses an enum number unknown to this server, as a client generated from a newer protobuf definition could.
+	 *
+	 * @param clientBuilder the builder for clients connected to the server
+	 */
+	@Test
+	@UseDataSet(GRPC_THOUSAND_PRODUCTS)
+	@DisplayName("An unknown change capture content value is an invalid argument")
+	void shouldRefuseChangeCaptureWhenContentEnumIsUnknown(@Nonnull GrpcClientBuilder clientBuilder) {
+		final EvitaServiceBlockingStub service = clientBuilder.build(EvitaServiceBlockingStub.class);
+		final StatusRuntimeException failure = assertThrows(
+			StatusRuntimeException.class, () -> service.registerSystemChangeCapture(
+				GrpcRegisterSystemChangeCaptureRequest.newBuilder().setContentValue(99).build()
+			).hasNext()
+		);
+		assertEquals(Code.INVALID_ARGUMENT, failure.getStatus().getCode());
+	}
+
+	/**
+	 * Sends a system capture criterion with an area number unknown to the server.
+	 *
+	 * @param clientBuilder the builder for clients connected to the server
+	 */
+	@Test
+	@UseDataSet(GRPC_THOUSAND_PRODUCTS)
+	@DisplayName("An unknown system capture area is an invalid argument")
+	void shouldRefuseChangeCaptureWhenAreaEnumIsUnknown(@Nonnull GrpcClientBuilder clientBuilder) {
+		final EvitaServiceBlockingStub service = clientBuilder.build(EvitaServiceBlockingStub.class);
+		final StatusRuntimeException failure = assertThrows(
+			StatusRuntimeException.class, () -> service.registerSystemChangeCapture(
+				GrpcRegisterSystemChangeCaptureRequest.newBuilder()
+					.addCriteria(GrpcChangeSystemCaptureCriteria.newBuilder().setAreaValue(99))
+					.build()
+			).hasNext()
+		);
+		assertEquals(Code.INVALID_ARGUMENT, failure.getStatus().getCode());
 	}
 
 	@Test

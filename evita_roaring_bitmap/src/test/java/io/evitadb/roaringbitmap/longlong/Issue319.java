@@ -6,7 +6,10 @@ import org.junit.jupiter.api.DisplayName;
 
 import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
 
 /**
@@ -38,8 +41,8 @@ public class Issue319 {
 			PersistentRoaringBitmap ret = new PersistentRoaringBitmap();
 			try {
 				ret.deserialize(
-					new java.io.DataInputStream(
-						new java.io.InputStream() {
+					new DataInputStream(
+						new InputStream() {
 							int c = 0;
 
 							@Override
@@ -101,8 +104,8 @@ public class Issue319 {
 		byte[] array = new byte[mrb.serializedSizeInBytes()];
 		try {
 			mrb.serialize(
-				new java.io.DataOutputStream(
-					new java.io.OutputStream() {
+				new DataOutputStream(
+					new OutputStream() {
 						int c = 0;
 
 						@Override

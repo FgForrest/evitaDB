@@ -23,6 +23,11 @@ chain those keys were built with until reindexing (#409), an empty one adopts th
 built-with chains are owner state persisted beside the schema, and every key-binding site reads them through one
 resolver.
 
+
+> **Release baseline, December 2026.** The merged release-compatible filter and histogram loaders retain
+> type-level repair of legacy bucket keys. The declared normalization chain remains restricted to raw values
+> and probes. The proposal below to move the remaining bucket repair into the migration predates 2026.3.0.
+
 ## Why
 
 Case-insensitive lookups and uniqueness (`ABC` = `abc`) were the issue's request; shops also need separators and

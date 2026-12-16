@@ -68,6 +68,7 @@ import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedAttributeU
 import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.WordMatch;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedAttributeFilterAccelerators;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedGlobalAttributeUniquenessType;
+import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedReferenceIndexType;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexType;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingCaptureRequest.TrafficRecordingType;
@@ -555,6 +556,7 @@ public class EvitaEnumConverter {
 	 *
 	 * @param grpcFacetRelationType the {@link GrpcFacetRelationType} to be converted
 	 * @return the converted {@link FacetRelationType}
+	 * @throws EvitaInvalidUsageException if the remote value is unrecognized
 	 */
 	@Nonnull
 	public static FacetRelationType toFacetRelationType(@Nonnull GrpcFacetRelationType grpcFacetRelationType) {
@@ -563,7 +565,10 @@ public class EvitaEnumConverter {
 	        case DISJUNCTION -> FacetRelationType.DISJUNCTION;
 	        case NEGATION -> FacetRelationType.NEGATION;
 	        case EXCLUSIVITY -> FacetRelationType.EXCLUSIVITY;
-	        default -> throw new GenericEvitaInternalError("Unrecognized remote facet relation type: " + grpcFacetRelationType);
+			default ->
+				throw new EvitaInvalidUsageException(
+					"Unrecognized remote facet relation type: " + grpcFacetRelationType
+				);
 	    };
 	}
 
@@ -586,13 +591,17 @@ public class EvitaEnumConverter {
 	 *
 	 * @param grpcFacetGroupRelationLevel the {@link GrpcFacetGroupRelationLevel} to be converted
 	 * @return the converted {@link FacetGroupRelationLevel}
+	 * @throws EvitaInvalidUsageException if the remote value is unrecognized
 	 */
 	@Nonnull
 	public static FacetGroupRelationLevel toFacetGroupRelationLevel(@Nonnull GrpcFacetGroupRelationLevel grpcFacetGroupRelationLevel) {
 	    return switch (grpcFacetGroupRelationLevel) {
 	        case WITH_DIFFERENT_GROUPS -> FacetGroupRelationLevel.WITH_DIFFERENT_GROUPS;
 	        case WITH_DIFFERENT_FACETS_IN_GROUP -> FacetGroupRelationLevel.WITH_DIFFERENT_FACETS_IN_GROUP;
-	        default -> throw new GenericEvitaInternalError("Unrecognized remote facet group relation level: " + grpcFacetGroupRelationLevel);
+			default ->
+				throw new EvitaInvalidUsageException(
+					"Unrecognized remote facet group relation level: " + grpcFacetGroupRelationLevel
+				);
 	    };
 	}
 
@@ -630,13 +639,14 @@ public class EvitaEnumConverter {
 	 *
 	 * @param grpcTraversalMode the {@link GrpcTraversalMode} to be converted
 	 * @return the converted {@link TraversalMode}
+	 * @throws EvitaInvalidUsageException if the remote value is unrecognized
 	 */
 	@Nonnull
 	public static TraversalMode toTraversalMode(@Nonnull GrpcTraversalMode grpcTraversalMode) {
 		return switch (grpcTraversalMode) {
 			case DEPTH_FIRST -> TraversalMode.DEPTH_FIRST;
 			case BREADTH_FIRST -> TraversalMode.BREADTH_FIRST;
-			default -> throw new GenericEvitaInternalError("Unrecognized remote traversal mode: " + grpcTraversalMode);
+			default -> throw new EvitaInvalidUsageException("Unrecognized remote traversal mode: " + grpcTraversalMode);
 		};
 	}
 
@@ -979,51 +989,37 @@ public class EvitaEnumConverter {
 	}
 
 	/**
-	 * Converts a gRPC scoped attribute uniqueness type list to a domain model array. When the scoped list is empty
-	 * (backward compatibility), falls back to the legacy single-value field wrapped in a default-scope array.
+	 * Converts the scoped attribute uniqueness settings.
 	 *
-	 * @param scopedList   the gRPC scoped list (may be empty for legacy messages)
-	 * @param defaultValue the legacy single-value field used as fallback
-	 * @return array of scoped attribute uniqueness types
+	 * @param scopedList the per-scope uniqueness settings received over gRPC
+	 * @return the settings in the order received, an empty array for an empty list
 	 */
 	@Nonnull
 	public static ScopedAttributeUniquenessType[] toScopedAttributeUniquenessTypes(
-		@Nonnull List<GrpcScopedAttributeUniquenessType> scopedList,
-		@Nonnull GrpcAttributeUniquenessType defaultValue
+		@Nonnull List<GrpcScopedAttributeUniquenessType> scopedList
 	) {
-		return scopedList.isEmpty() ?
-			new ScopedAttributeUniquenessType[]{
-				new ScopedAttributeUniquenessType(Scope.DEFAULT_SCOPE, toAttributeUniquenessType(defaultValue))
-			}
-			:
-			scopedList
-				.stream()
-				.map(it -> new ScopedAttributeUniquenessType(toScope(it.getScope()), toAttributeUniquenessType(it.getUniquenessType())))
-				.toArray(ScopedAttributeUniquenessType[]::new);
+		return scopedList.stream()
+			.map(it -> new ScopedAttributeUniquenessType(
+				toScope(it.getScope()), toAttributeUniquenessType(it.getUniquenessType())
+			))
+			.toArray(ScopedAttributeUniquenessType[]::new);
 	}
 
 	/**
-	 * Converts a gRPC scoped global attribute uniqueness type list to a domain model array. When the scoped list
-	 * is empty (backward compatibility), falls back to the legacy single-value field wrapped in a default-scope array.
+	 * Converts the scoped global attribute uniqueness settings.
 	 *
-	 * @param scopedList   the gRPC scoped list (may be empty for legacy messages)
-	 * @param defaultValue the legacy single-value field used as fallback
-	 * @return array of scoped global attribute uniqueness types
+	 * @param scopedList the per-scope global uniqueness settings received over gRPC
+	 * @return the settings in the order received, an empty array for an empty list
 	 */
 	@Nonnull
 	public static ScopedGlobalAttributeUniquenessType[] toScopedGlobalAttributeUniquenessTypes(
-		@Nonnull List<GrpcScopedGlobalAttributeUniquenessType> scopedList,
-		@Nonnull GrpcGlobalAttributeUniquenessType defaultValue
+		@Nonnull List<GrpcScopedGlobalAttributeUniquenessType> scopedList
 	) {
-		return scopedList.isEmpty() ?
-			new ScopedGlobalAttributeUniquenessType[]{
-				new ScopedGlobalAttributeUniquenessType(Scope.DEFAULT_SCOPE, toGlobalAttributeUniquenessType(defaultValue))
-			}
-			:
-			scopedList
-				.stream()
-				.map(it -> new ScopedGlobalAttributeUniquenessType(toScope(it.getScope()), toGlobalAttributeUniquenessType(it.getUniquenessType())))
-				.toArray(ScopedGlobalAttributeUniquenessType[]::new);
+		return scopedList.stream()
+			.map(it -> new ScopedGlobalAttributeUniquenessType(
+				toScope(it.getScope()), toGlobalAttributeUniquenessType(it.getUniquenessType())
+			))
+			.toArray(ScopedGlobalAttributeUniquenessType[]::new);
 	}
 
 	/**
@@ -1122,26 +1118,35 @@ public class EvitaEnumConverter {
 	}
 
 	/**
-	 * Converts a gRPC scope list to a domain model scope array. When the scoped list is empty
-	 * (backward compatibility), falls back to the legacy boolean field: `true` yields default scopes,
-	 * `false` yields no scopes.
+	 * Converts the scopes in which a schema setting is enabled.
 	 *
-	 * @param scopesList   the gRPC scope list (may be empty for legacy messages)
-	 * @param defaultValue the legacy boolean field used as fallback
-	 * @return array of scopes
+	 * @param scopesList the scopes received over gRPC
+	 * @return the scopes in the order received, {@link Scope#NO_SCOPE} for an empty list
 	 */
 	@Nonnull
-	public static Scope[] toBooleanScopes(
-		@Nonnull List<GrpcEntityScope> scopesList,
-		boolean defaultValue
+	public static Scope[] toScopes(@Nonnull List<GrpcEntityScope> scopesList) {
+		return scopesList.isEmpty()
+			? Scope.NO_SCOPE
+			: scopesList.stream().map(EvitaEnumConverter::toScope).toArray(Scope[]::new);
+	}
+
+	/**
+	 * Converts the per-scope reference index types.
+	 *
+	 * @param scopedIndexTypes the per-scope reference index types received over gRPC
+	 * @return the index types in the order received, {@link ScopedReferenceIndexType#EMPTY} for an empty list
+	 */
+	@Nonnull
+	public static ScopedReferenceIndexType[] toScopedReferenceIndexTypes(
+		@Nonnull List<GrpcScopedReferenceIndexType> scopedIndexTypes
 	) {
-		return scopesList.isEmpty() ?
-			(defaultValue ? Scope.DEFAULT_SCOPES : Scope.NO_SCOPE)
-			:
-			scopesList
-				.stream()
-				.map(EvitaEnumConverter::toScope)
-				.toArray(Scope[]::new);
+		return scopedIndexTypes.isEmpty()
+			? ScopedReferenceIndexType.EMPTY
+			: scopedIndexTypes.stream()
+				.map(it -> new ScopedReferenceIndexType(
+					toScope(it.getScope()), toReferenceIndexType(it.getIndexType())
+				))
+				.toArray(ScopedReferenceIndexType[]::new);
 	}
 
 	/**
@@ -1164,7 +1169,7 @@ public class EvitaEnumConverter {
 	 *
 	 * @param commitBehaviour The GrpcCommitBehavior to convert.
 	 * @return The converted CommitBehavior.
-	 * @throws GenericEvitaInternalError if the given commitBehaviour is unrecognized.
+	 * @throws EvitaInvalidUsageException if the given commitBehaviour is unrecognized.
 	 */
 	@Nonnull
 	public static CommitBehavior toCommitBehavior(@Nonnull GrpcCommitBehavior commitBehaviour) {
@@ -1172,7 +1177,7 @@ public class EvitaEnumConverter {
 			case WAIT_FOR_CONFLICT_RESOLUTION -> CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION;
 			case WAIT_FOR_LOG_PERSISTENCE -> CommitBehavior.WAIT_FOR_WAL_PERSISTENCE;
 			case WAIT_FOR_CHANGES_VISIBLE -> CommitBehavior.WAIT_FOR_CHANGES_VISIBLE;
-			default -> throw new GenericEvitaInternalError("Unrecognized remote commit behavior: " + commitBehaviour);
+			default -> throw new EvitaInvalidUsageException("Unrecognized remote commit behavior: " + commitBehaviour);
 		};
 	}
 
@@ -1194,28 +1199,11 @@ public class EvitaEnumConverter {
 	}
 
 	/**
-	 * Converts a NamingConvention to a GrpcNamingConvention.
-	 *
-	 * @param namingConvention The NamingConvention to convert.
-	 * @return The converted GrpcNamingConvention.
-	 */
-	@Nonnull
-	public static NamingConvention toNamingConvention(@Nonnull GrpcNamingConvention namingConvention) {
-		return switch (namingConvention) {
-			case SNAKE_CASE -> NamingConvention.SNAKE_CASE;
-			case CAMEL_CASE -> NamingConvention.CAMEL_CASE;
-			case UPPER_SNAKE_CASE -> NamingConvention.UPPER_SNAKE_CASE;
-			case PASCAL_CASE -> NamingConvention.PASCAL_CASE;
-			case KEBAB_CASE -> NamingConvention.KEBAB_CASE;
-			default -> throw new GenericEvitaInternalError("Unrecognized naming convention: " + namingConvention);
-		};
-	}
-
-	/**
 	 * Converts a {@link GrpcChangeCaptureArea} to a {@link CaptureArea}.
 	 *
 	 * @param area The GrpcChangeCaptureArea to convert.
 	 * @return The converted CaptureArea.
+	 * @throws EvitaInvalidUsageException if the remote value is unrecognized
 	 */
 	@Nonnull
 	public static CaptureArea toCaptureArea(@Nonnull GrpcChangeCaptureArea area) {
@@ -1223,7 +1211,7 @@ public class EvitaEnumConverter {
 			case DATA -> CaptureArea.DATA;
 			case SCHEMA -> CaptureArea.SCHEMA;
 			case INFRASTRUCTURE -> CaptureArea.INFRASTRUCTURE;
-			default -> throw new GenericEvitaInternalError("Unrecognized capture area: " + area);
+			default -> throw new EvitaInvalidUsageException("Unrecognized capture area: " + area);
 		};
 	}
 
@@ -1247,6 +1235,7 @@ public class EvitaEnumConverter {
 	 *
 	 * @param grpcOperation The {@link GrpcChangeCaptureOperation} to convert.
 	 * @return The converted {@link Operation}.
+	 * @throws EvitaInvalidUsageException if the remote value is unrecognized
 	 */
 	@Nonnull
 	public static Operation toOperation(@Nonnull GrpcChangeCaptureOperation grpcOperation) {
@@ -1254,7 +1243,7 @@ public class EvitaEnumConverter {
 			case UPSERT -> Operation.UPSERT;
 			case REMOVE -> Operation.REMOVE;
 			case TRANSACTION -> Operation.TRANSACTION;
-			default -> throw new GenericEvitaInternalError("Unrecognized operation: " + grpcOperation);
+			default -> throw new EvitaInvalidUsageException("Unrecognized operation: " + grpcOperation);
 		};
 	}
 
@@ -1278,6 +1267,7 @@ public class EvitaEnumConverter {
 	 *
 	 * @param GrpcChangeCaptureContainerType The {@link GrpcChangeCaptureContainerType} to convert.
 	 * @return The converted {@link ContainerType}.
+	 * @throws EvitaInvalidUsageException if the remote value is unrecognized
 	 */
 	@Nonnull
 	public static ContainerType toContainerType(@Nonnull GrpcChangeCaptureContainerType GrpcChangeCaptureContainerType) {
@@ -1288,7 +1278,8 @@ public class EvitaEnumConverter {
 			case CONTAINER_ASSOCIATED_DATA -> ContainerType.ASSOCIATED_DATA;
 			case CONTAINER_REFERENCE -> ContainerType.REFERENCE;
 			case CONTAINER_PRICE -> ContainerType.PRICE;
-			default -> throw new GenericEvitaInternalError("Unrecognized container type: " + GrpcChangeCaptureContainerType);
+			default ->
+				throw new EvitaInvalidUsageException("Unrecognized container type: " + GrpcChangeCaptureContainerType);
 		};
 	}
 
@@ -1315,13 +1306,14 @@ public class EvitaEnumConverter {
 	 *
 	 * @param content The {@link GrpcChangeCaptureContent} to convert.
 	 * @return The converted {@link ChangeCaptureContent}.
+	 * @throws EvitaInvalidUsageException if the remote value is unrecognized
 	 */
 	@Nonnull
 	public static ChangeCaptureContent toCaptureContent(@Nonnull GrpcChangeCaptureContent content) {
 		return switch (content) {
 			case CHANGE_HEADER -> ChangeCaptureContent.HEADER;
 			case CHANGE_BODY -> ChangeCaptureContent.BODY;
-			default -> throw new GenericEvitaInternalError("Unrecognized capture content: " + content);
+			default -> throw new EvitaInvalidUsageException("Unrecognized capture content: " + content);
 		};
 	}
 
@@ -1344,13 +1336,14 @@ public class EvitaEnumConverter {
 	 *
 	 * @param content The {@link GrpcTrafficRecordingContent} to convert.
 	 * @return The converted {@link TrafficRecordingContent}.
+	 * @throws EvitaInvalidUsageException if the remote value is unrecognized
 	 */
 	@Nonnull
 	public static TrafficRecordingContent toCaptureContent(@Nonnull GrpcTrafficRecordingContent content) {
 		return switch (content) {
 			case TRAFFIC_RECORDING_HEADER -> TrafficRecordingContent.HEADER;
 			case TRAFFIC_RECORDING_BODY -> TrafficRecordingContent.BODY;
-			default -> throw new GenericEvitaInternalError("Unrecognized capture content: " + content);
+			default -> throw new EvitaInvalidUsageException("Unrecognized capture content: " + content);
 		};
 	}
 
@@ -1457,7 +1450,7 @@ public class EvitaEnumConverter {
 	 *
 	 * @param attributeInheritanceBehavior The {@link GrpcAttributeInheritanceBehavior} to convert.
 	 * @return The converted {@link AttributeInheritanceBehavior}.
-	 * @throws GenericEvitaInternalError if the conversion cannot be performed.
+	 * @throws EvitaInvalidUsageException if the conversion cannot be performed.
 	 */
 	@Nonnull
 	public static AttributeInheritanceBehavior toAttributeInheritanceBehavior(@Nonnull GrpcAttributeInheritanceBehavior attributeInheritanceBehavior) {
@@ -1465,7 +1458,9 @@ public class EvitaEnumConverter {
 			case INHERIT_ALL_EXCEPT -> AttributeInheritanceBehavior.INHERIT_ALL_EXCEPT;
 			case INHERIT_ONLY_SPECIFIED -> AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED;
 			default ->
-				throw new GenericEvitaInternalError("Unrecognized attribute inheritance behavior: " + attributeInheritanceBehavior);
+				throw new EvitaInvalidUsageException(
+					"Unrecognized attribute inheritance behavior: " + attributeInheritanceBehavior
+				);
 		};
 	}
 

@@ -106,7 +106,7 @@ public abstract class CatalogRestSchemaEndpointFunctionalTest extends RestEndpoi
 		return evita.queryCatalog(
 			TEST_CATALOG,
 			session -> {
-				return session.getEntitySchemaOrThrow(entityType);
+				return session.getEntitySchemaOrThrowException(entityType);
 			}
 		);
 	}

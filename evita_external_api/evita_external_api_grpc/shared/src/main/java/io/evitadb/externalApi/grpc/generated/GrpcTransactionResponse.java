@@ -120,6 +120,22 @@ private static final long serialVersionUID = 0L;
     return transactionId_ == null ? io.evitadb.externalApi.grpc.generated.GrpcUuid.getDefaultInstance() : transactionId_;
   }
 
+  public static final int ROLLBACKONLY_FIELD_NUMBER = 3;
+  private boolean rollbackOnly_ = false;
+  /**
+   * <pre>
+   * True when the transaction can only be rolled back: the client asked for it, or a failure made the transaction
+   * impossible to commit. Further writes are lost when the session is closed.
+   * </pre>
+   *
+   * <code>bool rollbackOnly = 3;</code>
+   * @return The rollbackOnly.
+   */
+  @java.lang.Override
+  public boolean getRollbackOnly() {
+    return rollbackOnly_;
+  }
+
   private byte memoizedIsInitialized = -1;
   @java.lang.Override
   public final boolean isInitialized() {
@@ -140,6 +156,9 @@ private static final long serialVersionUID = 0L;
     if (((bitField0_ & 0x00000001) != 0)) {
       output.writeMessage(2, getTransactionId());
     }
+    if (rollbackOnly_ != false) {
+      output.writeBool(3, rollbackOnly_);
+    }
     getUnknownFields().writeTo(output);
   }
 
@@ -156,6 +175,10 @@ private static final long serialVersionUID = 0L;
     if (((bitField0_ & 0x00000001) != 0)) {
       size += com.google.protobuf.CodedOutputStream
         .computeMessageSize(2, getTransactionId());
+    }
+    if (rollbackOnly_ != false) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeBoolSize(3, rollbackOnly_);
     }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
@@ -179,6 +202,8 @@ private static final long serialVersionUID = 0L;
       if (!getTransactionId()
           .equals(other.getTransactionId())) return false;
     }
+    if (getRollbackOnly()
+        != other.getRollbackOnly()) return false;
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
   }
@@ -197,6 +222,9 @@ private static final long serialVersionUID = 0L;
       hash = (37 * hash) + TRANSACTIONID_FIELD_NUMBER;
       hash = (53 * hash) + getTransactionId().hashCode();
     }
+    hash = (37 * hash) + ROLLBACKONLY_FIELD_NUMBER;
+    hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
+        getRollbackOnly());
     hash = (29 * hash) + getUnknownFields().hashCode();
     memoizedHashCode = hash;
     return hash;
@@ -344,6 +372,7 @@ private static final long serialVersionUID = 0L;
         transactionIdBuilder_.dispose();
         transactionIdBuilder_ = null;
       }
+      rollbackOnly_ = false;
       return this;
     }
 
@@ -386,6 +415,9 @@ private static final long serialVersionUID = 0L;
             ? transactionId_
             : transactionIdBuilder_.build();
         to_bitField0_ |= 0x00000001;
+      }
+      if (((from_bitField0_ & 0x00000004) != 0)) {
+        result.rollbackOnly_ = rollbackOnly_;
       }
       result.bitField0_ |= to_bitField0_;
     }
@@ -440,6 +472,9 @@ private static final long serialVersionUID = 0L;
       if (other.hasTransactionId()) {
         mergeTransactionId(other.getTransactionId());
       }
+      if (other.getRollbackOnly() != false) {
+        setRollbackOnly(other.getRollbackOnly());
+      }
       this.mergeUnknownFields(other.getUnknownFields());
       onChanged();
       return this;
@@ -478,6 +513,11 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00000002;
               break;
             } // case 18
+            case 24: {
+              rollbackOnly_ = input.readBool();
+              bitField0_ |= 0x00000004;
+              break;
+            } // case 24
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -694,6 +734,53 @@ private static final long serialVersionUID = 0L;
         transactionId_ = null;
       }
       return transactionIdBuilder_;
+    }
+
+    private boolean rollbackOnly_ ;
+    /**
+     * <pre>
+     * True when the transaction can only be rolled back: the client asked for it, or a failure made the transaction
+     * impossible to commit. Further writes are lost when the session is closed.
+     * </pre>
+     *
+     * <code>bool rollbackOnly = 3;</code>
+     * @return The rollbackOnly.
+     */
+    @java.lang.Override
+    public boolean getRollbackOnly() {
+      return rollbackOnly_;
+    }
+    /**
+     * <pre>
+     * True when the transaction can only be rolled back: the client asked for it, or a failure made the transaction
+     * impossible to commit. Further writes are lost when the session is closed.
+     * </pre>
+     *
+     * <code>bool rollbackOnly = 3;</code>
+     * @param value The rollbackOnly to set.
+     * @return This builder for chaining.
+     */
+    public Builder setRollbackOnly(boolean value) {
+
+      rollbackOnly_ = value;
+      bitField0_ |= 0x00000004;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * True when the transaction can only be rolled back: the client asked for it, or a failure made the transaction
+     * impossible to commit. Further writes are lost when the session is closed.
+     * </pre>
+     *
+     * <code>bool rollbackOnly = 3;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearRollbackOnly() {
+      bitField0_ = (bitField0_ & ~0x00000004);
+      rollbackOnly_ = false;
+      onChanged();
+      return this;
     }
     @java.lang.Override
     public final Builder setUnknownFields(

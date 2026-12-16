@@ -42,6 +42,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
+import java.io.Serializable;
 import java.math.BigDecimal;
 import java.util.EnumSet;
 import java.util.List;
@@ -339,7 +340,7 @@ class HistogramExpressionTriggerFactoryTest {
 	private static EntitySchemaContract buildEntitySchemaWithAttribute(
 		@Nonnull String entityType,
 		@Nonnull String attributeName,
-		@Nonnull Class<? extends java.io.Serializable> attributeType
+		@Nonnull Class<? extends Serializable> attributeType
 	) {
 		return new InternalEntitySchemaBuilder(
 			CATALOG_SCHEMA, EntitySchema._internalBuild(entityType)

@@ -28,6 +28,7 @@ import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.dto.AttributeSchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;
+import io.evitadb.dataType.IntegerNumberRange;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -94,8 +95,7 @@ class InitialReferenceAttributesBuilderTest
 					.setAttribute("abc", 1)
 					.setAttribute(
 						"def",
-						io.evitadb.dataType
-							.IntegerNumberRange
+						IntegerNumberRange
 							.between(4, 8)
 					)
 					.setAttribute(
@@ -131,8 +131,7 @@ class InitialReferenceAttributesBuilderTest
 			assertEquals(
 				AttributeSchema._internalBuild(
 					"def",
-					io.evitadb.dataType
-						.IntegerNumberRange.class,
+					IntegerNumberRange.class,
 					false,
 					ConflictResolutionOverride.INHERITED,
 					null

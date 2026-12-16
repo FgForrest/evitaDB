@@ -3127,15 +3127,15 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 		}
 
 		/**
-		 * The empty-index check may memoize a segment predicate but has no active ordering registry.
+		 * The empty-index check preserves neither a segment predicate nor an active ordering registry.
 		 *
 		 * @param evita engine holding the shared dataset
 		 */
 		@Test
 		@Tag(REFERENCE)
 		@UseDataSet(DATASET)
-		@DisplayName("Keeps the empty-index check's segment predicate unbound")
-		void shouldKeepPredicateMemoUnboundWhenRegistryIsDisabled(@Nonnull Evita evita) {
+		@DisplayName("Leaves the segment predicate out of the empty-index check's memo")
+		void shouldLeavePredicateOutOfMemoWhenRegistryIsDisabled(@Nonnull Evita evita) {
 			evita.queryCatalog(TEST_CATALOG, session -> {
 				final FilterConstraint target = referenceHaving("r", entityHaving(textMatches("quartz ")));
 				final Query query = query(collection("Item"), filterBy(entityLocaleEquals(Locale.ENGLISH),
@@ -3145,20 +3145,19 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				final QueryPlanningContext context = rankingContext(evita, session, query, ACTIVE);
 				final QueryPlan plan = QueryPlanner.planQuery(context);
 				assertTrue(plan.getTextMatchesOccurrences().isEmptyIndexSelection());
-				final List<ScoredFilterFormula> predicates = scoredPredicatesInMemo(context);
-				assertEquals(1, predicates.size());
-				assertSame(TextMatchesOccurrences.EMPTY, predicates.getFirst().getTextMatchesOccurrences());
+				assertNull(readField(QueryPlanningContext.class, context, "internalCache"));
+				assertSame(List.of(), plan.getOrderingOccurrences());
 			});
 		}
 
 		/**
-		 * Cached verification variants use their unbound memo entry even when the executed plan binds its predicate.
+		 * The isolated verification plan retains an unbound predicate while the executed plan keeps its bindings.
 		 *
 		 * @param evita engine holding the shared dataset
 		 */
 		@Test
 		@UseDataSet(DATASET)
-		@DisplayName("Keeps an unbound segment predicate for cached verification variants")
+		@DisplayName("Keeps the key-free verification predicate unbound in its own memo")
 		void shouldKeepSeparatePredicateMemoWhenCachedVariantsAreVerified(@Nonnull Evita evita) {
 			evita.queryCatalog(TEST_CATALOG, session -> {
 				final Query query = query(collection("Item"),
@@ -3167,16 +3166,20 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 						segment(orderBy(entityPrimaryKeyNatural(ASC))))),
 					require(page(1, 4), debug(VERIFY_POSSIBLE_CACHING_TREES)));
 				final QueryPlanningContext context = rankingContext(evita, session, query, ACTIVE);
+				assertTrue(context.isFormulaSharingVerificationRequired());
 				final QueryPlan plan = QueryPlanner.planQuery(context);
 				final SegmentSorter segment = assertInstanceOf(SegmentSorter.class, plan.getSorters().iterator().next());
 				final ScoredFilterFormula bound = predicateOf(segment);
 				assertEquals(1, bound.getTextMatchesOccurrences().occurrences().size());
-				final List<ScoredFilterFormula> predicates = scoredPredicatesInMemo(context);
-				assertEquals(2, predicates.size());
-				assertTrue(predicates.stream().anyMatch(predicate -> predicate == bound));
-				assertTrue(predicates.stream().anyMatch(
-					predicate -> predicate.getTextMatchesOccurrences() == TextMatchesOccurrences.EMPTY
-				));
+				assertEquals(List.of(bound), scoredPredicatesInMemo(context));
+				final QueryPlanningContext sibling = context.createVerificationSibling();
+				final QueryPlan baseline = QueryPlanner.planQuery(sibling);
+				final ScoredFilterFormula unbound = predicateOf(
+					assertInstanceOf(SegmentSorter.class, baseline.getSorters().iterator().next())
+				);
+				assertEquals(List.of(unbound), scoredPredicatesInMemo(sibling));
+				assertNotSame(bound, unbound);
+				assertSame(TextMatchesOccurrences.EMPTY, unbound.getTextMatchesOccurrences());
 			});
 		}
 

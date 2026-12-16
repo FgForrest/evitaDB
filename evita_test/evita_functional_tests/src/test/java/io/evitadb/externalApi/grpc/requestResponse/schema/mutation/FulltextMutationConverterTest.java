@@ -163,7 +163,7 @@ class FulltextMutationConverterTest {
 			UUID.randomUUID(), 5L, 2, OffsetDateTime.now(), CaptureArea.SCHEMA,
 			mutation instanceof LocalCatalogSchemaMutation ? null : "owner", null, Operation.UPSERT, mutation);
 		final GrpcChangeCatalogCapture wire = GrpcChangeCatalogCapture.parseFrom(
-			ChangeCaptureConverter.toGrpcChangeCatalogCapture(capture, null).toByteArray());
+			ChangeCaptureConverter.toGrpcChangeCatalogCapture(capture).toByteArray());
 		assertTrue(
 			mutation instanceof EntitySchemaMutation ? wire.hasSchemaMutation() : wire.hasCatalogSchemaMutation()
 		);

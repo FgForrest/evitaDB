@@ -34,6 +34,7 @@ import io.evitadb.utils.VMLayout;
 import javax.annotation.Nonnull;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.PrimitiveIterator;
 
 /**
@@ -343,6 +344,10 @@ public interface RoaringBitmapBackedBitmap extends Bitmap {
 	/**
 	 * Thin adapter that wraps {@link PeekableIntIterator} as {@link PrimitiveIterator.OfInt}
 	 * without the allocation overhead of `PersistentRoaringBitmap.stream().iterator()`.
+	 *
+	 * The roaring `next()` does not check for exhaustion: past the last value it answers a stale value or fails with
+	 * an unrelated exception. `nextInt()` therefore checks `hasNext()` itself and throws `NoSuchElementException`, as
+	 * the `OfInt` contract requires - keep the check even though every reader that calls `hasNext()` first pays it.
 	 */
 	class RoaringIntIteratorAdapter implements PrimitiveIterator.OfInt {
 		private final PeekableIntIterator delegate;
@@ -358,6 +363,9 @@ public interface RoaringBitmapBackedBitmap extends Bitmap {
 
 		@Override
 		public int nextInt() {
+			if (!this.delegate.hasNext()) {
+				throw new NoSuchElementException("Bitmap iterator exhausted!");
+			}
 			return this.delegate.next();
 		}
 	}

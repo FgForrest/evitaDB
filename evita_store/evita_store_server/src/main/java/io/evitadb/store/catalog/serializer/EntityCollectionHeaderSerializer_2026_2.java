@@ -42,12 +42,11 @@ import java.util.stream.Collectors;
  * {@link EntityCollectionFileHeader#NOT_STAMPED} and the statistics layer reports the collection's last-modified time
  * as unknown until its next flush stamps it.
  *
- * Registered against the pre-bump `serialVersionUID` `-2149051526452828365L`, which was the value at `release_2026-1`
- * and `release_2026-2` alike - the class had not been bumped since 2024.12, so that single value covers every catalog
- * written in between.
+ * Releases 2026.1 and 2026.2 both wrote the `serialVersionUID` `-2149051526452828365L`.
  *
  * Read-only, like every snapshot serializer: {@link #write} throws.
  *
+ * @deprecated evitaDB 2026.1 and 2026.2 wrote this format. Remove this reader when 2026.2 support ends.
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
 @Deprecated(since = "2026.2", forRemoval = true)

@@ -24,6 +24,7 @@
 package io.evitadb.index.array;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 
 import java.util.NoSuchElementException;
 import java.util.PrimitiveIterator.OfInt;
@@ -40,7 +41,7 @@ class TransactionalIntArrayIterator implements OfInt {
 	private final ArrayChangesIteratorSupport changes;
 	private int nextRecord;
 	private int position;
-	private int[] insertion;
+	@Nullable private int[] insertion;
 	private int insertionPosition = -1;
 
 	/**

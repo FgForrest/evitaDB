@@ -612,7 +612,7 @@ class FulltextAssociatedDataWritePathTest implements EvitaTestSupport {
 				)
 			);
 			write(
-				session -> session.getEntitySchemaOrThrow(PRODUCT)
+				session -> session.getEntitySchemaOrThrowException(PRODUCT)
 					.openForWrite()
 					.withAssociatedData(
 						ARTICLE, ComplexDataObject.class,
@@ -643,7 +643,7 @@ class FulltextAssociatedDataWritePathTest implements EvitaTestSupport {
 				)
 			);
 			write(
-				session -> session.getEntitySchemaOrThrow(PRODUCT)
+				session -> session.getEntitySchemaOrThrowException(PRODUCT)
 					.openForWrite()
 					.withAssociatedData(
 						ARTICLE, ComplexDataObject.class,
@@ -765,7 +765,7 @@ class FulltextAssociatedDataWritePathTest implements EvitaTestSupport {
 	 */
 	private void alterBody(@Nonnull Consumer<AssociatedDataSchemaEditor> alteration) {
 		write(
-			session -> session.getEntitySchemaOrThrow(PRODUCT)
+			session -> session.getEntitySchemaOrThrowException(PRODUCT)
 				.openForWrite()
 				.withAssociatedData(BODY, String.class, alteration)
 				.updateVia(session)

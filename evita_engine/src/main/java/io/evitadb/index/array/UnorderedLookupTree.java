@@ -2325,7 +2325,7 @@ public class UnorderedLookupTree implements
 	 * would have to be trusted to have been valid — which nothing here can establish.
 	 *
 	 * The tree's remaining own state needs nothing here: {@link #root} and {@link #size} are
-	 * {@link io.evitadb.index.reference.TransactionalReference}s that journal their own first touch, and every other
+	 * {@link TransactionalReference}s that journal their own first touch, and every other
 	 * field is immutable configuration.
 	 *
 	 * Recorded once per savepoint — the whole cached state is this one slot, so a single re-invalidation covers every
@@ -2959,7 +2959,7 @@ public class UnorderedLookupTree implements
 		 *
 		 * This is called from the flush path ({@code PageStreamRegistry.collectChangedPages}), which runs INSIDE the
 		 * commit — {@code TransactionTrunkFinalizer.commitCatalogChanges} flushes the catalog after
-		 * {@link io.evitadb.core.transaction.memory.TransactionalLayerMaintainer#commit} has already forbidden new
+		 * {@link TransactionalLayerMaintainer#commit} has already forbidden new
 		 * layer creation. The emitter walks EVERY leaf and stamps each one not yet paged, so a leaf the transaction
 		 * never touched (which carries no layer) reaches this method routinely: a create-on-write stamp would trip the
 		 * "already committed" premise on it and abort the commit. That is exactly what happens on the first write to a
@@ -3010,7 +3010,7 @@ public class UnorderedLookupTree implements
 		 * `PAGED->SINGLE` collapse (see {@link #forgetPageStream()}). Writes through an EXISTING transactional layer when
 		 * one is present, but NEVER creates one — the same create-free contract the rest of the flush-path page
 		 * bookkeeping ({@link #setPageSequence(int)} / {@link #clearDirty()}) obeys. This runs at flush time, INSIDE
-		 * the commit, after {@link io.evitadb.core.transaction.memory.TransactionalLayerMaintainer#commit} has
+		 * the commit, after {@link TransactionalLayerMaintainer#commit} has
 		 * forbidden new layer creation;
 		 * because `forgetPageStream` walks EVERY leaf (a collapse survivor can be a leaf this transaction never touched, so
 		 * it carries no layer), a create-on-write reset would trip the "already committed" premise on that untouched leaf.

@@ -31,10 +31,10 @@ import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedReferenceI
 import io.evitadb.core.buffer.TrappedChanges;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.facet.FacetGroupFormula;
+import io.evitadb.core.query.algebra.facet.FacetGroupFormulaFactory;
 import io.evitadb.core.query.algebra.facet.FacetGroupOrFormula;
 import io.evitadb.core.query.algebra.utils.FormulaFactory;
 import io.evitadb.dataType.Scope;
-import io.evitadb.function.TriFunction;
 import io.evitadb.index.bitmap.ArrayBitmap;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
@@ -78,7 +78,7 @@ class FacetIndexTest {
 	public static final String BRAND_ENTITY = Entities.BRAND;
 	public static final String STORE_ENTITY = Entities.STORE;
 	public static final String CATEGORY_ENTITY = Entities.CATEGORY;
-	private final Function<String, TriFunction<Integer, Bitmap, Bitmap[], FacetGroupFormula>> fct =
+	private final Function<String, FacetGroupFormulaFactory> fct =
 		entityType -> (groupId, facetIds, bitmaps) -> new FacetGroupOrFormula(entityType, groupId, facetIds, bitmaps);
 	private final ReferenceSchema brandReferenceSchema = ReferenceSchema._internalBuild(
 		Entities.BRAND, Entities.BRAND, true, Cardinality.ZERO_OR_MORE,

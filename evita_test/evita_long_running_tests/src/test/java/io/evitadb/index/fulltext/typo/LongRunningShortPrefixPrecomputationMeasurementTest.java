@@ -480,7 +480,7 @@ class LongRunningShortPrefixPrecomputationMeasurementTest {
 		} else if (postings.size() == 1) {
 			return postings.get(0);
 		} else {
-			return new OrFormula(new long[]{fieldId}, postings.toArray(new Bitmap[0])).compute();
+			return new OrFormula(postings.toArray(Bitmap[]::new)).compute();
 		}
 	}
 

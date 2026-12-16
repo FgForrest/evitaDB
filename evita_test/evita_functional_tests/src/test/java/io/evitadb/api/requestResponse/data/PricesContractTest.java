@@ -62,6 +62,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.PRICE;
@@ -1633,7 +1634,7 @@ class PricesContractTest extends AbstractBuilderTest {
 		final PriceContract noneSelling = PricesContract.computePriceForSale(
 			noneSet, PriceInnerRecordHandling.NONE,
 			CZK, MOMENT_2020, new String[]{REFERENCE, VIP, LOGGED_ONLY, BASIC},
-			java.util.Objects::nonNull
+			Objects::nonNull
 		).orElseThrow();
 		final Map<String, Optional<PriceContract>> noneAcc = PricesContract.calculateAccompanyingPrices(
 			noneSelling, noneSet, PriceInnerRecordHandling.NONE, CZK, MOMENT_2020, requested
@@ -1653,7 +1654,7 @@ class PricesContractTest extends AbstractBuilderTest {
 		final PriceContract lowestSelling = PricesContract.computePriceForSale(
 			lowestSet, PriceInnerRecordHandling.LOWEST_PRICE,
 			CZK, MOMENT_2020, new String[]{REFERENCE, VIP, LOGGED_ONLY, BASIC},
-			java.util.Objects::nonNull
+			Objects::nonNull
 		).orElseThrow();
 		final Map<String, Optional<PriceContract>> lowestAcc = PricesContract.calculateAccompanyingPrices(
 			lowestSelling, lowestSet, PriceInnerRecordHandling.LOWEST_PRICE, CZK, MOMENT_2020, requested
@@ -1667,7 +1668,7 @@ class PricesContractTest extends AbstractBuilderTest {
 		final PriceContract sumSelling = PricesContract.computePriceForSale(
 			lowestSet, PriceInnerRecordHandling.SUM,
 			CZK, MOMENT_2020, new String[]{REFERENCE, VIP, LOGGED_ONLY, BASIC},
-			java.util.Objects::nonNull
+			Objects::nonNull
 		).orElseThrow();
 		final Map<String, Optional<PriceContract>> sumAcc = PricesContract.calculateAccompanyingPrices(
 			sumSelling, lowestSet, PriceInnerRecordHandling.SUM, CZK, MOMENT_2020, requested
@@ -2016,7 +2017,7 @@ class PricesContractTest extends AbstractBuilderTest {
 
 		// reject anything more expensive than 100 with-tax — this excludes the variant-3 LOGGED_ONLY
 		// candidate (priceWithTax = 96.8 * 2 = 193.6) but spares variants 1 and 2
-		final java.util.function.Predicate<PriceContract> filterPredicate = price ->
+		final Predicate<PriceContract> filterPredicate = price ->
 			price.priceWithTax().compareTo(new BigDecimal("100")) <= 0;
 
 		final PriceRangeForSale range = PricesContract.computePriceRangeForSale(

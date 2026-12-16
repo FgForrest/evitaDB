@@ -31,7 +31,6 @@ import io.evitadb.core.query.QueryPlan;
 import io.evitadb.core.query.QueryPlanner;
 import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.algebra.Formula;
-import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.NestedBinding;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.ScopeBinding;
@@ -47,7 +46,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 
 import javax.annotation.Nonnull;
-import javax.annotation.Nullable;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -61,6 +59,9 @@ import static io.evitadb.dataType.Scope.LIVE;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FULLTEXT;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 /** Exercises evaluation against the formulas prepared by the root query planner. */
 @DisplayName("Evaluating text-source membership")
@@ -148,20 +149,17 @@ class TextMatchesEvaluationTest implements EvitaTestSupport {
 					final TextMatchesEvaluation evaluation = execution.getTextMatchesEvaluation(plan);
 					assertEquals("noMatch", evaluation.textMatch());
 					assertNull(formula.getMemoizedResult());
-					final Formula unreadable = new ConstantFormula(new BaseBitmap(1)) {
-						/** Fails if evaluation inspects a binding for the empty result. */
-						@Nullable
-						@Override
-						public Bitmap getMemoizedResult() {
-							throw new AssertionError("An empty result must skip the bindings.");
-						}
-					};
+				final Formula unreadable = mock(Formula.class);
+				when(unreadable.getMemoizedResult()).thenThrow(
+					new AssertionError("An empty result must skip the bindings.")
+				);
 					final TextMatchesOccurrences snapshot = new TextMatchesOccurrences(
 						plan.getTextMatchesOccurrences().occurrences(),
 						Map.of(0, List.of(new ScopeBinding(LIVE, List.of(unreadable), List.of()))), false, Map.of()
 					);
 					assertEquals("noMatch",
 						TextMatchesEvaluation.evaluate(snapshot, plan.getFilter().compute(), execution).textMatch());
+				verifyNoInteractions(unreadable);
 				}
 			});
 		});

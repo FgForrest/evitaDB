@@ -188,7 +188,7 @@ their **transactional** behaviour.
 |------|-------------|-------|
 | `TransactionalBucketBPlusTree<K>` | `K` / record set (columnar bucket store) | `InvertedIndex` |
 | `TransactionalLongBPlusTree<V>` | `long` / `V` | `RangeIndex` |
-| `TransactionalObjectBPlusTree<K,V>` | `K` / `V` (optional `Comparator`) | `OwnerSortIndex`, `TrafficRecordingIndex` |
+| `TransactionalObjectBPlusTree<K,V>` | `K` / `V` (optional `Comparator`) | `TrafficRecordingIndex` |
 | `TransactionalIntToLongBPlusTree` | `int` / `long` | `TransactionalUnorderedIntArray` value index |
 
 **Implements:** each is a `TransactionalLayerProducer<Void, Self>` -- the diff type is `Void`; they
@@ -209,11 +209,6 @@ committed values as part of the recursive merge. Leaf and internal nodes are the
 `TransactionalLayerProducer` instances with their own `TransactionalObjectVersion` IDs, creating a
 fine-grained transactional structure within the tree.
 
-> **`CumulativeWeightBPlusTree<K>` is the exception** -- it is a non-transactional order-statistic
-> tree used as a transient helper inside `SortIndexChanges` (never persisted, discarded after use), so
-> it holds plain `root`/`size`/`totalWeight` fields, no `TransactionalReference`, and skips
-> rebalancing on delete.
-
 ---
 
 ## Summary table
@@ -232,7 +227,6 @@ fine-grained transactional structure within the tree.
 | `TransactionalLongBPlusTree<V>` | `Void`                  | Yes (via Ref) | `TransactionalLongBPlusTree<V>` |
 | `TransactionalObjectBPlusTree<K,V>` | `Void`              | Yes (via Ref) | `TransactionalObjectBPlusTree<K,V>` |
 | `TransactionalIntToLongBPlusTree` | `Void`                | Yes (via Ref) | `TransactionalIntToLongBPlusTree` |
-| `CumulativeWeightBPlusTree<K>` | *(none -- non-transactional)* | No | *(transient helper)* |
 
 ---
 
@@ -248,7 +242,7 @@ These are domain-specific objects that implement `TransactionalLayerProducer` (o
 | `EntityIndex`                    | `TransactionalBoolean`, `TransactionalBitmap`, `TransactionalMap<Locale, TransactionalBitmap>` |
 | `AttributeIndex`                 | `PersistentTransactionalProducerMap<AttributeIndexKey, InvertedIndex>` (and `RangeIndex`/`UniqueIndex`/`SortIndex`/`ChainIndex`); derived `TransactionalMap` view caches |
 | `OwnerUniqueIndex`               | `TransactionalBucketBPlusTree` (value→record), `TransactionalBoolean` |
-| `OwnerSortIndex`                 | `TransactionalUnorderedIntArray`, `TransactionalObjectBPlusTree` (value→cardinality) |
+| `OwnerSortIndex`                 | `TransactionalUnorderedIntArray`, `InvertedIndex` (value→records) |
 | `OwnerFilterIndex` / `InvertedIndex` | `TransactionalBucketBPlusTree` (columnar bucket store), optional `RangeIndex` |
 | `FacetIndex`                     | `TransactionalMap<EntityReference, FacetReferenceIndex>` |
 | `HierarchyIndex`                 | `TransactionalMap`, `TransactionalBitmap`                |

@@ -25,6 +25,7 @@ package io.evitadb.externalApi.rest.api.testSuite;
 
 import com.github.javafaker.Faker;
 import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.api.requestResponse.data.SealedEntity;
@@ -33,6 +34,7 @@ import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaEditor;
 import io.evitadb.api.requestResponse.schema.OrderBehaviour;
+import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract.AttributeElement;
 import io.evitadb.api.requestResponse.schema.builder.InternalEntitySchemaBuilder;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
@@ -271,14 +273,14 @@ public class TestDataGenerator {
 									Cardinality.EXACTLY_ONE,
 									whichIs -> whichIs
 										.faceted()
-										.indexedWithComponents(io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents.values())
+										.indexedWithComponents(ReferenceIndexedComponents.values())
 										.withAttribute(ATTRIBUTE_MARKET_SHARE, BigDecimal.class,
 										               AttributeSchemaEditor::filterable
 										)
 										.withGroupTypeRelatedToEntity(Entities.PARAMETER_GROUP)
 										.bucketed(
 											HISTOGRAM_PRICE_INDEX,
-											io.evitadb.api.query.expression.ExpressionFactory.parse(
+											ExpressionFactory.parse(
 												"$reference.attributes['" + ATTRIBUTE_MARKET_SHARE + "']"
 											)
 										)

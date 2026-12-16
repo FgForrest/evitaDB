@@ -168,13 +168,17 @@ public class DelegatingLocalCatalogSchemaMutationConverter implements SchemaMuta
 		TO_JAVA_CONVERTERS.put(MODIFYCATALOGSCHEMACONFLICTRESOLUTIONMUTATION, new ToJava(GrpcLocalCatalogSchemaMutation::getModifyCatalogSchemaConflictResolutionMutation, ModifyCatalogSchemaConflictResolutionMutationConverter.INSTANCE));
 		TO_JAVA_CONVERTERS.put(
 			ALLOWEVOLUTIONMODEINCATALOGSCHEMAMUTATION,
-			new ToJava(GrpcLocalCatalogSchemaMutation::getAllowEvolutionModeInCatalogSchemaMutation,
-				AllowEvolutionModeInCatalogSchemaMutationConverter.INSTANCE)
+			new ToJava(
+				GrpcLocalCatalogSchemaMutation::getAllowEvolutionModeInCatalogSchemaMutation,
+				AllowEvolutionModeInCatalogSchemaMutationConverter.INSTANCE
+			)
 		);
 		TO_JAVA_CONVERTERS.put(
 			DISALLOWEVOLUTIONMODEINCATALOGSCHEMAMUTATION,
-			new ToJava(GrpcLocalCatalogSchemaMutation::getDisallowEvolutionModeInCatalogSchemaMutation,
-				DisallowEvolutionModeInCatalogSchemaMutationConverter.INSTANCE)
+			new ToJava(
+				GrpcLocalCatalogSchemaMutation::getDisallowEvolutionModeInCatalogSchemaMutation,
+				DisallowEvolutionModeInCatalogSchemaMutationConverter.INSTANCE
+			)
 		);
 		TO_JAVA_CONVERTERS.put(CREATEFULLTEXTLANGUAGESCHEMAMUTATION,
 			new ToJava(GrpcLocalCatalogSchemaMutation::getCreateFulltextLanguageSchemaMutation,

@@ -29,7 +29,7 @@ package io.evitadb.externalApi.grpc.generated;
 
 /**
  * <pre>
- * Mutation is responsible for setting value to a `AttributeSchema.filterable` in `EntitySchema`.
+ * Sets the scopes in which the attribute is filterable.
  * Mutation can be used for altering also the existing `AttributeSchema` or `GlobalAttributeSchema` alone.
  * </pre>
  *
@@ -114,26 +114,6 @@ private static final long serialVersionUID = 0L;
     } else {
       return (com.google.protobuf.ByteString) ref;
     }
-  }
-
-  public static final int FILTERABLE_FIELD_NUMBER = 2;
-  private boolean filterable_ = false;
-  /**
-   * <pre>
-   * When attribute is filterable, it is possible to filter entities by this attribute. Do not mark attribute
-   * as filterable unless you know that you'll search entities by this attribute. Each filterable attribute occupies
-   * (memory/disk) space in the form of index.
-   * Deprecated since 2024.12 - deprecated in favor of `filterableInScopes`
-   * </pre>
-   *
-   * <code>bool filterable = 2 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation.filterable is deprecated.
-   *     See GrpcAttributeSchemaMutations.proto;l=243
-   * @return The filterable.
-   */
-  @java.lang.Override
-  @java.lang.Deprecated public boolean getFilterable() {
-    return filterable_;
   }
 
   public static final int FILTERABLEINSCOPES_FIELD_NUMBER = 3;
@@ -242,9 +222,6 @@ private static final long serialVersionUID = 0L;
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(name_)) {
       com.google.protobuf.GeneratedMessageV3.writeString(output, 1, name_);
     }
-    if (filterable_ != false) {
-      output.writeBool(2, filterable_);
-    }
     if (getFilterableInScopesList().size() > 0) {
       output.writeUInt32NoTag(26);
       output.writeUInt32NoTag(filterableInScopesMemoizedSerializedSize);
@@ -263,10 +240,6 @@ private static final long serialVersionUID = 0L;
     size = 0;
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(name_)) {
       size += com.google.protobuf.GeneratedMessageV3.computeStringSize(1, name_);
-    }
-    if (filterable_ != false) {
-      size += com.google.protobuf.CodedOutputStream
-        .computeBoolSize(2, filterable_);
     }
     {
       int dataSize = 0;
@@ -297,8 +270,6 @@ private static final long serialVersionUID = 0L;
 
     if (!getName()
         .equals(other.getName())) return false;
-    if (getFilterable()
-        != other.getFilterable()) return false;
     if (!filterableInScopes_.equals(other.filterableInScopes_)) return false;
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
@@ -313,9 +284,6 @@ private static final long serialVersionUID = 0L;
     hash = (19 * hash) + getDescriptor().hashCode();
     hash = (37 * hash) + NAME_FIELD_NUMBER;
     hash = (53 * hash) + getName().hashCode();
-    hash = (37 * hash) + FILTERABLE_FIELD_NUMBER;
-    hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
-        getFilterable());
     if (getFilterableInScopesCount() > 0) {
       hash = (37 * hash) + FILTERABLEINSCOPES_FIELD_NUMBER;
       hash = (53 * hash) + filterableInScopes_.hashCode();
@@ -419,7 +387,7 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Mutation is responsible for setting value to a `AttributeSchema.filterable` in `EntitySchema`.
+   * Sets the scopes in which the attribute is filterable.
    * Mutation can be used for altering also the existing `AttributeSchema` or `GlobalAttributeSchema` alone.
    * </pre>
    *
@@ -457,9 +425,8 @@ private static final long serialVersionUID = 0L;
       super.clear();
       bitField0_ = 0;
       name_ = "";
-      filterable_ = false;
       filterableInScopes_ = java.util.Collections.emptyList();
-      bitField0_ = (bitField0_ & ~0x00000004);
+      bitField0_ = (bitField0_ & ~0x00000002);
       return this;
     }
 
@@ -493,9 +460,9 @@ private static final long serialVersionUID = 0L;
     }
 
     private void buildPartialRepeatedFields(io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation result) {
-      if (((bitField0_ & 0x00000004) != 0)) {
+      if (((bitField0_ & 0x00000002) != 0)) {
         filterableInScopes_ = java.util.Collections.unmodifiableList(filterableInScopes_);
-        bitField0_ = (bitField0_ & ~0x00000004);
+        bitField0_ = (bitField0_ & ~0x00000002);
       }
       result.filterableInScopes_ = filterableInScopes_;
     }
@@ -504,9 +471,6 @@ private static final long serialVersionUID = 0L;
       int from_bitField0_ = bitField0_;
       if (((from_bitField0_ & 0x00000001) != 0)) {
         result.name_ = name_;
-      }
-      if (((from_bitField0_ & 0x00000002) != 0)) {
-        result.filterable_ = filterable_;
       }
     }
 
@@ -559,13 +523,10 @@ private static final long serialVersionUID = 0L;
         bitField0_ |= 0x00000001;
         onChanged();
       }
-      if (other.getFilterable() != false) {
-        setFilterable(other.getFilterable());
-      }
       if (!other.filterableInScopes_.isEmpty()) {
         if (filterableInScopes_.isEmpty()) {
           filterableInScopes_ = other.filterableInScopes_;
-          bitField0_ = (bitField0_ & ~0x00000004);
+          bitField0_ = (bitField0_ & ~0x00000002);
         } else {
           ensureFilterableInScopesIsMutable();
           filterableInScopes_.addAll(other.filterableInScopes_);
@@ -603,11 +564,6 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00000001;
               break;
             } // case 10
-            case 16: {
-              filterable_ = input.readBool();
-              bitField0_ |= 0x00000002;
-              break;
-            } // case 16
             case 24: {
               int tmpRaw = input.readEnum();
               ensureFilterableInScopesIsMutable();
@@ -734,71 +690,12 @@ private static final long serialVersionUID = 0L;
       return this;
     }
 
-    private boolean filterable_ ;
-    /**
-     * <pre>
-     * When attribute is filterable, it is possible to filter entities by this attribute. Do not mark attribute
-     * as filterable unless you know that you'll search entities by this attribute. Each filterable attribute occupies
-     * (memory/disk) space in the form of index.
-     * Deprecated since 2024.12 - deprecated in favor of `filterableInScopes`
-     * </pre>
-     *
-     * <code>bool filterable = 2 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation.filterable is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=243
-     * @return The filterable.
-     */
-    @java.lang.Override
-    @java.lang.Deprecated public boolean getFilterable() {
-      return filterable_;
-    }
-    /**
-     * <pre>
-     * When attribute is filterable, it is possible to filter entities by this attribute. Do not mark attribute
-     * as filterable unless you know that you'll search entities by this attribute. Each filterable attribute occupies
-     * (memory/disk) space in the form of index.
-     * Deprecated since 2024.12 - deprecated in favor of `filterableInScopes`
-     * </pre>
-     *
-     * <code>bool filterable = 2 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation.filterable is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=243
-     * @param value The filterable to set.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder setFilterable(boolean value) {
-
-      filterable_ = value;
-      bitField0_ |= 0x00000002;
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * When attribute is filterable, it is possible to filter entities by this attribute. Do not mark attribute
-     * as filterable unless you know that you'll search entities by this attribute. Each filterable attribute occupies
-     * (memory/disk) space in the form of index.
-     * Deprecated since 2024.12 - deprecated in favor of `filterableInScopes`
-     * </pre>
-     *
-     * <code>bool filterable = 2 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation.filterable is deprecated.
-     *     See GrpcAttributeSchemaMutations.proto;l=243
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder clearFilterable() {
-      bitField0_ = (bitField0_ & ~0x00000002);
-      filterable_ = false;
-      onChanged();
-      return this;
-    }
-
     private java.util.List<java.lang.Integer> filterableInScopes_ =
       java.util.Collections.emptyList();
     private void ensureFilterableInScopesIsMutable() {
-      if (!((bitField0_ & 0x00000004) != 0)) {
+      if (!((bitField0_ & 0x00000002) != 0)) {
         filterableInScopes_ = new java.util.ArrayList<java.lang.Integer>(filterableInScopes_);
-        bitField0_ |= 0x00000004;
+        bitField0_ |= 0x00000002;
       }
     }
     /**
@@ -916,7 +813,7 @@ private static final long serialVersionUID = 0L;
      */
     public Builder clearFilterableInScopes() {
       filterableInScopes_ = java.util.Collections.emptyList();
-      bitField0_ = (bitField0_ & ~0x00000004);
+      bitField0_ = (bitField0_ & ~0x00000002);
       onChanged();
       return this;
     }

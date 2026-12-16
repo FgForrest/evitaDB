@@ -1085,6 +1085,7 @@ public class ReferencePropertyTranslator implements OrderingConstraintTranslator
 
 	/**
 	 * Plans owner ordering, validating reference attributes before either route inspects the partitions.
+	 * A schema-only translation checks the same ordering specifications and children over stand-ins.
 	 *
 	 * @param referenceProperty ordering by the reference of each owner
 	 * @param orderByVisitor planning context for this ordering
@@ -1127,9 +1128,11 @@ public class ReferencePropertyTranslator implements OrderingConstraintTranslator
 			referenceProperty, referenceSchema, orderByVisitor.getQueryContext()
 		);
 
-		final Map<Scope, Bitmap> hierarchyBounds = collectHierarchyBounds(orderByVisitor, referenceName);
+		final boolean checkOnly = orderByVisitor.getQueryContext().isConstraintCheckOnly();
+		final Map<Scope, Bitmap> hierarchyBounds = checkOnly ? Map.of() :
+			collectHierarchyBounds(orderByVisitor, referenceName);
 		if (orderingSpecification instanceof PickFirstByEntityProperty pfbep) {
-			if (!hasAnyReducedIndex(orderByVisitor, referenceName)) {
+			if (checkOnly || !hasAnyReducedIndex(orderByVisitor, referenceName)) {
 				// no owner has a row of this reference in the processed scopes - there is nothing to sort by, but the
 				// nested constraints are checked against the schemas all the same
 				checkChildConstraintsWithoutRows(
@@ -1174,18 +1177,19 @@ public class ReferencePropertyTranslator implements OrderingConstraintTranslator
 		final NestedContextSorter traversalSorter = createTraversalSorter(
 			orderByVisitor, referenceSchema, traversalOrdering
 		);
-		final ReferencePartition[] sortedReducedIndexes = selectPlanningReducedIndexes(
-			orderByVisitor,
-			referenceName,
-			hierarchyBounds,
-			referenceIndexIds -> referencedEntityHierarchical ?
-				getTraversedAndSortedReducedIndexPrimaryKeys(
-					orderByVisitor, referenceSchema, traversalOrdering, traversalSorter, tbep.getTraversalMode(),
-					referenceIndexIds
-				) :
-				getSortedReducedIndexPrimaryKeys(traversalOrdering, traversalSorter, referenceIndexIds),
-			true
-		);
+		final ReferencePartition[] sortedReducedIndexes = checkOnly ? EMPTY_PARTITIONS :
+			selectPlanningReducedIndexes(
+				orderByVisitor,
+				referenceName,
+				hierarchyBounds,
+				referenceIndexIds -> referencedEntityHierarchical ?
+					getTraversedAndSortedReducedIndexPrimaryKeys(
+						orderByVisitor, referenceSchema, traversalOrdering, traversalSorter, tbep.getTraversalMode(),
+						referenceIndexIds
+					) :
+					getSortedReducedIndexPrimaryKeys(traversalOrdering, traversalSorter, referenceIndexIds),
+				true
+			);
 		if (sortedReducedIndexes.length == 0) {
 			// no owner has a row of this reference in the processed scopes, or none of the referenced entities sits in
 			// a tree of them - there is nothing to sort by, but the nested constraints are checked against the schemas

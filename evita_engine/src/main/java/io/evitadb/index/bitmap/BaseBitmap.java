@@ -56,7 +56,8 @@ public class BaseBitmap implements RoaringBitmapBackedBitmap {
 	 * fields would be a correctness bug even with a volatile guard between them. Two threads hashing with
 	 * *different* functions can interleave their writes so that the guard ends up naming one function while the
 	 * value belongs to the other; a third caller then matches the guard and receives a hash that was never computed
-	 * for the function it asked about — a wrong formula cache key, not merely a slow one. A record's final fields
+	 * for the function it asked about. That would give fulltext lifting the wrong postings provenance. A record's
+	 * final fields
 	 * are safely published even through a data race, so a reader here sees either `null` or a consistent pair, and
 	 * racing writers can only overwrite each other with individually-consistent ones.
 	 *
@@ -233,8 +234,8 @@ public class BaseBitmap implements RoaringBitmapBackedBitmap {
 	 *
 	 * The holder is charged **conditionally** because it genuinely does not exist until something asks this bitmap
 	 * for its content hash; a bitmap that is never hashed pays only the null slot. What is *not* charged either way
-	 * is the {@link LongHashFunction} the holder points at: it is one JVM-wide instance every formula hashes with,
-	 * so pricing it here would bill the same object once per bitmap in the catalog.
+	 * is the shared {@link LongHashFunction} used by the caller. Charging it here would bill the same
+	 * object once per bitmap in the catalog.
 	 *
 	 * Neither term needs an alignment correction for the holder's `long`, which a field sum does not obviously
 	 * predict and a JOL walk settled twice: a `long` must start 8-aligned, but both objects carry a 4-byte field —
@@ -253,10 +254,8 @@ public class BaseBitmap implements RoaringBitmapBackedBitmap {
 	/**
 	 * {@inheritDoc}
 	 *
-	 * The result is memoized, so building a formula over the *same* bitmap instance repeatedly pays the `O(size)`
-	 * walk once instead of once per formula. That is what makes an index able to memoize its all-records **bitmap**
-	 * — which retains nothing query-scoped — and still hand out a fresh formula per call at the cost of one
-	 * allocation; see `FilterIndex#memoizedAllRecords`.
+	 * Fulltext lifting can fingerprint the same posting view repeatedly. Readers of an unchanged bitmap share the
+	 * computed hash when they supply the same function.
 	 *
 	 * Concurrency: reads are safely publishable across threads even though this class is {@link NotThreadSafe} —
 	 * the guard field is written last with volatile semantics, so a reader either misses the memo and recomputes an

@@ -70,7 +70,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Real-persistence end-to-end round-trip for the granular (PAGED) FilterIndex storage.
  *
- * A filterable attribute with more than 256 distinct values forces the backing {@link io.evitadb.index.invertedIndex.InvertedIndex}
+ * A filterable attribute with more than 256 distinct values forces the backing {@link InvertedIndex}
  * root to become internal, which in turn switches the FilterIndex on-disk representation from the legacy SINGLE
  * monolithic part to the PAGED leaf-page representation. This test exercises the whole stack through the actual
  * {@link io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService}/OffsetIndex:
@@ -363,7 +363,7 @@ class FilterIndexPagedPersistenceTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Reports whether the {@link io.evitadb.index.invertedIndex.InvertedIndex} backing {@link #ATTRIBUTE_TIMESTAMP}
+	 * Reports whether the {@link InvertedIndex} backing {@link #ATTRIBUTE_TIMESTAMP}
 	 * currently uses the PAGED (granular) representation.
 	 *
 	 * @return {@code true} when the backing bucket tree is multi-leaf (PAGED)

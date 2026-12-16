@@ -104,6 +104,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -689,7 +690,7 @@ public class EvitaTransactionalFunctionalTest implements EvitaTestSupport {
 	 * @param entityType  the entity type to search for (e.g., "Product")
 	 * @return the minimum index found
 	 * @throws IOException                      when the directory cannot be read
-	 * @throws java.util.NoSuchElementException if no files are found for the given entity type
+	 * @throws NoSuchElementException if no files are found for the given entity type
 	 */
 	private static int firstIndexOfCollectionDataFile(
 		@Nonnull Path catalogPath, @Nonnull String entityType) throws IOException {
@@ -879,7 +880,7 @@ public class EvitaTransactionalFunctionalTest implements EvitaTestSupport {
 			final long originalSize = Files.size(walFile);
 			// append gibberish bytes to the end of the WAL file
 			final byte[] gibberish = new byte[]{(byte) 0xDE, (byte) 0xAD, (byte) 0xBE, (byte) 0xEF, 0x01, 0x02, 0x03};
-			Files.write(walFile, gibberish, java.nio.file.StandardOpenOption.APPEND);
+			Files.write(walFile, gibberish, StandardOpenOption.APPEND);
 			final long corruptedSize = Files.size(walFile);
 			assertTrue(corruptedSize > originalSize, "WAL file size should increase after appending gibberish");
 

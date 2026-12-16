@@ -310,6 +310,14 @@ public final class MergedSortedRecordsSupplierSorter implements Sorter, MergedSo
 		this.primaryKeyOrder = primaryKeyOrder;
 	}
 
+	/**
+	 * Applies the index providers' order for the selection or the current traversal block.
+	 *
+	 * @param sortingContext candidate keys, page window and optional block key
+	 * @param result destination for sorted keys
+	 * @param skippedRecordsConsumer optional consumer of the keys skipped before the window
+	 * @return the sorting state after this stage
+	 */
 	@Nonnull
 	@Override
 	public SortingContext sortAndSlice(
@@ -332,7 +340,7 @@ public final class MergedSortedRecordsSupplierSorter implements Sorter, MergedSo
 			// a block of several providers (the representative keys and scopes of one referenced entity) merges the
 			// owners its providers claim, in their order, by value
 			return getBlockMerge(blockKey, offsetAndLimit).sortAndSlice(sortingContext, result, skippedRecordsConsumer);
-		} else if (queryContext.getPrefetchedEntities() == null && offsetAndLimit.offset() >= 0) {
+		} else if (!queryContext.hasPrefetchedEntitiesForSorting() && offsetAndLimit.offset() >= 0) {
 			final int[] buffer = queryContext.borrowBuffer();
 			final int[] resolveBufferA = queryContext.borrowBuffer();
 			final int[] resolveBufferB = queryContext.borrowBuffer();

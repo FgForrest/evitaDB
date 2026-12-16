@@ -194,7 +194,7 @@ class FulltextFieldSettingsSchemaTest implements EvitaTestSupport {
 			() -> this.evita.updateCatalog(
 				TEST_CATALOG,
 				session -> {
-					session.getEntitySchemaOrThrow(Entities.PRODUCT)
+					session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 						.openForWrite()
 						.withAttribute(
 							ATTRIBUTE_NAME, String.class,
@@ -243,7 +243,7 @@ class FulltextFieldSettingsSchemaTest implements EvitaTestSupport {
 		this.evita.updateCatalog(
 			TEST_CATALOG,
 			session -> {
-				session.getEntitySchemaOrThrow(Entities.PRODUCT)
+				session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 					.openForWrite()
 					.withAttribute(
 						ATTRIBUTE_NAME, String.class,
@@ -327,7 +327,7 @@ class FulltextFieldSettingsSchemaTest implements EvitaTestSupport {
 	@Nonnull
 	private EntitySchemaContract productSchema() {
 		return this.evita.queryCatalog(TEST_CATALOG, session -> {
-			return session.getEntitySchemaOrThrow(Entities.PRODUCT);
+			return session.getEntitySchemaOrThrowException(Entities.PRODUCT);
 		});
 	}
 
@@ -371,7 +371,7 @@ class FulltextFieldSettingsSchemaTest implements EvitaTestSupport {
 							return;
 						}
 						final EntitySchemaBuilder builder =
-							session.getEntitySchemaOrThrow(Entities.PRODUCT).openForWrite();
+							session.getEntitySchemaOrThrowException(Entities.PRODUCT).openForWrite();
 						switch (place) {
 							case ATTRIBUTE_NAME -> builder.withAttribute(ATTRIBUTE_NAME, String.class,
 								a -> a.localized().searchable(() -> searchable).searchWeight(weight));
@@ -411,7 +411,7 @@ class FulltextFieldSettingsSchemaTest implements EvitaTestSupport {
 				.withAttribute(ATTRIBUTE_TITLE, String.class,
 					a -> a.withDescription("title description").deprecated("old title").nullable())
 				.updateVia(session);
-			session.getEntitySchemaOrThrow(Entities.PRODUCT).openForWrite()
+			session.getEntitySchemaOrThrowException(Entities.PRODUCT).openForWrite()
 				.withAttribute(ATTRIBUTE_NAME, String.class,
 					a -> a.withDescription("name description").deprecated("old name").nullable())
 				.withAssociatedData(ASSOCIATED_DATA_BODY, String.class,

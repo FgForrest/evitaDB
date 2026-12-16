@@ -45,7 +45,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * Main handler for GraphQL WebSocket connections. This class manages the lifecycle of
  * WebSocket connections for GraphQL operations, including connection establishment,
  * message processing, subscription management, and connection termination. It implements
- * the GraphQL WebSocket subprotocol to enable real-time GraphQL subscriptions and queries.
+ * the GraphQL WebSocket subprotocol to enable real-time GraphQL subscriptions.
  *
  * @author Lukáš Hornych, 2023
  */
@@ -87,7 +87,7 @@ public class GraphQLWebSocketHandler implements WebSocketHandler, HttpService {
 
 		final WebSocketWriter outgoing = WebSocket.streaming();
 		final GraphQLWSSubProtocol protocol = new GraphQLWSSubProtocol(ctx, this.graphQL, this.instanceType, this.objectMapper);
-		in.incomingWebSocket().subscribe(new GraphQLWebSocketSubscriber(protocol, outgoing));
+		in.incomingWebSocket().subscribe(new GraphQLWebSocketSubscriber(protocol, outgoing), ctx.eventLoop());
 		return outgoing;
 	}
 

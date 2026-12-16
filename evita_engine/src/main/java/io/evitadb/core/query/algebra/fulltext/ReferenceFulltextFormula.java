@@ -25,7 +25,10 @@ package io.evitadb.core.query.algebra.fulltext;
 
 import io.evitadb.core.query.algebra.AbstractFormula;
 import io.evitadb.core.query.algebra.Formula;
-import io.evitadb.core.query.algebra.NonCacheableFormula;
+import io.evitadb.core.query.algebra.identity.IdentityExempt;
+import io.evitadb.core.query.algebra.identity.IdentityRecord;
+import io.evitadb.core.query.algebra.identity.IdentityToken;
+import io.evitadb.core.query.algebra.identity.KeyAccumulator;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.ReferencePartition;
 import io.evitadb.index.ReferencePartitionSplit;
@@ -38,7 +41,6 @@ import io.evitadb.index.fulltext.ReferenceFulltextValueIndex;
 import io.evitadb.index.fulltext.ReferenceFulltextValueIndex.ValueMatch;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.utils.CollectionUtils;
-import net.openhft.hashing.LongHashFunction;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -57,25 +59,32 @@ import java.util.function.IntFunction;
  * Duplicate owner/target pairs share membership, including their documented positive and negative over-matches.
  * The hidden union formula supplies ranking inputs only and is never exposed as another tree score source.
  * This query-local preparation never enters a formula tree: its resolved results enter as content-keyed constants.
- * It therefore carries no dictionary or partition dependencies of its own, only the union preparation's identity.
+ * Its dictionary and partition lookups belong to this preparation instance.
  * The computed result contains matching partition keys for discovery, never an unused union of their owners.
  */
-public final class ReferenceFulltextFormula extends AbstractFormula implements NonCacheableFormula {
+public final class ReferenceFulltextFormula extends AbstractFormula {
 	/** Stable structural identity of this formula. */
 	private static final long CLASS_ID = 7810615274461357437L;
 	/** Locale and scope's current field generations. */
+	@IdentityExempt(IdentityExempt.Reason.DECOMPOSED)
 	@Nonnull private final FulltextIndex index;
 	/** Retained expansions, with the shared union policy and split structure. */
+	@IdentityExempt(IdentityExempt.Reason.DECOMPOSED)
 	@Nonnull private final FulltextFormula union;
 	/** Resolves qualifying targets to actual reference partitions. */
+	@IdentityExempt(IdentityExempt.Reason.DECOMPOSED)
 	@Nonnull private final Function<int[], ReferencePartitionSplit> partitions;
 	/** Resolves materialized partition identities. */
+	@IdentityExempt(IdentityExempt.Reason.DECOMPOSED)
 	@Nonnull private final IntFunction<ReferencePartition> partitionAccessor;
 	/** Per-word target maps, built once without materializing an owner universe. */
+	@IdentityExempt(IdentityExempt.Reason.STATE)
 	@Nullable private List<Map<Integer, List<FieldMatch>>> words;
 	/** Signed referenced keys (zero and negative included) matching every word symbolically, sorted ascending. */
+	@IdentityExempt(IdentityExempt.Reason.STATE)
 	@Nullable private int[] targets;
 	/** Read-aware split initialized only when partition discovery is requested. */
+	@IdentityExempt(IdentityExempt.Reason.STATE)
 	@Nullable private ReferencePartitionSplit split;
 
 	/**
@@ -285,15 +294,28 @@ public final class ReferenceFulltextFormula extends AbstractFormula implements N
 		return this.split;
 	}
 
+	/** Binds the expanded query, index and partition lookup functions to this formula instance. */
 	@Nonnull
 	@Override
-	protected long[] gatherBitmapIdsInternal() {
-		return this.union.gatherTransactionalIds();
+	protected IdentityRecord identity() {
+		return new Identity(IdentityToken.OPAQUE);
 	}
 
-	@Override
-	protected long includeAdditionalHash(@Nonnull LongHashFunction hashFunction) {
-		return this.union.getHash();
+	/**
+	 * Instance-local identity.
+	 *
+	 * @param preparation opaque input describing the expanded query, index and partition lookup functions
+	 */
+	public record Identity(@Nonnull IdentityToken preparation) implements IdentityRecord {
+		@Override
+		public long classId() {
+			return CLASS_ID;
+		}
+
+		@Override
+		public void describeTo(@Nonnull KeyAccumulator accumulator) {
+			accumulator.add(this.preparation);
+		}
 	}
 
 	/**

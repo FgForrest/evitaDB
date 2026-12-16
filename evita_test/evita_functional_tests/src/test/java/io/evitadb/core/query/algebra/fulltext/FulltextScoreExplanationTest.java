@@ -25,6 +25,10 @@ package io.evitadb.core.query.algebra.fulltext;
 
 import io.evitadb.api.query.require.EntityFetchRequire;
 import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
+import io.evitadb.core.query.algebra.identity.IdentityExempt;
+import io.evitadb.core.query.algebra.identity.IdentityRecord;
+import io.evitadb.core.query.algebra.identity.KeyAccumulator;
+import io.evitadb.core.query.algebra.identity.ValueList;
 import io.evitadb.core.query.QueryExecutionContext;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.CollapsedScores;
@@ -355,13 +359,45 @@ class FulltextScoreExplanationTest {
 			FulltextTermExactness.EXACT, placeId, weight);
 	}
 
-	/**
-	 * Supplies fixed composites with an optional body-filtering wrapper and refuses unsupported evaluation.
-	 *
-	 * @param composites scores indexed by candidate key
-	 */
-	private record FixedScores(@Nonnull Map<Integer, Long> composites)
-		implements FulltextScoreAccessor, EntityToBitmapFilter {
+	/** Supplies fixed composites for scoring and fails if asked to evaluate the body filter. */
+	static final class FixedScores implements FulltextScoreAccessor, EntityToBitmapFilter {
+		private static final long CLASS_ID = 5215223952992293819L;
+		@IdentityExempt(IdentityExempt.Reason.DECOMPOSED)
+		@Nonnull private final Map<Integer, Long> composites;
+
+		FixedScores(@Nonnull Map<Integer, Long> composites) {
+			this.composites = Map.copyOf(composites);
+		}
+
+		@Override
+		public long getClassId() {
+			return CLASS_ID;
+		}
+
+		@Nonnull
+		@Override
+		public IdentityRecord identity() {
+			final Object[] pairs = new Object[this.composites.size() * 2];
+			int index = 0;
+			for (final int primaryKey : this.composites.keySet().stream().sorted().toList()) {
+				pairs[index++] = primaryKey;
+				pairs[index++] = this.composites.get(primaryKey);
+			}
+			return new Identity(new ValueList(pairs));
+		}
+
+		/** Candidate keys and composites in ascending key order. */
+		record Identity(@Nonnull ValueList scores) implements IdentityRecord {
+			@Override
+			public long classId() {
+				return CLASS_ID;
+			}
+
+			@Override
+			public void describeTo(@Nonnull KeyAccumulator accumulator) {
+				accumulator.add(this.scores);
+			}
+		}
 
 		/**
 		 * Reports whether this fixture was supplied a score.

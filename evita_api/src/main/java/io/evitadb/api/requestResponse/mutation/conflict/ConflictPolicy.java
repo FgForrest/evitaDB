@@ -47,7 +47,7 @@ package io.evitadb.api.requestResponse.mutation.conflict;
  * - {@link #ENTITY} — writes to the same entity conflict, different entities can proceed
  *
  * Components using this policy include the conflict key generator
- * ({@link io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContext}) and the
+ * ({@link ConflictGenerationContext}) and the
  * mutation layer ({@link io.evitadb.api.requestResponse.mutation.Mutation}). It is also consumed by
  * transaction processing to determine which writes can proceed concurrently.
  *

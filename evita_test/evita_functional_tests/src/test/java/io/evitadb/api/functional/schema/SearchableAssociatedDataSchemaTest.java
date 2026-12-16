@@ -191,7 +191,7 @@ class SearchableAssociatedDataSchemaTest implements EvitaTestSupport {
 				() -> test.evita.updateCatalog(
 					TEST_CATALOG,
 					session -> {
-						session.getEntitySchemaOrThrow(Entities.PRODUCT)
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 							.openForWrite()
 							.withAssociatedData(BODY, type, setup::apply)
 							.updateVia(session);
@@ -286,7 +286,7 @@ class SearchableAssociatedDataSchemaTest implements EvitaTestSupport {
 		this.evita.updateCatalog(
 			TEST_CATALOG,
 			session -> {
-				session.getEntitySchemaOrThrow(Entities.PRODUCT)
+				session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 					.openForWrite()
 					.withAssociatedData(BODY, String.class, setup::apply)
 					.updateVia(session);
@@ -304,7 +304,7 @@ class SearchableAssociatedDataSchemaTest implements EvitaTestSupport {
 		return this.evita.queryCatalog(
 			TEST_CATALOG,
 			session -> {
-				return session.getEntitySchemaOrThrow(Entities.PRODUCT);
+				return session.getEntitySchemaOrThrowException(Entities.PRODUCT);
 			}
 		);
 	}

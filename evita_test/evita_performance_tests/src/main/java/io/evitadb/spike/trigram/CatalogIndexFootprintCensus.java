@@ -183,7 +183,7 @@ public class CatalogIndexFootprintCensus {
 	 */
 	private static final long EMPTY_ATTRIBUTE_INDEX_BYTES = 680L;
 	/**
-	 * Initial capacity of {@link io.evitadb.index.EntityIndex}'s flush-ordering list, replicated from its own
+	 * Initial capacity of {@link EntityIndex}'s flush-ordering list, replicated from its own
 	 * `INITIAL_COMPONENT_CAPACITY`, which is private. The list never shrinks below it, so the array it charges is
 	 * `max(this, size())` slots.
 	 */

@@ -44,7 +44,9 @@ import org.junit.jupiter.api.Test;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
@@ -2929,11 +2931,11 @@ class TransactionalObjectBPlusTreeTest {
 			final TreeMap<Integer, String> reference = new TreeMap<>(reverse);
 
 			final Random random = new Random(42L);
-			final List<Integer> keys = new java.util.ArrayList<>();
+			final List<Integer> keys = new ArrayList<>();
 			for (int i = 0; i < 200; i++) {
 				keys.add(i);
 			}
-			java.util.Collections.shuffle(keys, random);
+			Collections.shuffle(keys, random);
 
 			// insert ~200 keys to force many splits
 			for (final Integer key : keys) {
@@ -2944,7 +2946,7 @@ class TransactionalObjectBPlusTreeTest {
 			assertOrderMatches(tree, reference);
 
 			// delete half of the keys to force merges/steals
-			java.util.Collections.shuffle(keys, random);
+			Collections.shuffle(keys, random);
 			for (int i = 0; i < keys.size(); i += 2) {
 				final Integer key = keys.get(i);
 				tree.delete(key);

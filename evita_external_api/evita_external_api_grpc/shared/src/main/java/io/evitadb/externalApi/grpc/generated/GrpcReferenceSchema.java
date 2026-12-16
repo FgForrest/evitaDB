@@ -69,7 +69,6 @@ private static final long serialVersionUID = 0L;
     attributeInheritanceBehavior_ = 0;
     attributeInheritanceFilter_ =
         com.google.protobuf.LazyStringArrayList.emptyList();
-    indexedInScopes_ = java.util.Collections.emptyList();
     facetedInScopes_ = java.util.Collections.emptyList();
     scopedIndexTypes_ = java.util.Collections.emptyList();
     scopedIndexedComponents_ = java.util.Collections.emptyList();
@@ -334,24 +333,6 @@ private static final long serialVersionUID = 0L;
     }
   }
 
-  public static final int ENTITYTYPERELATESTOENTITY_FIELD_NUMBER = 6;
-  private boolean entityTypeRelatesToEntity_ = false;
-  /**
-   * <pre>
-   * Contains `true` if `entityType` refers to any existing entity that is maintained by Evita.
-   * Deprecated since 2024.10 - use referencedEntityTypeManaged instead
-   * </pre>
-   *
-   * <code>bool entityTypeRelatesToEntity = 6 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.entityTypeRelatesToEntity is deprecated.
-   *     See GrpcEntitySchema.proto;l=376
-   * @return The entityTypeRelatesToEntity.
-   */
-  @java.lang.Override
-  @java.lang.Deprecated public boolean getEntityTypeRelatesToEntity() {
-    return entityTypeRelatesToEntity_;
-  }
-
   public static final int GROUPTYPE_FIELD_NUMBER = 7;
   private com.google.protobuf.StringValue groupType_;
   /**
@@ -393,74 +374,6 @@ private static final long serialVersionUID = 0L;
     return groupType_ == null ? com.google.protobuf.StringValue.getDefaultInstance() : groupType_;
   }
 
-  public static final int GROUPTYPERELATESTOENTITY_FIELD_NUMBER = 8;
-  private boolean groupTypeRelatesToEntity_ = false;
-  /**
-   * <pre>
-   * Contains `true` if `groupType` refers to any existing entity that is maintained by Evita.
-   * Deprecated since 2024.10 - use referencedGroupTypeManaged instead
-   * </pre>
-   *
-   * <code>bool groupTypeRelatesToEntity = 8 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.groupTypeRelatesToEntity is deprecated.
-   *     See GrpcEntitySchema.proto;l=382
-   * @return The groupTypeRelatesToEntity.
-   */
-  @java.lang.Override
-  @java.lang.Deprecated public boolean getGroupTypeRelatesToEntity() {
-    return groupTypeRelatesToEntity_;
-  }
-
-  public static final int INDEXED_FIELD_NUMBER = 9;
-  private boolean indexed_ = false;
-  /**
-   * <pre>
-   * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-   * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-   * `faceted`.
-   *
-   * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-   * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-   * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-   * fetched.
-   * Deprecated since 2024.12 - deprecated in favor of `indexedInScopes`
-   * </pre>
-   *
-   * <code>bool indexed = 9 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexed is deprecated.
-   *     See GrpcEntitySchema.proto;l=392
-   * @return The indexed.
-   */
-  @java.lang.Override
-  @java.lang.Deprecated public boolean getIndexed() {
-    return indexed_;
-  }
-
-  public static final int FACETED_FIELD_NUMBER = 10;
-  private boolean faceted_ = false;
-  /**
-   * <pre>
-   * Contains `true` if the statistics data for this reference should be maintained and this allowing to get
-   * `facetStatistics` for this reference or use `facet_{reference name}_inSet`
-   * filtering constraint.
-   *
-   * Do not mark reference as faceted unless you want it among `facetStatistics`. Each faceted reference
-   * occupies (memory/disk) space in the form of index.
-   *
-   * Reference that was marked as faceted is called Facet.
-   * Deprecated since 2024.12 - deprecated in favor of `facetedInScopes`
-   * </pre>
-   *
-   * <code>bool faceted = 10 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.faceted is deprecated.
-   *     See GrpcEntitySchema.proto;l=402
-   * @return The faceted.
-   */
-  @java.lang.Override
-  @java.lang.Deprecated public boolean getFaceted() {
-    return faceted_;
-  }
-
   public static final int ATTRIBUTES_FIELD_NUMBER = 11;
   private static final class AttributesDefaultEntryHolder {
     static final com.google.protobuf.MapEntry<
@@ -490,9 +403,8 @@ private static final long serialVersionUID = 0L;
   /**
    * <pre>
    * Attributes related to reference allows defining set of data that are fetched in bulk along with the entity body.
-   * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-   * (`AttributeSchema.filterable`). Attributes are not automatically indexed in order not to waste precious
-   * memory space for data that will never be used in search queries.
+   * `GrpcAttributeSchema.filterableInScopes` and `GrpcAttributeSchema.sortableInScopes` control where the
+   * attributes can be used for filtering and sorting. Attributes are indexed only in the configured scopes.
    *
    * Filtering in attributes is executed by using constraints like `and`,
    * `not`, `attributeEquals`, `attributeContains`
@@ -520,9 +432,8 @@ private static final long serialVersionUID = 0L;
   /**
    * <pre>
    * Attributes related to reference allows defining set of data that are fetched in bulk along with the entity body.
-   * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-   * (`AttributeSchema.filterable`). Attributes are not automatically indexed in order not to waste precious
-   * memory space for data that will never be used in search queries.
+   * `GrpcAttributeSchema.filterableInScopes` and `GrpcAttributeSchema.sortableInScopes` control where the
+   * attributes can be used for filtering and sorting. Attributes are indexed only in the configured scopes.
    *
    * Filtering in attributes is executed by using constraints like `and`,
    * `not`, `attributeEquals`, `attributeContains`
@@ -540,9 +451,8 @@ private static final long serialVersionUID = 0L;
   /**
    * <pre>
    * Attributes related to reference allows defining set of data that are fetched in bulk along with the entity body.
-   * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-   * (`AttributeSchema.filterable`). Attributes are not automatically indexed in order not to waste precious
-   * memory space for data that will never be used in search queries.
+   * `GrpcAttributeSchema.filterableInScopes` and `GrpcAttributeSchema.sortableInScopes` control where the
+   * attributes can be used for filtering and sorting. Attributes are indexed only in the configured scopes.
    *
    * Filtering in attributes is executed by using constraints like `and`,
    * `not`, `attributeEquals`, `attributeContains`
@@ -567,9 +477,8 @@ io.evitadb.externalApi.grpc.generated.GrpcAttributeSchema defaultValue) {
   /**
    * <pre>
    * Attributes related to reference allows defining set of data that are fetched in bulk along with the entity body.
-   * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-   * (`AttributeSchema.filterable`). Attributes are not automatically indexed in order not to waste precious
-   * memory space for data that will never be used in search queries.
+   * `GrpcAttributeSchema.filterableInScopes` and `GrpcAttributeSchema.sortableInScopes` control where the
+   * attributes can be used for filtering and sorting. Attributes are indexed only in the configured scopes.
    *
    * Filtering in attributes is executed by using constraints like `and`,
    * `not`, `attributeEquals`, `attributeContains`
@@ -1102,134 +1011,6 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     return indexedInherited_;
   }
 
-  public static final int INDEXEDINSCOPES_FIELD_NUMBER = 26;
-  @SuppressWarnings("serial")
-  private java.util.List<java.lang.Integer> indexedInScopes_;
-  private static final com.google.protobuf.Internal.ListAdapter.Converter<
-      java.lang.Integer, io.evitadb.externalApi.grpc.generated.GrpcEntityScope> indexedInScopes_converter_ =
-          new com.google.protobuf.Internal.ListAdapter.Converter<
-              java.lang.Integer, io.evitadb.externalApi.grpc.generated.GrpcEntityScope>() {
-            public io.evitadb.externalApi.grpc.generated.GrpcEntityScope convert(java.lang.Integer from) {
-              io.evitadb.externalApi.grpc.generated.GrpcEntityScope result = io.evitadb.externalApi.grpc.generated.GrpcEntityScope.forNumber(from);
-              return result == null ? io.evitadb.externalApi.grpc.generated.GrpcEntityScope.UNRECOGNIZED : result;
-            }
-          };
-  /**
-   * <pre>
-   * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-   * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-   * `faceted`.
-   *
-   * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-   * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-   * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-   * fetched.
-   * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-   * </pre>
-   *
-   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 26 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexedInScopes is deprecated.
-   *     See GrpcEntitySchema.proto;l=454
-   * @return A list containing the indexedInScopes.
-   */
-  @java.lang.Override
-  @java.lang.Deprecated public java.util.List<io.evitadb.externalApi.grpc.generated.GrpcEntityScope> getIndexedInScopesList() {
-    return new com.google.protobuf.Internal.ListAdapter<
-        java.lang.Integer, io.evitadb.externalApi.grpc.generated.GrpcEntityScope>(indexedInScopes_, indexedInScopes_converter_);
-  }
-  /**
-   * <pre>
-   * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-   * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-   * `faceted`.
-   *
-   * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-   * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-   * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-   * fetched.
-   * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-   * </pre>
-   *
-   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 26 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexedInScopes is deprecated.
-   *     See GrpcEntitySchema.proto;l=454
-   * @return The count of indexedInScopes.
-   */
-  @java.lang.Override
-  @java.lang.Deprecated public int getIndexedInScopesCount() {
-    return indexedInScopes_.size();
-  }
-  /**
-   * <pre>
-   * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-   * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-   * `faceted`.
-   *
-   * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-   * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-   * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-   * fetched.
-   * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-   * </pre>
-   *
-   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 26 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexedInScopes is deprecated.
-   *     See GrpcEntitySchema.proto;l=454
-   * @param index The index of the element to return.
-   * @return The indexedInScopes at the given index.
-   */
-  @java.lang.Override
-  @java.lang.Deprecated public io.evitadb.externalApi.grpc.generated.GrpcEntityScope getIndexedInScopes(int index) {
-    return indexedInScopes_converter_.convert(indexedInScopes_.get(index));
-  }
-  /**
-   * <pre>
-   * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-   * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-   * `faceted`.
-   *
-   * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-   * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-   * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-   * fetched.
-   * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-   * </pre>
-   *
-   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 26 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexedInScopes is deprecated.
-   *     See GrpcEntitySchema.proto;l=454
-   * @return A list containing the enum numeric values on the wire for indexedInScopes.
-   */
-  @java.lang.Override
-  @java.lang.Deprecated public java.util.List<java.lang.Integer>
-  getIndexedInScopesValueList() {
-    return indexedInScopes_;
-  }
-  /**
-   * <pre>
-   * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-   * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-   * `faceted`.
-   *
-   * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-   * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-   * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-   * fetched.
-   * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-   * </pre>
-   *
-   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 26 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexedInScopes is deprecated.
-   *     See GrpcEntitySchema.proto;l=454
-   * @param index The index of the value to return.
-   * @return The enum numeric value on the wire of indexedInScopes at the given index.
-   */
-  @java.lang.Override
-  @java.lang.Deprecated public int getIndexedInScopesValue(int index) {
-    return indexedInScopes_.get(index);
-  }
-  private int indexedInScopesMemoizedSerializedSize;
-
   public static final int FACETEDINSCOPES_FIELD_NUMBER = 27;
   @SuppressWarnings("serial")
   private java.util.List<java.lang.Integer> facetedInScopes_;
@@ -1349,7 +1130,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
   /**
    * <pre>
    * Scoped reference index types that define both the scope and the type of index for the reference.
-   * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+   * An empty list means the reference has no indexed scopes.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -1361,7 +1142,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
   /**
    * <pre>
    * Scoped reference index types that define both the scope and the type of index for the reference.
-   * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+   * An empty list means the reference has no indexed scopes.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -1374,7 +1155,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
   /**
    * <pre>
    * Scoped reference index types that define both the scope and the type of index for the reference.
-   * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+   * An empty list means the reference has no indexed scopes.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -1386,7 +1167,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
   /**
    * <pre>
    * Scoped reference index types that define both the scope and the type of index for the reference.
-   * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+   * An empty list means the reference has no indexed scopes.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -1398,7 +1179,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
   /**
    * <pre>
    * Scoped reference index types that define both the scope and the type of index for the reference.
-   * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+   * An empty list means the reference has no indexed scopes.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -1817,20 +1598,8 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(entityType_)) {
       com.google.protobuf.GeneratedMessageV3.writeString(output, 5, entityType_);
     }
-    if (entityTypeRelatesToEntity_ != false) {
-      output.writeBool(6, entityTypeRelatesToEntity_);
-    }
     if (((bitField0_ & 0x00000004) != 0)) {
       output.writeMessage(7, getGroupType());
-    }
-    if (groupTypeRelatesToEntity_ != false) {
-      output.writeBool(8, groupTypeRelatesToEntity_);
-    }
-    if (indexed_ != false) {
-      output.writeBool(9, indexed_);
-    }
-    if (faceted_ != false) {
-      output.writeBool(10, faceted_);
     }
     com.google.protobuf.GeneratedMessageV3
       .serializeStringMapTo(
@@ -1882,13 +1651,6 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     }
     if (indexedInherited_ != false) {
       output.writeBool(25, indexedInherited_);
-    }
-    if (getIndexedInScopesList().size() > 0) {
-      output.writeUInt32NoTag(210);
-      output.writeUInt32NoTag(indexedInScopesMemoizedSerializedSize);
-    }
-    for (int i = 0; i < indexedInScopes_.size(); i++) {
-      output.writeEnumNoTag(indexedInScopes_.get(i));
     }
     if (getFacetedInScopesList().size() > 0) {
       output.writeUInt32NoTag(218);
@@ -1951,25 +1713,9 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(entityType_)) {
       size += com.google.protobuf.GeneratedMessageV3.computeStringSize(5, entityType_);
     }
-    if (entityTypeRelatesToEntity_ != false) {
-      size += com.google.protobuf.CodedOutputStream
-        .computeBoolSize(6, entityTypeRelatesToEntity_);
-    }
     if (((bitField0_ & 0x00000004) != 0)) {
       size += com.google.protobuf.CodedOutputStream
         .computeMessageSize(7, getGroupType());
-    }
-    if (groupTypeRelatesToEntity_ != false) {
-      size += com.google.protobuf.CodedOutputStream
-        .computeBoolSize(8, groupTypeRelatesToEntity_);
-    }
-    if (indexed_ != false) {
-      size += com.google.protobuf.CodedOutputStream
-        .computeBoolSize(9, indexed_);
-    }
-    if (faceted_ != false) {
-      size += com.google.protobuf.CodedOutputStream
-        .computeBoolSize(10, faceted_);
     }
     for (java.util.Map.Entry<java.lang.String, io.evitadb.externalApi.grpc.generated.GrpcAttributeSchema> entry
          : internalGetAttributes().getMap().entrySet()) {
@@ -2049,18 +1795,6 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     }
     {
       int dataSize = 0;
-      for (int i = 0; i < indexedInScopes_.size(); i++) {
-        dataSize += com.google.protobuf.CodedOutputStream
-          .computeEnumSizeNoTag(indexedInScopes_.get(i));
-      }
-      size += dataSize;
-      if (!getIndexedInScopesList().isEmpty()) {  size += 2;
-        size += com.google.protobuf.CodedOutputStream
-          .computeUInt32SizeNoTag(dataSize);
-      }indexedInScopesMemoizedSerializedSize = dataSize;
-    }
-    {
-      int dataSize = 0;
       for (int i = 0; i < facetedInScopes_.size(); i++) {
         dataSize += com.google.protobuf.CodedOutputStream
           .computeEnumSizeNoTag(facetedInScopes_.get(i));
@@ -2137,19 +1871,11 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     if (cardinality_ != other.cardinality_) return false;
     if (!getEntityType()
         .equals(other.getEntityType())) return false;
-    if (getEntityTypeRelatesToEntity()
-        != other.getEntityTypeRelatesToEntity()) return false;
     if (hasGroupType() != other.hasGroupType()) return false;
     if (hasGroupType()) {
       if (!getGroupType()
           .equals(other.getGroupType())) return false;
     }
-    if (getGroupTypeRelatesToEntity()
-        != other.getGroupTypeRelatesToEntity()) return false;
-    if (getIndexed()
-        != other.getIndexed()) return false;
-    if (getFaceted()
-        != other.getFaceted()) return false;
     if (!internalGetAttributes().equals(
         other.internalGetAttributes())) return false;
     if (!internalGetSortableAttributeCompounds().equals(
@@ -2182,7 +1908,6 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         .equals(other.getAttributeInheritanceFilterList())) return false;
     if (getIndexedInherited()
         != other.getIndexedInherited()) return false;
-    if (!indexedInScopes_.equals(other.indexedInScopes_)) return false;
     if (!facetedInScopes_.equals(other.facetedInScopes_)) return false;
     if (!getScopedIndexTypesList()
         .equals(other.getScopedIndexTypesList())) return false;
@@ -2232,22 +1957,10 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     hash = (53 * hash) + cardinality_;
     hash = (37 * hash) + ENTITYTYPE_FIELD_NUMBER;
     hash = (53 * hash) + getEntityType().hashCode();
-    hash = (37 * hash) + ENTITYTYPERELATESTOENTITY_FIELD_NUMBER;
-    hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
-        getEntityTypeRelatesToEntity());
     if (hasGroupType()) {
       hash = (37 * hash) + GROUPTYPE_FIELD_NUMBER;
       hash = (53 * hash) + getGroupType().hashCode();
     }
-    hash = (37 * hash) + GROUPTYPERELATESTOENTITY_FIELD_NUMBER;
-    hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
-        getGroupTypeRelatesToEntity());
-    hash = (37 * hash) + INDEXED_FIELD_NUMBER;
-    hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
-        getIndexed());
-    hash = (37 * hash) + FACETED_FIELD_NUMBER;
-    hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
-        getFaceted());
     if (!internalGetAttributes().getMap().isEmpty()) {
       hash = (37 * hash) + ATTRIBUTES_FIELD_NUMBER;
       hash = (53 * hash) + internalGetAttributes().hashCode();
@@ -2299,10 +2012,6 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     hash = (37 * hash) + INDEXEDINHERITED_FIELD_NUMBER;
     hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
         getIndexedInherited());
-    if (getIndexedInScopesCount() > 0) {
-      hash = (37 * hash) + INDEXEDINSCOPES_FIELD_NUMBER;
-      hash = (53 * hash) + indexedInScopes_.hashCode();
-    }
     if (getFacetedInScopesCount() > 0) {
       hash = (37 * hash) + FACETEDINSCOPES_FIELD_NUMBER;
       hash = (53 * hash) + facetedInScopes_.hashCode();
@@ -2536,7 +2245,6 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     public Builder clear() {
       super.clear();
       bitField0_ = 0;
-      bitField1_ = 0;
       name_ = "";
       description_ = null;
       if (descriptionBuilder_ != null) {
@@ -2550,15 +2258,11 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       }
       cardinality_ = 0;
       entityType_ = "";
-      entityTypeRelatesToEntity_ = false;
       groupType_ = null;
       if (groupTypeBuilder_ != null) {
         groupTypeBuilder_.dispose();
         groupTypeBuilder_ = null;
       }
-      groupTypeRelatesToEntity_ = false;
-      indexed_ = false;
-      faceted_ = false;
       internalGetMutableAttributes().clear();
       internalGetMutableSortableAttributeCompounds().clear();
       if (nameVariantBuilder_ == null) {
@@ -2567,21 +2271,21 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         nameVariant_ = null;
         nameVariantBuilder_.clear();
       }
-      bitField0_ = (bitField0_ & ~0x00001000);
+      bitField0_ = (bitField0_ & ~0x00000100);
       if (entityTypeNameVariantBuilder_ == null) {
         entityTypeNameVariant_ = java.util.Collections.emptyList();
       } else {
         entityTypeNameVariant_ = null;
         entityTypeNameVariantBuilder_.clear();
       }
-      bitField0_ = (bitField0_ & ~0x00002000);
+      bitField0_ = (bitField0_ & ~0x00000200);
       if (groupTypeNameVariantBuilder_ == null) {
         groupTypeNameVariant_ = java.util.Collections.emptyList();
       } else {
         groupTypeNameVariant_ = null;
         groupTypeNameVariantBuilder_.clear();
       }
-      bitField0_ = (bitField0_ & ~0x00004000);
+      bitField0_ = (bitField0_ & ~0x00000400);
       referencedEntityTypeManaged_ = false;
       referencedGroupTypeManaged_ = false;
       reflectedReferenceName_ = null;
@@ -2597,24 +2301,22 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       attributeInheritanceFilter_ =
           com.google.protobuf.LazyStringArrayList.emptyList();
       indexedInherited_ = false;
-      indexedInScopes_ = java.util.Collections.emptyList();
-      bitField0_ = (bitField0_ & ~0x02000000);
       facetedInScopes_ = java.util.Collections.emptyList();
-      bitField0_ = (bitField0_ & ~0x04000000);
+      bitField0_ = (bitField0_ & ~0x00200000);
       if (scopedIndexTypesBuilder_ == null) {
         scopedIndexTypes_ = java.util.Collections.emptyList();
       } else {
         scopedIndexTypes_ = null;
         scopedIndexTypesBuilder_.clear();
       }
-      bitField0_ = (bitField0_ & ~0x08000000);
+      bitField0_ = (bitField0_ & ~0x00400000);
       if (scopedIndexedComponentsBuilder_ == null) {
         scopedIndexedComponents_ = java.util.Collections.emptyList();
       } else {
         scopedIndexedComponents_ = null;
         scopedIndexedComponentsBuilder_.clear();
       }
-      bitField0_ = (bitField0_ & ~0x10000000);
+      bitField0_ = (bitField0_ & ~0x00800000);
       indexedComponentsInherited_ = false;
       if (facetedPartiallyBuilder_ == null) {
         facetedPartially_ = java.util.Collections.emptyList();
@@ -2622,21 +2324,21 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         facetedPartially_ = null;
         facetedPartiallyBuilder_.clear();
       }
-      bitField0_ = (bitField0_ & ~0x40000000);
+      bitField0_ = (bitField0_ & ~0x02000000);
       if (bucketedBuilder_ == null) {
         bucketed_ = java.util.Collections.emptyList();
       } else {
         bucketed_ = null;
         bucketedBuilder_.clear();
       }
-      bitField0_ = (bitField0_ & ~0x80000000);
+      bitField0_ = (bitField0_ & ~0x04000000);
       if (bucketedPartiallyBuilder_ == null) {
         bucketedPartially_ = java.util.Collections.emptyList();
       } else {
         bucketedPartially_ = null;
         bucketedPartiallyBuilder_.clear();
       }
-      bitField1_ = (bitField1_ & ~0x00000001);
+      bitField0_ = (bitField0_ & ~0x08000000);
       conflictResolutionOverride_ = 0;
       searchableThroughInScopes_ = null;
       if (searchableThroughInScopesBuilder_ != null) {
@@ -2676,89 +2378,83 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema result = new io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema(this);
       buildPartialRepeatedFields(result);
       if (bitField0_ != 0) { buildPartial0(result); }
-      if (bitField1_ != 0) { buildPartial1(result); }
       onBuilt();
       return result;
     }
 
     private void buildPartialRepeatedFields(io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema result) {
       if (nameVariantBuilder_ == null) {
-        if (((bitField0_ & 0x00001000) != 0)) {
+        if (((bitField0_ & 0x00000100) != 0)) {
           nameVariant_ = java.util.Collections.unmodifiableList(nameVariant_);
-          bitField0_ = (bitField0_ & ~0x00001000);
+          bitField0_ = (bitField0_ & ~0x00000100);
         }
         result.nameVariant_ = nameVariant_;
       } else {
         result.nameVariant_ = nameVariantBuilder_.build();
       }
       if (entityTypeNameVariantBuilder_ == null) {
-        if (((bitField0_ & 0x00002000) != 0)) {
+        if (((bitField0_ & 0x00000200) != 0)) {
           entityTypeNameVariant_ = java.util.Collections.unmodifiableList(entityTypeNameVariant_);
-          bitField0_ = (bitField0_ & ~0x00002000);
+          bitField0_ = (bitField0_ & ~0x00000200);
         }
         result.entityTypeNameVariant_ = entityTypeNameVariant_;
       } else {
         result.entityTypeNameVariant_ = entityTypeNameVariantBuilder_.build();
       }
       if (groupTypeNameVariantBuilder_ == null) {
-        if (((bitField0_ & 0x00004000) != 0)) {
+        if (((bitField0_ & 0x00000400) != 0)) {
           groupTypeNameVariant_ = java.util.Collections.unmodifiableList(groupTypeNameVariant_);
-          bitField0_ = (bitField0_ & ~0x00004000);
+          bitField0_ = (bitField0_ & ~0x00000400);
         }
         result.groupTypeNameVariant_ = groupTypeNameVariant_;
       } else {
         result.groupTypeNameVariant_ = groupTypeNameVariantBuilder_.build();
       }
-      if (((bitField0_ & 0x02000000) != 0)) {
-        indexedInScopes_ = java.util.Collections.unmodifiableList(indexedInScopes_);
-        bitField0_ = (bitField0_ & ~0x02000000);
-      }
-      result.indexedInScopes_ = indexedInScopes_;
-      if (((bitField0_ & 0x04000000) != 0)) {
+      if (((bitField0_ & 0x00200000) != 0)) {
         facetedInScopes_ = java.util.Collections.unmodifiableList(facetedInScopes_);
-        bitField0_ = (bitField0_ & ~0x04000000);
+        bitField0_ = (bitField0_ & ~0x00200000);
       }
       result.facetedInScopes_ = facetedInScopes_;
       if (scopedIndexTypesBuilder_ == null) {
-        if (((bitField0_ & 0x08000000) != 0)) {
+        if (((bitField0_ & 0x00400000) != 0)) {
           scopedIndexTypes_ = java.util.Collections.unmodifiableList(scopedIndexTypes_);
-          bitField0_ = (bitField0_ & ~0x08000000);
+          bitField0_ = (bitField0_ & ~0x00400000);
         }
         result.scopedIndexTypes_ = scopedIndexTypes_;
       } else {
         result.scopedIndexTypes_ = scopedIndexTypesBuilder_.build();
       }
       if (scopedIndexedComponentsBuilder_ == null) {
-        if (((bitField0_ & 0x10000000) != 0)) {
+        if (((bitField0_ & 0x00800000) != 0)) {
           scopedIndexedComponents_ = java.util.Collections.unmodifiableList(scopedIndexedComponents_);
-          bitField0_ = (bitField0_ & ~0x10000000);
+          bitField0_ = (bitField0_ & ~0x00800000);
         }
         result.scopedIndexedComponents_ = scopedIndexedComponents_;
       } else {
         result.scopedIndexedComponents_ = scopedIndexedComponentsBuilder_.build();
       }
       if (facetedPartiallyBuilder_ == null) {
-        if (((bitField0_ & 0x40000000) != 0)) {
+        if (((bitField0_ & 0x02000000) != 0)) {
           facetedPartially_ = java.util.Collections.unmodifiableList(facetedPartially_);
-          bitField0_ = (bitField0_ & ~0x40000000);
+          bitField0_ = (bitField0_ & ~0x02000000);
         }
         result.facetedPartially_ = facetedPartially_;
       } else {
         result.facetedPartially_ = facetedPartiallyBuilder_.build();
       }
       if (bucketedBuilder_ == null) {
-        if (((bitField0_ & 0x80000000) != 0)) {
+        if (((bitField0_ & 0x04000000) != 0)) {
           bucketed_ = java.util.Collections.unmodifiableList(bucketed_);
-          bitField0_ = (bitField0_ & ~0x80000000);
+          bitField0_ = (bitField0_ & ~0x04000000);
         }
         result.bucketed_ = bucketed_;
       } else {
         result.bucketed_ = bucketedBuilder_.build();
       }
       if (bucketedPartiallyBuilder_ == null) {
-        if (((bitField1_ & 0x00000001) != 0)) {
+        if (((bitField0_ & 0x08000000) != 0)) {
           bucketedPartially_ = java.util.Collections.unmodifiableList(bucketedPartially_);
-          bitField1_ = (bitField1_ & ~0x00000001);
+          bitField0_ = (bitField0_ & ~0x08000000);
         }
         result.bucketedPartially_ = bucketedPartially_;
       } else {
@@ -2791,82 +2487,64 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         result.entityType_ = entityType_;
       }
       if (((from_bitField0_ & 0x00000020) != 0)) {
-        result.entityTypeRelatesToEntity_ = entityTypeRelatesToEntity_;
-      }
-      if (((from_bitField0_ & 0x00000040) != 0)) {
         result.groupType_ = groupTypeBuilder_ == null
             ? groupType_
             : groupTypeBuilder_.build();
         to_bitField0_ |= 0x00000004;
       }
-      if (((from_bitField0_ & 0x00000080) != 0)) {
-        result.groupTypeRelatesToEntity_ = groupTypeRelatesToEntity_;
-      }
-      if (((from_bitField0_ & 0x00000100) != 0)) {
-        result.indexed_ = indexed_;
-      }
-      if (((from_bitField0_ & 0x00000200) != 0)) {
-        result.faceted_ = faceted_;
-      }
-      if (((from_bitField0_ & 0x00000400) != 0)) {
+      if (((from_bitField0_ & 0x00000040) != 0)) {
         result.attributes_ = internalGetAttributes().build(AttributesDefaultEntryHolder.defaultEntry);
       }
-      if (((from_bitField0_ & 0x00000800) != 0)) {
+      if (((from_bitField0_ & 0x00000080) != 0)) {
         result.sortableAttributeCompounds_ = internalGetSortableAttributeCompounds().build(SortableAttributeCompoundsDefaultEntryHolder.defaultEntry);
       }
-      if (((from_bitField0_ & 0x00008000) != 0)) {
+      if (((from_bitField0_ & 0x00000800) != 0)) {
         result.referencedEntityTypeManaged_ = referencedEntityTypeManaged_;
       }
-      if (((from_bitField0_ & 0x00010000) != 0)) {
+      if (((from_bitField0_ & 0x00001000) != 0)) {
         result.referencedGroupTypeManaged_ = referencedGroupTypeManaged_;
       }
-      if (((from_bitField0_ & 0x00020000) != 0)) {
+      if (((from_bitField0_ & 0x00002000) != 0)) {
         result.reflectedReferenceName_ = reflectedReferenceNameBuilder_ == null
             ? reflectedReferenceName_
             : reflectedReferenceNameBuilder_.build();
         to_bitField0_ |= 0x00000008;
       }
-      if (((from_bitField0_ & 0x00040000) != 0)) {
+      if (((from_bitField0_ & 0x00004000) != 0)) {
         result.descriptionInherited_ = descriptionInherited_;
       }
-      if (((from_bitField0_ & 0x00080000) != 0)) {
+      if (((from_bitField0_ & 0x00008000) != 0)) {
         result.deprecationNoticeInherited_ = deprecationNoticeInherited_;
       }
-      if (((from_bitField0_ & 0x00100000) != 0)) {
+      if (((from_bitField0_ & 0x00010000) != 0)) {
         result.cardinalityInherited_ = cardinalityInherited_;
       }
-      if (((from_bitField0_ & 0x00200000) != 0)) {
+      if (((from_bitField0_ & 0x00020000) != 0)) {
         result.facetedInherited_ = facetedInherited_;
       }
-      if (((from_bitField0_ & 0x00400000) != 0)) {
+      if (((from_bitField0_ & 0x00040000) != 0)) {
         result.attributeInheritanceBehavior_ = attributeInheritanceBehavior_;
       }
-      if (((from_bitField0_ & 0x00800000) != 0)) {
+      if (((from_bitField0_ & 0x00080000) != 0)) {
         attributeInheritanceFilter_.makeImmutable();
         result.attributeInheritanceFilter_ = attributeInheritanceFilter_;
       }
-      if (((from_bitField0_ & 0x01000000) != 0)) {
+      if (((from_bitField0_ & 0x00100000) != 0)) {
         result.indexedInherited_ = indexedInherited_;
       }
-      if (((from_bitField0_ & 0x20000000) != 0)) {
+      if (((from_bitField0_ & 0x01000000) != 0)) {
         result.indexedComponentsInherited_ = indexedComponentsInherited_;
       }
-      result.bitField0_ |= to_bitField0_;
-    }
-
-    private void buildPartial1(io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema result) {
-      int from_bitField1_ = bitField1_;
-      if (((from_bitField1_ & 0x00000002) != 0)) {
+      if (((from_bitField0_ & 0x10000000) != 0)) {
         result.conflictResolutionOverride_ = conflictResolutionOverride_;
       }
-      int to_bitField0_ = 0;
-      if (((from_bitField1_ & 0x00000004) != 0)) {
+      if (((from_bitField0_ & 0x20000000) != 0)) {
         result.searchableThroughInScopes_ = searchableThroughInScopesBuilder_ == null
             ? searchableThroughInScopes_
             : searchableThroughInScopesBuilder_.build();
         to_bitField0_ |= 0x00000010;
       }
-      if (((from_bitField1_ & 0x00000008) != 0)) {
+      if (((from_bitField0_ & 0x40000000) != 0)) {
         result.searchableThroughWeight_ = searchableThroughWeightBuilder_ == null
             ? searchableThroughWeight_
             : searchableThroughWeightBuilder_.build();
@@ -2938,32 +2616,20 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         bitField0_ |= 0x00000010;
         onChanged();
       }
-      if (other.getEntityTypeRelatesToEntity() != false) {
-        setEntityTypeRelatesToEntity(other.getEntityTypeRelatesToEntity());
-      }
       if (other.hasGroupType()) {
         mergeGroupType(other.getGroupType());
       }
-      if (other.getGroupTypeRelatesToEntity() != false) {
-        setGroupTypeRelatesToEntity(other.getGroupTypeRelatesToEntity());
-      }
-      if (other.getIndexed() != false) {
-        setIndexed(other.getIndexed());
-      }
-      if (other.getFaceted() != false) {
-        setFaceted(other.getFaceted());
-      }
       internalGetMutableAttributes().mergeFrom(
           other.internalGetAttributes());
-      bitField0_ |= 0x00000400;
+      bitField0_ |= 0x00000040;
       internalGetMutableSortableAttributeCompounds().mergeFrom(
           other.internalGetSortableAttributeCompounds());
-      bitField0_ |= 0x00000800;
+      bitField0_ |= 0x00000080;
       if (nameVariantBuilder_ == null) {
         if (!other.nameVariant_.isEmpty()) {
           if (nameVariant_.isEmpty()) {
             nameVariant_ = other.nameVariant_;
-            bitField0_ = (bitField0_ & ~0x00001000);
+            bitField0_ = (bitField0_ & ~0x00000100);
           } else {
             ensureNameVariantIsMutable();
             nameVariant_.addAll(other.nameVariant_);
@@ -2976,7 +2642,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
             nameVariantBuilder_.dispose();
             nameVariantBuilder_ = null;
             nameVariant_ = other.nameVariant_;
-            bitField0_ = (bitField0_ & ~0x00001000);
+            bitField0_ = (bitField0_ & ~0x00000100);
             nameVariantBuilder_ = 
               com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
                  getNameVariantFieldBuilder() : null;
@@ -2989,7 +2655,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         if (!other.entityTypeNameVariant_.isEmpty()) {
           if (entityTypeNameVariant_.isEmpty()) {
             entityTypeNameVariant_ = other.entityTypeNameVariant_;
-            bitField0_ = (bitField0_ & ~0x00002000);
+            bitField0_ = (bitField0_ & ~0x00000200);
           } else {
             ensureEntityTypeNameVariantIsMutable();
             entityTypeNameVariant_.addAll(other.entityTypeNameVariant_);
@@ -3002,7 +2668,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
             entityTypeNameVariantBuilder_.dispose();
             entityTypeNameVariantBuilder_ = null;
             entityTypeNameVariant_ = other.entityTypeNameVariant_;
-            bitField0_ = (bitField0_ & ~0x00002000);
+            bitField0_ = (bitField0_ & ~0x00000200);
             entityTypeNameVariantBuilder_ = 
               com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
                  getEntityTypeNameVariantFieldBuilder() : null;
@@ -3015,7 +2681,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         if (!other.groupTypeNameVariant_.isEmpty()) {
           if (groupTypeNameVariant_.isEmpty()) {
             groupTypeNameVariant_ = other.groupTypeNameVariant_;
-            bitField0_ = (bitField0_ & ~0x00004000);
+            bitField0_ = (bitField0_ & ~0x00000400);
           } else {
             ensureGroupTypeNameVariantIsMutable();
             groupTypeNameVariant_.addAll(other.groupTypeNameVariant_);
@@ -3028,7 +2694,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
             groupTypeNameVariantBuilder_.dispose();
             groupTypeNameVariantBuilder_ = null;
             groupTypeNameVariant_ = other.groupTypeNameVariant_;
-            bitField0_ = (bitField0_ & ~0x00004000);
+            bitField0_ = (bitField0_ & ~0x00000400);
             groupTypeNameVariantBuilder_ = 
               com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
                  getGroupTypeNameVariantFieldBuilder() : null;
@@ -3064,7 +2730,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       if (!other.attributeInheritanceFilter_.isEmpty()) {
         if (attributeInheritanceFilter_.isEmpty()) {
           attributeInheritanceFilter_ = other.attributeInheritanceFilter_;
-          bitField0_ |= 0x00800000;
+          bitField0_ |= 0x00080000;
         } else {
           ensureAttributeInheritanceFilterIsMutable();
           attributeInheritanceFilter_.addAll(other.attributeInheritanceFilter_);
@@ -3074,20 +2740,10 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       if (other.getIndexedInherited() != false) {
         setIndexedInherited(other.getIndexedInherited());
       }
-      if (!other.indexedInScopes_.isEmpty()) {
-        if (indexedInScopes_.isEmpty()) {
-          indexedInScopes_ = other.indexedInScopes_;
-          bitField0_ = (bitField0_ & ~0x02000000);
-        } else {
-          ensureIndexedInScopesIsMutable();
-          indexedInScopes_.addAll(other.indexedInScopes_);
-        }
-        onChanged();
-      }
       if (!other.facetedInScopes_.isEmpty()) {
         if (facetedInScopes_.isEmpty()) {
           facetedInScopes_ = other.facetedInScopes_;
-          bitField0_ = (bitField0_ & ~0x04000000);
+          bitField0_ = (bitField0_ & ~0x00200000);
         } else {
           ensureFacetedInScopesIsMutable();
           facetedInScopes_.addAll(other.facetedInScopes_);
@@ -3098,7 +2754,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         if (!other.scopedIndexTypes_.isEmpty()) {
           if (scopedIndexTypes_.isEmpty()) {
             scopedIndexTypes_ = other.scopedIndexTypes_;
-            bitField0_ = (bitField0_ & ~0x08000000);
+            bitField0_ = (bitField0_ & ~0x00400000);
           } else {
             ensureScopedIndexTypesIsMutable();
             scopedIndexTypes_.addAll(other.scopedIndexTypes_);
@@ -3111,7 +2767,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
             scopedIndexTypesBuilder_.dispose();
             scopedIndexTypesBuilder_ = null;
             scopedIndexTypes_ = other.scopedIndexTypes_;
-            bitField0_ = (bitField0_ & ~0x08000000);
+            bitField0_ = (bitField0_ & ~0x00400000);
             scopedIndexTypesBuilder_ = 
               com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
                  getScopedIndexTypesFieldBuilder() : null;
@@ -3124,7 +2780,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         if (!other.scopedIndexedComponents_.isEmpty()) {
           if (scopedIndexedComponents_.isEmpty()) {
             scopedIndexedComponents_ = other.scopedIndexedComponents_;
-            bitField0_ = (bitField0_ & ~0x10000000);
+            bitField0_ = (bitField0_ & ~0x00800000);
           } else {
             ensureScopedIndexedComponentsIsMutable();
             scopedIndexedComponents_.addAll(other.scopedIndexedComponents_);
@@ -3137,7 +2793,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
             scopedIndexedComponentsBuilder_.dispose();
             scopedIndexedComponentsBuilder_ = null;
             scopedIndexedComponents_ = other.scopedIndexedComponents_;
-            bitField0_ = (bitField0_ & ~0x10000000);
+            bitField0_ = (bitField0_ & ~0x00800000);
             scopedIndexedComponentsBuilder_ = 
               com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
                  getScopedIndexedComponentsFieldBuilder() : null;
@@ -3153,7 +2809,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         if (!other.facetedPartially_.isEmpty()) {
           if (facetedPartially_.isEmpty()) {
             facetedPartially_ = other.facetedPartially_;
-            bitField0_ = (bitField0_ & ~0x40000000);
+            bitField0_ = (bitField0_ & ~0x02000000);
           } else {
             ensureFacetedPartiallyIsMutable();
             facetedPartially_.addAll(other.facetedPartially_);
@@ -3166,7 +2822,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
             facetedPartiallyBuilder_.dispose();
             facetedPartiallyBuilder_ = null;
             facetedPartially_ = other.facetedPartially_;
-            bitField0_ = (bitField0_ & ~0x40000000);
+            bitField0_ = (bitField0_ & ~0x02000000);
             facetedPartiallyBuilder_ = 
               com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
                  getFacetedPartiallyFieldBuilder() : null;
@@ -3179,7 +2835,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         if (!other.bucketed_.isEmpty()) {
           if (bucketed_.isEmpty()) {
             bucketed_ = other.bucketed_;
-            bitField0_ = (bitField0_ & ~0x80000000);
+            bitField0_ = (bitField0_ & ~0x04000000);
           } else {
             ensureBucketedIsMutable();
             bucketed_.addAll(other.bucketed_);
@@ -3192,7 +2848,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
             bucketedBuilder_.dispose();
             bucketedBuilder_ = null;
             bucketed_ = other.bucketed_;
-            bitField0_ = (bitField0_ & ~0x80000000);
+            bitField0_ = (bitField0_ & ~0x04000000);
             bucketedBuilder_ = 
               com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
                  getBucketedFieldBuilder() : null;
@@ -3205,7 +2861,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         if (!other.bucketedPartially_.isEmpty()) {
           if (bucketedPartially_.isEmpty()) {
             bucketedPartially_ = other.bucketedPartially_;
-            bitField1_ = (bitField1_ & ~0x00000001);
+            bitField0_ = (bitField0_ & ~0x08000000);
           } else {
             ensureBucketedPartiallyIsMutable();
             bucketedPartially_.addAll(other.bucketedPartially_);
@@ -3218,7 +2874,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
             bucketedPartiallyBuilder_.dispose();
             bucketedPartiallyBuilder_ = null;
             bucketedPartially_ = other.bucketedPartially_;
-            bitField1_ = (bitField1_ & ~0x00000001);
+            bitField0_ = (bitField0_ & ~0x08000000);
             bucketedPartiallyBuilder_ = 
               com.google.protobuf.GeneratedMessageV3.alwaysUseFieldBuilders ?
                  getBucketedPartiallyFieldBuilder() : null;
@@ -3291,40 +2947,20 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
               bitField0_ |= 0x00000010;
               break;
             } // case 42
-            case 48: {
-              entityTypeRelatesToEntity_ = input.readBool();
-              bitField0_ |= 0x00000020;
-              break;
-            } // case 48
             case 58: {
               input.readMessage(
                   getGroupTypeFieldBuilder().getBuilder(),
                   extensionRegistry);
-              bitField0_ |= 0x00000040;
+              bitField0_ |= 0x00000020;
               break;
             } // case 58
-            case 64: {
-              groupTypeRelatesToEntity_ = input.readBool();
-              bitField0_ |= 0x00000080;
-              break;
-            } // case 64
-            case 72: {
-              indexed_ = input.readBool();
-              bitField0_ |= 0x00000100;
-              break;
-            } // case 72
-            case 80: {
-              faceted_ = input.readBool();
-              bitField0_ |= 0x00000200;
-              break;
-            } // case 80
             case 90: {
               com.google.protobuf.MapEntry<java.lang.String, io.evitadb.externalApi.grpc.generated.GrpcAttributeSchema>
               attributes__ = input.readMessage(
                   AttributesDefaultEntryHolder.defaultEntry.getParserForType(), extensionRegistry);
               internalGetMutableAttributes().ensureBuilderMap().put(
                   attributes__.getKey(), attributes__.getValue());
-              bitField0_ |= 0x00000400;
+              bitField0_ |= 0x00000040;
               break;
             } // case 90
             case 98: {
@@ -3333,7 +2969,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
                   SortableAttributeCompoundsDefaultEntryHolder.defaultEntry.getParserForType(), extensionRegistry);
               internalGetMutableSortableAttributeCompounds().ensureBuilderMap().put(
                   sortableAttributeCompounds__.getKey(), sortableAttributeCompounds__.getValue());
-              bitField0_ |= 0x00000800;
+              bitField0_ |= 0x00000080;
               break;
             } // case 98
             case 106: {
@@ -3377,44 +3013,44 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
             } // case 122
             case 128: {
               referencedEntityTypeManaged_ = input.readBool();
-              bitField0_ |= 0x00008000;
+              bitField0_ |= 0x00000800;
               break;
             } // case 128
             case 136: {
               referencedGroupTypeManaged_ = input.readBool();
-              bitField0_ |= 0x00010000;
+              bitField0_ |= 0x00001000;
               break;
             } // case 136
             case 146: {
               input.readMessage(
                   getReflectedReferenceNameFieldBuilder().getBuilder(),
                   extensionRegistry);
-              bitField0_ |= 0x00020000;
+              bitField0_ |= 0x00002000;
               break;
             } // case 146
             case 152: {
               descriptionInherited_ = input.readBool();
-              bitField0_ |= 0x00040000;
+              bitField0_ |= 0x00004000;
               break;
             } // case 152
             case 160: {
               deprecationNoticeInherited_ = input.readBool();
-              bitField0_ |= 0x00080000;
+              bitField0_ |= 0x00008000;
               break;
             } // case 160
             case 168: {
               cardinalityInherited_ = input.readBool();
-              bitField0_ |= 0x00100000;
+              bitField0_ |= 0x00010000;
               break;
             } // case 168
             case 176: {
               facetedInherited_ = input.readBool();
-              bitField0_ |= 0x00200000;
+              bitField0_ |= 0x00020000;
               break;
             } // case 176
             case 184: {
               attributeInheritanceBehavior_ = input.readEnum();
-              bitField0_ |= 0x00400000;
+              bitField0_ |= 0x00040000;
               break;
             } // case 184
             case 194: {
@@ -3425,26 +3061,9 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
             } // case 194
             case 200: {
               indexedInherited_ = input.readBool();
-              bitField0_ |= 0x01000000;
+              bitField0_ |= 0x00100000;
               break;
             } // case 200
-            case 208: {
-              int tmpRaw = input.readEnum();
-              ensureIndexedInScopesIsMutable();
-              indexedInScopes_.add(tmpRaw);
-              break;
-            } // case 208
-            case 210: {
-              int length = input.readRawVarint32();
-              int oldLimit = input.pushLimit(length);
-              while(input.getBytesUntilLimit() > 0) {
-                int tmpRaw = input.readEnum();
-                ensureIndexedInScopesIsMutable();
-                indexedInScopes_.add(tmpRaw);
-              }
-              input.popLimit(oldLimit);
-              break;
-            } // case 210
             case 216: {
               int tmpRaw = input.readEnum();
               ensureFacetedInScopesIsMutable();
@@ -3490,7 +3109,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
             } // case 234
             case 240: {
               indexedComponentsInherited_ = input.readBool();
-              bitField0_ |= 0x20000000;
+              bitField0_ |= 0x01000000;
               break;
             } // case 240
             case 250: {
@@ -3534,21 +3153,21 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
             } // case 266
             case 272: {
               conflictResolutionOverride_ = input.readEnum();
-              bitField1_ |= 0x00000002;
+              bitField0_ |= 0x10000000;
               break;
             } // case 272
             case 282: {
               input.readMessage(
                   getSearchableThroughInScopesFieldBuilder().getBuilder(),
                   extensionRegistry);
-              bitField1_ |= 0x00000004;
+              bitField0_ |= 0x20000000;
               break;
             } // case 282
             case 290: {
               input.readMessage(
                   getSearchableThroughWeightFieldBuilder().getBuilder(),
                   extensionRegistry);
-              bitField1_ |= 0x00000008;
+              bitField0_ |= 0x40000000;
               break;
             } // case 290
             default: {
@@ -3567,7 +3186,6 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       return this;
     }
     private int bitField0_;
-    private int bitField1_;
 
     private java.lang.Object name_ = "";
     /**
@@ -4206,59 +3824,6 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       return this;
     }
 
-    private boolean entityTypeRelatesToEntity_ ;
-    /**
-     * <pre>
-     * Contains `true` if `entityType` refers to any existing entity that is maintained by Evita.
-     * Deprecated since 2024.10 - use referencedEntityTypeManaged instead
-     * </pre>
-     *
-     * <code>bool entityTypeRelatesToEntity = 6 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.entityTypeRelatesToEntity is deprecated.
-     *     See GrpcEntitySchema.proto;l=376
-     * @return The entityTypeRelatesToEntity.
-     */
-    @java.lang.Override
-    @java.lang.Deprecated public boolean getEntityTypeRelatesToEntity() {
-      return entityTypeRelatesToEntity_;
-    }
-    /**
-     * <pre>
-     * Contains `true` if `entityType` refers to any existing entity that is maintained by Evita.
-     * Deprecated since 2024.10 - use referencedEntityTypeManaged instead
-     * </pre>
-     *
-     * <code>bool entityTypeRelatesToEntity = 6 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.entityTypeRelatesToEntity is deprecated.
-     *     See GrpcEntitySchema.proto;l=376
-     * @param value The entityTypeRelatesToEntity to set.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder setEntityTypeRelatesToEntity(boolean value) {
-
-      entityTypeRelatesToEntity_ = value;
-      bitField0_ |= 0x00000020;
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * Contains `true` if `entityType` refers to any existing entity that is maintained by Evita.
-     * Deprecated since 2024.10 - use referencedEntityTypeManaged instead
-     * </pre>
-     *
-     * <code>bool entityTypeRelatesToEntity = 6 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.entityTypeRelatesToEntity is deprecated.
-     *     See GrpcEntitySchema.proto;l=376
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder clearEntityTypeRelatesToEntity() {
-      bitField0_ = (bitField0_ & ~0x00000020);
-      entityTypeRelatesToEntity_ = false;
-      onChanged();
-      return this;
-    }
-
     private com.google.protobuf.StringValue groupType_;
     private com.google.protobuf.SingleFieldBuilderV3<
         com.google.protobuf.StringValue, com.google.protobuf.StringValue.Builder, com.google.protobuf.StringValueOrBuilder> groupTypeBuilder_;
@@ -4272,7 +3837,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * @return Whether the groupType field is set.
      */
     public boolean hasGroupType() {
-      return ((bitField0_ & 0x00000040) != 0);
+      return ((bitField0_ & 0x00000020) != 0);
     }
     /**
      * <pre>
@@ -4307,7 +3872,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       } else {
         groupTypeBuilder_.setMessage(value);
       }
-      bitField0_ |= 0x00000040;
+      bitField0_ |= 0x00000020;
       onChanged();
       return this;
     }
@@ -4326,7 +3891,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       } else {
         groupTypeBuilder_.setMessage(builderForValue.build());
       }
-      bitField0_ |= 0x00000040;
+      bitField0_ |= 0x00000020;
       onChanged();
       return this;
     }
@@ -4340,7 +3905,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      */
     public Builder mergeGroupType(com.google.protobuf.StringValue value) {
       if (groupTypeBuilder_ == null) {
-        if (((bitField0_ & 0x00000040) != 0) &&
+        if (((bitField0_ & 0x00000020) != 0) &&
           groupType_ != null &&
           groupType_ != com.google.protobuf.StringValue.getDefaultInstance()) {
           getGroupTypeBuilder().mergeFrom(value);
@@ -4351,7 +3916,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         groupTypeBuilder_.mergeFrom(value);
       }
       if (groupType_ != null) {
-        bitField0_ |= 0x00000040;
+        bitField0_ |= 0x00000020;
         onChanged();
       }
       return this;
@@ -4365,7 +3930,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * <code>.google.protobuf.StringValue groupType = 7;</code>
      */
     public Builder clearGroupType() {
-      bitField0_ = (bitField0_ & ~0x00000040);
+      bitField0_ = (bitField0_ & ~0x00000020);
       groupType_ = null;
       if (groupTypeBuilder_ != null) {
         groupTypeBuilder_.dispose();
@@ -4383,7 +3948,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * <code>.google.protobuf.StringValue groupType = 7;</code>
      */
     public com.google.protobuf.StringValue.Builder getGroupTypeBuilder() {
-      bitField0_ |= 0x00000040;
+      bitField0_ |= 0x00000020;
       onChanged();
       return getGroupTypeFieldBuilder().getBuilder();
     }
@@ -4425,207 +3990,6 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       return groupTypeBuilder_;
     }
 
-    private boolean groupTypeRelatesToEntity_ ;
-    /**
-     * <pre>
-     * Contains `true` if `groupType` refers to any existing entity that is maintained by Evita.
-     * Deprecated since 2024.10 - use referencedGroupTypeManaged instead
-     * </pre>
-     *
-     * <code>bool groupTypeRelatesToEntity = 8 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.groupTypeRelatesToEntity is deprecated.
-     *     See GrpcEntitySchema.proto;l=382
-     * @return The groupTypeRelatesToEntity.
-     */
-    @java.lang.Override
-    @java.lang.Deprecated public boolean getGroupTypeRelatesToEntity() {
-      return groupTypeRelatesToEntity_;
-    }
-    /**
-     * <pre>
-     * Contains `true` if `groupType` refers to any existing entity that is maintained by Evita.
-     * Deprecated since 2024.10 - use referencedGroupTypeManaged instead
-     * </pre>
-     *
-     * <code>bool groupTypeRelatesToEntity = 8 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.groupTypeRelatesToEntity is deprecated.
-     *     See GrpcEntitySchema.proto;l=382
-     * @param value The groupTypeRelatesToEntity to set.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder setGroupTypeRelatesToEntity(boolean value) {
-
-      groupTypeRelatesToEntity_ = value;
-      bitField0_ |= 0x00000080;
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * Contains `true` if `groupType` refers to any existing entity that is maintained by Evita.
-     * Deprecated since 2024.10 - use referencedGroupTypeManaged instead
-     * </pre>
-     *
-     * <code>bool groupTypeRelatesToEntity = 8 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.groupTypeRelatesToEntity is deprecated.
-     *     See GrpcEntitySchema.proto;l=382
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder clearGroupTypeRelatesToEntity() {
-      bitField0_ = (bitField0_ & ~0x00000080);
-      groupTypeRelatesToEntity_ = false;
-      onChanged();
-      return this;
-    }
-
-    private boolean indexed_ ;
-    /**
-     * <pre>
-     * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-     * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-     * fetched.
-     * Deprecated since 2024.12 - deprecated in favor of `indexedInScopes`
-     * </pre>
-     *
-     * <code>bool indexed = 9 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexed is deprecated.
-     *     See GrpcEntitySchema.proto;l=392
-     * @return The indexed.
-     */
-    @java.lang.Override
-    @java.lang.Deprecated public boolean getIndexed() {
-      return indexed_;
-    }
-    /**
-     * <pre>
-     * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-     * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-     * fetched.
-     * Deprecated since 2024.12 - deprecated in favor of `indexedInScopes`
-     * </pre>
-     *
-     * <code>bool indexed = 9 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexed is deprecated.
-     *     See GrpcEntitySchema.proto;l=392
-     * @param value The indexed to set.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder setIndexed(boolean value) {
-
-      indexed_ = value;
-      bitField0_ |= 0x00000100;
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-     * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-     * fetched.
-     * Deprecated since 2024.12 - deprecated in favor of `indexedInScopes`
-     * </pre>
-     *
-     * <code>bool indexed = 9 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexed is deprecated.
-     *     See GrpcEntitySchema.proto;l=392
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder clearIndexed() {
-      bitField0_ = (bitField0_ & ~0x00000100);
-      indexed_ = false;
-      onChanged();
-      return this;
-    }
-
-    private boolean faceted_ ;
-    /**
-     * <pre>
-     * Contains `true` if the statistics data for this reference should be maintained and this allowing to get
-     * `facetStatistics` for this reference or use `facet_{reference name}_inSet`
-     * filtering constraint.
-     *
-     * Do not mark reference as faceted unless you want it among `facetStatistics`. Each faceted reference
-     * occupies (memory/disk) space in the form of index.
-     *
-     * Reference that was marked as faceted is called Facet.
-     * Deprecated since 2024.12 - deprecated in favor of `facetedInScopes`
-     * </pre>
-     *
-     * <code>bool faceted = 10 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.faceted is deprecated.
-     *     See GrpcEntitySchema.proto;l=402
-     * @return The faceted.
-     */
-    @java.lang.Override
-    @java.lang.Deprecated public boolean getFaceted() {
-      return faceted_;
-    }
-    /**
-     * <pre>
-     * Contains `true` if the statistics data for this reference should be maintained and this allowing to get
-     * `facetStatistics` for this reference or use `facet_{reference name}_inSet`
-     * filtering constraint.
-     *
-     * Do not mark reference as faceted unless you want it among `facetStatistics`. Each faceted reference
-     * occupies (memory/disk) space in the form of index.
-     *
-     * Reference that was marked as faceted is called Facet.
-     * Deprecated since 2024.12 - deprecated in favor of `facetedInScopes`
-     * </pre>
-     *
-     * <code>bool faceted = 10 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.faceted is deprecated.
-     *     See GrpcEntitySchema.proto;l=402
-     * @param value The faceted to set.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder setFaceted(boolean value) {
-
-      faceted_ = value;
-      bitField0_ |= 0x00000200;
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * Contains `true` if the statistics data for this reference should be maintained and this allowing to get
-     * `facetStatistics` for this reference or use `facet_{reference name}_inSet`
-     * filtering constraint.
-     *
-     * Do not mark reference as faceted unless you want it among `facetStatistics`. Each faceted reference
-     * occupies (memory/disk) space in the form of index.
-     *
-     * Reference that was marked as faceted is called Facet.
-     * Deprecated since 2024.12 - deprecated in favor of `facetedInScopes`
-     * </pre>
-     *
-     * <code>bool faceted = 10 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.faceted is deprecated.
-     *     See GrpcEntitySchema.proto;l=402
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder clearFaceted() {
-      bitField0_ = (bitField0_ & ~0x00000200);
-      faceted_ = false;
-      onChanged();
-      return this;
-    }
-
     private static final class AttributesConverter implements com.google.protobuf.MapFieldBuilder.Converter<java.lang.String, io.evitadb.externalApi.grpc.generated.GrpcAttributeSchemaOrBuilder, io.evitadb.externalApi.grpc.generated.GrpcAttributeSchema> {
       @java.lang.Override
       public io.evitadb.externalApi.grpc.generated.GrpcAttributeSchema build(io.evitadb.externalApi.grpc.generated.GrpcAttributeSchemaOrBuilder val) {
@@ -4654,7 +4018,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       if (attributes_ == null) {
         attributes_ = new com.google.protobuf.MapFieldBuilder<>(attributesConverter);
       }
-      bitField0_ |= 0x00000400;
+      bitField0_ |= 0x00000040;
       onChanged();
       return attributes_;
     }
@@ -4664,9 +4028,8 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     /**
      * <pre>
      * Attributes related to reference allows defining set of data that are fetched in bulk along with the entity body.
-     * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-     * (`AttributeSchema.filterable`). Attributes are not automatically indexed in order not to waste precious
-     * memory space for data that will never be used in search queries.
+     * `GrpcAttributeSchema.filterableInScopes` and `GrpcAttributeSchema.sortableInScopes` control where the
+     * attributes can be used for filtering and sorting. Attributes are indexed only in the configured scopes.
      *
      * Filtering in attributes is executed by using constraints like `and`,
      * `not`, `attributeEquals`, `attributeContains`
@@ -4694,9 +4057,8 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     /**
      * <pre>
      * Attributes related to reference allows defining set of data that are fetched in bulk along with the entity body.
-     * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-     * (`AttributeSchema.filterable`). Attributes are not automatically indexed in order not to waste precious
-     * memory space for data that will never be used in search queries.
+     * `GrpcAttributeSchema.filterableInScopes` and `GrpcAttributeSchema.sortableInScopes` control where the
+     * attributes can be used for filtering and sorting. Attributes are indexed only in the configured scopes.
      *
      * Filtering in attributes is executed by using constraints like `and`,
      * `not`, `attributeEquals`, `attributeContains`
@@ -4714,9 +4076,8 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     /**
      * <pre>
      * Attributes related to reference allows defining set of data that are fetched in bulk along with the entity body.
-     * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-     * (`AttributeSchema.filterable`). Attributes are not automatically indexed in order not to waste precious
-     * memory space for data that will never be used in search queries.
+     * `GrpcAttributeSchema.filterableInScopes` and `GrpcAttributeSchema.sortableInScopes` control where the
+     * attributes can be used for filtering and sorting. Attributes are indexed only in the configured scopes.
      *
      * Filtering in attributes is executed by using constraints like `and`,
      * `not`, `attributeEquals`, `attributeContains`
@@ -4740,9 +4101,8 @@ io.evitadb.externalApi.grpc.generated.GrpcAttributeSchema defaultValue) {
     /**
      * <pre>
      * Attributes related to reference allows defining set of data that are fetched in bulk along with the entity body.
-     * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-     * (`AttributeSchema.filterable`). Attributes are not automatically indexed in order not to waste precious
-     * memory space for data that will never be used in search queries.
+     * `GrpcAttributeSchema.filterableInScopes` and `GrpcAttributeSchema.sortableInScopes` control where the
+     * attributes can be used for filtering and sorting. Attributes are indexed only in the configured scopes.
      *
      * Filtering in attributes is executed by using constraints like `and`,
      * `not`, `attributeEquals`, `attributeContains`
@@ -4764,16 +4124,15 @@ io.evitadb.externalApi.grpc.generated.GrpcAttributeSchema defaultValue) {
       return attributesConverter.build(map.get(key));
     }
     public Builder clearAttributes() {
-      bitField0_ = (bitField0_ & ~0x00000400);
+      bitField0_ = (bitField0_ & ~0x00000040);
       internalGetMutableAttributes().clear();
       return this;
     }
     /**
      * <pre>
      * Attributes related to reference allows defining set of data that are fetched in bulk along with the entity body.
-     * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-     * (`AttributeSchema.filterable`). Attributes are not automatically indexed in order not to waste precious
-     * memory space for data that will never be used in search queries.
+     * `GrpcAttributeSchema.filterableInScopes` and `GrpcAttributeSchema.sortableInScopes` control where the
+     * attributes can be used for filtering and sorting. Attributes are indexed only in the configured scopes.
      *
      * Filtering in attributes is executed by using constraints like `and`,
      * `not`, `attributeEquals`, `attributeContains`
@@ -4797,15 +4156,14 @@ io.evitadb.externalApi.grpc.generated.GrpcAttributeSchema defaultValue) {
     @java.lang.Deprecated
     public java.util.Map<java.lang.String, io.evitadb.externalApi.grpc.generated.GrpcAttributeSchema>
         getMutableAttributes() {
-      bitField0_ |= 0x00000400;
+      bitField0_ |= 0x00000040;
       return internalGetMutableAttributes().ensureMessageMap();
     }
     /**
      * <pre>
      * Attributes related to reference allows defining set of data that are fetched in bulk along with the entity body.
-     * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-     * (`AttributeSchema.filterable`). Attributes are not automatically indexed in order not to waste precious
-     * memory space for data that will never be used in search queries.
+     * `GrpcAttributeSchema.filterableInScopes` and `GrpcAttributeSchema.sortableInScopes` control where the
+     * attributes can be used for filtering and sorting. Attributes are indexed only in the configured scopes.
      *
      * Filtering in attributes is executed by using constraints like `and`,
      * `not`, `attributeEquals`, `attributeContains`
@@ -4823,15 +4181,14 @@ io.evitadb.externalApi.grpc.generated.GrpcAttributeSchema defaultValue) {
       if (value == null) { throw new NullPointerException("map value"); }
       internalGetMutableAttributes().ensureBuilderMap()
           .put(key, value);
-      bitField0_ |= 0x00000400;
+      bitField0_ |= 0x00000040;
       return this;
     }
     /**
      * <pre>
      * Attributes related to reference allows defining set of data that are fetched in bulk along with the entity body.
-     * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-     * (`AttributeSchema.filterable`). Attributes are not automatically indexed in order not to waste precious
-     * memory space for data that will never be used in search queries.
+     * `GrpcAttributeSchema.filterableInScopes` and `GrpcAttributeSchema.sortableInScopes` control where the
+     * attributes can be used for filtering and sorting. Attributes are indexed only in the configured scopes.
      *
      * Filtering in attributes is executed by using constraints like `and`,
      * `not`, `attributeEquals`, `attributeContains`
@@ -4851,15 +4208,14 @@ io.evitadb.externalApi.grpc.generated.GrpcAttributeSchema defaultValue) {
       }
       internalGetMutableAttributes().ensureBuilderMap()
           .putAll(values);
-      bitField0_ |= 0x00000400;
+      bitField0_ |= 0x00000040;
       return this;
     }
     /**
      * <pre>
      * Attributes related to reference allows defining set of data that are fetched in bulk along with the entity body.
-     * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-     * (`AttributeSchema.filterable`). Attributes are not automatically indexed in order not to waste precious
-     * memory space for data that will never be used in search queries.
+     * `GrpcAttributeSchema.filterableInScopes` and `GrpcAttributeSchema.sortableInScopes` control where the
+     * attributes can be used for filtering and sorting. Attributes are indexed only in the configured scopes.
      *
      * Filtering in attributes is executed by using constraints like `and`,
      * `not`, `attributeEquals`, `attributeContains`
@@ -4913,7 +4269,7 @@ io.evitadb.externalApi.grpc.generated.GrpcAttributeSchema defaultValue) {
       if (sortableAttributeCompounds_ == null) {
         sortableAttributeCompounds_ = new com.google.protobuf.MapFieldBuilder<>(sortableAttributeCompoundsConverter);
       }
-      bitField0_ |= 0x00000800;
+      bitField0_ |= 0x00000080;
       onChanged();
       return sortableAttributeCompounds_;
     }
@@ -4987,7 +4343,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       return sortableAttributeCompoundsConverter.build(map.get(key));
     }
     public Builder clearSortableAttributeCompounds() {
-      bitField0_ = (bitField0_ & ~0x00000800);
+      bitField0_ = (bitField0_ & ~0x00000080);
       internalGetMutableSortableAttributeCompounds().clear();
       return this;
     }
@@ -5011,7 +4367,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     @java.lang.Deprecated
     public java.util.Map<java.lang.String, io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema>
         getMutableSortableAttributeCompounds() {
-      bitField0_ |= 0x00000800;
+      bitField0_ |= 0x00000080;
       return internalGetMutableSortableAttributeCompounds().ensureMessageMap();
     }
     /**
@@ -5028,7 +4384,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       if (value == null) { throw new NullPointerException("map value"); }
       internalGetMutableSortableAttributeCompounds().ensureBuilderMap()
           .put(key, value);
-      bitField0_ |= 0x00000800;
+      bitField0_ |= 0x00000080;
       return this;
     }
     /**
@@ -5047,7 +4403,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       }
       internalGetMutableSortableAttributeCompounds().ensureBuilderMap()
           .putAll(values);
-      bitField0_ |= 0x00000800;
+      bitField0_ |= 0x00000080;
       return this;
     }
     /**
@@ -5075,9 +4431,9 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     private java.util.List<io.evitadb.externalApi.grpc.generated.GrpcNameVariant> nameVariant_ =
       java.util.Collections.emptyList();
     private void ensureNameVariantIsMutable() {
-      if (!((bitField0_ & 0x00001000) != 0)) {
+      if (!((bitField0_ & 0x00000100) != 0)) {
         nameVariant_ = new java.util.ArrayList<io.evitadb.externalApi.grpc.generated.GrpcNameVariant>(nameVariant_);
-        bitField0_ |= 0x00001000;
+        bitField0_ |= 0x00000100;
        }
     }
 
@@ -5271,7 +4627,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     public Builder clearNameVariant() {
       if (nameVariantBuilder_ == null) {
         nameVariant_ = java.util.Collections.emptyList();
-        bitField0_ = (bitField0_ & ~0x00001000);
+        bitField0_ = (bitField0_ & ~0x00000100);
         onChanged();
       } else {
         nameVariantBuilder_.clear();
@@ -5376,7 +4732,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         nameVariantBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
             io.evitadb.externalApi.grpc.generated.GrpcNameVariant, io.evitadb.externalApi.grpc.generated.GrpcNameVariant.Builder, io.evitadb.externalApi.grpc.generated.GrpcNameVariantOrBuilder>(
                 nameVariant_,
-                ((bitField0_ & 0x00001000) != 0),
+                ((bitField0_ & 0x00000100) != 0),
                 getParentForChildren(),
                 isClean());
         nameVariant_ = null;
@@ -5387,9 +4743,9 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     private java.util.List<io.evitadb.externalApi.grpc.generated.GrpcNameVariant> entityTypeNameVariant_ =
       java.util.Collections.emptyList();
     private void ensureEntityTypeNameVariantIsMutable() {
-      if (!((bitField0_ & 0x00002000) != 0)) {
+      if (!((bitField0_ & 0x00000200) != 0)) {
         entityTypeNameVariant_ = new java.util.ArrayList<io.evitadb.externalApi.grpc.generated.GrpcNameVariant>(entityTypeNameVariant_);
-        bitField0_ |= 0x00002000;
+        bitField0_ |= 0x00000200;
        }
     }
 
@@ -5583,7 +4939,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     public Builder clearEntityTypeNameVariant() {
       if (entityTypeNameVariantBuilder_ == null) {
         entityTypeNameVariant_ = java.util.Collections.emptyList();
-        bitField0_ = (bitField0_ & ~0x00002000);
+        bitField0_ = (bitField0_ & ~0x00000200);
         onChanged();
       } else {
         entityTypeNameVariantBuilder_.clear();
@@ -5688,7 +5044,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         entityTypeNameVariantBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
             io.evitadb.externalApi.grpc.generated.GrpcNameVariant, io.evitadb.externalApi.grpc.generated.GrpcNameVariant.Builder, io.evitadb.externalApi.grpc.generated.GrpcNameVariantOrBuilder>(
                 entityTypeNameVariant_,
-                ((bitField0_ & 0x00002000) != 0),
+                ((bitField0_ & 0x00000200) != 0),
                 getParentForChildren(),
                 isClean());
         entityTypeNameVariant_ = null;
@@ -5699,9 +5055,9 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     private java.util.List<io.evitadb.externalApi.grpc.generated.GrpcNameVariant> groupTypeNameVariant_ =
       java.util.Collections.emptyList();
     private void ensureGroupTypeNameVariantIsMutable() {
-      if (!((bitField0_ & 0x00004000) != 0)) {
+      if (!((bitField0_ & 0x00000400) != 0)) {
         groupTypeNameVariant_ = new java.util.ArrayList<io.evitadb.externalApi.grpc.generated.GrpcNameVariant>(groupTypeNameVariant_);
-        bitField0_ |= 0x00004000;
+        bitField0_ |= 0x00000400;
        }
     }
 
@@ -5895,7 +5251,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     public Builder clearGroupTypeNameVariant() {
       if (groupTypeNameVariantBuilder_ == null) {
         groupTypeNameVariant_ = java.util.Collections.emptyList();
-        bitField0_ = (bitField0_ & ~0x00004000);
+        bitField0_ = (bitField0_ & ~0x00000400);
         onChanged();
       } else {
         groupTypeNameVariantBuilder_.clear();
@@ -6000,7 +5356,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         groupTypeNameVariantBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
             io.evitadb.externalApi.grpc.generated.GrpcNameVariant, io.evitadb.externalApi.grpc.generated.GrpcNameVariant.Builder, io.evitadb.externalApi.grpc.generated.GrpcNameVariantOrBuilder>(
                 groupTypeNameVariant_,
-                ((bitField0_ & 0x00004000) != 0),
+                ((bitField0_ & 0x00000400) != 0),
                 getParentForChildren(),
                 isClean());
         groupTypeNameVariant_ = null;
@@ -6033,7 +5389,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     public Builder setReferencedEntityTypeManaged(boolean value) {
 
       referencedEntityTypeManaged_ = value;
-      bitField0_ |= 0x00008000;
+      bitField0_ |= 0x00000800;
       onChanged();
       return this;
     }
@@ -6046,7 +5402,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * @return This builder for chaining.
      */
     public Builder clearReferencedEntityTypeManaged() {
-      bitField0_ = (bitField0_ & ~0x00008000);
+      bitField0_ = (bitField0_ & ~0x00000800);
       referencedEntityTypeManaged_ = false;
       onChanged();
       return this;
@@ -6077,7 +5433,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     public Builder setReferencedGroupTypeManaged(boolean value) {
 
       referencedGroupTypeManaged_ = value;
-      bitField0_ |= 0x00010000;
+      bitField0_ |= 0x00001000;
       onChanged();
       return this;
     }
@@ -6090,7 +5446,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * @return This builder for chaining.
      */
     public Builder clearReferencedGroupTypeManaged() {
-      bitField0_ = (bitField0_ & ~0x00010000);
+      bitField0_ = (bitField0_ & ~0x00001000);
       referencedGroupTypeManaged_ = false;
       onChanged();
       return this;
@@ -6110,7 +5466,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * @return Whether the reflectedReferenceName field is set.
      */
     public boolean hasReflectedReferenceName() {
-      return ((bitField0_ & 0x00020000) != 0);
+      return ((bitField0_ & 0x00002000) != 0);
     }
     /**
      * <pre>
@@ -6147,7 +5503,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       } else {
         reflectedReferenceNameBuilder_.setMessage(value);
       }
-      bitField0_ |= 0x00020000;
+      bitField0_ |= 0x00002000;
       onChanged();
       return this;
     }
@@ -6167,7 +5523,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       } else {
         reflectedReferenceNameBuilder_.setMessage(builderForValue.build());
       }
-      bitField0_ |= 0x00020000;
+      bitField0_ |= 0x00002000;
       onChanged();
       return this;
     }
@@ -6182,7 +5538,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      */
     public Builder mergeReflectedReferenceName(com.google.protobuf.StringValue value) {
       if (reflectedReferenceNameBuilder_ == null) {
-        if (((bitField0_ & 0x00020000) != 0) &&
+        if (((bitField0_ & 0x00002000) != 0) &&
           reflectedReferenceName_ != null &&
           reflectedReferenceName_ != com.google.protobuf.StringValue.getDefaultInstance()) {
           getReflectedReferenceNameBuilder().mergeFrom(value);
@@ -6193,7 +5549,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         reflectedReferenceNameBuilder_.mergeFrom(value);
       }
       if (reflectedReferenceName_ != null) {
-        bitField0_ |= 0x00020000;
+        bitField0_ |= 0x00002000;
         onChanged();
       }
       return this;
@@ -6208,7 +5564,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * <code>.google.protobuf.StringValue reflectedReferenceName = 18;</code>
      */
     public Builder clearReflectedReferenceName() {
-      bitField0_ = (bitField0_ & ~0x00020000);
+      bitField0_ = (bitField0_ & ~0x00002000);
       reflectedReferenceName_ = null;
       if (reflectedReferenceNameBuilder_ != null) {
         reflectedReferenceNameBuilder_.dispose();
@@ -6227,7 +5583,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * <code>.google.protobuf.StringValue reflectedReferenceName = 18;</code>
      */
     public com.google.protobuf.StringValue.Builder getReflectedReferenceNameBuilder() {
-      bitField0_ |= 0x00020000;
+      bitField0_ |= 0x00002000;
       onChanged();
       return getReflectedReferenceNameFieldBuilder().getBuilder();
     }
@@ -6296,7 +5652,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     public Builder setDescriptionInherited(boolean value) {
 
       descriptionInherited_ = value;
-      bitField0_ |= 0x00040000;
+      bitField0_ |= 0x00004000;
       onChanged();
       return this;
     }
@@ -6309,7 +5665,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * @return This builder for chaining.
      */
     public Builder clearDescriptionInherited() {
-      bitField0_ = (bitField0_ & ~0x00040000);
+      bitField0_ = (bitField0_ & ~0x00004000);
       descriptionInherited_ = false;
       onChanged();
       return this;
@@ -6340,7 +5696,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     public Builder setDeprecationNoticeInherited(boolean value) {
 
       deprecationNoticeInherited_ = value;
-      bitField0_ |= 0x00080000;
+      bitField0_ |= 0x00008000;
       onChanged();
       return this;
     }
@@ -6353,7 +5709,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * @return This builder for chaining.
      */
     public Builder clearDeprecationNoticeInherited() {
-      bitField0_ = (bitField0_ & ~0x00080000);
+      bitField0_ = (bitField0_ & ~0x00008000);
       deprecationNoticeInherited_ = false;
       onChanged();
       return this;
@@ -6384,7 +5740,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     public Builder setCardinalityInherited(boolean value) {
 
       cardinalityInherited_ = value;
-      bitField0_ |= 0x00100000;
+      bitField0_ |= 0x00010000;
       onChanged();
       return this;
     }
@@ -6397,7 +5753,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * @return This builder for chaining.
      */
     public Builder clearCardinalityInherited() {
-      bitField0_ = (bitField0_ & ~0x00100000);
+      bitField0_ = (bitField0_ & ~0x00010000);
       cardinalityInherited_ = false;
       onChanged();
       return this;
@@ -6428,7 +5784,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     public Builder setFacetedInherited(boolean value) {
 
       facetedInherited_ = value;
-      bitField0_ |= 0x00200000;
+      bitField0_ |= 0x00020000;
       onChanged();
       return this;
     }
@@ -6441,7 +5797,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * @return This builder for chaining.
      */
     public Builder clearFacetedInherited() {
-      bitField0_ = (bitField0_ & ~0x00200000);
+      bitField0_ = (bitField0_ & ~0x00020000);
       facetedInherited_ = false;
       onChanged();
       return this;
@@ -6470,7 +5826,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      */
     public Builder setAttributeInheritanceBehaviorValue(int value) {
       attributeInheritanceBehavior_ = value;
-      bitField0_ |= 0x00400000;
+      bitField0_ |= 0x00040000;
       onChanged();
       return this;
     }
@@ -6500,7 +5856,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       if (value == null) {
         throw new NullPointerException();
       }
-      bitField0_ |= 0x00400000;
+      bitField0_ |= 0x00040000;
       attributeInheritanceBehavior_ = value.getNumber();
       onChanged();
       return this;
@@ -6514,7 +5870,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * @return This builder for chaining.
      */
     public Builder clearAttributeInheritanceBehavior() {
-      bitField0_ = (bitField0_ & ~0x00400000);
+      bitField0_ = (bitField0_ & ~0x00040000);
       attributeInheritanceBehavior_ = 0;
       onChanged();
       return this;
@@ -6526,7 +5882,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       if (!attributeInheritanceFilter_.isModifiable()) {
         attributeInheritanceFilter_ = new com.google.protobuf.LazyStringArrayList(attributeInheritanceFilter_);
       }
-      bitField0_ |= 0x00800000;
+      bitField0_ |= 0x00080000;
     }
     /**
      * <pre>
@@ -6597,7 +5953,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       if (value == null) { throw new NullPointerException(); }
       ensureAttributeInheritanceFilterIsMutable();
       attributeInheritanceFilter_.set(index, value);
-      bitField0_ |= 0x00800000;
+      bitField0_ |= 0x00080000;
       onChanged();
       return this;
     }
@@ -6616,7 +5972,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       if (value == null) { throw new NullPointerException(); }
       ensureAttributeInheritanceFilterIsMutable();
       attributeInheritanceFilter_.add(value);
-      bitField0_ |= 0x00800000;
+      bitField0_ |= 0x00080000;
       onChanged();
       return this;
     }
@@ -6635,7 +5991,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       ensureAttributeInheritanceFilterIsMutable();
       com.google.protobuf.AbstractMessageLite.Builder.addAll(
           values, attributeInheritanceFilter_);
-      bitField0_ |= 0x00800000;
+      bitField0_ |= 0x00080000;
       onChanged();
       return this;
     }
@@ -6651,7 +6007,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     public Builder clearAttributeInheritanceFilter() {
       attributeInheritanceFilter_ =
         com.google.protobuf.LazyStringArrayList.emptyList();
-      bitField0_ = (bitField0_ & ~0x00800000);;
+      bitField0_ = (bitField0_ & ~0x00080000);;
       onChanged();
       return this;
     }
@@ -6671,7 +6027,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       checkByteStringIsUtf8(value);
       ensureAttributeInheritanceFilterIsMutable();
       attributeInheritanceFilter_.add(value);
-      bitField0_ |= 0x00800000;
+      bitField0_ |= 0x00080000;
       onChanged();
       return this;
     }
@@ -6701,7 +6057,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     public Builder setIndexedInherited(boolean value) {
 
       indexedInherited_ = value;
-      bitField0_ |= 0x01000000;
+      bitField0_ |= 0x00100000;
       onChanged();
       return this;
     }
@@ -6714,316 +6070,8 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * @return This builder for chaining.
      */
     public Builder clearIndexedInherited() {
-      bitField0_ = (bitField0_ & ~0x01000000);
+      bitField0_ = (bitField0_ & ~0x00100000);
       indexedInherited_ = false;
-      onChanged();
-      return this;
-    }
-
-    private java.util.List<java.lang.Integer> indexedInScopes_ =
-      java.util.Collections.emptyList();
-    private void ensureIndexedInScopesIsMutable() {
-      if (!((bitField0_ & 0x02000000) != 0)) {
-        indexedInScopes_ = new java.util.ArrayList<java.lang.Integer>(indexedInScopes_);
-        bitField0_ |= 0x02000000;
-      }
-    }
-    /**
-     * <pre>
-     * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-     * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-     * fetched.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-     * </pre>
-     *
-     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 26 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexedInScopes is deprecated.
-     *     See GrpcEntitySchema.proto;l=454
-     * @return A list containing the indexedInScopes.
-     */
-    @java.lang.Deprecated public java.util.List<io.evitadb.externalApi.grpc.generated.GrpcEntityScope> getIndexedInScopesList() {
-      return new com.google.protobuf.Internal.ListAdapter<
-          java.lang.Integer, io.evitadb.externalApi.grpc.generated.GrpcEntityScope>(indexedInScopes_, indexedInScopes_converter_);
-    }
-    /**
-     * <pre>
-     * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-     * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-     * fetched.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-     * </pre>
-     *
-     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 26 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexedInScopes is deprecated.
-     *     See GrpcEntitySchema.proto;l=454
-     * @return The count of indexedInScopes.
-     */
-    @java.lang.Deprecated public int getIndexedInScopesCount() {
-      return indexedInScopes_.size();
-    }
-    /**
-     * <pre>
-     * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-     * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-     * fetched.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-     * </pre>
-     *
-     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 26 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexedInScopes is deprecated.
-     *     See GrpcEntitySchema.proto;l=454
-     * @param index The index of the element to return.
-     * @return The indexedInScopes at the given index.
-     */
-    @java.lang.Deprecated public io.evitadb.externalApi.grpc.generated.GrpcEntityScope getIndexedInScopes(int index) {
-      return indexedInScopes_converter_.convert(indexedInScopes_.get(index));
-    }
-    /**
-     * <pre>
-     * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-     * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-     * fetched.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-     * </pre>
-     *
-     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 26 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexedInScopes is deprecated.
-     *     See GrpcEntitySchema.proto;l=454
-     * @param index The index to set the value at.
-     * @param value The indexedInScopes to set.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder setIndexedInScopes(
-        int index, io.evitadb.externalApi.grpc.generated.GrpcEntityScope value) {
-      if (value == null) {
-        throw new NullPointerException();
-      }
-      ensureIndexedInScopesIsMutable();
-      indexedInScopes_.set(index, value.getNumber());
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-     * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-     * fetched.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-     * </pre>
-     *
-     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 26 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexedInScopes is deprecated.
-     *     See GrpcEntitySchema.proto;l=454
-     * @param value The indexedInScopes to add.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder addIndexedInScopes(io.evitadb.externalApi.grpc.generated.GrpcEntityScope value) {
-      if (value == null) {
-        throw new NullPointerException();
-      }
-      ensureIndexedInScopesIsMutable();
-      indexedInScopes_.add(value.getNumber());
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-     * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-     * fetched.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-     * </pre>
-     *
-     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 26 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexedInScopes is deprecated.
-     *     See GrpcEntitySchema.proto;l=454
-     * @param values The indexedInScopes to add.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder addAllIndexedInScopes(
-        java.lang.Iterable<? extends io.evitadb.externalApi.grpc.generated.GrpcEntityScope> values) {
-      ensureIndexedInScopesIsMutable();
-      for (io.evitadb.externalApi.grpc.generated.GrpcEntityScope value : values) {
-        indexedInScopes_.add(value.getNumber());
-      }
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-     * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-     * fetched.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-     * </pre>
-     *
-     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 26 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexedInScopes is deprecated.
-     *     See GrpcEntitySchema.proto;l=454
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder clearIndexedInScopes() {
-      indexedInScopes_ = java.util.Collections.emptyList();
-      bitField0_ = (bitField0_ & ~0x02000000);
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-     * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-     * fetched.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-     * </pre>
-     *
-     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 26 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexedInScopes is deprecated.
-     *     See GrpcEntitySchema.proto;l=454
-     * @return A list containing the enum numeric values on the wire for indexedInScopes.
-     */
-    @java.lang.Deprecated public java.util.List<java.lang.Integer>
-    getIndexedInScopesValueList() {
-      return java.util.Collections.unmodifiableList(indexedInScopes_);
-    }
-    /**
-     * <pre>
-     * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-     * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-     * fetched.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-     * </pre>
-     *
-     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 26 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexedInScopes is deprecated.
-     *     See GrpcEntitySchema.proto;l=454
-     * @param index The index of the value to return.
-     * @return The enum numeric value on the wire of indexedInScopes at the given index.
-     */
-    @java.lang.Deprecated public int getIndexedInScopesValue(int index) {
-      return indexedInScopes_.get(index);
-    }
-    /**
-     * <pre>
-     * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-     * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-     * fetched.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-     * </pre>
-     *
-     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 26 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexedInScopes is deprecated.
-     *     See GrpcEntitySchema.proto;l=454
-     * @param index The index to set the value at.
-     * @param value The enum numeric value on the wire for indexedInScopes to set.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder setIndexedInScopesValue(
-        int index, int value) {
-      ensureIndexedInScopesIsMutable();
-      indexedInScopes_.set(index, value);
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-     * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-     * fetched.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-     * </pre>
-     *
-     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 26 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexedInScopes is deprecated.
-     *     See GrpcEntitySchema.proto;l=454
-     * @param value The enum numeric value on the wire for indexedInScopes to add.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder addIndexedInScopesValue(int value) {
-      ensureIndexedInScopesIsMutable();
-      indexedInScopes_.add(value);
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * Contains `true` if the index for this reference should be created and maintained allowing to filter by
-     * `reference_{reference name}_having` filtering constraints. Index is also required when reference is
-     * `faceted`.
-     *
-     * Do not mark reference as faceted unless you know that you'll need to filter/sort entities by this reference.
-     * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-     * the entity cannot be looked up by reference attributes or relation existence itself, but the data can be
-     * fetched.
-     * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-     * </pre>
-     *
-     * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 26 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcReferenceSchema.indexedInScopes is deprecated.
-     *     See GrpcEntitySchema.proto;l=454
-     * @param values The enum numeric values on the wire for indexedInScopes to add.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder addAllIndexedInScopesValue(
-        java.lang.Iterable<java.lang.Integer> values) {
-      ensureIndexedInScopesIsMutable();
-      for (int value : values) {
-        indexedInScopes_.add(value);
-      }
       onChanged();
       return this;
     }
@@ -7031,9 +6079,9 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     private java.util.List<java.lang.Integer> facetedInScopes_ =
       java.util.Collections.emptyList();
     private void ensureFacetedInScopesIsMutable() {
-      if (!((bitField0_ & 0x04000000) != 0)) {
+      if (!((bitField0_ & 0x00200000) != 0)) {
         facetedInScopes_ = new java.util.ArrayList<java.lang.Integer>(facetedInScopes_);
-        bitField0_ |= 0x04000000;
+        bitField0_ |= 0x00200000;
       }
     }
     /**
@@ -7186,7 +6234,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      */
     public Builder clearFacetedInScopes() {
       facetedInScopes_ = java.util.Collections.emptyList();
-      bitField0_ = (bitField0_ & ~0x04000000);
+      bitField0_ = (bitField0_ & ~0x00200000);
       onChanged();
       return this;
     }
@@ -7303,9 +6351,9 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     private java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType> scopedIndexTypes_ =
       java.util.Collections.emptyList();
     private void ensureScopedIndexTypesIsMutable() {
-      if (!((bitField0_ & 0x08000000) != 0)) {
+      if (!((bitField0_ & 0x00400000) != 0)) {
         scopedIndexTypes_ = new java.util.ArrayList<io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType>(scopedIndexTypes_);
-        bitField0_ |= 0x08000000;
+        bitField0_ |= 0x00400000;
        }
     }
 
@@ -7315,7 +6363,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     /**
      * <pre>
      * Scoped reference index types that define both the scope and the type of index for the reference.
-     * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+     * An empty list means the reference has no indexed scopes.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -7330,7 +6378,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     /**
      * <pre>
      * Scoped reference index types that define both the scope and the type of index for the reference.
-     * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+     * An empty list means the reference has no indexed scopes.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -7345,7 +6393,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     /**
      * <pre>
      * Scoped reference index types that define both the scope and the type of index for the reference.
-     * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+     * An empty list means the reference has no indexed scopes.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -7360,7 +6408,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     /**
      * <pre>
      * Scoped reference index types that define both the scope and the type of index for the reference.
-     * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+     * An empty list means the reference has no indexed scopes.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -7382,7 +6430,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     /**
      * <pre>
      * Scoped reference index types that define both the scope and the type of index for the reference.
-     * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+     * An empty list means the reference has no indexed scopes.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -7401,7 +6449,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     /**
      * <pre>
      * Scoped reference index types that define both the scope and the type of index for the reference.
-     * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+     * An empty list means the reference has no indexed scopes.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -7422,7 +6470,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     /**
      * <pre>
      * Scoped reference index types that define both the scope and the type of index for the reference.
-     * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+     * An empty list means the reference has no indexed scopes.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -7444,7 +6492,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     /**
      * <pre>
      * Scoped reference index types that define both the scope and the type of index for the reference.
-     * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+     * An empty list means the reference has no indexed scopes.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -7463,7 +6511,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     /**
      * <pre>
      * Scoped reference index types that define both the scope and the type of index for the reference.
-     * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+     * An empty list means the reference has no indexed scopes.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -7482,7 +6530,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     /**
      * <pre>
      * Scoped reference index types that define both the scope and the type of index for the reference.
-     * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+     * An empty list means the reference has no indexed scopes.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -7502,7 +6550,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     /**
      * <pre>
      * Scoped reference index types that define both the scope and the type of index for the reference.
-     * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+     * An empty list means the reference has no indexed scopes.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -7510,7 +6558,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     public Builder clearScopedIndexTypes() {
       if (scopedIndexTypesBuilder_ == null) {
         scopedIndexTypes_ = java.util.Collections.emptyList();
-        bitField0_ = (bitField0_ & ~0x08000000);
+        bitField0_ = (bitField0_ & ~0x00400000);
         onChanged();
       } else {
         scopedIndexTypesBuilder_.clear();
@@ -7520,7 +6568,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     /**
      * <pre>
      * Scoped reference index types that define both the scope and the type of index for the reference.
-     * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+     * An empty list means the reference has no indexed scopes.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -7538,7 +6586,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     /**
      * <pre>
      * Scoped reference index types that define both the scope and the type of index for the reference.
-     * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+     * An empty list means the reference has no indexed scopes.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -7550,7 +6598,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     /**
      * <pre>
      * Scoped reference index types that define both the scope and the type of index for the reference.
-     * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+     * An empty list means the reference has no indexed scopes.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -7565,7 +6613,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     /**
      * <pre>
      * Scoped reference index types that define both the scope and the type of index for the reference.
-     * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+     * An empty list means the reference has no indexed scopes.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -7581,7 +6629,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     /**
      * <pre>
      * Scoped reference index types that define both the scope and the type of index for the reference.
-     * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+     * An empty list means the reference has no indexed scopes.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -7593,7 +6641,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     /**
      * <pre>
      * Scoped reference index types that define both the scope and the type of index for the reference.
-     * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+     * An empty list means the reference has no indexed scopes.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -7606,7 +6654,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     /**
      * <pre>
      * Scoped reference index types that define both the scope and the type of index for the reference.
-     * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
+     * An empty list means the reference has no indexed scopes.
      * </pre>
      *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 28;</code>
@@ -7622,7 +6670,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         scopedIndexTypesBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
             io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType, io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType.Builder, io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexTypeOrBuilder>(
                 scopedIndexTypes_,
-                ((bitField0_ & 0x08000000) != 0),
+                ((bitField0_ & 0x00400000) != 0),
                 getParentForChildren(),
                 isClean());
         scopedIndexTypes_ = null;
@@ -7633,9 +6681,9 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     private java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexedComponents> scopedIndexedComponents_ =
       java.util.Collections.emptyList();
     private void ensureScopedIndexedComponentsIsMutable() {
-      if (!((bitField0_ & 0x10000000) != 0)) {
+      if (!((bitField0_ & 0x00800000) != 0)) {
         scopedIndexedComponents_ = new java.util.ArrayList<io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexedComponents>(scopedIndexedComponents_);
-        bitField0_ |= 0x10000000;
+        bitField0_ |= 0x00800000;
        }
     }
 
@@ -7840,7 +6888,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     public Builder clearScopedIndexedComponents() {
       if (scopedIndexedComponentsBuilder_ == null) {
         scopedIndexedComponents_ = java.util.Collections.emptyList();
-        bitField0_ = (bitField0_ & ~0x10000000);
+        bitField0_ = (bitField0_ & ~0x00800000);
         onChanged();
       } else {
         scopedIndexedComponentsBuilder_.clear();
@@ -7952,7 +7000,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         scopedIndexedComponentsBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
             io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexedComponents, io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexedComponents.Builder, io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexedComponentsOrBuilder>(
                 scopedIndexedComponents_,
-                ((bitField0_ & 0x10000000) != 0),
+                ((bitField0_ & 0x00800000) != 0),
                 getParentForChildren(),
                 isClean());
         scopedIndexedComponents_ = null;
@@ -7987,7 +7035,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     public Builder setIndexedComponentsInherited(boolean value) {
 
       indexedComponentsInherited_ = value;
-      bitField0_ |= 0x20000000;
+      bitField0_ |= 0x01000000;
       onChanged();
       return this;
     }
@@ -8001,7 +7049,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * @return This builder for chaining.
      */
     public Builder clearIndexedComponentsInherited() {
-      bitField0_ = (bitField0_ & ~0x20000000);
+      bitField0_ = (bitField0_ & ~0x01000000);
       indexedComponentsInherited_ = false;
       onChanged();
       return this;
@@ -8010,9 +7058,9 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     private java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedFacetedPartially> facetedPartially_ =
       java.util.Collections.emptyList();
     private void ensureFacetedPartiallyIsMutable() {
-      if (!((bitField0_ & 0x40000000) != 0)) {
+      if (!((bitField0_ & 0x02000000) != 0)) {
         facetedPartially_ = new java.util.ArrayList<io.evitadb.externalApi.grpc.generated.GrpcScopedFacetedPartially>(facetedPartially_);
-        bitField0_ |= 0x40000000;
+        bitField0_ |= 0x02000000;
        }
     }
 
@@ -8206,7 +7254,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     public Builder clearFacetedPartially() {
       if (facetedPartiallyBuilder_ == null) {
         facetedPartially_ = java.util.Collections.emptyList();
-        bitField0_ = (bitField0_ & ~0x40000000);
+        bitField0_ = (bitField0_ & ~0x02000000);
         onChanged();
       } else {
         facetedPartiallyBuilder_.clear();
@@ -8311,7 +7359,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         facetedPartiallyBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
             io.evitadb.externalApi.grpc.generated.GrpcScopedFacetedPartially, io.evitadb.externalApi.grpc.generated.GrpcScopedFacetedPartially.Builder, io.evitadb.externalApi.grpc.generated.GrpcScopedFacetedPartiallyOrBuilder>(
                 facetedPartially_,
-                ((bitField0_ & 0x40000000) != 0),
+                ((bitField0_ & 0x02000000) != 0),
                 getParentForChildren(),
                 isClean());
         facetedPartially_ = null;
@@ -8322,9 +7370,9 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     private java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedHistogramIndexDefinition> bucketed_ =
       java.util.Collections.emptyList();
     private void ensureBucketedIsMutable() {
-      if (!((bitField0_ & 0x80000000) != 0)) {
+      if (!((bitField0_ & 0x04000000) != 0)) {
         bucketed_ = new java.util.ArrayList<io.evitadb.externalApi.grpc.generated.GrpcScopedHistogramIndexDefinition>(bucketed_);
-        bitField0_ |= 0x80000000;
+        bitField0_ |= 0x04000000;
        }
     }
 
@@ -8518,7 +7566,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     public Builder clearBucketed() {
       if (bucketedBuilder_ == null) {
         bucketed_ = java.util.Collections.emptyList();
-        bitField0_ = (bitField0_ & ~0x80000000);
+        bitField0_ = (bitField0_ & ~0x04000000);
         onChanged();
       } else {
         bucketedBuilder_.clear();
@@ -8623,7 +7671,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         bucketedBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
             io.evitadb.externalApi.grpc.generated.GrpcScopedHistogramIndexDefinition, io.evitadb.externalApi.grpc.generated.GrpcScopedHistogramIndexDefinition.Builder, io.evitadb.externalApi.grpc.generated.GrpcScopedHistogramIndexDefinitionOrBuilder>(
                 bucketed_,
-                ((bitField0_ & 0x80000000) != 0),
+                ((bitField0_ & 0x04000000) != 0),
                 getParentForChildren(),
                 isClean());
         bucketed_ = null;
@@ -8634,9 +7682,9 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     private java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedBucketedPartially> bucketedPartially_ =
       java.util.Collections.emptyList();
     private void ensureBucketedPartiallyIsMutable() {
-      if (!((bitField1_ & 0x00000001) != 0)) {
+      if (!((bitField0_ & 0x08000000) != 0)) {
         bucketedPartially_ = new java.util.ArrayList<io.evitadb.externalApi.grpc.generated.GrpcScopedBucketedPartially>(bucketedPartially_);
-        bitField1_ |= 0x00000001;
+        bitField0_ |= 0x08000000;
        }
     }
 
@@ -8830,7 +7878,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     public Builder clearBucketedPartially() {
       if (bucketedPartiallyBuilder_ == null) {
         bucketedPartially_ = java.util.Collections.emptyList();
-        bitField1_ = (bitField1_ & ~0x00000001);
+        bitField0_ = (bitField0_ & ~0x08000000);
         onChanged();
       } else {
         bucketedPartiallyBuilder_.clear();
@@ -8935,7 +7983,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         bucketedPartiallyBuilder_ = new com.google.protobuf.RepeatedFieldBuilderV3<
             io.evitadb.externalApi.grpc.generated.GrpcScopedBucketedPartially, io.evitadb.externalApi.grpc.generated.GrpcScopedBucketedPartially.Builder, io.evitadb.externalApi.grpc.generated.GrpcScopedBucketedPartiallyOrBuilder>(
                 bucketedPartially_,
-                ((bitField1_ & 0x00000001) != 0),
+                ((bitField0_ & 0x08000000) != 0),
                 getParentForChildren(),
                 isClean());
         bucketedPartially_ = null;
@@ -8968,7 +8016,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      */
     public Builder setConflictResolutionOverrideValue(int value) {
       conflictResolutionOverride_ = value;
-      bitField1_ |= 0x00000002;
+      bitField0_ |= 0x10000000;
       onChanged();
       return this;
     }
@@ -9000,7 +8048,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       if (value == null) {
         throw new NullPointerException();
       }
-      bitField1_ |= 0x00000002;
+      bitField0_ |= 0x10000000;
       conflictResolutionOverride_ = value.getNumber();
       onChanged();
       return this;
@@ -9015,7 +8063,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * @return This builder for chaining.
      */
     public Builder clearConflictResolutionOverride() {
-      bitField1_ = (bitField1_ & ~0x00000002);
+      bitField0_ = (bitField0_ & ~0x10000000);
       conflictResolutionOverride_ = 0;
       onChanged();
       return this;
@@ -9035,7 +8083,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * @return Whether the searchableThroughInScopes field is set.
      */
     public boolean hasSearchableThroughInScopes() {
-      return ((bitField1_ & 0x00000004) != 0);
+      return ((bitField0_ & 0x20000000) != 0);
     }
     /**
      * <pre>
@@ -9072,7 +8120,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       } else {
         searchableThroughInScopesBuilder_.setMessage(value);
       }
-      bitField1_ |= 0x00000004;
+      bitField0_ |= 0x20000000;
       onChanged();
       return this;
     }
@@ -9092,7 +8140,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       } else {
         searchableThroughInScopesBuilder_.setMessage(builderForValue.build());
       }
-      bitField1_ |= 0x00000004;
+      bitField0_ |= 0x20000000;
       onChanged();
       return this;
     }
@@ -9107,7 +8155,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      */
     public Builder mergeSearchableThroughInScopes(io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes value) {
       if (searchableThroughInScopesBuilder_ == null) {
-        if (((bitField1_ & 0x00000004) != 0) &&
+        if (((bitField0_ & 0x20000000) != 0) &&
           searchableThroughInScopes_ != null &&
           searchableThroughInScopes_ != io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes.getDefaultInstance()) {
           getSearchableThroughInScopesBuilder().mergeFrom(value);
@@ -9118,7 +8166,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         searchableThroughInScopesBuilder_.mergeFrom(value);
       }
       if (searchableThroughInScopes_ != null) {
-        bitField1_ |= 0x00000004;
+        bitField0_ |= 0x20000000;
         onChanged();
       }
       return this;
@@ -9133,7 +8181,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 35;</code>
      */
     public Builder clearSearchableThroughInScopes() {
-      bitField1_ = (bitField1_ & ~0x00000004);
+      bitField0_ = (bitField0_ & ~0x20000000);
       searchableThroughInScopes_ = null;
       if (searchableThroughInScopesBuilder_ != null) {
         searchableThroughInScopesBuilder_.dispose();
@@ -9152,7 +8200,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 35;</code>
      */
     public io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes.Builder getSearchableThroughInScopesBuilder() {
-      bitField1_ |= 0x00000004;
+      bitField0_ |= 0x20000000;
       onChanged();
       return getSearchableThroughInScopesFieldBuilder().getBuilder();
     }
@@ -9209,7 +8257,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * @return Whether the searchableThroughWeight field is set.
      */
     public boolean hasSearchableThroughWeight() {
-      return ((bitField1_ & 0x00000008) != 0);
+      return ((bitField0_ & 0x40000000) != 0);
     }
     /**
      * <pre>
@@ -9244,7 +8292,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       } else {
         searchableThroughWeightBuilder_.setMessage(value);
       }
-      bitField1_ |= 0x00000008;
+      bitField0_ |= 0x40000000;
       onChanged();
       return this;
     }
@@ -9263,7 +8311,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       } else {
         searchableThroughWeightBuilder_.setMessage(builderForValue.build());
       }
-      bitField1_ |= 0x00000008;
+      bitField0_ |= 0x40000000;
       onChanged();
       return this;
     }
@@ -9277,7 +8325,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      */
     public Builder mergeSearchableThroughWeight(io.evitadb.externalApi.grpc.generated.GrpcBigDecimal value) {
       if (searchableThroughWeightBuilder_ == null) {
-        if (((bitField1_ & 0x00000008) != 0) &&
+        if (((bitField0_ & 0x40000000) != 0) &&
           searchableThroughWeight_ != null &&
           searchableThroughWeight_ != io.evitadb.externalApi.grpc.generated.GrpcBigDecimal.getDefaultInstance()) {
           getSearchableThroughWeightBuilder().mergeFrom(value);
@@ -9288,7 +8336,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         searchableThroughWeightBuilder_.mergeFrom(value);
       }
       if (searchableThroughWeight_ != null) {
-        bitField1_ |= 0x00000008;
+        bitField0_ |= 0x40000000;
         onChanged();
       }
       return this;
@@ -9302,7 +8350,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal searchableThroughWeight = 36;</code>
      */
     public Builder clearSearchableThroughWeight() {
-      bitField1_ = (bitField1_ & ~0x00000008);
+      bitField0_ = (bitField0_ & ~0x40000000);
       searchableThroughWeight_ = null;
       if (searchableThroughWeightBuilder_ != null) {
         searchableThroughWeightBuilder_.dispose();
@@ -9320,7 +8368,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal searchableThroughWeight = 36;</code>
      */
     public io.evitadb.externalApi.grpc.generated.GrpcBigDecimal.Builder getSearchableThroughWeightBuilder() {
-      bitField1_ |= 0x00000008;
+      bitField0_ |= 0x40000000;
       onChanged();
       return getSearchableThroughWeightFieldBuilder().getBuilder();
     }

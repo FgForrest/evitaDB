@@ -27,6 +27,7 @@ import com.esotericsoftware.kryo.Kryo;
 import com.esotericsoftware.kryo.io.Input;
 import com.esotericsoftware.kryo.io.Output;
 import io.evitadb.index.bitmap.BaseBitmap;
+import io.evitadb.index.invertedIndex.ValueToRecordBitmap;
 import io.evitadb.index.range.TransactionalRangePoint;
 import io.evitadb.spi.store.catalog.persistence.storageParts.compressor.ReadWriteKeyCompressor;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AbstractLeafPagePart;
@@ -186,8 +187,8 @@ class RangeIndexLeafPagePartSerializerTest {
 			);
 			final FilterIndexLeafPagePart bucketPage = new FilterIndexLeafPagePart(
 				1, new AttributeKeyWithIndexType(null, "validity", null, AttributeIndexType.FILTER), 0,
-				new io.evitadb.index.invertedIndex.ValueToRecordBitmap[]{
-					new io.evitadb.index.invertedIndex.ValueToRecordBitmap(1, 1)
+				new ValueToRecordBitmap[]{
+					new ValueToRecordBitmap(1, 1)
 				},
 				null
 			);

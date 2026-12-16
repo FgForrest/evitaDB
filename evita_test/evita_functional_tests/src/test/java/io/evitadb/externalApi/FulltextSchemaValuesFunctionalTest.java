@@ -201,7 +201,7 @@ class FulltextSchemaValuesFunctionalTest {
 			applyWeights(session, titleWeight, bodyWeight);
 		});
 		assertEquals(List.of(titleWeight, bodyWeight), client.queryCatalog(catalog, session -> {
-			return weightsOf(session.getEntitySchemaOrThrow("owner"));
+			return weightsOf(session.getEntitySchemaOrThrowException("owner"));
 		}));
 		final GrpcEntitySchema grpcSchema = readGrpcSchema(catalog, server);
 		assertEquals(grpcTitle, grpcSchema.getAttributesOrThrow("title").getSearchWeight().getValueString());
@@ -235,7 +235,7 @@ class FulltextSchemaValuesFunctionalTest {
 				graphql(graphqlInputs.get(1), "") + "]) { version } }"
 		).executeAndExpectOkAndThen();
 		evita.queryCatalog(catalog, session -> {
-			final EntitySchemaContract schema = session.getEntitySchemaOrThrow("owner");
+			final EntitySchemaContract schema = session.getEntitySchemaOrThrowException("owner");
 			assertEquals(List.of(titleWeight, bodyWeight), weightsOf(schema));
 			assertEquals(titleWeight, schema.getAttribute("restTitle").orElseThrow().getSearchWeight());
 			assertEquals(bodyWeight, schema.getAssociatedData("restBody").orElseThrow().getSearchWeight());
@@ -264,7 +264,7 @@ class FulltextSchemaValuesFunctionalTest {
 	private static void applyWeights(
 		@Nonnull EvitaSessionContract session, @Nonnull BigDecimal titleWeight, @Nonnull BigDecimal bodyWeight
 	) {
-		session.getEntitySchemaOrThrow("owner").openForWrite()
+		session.getEntitySchemaOrThrowException("owner").openForWrite()
 			.withAttribute("title", String.class, field -> field.localized().searchable().searchWeight(titleWeight))
 			.withAssociatedData("body", String.class,
 				field -> field.localized().searchable().searchWeight(bodyWeight))

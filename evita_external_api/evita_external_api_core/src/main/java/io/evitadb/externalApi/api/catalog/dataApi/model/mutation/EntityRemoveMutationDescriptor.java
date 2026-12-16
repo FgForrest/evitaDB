@@ -32,7 +32,7 @@ import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescript
 import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescriptor.nullable;
 
 /**
- * Descriptor of {@link io.evitadb.api.requestResponse.data.mutation.EntityRemoveMutation}
+ * Descriptor of {@link EntityRemoveMutation}
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2025
  */

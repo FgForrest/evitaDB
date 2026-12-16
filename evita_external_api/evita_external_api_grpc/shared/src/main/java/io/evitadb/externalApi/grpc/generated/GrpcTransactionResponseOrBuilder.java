@@ -67,4 +67,15 @@ public interface GrpcTransactionResponseOrBuilder extends
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcUuid transactionId = 2;</code>
    */
   io.evitadb.externalApi.grpc.generated.GrpcUuidOrBuilder getTransactionIdOrBuilder();
+
+  /**
+   * <pre>
+   * True when the transaction can only be rolled back: the client asked for it, or a failure made the transaction
+   * impossible to commit. Further writes are lost when the session is closed.
+   * </pre>
+   *
+   * <code>bool rollbackOnly = 3;</code>
+   * @return The rollbackOnly.
+   */
+  boolean getRollbackOnly();
 }

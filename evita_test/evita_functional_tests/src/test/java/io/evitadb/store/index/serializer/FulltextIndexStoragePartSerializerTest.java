@@ -120,6 +120,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
 @DisplayName("Fulltext index storage parts")
+@Tag(FULLTEXT)
 @Tag(STORAGE)
 @Tag(SERIALIZATION)
 @Tag(FULLTEXT)

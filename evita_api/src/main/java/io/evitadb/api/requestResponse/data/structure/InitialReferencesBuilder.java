@@ -48,6 +48,7 @@ import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.EvolutionMode;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
+import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.dto.ReferenceSchema;
 import io.evitadb.dataType.DataChunk;
 import io.evitadb.dataType.PlainChunk;
@@ -84,7 +85,7 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 	private final EntitySchemaContract entitySchema;
 	/**
 	 * Flat collection of all references added to the builder. It may contain duplicates
-	 * when the reference cardinality allows them. The list preserves insertion order.
+	 * when the reference cardinality allows them or can be widened by the write. The list preserves insertion order.
 	 */
 	@Nullable private List<ReferenceContract> referenceCollection;
 	/**
@@ -133,7 +134,7 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 		final Cardinality schemaCardinality = referenceSchema.getCardinality();
 		if (cardinality != null) {
 			Assert.isTrue(
-				Objects.equals(schemaCardinality, cardinality),
+				schemaCardinality == cardinality,
 				() -> new InvalidMutationException(
 					"The reference `" + referenceSchema.getName() + "` is already defined to have `" +
 						schemaCardinality + "` cardinality, cannot change it to `" + cardinality + "`!"
@@ -141,6 +142,90 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 			);
 		}
 		return schemaCardinality;
+	}
+
+	/**
+	 * Determines whether an insert can widen the cardinality of a reference.
+	 *
+	 * @param entitySchema the owning schema
+	 * @param referenceSchema the reference being inserted
+	 * @return whether data mutations can widen this reference
+	 */
+	static boolean canWidenCardinality(
+		@Nonnull EntitySchemaContract entitySchema, @Nonnull ReferenceSchemaContract referenceSchema
+	) {
+		return !(referenceSchema instanceof ReflectedReferenceSchemaContract) &&
+			entitySchema.allows(EvolutionMode.UPDATING_REFERENCE_CARDINALITY);
+	}
+
+	/**
+	 * Tests whether the schema limits the total number of rows for the reference name.
+	 * An inherited upper limit describes the original direction.
+	 *
+	 * @param referenceSchema the reference being checked
+	 * @return whether the upper limit applies to this reference
+	 */
+	static boolean hasReferenceUpperLimit(@Nonnull ReferenceSchemaContract referenceSchema) {
+		return referenceSchema.getCardinality().getMax() != Integer.MAX_VALUE &&
+			!(referenceSchema instanceof ReflectedReferenceSchemaContract reflected &&
+				reflected.isCardinalityInherited());
+	}
+
+	/**
+	 * Resolves the cardinality to send for an insert using the rows that will survive the change.
+	 *
+	 * @param entitySchema the owning schema
+	 * @param referenceSchema the declared or implicit reference schema
+	 * @param requested the cardinality supplied for the insert
+	 * @param count the number of surviving rows
+	 * @param duplicates whether any surviving rows share a target
+	 * @return the cardinality needed by the insert
+	 * @throws ReferenceCardinalityViolatedException when the final rows violate a limit or duplicate policy
+	 *                                               that the schema cannot widen
+	 */
+	@Nonnull
+	static Cardinality resolveInsertCardinality(
+		@Nonnull EntitySchemaContract entitySchema,
+		@Nonnull ReferenceSchemaContract referenceSchema,
+		@Nullable Cardinality requested,
+		int count,
+		boolean duplicates
+	) {
+		final Cardinality declared = referenceSchema.getCardinality();
+		final Cardinality proposed = Objects.requireNonNullElse(requested, declared);
+		final boolean violatesDuplicatePolicy = duplicates && !declared.allowsDuplicates();
+		final boolean exceedsLimit = count > declared.getMax() && hasReferenceUpperLimit(referenceSchema);
+		if (!violatesDuplicatePolicy && !exceedsLimit) {
+			return proposed;
+		}
+		if (!canWidenCardinality(entitySchema, referenceSchema)) {
+			throw new ReferenceCardinalityViolatedException(
+				entitySchema.getName(),
+				List.of(new CardinalityViolation(referenceSchema.getName(), declared, count, violatesDuplicatePolicy))
+			);
+		}
+		final boolean optional = declared.getMin() == 0 || proposed.getMin() == 0;
+		final boolean allowDuplicates = duplicates || declared.allowsDuplicates() || proposed.allowsDuplicates();
+		if (optional) {
+			return allowDuplicates ? Cardinality.ZERO_OR_MORE_WITH_DUPLICATES : Cardinality.ZERO_OR_MORE;
+		}
+		return allowDuplicates ? Cardinality.ONE_OR_MORE_WITH_DUPLICATES : Cardinality.ONE_OR_MORE;
+	}
+
+	/**
+	 * Carries a caller's wider cardinality on a newly built row.
+	 *
+	 * @param referenceSchema the schema used for the row
+	 * @param requested the cardinality requested by the caller
+	 * @return the schema for the row, including any explicit widening
+	 */
+	@Nonnull
+	private static ReferenceSchemaContract withRequestedCardinality(
+		@Nonnull ReferenceSchemaContract referenceSchema, @Nullable Cardinality requested
+	) {
+		return requested != null && requested.isWiderThan(referenceSchema.getCardinality()) &&
+			!(referenceSchema instanceof ReflectedReferenceSchemaContract) ?
+			ReferenceSchema._internalBuild(referenceSchema, requested) : referenceSchema;
 	}
 
 	@Nonnull
@@ -213,7 +298,8 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 	@Nonnull
 	@Override
 	public Collection<ReferenceContract> getReferences() {
-		return Objects.requireNonNullElse(this.referenceCollection, Collections.emptyList());
+		return this.referenceCollection == null ? Collections.emptyList() :
+			this.referenceCollection.stream().map(this::withCardinalityForLookup).toList();
 	}
 
 	@Nonnull
@@ -236,7 +322,7 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 				Math.max(16, this.referenceCollection.size() / 8));
 			for (ReferenceContract it : this.referenceCollection) {
 				if (Objects.equals(referenceName, it.getReferenceName())) {
-					references.add(it);
+					references.add(withCardinalityForLookup(it));
 				}
 			}
 			return references;
@@ -261,7 +347,7 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 		                                                                   .allowsDuplicates()) {
 			throw new ReferenceAllowsDuplicatesException(referenceName, this.entitySchema, Operation.READ);
 		} else {
-			return of(reference);
+			return of(withCardinalityForLookup(reference));
 		}
 	}
 
@@ -285,20 +371,20 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 				if (referenceKey.isUnknownReference()) {
 					for (ReferenceContract it : this.referenceCollection) {
 						if (it.getReferenceKey().equals(referenceKey)) {
-							return of(it);
+							return of(withCardinalityForLookup(it));
 						}
 					}
 				} else {
 					for (ReferenceContract it : this.referenceCollection) {
 						if (it.getReferenceKey().equals(referenceKey) && it.getReferenceKey().internalPrimaryKey() == referenceKey.internalPrimaryKey()) {
-							return of(it);
+							return of(withCardinalityForLookup(it));
 						}
 					}
 				}
 			}
 			return empty();
 		} else {
-			return of(reference);
+			return of(withCardinalityForLookup(reference));
 		}
 	}
 
@@ -327,14 +413,14 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 				final List<ReferenceContract> result = new ArrayList<>(8);
 				for (ReferenceContract it : this.referenceCollection) {
 					if (it.getReferenceKey().equals(referenceKey)) {
-						result.add(it);
+						result.add(withCardinalityForLookup(it));
 					}
 				}
 				return result;
 			} else if (reference == null) {
 				return Collections.emptyList();
 			} else {
-				return Collections.singletonList(reference);
+				return Collections.singletonList(withCardinalityForLookup(reference));
 			}
 		}
 	}
@@ -534,9 +620,9 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 			final BuilderReferenceBundle referenceBundle = getReferenceBundleForUpdate(referenceName, 8);
 			final InitialReferenceBuilder refBuilder = new InitialReferenceBuilder(
 				this.entitySchema,
-				referenceSchema
-					.orElseGet(
-						() -> getReferenceSchemaOrCreateImplicit(referenceName, referencedEntityType, cardinality)),
+				referenceSchema.orElseGet(
+					() -> getReferenceSchemaOrCreateImplicit(referenceName, referencedEntityType, cardinality)
+				),
 				referenceName, referencedPrimaryKey,
 				getNextReferenceInternalId(),
 				referenceBundle.getAttributeTypes()
@@ -571,11 +657,13 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 				// if no updates were made - it means that the predicate did not pass for any of the references
 				// so we create another duplicate and add it to the list
 				final BuilderReferenceBundle referenceBundle = getReferenceBundleForUpdate(referenceName, 8);
+				final ReferenceSchemaContract theReferenceSchema = referenceSchema.orElseGet(
+					() -> getReferenceSchemaOrCreateImplicit(referenceName, referencedEntityType, cardinality)
+				);
+				verifyReferenceInsert(theReferenceSchema, true);
 				final InitialReferenceBuilder refBuilder = new InitialReferenceBuilder(
 					this.entitySchema,
-					referenceSchema
-						.orElseGet(
-							() -> getReferenceSchemaOrCreateImplicit(referenceName, referencedEntityType, cardinality)),
+					theReferenceSchema,
 					referenceName,
 					referencedPrimaryKey,
 					getNextReferenceInternalId(),
@@ -611,15 +699,8 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 				final ReferenceSchemaContract theReferenceSchema = referenceSchema
 					.orElseGet(
 						() -> getReferenceSchemaOrCreateImplicit(referenceName, referencedEntityType, cardinality));
-				final Cardinality schemaCardinality = theReferenceSchema.getCardinality();
-				// we don't allow explicit cardinality change
-				if (cardinality != null && cardinality != schemaCardinality) {
-					throw new InvalidMutationException(
-						"The reference `" + referenceName + "` is already defined to have `" +
-							theReferenceSchema.getCardinality() + "` cardinality, cannot change it to `" + cardinality + "` by data update!"
-					);
-				}
 				// otherwise we create a new reference, which makes existing and new one duplicates
+				verifyReferenceInsert(theReferenceSchema, true);
 				final BuilderReferenceBundle referenceBundle = getReferenceBundleForUpdate(referenceName, 8);
 				final InitialReferenceBuilder refBuilder = new InitialReferenceBuilder(
 					this.entitySchema,
@@ -635,18 +716,6 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 				theReferenceCollection.add(theFinalReference);
 				// we're adding a new reference with the same key - mark as duplicate
 				theReferenceIndex.put(referenceKey, References.DUPLICATE_REFERENCE);
-
-				// but we allow implicit cardinality widening when needed
-				if (!schemaCardinality.allowsDuplicates()) {
-					if (this.entitySchema.allows(EvolutionMode.UPDATING_REFERENCE_CARDINALITY)) {
-						promoteDuplicateCardinality(theReferenceSchema, referenceKey);
-					} else {
-						throw new InvalidMutationException(
-							"The reference `" + referenceName + "` is defined to have `" +
-								theReferenceSchema.getCardinality() + "` cardinality, cannot add duplicate reference to it!"
-						);
-					}
-				}
 			}
 			return this;
 		}
@@ -870,7 +939,7 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 					         final Stream<? extends ReferenceMutation<?>> base = Stream.of(
 						         new InsertReferenceMutation(
 							         it.getReferenceKey(),
-							         resolveCardinality(it.getReferenceKey(), it.getReferenceCardinality()),
+							         resolveCardinality(it),
 							         it.getReferencedEntityType()
 						         )
 					         );
@@ -962,7 +1031,11 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 				}
 			});
 		}
-		addOrReplaceReferenceInternal(referenceBuilder.build());
+		final ReferenceContract reference = referenceBuilder.build();
+		addOrReplaceReferenceInternal(reference);
+		getReferenceBundleForUpdate(reference.getReferenceName(), 8).upsertWithDuplicateReferenceConversion(
+			reference, key -> getReference(key).orElseThrow()
+		);
 	}
 
     @Nonnull
@@ -979,13 +1052,13 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
             final ReferenceKey referenceKey = mutationKey.isUnknownReference() ?
                 new ReferenceKey(referenceName, mutationKey.primaryKey(), getNextReferenceInternalId()) :
                 mutationKey;
-            final Reference newReference = new Reference(
-                this.entitySchema,
-                referenceSchema,
-                referenceKey,
-                null
-            );
-            this.addOrReplaceReferenceInternal(newReference);
+			final Reference newReference = new Reference(
+				this.entitySchema,
+				withRequestedCardinality(referenceSchema, lm.getReferenceCardinality()),
+				referenceKey,
+				null
+			);
+			this.addOrReplaceReferenceInternal(newReference, false);
             // a reference the bundle never learned about cannot be removed (removeNonDuplicateReference fails on
             // "not present in the structure") and cannot take part in duplicate detection at all
             getReferenceBundleForUpdate(referenceName, 8).upsertWithDuplicateReferenceConversion(
@@ -1063,14 +1136,15 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 		if (this.referenceCollection == null) {
 			theReferences = References.EMPTY_REFERENCES;
 		} else {
-			theReferences = this.referenceCollection.toArray(ReferenceContract[]::new);
+			theReferences = getReferences().toArray(ReferenceContract[]::new);
 			Arrays.sort(theReferences, ReferenceContract.FULL_COMPARATOR);
 		}
 		return new References(
 			this.entitySchema,
 			theReferences,
 			allReferenceNames,
-			References.DEFAULT_CHUNK_TRANSFORMER
+			References.DEFAULT_CHUNK_TRANSFORMER,
+			true
 		);
 	}
 
@@ -1128,28 +1202,43 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 	}
 
 	/**
-	 * Resolves the cardinality for a given reference key based on the proposed cardinality
-	 * and whether duplicate references are allowed.
+	 * Resolves an insert against the final bundle of its reference name.
 	 *
-	 * @param key                 the reference key for which the cardinality is being resolved
-	 * @param proposedCardinality the cardinality that is proposed for the given reference key
-	 * @return the resolved cardinality, which may be adjusted based on duplicate reference handling
+	 * @param reference the row being inserted
+	 * @return the cardinality to send with this insert
 	 */
 	@Nonnull
-	private Cardinality resolveCardinality(@Nonnull ReferenceKey key, @Nonnull Cardinality proposedCardinality) {
-		if (this.references != null && this.references.get(key) == References.DUPLICATE_REFERENCE) {
-			if (proposedCardinality.allowsDuplicates()) {
-				return proposedCardinality;
-			} else {
-				if (proposedCardinality.getMin() == 0) {
-					return Cardinality.ZERO_OR_MORE_WITH_DUPLICATES;
-				} else {
-					return Cardinality.ONE_OR_MORE_WITH_DUPLICATES;
-				}
+	private Cardinality resolveCardinality(@Nonnull ReferenceContract reference) {
+		final String name = reference.getReferenceName();
+		final BuilderReferenceBundle bundle = getReferenceBundleForUpdate(name, 8);
+		final ReferenceSchemaContract schema = this.entitySchema.getReference(name)
+			.orElseGet(reference::getReferenceSchemaOrThrow);
+		return resolveInsertCardinality(
+			this.entitySchema, schema, reference.getReferenceCardinality(), bundle.count(), bundle.hasDuplicates()
+		);
+	}
+
+	/**
+	 * Exposes the current cardinality on local reads without changing the row's insert metadata.
+	 *
+	 * @param reference a row in the builder
+	 * @return the row with the effective schema for local lookup
+	 */
+	@Nonnull
+	private ReferenceContract withCardinalityForLookup(@Nonnull ReferenceContract reference) {
+		final ReferenceSchemaContract schema = reference.getReferenceSchemaOrThrow();
+		if (canWidenCardinality(this.entitySchema, schema)) {
+			final Cardinality cardinality = resolveCardinality(reference);
+			if (schema.getCardinality() != cardinality) {
+				final ReferenceSchemaContract widened = ReferenceSchema._internalBuild(schema, cardinality);
+				final Reference row = reference instanceof Reference original ? original :
+					new Reference(
+						this.entitySchema, schema, reference.getReferenceKey().internalPrimaryKey(), reference
+					);
+				return new Reference(widened, row);
 			}
-		} else {
-			return proposedCardinality;
 		}
+		return reference;
 	}
 
 	/**
@@ -1228,22 +1317,36 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 	 * next reference created the same way would be rejected as indistinguishable from that stale entry.
 	 *
 	 * @param reference the reference to be added; must not be null
+	 * @throws ReferenceCardinalityViolatedException when a new row violates the limit or duplicate policy
 	 */
 	private void addOrReplaceReferenceInternal(@Nonnull ReferenceContract reference) {
+		addOrReplaceReferenceInternal(reference, true);
+	}
+
+	/**
+	 * Checks a new row against the bundle before updating the collection when requested.
+	 * Raw inserts defer cardinality checks to the final change set.
+	 *
+	 * @param reference the row to add or replace
+	 * @param verifyNewRow whether to check cardinality when the row is added
+	 * @throws ReferenceCardinalityViolatedException when the enabled check refuses a new row
+	 */
+	private void addOrReplaceReferenceInternal(@Nonnull ReferenceContract reference, boolean verifyNewRow) {
 		if (this.referenceCollection == null || this.references == null) {
 			this.referenceCollection = new ArrayList<>(16);
 			this.references = new LinkedHashMap<>(16);
 		}
 		final ReferenceContract referenceWithAssignedInternalId = getReference(reference);
-		// re-key before the collection is touched, so that a genuine collision leaves the builder untouched
-		if (this.referenceBundles != null) {
-			final BuilderReferenceBundle referenceBundle = this.referenceBundles.get(
-				referenceWithAssignedInternalId.getReferenceName()
-			);
-			if (referenceBundle != null) {
-				referenceBundle.refreshRepresentativeKey(referenceWithAssignedInternalId);
-			}
+		final ReferenceKey referenceKey = referenceWithAssignedInternalId.getReferenceKey();
+		final String name = referenceKey.referenceName();
+		final BuilderReferenceBundle referenceBundle = getReferenceBundleForUpdate(name, 8);
+		if (verifyNewRow && !referenceBundle.containsReference(referenceWithAssignedInternalId)) {
+			final ReferenceSchemaContract referenceSchema = this.entitySchema.getReference(name)
+				.orElseGet(referenceWithAssignedInternalId::getReferenceSchemaOrThrow);
+			verifyReferenceInsert(referenceSchema, referenceBundle.containsReferenceKey(referenceKey));
 		}
+		// re-key before the collection is touched, so that a genuine collision leaves the builder untouched
+		referenceBundle.refreshRepresentativeKey(referenceWithAssignedInternalId);
 		this.references.compute(
 			referenceWithAssignedInternalId.getReferenceKey(),
 			(key, existingValue) -> {
@@ -1269,6 +1372,26 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 				}
 			}
 		);
+	}
+
+	/**
+	 * Checks a proposed row using the bundle for its reference name.
+	 * If cardinality can be widened, the builder resolves it when building the change set.
+	 *
+	 * @param referenceSchema the reference schema
+	 * @param repeatsTarget whether the insert repeats a target
+	 * @throws ReferenceCardinalityViolatedException when the proposed row violates the limit or duplicate policy
+	 */
+	private void verifyReferenceInsert(
+		@Nonnull ReferenceSchemaContract referenceSchema, boolean repeatsTarget
+	) {
+		if (!canWidenCardinality(this.entitySchema, referenceSchema)) {
+			final BuilderReferenceBundle bundle = getReferenceBundleForUpdate(referenceSchema.getName(), 8);
+			resolveInsertCardinality(
+				this.entitySchema, referenceSchema, null, bundle.count() + 1,
+				repeatsTarget || bundle.hasDuplicates()
+			);
+		}
 	}
 
 	/**
@@ -1338,9 +1461,8 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 	}
 
 	/**
-	 * Sets a unique reference internally while ensuring compliance with the specified reference schema. The method
-	 * validates that the reference conforms to the rules defined in the schema, and may promote cardinality if permissible.
-	 * It enforces constraints such as avoiding duplicate references and maintaining schema consistency.
+	 * Sets or updates a reference addressed by its target under a schema with unique targets.
+	 * A new row is checked against the builder's bundle when the schema cannot widen.
 	 *
 	 * @param referenceSchema      the schema associated with the reference, used to validate its properties and constraints
 	 * @param referenceKey         the unique key identifying the referenced entity; this includes the primary key and internal key
@@ -1368,7 +1490,6 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 		if (schemaCardinality.allowsDuplicates()) {
 			throw new ReferenceAllowsDuplicatesException(referenceName, this.entitySchema, Operation.WRITE);
 		}
-		// but we allow implicit cardinality widening when needed
 		final BuilderReferenceBundle referenceBundle = getReferenceBundleForUpdate(referenceName, 8);
 		final boolean bundleContainsReference = referenceBundle.containsReferenceKey(referenceKey);
 
@@ -1377,23 +1498,6 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 			return this;
 		}
 
-		if (schemaCardinality.getMax() <= 1) {
-			final int existingRefCount = referenceBundle.count();
-			if (existingRefCount > 1 || (existingRefCount == 1 && !bundleContainsReference)) {
-				// check whether there already is some reference to this key
-				// if yes, check whether we can promote cardinality
-				if (this.entitySchema.allows(EvolutionMode.UPDATING_REFERENCE_CARDINALITY)) {
-					referenceSchema = promoteUniqueCardinality(referenceSchema, referenceKey);
-				} else {
-					throw new ReferenceCardinalityViolatedException(
-						this.entitySchema.getName(),
-						List.of(
-							new CardinalityViolation(referenceName, schemaCardinality, existingRefCount + 1, false)
-						)
-					);
-				}
-			}
-		}
 		// coerce the reference key
 		final int referencedEntityPrimaryKey = referenceKey.primaryKey();
 		if (this.references != null) {
@@ -1442,122 +1546,9 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 		}
 		ofNullable(whichIs).ifPresent(it -> it.accept(builder));
 		final ReferenceContract newReference = builder.build();
-		referenceBundle.upsertNonDuplicateReference(newReference);
 		addOrReplaceReferenceInternal(newReference);
+		referenceBundle.upsertNonDuplicateReference(newReference);
 		return this;
-	}
-
-	/**
-	 * Promotes the cardinality from zero/one to one, to zero/one to many. Modifies reference schemas
-	 * of all existing references of a particular type (locally) to the elevated cardinality. This is a local change
-	 * that does not affect the schema itself - it is used only behave consistently within this builder.
-	 *
-	 * @param referenceSchema The schema contract of the reference, containing metadata about the reference type and its cardinality.
-	 * @param referenceKey    The key of the reference that is being checked or promoted for unique cardinality.
-	 */
-	private ReferenceSchemaContract promoteUniqueCardinality(
-		@Nonnull ReferenceSchemaContract referenceSchema,
-		@Nonnull ReferenceKey referenceKey
-	) {
-		if (this.referenceCollection != null) {
-			final Cardinality schemaCardinality = referenceSchema.getCardinality();
-			final Cardinality elevatedCardinality = schemaCardinality.getMin() == 0 ?
-				Cardinality.ZERO_OR_MORE :
-				Cardinality.ONE_OR_MORE;
-			final ReferenceSchemaContract updatedSchema = ReferenceSchema._internalBuild(
-				referenceSchema, elevatedCardinality
-			);
-			final List<ReferenceContract> updatedReferences = new LinkedList<>();
-			final Iterator<ReferenceContract> it = this.referenceCollection.iterator();
-			while (it.hasNext()) {
-				final ReferenceContract reference = it.next();
-				if (
-					reference.getReferenceName().equals(referenceKey.referenceName()) &&
-						!reference.getReferenceKey().equals(referenceKey)
-				) {
-					updatedReferences.add(
-						new Reference(
-							updatedSchema,
-							reference instanceof Reference ref ?
-								ref :
-								new Reference(
-									this.entitySchema,
-									referenceSchema,
-									referenceKey.internalPrimaryKey(),
-									reference
-								)
-						)
-					);
-					it.remove();
-				}
-			}
-			// we have promoted some references - update the index accordingly
-			final Map<ReferenceKey, ReferenceContract> index = getReferenceIndexForUpdate();
-			for (ReferenceContract updatedReference : updatedReferences) {
-				index.put(updatedReference.getReferenceKey(), updatedReference);
-				this.referenceCollection.add(updatedReference);
-			}
-			return updatedSchema;
-		}
-		return referenceSchema;
-	}
-
-	/**
-	 * Promotes the cardinality from zero/one to many, to zero/one to many with duplicates. Modifies reference schemas
-	 * of all existing references of particular type (locally) to the elevated cardinality. This is a local change
-	 * that does not affect the schema itself - it is used only behave consistently within this builder.
-	 *
-	 * @param referenceSchema The schema contract of the reference, containing metadata about the reference type and its cardinality.
-	 * @param referenceKey    The key of the reference that is being checked or promoted for unique cardinality.
-	 */
-	private ReferenceSchemaContract promoteDuplicateCardinality(
-		@Nonnull ReferenceSchemaContract referenceSchema,
-		@Nonnull ReferenceKey referenceKey
-	) {
-		if (this.referenceCollection != null) {
-			final Cardinality schemaCardinality = referenceSchema.getCardinality();
-			final Cardinality elevatedCardinality = schemaCardinality.getMin() == 0 ?
-				Cardinality.ZERO_OR_MORE_WITH_DUPLICATES :
-				Cardinality.ONE_OR_MORE_WITH_DUPLICATES;
-
-			final List<ReferenceContract> updatedReferences = new ArrayList<>();
-			final ReferenceSchemaContract updatedSchema = ReferenceSchema._internalBuild(
-				referenceSchema, elevatedCardinality
-			);
-			final Iterator<ReferenceContract> it = this.referenceCollection.iterator();
-			while (it.hasNext()) {
-				final ReferenceContract reference = it.next();
-				if (reference.getReferenceName().equals(referenceKey.referenceName())) {
-					updatedReferences.add(
-						new Reference(
-							updatedSchema,
-							reference instanceof Reference ref ?
-								ref :
-								new Reference(
-									this.entitySchema,
-									referenceSchema,
-									referenceKey.internalPrimaryKey(),
-									reference
-								)
-						)
-					);
-					it.remove();
-				}
-			}
-			// we have promoted some references - update the index accordingly
-			final Map<ReferenceKey, ReferenceContract> index = getReferenceIndexForUpdate();
-			for (ReferenceContract updatedReference : updatedReferences) {
-				index.compute(
-					updatedReference.getReferenceKey(),
-					(key, existing) -> existing == References.DUPLICATE_REFERENCE ?
-						existing : updatedReference
-				);
-				this.referenceCollection.add(updatedReference);
-			}
-
-			return updatedSchema;
-		}
-		return referenceSchema;
 	}
 
 	/**

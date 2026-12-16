@@ -51,20 +51,20 @@ import java.io.Serializable;
  * dimensions:
  *
  * 1. **Purpose (Type)** — what the constraint does in the query:
- *    - {@link io.evitadb.api.query.HeadConstraint}: Specifies target collection and query metadata
- *    - {@link io.evitadb.api.query.FilterConstraint}: Defines which entities match the query (WHERE clause)
- *    - {@link io.evitadb.api.query.OrderConstraint}: Defines result ordering (ORDER BY clause)
- *    - {@link io.evitadb.api.query.RequireConstraint}: Specifies data fetching and extra computations
+ *    - {@link HeadConstraint}: Specifies target collection and query metadata
+ *    - {@link FilterConstraint}: Defines which entities match the query (WHERE clause)
+ *    - {@link OrderConstraint}: Defines result ordering (ORDER BY clause)
+ *    - {@link RequireConstraint}: Specifies data fetching and extra computations
  *
  * 2. **Property Type** — what kind of data the constraint operates on:
- *    - {@link io.evitadb.api.query.GenericConstraint}: Structural operations (and, or, not, pagination)
- *    - {@link io.evitadb.api.query.EntityConstraint}: Core entity properties (primary key, locale, scope)
- *    - {@link io.evitadb.api.query.AttributeConstraint}: Entity/reference attributes
- *    - {@link io.evitadb.api.query.AssociatedDataConstraint}: Complex structured data
- *    - {@link io.evitadb.api.query.PriceConstraint}: Price lists with currency and validity
- *    - {@link io.evitadb.api.query.ReferenceConstraint}: Entity references and relationships
- *    - {@link io.evitadb.api.query.HierarchyConstraint}: Hierarchical tree structures
- *    - {@link io.evitadb.api.query.FacetConstraint}: Faceted navigation and statistics
+ *    - {@link GenericConstraint}: Structural operations (and, or, not, pagination)
+ *    - {@link EntityConstraint}: Core entity properties (primary key, locale, scope)
+ *    - {@link AttributeConstraint}: Entity/reference attributes
+ *    - {@link AssociatedDataConstraint}: Complex structured data
+ *    - {@link PriceConstraint}: Price lists with currency and validity
+ *    - {@link ReferenceConstraint}: Entity references and relationships
+ *    - {@link HierarchyConstraint}: Hierarchical tree structures
+ *    - {@link FacetConstraint}: Faceted navigation and statistics
  *
  * **Key Behavioral Contracts**
  *
@@ -136,13 +136,13 @@ import java.io.Serializable;
  *
  * **Implementation Guidelines**
  *
- * Most constraint implementations extend {@link io.evitadb.api.query.BaseConstraint} which provides:
+ * Most constraint implementations extend {@link BaseConstraint} which provides:
  * - Automatic argument storage and type conversion
  * - Default `toString()` implementation
  * - Argument validation helpers
  * - Name derivation from class name
  *
- * Container constraints extend {@link io.evitadb.api.query.ConstraintContainer} for child constraint management.
+ * Container constraints extend {@link ConstraintContainer} for child constraint management.
  *
  * **Thread Safety**
  *
@@ -152,8 +152,8 @@ import java.io.Serializable;
  * @param <T> the specific constraint type, enabling self-referential typing for type-safe operations
  * @see TypeDefiningConstraint
  * @see PropertyTypeDefiningConstraint
- * @see io.evitadb.api.query.BaseConstraint
- * @see io.evitadb.api.query.ConstraintContainer
+ * @see BaseConstraint
+ * @see ConstraintContainer
  * @see ConstraintVisitor
  * @author Jan Novotný, FG Forrest a.s. (c) 2021
  */
@@ -172,7 +172,7 @@ public interface Constraint<T extends Constraint<T>> extends Serializable {
 	 * Returns the constraint's name as it appears in EvitaQL syntax. The name is typically derived from the
 	 * constraint's class name by uncapitalizing it (e.g., `AttributeEquals` becomes `attributeEquals`).
 	 *
-	 * For constraints implementing {@link io.evitadb.api.query.ConstraintWithSuffix}, the name includes the
+	 * For constraints implementing {@link ConstraintWithSuffix}, the name includes the
 	 * applicable suffix (e.g., `facetSummary` + `OfReference` = `facetSummaryOfReference`).
 	 *
 	 * This name is used for:
@@ -215,7 +215,7 @@ public interface Constraint<T extends Constraint<T>> extends Serializable {
 	 * {@link #cloneWithArguments(Serializable[])}.
 	 *
 	 * For container constraints, arguments typically include configuration parameters but not child constraints
-	 * (which are accessed via {@link io.evitadb.api.query.ConstraintContainer#getChildren()} instead).
+	 * (which are accessed via {@link ConstraintContainer#getChildren()} instead).
 	 *
 	 * @return array of constraint arguments (may be empty for constraints without parameters)
 	 */
@@ -283,8 +283,8 @@ public interface Constraint<T extends Constraint<T>> extends Serializable {
 	 * - Matches the syntax accepted by the evitaQL parser (round-trip conversion)
 	 * - Uses {@link BaseConstraint#convertToString(java.io.Serializable)} for argument formatting
 	 * - Includes child constraints for containers (nested format)
-	 * - Respects {@link io.evitadb.api.query.ConstraintWithDefaults} to hide default argument values
-	 * - Respects {@link io.evitadb.api.query.ConstraintWithSuffix} to hide implicit arguments
+	 * - Respects {@link ConstraintWithDefaults} to hide default argument values
+	 * - Respects {@link ConstraintWithSuffix} to hide implicit arguments
 	 *
 	 * The output is designed for:
 	 * - Query logging and debugging

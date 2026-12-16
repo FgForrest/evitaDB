@@ -97,6 +97,14 @@ public final class MergedComparableSortedRecordsSupplierSorter implements Sorter
 		this.sortedRecordsProviders = sortedRecordsProviders;
 	}
 
+	/**
+	 * Merges the indexed order of the providers when the sorting stage needs index records.
+	 *
+	 * @param sortingContext candidate keys and page window
+	 * @param result destination for sorted keys
+	 * @param skippedRecordsConsumer optional consumer of the keys skipped before the window
+	 * @return the sorting state after this stage
+	 */
 	@Nonnull
 	@Override
 	public SortingContext sortAndSlice(
@@ -105,7 +113,7 @@ public final class MergedComparableSortedRecordsSupplierSorter implements Sorter
 		@Nullable IntConsumer skippedRecordsConsumer
 	) {
 		final QueryExecutionContext queryContext = sortingContext.queryContext();
-		if (queryContext.getPrefetchedEntities() == null) {
+		if (!queryContext.hasPrefetchedEntitiesForSorting()) {
 			final int startIndex = sortingContext.recomputedStartIndex();
 			final int endIndex = sortingContext.recomputedEndIndex();
 			final int peak = sortingContext.peak();

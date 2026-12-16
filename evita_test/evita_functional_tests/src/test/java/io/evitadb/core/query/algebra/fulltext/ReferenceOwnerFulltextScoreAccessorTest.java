@@ -26,6 +26,11 @@ package io.evitadb.core.query.algebra.fulltext;
 import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.MappedReferenceScores;
+import io.evitadb.core.query.algebra.identity.IdentityExempt;
+import io.evitadb.core.query.algebra.identity.IdentityRecord;
+import io.evitadb.core.query.algebra.identity.IdentityToken;
+import io.evitadb.core.query.algebra.identity.KeyAccumulator;
+import io.evitadb.core.query.algebra.identity.ValueList;
 import io.evitadb.index.bitmap.ArrayBitmap;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
@@ -263,16 +268,19 @@ class ReferenceOwnerFulltextScoreAccessorTest {
 	 * A constant formula standing for the fulltext formula of a nested query: it matches the passed targets and scores
 	 * them with fixed composites.
 	 */
-	private static final class ScoringFormula extends ConstantFormula implements FulltextScoreAccessor {
+	static final class ScoringFormula extends ConstantFormula implements FulltextScoreAccessor {
+		private static final long CLASS_ID = 1695768524208631722L;
 		/**
 		 * The composite of each scored target; a target without one is not scored.
 		 */
+		@IdentityExempt(IdentityExempt.Reason.DECOMPOSED)
 		@Nonnull private final Map<Integer, Long> composites;
 		/**
 		 * The answer to {@link #providesFulltextScores()}.
 		 */
 		private final boolean providesScores;
 		/** Number of target scoring requests. */
+		@IdentityExempt(IdentityExempt.Reason.STATE)
 		private int scoringCalls;
 
 		/**
@@ -284,8 +292,41 @@ class ReferenceOwnerFulltextScoreAccessorTest {
 		 */
 		ScoringFormula(@Nonnull Bitmap targets, @Nonnull Map<Integer, Long> composites, boolean providesScores) {
 			super(targets);
-			this.composites = composites;
+			this.composites = Map.copyOf(composites);
 			this.providesScores = providesScores;
+		}
+
+		@Override
+		protected long getClassId() {
+			return CLASS_ID;
+		}
+
+		@Nonnull
+		@Override
+		protected IdentityRecord identity() {
+			final Object[] pairs = new Object[this.composites.size() * 2];
+			int index = 0;
+			for (final int targetKey : this.composites.keySet().stream().sorted().toList()) {
+				pairs[index++] = targetKey;
+				pairs[index++] = this.composites.get(targetKey);
+			}
+			return new Identity(getDelegateIdentityToken(), new ValueList(pairs), this.providesScores);
+		}
+
+		/** Matches the target set, the composite of each target in key order and score availability. */
+		record Identity(@Nonnull IdentityToken targets, @Nonnull ValueList scores, boolean providesScores)
+			implements IdentityRecord {
+			@Override
+			public long classId() {
+				return CLASS_ID;
+			}
+
+			@Override
+			public void describeTo(@Nonnull KeyAccumulator accumulator) {
+				accumulator.add(this.targets);
+				accumulator.add(this.scores);
+				accumulator.add(this.providesScores);
+			}
 		}
 
 		@Override

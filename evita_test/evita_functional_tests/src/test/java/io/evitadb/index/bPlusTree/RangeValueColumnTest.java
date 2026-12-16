@@ -47,6 +47,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -603,7 +604,7 @@ class RangeValueColumnTest {
 			assertNotEquals(ZoneOffset.UTC, offset, "the fixture must not write at UTC or the next line is vacuous");
 			assertEquals(ZoneOffset.UTC, decoded.getPreciseFrom().getOffset(), "and is re-anchored at UTC");
 			assertEquals(
-				original.getPreciseFrom().toInstant().truncatedTo(java.time.temporal.ChronoUnit.MILLIS),
+				original.getPreciseFrom().toInstant().truncatedTo(ChronoUnit.MILLIS),
 				decoded.getPreciseFrom().toInstant(), "naming the same instant, to the millisecond"
 			);
 

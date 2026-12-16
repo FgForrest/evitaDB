@@ -1,7 +1,7 @@
 ---
 title: Compound elements must be comparable, checked once on the finished entity schema where a change touches them
 date: 2026-12-01
-updated: 2026-12-05 09:10
+updated: 2026-12-16 21:20
 status: accepted
 kind: fix
 issues: [2049]
@@ -18,6 +18,7 @@ relates:
   - 2026-09-08-warm-up-invalid-schema-refuses-to-publish
   - 2026-08-26-warm-up-per-entity-mutation-atomicity
   - 2026-11-03-schema-builder-no-op-mutation-pruning
+  - 2026-12-10-reflected-references-bound-by-one-binder
 ---
 
 # Compound elements must be comparable, checked once on the finished entity schema where a change touches them
@@ -105,21 +106,22 @@ reference. A new local compound therefore cannot take the rename exemption of a 
 ordered pass refuses a batch after a collection schema exchange or a collection create, removal, or rename. The
 caller receives the original refusal and publication stops. The engine deactivates the catalog, and activation
 reloads the last published state, including any prefix an earlier validated DDL flush published. The operator
-corrects the schema change and replays the load from there. A refusal before the first collection change stays
-recoverable.
+corrects the schema change and replays the load from there. Early refusals stay recoverable. Normalization
+validation raises the barrier once the binder has planned a change to a dependent collection's reflection.
 In ALIVE, the transaction rolls back. See `2026-09-08-warm-up-invalid-schema-refuses-to-publish` for recovery.
+Within one entity schema change, the collection schema and its reflection bindings are checked before installation.
+See [Bind reflected references through one catalog step](2026-12-10-reflected-references-bound-by-one-binder.md).
 
 ## Key technical details
 
 - `SortableAttributeCompoundSchemaValidator` (evita_api) holds the comparability rule shared by the builder, the
   single-attribute sortable check and the engine check: a primitive, `Comparable`, `Currency` or `Locale`. It is the
   same rule as `SortIndex#assertComparable`.
-- `EntityCollection#updateSchema` runs the finished-schema check. The hierarchy root initialisation moved out of the
-  mutation loop. It now runs after the compound check, the reflected-reference refresh and the accelerator warning,
-  directly before the exchange, and keys on the transition between the original and the finished schema. A refusal by
-  any of those steps therefore leaves no root nodes in the warm-up global index, which has no transaction to roll
-  them back, and `[enable, disable]` initialises nothing. Only the exchange itself can still fail after the
-  initialisation: a lost concurrent update, or a normalization step that no installed provider supplies.
+- `EntityCollection#updateSchema` runs the finished-schema check. The hierarchy root initialisation runs after the
+  compound check, reflection planning, normalization validation and the accelerator warning, directly before the
+  exchange. It uses the transition between the original and finished schema, so `[enable, disable]` initialises
+  nothing. Those checks finish before the global index gains any root nodes. The exchange can still lose a
+  concurrent update after initialisation.
 - **A legacy compound is re-validated by any change that touches it, and refused while it still contains a
   non-comparable element.** Touching it means a change of its own definition (`hasSameDefinition` compares the
   description, deprecation notice, indexed scopes and elements), a retype of one of its elements, or creating the

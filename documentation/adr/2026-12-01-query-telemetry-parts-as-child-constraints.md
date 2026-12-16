@@ -1,7 +1,7 @@
 ---
 title: Ask for the parts of a query profile with child constraints of queryTelemetry, not with an enumerated level
 date: 2026-12-01
-updated: 2026-12-03 10:00
+updated: 2026-12-14 19:30
 status: accepted
 kind: feature
 issues: [2135]
@@ -9,7 +9,7 @@ prs: [2136, 2157]
 areas: [evita_query/api/query/require, evita_query/api/query/descriptor, evita_store/evita_store_server/store/query, evita_external_api/evita_external_api_core, evita_external_api/evita_external_api_rest, evita_external_api/evita_external_api_grpc, evita_external_api/evita_external_api_graphql]
 supersedes: [2026-08-04-query-telemetry-actionable-profile]
 superseded-by: []
-relates: []
+relates: [2026-12-14-versioned-traffic-recording-format]
 ---
 
 # Ask for the parts of a query profile with child constraints of queryTelemetry, not with an enumerated level
@@ -157,6 +157,8 @@ The classes that pin the decision:
   2. bind its old id to a marker class whose serializer reads zero bytes and returns `queryTelemetry()`.
 
   Released recordings would then read correctly. Only recordings written by unreleased 2026.3 builds would be lost.
+  The repair is moot since `2026-12-14-versioned-traffic-recording-format`, which refuses every recording written
+  by 2026.3 or older and stamps each constraint with its `serialVersionUID` from then on.
 - **The domain hides `plan` only from the schemas, not from the resolvers.** The REST resolver does not check a key
   against its domain, so a stray `"plan": true` at the top of `require` resolves to a `plan()` that nothing reads,
   just as `require(plan())` parses in EvitaQL. Other child-only constraints behave the same way.

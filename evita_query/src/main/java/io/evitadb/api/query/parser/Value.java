@@ -99,14 +99,19 @@ public class Value {
 
 	/**
 	 * Casts a variadic value item to the expected type, throwing if the type does not match.
+	 *
+	 * @param item the defined item passed by {@link #asArray}
+	 * @param type the class used to check and cast the item
+	 * @param <T> the expected item type
+	 * @return the item cast to the expected type
 	 */
-	@Nullable
-	private static <T> T variadicValueItemAsSpecificType(@Nullable Object item, @Nonnull Class<T> type) {
+	@Nonnull
+	private static <T> T variadicValueItemAsSpecificType(@Nonnull Object item, @Nonnull Class<T> type) {
 		// verified type is a precondition ensured by the parser visitor
 		Assert.isPremiseValid(
-			item == null || type.isInstance(item),
+			type.isInstance(item),
 			"Expected variadic value items of type `" + type.getName() + "` but got `"
-				+ (item == null ? "null" : item.getClass().getName()) + "`."
+				+ item.getClass().getName() + "`."
 		);
 		return type.cast(item);
 	}
@@ -132,8 +137,8 @@ public class Value {
 			return null;
 		} else if (theValue instanceof Enum<?>) {
 			return asSpecificType(theValue, enumType);
-		} else if (theValue instanceof EnumWrapper) {
-			return asSpecificType(theValue, EnumWrapper.class).toEnum(enumType);
+		} else if (theValue instanceof final EnumWrapper enumWrapper) {
+			return enumWrapper.toEnum(enumType);
 		} else {
 			throw new EvitaInvalidUsageException(
 				"Expected enum value but got `" + theValue.getClass().getName() + "`."
@@ -364,7 +369,7 @@ public class Value {
 			return asArray(v -> valueAsEnum(v, enumType), enumType);
 		} catch (ClassCastException e) {
 			throw new EvitaInvalidUsageException(
-				"Unexpected type of value array `" + this.actualValue.getClass().getName() + "`."
+				"Unexpected type of value array `" + this.type.getName() + "`."
 			);
 		}
 	}
@@ -439,7 +444,7 @@ public class Value {
 			return asArray(v -> variadicValueItemAsSpecificType(v, String.class), String.class);
 		} catch (ClassCastException e) {
 			throw new EvitaInvalidUsageException(
-				"Unexpected type of value array `" + this.actualValue.getClass().getName() + "`."
+				"Unexpected type of value array `" + this.type.getName() + "`."
 			);
 		}
 	}
@@ -476,7 +481,7 @@ public class Value {
 			return asArray(Serializable.class::cast, Serializable.class);
 		} catch (ClassCastException e) {
 			throw new EvitaInvalidUsageException(
-				"Unexpected type of value array `" + this.actualValue.getClass().getName() + "`."
+				"Unexpected type of value array `" + this.type.getName() + "`."
 			);
 		}
 	}
@@ -506,7 +511,7 @@ public class Value {
 		} catch (ClassCastException e) {
 			// verified type is a precondition ensured by the parser visitor
 			throw new EvitaInvalidUsageException(
-				"Unexpected type of value array `" + this.actualValue.getClass().getName() + "`."
+				"Unexpected type of value array `" + this.type.getName() + "`."
 			);
 		}
 	}
@@ -536,7 +541,7 @@ public class Value {
 			);
 		} catch (ClassCastException e) {
 			throw new EvitaInvalidUsageException(
-				"Unexpected type of value array `" + this.actualValue.getClass().getName() + "`."
+				"Unexpected type of value array `" + this.type.getName() + "`."
 			);
 		}
 	}

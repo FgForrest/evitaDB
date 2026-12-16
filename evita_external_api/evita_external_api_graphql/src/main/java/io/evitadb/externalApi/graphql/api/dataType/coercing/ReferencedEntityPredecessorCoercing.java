@@ -81,11 +81,11 @@ public class ReferencedEntityPredecessorCoercing implements Coercing<ReferencedE
         @Nonnull Locale locale
     ) throws CoercingParseLiteralException {
         if (!(input instanceof IntValue intValue)) {
-            throw new CoercingParseValueException("ReferencedEntityPredecessor input value is not an integer.");
+			throw new CoercingParseLiteralException("ReferencedEntityPredecessor input value is not an integer.");
         }
         try {
             return new ReferencedEntityPredecessor(intValue.getValue().intValueExact());
-        } catch (IllegalArgumentException ex) {
+		} catch (IllegalArgumentException | ArithmeticException ex) {
             throw new CoercingParseLiteralException(ex.getMessage(), ex);
         }
     }

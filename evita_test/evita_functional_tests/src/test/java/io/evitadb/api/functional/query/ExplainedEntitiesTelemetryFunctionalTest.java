@@ -52,9 +52,7 @@ import io.evitadb.api.requestResponse.extraResult.RankingExplanation;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.core.Evita;
-import io.evitadb.core.cache.CacheAnteroom;
-import io.evitadb.core.cache.HeapMemoryCacheSupervisor;
-import io.evitadb.core.cache.model.CacheRecordAdept;
+import io.evitadb.core.cache.FormulaCacheSupervisor;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.query.QueryPlan;
@@ -501,7 +499,8 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 				final EvitaResponse<?> explained = diagnosticPlan.execute();
 				assertArrayEquals(ordinary.getPrimaryKeys(), explained.getPrimaryKeys());
 				assertEquals(ordinary.getTotalRecordCount(), explained.getTotalRecordCount());
-				assertEquals(baselinePlan.getFilter().getHash(), diagnosticPlan.getFilter().getHash());
+				assertArrayEquals(baselinePlan.getFilter().compute().getArray(),
+					diagnosticPlan.getFilter().compute().getArray());
 				assertEquals(phases(telemetry(ordinary)), phases(telemetry(explained)));
 				assertEquals(1, phases(telemetry(explained)).stream().filter(phase -> phase == QueryPhase.EXECUTION)
 					.count());
@@ -623,7 +622,8 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 				assertEquals(telemetry(baselineResponse).getTextMatching(), telemetry(response).getTextMatching());
 				assertArrayEquals(baselineResponse.getPrimaryKeys(), response.getPrimaryKeys());
 				assertEquals(baselineResponse.getTotalRecordCount(), response.getTotalRecordCount());
-				assertEquals(baselinePlan.getFilter().getHash(), diagnosticPlan.getFilter().getHash());
+				assertArrayEquals(baselinePlan.getFilter().compute().getArray(),
+					diagnosticPlan.getFilter().compute().getArray());
 				assertEquals(List.of(
 					new ExcludingConstraint("filterBy › attributeEquals", "attributeEquals('size',-1)"),
 					new ExcludingConstraint("filterBy › textMatches", text.toString())
@@ -671,8 +671,8 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 			final TestPaths paths = createTestPaths("explainedEntitiesStatistics");
 			try (final Evita evita = new Evita(newTestEvitaConfigurationBuilder(paths)
 				.cache(CacheOptions.builder()
-					.enabled(true).minimalComplexityThreshold(1).minimalUsageThreshold(1)
-					.reevaluateEachSeconds(3600).anteroomRecordCount(10_000).cacheSizeInBytes(1_000_000L).build())
+					.enabled(true).minimalComplexityThreshold(1).dropEntriesAfterSecondsOfInactivity(0)
+					.cacheSizeInBytes(1_000_000L).build())
 				.build())) {
 				evita.defineCatalog(CATALOG);
 				QueryPlanningTestSupport.createDataSet(evita, CATALOG);
@@ -681,7 +681,9 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 					final FilterConstraint constraint = referenceHaving(
 						LABELS, entityHaving(or(attributeEquals("size", 10), attributeEquals("size", 30)))
 					);
-					final Query query = search(OWNER, filterBy(constraint));
+					final Query query = search(
+						OWNER, filterBy(entityPrimaryKeyBetween(1, 3), constraint), debug(PREFER_INDEX_SCAN)
+					);
 					final QueryPlanningContext baseline = context(evita, CATALOG, session, query, null);
 					final Catalog catalog = (Catalog) evita.getCatalogInstanceOrThrowException(CATALOG);
 					final EntityCollection target =
@@ -689,22 +691,23 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 					final IndexActivity activity = baseline.getGlobalEntityIndexIfExists(TARGET, LIVE).orElseThrow()
 						.getActivity();
 					assertNotNull(activity);
-					final HeapMemoryCacheSupervisor cache = assertInstanceOf(
-						HeapMemoryCacheSupervisor.class, field(target, "cacheSupervisor")
+					final FormulaCacheSupervisor cache = assertInstanceOf(
+						FormulaCacheSupervisor.class, field(target, "cacheSupervisor")
 					);
-					final CacheAnteroom anteroom = field(cache, "cacheAnteroom");
-					assertNotNull(anteroom);
+					assertTrue(baseline.isFormulaCacheEnabled());
+					// Use a warm cache for both executions. A cached parent can skip lookups by its children.
+					QueryPlanner.planQuery(context(evita, CATALOG, session, query, null)).execute();
 					final long indexBefore = activity.getQueryCount();
 					final long capabilityBefore = sizeCapabilityRequests(target);
-					final long cacheBefore = cacheAdeptUses(anteroom);
+					final FormulaCacheSupervisor.Statistics cacheBefore = cache.getStatistics();
 					final EvitaResponse<?> baselineResponse = QueryPlanner.planQuery(baseline).execute();
 					assertArrayEquals(new int[]{1, 2}, baselineResponse.getPrimaryKeys());
 					final long indexAfterBaseline = activity.getQueryCount();
 					final long capabilityAfterBaseline = sizeCapabilityRequests(target);
-					final long cacheAfterBaseline = cacheAdeptUses(anteroom);
+					final FormulaCacheSupervisor.Statistics cacheAfterBaseline = cache.getStatistics();
 					assertTrue(indexAfterBaseline > indexBefore);
 					assertTrue(capabilityAfterBaseline > capabilityBefore);
-					assertTrue(cacheAfterBaseline > cacheBefore);
+					assertTrue(cacheAfterBaseline.hits() > cacheBefore.hits());
 
 					final QueryPlanningContext diagnostic = context(evita, CATALOG, session, query, demand(1, 3));
 					final QueryPlan diagnosticPlan = QueryPlanner.planQuery(diagnostic);
@@ -719,7 +722,13 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 					assertEquals(indexAfterBaseline - indexBefore, activity.getQueryCount() - indexAfterBaseline);
 					assertEquals(capabilityAfterBaseline - capabilityBefore,
 						sizeCapabilityRequests(target) - capabilityAfterBaseline);
-					assertEquals(cacheAfterBaseline - cacheBefore, cacheAdeptUses(anteroom) - cacheAfterBaseline);
+					final FormulaCacheSupervisor.Statistics cacheAfterDiagnostics = cache.getStatistics();
+					assertEquals(cacheAfterBaseline.hits() - cacheBefore.hits(),
+						cacheAfterDiagnostics.hits() - cacheAfterBaseline.hits());
+					assertEquals(cacheAfterBaseline.misses() - cacheBefore.misses(),
+						cacheAfterDiagnostics.misses() - cacheAfterBaseline.misses());
+					assertEquals(cacheAfterBaseline.admissions() - cacheBefore.admissions(),
+						cacheAfterDiagnostics.admissions() - cacheAfterBaseline.admissions());
 				});
 			} finally {
 				cleanupTestPaths(paths);
@@ -732,13 +741,6 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 				.filter(entry -> entry.key().elementName().equals("size"))
 				.mapToLong(entry -> entry.usage().getRequestedCount())
 				.sum();
-		}
-
-		/** Reads registrations and repeat uses accumulated by the real formula cache. */
-		private long cacheAdeptUses(@Nonnull CacheAnteroom anteroom) {
-			final AtomicReference<Map<Long, CacheRecordAdept>> adepts = field(anteroom, "cacheAdepts");
-			assertNotNull(adepts);
-			return adepts.get().values().stream().mapToLong(CacheRecordAdept::getTimesUsed).sum();
 		}
 
 		/** A broken diagnostic input fails the query that requested it. */

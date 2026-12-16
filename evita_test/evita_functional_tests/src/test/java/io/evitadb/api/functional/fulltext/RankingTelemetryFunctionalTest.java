@@ -135,7 +135,7 @@ class RankingTelemetryFunctionalTest implements EvitaTestSupport {
 				.setAttribute("title", Locale.ENGLISH, "plain").setAttribute("body", Locale.ENGLISH, "quartz"));
 
 			// A weight of one eighth turns the mapped target's odd raw impact into odd fixed-point strength.
-			session.getEntitySchemaOrThrow("ItemBlock").openForWrite()
+			session.getEntitySchemaOrThrowException("ItemBlock").openForWrite()
 				.withAttribute("text", String.class, attribute -> attribute.searchWeight(new BigDecimal("0.125")))
 				.updateVia(session);
 			for (final String type : new String[]{"RankedPage", "EmptyText"}) {

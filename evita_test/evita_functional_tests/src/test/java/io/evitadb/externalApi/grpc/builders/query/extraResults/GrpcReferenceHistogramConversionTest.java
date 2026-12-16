@@ -24,6 +24,7 @@
 package io.evitadb.externalApi.grpc.builders.query.extraResults;
 
 import io.evitadb.api.requestResponse.data.SealedEntity;
+import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.Histogram;
 import io.evitadb.api.requestResponse.extraResult.HistogramContract;
 import io.evitadb.api.requestResponse.extraResult.HistogramContract.Bucket;
@@ -116,7 +117,7 @@ class GrpcReferenceHistogramConversionTest {
 		final SealedEntity maxEntity = createFacetEntity(TYPE_PARAMETER_VALUE, 202, "highest");
 
 		final Histogram histogram = new Histogram(BUCKETS, new BigDecimal("10.00"), minEntity, maxEntity);
-		final GrpcHistogram grpc = GrpcHistogramBuilder.buildHistogram(histogram, null);
+		final GrpcHistogram grpc = GrpcHistogramBuilder.buildHistogram(histogram);
 
 		assertEquals(histogram.getMin(), EvitaDataTypesConverter.toBigDecimal(grpc.getMin()));
 		assertEquals(histogram.getMax(), EvitaDataTypesConverter.toBigDecimal(grpc.getMax()));
@@ -139,7 +140,7 @@ class GrpcReferenceHistogramConversionTest {
 	@DisplayName("Should leave anchor entity fields unset when histogram has none")
 	void shouldOmitAnchorEntitiesWhenHistogramHasNone() {
 		final Histogram histogram = new Histogram(BUCKETS, new BigDecimal("10.00"));
-		final GrpcHistogram grpc = GrpcHistogramBuilder.buildHistogram(histogram, null);
+		final GrpcHistogram grpc = GrpcHistogramBuilder.buildHistogram(histogram);
 
 		assertFalse(grpc.hasMinReferencedEntity(), "Min anchor must be absent when histogram has none");
 		assertFalse(grpc.hasMaxReferencedEntity(), "Max anchor must be absent when histogram has none");
@@ -177,7 +178,7 @@ class GrpcReferenceHistogramConversionTest {
 		);
 
 		final GrpcExtraResults.Builder extraResults = GrpcExtraResults.newBuilder();
-		GrpcReferenceSummaryBuilder.buildReferenceSummary(extraResults, referenceSummary, null);
+		GrpcReferenceSummaryBuilder.buildReferenceSummary(extraResults, referenceSummary);
 
 		final List<GrpcReferenceGroupStatistics> groups = extraResults.getReferenceGroupStatisticsList();
 		assertEquals(3, groups.size());
@@ -260,7 +261,7 @@ class GrpcReferenceHistogramConversionTest {
 	) {
 		return new ReferenceGroupStatistics(
 			schema,
-			new io.evitadb.api.requestResponse.data.structure.EntityReference(TYPE_PARAMETER_GROUP, groupPk),
+			new EntityReference(TYPE_PARAMETER_GROUP, groupPk),
 			0,
 			List.of(),
 			histograms

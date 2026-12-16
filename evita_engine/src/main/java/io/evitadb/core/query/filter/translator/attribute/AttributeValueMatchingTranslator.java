@@ -33,10 +33,10 @@ import io.evitadb.core.query.filter.FilterByVisitor.ProcessingScope;
 import io.evitadb.core.query.filter.translator.FilteringConstraintTranslator;
 import io.evitadb.core.query.filter.translator.attribute.alternative.AttributeBitmapFilter;
 import io.evitadb.core.query.filter.translator.attribute.alternative.AttributeValueMatcher;
+import io.evitadb.core.query.filter.translator.attribute.alternative.AttributeValueMatcher.MainQueryMatcher;
 import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.dataType.Scope;
 import io.evitadb.function.TriFunction;
-import io.evitadb.index.analysis.AttributeNormalizationResolver;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.NumberUtils;
@@ -47,11 +47,14 @@ import java.io.Serializable;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.Locale;
+import java.util.List;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 import static io.evitadb.core.query.filter.translator.attribute.AbstractAttributeTranslator.isBoundToQueryLocale;
+
+import static io.evitadb.api.query.QueryConstraints.attributeContent;
 
 /**
  * Implemented by the {@link FilteringConstraintTranslator translators} of the attribute constraints that test a
@@ -66,12 +69,24 @@ import static io.evitadb.core.query.filter.translator.attribute.AbstractAttribut
  *
  * A translator of an attribute constraint that is no test of a single value (`attributeIs` asks whether a value
  * exists at all) does not implement it - the exceptions are named by the invariant
- * {@link io.evitadb.core.query.filter.FilterByVisitor} checks when it is loaded.
+ * {@link FilterByVisitor} checks when it is loaded.
  *
  * @param <T> the translated constraint
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
 public interface AttributeValueMatchingTranslator<T extends FilterConstraint & AttributeConstraint<FilterConstraint>> {
+
+	/**
+	 * Returns whether matching reads the implicit query moment for the resolved schema. A null schema means that
+	 * entity types resolve it later, so the answer must include every type they may supply.
+	 *
+	 * @param constraint attribute test whose implicit query-moment dependency is being inspected
+	 * @param attributeSchema resolved attribute schema, or null when entity types will resolve it during matching
+	 * @return true when matching may consult the implicit query moment; the default implementation returns false
+	 */
+	default boolean readsQueryMoment(@Nonnull T constraint, @Nullable AttributeSchemaContract attributeSchema) {
+		return false;
+	}
 
 	/**
 	 * Creates the matcher of the constraint over the attribute. The conversion and the normalization of the constraint
@@ -213,13 +228,15 @@ public interface AttributeValueMatchingTranslator<T extends FilterConstraint & A
 			filterByVisitor.getLocale() : null;
 		final String referenceName = processingScope.getReferenceSchema() == null ?
 			null : processingScope.getReferenceSchema().getName();
-		final AttributeNormalizationResolver resolver = filterByVisitor.getQueryContext()
-			.getAttributeNormalizationResolver(ownerType, "normalize attribute");
+		final UnaryOperator<String> stringNormalizer = String.class.equals(attributeSchema.getPlainType()) ?
+			filterByVisitor.getQueryContext().getAttributeNormalizationResolver(ownerType, "normalize attribute")
+				.resolve(referenceName, attributeSchema, foldLocale) :
+			UnaryOperator.identity();
 		return createMatcher(
 			constraint,
 			attributeSchema,
 			new AttributeIndexKey(referenceName, attributeSchema.getName(), foldLocale),
-			resolver.resolve(referenceName, attributeSchema, foldLocale),
+			stringNormalizer,
 			filterByVisitor::getNow
 		);
 	}
@@ -231,6 +248,7 @@ public interface AttributeValueMatchingTranslator<T extends FilterConstraint & A
 	 *
 	 * @param constraint      the constraint
 	 * @param filterByVisitor the visitor translating the query
+	 * @param matcherSchema   the schema used to construct the matcher
 	 * @param matcher         the matcher of the constraint over the attribute
 	 * @param traits          the traits the attribute schema must have
 	 * @return the filter
@@ -239,10 +257,20 @@ public interface AttributeValueMatchingTranslator<T extends FilterConstraint & A
 	default AttributeBitmapFilter createAlternativeBitmapFilter(
 		@Nonnull T constraint,
 		@Nonnull FilterByVisitor filterByVisitor,
+		@Nonnull AttributeSchemaContract matcherSchema,
 		@Nonnull AttributeValueMatcher matcher,
 		@Nonnull AttributeTrait... traits
 	) {
-		return createBitmapFilter(constraint, filterByVisitor, (entitySchema, attributeSchema, scope) -> matcher, traits);
+		final MainQueryMatcher declaredMatcher = new MainQueryMatcher(
+			matcher, AttributeBitmapFilter.captureMatcherSchema(
+				matcherSchema, filterByVisitor.getProcessingScope().getScopes()
+			),
+			readsQueryMoment(constraint, matcherSchema) ? filterByVisitor.getNow() : null
+		);
+		return createBitmapFilter(
+			constraint, filterByVisitor, (entitySchema, attributeSchema, scope) -> declaredMatcher,
+			false, declaredMatcher, traits
+		);
 	}
 
 	/**
@@ -268,7 +296,7 @@ public interface AttributeValueMatchingTranslator<T extends FilterConstraint & A
 			(entitySchema, attributeSchema, scope) -> createMainQueryMatcher(
 				entitySchema.getName(), constraint, filterByVisitor, processingScope, requestedScopes, attributeSchema, scope
 			),
-			traits
+			true, null, traits
 		);
 	}
 
@@ -279,6 +307,8 @@ public interface AttributeValueMatchingTranslator<T extends FilterConstraint & A
 	 * @param constraint      the constraint
 	 * @param filterByVisitor the visitor translating the query
 	 * @param matcherFactory  creates the matcher from the entity schema, the attribute schema and the owner scope
+	 * @param matcherPerEntityType whether each entity type creates its own matcher
+	 * @param declaredMatcher inputs captured with an already constructed matcher, or null for deferred/raw matchers
 	 * @param traits          the traits the attribute schema must have
 	 * @return the filter
 	 */
@@ -287,18 +317,57 @@ public interface AttributeValueMatchingTranslator<T extends FilterConstraint & A
 		@Nonnull T constraint,
 		@Nonnull FilterByVisitor filterByVisitor,
 		@Nonnull TriFunction<EntitySchemaContract, AttributeSchemaContract, Scope, AttributeValueMatcher> matcherFactory,
+		boolean matcherPerEntityType,
+		@Nullable MainQueryMatcher declaredMatcher,
 		@Nonnull AttributeTrait... traits
 	) {
 		final ProcessingScope<?> processingScope = filterByVisitor.getProcessingScope();
-		return AttributeBitmapFilter.matching(
-			constraint.getAttributeName(),
+		final OffsetDateTime moment;
+		if (matcherPerEntityType) {
+			final AttributeSchemaContract schemaOverride = AttributeBitmapFilter.resolveSchemaOverride(
+				filterByVisitor, constraint.getAttributeName()
+			);
+			moment = readsQueryMoment(constraint, schemaOverride) ? filterByVisitor.getNow() : null;
+		} else {
+			moment = declaredMatcher == null ? null : declaredMatcher.moment();
+		}
+		return AttributeBitmapFilter.forConstraint(
+			constraint, constraint.getAttributeName(),
+			attributeContent(constraint.getAttributeName()),
 			processingScope::getAttributeSchema,
 			(entity, attributeName) -> processingScope.getAttributeValueStream(
 				entity, attributeName, filterByVisitor.getLocale()
 			),
-			matcherFactory,
+			(entitySchema, attributeSchema, scope) -> {
+				final AttributeValueMatcher matcher = matcherFactory.apply(entitySchema, attributeSchema, scope);
+				return values -> values.anyMatch(value -> value.isPresent() && matcher.matches(value.get().value()));
+			},
+			filterByVisitor.getLocale(), matcherPerEntityType,
+			moment,
+			(matcherPerEntityType && usesTypeLevelMatcher(filterByVisitor, constraint) ||
+				declaredMatcher != null && !String.class.getName().equals(declaredMatcher.schemaInputs().getFirst())) ?
+				AttributeBitmapFilter.captureExecutionContext(
+					filterByVisitor, constraint.getAttributeName(),
+					declaredMatcher == null ? List.of() : declaredMatcher.schemaInputs(), matcherPerEntityType, traits
+				) : null,
 			traits
 		);
+	}
+
+	/**
+	 * Determines whether deferred matcher construction can avoid a collection-specific String function.
+	 *
+	 * @param visitor the planner supplying the schema override
+	 * @param constraint the constraint whose attribute is compared
+	 * @return true when the query owns a schema override with a type-level value normalizer
+	 */
+	private static boolean usesTypeLevelMatcher(
+		@Nonnull FilterByVisitor visitor, @Nonnull AttributeConstraint<?> constraint
+	) {
+		final AttributeSchemaContract schema = AttributeBitmapFilter.resolveSchemaOverride(
+			visitor, constraint.getAttributeName()
+		);
+		return schema != null && !String.class.equals(schema.getPlainType());
 	}
 
 	/**
