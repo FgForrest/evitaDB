@@ -331,6 +331,33 @@ class InputTest {
 		}
 
 		/**
+		 * Verifies that a primary key written with a decimal point is the same key, and that a fraction is refused.
+		 */
+		@Test
+		@DisplayName("A whole number with a decimal point is accepted as a predecessor, a fraction is refused")
+		void shouldConvertPredecessorWhenWholeDecimalNumberIsProvided() {
+			final Input whole = new Input(
+				"testMutation", Map.of(PROPERTY, 5.0), TestMutationResolvingExceptionFactory.INSTANCE, Map.of()
+			);
+			assertEquals(new Predecessor(5), whole.getRequiredProperty(PROPERTY, Predecessor.class));
+			assertEquals(
+				new ReferencedEntityPredecessor(5),
+				whole.getRequiredProperty(PROPERTY, ReferencedEntityPredecessor.class)
+			);
+
+			final Input fraction = new Input(
+				"testMutation", Map.of(PROPERTY, 5.5), TestMutationResolvingExceptionFactory.INSTANCE, Map.of()
+			);
+			assertThrows(
+				EvitaInvalidUsageException.class, () -> fraction.getRequiredProperty(PROPERTY, Predecessor.class)
+			);
+			assertThrows(
+				EvitaInvalidUsageException.class,
+				() -> fraction.getRequiredProperty(PROPERTY, ReferencedEntityPredecessor.class)
+			);
+		}
+
+		/**
 		 * Verifies that a predecessor primary key cannot wrap around when JSON supplies a large integer.
 		 *
 		 * @param type the predecessor schema type

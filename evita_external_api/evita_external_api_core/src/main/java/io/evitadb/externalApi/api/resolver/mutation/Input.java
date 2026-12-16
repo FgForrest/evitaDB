@@ -45,7 +45,6 @@ import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.lang.reflect.Array;
 import java.math.BigDecimal;
-import java.math.BigInteger;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -348,11 +347,7 @@ public class Input {
 			final Class<? extends Serializable> componentType = (Class<? extends Serializable>) targetType.getComponentType();
 			return (T) toArrayOfSpecificType(propertyName, rawPropertyValue, componentType);
 		} else if (Predecessor.class.equals(targetType) || ReferencedEntityPredecessor.class.equals(targetType)) {
-			// Use exact narrowing when JSON decodes an oversized primary key as a BigInteger.
-			final Object primaryKey = rawPropertyValue instanceof BigInteger integer
-				? new BigDecimal(integer)
-				: rawPropertyValue;
-			final int predecessorPk = toTargetType(propertyName, primaryKey, Integer.class);
+			final int predecessorPk = toTargetType(propertyName, rawPropertyValue, Integer.class);
 			return targetType.cast(Predecessor.class.equals(targetType)
 				? new Predecessor(predecessorPk)
 				: new ReferencedEntityPredecessor(predecessorPk));
