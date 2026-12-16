@@ -36,8 +36,10 @@ import graphql.language.OperationDefinition.Operation;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.exception.RollbackException;
 import io.evitadb.core.Evita;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.externalApi.graphql.exception.GraphQLInternalError;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -51,10 +53,12 @@ import static graphql.execution.instrumentation.SimpleInstrumentationContext.noO
  * query execution.
  *
  * It creates correct type of session at the beginning of execution depending on input type (query/mutation).
- * After execution, it closes the session.
+ * After execution, it closes the session. When the result contains an error, all changes of the request are
+ * rolled back.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2022
  */
+@Slf4j
 @NotThreadSafe
 @RequiredArgsConstructor
 public class EvitaSessionManagingInstrumentation extends SimplePerformantInstrumentation {
@@ -91,13 +95,24 @@ public class EvitaSessionManagingInstrumentation extends SimplePerformantInstrum
                                                                         InstrumentationState state) {
         final EvitaSessionContract evitaSession = parameters.getGraphQLContext().get(GraphQLContextKey.EVITA_SESSION);
         if (evitaSession != null) {
-            try {
-                evitaSession.close();
-                parameters.getGraphQLContext().delete(GraphQLContextKey.EVITA_SESSION);
-            } catch (RollbackException ex) {
-                // we can ignore the rollback exception here,
-                // because the exception has been already handled by exception handler
-            }
+			final boolean hasErrors = !executionResult.getErrors().isEmpty();
+			try {
+				// the engine may have closed the session already, and there is no transaction in warm-up
+				if (hasErrors && evitaSession.isActive() && evitaSession.isTransactionOpen()) {
+					evitaSession.setRollbackOnly();
+				}
+				evitaSession.close();
+			} catch (RuntimeException ex) {
+				// a client that got no error must learn that its changes were not stored, and the reason for it
+				if (!hasErrors) {
+					throw ex.getCause() instanceof EvitaInvalidUsageException reason ? reason : ex;
+				}
+				if (!(ex instanceof RollbackException)) {
+					log.error("Failed to close the GraphQL request session.", ex);
+				}
+			} finally {
+				parameters.getGraphQLContext().delete(GraphQLContextKey.EVITA_SESSION);
+			}
         }
 
         return CompletableFuture.completedFuture(executionResult);
