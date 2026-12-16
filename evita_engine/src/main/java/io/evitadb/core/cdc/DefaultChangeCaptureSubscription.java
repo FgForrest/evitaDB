@@ -140,6 +140,11 @@ public class DefaultChangeCaptureSubscription<T extends ChangeCapture> implement
 	@Nonnull private final AtomicLong requested = new AtomicLong(0L);
 
 	/**
+	 * Signals a request whose demand may not yet have been observed by the delivery loop.
+	 */
+	@Nonnull private final AtomicBoolean demandRaised = new AtomicBoolean(false);
+
+	/**
 	 * Lock used to synchronize access to the queue during consumption.
 	 */
 	@Nonnull private final ReentrantLock lock = new ReentrantLock();
@@ -239,14 +244,9 @@ public class DefaultChangeCaptureSubscription<T extends ChangeCapture> implement
 	 * Hands this subscription to the subscriber through {@code Subscriber#onSubscribe}.
 	 *
 	 * Deliberately not done by the constructor. The constructor runs inside the publisher's
-	 * {@code subscribers.computeIfAbsent(...)}, and a subscriber may legally cancel or {@link #request(long)}
-	 * from `onSubscribe` - both of which call straight back into the publisher. That put user code inside a
-	 * {@link java.util.concurrent.ConcurrentHashMap} mapping function, where removing the key being computed
-	 * throws {@code IllegalStateException("Recursive update")}, and where any escape leaves the registration's
-	 * bookkeeping applied with no map entry for the periodic sweep to ever find.
-	 *
-	 * Activating once the entry is published makes both safe: a re-entrant `cancel()` now unregisters through
-	 * the ordinary path, and a throwing `onSubscribe` leaves a registration the caller can roll back.
+	 * {@code subscribers.computeIfAbsent(...)}. Activating after the entry is published lets a subscriber
+	 * cancel from `onSubscribe` through the ordinary unregister path and gives the caller a registration
+	 * to roll back if the callback throws. Requests made in `onSubscribe` record demand for activation.
 	 *
 	 * **Ordering.** The subscription is visible to concurrent publishers before this method runs. An immediate host
 	 * capture arriving while {@code onSubscribe} is running is retained in a single pending slot rather than delivered
@@ -282,6 +282,7 @@ public class DefaultChangeCaptureSubscription<T extends ChangeCapture> implement
 			}
 		} finally {
 			this.lock.unlock();
+			serveDemand();
 		}
 	}
 
@@ -305,7 +306,17 @@ public class DefaultChangeCaptureSubscription<T extends ChangeCapture> implement
 				// If the subscriber requests new CDC events and the queue is empty,
 				// trigger asynchronous processing to fetch and deliver new events
 				try {
-					this.executorService.submit(this::consumeQueue);
+					this.executorService.submit(
+						() -> {
+							this.lock.lock();
+							try {
+								consumeQueue();
+							} finally {
+								this.lock.unlock();
+								serveDemand();
+							}
+						}
+					);
 				} catch (RejectedExecutionException ex) {
 					// the executor's EvitaRejectingExecutorHandler has already logged a full queue as an error;
 					// a refusal after shutdown is expected and reaches only the debug line below
@@ -322,6 +333,9 @@ public class DefaultChangeCaptureSubscription<T extends ChangeCapture> implement
 	/**
 	 * Requests a specified number of catalog change events to be delivered to the subscriber.
 	 * This method is part of the reactive streams specification for handling backpressure.
+	 *
+	 * The caller may serve demand after activation. Requests made during delivery are picked up by
+	 * the current delivery loop or by a new pass once the delivery lock is released.
 	 *
 	 * A non-positive {@code n} is a protocol violation on the subscriber's side, and it is reported rather than
 	 * thrown: an {@link EvitaInvalidUsageException} is handed to {@link #onError(Throwable)}, which terminates
@@ -344,16 +358,30 @@ public class DefaultChangeCaptureSubscription<T extends ChangeCapture> implement
 					}
 				});
 
-			// If the subscriber requests new CDC events, trigger processing
-			// But only if we're not already inside the onNext method (indicated by lock being held)
-			if (this.activated.get() && this.lock.tryLock()) {
-				try {
+			this.demandRaised.set(true);
+			serveDemand();
+		}
+	}
+
+	/**
+	 * Serves demand after activation without entering delivery from a subscriber callback. Checks again
+	 * after unlocking to pick up requests that arrived after the delivery loop's last demand check.
+	 */
+	private void serveDemand() {
+		if (!this.activated.get()) {
+			return;
+		}
+		while (
+			!this.finished.get() && this.demandRaised.get() &&
+				!this.lock.isHeldByCurrentThread() && this.lock.tryLock()
+		) {
+			try {
+				// Another delivery may have cleared the signal before we acquired the lock.
+				if (this.demandRaised.get()) {
 					consumeQueue();
-				} finally {
-					if (this.lock.isHeldByCurrentThread()) {
-						this.lock.unlock();
-					}
 				}
+			} finally {
+				this.lock.unlock();
 			}
 		}
 	}
@@ -502,11 +530,6 @@ public class DefaultChangeCaptureSubscription<T extends ChangeCapture> implement
 	 * boots with, which runs the deferred task inline: that is precisely the configuration that exercises the
 	 * inline ordering.
 	 *
-	 * A second reason used to apply and no longer does: {@link #request(long)} reaches `consumeQueue()` from the
-	 * subscriber's own `onSubscribe`, which once ran inside the `ConcurrentHashMap#computeIfAbsent` registering
-	 * this subscription, so an inline release removed a key from within its own mapping function.
-	 * {@link #activate()} now runs after that entry is published, which closes it at the source.
-	 *
 	 * It goes to the engine's own capture executor - the one {@link #notifySubscriber()} already submits to -
 	 * and not to a shared pool: the release exists to stop a WAL version being pinned, so a release that waits
 	 * behind unrelated work, or that is dropped at shutdown because nothing owns the thread running it,
@@ -568,6 +591,7 @@ public class DefaultChangeCaptureSubscription<T extends ChangeCapture> implement
 	 * caller takes it first delivers first. Before activation it only replaces the pending slot and returns without
 	 * waiting for or invoking subscriber code. After activation it may wait behind a queue fill or another
 	 * {@code onNext}, and its own delivery invokes the subscriber's {@code onNext} on the calling thread.
+	 * Demand raised by that callback can be served once the delivery lock is released.
 	 *
 	 * @param capture the capture to deliver immediately; never `null`
 	 */
@@ -596,6 +620,7 @@ public class DefaultChangeCaptureSubscription<T extends ChangeCapture> implement
 			}
 		} finally {
 			this.lock.unlock();
+			serveDemand();
 		}
 	}
 
@@ -741,84 +766,76 @@ public class DefaultChangeCaptureSubscription<T extends ChangeCapture> implement
 	 *    {@link #onError(Throwable)} and leaving the loop - a failed fill only after the captures it had already
 	 *    queued were delivered, see {@link #pendingFillFailure}
 	 *
-	 * Neither failure may escape this method, and both entry points explain why. {@link #request(long)} calls it
-	 * on the caller's thread, and {@link Flow.Subscription#request(long)} must never throw - so a throw would
-	 * reach the gRPC producer loop or embedded application code. {@link #notifySubscriber()} submits it to the
-	 * capture executor instead, where a throw would die inside the task with nothing to observe it, leaving the
-	 * subscription registered with its publisher and the WAL version it tracks pinned for the lifetime of the
-	 * process. Routing both to {@link #onError(Throwable)} terminates the subscription and releases that
-	 * registration - see {@link #releaseRegistrationLater()} for why the release does not run on this thread.
+	 * The caller holds the delivery lock. Queue fill and delivery failures reach the subscriber through
+	 * {@link #onError(Throwable)}. This keeps failures inside the subscription when {@link #serveDemand()}
+	 * runs on a requesting thread or {@link #notifySubscriber()} schedules delivery on the capture executor.
 	 */
 	private void consumeQueue() {
-		if (!this.activated.get()) {
-			return;
-		}
-		// Synchronize consumption to ensure thread safety
-		this.lock.lock();
-		try {
-			// Continue processing as long as there are requested items and the subscription is active
-			while (this.requested.get() > 0 && !this.finished.get()) {
-				// Try to get the next event from the queue
-				T capture = this.queue.poll();
+		while (!this.finished.get()) {
+			// Clear the signal before reading demand so a request racing the final check can wake us after unlock.
+			this.demandRaised.set(false);
+			if (this.requested.get() <= 0L) {
+				break;
+			}
+			// Try to get the next event from the queue
+			T capture = this.queue.poll();
+			if (capture == null) {
+				if (this.pendingFillFailure != null) {
+					// everything the failed fill queued has been delivered, the failure is next
+					onError(this.pendingFillFailure);
+					break;
+				}
+				// If the queue is empty, fill it with new events starting from the last processed position
+				try {
+					this.queueFiller.accept(getNextFillPointer(), this, this.queue);
+				} catch (Throwable fillException) {
+					// The filler reads the write-ahead log, so it can fail for reasons that have nothing to
+					// do with the subscriber - and that failure has to reach the subscriber all the same.
+					// Left uncaught it escapes this method entirely: `finished` stays false, so the
+					// subscription is never removed from the publisher, the WAL version it pins is never
+					// released, and the subscriber is told neither onError nor onComplete - it simply stops
+					// receiving events for the lifetime of the process. On the `request(n)` path the same
+					// throw also propagates out of Flow.Subscription#request(long), which reactive-streams
+					// forbids from throwing, into the gRPC producer loop or into embedded caller code.
+					// The captures this fill queued before failing are delivered first - see
+					// `pendingFillFailure`.
+					this.pendingFillFailure = fillException;
+				}
+				// Try again to get an event from the now-filled queue
+				capture = this.queue.poll();
 				if (capture == null) {
 					if (this.pendingFillFailure != null) {
-						// everything the failed fill queued has been delivered, the failure is next
 						onError(this.pendingFillFailure);
-						break;
 					}
-					// If the queue is empty, fill it with new events starting from the last processed position
-					try {
-						this.queueFiller.accept(getNextFillPointer(), this, this.queue);
-					} catch (Throwable fillException) {
-						// The filler reads the write-ahead log, so it can fail for reasons that have nothing to
-						// do with the subscriber - and that failure has to reach the subscriber all the same.
-						// Left uncaught it escapes this method entirely: `finished` stays false, so the
-						// subscription is never removed from the publisher, the WAL version it pins is never
-						// released, and the subscriber is told neither onError nor onComplete - it simply stops
-						// receiving events for the lifetime of the process. On the `request(n)` path the same
-						// throw also propagates out of Flow.Subscription#request(long), which reactive-streams
-						// forbids from throwing, into the gRPC producer loop or into embedded caller code.
-						// The captures this fill queued before failing are delivered first - see
-						// `pendingFillFailure`.
-						this.pendingFillFailure = fillException;
-					}
-					// Try again to get an event from the now-filled queue
-					capture = this.queue.poll();
-					if (capture == null) {
-						if (this.pendingFillFailure != null) {
-							onError(this.pendingFillFailure);
-						}
-						// If the queue is still empty, we've reached the end of available events
-						// and need to wait for more to be generated in the system
-						break;
-					}
-				}
-
-				// Decrement the requested count as we're about to deliver an event
-				this.requested.decrementAndGet();
-				try {
-					// Update tracking information for the last processed event
-					this.lastVersion = capture.version();
-					this.lastIndex = capture.index();
-
-					// Deliver the event to the subscriber
-					final T finalCapture = capture.as(this.content);
-					this.onNextConsumer.accept(finalCapture);
-					this.subscriber.onNext(finalCapture);
-				} catch (Throwable onNextException) {
-					// If the subscriber throws an exception during onNext, propagate it and stop processing
-					onError(onNextException);
+					// If the queue is still empty, we've reached the end of available events
+					// and need to wait for more to be generated in the system. Demand raised during the fill
+					// changes nothing about that, and a version published meanwhile schedules its own delivery.
+					this.demandRaised.set(false);
 					break;
 				}
 			}
-			if (this.pendingFillFailure != null && this.queue.isEmpty()) {
-				// the demand ran out exactly at the last capture the failed fill queued - nothing is owed any
-				// more, and reactive-streams lets the error go out without demand
-				onError(this.pendingFillFailure);
+
+			// Decrement the requested count as we're about to deliver an event
+			this.requested.decrementAndGet();
+			try {
+				// Update tracking information for the last processed event
+				this.lastVersion = capture.version();
+				this.lastIndex = capture.index();
+
+				// Deliver the event to the subscriber
+				final T finalCapture = capture.as(this.content);
+				this.onNextConsumer.accept(finalCapture);
+				this.subscriber.onNext(finalCapture);
+			} catch (Throwable onNextException) {
+				// If the subscriber throws an exception during onNext, propagate it and stop processing
+				onError(onNextException);
+				break;
 			}
-		} finally {
-			// Always release the lock, even if an exception occurs
-			this.lock.unlock();
+		}
+		if (this.pendingFillFailure != null && this.queue.isEmpty()) {
+			// the demand ran out exactly at the last capture the failed fill queued - nothing is owed any
+			// more, and reactive-streams lets the error go out without demand
+			onError(this.pendingFillFailure);
 		}
 	}
 
