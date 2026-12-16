@@ -1,7 +1,7 @@
 ---
 title: A warm-up schema change refused by validation raises the unpublishable barrier, so the catalog deactivates and recovers by reload rather than by an undo
 date: 2026-09-08
-updated: 2026-12-16 23:58
+updated: 2026-12-17 00:30
 status: accepted
 kind: fix
 issues: [1466, 2014, 2032, 2033, 2040]
@@ -149,13 +149,12 @@ forbids partial replay.
 On 2026-12-05, the same barrier was extended to catalog schema batches that fail after a collection schema was
 exchanged, a collection was created, removed, or renamed, or a collection's effective normalization changed (its own
 policy, or a catalog-owned global attribute row it adopts). Refusals before any collection changes stay
-recoverable. That includes normalization validation of a source schema: the binder plans the reflections it would
-rebind and checks the source and all proposed reflection namespaces first, but installs neither the source schema
-nor any reflection before validation passes, so the barrier rises there only when an earlier mutation of the same
-batch already changed a collection. A changed global row no collection adopts is restored with the rest of
-the catalog schema. Nested cascades share the barrier and preserve the original refusal. Publication stops at the
-refusal, and activation reloads the last published state, including any prefix an earlier validated DDL flush
-published. The operator corrects the schema change and replays the load from that point.
+recoverable. For normalization, the binder checks the source schema and all proposed reflection namespaces before
+installing any of them, so the barrier rises on refusal only if the batch has already changed a collection, including
+an implicit creation by the same mutation under `ADDING_ENTITY_TYPES`. A changed global row no collection adopts is
+restored with the rest of the catalog schema. Nested cascades share the barrier and preserve the original refusal.
+Publication stops at the refusal, and activation reloads the last published state, including any prefix an earlier
+validated DDL flush published. The operator corrects the schema change and replays the load from that point.
 
 ## Key technical details
 
