@@ -83,6 +83,12 @@ import static io.evitadb.dataType.Scope.ARCHIVED;
 import static io.evitadb.dataType.Scope.LIVE;
 import static io.evitadb.test.TestTags.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.notNull;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 /** Exercises occurrence classification from the configuration gate to recorded query events. */
 @DisplayName("Query text-match metrics")
@@ -256,7 +262,9 @@ class TextMatchMetricFunctionalTest implements EvitaTestSupport {
 				require(debug(VERIFY_ALTERNATIVE_INDEX_RESULTS, VERIFY_POSSIBLE_CACHING_TREES));
 			final Query verified = query(base.getCollection(), base.getFilterBy(), verification);
 			evita.queryCatalog(CATALOG, session -> {
-				final QueryPlanningContext context = context(evita, session, verified);
+				final QueryPlanningContext context = spy(context(evita, session, verified));
+				final QueryPlanningContext keyFree = spy(context.createVerificationSibling());
+				doReturn(keyFree).when(context).createVerificationSibling();
 				final IndexSelectionVisitor selection = new IndexSelectionVisitor(context);
 				selection.visit(verified.getFilterBy());
 				assertEquals(2, selection.getTargetIndexes().stream()
@@ -265,6 +273,9 @@ class TextMatchMetricFunctionalTest implements EvitaTestSupport {
 				assertTrue(context.isFormulaSharingVerificationRequired());
 				assertNull(QueryPlanner.planQuery(context(evita, session, base)).getFilter().getMemoizedResult());
 				assertNotNull(QueryPlanner.planQuery(context).getFilter().getMemoizedResult());
+				// The root runs the preferred and alternative index plans, then the preferred plan against its sibling.
+				verify(context, times(3)).createExecutionContext(anyBoolean(), notNull());
+				verify(keyFree).createExecutionContext(anyBoolean(), notNull());
 			});
 			final List<RecordedEvent> events = record(() -> runQuery(evita, verified, 1));
 			assertEquals(1, finished(events).size());

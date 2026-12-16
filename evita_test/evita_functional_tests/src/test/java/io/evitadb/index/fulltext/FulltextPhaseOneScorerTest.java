@@ -32,6 +32,7 @@ import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreAccessor;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreAccessor.SourceIdentity;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreCombiner;
+import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.FormulaScores;
 import io.evitadb.core.query.algebra.fulltext.ReferenceOwnerFulltextScoreAccessor;
 import io.evitadb.index.bPlusTree.ImpactView;
 import io.evitadb.index.bPlusTree.TransactionalBucketBPlusTree;
@@ -86,6 +87,7 @@ import static io.evitadb.index.fulltext.FulltextIndexTestSupport.scoreTopN;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -612,27 +614,43 @@ class FulltextPhaseOneScorerTest {
 				() -> FulltextScoreCombiner.findSources(new OrFormula(exact, anonymous)));
 		}
 
-		/** A coefficient and each effective place weight / grouping participate even with identical postings. */
+		/** Scores reflect the policy applied to the same posting in two places. */
 		@Test
-		@DisplayName("Keeps score inputs instance-local and fingerprints the schema policy")
-		void shouldHashEffectivePolicy() {
-			final ExpandedTerm base = weightedTerm(0, 1, 0, 1, 200);
+		@DisplayName("Keeps formulas opaque and follows effective weights, grouping and the scoring coefficient")
+		void shouldApplyEffectiveScoringPolicyToTheSamePosting() {
+			final FulltextFieldKey name = FulltextFieldKey.attribute("name");
+			final FulltextScoringPolicy schema = new FulltextScoringPolicy(Map.of(name, 1f), Map.of());
+			final FulltextScoringPolicy changed = new FulltextScoringPolicy(Map.of(name, 4f), Map.of());
+			// Preparation resolves the schema weight into the expansion before constructing the formula.
+			final ExpandedTerm base = weightedTerm(0, schema.weight(name), 0, 1, 200);
+			final ExpandedTerm other = new ExpandedTerm(1, base.term(), base.postings(), base.impacts(),
+				base.distance(), base.exactness(), 1, 1);
 			final ExpandedTerm weight = new ExpandedTerm(base.fieldId(), base.term(), base.postings(), base.impacts(),
 				base.distance(), base.exactness(), base.placeId(), 3);
 			final ExpandedTerm grouping = new ExpandedTerm(base.fieldId(), base.term(), base.postings(), base.impacts(),
 				base.distance(), base.exactness(), 1, base.weight());
-			final var key = formula(defaultScoringPolicy(), base).getKey();
-			assertTrue(key.isOpaque());
-			assertNotEquals(key, formula(defaultScoringPolicy(), weight).getKey());
-			assertNotEquals(key, formula(defaultScoringPolicy(), grouping).getKey());
-			assertNotEquals(key, formula(new FulltextScoringPolicy(Map.of(), 0), base).getKey());
-			final FulltextScoringPolicy schema = new FulltextScoringPolicy(Map.of(FulltextFieldKey.attribute("name"),
-				3f), Map.of());
-			assertNotEquals(key, formula(schema, base).getKey());
-			final FulltextScoringPolicy changed = new FulltextScoringPolicy(
-				Map.of(FulltextFieldKey.attribute("name"), 4f), Map.of());
-			assertNotEquals(formula(schema, base).getKey(), formula(changed, base).getKey(),
-				"Identical keys, terms and postings must still distinguish changed policy weight bits");
+			final ExpandedTerm schemaWeight = new ExpandedTerm(
+				base.fieldId(), base.term(), base.postings(), base.impacts(),
+				base.distance(), base.exactness(), base.placeId(), changed.weight(name)
+			);
+			final FulltextFormula original = formula(schema, base, other);
+			final FulltextFormula control = formula(schema, base, other);
+			assertTrue(original.getKey().isOpaque());
+			assertNotEquals(original.getKey(), control.getKey());
+			final int[] keys = {1};
+			final long score = original.getFulltextScores(keys, Map.of()).composites()[0];
+			final FormulaScores explanation = original.explainFulltextScores(keys, Map.of());
+			assertEquals(score, control.getFulltextScores(keys, Map.of()).composites()[0]);
+			assertThat(control.explainFulltextScores(keys, Map.of())).usingRecursiveComparison()
+				.ignoringFields("source").isEqualTo(explanation);
+			assertNotEquals(score, formula(schema, weight, other).getFulltextScores(keys, Map.of()).composites()[0],
+				"effective place weight");
+			assertNotEquals(score, formula(schema, grouping, other).getFulltextScores(keys, Map.of()).composites()[0],
+				"place grouping");
+			assertNotEquals(score, formula(new FulltextScoringPolicy(Map.of(name, 1f), 0), base, other)
+				.getFulltextScores(keys, Map.of()).composites()[0], "scoring coefficient");
+			assertNotEquals(score, formula(changed, schemaWeight, other)
+				.getFulltextScores(keys, Map.of()).composites()[0], "schema weight");
 			for (final LongHashFunction function : new LongHashFunction[]{
 				LongHashFunction.xx3(), LongHashFunction.xx(), LongHashFunction.city_1_1()}) {
 				final long first = schema.computeHash(function);

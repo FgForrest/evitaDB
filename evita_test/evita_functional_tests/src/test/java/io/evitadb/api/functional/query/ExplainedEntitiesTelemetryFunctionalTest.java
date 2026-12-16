@@ -669,18 +669,10 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 		@DisplayName("Keeps nested target cache, index activity and capability counts equal to the baseline")
 		void shouldLeaveNestedEntityDiagnosticStatisticsUnchanged() {
 			final TestPaths paths = createTestPaths("explainedEntitiesStatistics");
-			try (final Evita evita = new Evita(newTestEvitaConfigurationBuilder(paths)
-				.cache(CacheOptions.builder()
-					.enabled(true).minimalComplexityThreshold(1).dropEntriesAfterSecondsOfInactivity(0)
-					.cacheSizeInBytes(1_000_000L).build())
-				.build())) {
-				evita.defineCatalog(CATALOG);
-				QueryPlanningTestSupport.createDataSet(evita, CATALOG);
-				evita.updateCatalog(CATALOG, EvitaSessionContract::goLiveAndClose);
+			try (final Evita evita = newNestedQueryCacheEngine(paths)) {
+				publishNestedQueryData(evita);
 				evita.queryCatalog(CATALOG, session -> {
-					final FilterConstraint constraint = referenceHaving(
-						LABELS, entityHaving(or(attributeEquals("size", 10), attributeEquals("size", 30)))
-					);
+					final FilterConstraint constraint = nestedQueryCacheFilter();
 					final Query query = search(
 						OWNER, filterBy(entityPrimaryKeyBetween(1, 3), constraint), debug(PREFER_INDEX_SCAN)
 					);
@@ -733,6 +725,73 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 			} finally {
 				cleanupTestPaths(paths);
 			}
+		}
+
+		/** A named-key diagnostic must leave the same cache activity on its first execution. */
+		@Test
+		@DisplayName("Keeps nested target cache hits, misses and admissions equal on independently cold reads")
+		void shouldLeaveColdNestedEntityDiagnosticCacheStatisticsUnchanged() {
+			final Query query = search(
+				OWNER, filterBy(entityPrimaryKeyBetween(1, 3), nestedQueryCacheFilter()), debug(PREFER_INDEX_SCAN)
+			);
+			final FormulaCacheSupervisor.Statistics ordinary = executeWithColdCache(query, null);
+			final FormulaCacheSupervisor.Statistics diagnostic = executeWithColdCache(query, demand(1, 3));
+			assertTrue(ordinary.misses() > 0);
+			assertTrue(ordinary.admissions() > 0);
+			assertEquals(ordinary.hits(), diagnostic.hits());
+			assertEquals(ordinary.misses(), diagnostic.misses());
+			assertEquals(ordinary.admissions(), diagnostic.admissions());
+		}
+
+		/** Reads the nested query once on a newly published catalog with an empty engine cache. */
+		@Nonnull
+		private FormulaCacheSupervisor.Statistics executeWithColdCache(
+			@Nonnull Query query, @Nullable TextMatchesOccurrenceDemand diagnosticDemand
+		) {
+			final TestPaths paths = createTestPaths("explainedEntitiesColdCache");
+			try (final Evita evita = newNestedQueryCacheEngine(paths)) {
+				publishNestedQueryData(evita);
+				final FormulaCacheSupervisor cache = assertInstanceOf(
+					FormulaCacheSupervisor.class, field(evita, "cacheSupervisor")
+				);
+				final FormulaCacheSupervisor.Statistics before = cache.getStatistics();
+				assertEquals(0, before.entries());
+				assertEquals(0, before.hits());
+				assertEquals(0, before.misses());
+				assertEquals(0, before.admissions());
+				evita.queryCatalog(CATALOG, session -> {
+					final QueryPlanningContext context = context(evita, CATALOG, session, query, diagnosticDemand);
+					assertTrue(context.isFormulaCacheEnabled());
+					final EvitaResponse<?> response = QueryPlanner.planQuery(context).execute();
+					assertArrayEquals(new int[]{1, 2}, response.getPrimaryKeys());
+				});
+				return cache.getStatistics();
+			} finally {
+				cleanupTestPaths(paths);
+			}
+		}
+
+		/** Opens an engine with the same cache options for the warm and cold comparisons. */
+		@Nonnull
+		private Evita newNestedQueryCacheEngine(@Nonnull TestPaths paths) {
+			return new Evita(newTestEvitaConfigurationBuilder(paths)
+				.cache(CacheOptions.builder()
+					.enabled(true).minimalComplexityThreshold(1).dropEntriesAfterSecondsOfInactivity(0)
+					.cacheSizeInBytes(1_000_000L).build())
+				.build());
+		}
+
+		/** Publishes the fixture without running a cacheable read. */
+		private void publishNestedQueryData(@Nonnull Evita evita) {
+			evita.defineCatalog(CATALOG);
+			QueryPlanningTestSupport.createDataSet(evita, CATALOG);
+			evita.updateCatalog(CATALOG, EvitaSessionContract::goLiveAndClose);
+		}
+
+		/** Selects owners through the target's size index in both comparisons. */
+		@Nonnull
+		private FilterConstraint nestedQueryCacheFilter() {
+			return referenceHaving(LABELS, entityHaving(or(attributeEquals("size", 10), attributeEquals("size", 30))));
 		}
 
 		/** Reads the target size attribute's counters from the actual schema usage registry. */
