@@ -67,7 +67,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Tag(ENGINE)
 @Tag(CDC)
 class ChangeCaptureSubscriptionDemandTest {
-	private final ExecutorService executor = Executors.newSingleThreadExecutor();
+	private final ExecutorService executor = Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().factory());
 	private final AtomicInteger fillAttempts = new AtomicInteger();
 	private final AtomicReference<Throwable> failure = new AtomicReference<>();
 
@@ -117,6 +117,8 @@ class ChangeCaptureSubscriptionDemandTest {
 		/**
 		 * Makes two threads alternate requests as soon as the previous capture arrives, racing the delivery
 		 * thread's exit after it consumes the last outstanding demand.
+		 * To check that the race still occurs, temporarily replace the loop in `serveDemand()` with a single
+		 * `if` and rerun this test. Without the check after unlocking, delivery should stall.
 		 *
 		 * @throws InterruptedException if the test thread is interrupted while waiting for the requesters
 		 */
@@ -190,13 +192,17 @@ class ChangeCaptureSubscriptionDemandTest {
 		}
 
 		/**
-		 * Raises demand from another thread while the subscription reads the exhausted log.
+		 * Raises demand from another thread during an empty scan and verifies that the next notification
+		 * delivers exactly the two requested captures.
+		 *
+		 * @throws InterruptedException if interrupted while waiting for delivery to finish
 		 */
 		@Test
-		@DisplayName("Scans the exhausted log only once for demand raised during the scan")
-		void shouldFillOnlyOnceWhenDemandRaisedDuringTheFillReachesTheEnd() {
+		@DisplayName("Scans the exhausted log once and preserves demand raised during the scan")
+		void shouldFillOnlyOnceWhenDemandRaisedDuringTheFillReachesTheEnd() throws InterruptedException {
 			final AtomicReference<Subscription> subscription = new AtomicReference<>();
-			createSubscription(
+			final AtomicInteger available = new AtomicInteger();
+			final DefaultChangeCaptureSubscription<ChangeSystemCapture> source = createSubscription(
 				() -> {
 					if (ChangeCaptureSubscriptionDemandTest.this.fillAttempts.get() == 1) {
 						final Thread requester = Thread.ofPlatform().daemon()
@@ -207,18 +213,28 @@ class ChangeCaptureSubscriptionDemandTest {
 							throw new IllegalStateException(e);
 						}
 					}
-					return 0;
+					return available.get();
 				},
 				theSubscription -> {
 					subscription.set(theSubscription);
 					theSubscription.request(1);
 				},
-				capture -> this.received.incrementAndGet()
-			).activate();
+				capture -> assertEquals(this.received.getAndIncrement(), capture.index())
+			);
+			source.activate();
 
 			assertNull(ChangeCaptureSubscriptionDemandTest.this.failure.get());
 			assertEquals(0, this.received.get());
 			assertEquals(1, ChangeCaptureSubscriptionDemandTest.this.fillAttempts.get());
+
+			available.set(3);
+			source.notifySubscriber();
+			// A marker behind the delivery on the single worker also catches an unsolicited third capture.
+			final CountDownLatch drained = new CountDownLatch(1);
+			ChangeCaptureSubscriptionDemandTest.this.executor.execute(drained::countDown);
+			assertTrue(drained.await(30, TimeUnit.SECONDS), "Capture delivery did not finish");
+			assertNull(ChangeCaptureSubscriptionDemandTest.this.failure.get());
+			assertEquals(2, this.received.get());
 		}
 
 		/**
