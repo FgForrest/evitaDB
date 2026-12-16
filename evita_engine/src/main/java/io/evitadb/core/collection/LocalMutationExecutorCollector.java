@@ -596,7 +596,7 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 			applyBatch(orderedExecutors, localMutations);
 			final LocalMutation<?, ?>[] implicitLocalMutations = applyImplicitMutations(
 				session, changeCollector, entityIndexUpdater, orderedExecutors, localMutations,
-				generateImplicitMutations, entityRemoval
+				generateImplicitMutations, entityRemoval, checkConsistency
 			);
 
 			// the implicit batches above applied the replacement primaries in their owners' executors, so their
@@ -739,6 +739,7 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 	 *                           the preceding derived batch fulfilled
 	 * @param behaviors          implicit mutation behaviors of the current batch
 	 * @param entityRemoval      whether the root decomposed a full entity removal
+	 * @param checkConsistency   whether the originating mutation verifies consistency
 	 * @return the additional local mutations for the single index trigger dispatch, or null if none were requested
 	 */
 	@Nullable
@@ -749,7 +750,8 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 		@Nonnull LocalMutationExecutor[] orderedExecutors,
 		@Nonnull List<? extends LocalMutation<?, ?>> inputMutations,
 		@Nonnull EnumSet<ImplicitMutationBehavior> behaviors,
-		boolean entityRemoval
+		boolean entityRemoval,
+		boolean checkConsistency
 	) {
 		if (behaviors.isEmpty()) {
 			return null;
@@ -784,11 +786,10 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 				// Keep the original self insert in the second pop to verify defaults on the locally inserted row.
 				final LocalMutation<?, ?>[] derivedSelfMutations = applyImplicitMutations(
 					session, changeCollector, entityIndexUpdater, orderedExecutors, selfMutations,
-					serverMutation.getImplicitMutationsBehavior(), false
+					serverMutation.getImplicitMutationsBehavior(), false, checkConsistency
 				);
-				// The check reads the shared executor's accumulated state, so it also covers the root's own changes -
-				// in replay too, where the root skips its own check and generated self upserts still request this one.
-				if (serverMutation.shouldVerifyConsistency()) {
+				// The shared executor includes the root's changes. WAL replay has already accepted the whole write.
+				if (checkConsistency && serverMutation.shouldVerifyConsistency()) {
 					changeCollector.verifyConsistency();
 				}
 				if (allImplicitLocalMutations == null) {
@@ -806,7 +807,7 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 						externalMutation,
 						EntityCollection.NO_REQUESTED_SCOPES,
 						serverMutation.shouldRollbackOnError(),
-						serverMutation.shouldVerifyConsistency(),
+						checkConsistency && serverMutation.shouldVerifyConsistency(),
 						null,
 						serverMutation.getImplicitMutationsBehavior(),
 						this,

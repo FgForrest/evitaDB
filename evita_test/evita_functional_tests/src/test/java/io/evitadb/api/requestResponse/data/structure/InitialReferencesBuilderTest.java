@@ -45,6 +45,8 @@ import io.evitadb.utils.Functions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import java.util.ArrayList;
@@ -847,6 +849,32 @@ class InitialReferencesBuilderTest extends AbstractBuilderTest {
 	@DisplayName("Mutations")
 	class MutationsTest {
 
+		/**
+		 * Verifies the cardinality of raw mutations when their final change set is built.
+		 *
+		 * @param removeOriginal whether the insert is followed by a removal that makes room
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Checks a raw insert after all reference mutations are applied")
+		void shouldCheckRawInsertWhenBuildingChangeSet(boolean removeOriginal) {
+			final InitialReferencesBuilder builder = new InitialReferencesBuilder(createSchemaWithStrictCardinality());
+			builder.setReference(STORE, 1);
+			final ReferenceKey original = builder.getReference(STORE, 1).orElseThrow().getReferenceKey();
+			final ReferenceKey replacement = new ReferenceKey(STORE, 2, -10);
+			builder.mutateReference(new InsertReferenceMutation(replacement));
+
+			if (removeOriginal) {
+				builder.mutateReference(new RemoveReferenceMutation(original));
+				final List<? extends ReferenceMutation<?>> mutations = builder.buildChangeSet().toList();
+				assertEquals(1, mutations.size());
+				assertInstanceOf(InsertReferenceMutation.class, mutations.getFirst());
+				assertEquals(replacement, mutations.getFirst().getReferenceKey());
+			} else {
+				assertThrows(ReferenceCardinalityViolatedException.class, () -> builder.buildChangeSet().toList());
+			}
+		}
+
 		@Test
 		@DisplayName(
 			"should apply InsertReferenceMutation"
@@ -1128,6 +1156,39 @@ class InitialReferencesBuilderTest extends AbstractBuilderTest {
 	@Nested
 	@DisplayName("Cardinality management")
 	class CardinalityManagementTest {
+
+		/** A capped reflected setter uses the bundle for its own name without scanning the builder's rows. */
+		@Test
+		@DisplayName("Checks a reflected limit without scanning all reference rows")
+		void shouldCheckReflectedLimitWhenAllReferencesAreNotRead() {
+			final String product = PRODUCT_SCHEMA.getName();
+			final EntitySchemaContract original = new InternalEntitySchemaBuilder(CATALOG_SCHEMA, PRODUCT_SCHEMA)
+				.withReferenceToEntity("parentProduct", product, Cardinality.ZERO_OR_ONE)
+				.toInstance();
+			final EntitySchemaContract schema = new InternalEntitySchemaBuilder(CATALOG_SCHEMA, original)
+				.withReflectedReferenceToEntity(
+					"childProducts", product, "parentProduct", ref -> ref.withCardinality(Cardinality.ZERO_OR_ONE)
+				)
+				.toInstance();
+			final InitialReferencesBuilder builder = new InitialReferencesBuilder(schema) {
+				/**
+				 * Detects a request for the entire reference collection during a setter call.
+				 *
+				 * @return the reference collection
+				 */
+				@Nonnull
+				@Override
+				public Collection<ReferenceContract> getReferences() {
+					return fail("A reflected setter must use its reference bundle");
+				}
+			};
+			builder.setReference("childProducts", 1);
+			assertThrows(
+				ReferenceCardinalityViolatedException.class, () -> builder.setReference("childProducts", 2)
+			);
+			builder.removeReference("childProducts", 1).setReference("childProducts", 2);
+			assertTrue(builder.getReference("childProducts", 2).isPresent());
+		}
 
 		@Test
 		@DisplayName(

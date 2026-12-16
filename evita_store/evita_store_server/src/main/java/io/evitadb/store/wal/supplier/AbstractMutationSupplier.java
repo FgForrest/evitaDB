@@ -39,6 +39,7 @@ import io.evitadb.store.offsetIndex.model.StorageRecord;
 import io.evitadb.store.offsetIndex.model.StorageRecord.StorageRecordWithChecksum;
 import io.evitadb.store.settings.StorageSettings;
 import io.evitadb.store.shared.model.FileLocation;
+import io.evitadb.store.wal.AbstractMutationLog;
 import io.evitadb.stream.RandomAccessFileInputStream;
 import io.evitadb.utils.Assert;
 import lombok.Getter;
@@ -50,6 +51,7 @@ import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.Optional;
@@ -59,6 +61,7 @@ import java.util.function.Supplier;
 
 import static io.evitadb.store.wal.AbstractMutationLog.CUMULATIVE_CRC32_SIZE;
 import static io.evitadb.store.wal.AbstractMutationLog.TRANSACTION_PREFIX_SIZE;
+import static io.evitadb.store.wal.AbstractMutationLog.WAL_TAIL_LENGTH;
 import static java.util.Optional.empty;
 import static java.util.Optional.of;
 import static java.util.Optional.ofNullable;
@@ -367,13 +370,18 @@ abstract sealed class AbstractMutationSupplier<T extends Mutation> implements Su
 					// the cumulative computation — hence both reset (initialize) and update (register)
 					this.cumulativeChecksum.update(initialChecksum);
 
-					final long walFileLength = this.walFile.length();
+					final long walFileLength = this.observableInput.getInputStream().getLength();
 					initialTransactionMutation = readAndRecordTransactionMutation(this.filePosition, walFileLength);
 					// scan forward past transactions with versions older than the requested one
 					while (initialTransactionMutation.map(it -> it.getVersion() < version).orElse(false)) {
 						this.filePosition = calculateNextTransactionStartPosition(
 							this.filePosition, initialTransactionMutation.get()
 						);
+						// Only a trailer or an unfinished write fits after this position.
+						if (walFileLength - this.filePosition <= WAL_TAIL_LENGTH) {
+							initialTransactionMutation = empty();
+							break;
+						}
 						// read the cumulative checksum preceding the next transaction
 						this.observableInput.seekWithUnknownLength(this.filePosition - CUMULATIVE_CRC32_SIZE);
 						final long actualCumulativeChecksum = this.observableInput.simpleLongRead();
@@ -407,6 +415,10 @@ abstract sealed class AbstractMutationSupplier<T extends Mutation> implements Su
 				// a mutation-history query whose time frame starts after the last committed transaction resolves
 				// to. There is nothing in that range by construction, so the answer is an empty stream - raising
 				// would turn an ordinary "no results" page into an error.
+				if (initialTransactionMutation.isEmpty() && (requestedVersion == null || version <= requestedVersion) &&
+					hasMissingNextWalFile()) {
+					throw missingNextWalFile();
+				}
 				if (initialTransactionMutation.isEmpty() && requestedVersion != null && version <= requestedVersion) {
 					throw missingBoundedVersion(
 						"Catalog version " + requestedVersion + " was not found in any " + this.walKind.fileLabel +
@@ -536,13 +548,14 @@ abstract sealed class AbstractMutationSupplier<T extends Mutation> implements Su
 		// behave exactly like the non-existent-file path, whose `false` every caller already handles.
 		if (nextWalFile.exists() && nextWalFile.length() > CUMULATIVE_CRC32_SIZE + TRANSACTION_PREFIX_SIZE) {
 			try {
+				final RandomAccessFile nextOpenedWalFile = new RandomAccessFile(nextWalFile, "r");
 				this.walFile = nextWalFile;
 				this.walFileIndex += delta;
 				// position after the initial 8-byte cumulative checksum
 				this.filePosition = CUMULATIVE_CRC32_SIZE;
 				this.observableInput = new ObservableInput<>(
 					new RandomAccessFileInputStream(
-						new RandomAccessFile(nextWalFile, "r"),
+						nextOpenedWalFile,
 						true
 					),
 					// cumulative-capable: readWithChecksum()/markCumulativeChecksumStart() below fold
@@ -569,6 +582,46 @@ abstract sealed class AbstractMutationSupplier<T extends Mutation> implements Su
 		} else {
 			return false;
 		}
+	}
+
+	/**
+	 * Checks whether both the file just read and its successor are gone.
+	 * A file that still exists without a successor is the end of the log.
+	 *
+	 * @return whether both files are missing
+	 */
+	protected boolean hasMissingNextWalFile() {
+		// drainPendingWalRemovals deletes oldest first and leaves the active file.
+		return Files.notExists(this.walFile.toPath()) &&
+			Files.notExists(this.storageFolder.resolve(this.walFileNameProvider.apply(this.walFileIndex + 1)));
+	}
+
+	/**
+	 * Reports a gap in forward history using the source of the requested version.
+	 *
+	 * @return the failure to surface to the reader
+	 */
+	@Nonnull
+	protected RuntimeException missingNextWalFile() {
+		return missingBoundedVersion(
+			"Cannot continue reading " + this.walKind.fileLabel + " after `" + this.walFile.getName() +
+				"`: file `" + this.walFileNameProvider.apply(this.walFileIndex + 1) + "` is missing.",
+			"the next WAL file is missing"
+		);
+	}
+
+	/**
+	 * Checks whether a mismatched checksum belongs to a transaction written with checksums disabled.
+	 *
+	 * @param checksum the computed cumulative checksum
+	 * @param storedChecksum the cumulative checksum read from the WAL
+	 * @return whether the transaction can be read without checksum verification
+	 */
+	protected boolean acceptUncheckedTransaction(@Nonnull Checksum checksum, long storedChecksum) {
+		final FileLocation span = Objects.requireNonNull(this.transactionMutation).getTransactionSpan();
+		return AbstractMutationLog.acceptUncheckedTransaction(
+			getObservableInput(), checksum, storedChecksum, span.startingPosition(), span.endPosition()
+		);
 	}
 
 	/**

@@ -26,6 +26,8 @@ package io.evitadb.externalApi.rest.api.catalog.cdcApi.dto;
 import io.evitadb.api.requestResponse.cdc.CaptureArea;
 import io.evitadb.api.requestResponse.cdc.CaptureSite;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCaptureCriteria;
+import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.externalApi.rest.exception.RestInvalidArgumentException;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -43,10 +45,15 @@ public record ChangeCatalogCaptureCriteriaDto(
 
 	@Nonnull
 	public ChangeCatalogCaptureCriteria toCriteria() {
-		final CaptureSite<?> site = Optional.ofNullable(this.site)
-			.map(CaptureSiteDto::toSite)
-			.orElse(null);
-
-		return new ChangeCatalogCaptureCriteria(this.area, site);
+		try {
+			final CaptureSite<?> site = Optional.ofNullable(this.site)
+				.map(CaptureSiteDto::toSite)
+				.orElse(null);
+			return new ChangeCatalogCaptureCriteria(this.area, site);
+		} catch (RestInvalidArgumentException e) {
+			throw e;
+		} catch (EvitaInvalidUsageException e) {
+			throw new RestInvalidArgumentException("Invalid `site`: " + e.getPublicMessage(), e);
+		}
 	}
 }

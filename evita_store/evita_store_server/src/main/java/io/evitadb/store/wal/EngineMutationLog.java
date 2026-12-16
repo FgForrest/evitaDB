@@ -142,10 +142,19 @@ public class EngineMutationLog extends AbstractMutationLog<EngineMutation<?>> {
 				return Collections.emptyList();
 			} else {
 				final List<String> descriptions = new ArrayList<>(8);
-				Mutation nextMutation;
+				int mutationsRead = 0;
 				final List<WriteAheadLogVersionDescriptor> result = new LinkedList<>();
-				do {
-					nextMutation = supplier.get();
+				while (true) {
+					if (txMutation.getVersion() == materializedVersionBlock.endVersion() &&
+						mutationsRead == txMutation.getMutationCount()) {
+						supplier.finishCurrentTransaction();
+						break;
+					}
+					final Mutation nextMutation = supplier.get();
+					if (nextMutation == null) {
+						break;
+					}
+					mutationsRead++;
 					if (nextMutation instanceof TransactionMutation anotherTxMutation) {
 						if (lookedUpVersions.contains(txMutation.getVersion())) {
 							result.add(
@@ -160,14 +169,15 @@ public class EngineMutationLog extends AbstractMutationLog<EngineMutation<?>> {
 						}
 						txMutation = anotherTxMutation;
 						descriptions.clear();
+						mutationsRead = 0;
 						// materialized block was completely processed
 						if (anotherTxMutation.getVersion() > materializedVersionBlock.endVersion()) {
 							return result;
 						}
-					} else if (nextMutation != null && lookedUpVersions.contains(txMutation.getVersion())) {
+					} else if (lookedUpVersions.contains(txMutation.getVersion())) {
 						descriptions.add(nextMutation.toString());
 					}
-				} while (nextMutation != null);
+				}
 
 				// if we reach here, we have to process also the last transaction
 				if (lookedUpVersions.contains(txMutation.getVersion())) {

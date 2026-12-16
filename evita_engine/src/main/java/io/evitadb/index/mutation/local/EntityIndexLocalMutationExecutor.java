@@ -4605,8 +4605,12 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * - {@link ReferenceAttributeMutation} → {@link #updateReferenceOnAttributeChange}
 	 * - {@link InsertReferenceMutation} → {@link #updateReferenceOnInsert}
 	 * - {@link RemoveReferenceMutation} → {@link #updateReferenceOnRemoval}
+	 *
+	 * @param referenceMutation the row mutation being applied
+	 * @param entityIndex the global index of the current scope
+	 * @return whether the mutation should also be propagated to sibling indexes
 	 */
-	public void updateReferences(
+	public boolean updateReferences(
 		@Nonnull ReferenceMutation<?> referenceMutation,
 		@Nonnull GlobalEntityIndex entityIndex
 	) {
@@ -4655,12 +4659,15 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 				entityIndex, epk, referenceKey, referenceSchema,
 				entityComponentEnabled, scope
 			);
-			case RemoveReferenceMutation __ -> updateReferenceOnRemoval(
-				entityIndex, epk, referenceKey, referenceSchema,
-				entityComponentEnabled, groupIndexingEnabled, scope
-			);
+			case RemoveReferenceMutation __ -> {
+				return updateReferenceOnRemoval(
+					entityIndex, epk, referenceKey, referenceSchema,
+					entityComponentEnabled, groupIndexingEnabled, scope
+				);
+			}
 			default -> throw new GenericEvitaInternalError("Unknown mutation: " + referenceMutation.getClass());
 		}
+		return true;
 	}
 
 	/**
@@ -4898,15 +4905,47 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
-	 * Handles {@link RemoveReferenceMutation} after the reference's histogram values were taken out: removes the facet
-	 * from global and entity-component indexes and cleans up group indexes.
+	 * Finds the other live rows sharing the removed row's partition in a catalog that previously accepted
+	 * forbidden duplicates. Only the matching target's contiguous run is examined.
 	 *
-	 * Unlike other mutation handlers, this method does not defer facet expression re-evaluation.
-	 * The facet index entry is removed synchronously by
-	 * {@link ReferenceIndexMutator#referenceRemovalGlobal}, so there is no stale expression
-	 * state to re-evaluate.
+	 * @param key exact key of the row being removed
+	 * @return surviving rows for this target, empty when the owner leaves the partition
 	 */
-	private void updateReferenceOnRemoval(
+	@Nonnull
+	private List<ReferenceContract> findOtherRowsOfTarget(@Nonnull ReferenceKey key) {
+		final ReferencesStoragePart storage = getReferencesStoragePart();
+		final ReferenceContract[] rows = storage.getReferences();
+		List<ReferenceContract> others = null;
+		for (int i = storage.findReferenceGroupStart(key.referenceName(), key.primaryKey()); i < rows.length; i++) {
+			final ReferenceContract row = rows[i];
+			final ReferenceKey otherKey = row.getReferenceKey();
+			if (!otherKey.equalsInGeneral(key)) {
+				break;
+			}
+			if (row.exists() && otherKey.internalPrimaryKey() != key.internalPrimaryKey()) {
+				if (others == null) {
+					others = new ArrayList<>(2);
+				}
+				others.add(row);
+			}
+		}
+		return others == null ? List.of() : others;
+	}
+
+	/**
+	 * Withdraws the removed row after its histogram values have been taken out. A shared facet stays visible
+	 * while any other row of the same target still belongs to that group.
+	 *
+	 * @param entityIndex global index of the current scope
+	 * @param epk owner primary key
+	 * @param referenceKey key of the removed row
+	 * @param referenceSchema schema of the removed reference
+	 * @param entityComponentEnabled whether the referenced entity component is indexed
+	 * @param groupIndexingEnabled whether the reference group component is indexed
+	 * @param scope current indexed scope
+	 * @return whether the facet must also be withdrawn from sibling indexes
+	 */
+	private boolean updateReferenceOnRemoval(
 		@Nonnull GlobalEntityIndex entityIndex,
 		int epk,
 		@Nonnull ReferenceKey referenceKey,
@@ -4919,11 +4958,26 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		final RepresentativeReferenceKey rrk = getRepresentativeReferenceKey(
 			epk, entityIndex, referenceKey, referenceSchema, true
 		);
-		// global: always — remove facet from global index
-		ReferenceIndexMutator.referenceRemovalGlobal(
-			epk, referenceSchema, entityIndex, referenceKey,
-			this
-		);
+		// Allowed duplicates have separate representative partitions. Older forbidden duplicates share one.
+		final List<ReferenceContract> survivors = referenceSchema.getCardinality().allowsDuplicates() ||
+			referenceKey.isUnknownReference() ? List.of() : findOtherRowsOfTarget(referenceKey);
+		boolean removeFacet = true;
+		if (!survivors.isEmpty()) {
+			final Integer group = extractActiveGroupPrimaryKey(
+				getReferencesStoragePart().findReferenceOrThrowException(referenceKey)
+			);
+			for (final ReferenceContract survivor : survivors) {
+				if (Objects.equals(group, extractActiveGroupPrimaryKey(survivor))) {
+					removeFacet = false;
+					break;
+				}
+			}
+		}
+		if (removeFacet) {
+			ReferenceIndexMutator.referenceRemovalGlobal(epk, referenceSchema, entityIndex, referenceKey, this);
+		} else {
+			reportReferenceTouched(referenceSchema, scope);
+		}
 		// entity component: entity type index + entity reduced index
 		if (entityComponentEnabled) {
 			final ReferencedTypeEntityIndex referenceTypeIndex =
@@ -4933,12 +4987,19 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 			final ReferencePartition partition = getPartitionForWrite(
 				scope, rrk, "updateReferenceOnRemoval", PartitionWriteKind.REMOVING
 			);
-			ReferenceIndexMutator.referenceRemovalPerComponent(
-				epk, entitySchema, referenceSchema, this,
-				referenceTypeIndex, partition, referenceKey,
-				referenceKey.primaryKey(),
-				getStoragePartExistingDataFactory()
-			);
+			if (survivors.isEmpty()) {
+				ReferenceIndexMutator.referenceRemovalPerComponent(
+					epk, entitySchema, referenceSchema, this,
+					referenceTypeIndex, partition, referenceKey,
+					referenceKey.primaryKey(),
+					getStoragePartExistingDataFactory()
+				);
+			} else {
+				ReferenceIndexMutator.removeSurplusReference(
+					epk, referenceSchema, this, referenceTypeIndex, partition, referenceKey,
+					getStoragePartExistingDataFactory(), survivors, removeFacet
+				);
+			}
 		}
 		// group component: remove from group indexes (if reference had a group)
 		if (groupIndexingEnabled) {
@@ -4947,6 +5008,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 				scope, getStoragePartExistingDataFactory()
 			);
 		}
+		return removeFacet;
 	}
 
 	/**

@@ -117,14 +117,12 @@ public class References implements ReferencesContract {
 	 */
 	private final Collection<ReferenceContract> referenceCollection;
 	/**
-	 * Contains an index of entity references by their unique keys. Contains only references that cannot have duplicates
-	 * according to a {@link ReferenceSchemaContract#getCardinality()}.
+	 * Indexes a single row or a duplicate marker for each target.
 	 * @see ReferenceContract
 	 */
 	private final Map<ReferenceKey, ReferenceContract> references;
 	/**
-	 * Contains an index of entity references by their unique keys. Contains only references that may have duplicates
-	 * according to a {@link ReferenceSchemaContract#getCardinality()}.
+	 * Indexes targets with several live rows, regardless of the declared cardinality.
 	 * @see ReferenceContract
 	 */
 	private final Map<ReferenceKey, List<ReferenceContract>> duplicateReferences;
@@ -195,11 +193,40 @@ public class References implements ReferencesContract {
 		this.referenceChunkTransformer = DEFAULT_CHUNK_TRANSFORMER;
 	}
 
+	/**
+	 * Builds a lookup that retains stored live duplicates under any cardinality so callers can address them by key.
+	 *
+	 * @param schema the entity schema
+	 * @param references reference rows sorted by their full keys
+	 * @param referencesDefined names available on the entity
+	 * @param referenceChunkTransformer transformer for reference chunks
+	 */
 	public References(
 		@Nonnull EntitySchemaContract schema,
 		@Nonnull ReferenceContract[] references,
 		@Nonnull Set<String> referencesDefined,
 		@Nonnull ChunkTransformerAccessor referenceChunkTransformer
+	) {
+		this(schema, references, referencesDefined, referenceChunkTransformer, false);
+	}
+
+	/**
+	 * Builds the reference lookup with optional duplicate validation for the initial builder.
+	 *
+	 * @param schema the entity schema
+	 * @param references reference rows sorted by their full keys
+	 * @param referencesDefined names available on the entity
+	 * @param referenceChunkTransformer transformer for reference chunks
+	 * @param verifyDuplicates whether to check duplicate constraints on local edits
+	 * @throws ReferenceAllowsDuplicatesException when verification is enabled, live rows repeat a target
+	 *                                            whose schema forbids duplicates, and cardinality evolution is disabled
+	 */
+	References(
+		@Nonnull EntitySchemaContract schema,
+		@Nonnull ReferenceContract[] references,
+		@Nonnull Set<String> referencesDefined,
+		@Nonnull ChunkTransformerAccessor referenceChunkTransformer,
+		boolean verifyDuplicates
 	) {
 		this.entitySchema = schema;
 		this.initialReferences = references;
@@ -210,46 +237,50 @@ public class References implements ReferencesContract {
 		Map<ReferenceKey, ReferenceContract> indexedReferences = references.length == 0 ? null : CollectionUtils.createHashMap(references.length);
 		Map<ReferenceKey, List<ReferenceContract>> duplicatedIndexedReferences = null;
 
-		// cache last resolved schema to avoid Optional/map overhead on each iteration
+		final boolean checkDuplicates =
+			verifyDuplicates && !schema.allows(EvolutionMode.UPDATING_REFERENCE_CARDINALITY);
+		String validatedDuplicateReferenceName = null;
 		ReferenceKey lastReferenceKey = null;
-		String lastDuplicatesAllowedReferenceName = null;
-		Boolean duplicatesAllowed = null;
-
-		for (ReferenceContract reference : references) {
+		for (final ReferenceContract reference : references) {
 			final ReferenceKey referenceKey = reference.getReferenceKey();
-			final boolean duplicate = lastReferenceKey != null && lastReferenceKey.equalsInGeneral(referenceKey);
-
-			if (duplicate) {
-				if (duplicatesAllowed == null || !referenceKey.referenceName().equals(lastDuplicatesAllowedReferenceName)) {
-					// we have to resolve the schema again
-					duplicatesAllowed = schema.getEvolutionMode().contains(EvolutionMode.UPDATING_REFERENCE_CARDINALITY) ||
-						schema.getReference(referenceKey.referenceName())
-						      .map(ReferenceSchemaContract::getCardinality)
-						      .map(Cardinality::allowsDuplicates)
-						      .orElse(false);
-					lastDuplicatesAllowedReferenceName = referenceKey.referenceName();
+			if (lastReferenceKey != null && lastReferenceKey.equalsInGeneral(referenceKey)) {
+				if (reference.dropped()) {
+					continue;
 				}
-				if (duplicatesAllowed) {
-					if (duplicatedIndexedReferences == null) {
-						duplicatedIndexedReferences = CollectionUtils.createHashMap(references.length);
+				final ReferenceContract previous = indexedReferences.remove(lastReferenceKey);
+				if (previous != null && previous != DUPLICATE_REFERENCE && previous.dropped()) {
+					indexedReferences.put(referenceKey, reference);
+					lastReferenceKey = referenceKey;
+					continue;
+				}
+				final String referenceName = referenceKey.referenceName();
+				if (checkDuplicates && !referenceName.equals(validatedDuplicateReferenceName)) {
+					if (!schema.getReference(referenceName)
+						.map(ReferenceSchemaContract::getCardinality)
+						.map(Cardinality::allowsDuplicates)
+						.orElse(false)) {
+						throw new ReferenceAllowsDuplicatesException(referenceName, schema, Operation.CREATE);
 					}
-					final ReferenceKey genericKey = new ReferenceKey(referenceKey.referenceName(), referenceKey.primaryKey());
-					final ReferenceContract previous = indexedReferences.remove(lastReferenceKey);
-					final List<ReferenceContract> duplicatedList;
-					if (previous == DUPLICATE_REFERENCE) {
-						duplicatedList = Objects.requireNonNull(duplicatedIndexedReferences.get(genericKey));
-					} else if (previous != null) {
-						duplicatedList = new ArrayList<>(2);
-						duplicatedIndexedReferences.put(genericKey, duplicatedList);
-						duplicatedList.add(previous);
-					} else {
-						duplicatedList = Objects.requireNonNull(duplicatedIndexedReferences.get(genericKey));
-					}
-					duplicatedList.add(reference);
-					indexedReferences.put(genericKey, DUPLICATE_REFERENCE);
+					validatedDuplicateReferenceName = referenceName;
+				}
+				if (duplicatedIndexedReferences == null) {
+					duplicatedIndexedReferences = CollectionUtils.createHashMap(references.length);
+				}
+				final ReferenceKey genericKey = new ReferenceKey(
+					referenceKey.referenceName(), referenceKey.primaryKey()
+				);
+				final List<ReferenceContract> duplicatedList;
+				if (previous == DUPLICATE_REFERENCE) {
+					duplicatedList = Objects.requireNonNull(duplicatedIndexedReferences.get(genericKey));
+				} else if (previous != null) {
+					duplicatedList = new ArrayList<>(2);
+					duplicatedIndexedReferences.put(genericKey, duplicatedList);
+					duplicatedList.add(previous);
 				} else {
-					throw new ReferenceAllowsDuplicatesException(referenceKey.referenceName(), schema, Operation.CREATE);
+					duplicatedList = Objects.requireNonNull(duplicatedIndexedReferences.get(genericKey));
 				}
+				duplicatedList.add(reference);
+				indexedReferences.put(genericKey, DUPLICATE_REFERENCE);
 			} else {
 				indexedReferences.putIfAbsent(referenceKey, reference);
 			}
@@ -270,6 +301,16 @@ public class References implements ReferencesContract {
 
 		this.referencesDefined = referencesDefined;
 		this.referenceChunkTransformer = referenceChunkTransformer;
+	}
+
+	/**
+	 * Checks whether the stored references contain multiple rows for the target.
+	 *
+	 * @param referenceKey reference identifying the target
+	 * @return whether the entity has more than one row for that target
+	 */
+	boolean hasDuplicateReferences(@Nonnull ReferenceKey referenceKey) {
+		return this.duplicateReferences.containsKey(referenceKey);
 	}
 
 	/**

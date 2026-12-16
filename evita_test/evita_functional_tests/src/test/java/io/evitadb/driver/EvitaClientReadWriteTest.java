@@ -82,6 +82,7 @@ import io.evitadb.api.task.TaskStatus;
 import io.evitadb.api.task.TaskStatus.TaskSimplifiedState;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
+import io.evitadb.core.cdc.CatalogCaptureDemandTestSupport;
 import io.evitadb.core.cdc.CatalogChangeObserver;
 import io.evitadb.core.transaction.stage.mutation.ServerEntityUpsertMutation;
 import io.evitadb.dataType.BigDecimalNumberRange;
@@ -170,6 +171,7 @@ import static io.evitadb.test.generator.DataGenerator.ATTRIBUTE_PRIORITY;
 import static java.util.Optional.ofNullable;
 import static org.junit.jupiter.api.Assertions.*;
 import static io.evitadb.test.TestTags.ATTRIBUTE;
+import static io.evitadb.test.TestTags.CDC;
 import static io.evitadb.test.TestTags.DRIVER;
 import static io.evitadb.test.TestTags.FACET;
 import static io.evitadb.test.TestTags.MANAGEMENT;
@@ -992,6 +994,24 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 		assertTrue(configuration.contains("name:"));
 		assertTrue(configuration.contains("server:"));
 		assertTrue(configuration.contains("api:"));
+	}
+
+	/**
+	 * Subscribes to a large catalog transaction through the Java driver.
+	 *
+	 * @param evitaClient Java client connected to the dataset's server
+	 * @param evita       engine backing the server
+	 * @throws ExecutionException   if delivery fails
+	 * @throws InterruptedException if the waiting test thread is interrupted
+	 */
+	@Test
+	@Tag(CDC)
+	@UseDataSet(EVITA_CLIENT_EMPTY_DATA_SET)
+	@DisplayName("Delivers a large transaction to a Java driver subscriber requesting captures one by one")
+	void shouldDeliverLargeTransactionWhenSubscriberRequestsOneCaptureAtATime(
+		@Nonnull EvitaClient evitaClient, @Nonnull Evita evita
+	) throws ExecutionException, InterruptedException {
+		CatalogCaptureDemandTestSupport.assertLargeTransactionDelivered(evitaClient, evita);
 	}
 
 	@Test

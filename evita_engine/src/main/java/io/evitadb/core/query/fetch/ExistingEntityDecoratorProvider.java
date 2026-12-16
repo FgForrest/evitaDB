@@ -32,7 +32,6 @@ import io.evitadb.api.requestResponse.data.structure.EntityDecorator;
 import lombok.RequiredArgsConstructor;
 
 import javax.annotation.Nonnull;
-import java.util.Collection;
 import java.util.Optional;
 
 import static java.util.Optional.empty;
@@ -83,19 +82,16 @@ class ExistingEntityDecoratorProvider implements ExistingEntityProvider {
 	@Override
 	public Optional<SealedEntity> getExistingEntity(@Nonnull String referenceName, int primaryKey) {
 		final ReferenceKey referenceKey = new ReferenceKey(referenceName, primaryKey);
-		return this.entityDecorator.getReferenceWithoutCheckingPredicate(referenceKey)
+		return this.entityDecorator.getReferenceForTargetWithoutCheckingPredicate(referenceKey)
 			.flatMap(ReferenceContract::getReferencedEntity);
 	}
 
 	@Nonnull
 	@Override
 	public Optional<SealedEntity> getExistingGroupEntity(@Nonnull String referenceName, int primaryKey) {
-		final Collection<ReferenceContract> references = this.entityDecorator.getReferencesWithoutCheckingPredicate();
-		for (ReferenceContract reference : references) {
-			if (
-				referenceName.equals(reference.getReferenceKey().referenceName()) &&
-					reference.getGroup().map(it -> it.getPrimaryKey() == primaryKey).orElse(false)
-			) {
+		for (final ReferenceContract reference :
+			this.entityDecorator.getReferencesWithoutCheckingPredicate(referenceName)) {
+			if (reference.getGroup().map(it -> it.getPrimaryKey() == primaryKey).orElse(false)) {
 				return reference.getGroupEntity();
 			}
 		}

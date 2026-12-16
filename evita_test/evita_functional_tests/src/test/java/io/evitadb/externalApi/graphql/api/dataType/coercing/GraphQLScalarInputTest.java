@@ -280,7 +280,9 @@ class GraphQLScalarInputTest {
 		@CsvSource(delimiter = '|', quoteCharacter = '`', value = {
 			"{name: \"a\", fragile: true, width: 1.5} | {\"name\": \"a\", \"fragile\": true, \"width\": 1.5}",
 			"{note: null, size: {depth: null}}        | {\"note\": null, \"size\": {\"depth\": null}}",
-			"{tags: [\"a\", null], empty: []}         | {\"tags\": [\"a\", null], \"empty\": []}"
+			"{tags: [\"a\", null], empty: []}         | {\"tags\": [\"a\", null], \"empty\": []}",
+			"{small: 5, max: 2147483647, min: -2147483648} | {\"small\": 5, \"max\": 2147483647, \"min\": -2147483648}",
+			"{above: 2147483648, below: -2147483649} | {\"above\": 2147483648, \"below\": -2147483649}"
 		})
 		@DisplayName("store the same data whether written as a literal or sent as a variable")
 		void shouldStoreSameDocumentWhenWrittenAsLiteral(
