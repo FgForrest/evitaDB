@@ -36,6 +36,7 @@ import com.linecorp.armeria.common.websocket.WebSocketFrame;
 import com.linecorp.armeria.common.websocket.WebSocketFrameType;
 import com.linecorp.armeria.common.websocket.WebSocketWriter;
 import com.linecorp.armeria.server.ServiceRequestContext;
+import io.evitadb.externalApi.http.EventLoopSubscriber;
 import io.evitadb.externalApi.http.RoutableWebSocket;
 import io.evitadb.externalApi.http.WebSocketHandler;
 import org.reactivestreams.Subscriber;
@@ -107,9 +108,8 @@ public final class WebSocketConversation implements AutoCloseable {
 			final HttpRequest request = HttpRequest.of(
 				RequestHeaders.of(HttpMethod.GET, "/", HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL, subprotocol)
 			);
-			this.context = ServiceRequestContext.builder(request)
-				.serverConfigurator(builder -> builder.blockingTaskExecutor(this.worker, false))
-				.build();
+			this.context = ServiceRequestContext.builder(request).build();
+			this.context.setAttr(EventLoopSubscriber.SUBSCRIPTION_EXECUTOR, this.worker);
 			final WebSocket outgoing = this.context.eventLoop()
 				.submit(() -> handler.handle(this.context, new RoutableWebSocket(this.clientFrames, "/")))
 				.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);

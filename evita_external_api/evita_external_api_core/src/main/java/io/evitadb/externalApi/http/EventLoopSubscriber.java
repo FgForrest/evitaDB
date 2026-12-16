@@ -23,7 +23,9 @@
 
 package io.evitadb.externalApi.http;
 
+import com.linecorp.armeria.common.CommonPools;
 import com.linecorp.armeria.server.ServiceRequestContext;
+import io.netty.util.AttributeKey;
 import io.netty.util.concurrent.EventExecutor;
 import lombok.extern.slf4j.Slf4j;
 import org.reactivestreams.Publisher;
@@ -48,6 +50,10 @@ import java.util.concurrent.atomic.AtomicReference;
 @Slf4j
 public final class EventLoopSubscriber<T> implements Subscriber<T> {
 
+	/** Optional per-socket executor for source activation and demand, independent of the service scheduler. */
+	public static final AttributeKey<Executor> SUBSCRIPTION_EXECUTOR =
+		AttributeKey.valueOf(EventLoopSubscriber.class, "subscriptionExecutor");
+
 	@Nonnull private final Subscriber<? super T> target;
 	@Nonnull private final EventExecutor eventLoop;
 	/** The upstream subscription, visible to the publisher thread if the loop rejects a signal. */
@@ -66,7 +72,12 @@ public final class EventLoopSubscriber<T> implements Subscriber<T> {
 		@Nonnull Publisher<T> publisher, @Nonnull Subscriber<? super T> target, @Nonnull ServiceRequestContext context
 	) {
 		final EventLoopSubscriber<T> signals = new EventLoopSubscriber<>(target, context.eventLoop());
-		final WorkerSubscription<T> worker = new WorkerSubscription<>(signals, context.blockingTaskExecutor());
+		// The server's blockingTaskExecutor runs backups too. A subscription watching a queued backup
+		// must be able to attach and request its initial snapshot even when all service threads are busy.
+		final Executor executor = context.attr(SUBSCRIPTION_EXECUTOR);
+		final WorkerSubscription<T> worker = new WorkerSubscription<>(
+			signals, context.makeContextAware(executor == null ? CommonPools.blockingTaskExecutor() : executor)
+		);
 		final Runnable connect = () -> {
 			signals.onSubscribe(worker);
 			worker.start(publisher);
