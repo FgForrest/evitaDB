@@ -53,6 +53,7 @@ import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceS
 import io.evitadb.api.requestResponse.schema.mutation.reference.RemoveReferenceSchemaMutation;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
+import io.evitadb.core.exception.CatalogUnpublishableException;
 import io.evitadb.core.session.EvitaSession;
 import io.evitadb.core.session.SessionRegistry;
 import io.evitadb.dataType.Scope;
@@ -69,6 +70,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nonnull;
+import java.lang.ref.Reference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.time.OffsetDateTime;
@@ -78,14 +80,17 @@ import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import static io.evitadb.api.TransactionContract.CommitBehavior.WAIT_FOR_CHANGES_VISIBLE;
 import static io.evitadb.api.functional.schema.CatalogUnpublishableBarrierAssertions.activateIfDeactivated;
 import static io.evitadb.api.functional.schema.CatalogUnpublishableBarrierAssertions.activateWithConflictRetry;
 import static io.evitadb.api.functional.schema.CatalogUnpublishableBarrierAssertions.subscribeToSettledState;
@@ -101,6 +106,7 @@ import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.REFERENCE;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.utils.ReflectionUtils.getNonnullFieldValue;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -376,6 +382,51 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 				releaseScheduler.complete(null);
 			}
 			deactivation.await();
+		}
+	}
+
+	/** Both async overloads report the updater failure even when closing its stream triggers a refused go-live. */
+	@ParameterizedTest(name = "returns stage = {0}")
+	@ValueSource(booleans = {false, true})
+	@DisplayName("Returns the updater failure when stream cleanup triggers a refused go-live")
+	void shouldReturnUpdaterFailureWhenStreamCloseTriggersRefusedGoLive(boolean returnsStage) {
+		addMiddleReflection();
+		final Catalog catalog = (Catalog) this.evita.getCatalogInstanceOrThrowException(TEST_CATALOG);
+		final IllegalStateException updaterFailure = new IllegalStateException("Updater failed");
+		final AtomicReference<Stream<ChangeCatalogCapture>> history = new AtomicReference<>();
+		final AtomicReference<InvalidSchemaMutationException> goLiveRefusal = new AtomicReference<>();
+		final Consumer<EvitaSessionContract> updater = session -> {
+			history.set(session.getMutationsHistoryForward(
+				ChangeCatalogCaptureRequest.builder().sinceVersion(1L).build()
+			).onClose(() -> {
+				final InvalidSchemaMutationException refusal =
+					assertRefusesChain(session::goLiveAndClose, "alpha.outer", "beta.middle", "alpha.plain");
+				goLiveRefusal.set(refusal);
+				throw refusal;
+			}));
+			addOuterReflection(session);
+			throw updaterFailure;
+		};
+		try {
+			final CompletionStage<?> outcome = assertDoesNotThrow(() -> returnsStage ?
+				this.evita.updateCatalogAsync(TEST_CATALOG, session -> {
+					updater.accept(session);
+					return null;
+				}, WAIT_FOR_CHANGES_VISIBLE) :
+				this.evita.updateCatalogAsync(TEST_CATALOG, updater, WAIT_FOR_CHANGES_VISIBLE)
+					.on(WAIT_FOR_CHANGES_VISIBLE)
+			);
+			final CompletionException reported = assertThrowsExactly(CompletionException.class, () ->
+				outcome.toCompletableFuture().copy()
+					.orTimeout(CONCURRENT_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS).join()
+			);
+			assertSame(updaterFailure, ExceptionUtils.getRootCause(reported));
+			final Throwable barrierCause =
+				assertThrowsExactly(CatalogUnpublishableException.class, catalog::assertPublishable).getCause();
+			assertSame(goLiveRefusal.get(), barrierCause);
+		} finally {
+			// The session tracks returned streams by weak reference.
+			Reference.reachabilityFence(history.get());
 		}
 	}
 

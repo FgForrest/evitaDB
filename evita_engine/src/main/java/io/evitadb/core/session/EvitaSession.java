@@ -2042,8 +2042,8 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 				closeReturnedStreams();
 				final GoLiveCloseFailure refusedGoLive = this.goLiveCloseFailure;
 				if (refusedGoLive != null) {
-					// A stream close attempted go-live and the catalog refused publication. Complete the same
-					// close progress for other callers, then report that refusal to the caller that initiated it.
+					// A stream close attempted go-live and the catalog refused publication. Settle the shared
+					// progress with the updater's failure when present, and report the refusal on a direct close.
 					this.goLiveCloseOwner = Thread.currentThread();
 					try {
 						this.commitProgress.setTerminationStage(commitBehavior);
@@ -2051,6 +2051,9 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 						failWarmUpClose(refusedGoLive.cause());
 					} finally {
 						this.goLiveCloseOwner = null;
+					}
+					if (this.logicFailure != null) {
+						return this.commitProgress;
 					}
 					throw switch (refusedGoLive.cause()) {
 						case Error error -> throw error;
