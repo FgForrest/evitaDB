@@ -50,6 +50,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import java.math.BigDecimal;
@@ -591,6 +595,79 @@ class ExistingReferencesBuilderTest extends AbstractBuilderTest {
 	@DisplayName("Removing references")
 	class RemovingReferencesTest {
 
+		/**
+		 * Removes a raw insert after editing a base row has initialized the reference bundle.
+		 *
+		 * @param strict whether schema evolution is disabled
+		 * @param removeAll whether to remove the entire reference name
+		 */
+		@ParameterizedTest
+		@CsvSource({"false, false", "true, false", "false, true", "true, true"})
+		@DisplayName("Removes a raw insert after editing another row")
+		void shouldRemoveRawInsertWhenAnotherRowWasEdited(boolean strict, boolean removeAll) {
+			final InternalEntitySchemaBuilder schemaBuilder = new InternalEntitySchemaBuilder(
+				CATALOG_SCHEMA, PRODUCT_SCHEMA
+			);
+			schemaBuilder.withReferenceToEntity(
+				STORE, STORE, Cardinality.ZERO_OR_MORE, ref -> ref.withAttribute(COUNTRY, String.class)
+			);
+			if (strict) {
+				schemaBuilder.verifySchemaStrictly();
+			}
+			final EntitySchemaContract schema = schemaBuilder.toInstance();
+			final InitialReferencesBuilder initial = new InitialReferencesBuilder(schema);
+			initial.setReference(STORE, 1, ref -> ref.setAttribute(COUNTRY, "CZ"));
+			final ExistingReferencesBuilder builder = createBuilder(schema, initial.build());
+			builder.mutateReference(new InsertReferenceMutation(new ReferenceKey(STORE, 3, -10)));
+
+			if (removeAll) {
+				builder.setReference(STORE, 1, ref -> ref.setAttribute(COUNTRY, "SK"));
+				builder.removeReferences(STORE);
+				assertTrue(builder.getReferences(STORE).isEmpty());
+			} else {
+				builder.updateReference(STORE, 1, ref -> ref.setAttribute(COUNTRY, "SK"));
+				builder.removeReference(STORE, 3);
+				assertEquals(1, builder.getReferences(STORE).size());
+				assertEquals("SK", builder.getReference(STORE, 1).orElseThrow().getAttribute(COUNTRY));
+			}
+			assertTrue(builder.buildChangeSet().noneMatch(InsertReferenceMutation.class::isInstance));
+		}
+
+		/**
+		 * Removes a row under the representative value registered before a raw attribute change.
+		 *
+		 * @param strict whether schema evolution is disabled
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Removes a raw-rekeyed duplicate after editing its sibling")
+		void shouldRemoveDuplicateWhenRawMutationChangedRepresentativeValue(boolean strict) {
+			final InternalEntitySchemaBuilder schemaBuilder = new InternalEntitySchemaBuilder(
+				CATALOG_SCHEMA, createSchemaWithReferences()
+			);
+			if (strict) {
+				schemaBuilder.verifySchemaStrictly();
+			}
+			final EntitySchemaContract schema = schemaBuilder.toInstance();
+			final ExistingReferencesBuilder builder = createBuilder(schema, createBaseReferences(schema));
+			final ReferenceKey removedKey = builder.getReferences(BRAND, 1).stream()
+				.filter(ref -> "CZ".equals(ref.getAttribute(COUNTRY))).findFirst().orElseThrow().getReferenceKey();
+
+			builder.mutateReference(new ReferenceAttributeMutation(
+				removedKey, new UpsertAttributeMutation(COUNTRY, "SK")
+			));
+			builder.updateReferences(
+				ref -> BRAND.equals(ref.getReferenceName()) && "DE".equals(ref.getAttribute(COUNTRY)),
+				ref -> ref.setAttribute(COUNTRY, "AT")
+			);
+			builder.removeReference(removedKey);
+
+			final List<ReferenceContract> remaining = builder.getReferences(BRAND, 1);
+			assertEquals(1, remaining.size());
+			assertEquals("AT", remaining.getFirst().getAttribute(COUNTRY));
+			assertTrue(builder.buildChangeSet().anyMatch(RemoveReferenceMutation.class::isInstance));
+		}
+
 		@Test
 		@DisplayName(
 			"should remove reference by name and id"
@@ -881,6 +958,27 @@ class ExistingReferencesBuilderTest extends AbstractBuilderTest {
 			assertSame(base, built);
 		}
 
+		/** A pending brand row follows the category and store rows until the builder groups it with its siblings. */
+		@Test
+		@DisplayName("should index all rows for a target when another reference separates its duplicates")
+		void shouldIndexAllRowsWhenDuplicateFollowsOtherReferences() {
+			final ExistingReferencesBuilder builder = createDefaultBuilder();
+			builder.setOrUpdateReference(
+				BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "AT")
+			);
+
+			final References built = builder.build();
+			final List<ReferenceContract> duplicates = built.getReferences(BRAND, 1);
+			assertEquals(3, duplicates.size());
+			assertEquals(
+				Set.of("CZ", "DE", "AT"),
+				duplicates.stream().map(it -> it.getAttribute(COUNTRY, String.class)).collect(Collectors.toSet())
+			);
+			for (final ReferenceContract row : duplicates) {
+				assertSame(row, built.getReference(row.getReferenceKey()).orElseThrow());
+			}
+		}
+
 		@Test
 		@DisplayName("should return new instance when changes exist")
 		void shouldReturnNewInstanceWhenChangesExist() {
@@ -929,6 +1027,60 @@ class ExistingReferencesBuilderTest extends AbstractBuilderTest {
 	@Nested
 	@DisplayName("Cardinality management")
 	class CardinalityManagementTest {
+
+		/**
+		 * Exercises the early cardinality check for a large set of distinct targets.
+		 */
+		@Test
+		@Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+		@DisplayName("should add 50,000 references when a strict schema allows many distinct targets")
+		void shouldAddManyReferencesWhenSchemaIsStrict() {
+			final EntitySchemaContract schema = new InternalEntitySchemaBuilder(CATALOG_SCHEMA, PRODUCT_SCHEMA)
+				.withReferenceToEntity(STORE, STORE, Cardinality.ZERO_OR_MORE, r -> {})
+				.verifySchemaStrictly()
+				.toInstance();
+			final InitialReferencesBuilder initial = new InitialReferencesBuilder(schema);
+			initial.setReference(STORE, 1);
+			final ExistingReferencesBuilder builder = createBuilder(schema, initial.build());
+
+			for (int target = 2; target <= 50_001; target++) {
+				builder.setReference(STORE, target);
+			}
+
+			assertEquals(50_000, builder.buildChangeSet().count());
+		}
+
+		@Test
+		@DisplayName("should widen only names whose final rows exceed the limit in a mixed batch")
+		void shouldCountEachNameIndependentlyWhenReplacingAndAddingRows() {
+			final EntitySchemaContract schema = new InternalEntitySchemaBuilder(CATALOG_SCHEMA, PRODUCT_SCHEMA)
+				.withReferenceToEntity(STORE, STORE, Cardinality.ZERO_OR_ONE)
+				.withReferenceToEntity(CATEGORY, CATEGORY, Cardinality.ZERO_OR_ONE)
+				.withReferenceToEntity(BRAND, BRAND, Cardinality.ZERO_OR_ONE)
+				.toInstance();
+			final InitialReferencesBuilder initial = new InitialReferencesBuilder(schema);
+			initial.setReference(STORE, 1);
+			initial.setReference(CATEGORY, 1);
+			final ExistingReferencesBuilder builder = createBuilder(schema, initial.build());
+
+			builder.setReference(STORE, 2);
+			builder.setReference(CATEGORY, 2);
+			builder.setReference(BRAND, 2);
+			builder.mutateReference(new RemoveReferenceMutation(CATEGORY, 1));
+
+			final Map<String, Cardinality> cardinalities = builder.buildChangeSet()
+				.filter(InsertReferenceMutation.class::isInstance)
+				.map(InsertReferenceMutation.class::cast)
+				.collect(Collectors.toMap(
+					insert -> insert.getReferenceKey().referenceName(), InsertReferenceMutation::getReferenceCardinality
+				));
+			assertEquals(
+				Map.of(
+					STORE, Cardinality.ZERO_OR_MORE, CATEGORY, Cardinality.ZERO_OR_ONE, BRAND, Cardinality.ZERO_OR_ONE
+				),
+				cardinalities
+			);
+		}
 
 		@Test
 		@DisplayName("should auto-promote cardinality when evolution allowed")
