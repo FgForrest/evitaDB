@@ -72,6 +72,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
@@ -82,10 +83,12 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -566,6 +569,162 @@ class EvitaClientEmbeddedParityTest implements EvitaTestSupport {
 	@DisplayName("Rollback on request")
 	@Tag(TRANSACTION)
 	class RollbackOnRequest {
+
+		/**
+		 * Verifies that a deep upsert is refused when an editor on its way belongs to a rolled back update.
+		 *
+		 * @param asynchronous whether to wait for the asynchronous update to roll back
+		 * @param server the running server
+		 * @param client the connected driver
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(DATA_SET)
+		@DisplayName("Refuses a deep upsert after a catalog update rolls back")
+		void shouldRefuseDeepUpsertWhenUpdateRollsBack(
+			boolean asynchronous, @Nonnull EvitaServer server, @Nonnull EvitaClient client
+		) {
+			assertSameBehaviour(server, client, (evita, catalog) -> {
+				final AtomicReference<ProductEditor> saved = new AtomicReference<>();
+				final Consumer<EvitaSessionContract> write = session -> {
+					final ProductEditor product = session.createNewEntity(ProductEditor.class);
+					product.setNewBrand(brand -> {
+						brand.setCode("brand");
+						if (asynchronous) {
+							brand.upsertVia(session);
+						}
+					});
+					saved.set(product);
+					if (asynchronous) {
+						session.setRollbackOnly();
+					} else {
+						product.upsertDeeplyVia(session);
+						throw new IllegalStateException();
+					}
+				};
+				if (asynchronous) {
+					assertThrows(CompletionException.class, () -> evita.updateCatalogAsync(catalog, write)
+						.onChangesVisible().toCompletableFuture().orTimeout(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+						.join());
+				} else {
+					assertThrows(IllegalStateException.class, () -> evita.updateCatalog(catalog, write));
+				}
+				evita.updateCatalog(catalog, session -> {
+					final ProductEditor product = saved.get();
+					assertThrows(EvitaInvalidUsageException.class, () -> product.upsertDeeplyVia(session));
+					product.setCode("retry");
+					assertEquals("retry", product.getCode());
+					assertEquals(0, session.getEntityCollectionSize(ENTITY_PRODUCT));
+					assertEquals(0, session.getEntityCollectionSize(ENTITY_BRAND));
+				});
+			});
+		}
+
+		/**
+		 * Verifies that neither a rollback nor a dry run leaves a reusable editor behind.
+		 *
+		 * @param behavior the commit milestone requested at close
+		 * @param server the running server
+		 * @param client the connected driver
+		 */
+		@ParameterizedTest
+		@EnumSource(CommitBehavior.class)
+		@UseDataSet(DATA_SET)
+		@DisplayName("Refuses editors from rollback and dry-run sessions at each close milestone")
+		void shouldRefuseEditorWhenCloseNowRollsBack(
+			@Nonnull CommitBehavior behavior, @Nonnull EvitaServer server, @Nonnull EvitaClient client
+		) {
+			for (final boolean dryRun : List.of(false, true)) {
+				assertSameBehaviour(server, client, (evita, catalog) -> {
+					final EvitaSessionContract session = dryRun ?
+						evita.createSession(new SessionTraits(
+							catalog, behavior, SessionFlags.READ_WRITE, SessionFlags.DRY_RUN
+						)) :
+						evita.createReadWriteSession(catalog);
+					final BrandEditor brand = session.createNewEntity(BrandEditor.class).setCode("brand");
+					brand.upsertVia(session);
+					if (!dryRun) {
+						session.setRollbackOnly();
+					}
+					assertThrows(CompletionException.class, () -> session.closeNow(behavior).toCompletableFuture()
+						.orTimeout(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS).join());
+					evita.updateCatalog(catalog, retry -> {
+						assertThrows(EvitaInvalidUsageException.class, () -> brand.upsertVia(retry));
+					});
+				});
+			}
+		}
+
+		/**
+		 * Verifies that an unchanged upsert has no effect on a committed editor's reuse.
+		 *
+		 * @param server the running server
+		 * @param client the connected driver
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("Reuses a committed editor after an unchanged upsert rolls back")
+		void shouldReuseEditorWhenUnchangedUpsertRollsBack(
+			@Nonnull EvitaServer server, @Nonnull EvitaClient client
+		) {
+			assertSameBehaviour(server, client, (evita, catalog) -> {
+				final BrandEditor editor = evita.updateCatalog(catalog, session -> {
+					final BrandEditor brand = session.createNewEntity(BrandEditor.class).setCode("first");
+					brand.upsertVia(session);
+					return brand;
+				});
+				final EvitaSessionContract rollback = evita.createReadWriteSession(catalog);
+				rollback.createNewEntity(BrandEditor.class).setCode("discarded").upsertVia(rollback);
+				final int id = editor.upsertVia(rollback).getPrimaryKeyOrThrowException();
+				rollback.setRollbackOnly();
+				assertThrows(CompletionException.class, () -> rollback.closeNow(CommitBehavior.WAIT_FOR_CHANGES_VISIBLE)
+					.toCompletableFuture().orTimeout(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS).join());
+				evita.updateCatalog(catalog, session -> {
+					editor.setCode("second").upsertVia(session);
+				});
+				evita.queryCatalog(catalog, session -> {
+					assertEquals("second", session.getEntity(Brand.class, id, attributeContentAll())
+						.orElseThrow().getCode());
+				});
+			});
+		}
+
+		/**
+		 * Verifies that the retry after a conflict needs an editor of the current entity.
+		 *
+		 * @param server the running server
+		 * @param client the connected driver
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("Refuses the editor from a transaction that conflicts at close")
+		void shouldRefuseEditorWhenCommitConflicts(@Nonnull EvitaServer server, @Nonnull EvitaClient client) {
+			assertSameBehaviour(server, client, (evita, catalog) -> {
+				final int id = evita.updateCatalog(catalog, session -> {
+					return session.createNewEntity(ENTITY_BRAND).upsertVia(session).getPrimaryKeyOrThrowException();
+				});
+				final EvitaSessionContract second = evita.createReadWriteSession(catalog);
+				try {
+					final BrandEditor editor = second.getEntity(Brand.class, id, attributeContentAll())
+						.orElseThrow().openForWrite().setCode("second");
+					editor.upsertVia(second);
+					evita.updateCatalog(catalog, first -> {
+						first.getEntity(ENTITY_BRAND, id, attributeContentAll()).orElseThrow().openForWrite()
+							.setAttribute(ATTRIBUTE_CODE, "first").upsertVia(first);
+					});
+					assertThrows(RuntimeException.class, second::close);
+					evita.updateCatalog(catalog, session -> {
+						assertEquals("first", session.getEntity(Brand.class, id, attributeContentAll())
+							.orElseThrow().getCode());
+						assertThrows(EvitaInvalidUsageException.class, () -> editor.upsertVia(session));
+					});
+				} finally {
+					if (second.isActive()) {
+						second.close();
+					}
+				}
+			});
+		}
 
 		/**
 		 * A library called inside the update block decides by these flags whether it may still write.

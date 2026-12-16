@@ -42,6 +42,7 @@ import io.evitadb.api.requestResponse.data.structure.InitialEntityBuilder;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.ReflectionLookup;
@@ -60,6 +61,7 @@ import java.io.Serial;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -821,6 +823,32 @@ abstract class AbstractEntityProxyState implements
 	@Override
 	@Nonnull
 	public Stream<EntityBuilderWithCallback> getReferencedEntityBuildersWithCallback(@Nonnull Propagation propagation) {
+		return getReferencedEntityBuildersWithCallback(propagation, null);
+	}
+
+	/**
+	 * Lazily traverses descendants while retaining the ancestors of each branch.
+	 *
+	 * @param propagation the upsert propagation mode
+	 * @param ancestors the active path leading to this state, or null at the root
+	 * @return stream of builders in descendant-first order
+	 */
+	@Nonnull
+	private Stream<EntityBuilderWithCallback> getReferencedEntityBuildersWithCallback(
+		@Nonnull Propagation propagation, @Nullable UpsertPath ancestors
+	) {
+		for (UpsertPath ancestor = ancestors; ancestor != null; ancestor = ancestor.parent()) {
+			if (ancestor.state() == this) {
+				final List<String> entities = new ArrayList<>();
+				entities.add(getType() + "[" + getPrimaryKey() + "]");
+				for (UpsertPath edge = ancestors; edge != ancestor.parent(); edge = edge.parent()) {
+					entities.add(edge.state().getType() + "[" + edge.state().getPrimaryKey() + "]");
+				}
+				Collections.reverse(entities);
+				throw new EvitaInvalidUsageException("Cyclic entity dependency: " + String.join(" -> ", entities));
+			}
+		}
+		final UpsertPath path = new UpsertPath(this, ancestors);
 		// Link pending targets first so replacement can detach the old target before collecting its changes.
 		return this.generatedProxyObjects.entrySet().stream()
 			.filter(
@@ -835,7 +863,13 @@ abstract class AbstractEntityProxyState implements
 				it -> Stream.concat(
 					// we need first store the referenced entities of referenced entity (depth wise)
 					it.getValue().getSealedEntityProxies()
-						.flatMap(proxy -> proxy.getReferencedEntityBuildersWithCallback(propagation)),
+						.flatMap(proxy -> {
+							if (proxy instanceof ProxyStateAccessor accessor &&
+								accessor.getProxyState() instanceof AbstractEntityProxyState state) {
+								return state.getReferencedEntityBuildersWithCallback(propagation, path);
+							}
+							return proxy.getReferencedEntityBuildersWithCallback(propagation);
+						}),
 					// and then the referenced entity itself
 					it.getValue().getSealedEntityProxies()
 						.map(proxy -> proxy.getEntityBuilderWithCallback(propagation))
@@ -843,6 +877,15 @@ abstract class AbstractEntityProxyState implements
 						.map(Optional::get)
 				)
 			);
+	}
+
+	/**
+	 * One step on the active path through the editor graph.
+	 *
+	 * @param state the actual proxy state at this step
+	 * @param parent the previous step, or null for the starting editor
+	 */
+	private record UpsertPath(@Nonnull AbstractEntityProxyState state, @Nullable UpsertPath parent) {
 	}
 
 	/**

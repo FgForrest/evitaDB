@@ -23,6 +23,7 @@
 
 package io.evitadb.api.proxy.impl;
 
+import io.evitadb.api.proxy.EditorWriteOutcome;
 import io.evitadb.api.proxy.SealedEntityProxy;
 import io.evitadb.api.proxy.SealedEntityReferenceProxy;
 import io.evitadb.api.proxy.impl.ProxycianFactory.ProxyEntityCacheKey;
@@ -85,6 +86,9 @@ public class SealedEntityReferenceProxyState
 	 * Map of attribute types for the reference shared for all references of the same type.
 	 */
 	@Nonnull private final Map<String, AttributeSchemaContract> attributeTypes;
+
+	/** Outcome of the session that made the last write, null when nothing was stored in a transaction. */
+	@Nullable private transient EditorWriteOutcome writeOutcome;
 
 	public SealedEntityReferenceProxyState(
 		@Nonnull EntityContract entity,
@@ -150,8 +154,14 @@ public class SealedEntityReferenceProxyState
 	}
 
 	@Override
-	public void notifyBuilderUpserted(@Nonnull EntityReferenceContract entityReference) {
+	public void notifyBuilderUpserted(
+		@Nonnull EntityReferenceContract entityReference, @Nullable EditorWriteOutcome outcome
+	) {
 		if (this.referenceBuilder != null) {
+			// a write that carried no change of this reference says nothing about its earlier changes
+			if (this.referenceBuilder.hasChanges()) {
+				this.writeOutcome = outcome;
+			}
 			final ReferenceKey reassignedReferenceKey =
 				entityReference instanceof EntityReferenceWithAssignedPrimaryKeys erwapk ?
 					erwapk.findReferenceKeysWithReassignedPrimaryKey(this.referenceBuilder.getReferenceKey()) : null;
@@ -172,6 +182,15 @@ public class SealedEntityReferenceProxyState
 	@Override
 	public Optional<ReferenceBuilder> getReferenceBuilderIfPresent() {
 		return ofNullable(this.referenceBuilder);
+	}
+
+	@Nonnull
+	@Override
+	public Optional<ReferenceBuilder> getReferenceBuilderForUpsert() {
+		if (this.writeOutcome != null) {
+			this.writeOutcome.checkReusable();
+		}
+		return getReferenceBuilderIfPresent();
 	}
 
 	@Override

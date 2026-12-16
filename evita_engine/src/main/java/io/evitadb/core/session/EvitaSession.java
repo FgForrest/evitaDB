@@ -31,6 +31,7 @@ import io.evitadb.api.file.FileForFetch;
 import io.evitadb.api.observability.trace.RepresentsMutation;
 import io.evitadb.api.observability.trace.RepresentsQuery;
 import io.evitadb.api.observability.trace.Traced;
+import io.evitadb.api.proxy.EditorWriteOutcome;
 import io.evitadb.api.proxy.ProxyFactory;
 import io.evitadb.api.proxy.SealedEntityProxy;
 import io.evitadb.api.proxy.SealedEntityProxy.Propagation;
@@ -220,6 +221,11 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 * Object that tracks commit progress of the transaction.
 	 */
 	@Nonnull private final CommitProgressRecord commitProgress;
+
+	/**
+	 * Outcome shared with the custom contract editors that this session stored, null until the first one is stored.
+	 */
+	@Nullable private EditorWriteOutcome editorWriteOutcome;
 	/**
 	 * This future is created when closing sequence is initiated and is completed when the {@link #closedFuture} is
 	 * finally created.
@@ -396,7 +402,14 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		this.terminationCallback = terminationCallback;
 		this.commitProgress = new CommitProgressRecord(
 			(commitVersions, throwable) -> executeTerminationSteps(throwable, catalog)
-		);
+		) {
+			@Override
+			public void completeExceptionally(@Nonnull Throwable exception) {
+				// the client may react to the failure at once, so the editors must know about it first
+				discardEditorWrites();
+				super.completeExceptionally(exception);
+			}
+		};
 		this.catalogConsumerControl = catalogConsumerControl;
 		// when the transaction is controlled by an external client (e.g. the gRPC driver), pin the base nesting level
 		// to 1 so that every individual operation runs as a nested call — a recoverable per-operation failure is then
@@ -1097,7 +1110,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			return sealedEntityProxy.getEntityBuilderWithCallback(Propagation.SHALLOW)
 				.map(entityBuilderWithCallback -> {
 					final EntityReferenceContract entityReference = upsertEntity(entityBuilderWithCallback.builder());
-					entityBuilderWithCallback.entityUpserted(entityReference);
+					entityBuilderWithCallback.entityUpserted(entityReference, getEditorWriteOutcome());
 					return entityReference;
 				})
 				.orElseGet(() -> {
@@ -1137,6 +1150,28 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		}
 	}
 
+	/**
+	 * Returns the outcome to hand over to a custom contract editor that this session has just stored.
+	 *
+	 * @return the outcome shared by all writes of this session, or null in warm-up, where writes are never rolled back
+	 */
+	@Nullable
+	private EditorWriteOutcome getEditorWriteOutcome() {
+		if (this.editorWriteOutcome == null && this.catalog.getCatalogState() == CatalogState.ALIVE) {
+			this.editorWriteOutcome = new EditorWriteOutcome();
+		}
+		return this.editorWriteOutcome;
+	}
+
+	/**
+	 * Tells the custom contract editors stored by this session that their changes are lost.
+	 */
+	private void discardEditorWrites() {
+		if (this.editorWriteOutcome != null) {
+			this.editorWriteOutcome.discard();
+		}
+	}
+
 	@Interruptible
 	@Traced
 	@RepresentsMutation
@@ -1149,12 +1184,12 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 					sealedEntityReferenceProxy.getReferencedEntityBuildersWithCallback(Propagation.DEEP)
 						.map(entityBuilderWithCallback -> {
 							final EntityReferenceContract entityReference = upsertEntity(entityBuilderWithCallback.builder());
-							entityBuilderWithCallback.entityUpserted(entityReference);
+							entityBuilderWithCallback.entityUpserted(entityReference, getEditorWriteOutcome());
 							return entityReference;
 						}),
 					// The group upsert can initialize the reference builder and set the group on it.
 					Stream.of(sealedEntityReferenceProxy)
-						.flatMap(proxy -> proxy.getReferenceBuilderIfPresent().stream())
+						.flatMap(proxy -> proxy.getReferenceBuilderForUpsert().stream())
 						.map(it -> {
 								final EntityClassifier entityClassifier = sealedEntityReferenceProxy.getEntityClassifier();
 								final EntityUpsertMutation entityUpsertMutation = new EntityUpsertMutation(
@@ -1164,7 +1199,9 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 									it.buildChangeSet().collect(Collectors.toList())
 								);
 								final EntityReferenceContract entityReference = this.upsertEntity(entityUpsertMutation);
-								sealedEntityReferenceProxy.notifyBuilderUpserted(entityReference);
+								sealedEntityReferenceProxy.notifyBuilderUpserted(
+									entityReference, getEditorWriteOutcome()
+								);
 								return entityReference;
 							}
 						)
@@ -1180,7 +1217,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 				)
 				.map(entityBuilderWithCallback -> {
 					final EntityReferenceContract entityReference = upsertEntity(entityBuilderWithCallback.builder());
-					entityBuilderWithCallback.entityUpserted(entityReference);
+					entityBuilderWithCallback.entityUpserted(entityReference, getEditorWriteOutcome());
 					return entityReference;
 				})
 				.toList();
@@ -1989,6 +2026,9 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 				// flush changes if we're not in transactional mode
 				final Transaction transaction = this.transactionAccessor.get();
 				this.commitProgress.setTerminationStage(commitBehavior);
+				if (isDryRun()) {
+					discardEditorWrites();
+				}
 
 				if (this.catalog.getCatalogState() == CatalogState.WARMING_UP) {
 					if (transaction != null) {
