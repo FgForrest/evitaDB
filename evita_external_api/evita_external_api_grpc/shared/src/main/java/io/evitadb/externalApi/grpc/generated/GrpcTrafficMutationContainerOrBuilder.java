@@ -60,7 +60,8 @@ public interface GrpcTrafficMutationContainerOrBuilder extends
 
   /**
    * <pre>
-   * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
+   * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+   * collection creation, renaming and removal, and supported changes to existing global attributes.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -69,7 +70,8 @@ public interface GrpcTrafficMutationContainerOrBuilder extends
   boolean hasSchemaMutation();
   /**
    * <pre>
-   * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
+   * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+   * collection creation, renaming and removal, and supported changes to existing global attributes.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -78,7 +80,8 @@ public interface GrpcTrafficMutationContainerOrBuilder extends
   io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation getSchemaMutation();
   /**
    * <pre>
-   * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
+   * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+   * collection creation, renaming and removal, and supported changes to existing global attributes.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -87,7 +90,8 @@ public interface GrpcTrafficMutationContainerOrBuilder extends
 
   /**
    * <pre>
-   * Any other catalog schema mutation operation.
+   * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+   * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
@@ -96,7 +100,8 @@ public interface GrpcTrafficMutationContainerOrBuilder extends
   boolean hasCatalogSchemaMutation();
   /**
    * <pre>
-   * Any other catalog schema mutation operation.
+   * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+   * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
@@ -105,7 +110,8 @@ public interface GrpcTrafficMutationContainerOrBuilder extends
   io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation getCatalogSchemaMutation();
   /**
    * <pre>
-   * Any other catalog schema mutation operation.
+   * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+   * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>

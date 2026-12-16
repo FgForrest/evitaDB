@@ -156,7 +156,8 @@ private static final long serialVersionUID = 0L;
   public static final int SCHEMAMUTATION_FIELD_NUMBER = 2;
   /**
    * <pre>
-   * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
+   * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+   * collection creation, renaming and removal, and supported changes to existing global attributes.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -168,7 +169,8 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
+   * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+   * collection creation, renaming and removal, and supported changes to existing global attributes.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -183,7 +185,8 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
+   * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+   * collection creation, renaming and removal, and supported changes to existing global attributes.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -199,7 +202,8 @@ private static final long serialVersionUID = 0L;
   public static final int CATALOGSCHEMAMUTATION_FIELD_NUMBER = 3;
   /**
    * <pre>
-   * Any other catalog schema mutation operation.
+   * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+   * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
@@ -211,7 +215,8 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Any other catalog schema mutation operation.
+   * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+   * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
@@ -226,7 +231,8 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Any other catalog schema mutation operation.
+   * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+   * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
@@ -863,7 +869,8 @@ private static final long serialVersionUID = 0L;
         io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation, io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation.Builder, io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutationOrBuilder> schemaMutationBuilder_;
     /**
      * <pre>
-     * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
+     * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+     * collection creation, renaming and removal, and supported changes to existing global attributes.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -875,7 +882,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
+     * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+     * collection creation, renaming and removal, and supported changes to existing global attributes.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -897,7 +905,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
+     * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+     * collection creation, renaming and removal, and supported changes to existing global attributes.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -917,7 +926,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
+     * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+     * collection creation, renaming and removal, and supported changes to existing global attributes.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -935,7 +945,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
+     * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+     * collection creation, renaming and removal, and supported changes to existing global attributes.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -962,7 +973,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
+     * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+     * collection creation, renaming and removal, and supported changes to existing global attributes.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -985,7 +997,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
+     * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+     * collection creation, renaming and removal, and supported changes to existing global attributes.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -995,7 +1008,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
+     * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+     * collection creation, renaming and removal, and supported changes to existing global attributes.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -1013,7 +1027,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The entity schema mutation operation, including the creation, renaming and removal of an entity collection.
+     * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+     * collection creation, renaming and removal, and supported changes to existing global attributes.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -1041,7 +1056,8 @@ private static final long serialVersionUID = 0L;
         io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation, io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.Builder, io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutationOrBuilder> catalogSchemaMutationBuilder_;
     /**
      * <pre>
-     * Any other catalog schema mutation operation.
+     * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+     * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
@@ -1053,7 +1069,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Any other catalog schema mutation operation.
+     * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+     * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
@@ -1075,7 +1092,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Any other catalog schema mutation operation.
+     * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+     * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
@@ -1095,7 +1113,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Any other catalog schema mutation operation.
+     * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+     * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
@@ -1113,7 +1132,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Any other catalog schema mutation operation.
+     * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+     * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
@@ -1140,7 +1160,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Any other catalog schema mutation operation.
+     * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+     * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
@@ -1163,7 +1184,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Any other catalog schema mutation operation.
+     * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+     * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
@@ -1173,7 +1195,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Any other catalog schema mutation operation.
+     * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+     * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
@@ -1191,7 +1214,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Any other catalog schema mutation operation.
+     * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+     * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>

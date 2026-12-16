@@ -40,6 +40,7 @@ import io.evitadb.api.query.parser.DefaultQueryParser;
 import io.evitadb.api.query.require.AttributeContent;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
+import io.evitadb.api.requestResponse.schema.mutation.attribute.ModifyAttributeSchemaDescriptionMutation;
 import io.evitadb.api.requestResponse.trafficRecording.TrafficRecording;
 import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingCaptureRequest;
 import io.evitadb.core.Evita;
@@ -329,7 +330,7 @@ class EvitaTrafficRecordingServiceHistoryTest implements EvitaTestSupport {
 	class Contents {
 
 		/**
-		 * Records catalog-wide settings, a global attribute and collection lifecycle operations.
+		 * Records catalog settings, global attribute creation and changes, and collection lifecycle operations.
 		 */
 		@Test
 		@DisplayName("should return every recorded schema mutation of the catalog with its body")
@@ -343,6 +344,9 @@ class EvitaTrafficRecordingServiceHistoryTest implements EvitaTestSupport {
 					.verifyCatalogSchemaStrictly()
 					.withConflictResolution(new ConflictResolution(ConflictPolicy.CATALOG))
 					.withAttribute("manufacturer", String.class));
+				session.updateCatalogSchema(
+					new ModifyAttributeSchemaDescriptionMutation("manufacturer", "Product manufacturer")
+				);
 				session.defineEntitySchema("Accessory").updateVia(session);
 				assertTrue(session.renameCollection("Accessory", "Component"));
 				assertTrue(session.deleteCollection("Component"));
@@ -377,6 +381,7 @@ class EvitaTrafficRecordingServiceHistoryTest implements EvitaTestSupport {
 			assertEquals(
 				Set.of(
 					GrpcEntitySchemaMutation.MutationCase.CREATEENTITYSCHEMAMUTATION,
+					GrpcEntitySchemaMutation.MutationCase.MODIFYATTRIBUTESCHEMADESCRIPTIONMUTATION,
 					GrpcEntitySchemaMutation.MutationCase.MODIFYENTITYSCHEMANAMEMUTATION,
 					GrpcEntitySchemaMutation.MutationCase.REMOVEENTITYSCHEMAMUTATION
 				),
@@ -385,6 +390,14 @@ class EvitaTrafficRecordingServiceHistoryTest implements EvitaTestSupport {
 					.map(body -> body.getSchemaMutation().getMutationCase())
 					.collect(Collectors.toSet())
 			);
+			final GrpcModifyAttributeSchemaDescriptionMutation globalAttributeDescription = bodies.stream()
+				.map(GrpcTrafficMutationContainer::getSchemaMutation)
+				.filter(GrpcEntitySchemaMutation::hasModifyAttributeSchemaDescriptionMutation)
+				.map(GrpcEntitySchemaMutation::getModifyAttributeSchemaDescriptionMutation)
+				.findFirst()
+				.orElseThrow();
+			assertEquals("manufacturer", globalAttributeDescription.getName());
+			assertEquals("Product manufacturer", globalAttributeDescription.getDescription().getValue());
 		}
 
 		@Test
