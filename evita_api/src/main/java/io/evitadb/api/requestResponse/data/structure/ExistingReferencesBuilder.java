@@ -151,6 +151,7 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 	 *                          the current state of mutations. This list may be modified
 	 *                          by the method, with elements added, replaced, or removed
 	 *                          based on the logic provided.
+	 * @param storedGroup       Whether the stored reference has a group, so that its removal has to be kept.
 	 * @param newMutation       A {@link ReferenceMutation} object representing the new mutation
 	 *                          to be added to the existing change set. The new mutation
 	 *                          is evaluated relative to the existing list to determine
@@ -158,6 +159,7 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 	 */
 	private static void upsertModification(
 		@Nonnull List<ReferenceMutation<?>> existingChangeSet,
+		boolean storedGroup,
 		@Nonnull ReferenceMutation<?> newMutation
 	) {
 		boolean addNewMutation = true;
@@ -176,7 +178,7 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 					it.remove();
 				} else if (newMutation instanceof RemoveReferenceGroupMutation) {
 					it.remove();
-					addNewMutation = false;
+					addNewMutation = storedGroup;
 				}
 			} else if (existingMutation instanceof RemoveReferenceGroupMutation) {
 				if (newMutation instanceof SetReferenceGroupMutation || newMutation instanceof RemoveReferenceGroupMutation) {
@@ -700,7 +702,12 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 		}
 		for (ReferenceContract reference : getReferences()) {
 			if (filter.test(reference)) {
-				final ExistingReferenceBuilder builder = openReference(reference);
+				final ExistingReferenceBuilder builder = new ExistingReferenceBuilder(
+					reference,
+					this.entitySchema,
+					getReferenceBundleForUpdate(reference.getReferenceName(), 8)
+						.getAttributeTypes()
+				);
 				whichIs.accept(builder);
 				addOrReplaceReferenceMutations(builder, true);
 			}
@@ -874,7 +881,12 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 					.getAttributeTypes()
 			);
 		} else {
-			referenceBuilder = openReference(selectedReference);
+			referenceBuilder = new ExistingReferenceBuilder(
+				selectedReference,
+				schema,
+				getReferenceBundleForUpdate(referenceName, 8)
+					.getAttributeTypes()
+			);
 		}
 		whichIs.accept(referenceBuilder);
 		addOrReplaceReferenceMutations(referenceBuilder, true);
@@ -1442,9 +1454,11 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 		final List<ReferenceMutation<?>> priorMutationsSnapshot = changeSet.isEmpty()
 			? List.of()
 			: List.copyOf(changeSet);
+		final ReferenceContract refInBase = existingReferenceOpt.filter(Droppable::exists).orElse(null);
+		final boolean storedGroup = refInBase != null && refInBase.getGroup().filter(Droppable::exists).isPresent();
 		final HandOver handOver;
 		if (referenceBuilder instanceof ExistingReferenceBuilder existingBuilder) {
-			handOver = existingBuilder.prepareHandOver(changeSet, this);
+			handOver = existingBuilder.prepareHandOver(changeSet, refInBase, this);
 			if (handOver.newMutations().isEmpty() && changeSet.size() == priorMutationsSnapshot.size()) {
 				// nothing new and nothing to take back, the reference may even have been removed in the meantime
 				if (referenceMutationsIndex.isEmpty()) {
@@ -1452,10 +1466,11 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 				}
 				return;
 			}
-			handOver.newMutations().forEach(mutation -> upsertModification(changeSet, mutation));
+			handOver.newMutations().forEach(mutation -> upsertModification(changeSet, storedGroup, mutation));
 		} else {
 			handOver = null;
-			referenceBuilder.buildChangeSet().forEach(mutation -> upsertModification(changeSet, mutation));
+			referenceBuilder.buildChangeSet()
+				.forEach(mutation -> upsertModification(changeSet, storedGroup, mutation));
 		}
 
 		final BuilderReferenceBundle referenceBundle = getReferenceBundleForUpdate(
@@ -1477,7 +1492,6 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 				ref.getReferenceKey()
 			))
 		);
-		final ReferenceContract refInBase = existingReferenceOpt.filter(Droppable::exists).orElse(null);
 		final List<ReferenceMutation<?>> effectiveChanges;
 		if (refInBase != null && this.removedReferences != null &&
 			this.removedReferences.remove(new FullyComparableReferenceKey(referenceKey))) {
@@ -1707,7 +1721,6 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 			this.baseReferences.getReferenceWithoutSchemaCheck(referenceKey);
 		final Map<Integer, List<ReferenceMutation<?>>> pending = this.referenceMutations == null ?
 			null : this.referenceMutations.get(referenceKey);
-		existingReference.ifPresent(it -> assignMutationsWithoutInternalId(it.getReferenceKey(), pending));
 		final boolean storedReferenceKept = existingReference
 			.filter(it -> isStoredReferenceKept(it, pending))
 			.isPresent();
@@ -1730,20 +1743,23 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 		} else if (storedReferenceKept) {
 			// the stored row is used directly, because its attributes may not have been fetched
 			referenceBuilder = new ExistingReferenceBuilder(
-				existingReference.get(), entitySchema,
-				pending == null ?
-					List.of() :
-					pending.getOrDefault(existingReference.get().getReferenceKey().internalPrimaryKey(), List.of()),
+				existingReference.get(), entitySchema, getMutationsOfStoredReference(existingReference.get(), pending),
 				getReferenceBundleForUpdate(referenceName, 8).getAttributeTypes()
 			);
 		} else if (addedReference != null) {
-			referenceBuilder = openReference(addedReference);
+			referenceBuilder = new ExistingReferenceBuilder(
+				addedReference, entitySchema, getReferenceBundleForUpdate(referenceName, 8).getAttributeTypes()
+			);
 		} else {
 			// no action happens - reference does not exist
 			return this;
 		}
 
 		ofNullable(whichIs).ifPresent(it -> it.accept(referenceBuilder));
+		if (pending != null && existingReference.filter(it -> !it.getReferenceKey().isUnknownReference()).isPresent()) {
+			// the builder has taken over the mutations that name only the target, or it replaces them
+			pending.remove(0);
+		}
 		if (editMode == ReferenceEditMode.RESET) {
 			if (existingReference.isPresent() && addedReference != null) {
 				// the stored row was removed and another one was added in its place, the new content replaces both
@@ -1756,24 +1772,35 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 	}
 
 	/**
-	 * Moves the pending mutations that name only the target to the stored row they belong to. Otherwise the next edit
-	 * of the row would miss them or hand them over for the second time.
+	 * Returns the pending mutations of a stored row, including those that name only its target.
 	 *
-	 * @param storedKey the complete key of the only stored row of the target
+	 * @param storedReference the only stored row of the target
 	 * @param pending the pending mutations of the target by internal id, or `null`
+	 * @return the pending mutations of the row
+	 * @throws ReferenceAllowsDuplicatesException when there are mutations of both kinds, their order is not known
 	 */
-	private static void assignMutationsWithoutInternalId(
-		@Nonnull ReferenceKey storedKey,
+	@Nonnull
+	private List<ReferenceMutation<?>> getMutationsOfStoredReference(
+		@Nonnull ReferenceContract storedReference,
 		@Nullable Map<Integer, List<ReferenceMutation<?>>> pending
 	) {
-		final List<ReferenceMutation<?>> unassigned = pending == null || storedKey.isUnknownReference() ?
-			null : pending.get(0);
-		if (unassigned != null && !addsOrRemovesReference(unassigned)) {
-			pending.remove(0);
-			final List<ReferenceMutation<?>> assigned = new ArrayList<>(unassigned);
-			assigned.addAll(pending.getOrDefault(storedKey.internalPrimaryKey(), List.of()));
-			pending.put(storedKey.internalPrimaryKey(), assigned);
+		if (pending == null) {
+			return List.of();
 		}
+		final ReferenceKey storedKey = storedReference.getReferenceKey();
+		final List<ReferenceMutation<?>> mutations = pending.getOrDefault(storedKey.internalPrimaryKey(), List.of());
+		final List<ReferenceMutation<?>> mutationsOfTarget = storedKey.isUnknownReference() ?
+			List.of() : pending.getOrDefault(0, List.of());
+		if (mutationsOfTarget.isEmpty()) {
+			return mutations;
+		}
+		Assert.isTrue(
+			mutations.isEmpty(),
+			() -> new ReferenceAllowsDuplicatesException(
+				storedKey.referenceName(), this.entitySchema, Operation.WRITE
+			)
+		);
+		return mutationsOfTarget;
 	}
 
 	/**
@@ -1865,29 +1892,6 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 			}
 		}
 		return addedReference;
-	}
-
-	/**
-	 * Opens a row for another edit. A stored row with pending mutations is opened in its stored state together with
-	 * these mutations, so the result describes the difference from the stored row. A row added by this builder is
-	 * opened in its current state.
-	 *
-	 * @param currentReference the row with its pending mutations applied
-	 * @return the builder of the row
-	 */
-	@Nonnull
-	private ExistingReferenceBuilder openReference(@Nonnull ReferenceContract currentReference) {
-		final ReferenceKey key = currentReference.getReferenceKey();
-		final List<ReferenceMutation<?>> pending = ofNullable(this.referenceMutations)
-			.map(it -> it.get(key))
-			.map(it -> it.get(key.internalPrimaryKey()))
-			.orElseGet(List::of);
-		final ReferenceContract stored = pending.isEmpty() || addsOrRemovesReference(pending) ? null :
-			this.baseReferences.getReferenceWithoutSchemaCheck(key).filter(Droppable::exists).orElse(null);
-		return new ExistingReferenceBuilder(
-			stored == null ? currentReference : stored, this.entitySchema, stored == null ? List.of() : pending,
-			getReferenceBundleForUpdate(key.referenceName(), 8).getAttributeTypes()
-		);
 	}
 
 	/**

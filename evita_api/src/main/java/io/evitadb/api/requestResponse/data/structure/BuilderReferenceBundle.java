@@ -391,11 +391,8 @@ class BuilderReferenceBundle {
 			);
 		}
 		this.internalPkToRepRefKeys.put(internalPk, newRRK);
-		final Integer removedPk = this.repRefKeysToInternalPk.remove(currentRRK);
-		Assert.isPremiseValid(
-			removedPk == null || removedPk == internalPk,
-			() -> "Inconsistent internal structure!"
-		);
+		// another reference may share the old key until its own values are changed
+		removeRepresentativeOwner(currentRRK, internalPk);
 	}
 
 	/**

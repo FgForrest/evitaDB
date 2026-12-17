@@ -558,6 +558,28 @@ class InitialReferencesBuilderTest extends AbstractBuilderTest {
 			assertTrue(builder.getReferences(BRAND, 1).isEmpty());
 		}
 
+		/** Two rows share a representative value for a moment, then a mutation gives one of them another value. */
+		@Test
+		@DisplayName("Keeps both duplicates when a temporary collision is resolved by a mutation")
+		void shouldKeepBothDuplicatesWhenMutationResolvesTemporaryCollision() {
+			final InitialReferencesBuilder builder = new InitialReferencesBuilder(createSchemaWithReferences());
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "CZ"));
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "DE"));
+			final ReferenceKey firstKey = builder.getReferences(BRAND, 1).iterator().next().getReferenceKey();
+
+			builder.updateReferences(
+				ref -> "CZ".equals(ref.getAttribute(COUNTRY, String.class)), ref -> ref.setAttribute(COUNTRY, "DE")
+			);
+			builder.mutateReference(new ReferenceAttributeMutation(
+				firstKey, new UpsertAttributeMutation(COUNTRY, "AT")
+			));
+
+			assertEquals(List.of("AT", "DE"), builder.getReferences(BRAND, 1).stream()
+				.map(ref -> ref.getAttribute(COUNTRY, String.class)).sorted().toList());
+			builder.removeReferences(BRAND, 1);
+			assertTrue(builder.getReferences(BRAND, 1).isEmpty());
+		}
+
 		/** A key of a row that is already gone must not address the row that is left for the same target. */
 		@Test
 		@DisplayName("Refuses the key of a removed duplicate and keeps the remaining one")

@@ -24,6 +24,7 @@
 package io.evitadb.api.requestResponse.data.structure;
 
 import io.evitadb.api.requestResponse.data.AttributesContract;
+import io.evitadb.api.requestResponse.data.Droppable;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.ReferenceEditor.ReferenceBuilder;
 import io.evitadb.api.requestResponse.data.ReferencesEditor.ReferencesBuilder;
@@ -31,6 +32,7 @@ import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.mutation.LocalMutation;
 import io.evitadb.api.requestResponse.data.mutation.attribute.ApplyDeltaAttributeMutation;
 import io.evitadb.api.requestResponse.data.mutation.attribute.AttributeMutation;
+import io.evitadb.api.requestResponse.data.mutation.attribute.RemoveAttributeMutation;
 import io.evitadb.api.requestResponse.data.mutation.attribute.UpsertAttributeMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceAttributeMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
@@ -41,6 +43,7 @@ import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
+import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import lombok.Getter;
 import lombok.experimental.Delegate;
@@ -405,21 +408,28 @@ public class ExistingReferenceBuilder implements ReferenceBuilder, Serializable 
 	 * Takes the previous contribution of this builder out of the pending mutations of its reference and returns
 	 * the mutations that shall join them instead. The contribution is recognized by identity: when another edit of the
 	 * same reference has replaced a contributed mutation, it stays replaced until this builder writes the value again.
+	 * A value that this builder has set back to the one it was opened with is written again, unless it is the stored
+	 * one. The earlier edit that made it has already been replaced by the contribution.
 	 *
 	 * The hand-over has no effect on this builder until {@link #completeHandOver(HandOver, ReferencesBuilder)}.
 	 *
 	 * @param pendingMutations the pending mutations of the reference, the previous contribution is removed from them
+	 * @param storedReference the reference in its stored state, or `null` when it is not stored yet
 	 * @param recipient the builder that owns the pending mutations
 	 * @return the prepared hand-over
 	 */
 	@Nonnull
 	HandOver prepareHandOver(
 		@Nonnull List<ReferenceMutation<?>> pendingMutations,
+		@Nullable ReferenceContract storedReference,
 		@Nonnull ReferencesBuilder recipient
 	) {
 		final Map<LocalMutation<?, ?>, LocalMutation<?, ?>> replacedContributions = new IdentityHashMap<>();
+		final List<LocalMutation<?, ?>> takenBack = new ArrayList<>(this.contributedMutations.size());
 		for (final LocalMutation<?, ?> contributed : this.contributedMutations) {
-			if (!removeSameInstance(pendingMutations, contributed) && this.contributedTo == recipient) {
+			if (removeSameInstance(pendingMutations, contributed)) {
+				takenBack.add(contributed);
+			} else if (this.contributedTo == recipient) {
 				replacedContributions.put(getWrittenMutation(contributed), contributed);
 			}
 		}
@@ -428,15 +438,95 @@ public class ExistingReferenceBuilder implements ReferenceBuilder, Serializable 
 		final List<LocalMutation<?, ?>> contribution = new ArrayList<>();
 		for (final ReferenceMutation<?> mutation : buildChangeSet().toList()) {
 			final LocalMutation<?, ?> replaced = replacedContributions.get(getWrittenMutation(mutation));
+			takenBack.removeIf(it -> writesSameValue(it, mutation));
 			if (replaced == null) {
-				final ReferenceMutation<?> newMutation = addedReference ? toAbsoluteMutation(mutation) : mutation;
+				final ReferenceMutation<?> newMutation =
+					addedReference || pendingMutations.stream().anyMatch(it -> writesSameValue(it, mutation)) ?
+						toAbsoluteMutation(mutation) : mutation;
 				newMutations.add(newMutation);
 				contribution.add(newMutation);
 			} else {
 				contribution.add(replaced);
 			}
 		}
+		for (final LocalMutation<?, ?> withdrawn : takenBack) {
+			final ReferenceMutation<?> restoring = createRestoringMutation(withdrawn, storedReference);
+			if (restoring != null) {
+				newMutations.add(restoring);
+				contribution.add(restoring);
+			}
+		}
 		return new HandOver(newMutations, contribution);
+	}
+
+	/**
+	 * Creates the mutation that brings back the value this builder was opened with after its own change was withdrawn.
+	 *
+	 * @param withdrawn the mutation this builder has taken back without a replacement
+	 * @param storedReference the reference in its stored state, or `null` when it is not stored yet
+	 * @return the mutation, or `null` when the value is the stored one
+	 */
+	@Nullable
+	private ReferenceMutation<?> createRestoringMutation(
+		@Nonnull LocalMutation<?, ?> withdrawn,
+		@Nullable ReferenceContract storedReference
+	) {
+		if (storedReference == this.baseReference) {
+			return null;
+		}
+		if (withdrawn instanceof ReferenceAttributeMutation attributeMutation) {
+			final AttributeKey attributeKey = attributeMutation.getAttributeMutation().getAttributeKey();
+			final Serializable openedValue = this.attributesBuilder.baseAttributes
+				.getAttributeValueWithoutSchemaCheck(attributeKey)
+				.filter(Droppable::exists).map(AttributeValue::value).orElse(null);
+			Serializable storedValue = null;
+			if (storedReference != null) {
+				for (final AttributeValue attributeValue : storedReference.getAttributeValues()) {
+					if (attributeValue.exists() && attributeValue.key().equals(attributeKey)) {
+						storedValue = attributeValue.value();
+					}
+				}
+			}
+			if (openedValue == null) {
+				return storedValue == null ?
+					null : new ReferenceAttributeMutation(getReferenceKey(), new RemoveAttributeMutation(attributeKey));
+			}
+			return storedValue != null && !EvitaDataTypes.storedValueDiffers(storedValue, openedValue) ?
+				null :
+				new ReferenceAttributeMutation(
+					getReferenceKey(), new UpsertAttributeMutation(attributeKey, openedValue)
+				);
+		}
+		final boolean openedGroup = this.baseReference.getGroup().filter(Droppable::exists).isPresent();
+		final boolean storedGroup = storedReference != null &&
+			storedReference.getGroup().filter(Droppable::exists).isPresent();
+		return storedGroup && !openedGroup ? new RemoveReferenceGroupMutation(getReferenceKey()) : null;
+	}
+
+	/**
+	 * Checks whether two mutations change the same attribute, or both change the group.
+	 *
+	 * @param first the first mutation
+	 * @param second the second mutation
+	 * @return whether the later one of them replaces the other
+	 */
+	private static boolean writesSameValue(@Nonnull LocalMutation<?, ?> first, @Nonnull LocalMutation<?, ?> second) {
+		if (first instanceof ReferenceAttributeMutation firstAttribute) {
+			return second instanceof ReferenceAttributeMutation secondAttribute &&
+				firstAttribute.getAttributeMutation().getAttributeKey()
+					.equals(secondAttribute.getAttributeMutation().getAttributeKey());
+		}
+		return isGroupMutation(first) && isGroupMutation(second);
+	}
+
+	/**
+	 * Checks whether a mutation changes the group of a reference.
+	 *
+	 * @param mutation the mutation to check
+	 * @return whether it sets or removes the group
+	 */
+	private static boolean isGroupMutation(@Nonnull LocalMutation<?, ?> mutation) {
+		return mutation instanceof SetReferenceGroupMutation || mutation instanceof RemoveReferenceGroupMutation;
 	}
 
 	/**

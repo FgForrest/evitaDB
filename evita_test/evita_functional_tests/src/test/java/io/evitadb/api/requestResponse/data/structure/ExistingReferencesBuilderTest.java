@@ -23,6 +23,7 @@
 
 package io.evitadb.api.requestResponse.data.structure;
 
+import io.evitadb.api.exception.InvalidDataTypeMutationException;
 import io.evitadb.api.exception.InvalidMutationException;
 import io.evitadb.api.exception.ReferenceAllowsDuplicatesException;
 import io.evitadb.api.exception.ReferenceCardinalityViolatedException;
@@ -552,8 +553,8 @@ class ExistingReferencesBuilderTest extends AbstractBuilderTest {
 				ref -> ref.setAttribute("priority", 0)
 			);
 
-			assertTrue(builder.getRawReferenceMutations().values().stream()
-				.flatMap(bucket -> bucket.values().stream()).allMatch(List::isEmpty));
+			assertPriority(0, builder);
+			assertEquals(0, builder.buildChangeSet().count());
 		}
 
 		/** Verifies that assigning the original group cancels the previous group assignment. */
@@ -721,15 +722,103 @@ class ExistingReferencesBuilderTest extends AbstractBuilderTest {
 			assertEquals(addedRows + 1, builder.getReferences(STORE, 1).size());
 		}
 
-		/** Mixes an edit of the row with a mutation that names only its target, then replaces the row. */
+		/** Two deltas of one attribute stay relative when a bulk update changes something else. */
 		@Test
-		@DisplayName("Replaces a row that has a pending mutation without an internal id")
-		void shouldReplaceRowWithPendingMutationWithoutInternalId() {
+		@DisplayName("Keeps pending deltas when a filtered update changes another attribute")
+		void shouldKeepPendingDeltasWhenFilteredUpdateChangesAnotherAttribute() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			final ReferenceKey key = builder.getReference(STORE, 1).orElseThrow().getReferenceKey();
+			builder.mutateReference(new ReferenceAttributeMutation(
+				key, new ApplyDeltaAttributeMutation<>("priority", 5)
+			));
+			builder.mutateReference(new ReferenceAttributeMutation(
+				key, new ApplyDeltaAttributeMutation<>("priority", 2)
+			));
+			builder.updateReferences(
+				Functions.alwaysTrue(), ref -> ref.setAttribute("label", Locale.ENGLISH, "edited")
+			);
+
+			assertPriority(7, builder);
+			assertEquals(
+				2,
+				builder.buildChangeSet()
+					.filter(it -> it instanceof ReferenceAttributeMutation ram &&
+						ram.getAttributeMutation() instanceof ApplyDeltaAttributeMutation<?>)
+					.count()
+			);
+		}
+
+		/** An editor opened on a pending value writes that value back after it was replaced by its own change. */
+		@Test
+		@DisplayName("Keeps a pending value that an editor changes and sets back")
+		void shouldKeepPendingValueWhenEditorSetsItBack() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			final ExistingReferenceBuilder first = new ExistingReferenceBuilder(
+				builder.getReference(STORE, 1).orElseThrow(), builder.getSchema(), new HashMap<>()
+			);
+			first.setAttribute("priority", 20).setAttribute("label", Locale.ENGLISH, "edited");
+			builder.addOrReplaceReferenceMutations(first, false);
+			final ExistingReferenceBuilder second = new ExistingReferenceBuilder(
+				builder.getReference(STORE, 1).orElseThrow(), builder.getSchema(), new HashMap<>()
+			);
+			second.setAttribute("priority", 30);
+			builder.addOrReplaceReferenceMutations(second, false);
+			second.setAttribute("priority", 20);
+			builder.addOrReplaceReferenceMutations(second, false);
+			builder.addOrReplaceReferenceMutations(first, false);
+
+			assertPriority(20, builder);
+			assertEquals(
+				"edited", builder.getReference(STORE, 1).orElseThrow().getAttribute("label", Locale.ENGLISH)
+			);
+		}
+
+		/** The consumer of a bulk update changes the same row through the builder itself. */
+		@Test
+		@DisplayName("Keeps the change made inside the consumer of a filtered update")
+		void shouldKeepChangeMadeInsideConsumerOfFilteredUpdate() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("priority", 1));
+			builder.updateReferences(Functions.alwaysTrue(), ref -> {
+				builder.updateReference(STORE, 1, nested -> nested.setAttribute("priority", 2));
+				ref.setAttribute("label", Locale.ENGLISH, "edited");
+			});
+
+			assertPriority(2, builder);
+		}
+
+		/** A refused edit must leave a pending mutation without an internal id as it was. */
+		@Test
+		@DisplayName("Keeps a pending mutation without an internal id when the next edit fails")
+		void shouldKeepMutationWithoutInternalIdWhenNextEditFails() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.mutateReference(new ReferenceAttributeMutation(
+				new ReferenceKey(STORE, 1), new UpsertAttributeMutation("priority", 3)
+			));
+			assertThrows(
+				InvalidDataTypeMutationException.class,
+				() -> builder.updateReference(STORE, 1, ref -> ref.setAttribute("priority", "wrong"))
+			);
+
+			assertEquals(1, builder.buildChangeSet().count());
+		}
+
+		/**
+		 * The order of an edit and of a mutation that names only the target is not known, so an update is refused.
+		 * Replacing the row needs neither of them.
+		 */
+		@Test
+		@DisplayName("Refuses to update but replaces a row with pending mutations of both kinds")
+		void shouldReplaceRowWithPendingMutationsOfBothKinds() {
 			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
 			builder.updateReference(STORE, 1, ref -> ref.setAttribute("label", Locale.ENGLISH, "edited"));
 			builder.mutateReference(new ReferenceAttributeMutation(
 				new ReferenceKey(STORE, 1), new UpsertAttributeMutation("priority", 3)
 			));
+			assertThrows(
+				ReferenceAllowsDuplicatesException.class,
+				() -> builder.updateReference(STORE, 1, ref -> ref.setGroup(20))
+			);
 			builder.setReference(STORE, 1, ref -> ref.setAttribute("priority", 7));
 
 			assertPriority(7, builder);
