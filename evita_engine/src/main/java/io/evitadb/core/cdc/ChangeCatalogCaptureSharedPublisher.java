@@ -585,6 +585,7 @@ public class ChangeCatalogCaptureSharedPublisher implements Flow.Publisher<Chang
 	 *
 	 * @param subscriber    the subscriber that will receive the change catalog captures
 	 * @param specification the WAL pointer and content specification indicating where to start capturing changes
+	 * @return the activated subscription
 	 * @throws InstanceTerminatedException if the publisher is closed
 	 */
 	@Nonnull
@@ -592,7 +593,7 @@ public class ChangeCatalogCaptureSharedPublisher implements Flow.Publisher<Chang
 		@Nonnull Subscriber<? super ChangeCatalogCapture> subscriber,
 		@Nonnull WalPointerWithContent specification
 	) {
-		return trySubscribe(subscriber, specification)
+		return trySubscribe(subscriber, specification, subscription -> {})
 			.orElseThrow(() -> new InstanceTerminatedException("CDC shared publisher"));
 	}
 
@@ -603,13 +604,15 @@ public class ChangeCatalogCaptureSharedPublisher implements Flow.Publisher<Chang
 	 *
 	 * @param subscriber    the subscriber that will receive the change catalog captures
 	 * @param specification the WAL pointer and content specification indicating where to start capturing changes
+	 * @param onRegistered receives the installed subscription outside the lock and before activation
 	 * @return the activated subscription, or an empty result when this publisher refused registration because it
 	 *         was retired before activation
 	 */
 	@Nonnull
 	Optional<DefaultChangeCaptureSubscription<ChangeCatalogCapture>> trySubscribe(
 		@Nonnull Subscriber<? super ChangeCatalogCapture> subscriber,
-		@Nonnull WalPointerWithContent specification
+		@Nonnull WalPointerWithContent specification,
+		@Nonnull Consumer<DefaultChangeCaptureSubscription<ChangeCatalogCapture>> onRegistered
 	) {
 		UUID subscriberId;
 		DefaultChangeCaptureSubscription<ChangeCatalogCapture> subscription;
@@ -672,11 +675,8 @@ public class ChangeCatalogCaptureSharedPublisher implements Flow.Publisher<Chang
 			this.lock.unlock();
 		}
 
-		// Hand the subscription to the subscriber only now that its entry is published - see
-		// DefaultChangeCaptureSubscription#activate(). Calling `onSubscribe` from the constructor ran subscriber
-		// code inside the `computeIfAbsent` above, so a throw escaped it with the version slot already
-		// incremented and no entry installed for the periodic sweep to ever find. A failed activation releases the
-		// registration through `unsubscribe` before it rethrows.
+		// Give the facade a chance to cancel before activation calls the subscriber.
+		onRegistered.accept(subscription);
 		subscription.activate();
 
 		final Catalog catalogAfterInsertion = this.currentCatalog.get();

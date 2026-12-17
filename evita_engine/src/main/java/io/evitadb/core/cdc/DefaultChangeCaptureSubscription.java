@@ -275,7 +275,8 @@ public class DefaultChangeCaptureSubscription<T extends ChangeCapture> implement
 	 * or made to wait. Once the callback returns, this method takes the delivery lock, enables delivery, drains WAL
 	 * captures for demand raised inside the callback, and only then flushes the pending host capture. Thus the host
 	 * capture cannot overtake an earlier WAL capture or overlap {@code onSubscribe}. If a terminal signal was
-	 * recorded, it replaces capture delivery. A failed callback releases the registration and suppresses signals.
+	 * recorded, it replaces capture delivery. A subscription cancelled before activation still receives
+	 * `onSubscribe`. Cancellation suppresses later signals. A failed callback releases the registration.
 	 */
 	void activate() {
 		try {

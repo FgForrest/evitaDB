@@ -65,6 +65,7 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -72,8 +73,10 @@ import java.util.concurrent.Flow.Subscriber;
 import java.util.concurrent.Flow.Subscription;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.IntSupplier;
 
 import static io.evitadb.test.TestTags.CDC;
 import static io.evitadb.test.TestTags.ENGINE;
@@ -346,7 +349,7 @@ class ChangeCapturePublisherTrimmingTest implements EvitaTestSupport {
 					final List<Long> versions = commitProducts(1, 5);
 					assertTrue(head.awaitUntil(items -> versionsOf(items).equals(versions), 30, TimeUnit.SECONDS));
 					assertTrue(ringBufferStatistic(shared::emitObservabilityEvents, "itemsPresent") > 0);
-				});
+				}, () -> commitProduct(6));
 				try {
 					assertTrue(parked.isFinished());
 					assertEquals(initialCount, shared.getSubscribersCount());
@@ -393,7 +396,9 @@ class ChangeCapturePublisherTrimmingTest implements EvitaTestSupport {
 						));
 					}
 					assertTrue(ringBufferStatistic(observer::emitChangeCaptureStatistics, "itemsPresent") > 0);
-				});
+				}, () -> ChangeCapturePublisherTrimmingTest.this.evita.defineCatalog(
+					ChangeCapturePublisherTrimmingTest.this.catalogName + "_after_close"
+				));
 				try {
 					assertTrue(parked.isFinished());
 					assertEquals(initialCount, observer.getSubscribersCount());
@@ -401,6 +406,93 @@ class ChangeCapturePublisherTrimmingTest implements EvitaTestSupport {
 					assertEquals(0, ringBufferStatistic(observer::emitChangeCaptureStatistics, "itemsPresent"));
 				} finally {
 					parked.cancel();
+				}
+			}
+		}
+
+		/** A delayed factory result can replace the cached publisher while a newer one has a live registration. */
+		@Test
+		@DisplayName("Releases the catalog registration when a retired publisher replaces the cached publisher")
+		void shouldReleaseCatalogRegistrationWhenRetiredPublisherReplacesCache() throws Exception {
+			startEvita(CATALOG_RECENT_EVENTS_CACHE_LIMIT, CATALOG_SUBSCRIBER_BUFFER_SIZE);
+			final CountDownLatch selected = new CountDownLatch(1);
+			final CountDownLatch returnRetired = new CountDownLatch(1);
+			final CountDownLatch cached = new CountDownLatch(1);
+			final CountDownLatch retry = new CountDownLatch(1);
+			final Catalog catalog = liveCatalog();
+			try (final ImmediateExecutorService executor = new ImmediateExecutorService();
+			     final ChangeCatalogCaptureSharedPublisher retired = new ChangeCatalogCaptureSharedPublisher(
+				     catalog, executor, CATALOG_RECENT_EVENTS_CACHE_LIMIT, CATALOG_SUBSCRIBER_BUFFER_SIZE,
+				     ChangeCatalogCriteriaBundle.CATCH_ALL, capture -> {}, publisher -> {}
+			     ) {
+				     @Override
+				     @Nonnull
+				     Catalog getCatalog() {
+					     cached.countDown();
+					     awaitGate(retry);
+					     return catalog;
+				     }
+			     }) {
+				final AtomicBoolean first = new AtomicBoolean(true);
+				final AtomicReference<ChangeCatalogCaptureSharedPublisher> lastSelected = new AtomicReference<>();
+				try (final ChangeCatalogCapturePublisher facade = new ChangeCatalogCapturePublisher(criteria -> {
+					if (first.getAndSet(false)) {
+						selected.countDown();
+						awaitGate(returnRetired);
+						return retired;
+					}
+					final ChangeCatalogCaptureSharedPublisher shared = registerProducts().getSharedPublisher();
+					lastSelected.set(shared);
+					return shared;
+				}, productRequest())) {
+					final AwaitableCaptureSubscriber<ChangeCatalogCapture> delayed =
+						new AwaitableCaptureSubscriber<>(0L);
+					final FutureTask<Void> registration = new FutureTask<>(() -> facade.subscribe(delayed), null);
+					Thread.ofVirtual().start(registration);
+					final ChangeCatalogCaptureSharedPublisher renewed;
+					try {
+						awaitGate(selected);
+						retired.checkSubscribersLeft();
+						facade.subscribe(new AwaitableCaptureSubscriber<>(0L));
+						renewed = facade.getSharedPublisher();
+						assertEquals(1, renewed.getSubscribersCount());
+						returnRetired.countDown();
+						awaitGate(cached);
+						facade.close();
+					} finally {
+						returnRetired.countDown();
+						retry.countDown();
+						registration.get(30, TimeUnit.SECONDS);
+					}
+					assertEquals(0, renewed.getSubscribersCount());
+					assertTrue(renewed.isClosed());
+					delayed.request(1);
+					assertEquals(0, lastSelected.get().getSubscribersCount());
+				}
+			}
+		}
+
+		/**
+		 * Confirms that closing a facade visits every registration even when subscriber cleanup throws.
+		 *
+		 * @param catalogCapture whether the subscriptions belong to a catalog
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Releases every facade registration when subscriber cleanup throws")
+		void shouldReleaseEveryFacadeRegistrationWhenSubscriberCleanupThrows(boolean catalogCapture) {
+			startEvita(CATALOG_RECENT_EVENTS_CACHE_LIMIT, CATALOG_SUBSCRIBER_BUFFER_SIZE);
+			if (catalogCapture) {
+				try (final ChangeCatalogCapturePublisher facade = registerProducts()) {
+					final ChangeCatalogCaptureSharedPublisher shared = facade.getSharedPublisher();
+					assertFacadeReleasesThrowingSubscribers(facade, shared::getSubscribersCount);
+				}
+			} else {
+				final Evita engine = ChangeCapturePublisherTrimmingTest.this.evita;
+				try (final ChangeCapturePublisher<ChangeSystemCapture> facade = engine.registerSystemChangeCapture(
+					new ChangeSystemCaptureRequest(null, null, null, ChangeCaptureContent.HEADER)
+				)) {
+					assertFacadeReleasesThrowingSubscribers(facade, engine.getChangeObserver()::getSubscribersCount);
 				}
 			}
 		}
@@ -471,7 +563,7 @@ class ChangeCapturePublisherTrimmingTest implements EvitaTestSupport {
 				final int count = 32;
 				// The shutdown walks the registrations in no particular order, so both kinds have to alternate.
 				for (int i = 0; i < count; i++) {
-					publisher.subscribe(new FailingToCloseSubscriber(i % 2 == 0));
+					publisher.subscribe(new FailingToCloseSubscriber<>(i % 2 == 0, i % 2 == 0));
 				}
 				assertEquals(count, observer.getSubscribersCount());
 				observer.close();
@@ -483,20 +575,22 @@ class ChangeCapturePublisherTrimmingTest implements EvitaTestSupport {
 	/**
 	 * Throws from {@link #close()}, which the release of its registration calls.
 	 *
-	 * @param failing whether the subscriber ends its subscription by an invalid request and then fails to close
+	 * @param invalidRequest whether to end the subscription with an invalid request
+	 * @param failing whether cleanup throws
+	 * @param <T> capture type accepted by the subscriber
 	 */
-	private record FailingToCloseSubscriber(boolean failing)
-		implements Subscriber<ChangeSystemCapture>, AutoCloseable {
+	private record FailingToCloseSubscriber<T extends ChangeCapture>(boolean invalidRequest, boolean failing)
+		implements Subscriber<T>, AutoCloseable {
 
 		@Override
 		public void onSubscribe(@Nonnull Subscription subscription) {
-			if (this.failing) {
+			if (this.invalidRequest) {
 				subscription.request(0);
 			}
 		}
 
 		@Override
-		public void onNext(@Nonnull ChangeSystemCapture capture) {
+		public void onNext(@Nonnull T capture) {
 			throw new AssertionError(capture);
 		}
 
@@ -517,11 +611,45 @@ class ChangeCapturePublisherTrimmingTest implements EvitaTestSupport {
 	}
 
 	/**
+	 * Waits for the other registration to reach its gate.
+	 *
+	 * @param gate registration gate to wait on
+	 */
+	private static void awaitGate(@Nonnull CountDownLatch gate) {
+		try {
+			assertTrue(gate.await(30, TimeUnit.SECONDS));
+		} catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			throw new AssertionError(ex);
+		}
+	}
+
+	/**
+	 * Registers two subscribers that fail during cleanup, so either cancellation order exercises both.
+	 *
+	 * @param facade facade under test
+	 * @param subscriberCount current number of shared registrations
+	 * @param <T> capture type accepted by the facade
+	 */
+	private static <T extends ChangeCapture> void assertFacadeReleasesThrowingSubscribers(
+		@Nonnull ChangeCapturePublisher<T> facade,
+		@Nonnull IntSupplier subscriberCount
+	) {
+		final int initialCount = subscriberCount.getAsInt();
+		facade.subscribe(new FailingToCloseSubscriber<>(false, true));
+		facade.subscribe(new FailingToCloseSubscriber<>(false, true));
+		assertEquals(initialCount + 2, subscriberCount.getAsInt());
+		facade.close();
+		assertEquals(initialCount, subscriberCount.getAsInt());
+	}
+
+	/**
 	 * Closes the facade while its subscription callback is active and calls close again after it returns.
 	 *
 	 * @param publisher facade under test
 	 * @param concurrent whether close runs on a separate thread
 	 * @param beforeClose operations that pin and observe captures before close
+	 * @param afterClose operation that publishes a matching change after close
 	 * @param <T> capture type accepted by the facade
 	 * @return the subscription whose registration should have been removed
 	 */
@@ -529,15 +657,18 @@ class ChangeCapturePublisherTrimmingTest implements EvitaTestSupport {
 	private static <T extends ChangeCapture> DefaultChangeCaptureSubscription<?> closeOnSubscribe(
 		@Nonnull ChangeCapturePublisher<T> publisher,
 		boolean concurrent,
-		@Nonnull Executable beforeClose
+		@Nonnull Executable beforeClose,
+		@Nonnull Executable afterClose
 	) {
 		final AtomicReference<Subscription> control = new AtomicReference<>();
+		final List<T> captures = new ArrayList<>();
 		publisher.subscribe(new Subscriber<>() {
 			@Override
 			public void onSubscribe(@Nonnull Subscription subscription) {
 				control.set(subscription);
 				try {
 					beforeClose.execute();
+					subscription.request(Long.MAX_VALUE);
 					if (concurrent) {
 						final FutureTask<Void> close = new FutureTask<>(publisher::close, null);
 						Thread.ofVirtual().start(close);
@@ -545,6 +676,7 @@ class ChangeCapturePublisherTrimmingTest implements EvitaTestSupport {
 					} else {
 						publisher.close();
 					}
+					afterClose.execute();
 				} catch (Throwable ex) {
 					throw new AssertionError(ex);
 				}
@@ -552,7 +684,7 @@ class ChangeCapturePublisherTrimmingTest implements EvitaTestSupport {
 
 			@Override
 			public void onNext(@Nonnull T capture) {
-				throw new AssertionError(capture);
+				captures.add(capture);
 			}
 
 			@Override
@@ -566,6 +698,7 @@ class ChangeCapturePublisherTrimmingTest implements EvitaTestSupport {
 			}
 		});
 		publisher.close();
+		assertEquals(0, captures.size(), "Captures delivered after facade closure");
 		return assertInstanceOf(DefaultChangeCaptureSubscription.class, control.get());
 	}
 

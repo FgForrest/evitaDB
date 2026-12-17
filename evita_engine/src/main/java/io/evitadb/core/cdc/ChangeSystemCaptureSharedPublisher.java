@@ -428,7 +428,8 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 			subscriber,
 			new WalPointerWithContent(version + 1, 0, ChangeCaptureContent.BODY),
 			event -> false,
-			capture -> true
+			capture -> true,
+			subscription -> {}
 		);
 	}
 
@@ -605,7 +606,7 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 	 * Subscribes to receive change catalog captures starting from the specified WAL pointer.
 	 * This method creates a new subscription with a unique ID and registers it in the subscribers map.
 	 *
-	 * @param subscriber        the subscriber that will receive the change catalog captures
+	 * @param subscriber        the subscriber receiving system captures
 	 * @param specification     the WAL pointer and content specification indicating where to start
 	 *                          capturing changes
 	 * @param hostEventFilter   the per-subscriber predicate deciding whether a given
@@ -617,6 +618,8 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 	 *                          being offered to the subscriber's queue. Used to honor an
 	 *                          HOST-only criteria selection (where no engine mutation
 	 *                          should land at the subscriber).
+	 * @param onRegistered      receives the installed subscription outside the lock and before activation
+	 * @return the activated subscription
 	 * @throws InstanceTerminatedException if the publisher is closed
 	 */
 	@Nonnull
@@ -624,7 +627,8 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 		@Nonnull Subscriber<? super ChangeSystemCapture> subscriber,
 		@Nonnull WalPointerWithContent specification,
 		@Nonnull Predicate<HostSystemEvent> hostEventFilter,
-		@Nonnull Predicate<ChangeSystemCapture> mutationFilter
+		@Nonnull Predicate<ChangeSystemCapture> mutationFilter,
+		@Nonnull Consumer<DefaultChangeCaptureSubscription<ChangeSystemCapture>> onRegistered
 	) {
 		assertActive();
 		UUID subscriberId;
@@ -688,12 +692,8 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 			this.lock.unlock();
 		}
 
-		// Hand the subscription to the subscriber only now that its entry is published - see
-		// DefaultChangeCaptureSubscription#activate(). Calling `onSubscribe` from the constructor ran subscriber
-		// code inside the `computeIfAbsent` above, so a throw escaped it with the version slot already
-		// incremented and both per-subscriber filters installed, yet no entry installed for the periodic sweep
-		// to ever find. A failed activation releases the registration through `unsubscribe` and closes the
-		// subscriber's transport before it rethrows.
+		// Give the facade a chance to cancel before activation calls the subscriber.
+		onRegistered.accept(subscription);
 		subscription.activate();
 
 		return subscription;
