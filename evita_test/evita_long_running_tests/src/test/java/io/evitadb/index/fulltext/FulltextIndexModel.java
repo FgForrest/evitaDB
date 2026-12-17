@@ -65,10 +65,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * ## What the oracle derives itself, and what it shares
  *
  * The expected postings, impacts and indexed entities are computed from the modelled VALUES, never read from an
- * index: every term with the entities whose value produced it, every impact from the term frequency, the value's
- * length and the field's pivot, and every entity whose value has a token. An asymmetry between adding and removing a
- * value, an impact left behind by a split, or a length that outlives its value shows up as a difference. The lengths
- * themselves are read only by the impacts normalized with them and by a flush, which the model does not drive.
+ * index. For each term, the expected impact is the maximum over the elements that produced it, computed from each
+ * element's term frequency and token-position count and the field's pivot. An entity is indexed if any element has
+ * a token. An asymmetry between adding and removing a value, an impact left behind by a split, or a length that
+ * outlives its value shows up as a difference.
  *
  * The oracle shares two pure functions with the implementation: the analyzer and
  * {@link FulltextIndex#computeImpact}. A defect inside one of them is invisible here, because both sides would be
@@ -77,7 +77,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * ## The steps
  *
  * - **Write a value**: the entity's current value of the field, if any, is removed and a new one is often indexed in
- *   its place. A value is one text, or an array of two or three elements indexed as one text. Some values consist of
+ *   its place. A value is one text or an array of two or three texts analyzed independently. Some values consist of
  *   stop words only and index nothing, which is a path of its own.
  * - **Register a field** on its first write, with a pivot drawn from several, so impacts differ between fields.
  * - **Retire a field**: its key stops resolving and its postings stay where they are. The next write to the key
@@ -245,7 +245,7 @@ public final class FulltextIndexModel {
 			final TreeSet<Integer> indexed = new TreeSet<>();
 			for (final Map.Entry<Integer, ModelValue> entry : field.values.entrySet()) {
 				final ModelValue value = entry.getValue();
-				if (value.length() == 0) {
+				if (value.analyzedElements().isEmpty()) {
 					// a value without tokens is indexed as nothing - no posting and no length
 					continue;
 				}
@@ -253,10 +253,12 @@ public final class FulltextIndexModel {
 				for (final String pair : value.surfacePairs()) {
 					surfaceCounts.merge(pair, 1L, Long::sum);
 				}
-				for (final Map.Entry<String, Integer> term : value.termFrequencies().entrySet()) {
-					postings.computeIfAbsent(term.getKey(), t -> new TreeMap<>()).put(
-						entry.getKey(), FulltextIndex.computeImpact(term.getValue(), value.length(), field.pivot)
-					);
+				for (final ModelElement element : value.analyzedElements()) {
+					for (final Map.Entry<String, Integer> term : element.termFrequencies().entrySet()) {
+						final int impact = FulltextIndex.computeImpact(term.getValue(), element.length(), field.pivot);
+						postings.computeIfAbsent(term.getKey(), t -> new TreeMap<>())
+							.merge(entry.getKey(), impact, Math::max);
+					}
 				}
 			}
 			for (final Map.Entry<String, TreeMap<Integer, Integer>> term : postings.entrySet()) {
@@ -480,17 +482,19 @@ public final class FulltextIndexModel {
 	}
 
 	/**
-	 * Analyzes a value the way the index does: the term frequencies and the positions of all elements are summed.
+	 * Collects term frequencies and token positions for each nonempty analyzed element and surface pairs for the
+	 * whole value.
 	 *
 	 * @param elements the elements of the value
 	 * @return the analyzed value
 	 */
 	@Nonnull
 	private ModelValue analyze(@Nonnull String[] elements) {
-		final Map<String, Integer> termFrequencies = CollectionUtils.createHashMap(16);
+		final List<ModelElement> analyzedElements = new ArrayList<>(elements.length);
 		final Set<String> surfacePairs = CollectionUtils.createHashSet(16);
-		final int[] length = new int[1];
 		for (final String element : elements) {
+			final Map<String, Integer> termFrequencies = CollectionUtils.createHashMap(16);
+			final int[] length = new int[1];
 			this.analyzer.indexSurface().analyzeIndexed(element, (term, folded, display, start, end, increment) -> {
 				termFrequencies.merge(term, 1, Integer::sum);
 				if (folded != null) {
@@ -500,8 +504,11 @@ public final class FulltextIndexModel {
 					length[0]++;
 				}
 			});
+			if (length[0] > 0) {
+				analyzedElements.add(new ModelElement(termFrequencies, length[0]));
+			}
 		}
-		return new ModelValue(elements, termFrequencies, surfacePairs, length[0]);
+		return new ModelValue(elements, analyzedElements, surfacePairs);
 	}
 
 	/**
@@ -638,15 +645,24 @@ public final class FulltextIndexModel {
 	/**
 	 * A modelled value with its analysis, computed once when the value is written.
 	 *
-	 * @param elements        the elements of the value
-	 * @param termFrequencies every distinct term with its frequency over all elements
-	 * @param surfacePairs distinct folded surface and stem pairs in the value
-	 * @param length          the number of positions over all elements, the length the index records
+	 * @param elements         the original elements of the value
+	 * @param analyzedElements the analysis of each element that produced tokens
+	 * @param surfacePairs     distinct folded surface and stem pairs across all elements
 	 */
 	private record ModelValue(
 		@Nonnull String[] elements,
+		@Nonnull List<ModelElement> analyzedElements,
+		@Nonnull Set<String> surfacePairs
+	) {}
+
+	/**
+	 * The counts used to compute impacts for one analyzed element.
+	 *
+	 * @param termFrequencies every distinct term with its frequency in this element
+	 * @param length          the number of token positions in this element
+	 */
+	private record ModelElement(
 		@Nonnull Map<String, Integer> termFrequencies,
-		@Nonnull Set<String> surfacePairs,
 		int length
 	) {}
 
