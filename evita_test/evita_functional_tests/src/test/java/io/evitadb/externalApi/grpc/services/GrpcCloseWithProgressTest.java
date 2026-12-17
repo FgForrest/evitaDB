@@ -27,6 +27,7 @@ import com.linecorp.armeria.common.ContextAwareEventLoop;
 import com.linecorp.armeria.common.HttpMethod;
 import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.server.ServiceRequestContext;
+import io.evitadb.api.CommitProgress;
 import io.evitadb.api.CommitProgress.CommitVersions;
 import io.evitadb.api.CommitProgressRecord;
 import io.evitadb.api.EvitaSessionContract;
@@ -57,7 +58,9 @@ import javax.annotation.Nullable;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -72,6 +75,7 @@ import static io.evitadb.test.TestTags.GRPC;
 import static io.evitadb.test.TestTags.SESSION;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Exercises the ordering of the close progress stream through gRPC dispatch and an event-loop transport.
@@ -110,6 +114,48 @@ class GrpcCloseWithProgressTest implements EvitaTestSupport {
 		}
 
 		/**
+		 * Reports the last phase while the write-ahead log phase is still open.
+		 *
+		 * @param directExecutor whether the request executor runs on the caller
+		 * @throws Exception if the request or transport does not complete
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("Delivers the log phase before the visibility phase that completes first")
+		void shouldSendProgressInOrderWhenVisibilityCompletesFirst(boolean directExecutor) throws Exception {
+			final CompletableFuture<CommitVersions> walAppended = new CompletableFuture<>();
+			final CompletableFuture<CommitVersions> completed = CompletableFuture.completedFuture(
+				new CommitVersions(1, 1)
+			);
+			assertEquals(
+				List.of("headers", CONFLICTS_RESOLVED, WAL_PERSISTED, CHANGES_VISIBLE, Status.Code.OK),
+				invokeClose(
+					directExecutor,
+					new CommitProgressRecord() {
+						@Nonnull
+						@Override
+						public CompletionStage<CommitVersions> onConflictResolved() {
+							return completed;
+						}
+
+						@Nonnull
+						@Override
+						public CompletionStage<CommitVersions> onWalAppended() {
+							return walAppended;
+						}
+
+						@Nonnull
+						@Override
+						public CompletionStage<CommitVersions> onChangesVisible() {
+							return completed;
+						}
+					},
+					() -> walAppended.complete(new CommitVersions(1, 1))
+				)
+			);
+		}
+
+		/**
 		 * Fails the remaining stages after conflict resolution has completed.
 		 *
 		 * @throws Exception if the request or transport does not complete
@@ -125,7 +171,7 @@ class GrpcCloseWithProgressTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Dispatches a close with both request contexts installed and drains the transport before reading its trace.
+	 * Closes a session whose commit completes or fails on another thread while the listeners are being registered.
 	 *
 	 * @param directExecutor whether the request executor runs on the caller
 	 * @param failure failure of the remaining stages, or null for a successful commit
@@ -134,20 +180,10 @@ class GrpcCloseWithProgressTest implements EvitaTestSupport {
 	 */
 	@Nonnull
 	private List<Object> invokeClose(boolean directExecutor, @Nullable RuntimeException failure) throws Exception {
-		final TestPaths paths = createTestPaths("grpc-close-progress");
-		final ServiceRequestContext ctx =
-			ServiceRequestContext.builder(HttpRequest.of(HttpMethod.POST, "/grpc")).build();
-		final ContextAwareEventLoop eventLoop = ctx.eventLoop();
-		final Metadata metadata = new Metadata();
-		try (
-			final Evita evita = new Evita(
-				newTestEvitaConfigurationBuilder(paths).build(), true, null, null, directExecutor
-			);
-			final ExecutorService committer = Executors.newSingleThreadExecutor()
-		) {
-			evita.defineCatalog(TEST_CATALOG);
-			try (final EvitaSessionContract session = evita.createReadOnlySession(TEST_CATALOG)) {
-				final CommitProgressRecord progress = new CommitProgressRecord() {
+		try (final ExecutorService committer = Executors.newSingleThreadExecutor()) {
+			return invokeClose(
+				directExecutor,
+				new CommitProgressRecord() {
 					@Nonnull
 					@Override
 					public CompletionStage<CommitVersions> onWalAppended() {
@@ -170,7 +206,37 @@ class GrpcCloseWithProgressTest implements EvitaTestSupport {
 						}
 						return super.onWalAppended();
 					}
-				};
+				},
+				null
+			);
+		}
+	}
+
+	/**
+	 * Dispatches a close with both request contexts installed and drains the transport before reading its trace.
+	 *
+	 * @param directExecutor whether the request executor runs on the caller
+	 * @param progress the progress of the commit returned by the closed session
+	 * @param afterFirstMessage completes the commit once the first phase has been sent, or null when it completes alone
+	 * @return the headers, phases, and terminal status observed by the transport, including rejected writes
+	 * @throws Exception if the request or transport does not complete
+	 */
+	@Nonnull
+	private List<Object> invokeClose(
+		boolean directExecutor, @Nonnull CommitProgress progress, @Nullable Runnable afterFirstMessage
+	) throws Exception {
+		final TestPaths paths = createTestPaths("grpc-close-progress");
+		final ServiceRequestContext ctx =
+			ServiceRequestContext.builder(HttpRequest.of(HttpMethod.POST, "/grpc")).build();
+		final ContextAwareEventLoop eventLoop = ctx.eventLoop();
+		final Metadata metadata = new Metadata();
+		try (
+			final Evita evita = new Evita(
+				newTestEvitaConfigurationBuilder(paths).build(), true, null, null, directExecutor
+			)
+		) {
+			evita.defineCatalog(TEST_CATALOG);
+			try (final EvitaSessionContract session = evita.createReadOnlySession(TEST_CATALOG)) {
 				final EvitaInternalSessionContract observedSession = (EvitaInternalSessionContract)
 					Proxy.newProxyInstance(
 						EvitaInternalSessionContract.class.getClassLoader(),
@@ -190,9 +256,13 @@ class GrpcCloseWithProgressTest implements EvitaTestSupport {
 					listener.onMessage(GrpcCloseWithProgressRequest.getDefaultInstance());
 					listener.onHalfClose();
 				}))).get(30, SECONDS);
-				if (!directExecutor) {
-					call.status.get(30, SECONDS);
+				if (afterFirstMessage != null) {
+					assertTrue(call.firstMessageSent.await(30, SECONDS));
+					// let the event loop send whatever else is queued by now
+					eventLoop.submit(() -> {}).get(30, SECONDS);
+					afterFirstMessage.run();
 				}
+				call.status.get(30, SECONDS);
 				return eventLoop.submit(() -> List.copyOf(call.events)).get(30, SECONDS);
 			}
 		} finally {
@@ -210,6 +280,7 @@ class GrpcCloseWithProgressTest implements EvitaTestSupport {
 
 		private final ContextAwareEventLoop eventLoop;
 		private final List<Object> events = new ArrayList<>();
+		private final CountDownLatch firstMessageSent = new CountDownLatch(1);
 		private boolean headersSent;
 
 		/**
@@ -244,6 +315,7 @@ class GrpcCloseWithProgressTest implements EvitaTestSupport {
 					throw new IllegalStateException("Cannot send message after close");
 				}
 				this.events.add(message.getFinishedPhase());
+				this.firstMessageSent.countDown();
 			});
 		}
 

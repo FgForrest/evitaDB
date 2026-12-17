@@ -129,6 +129,8 @@ import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -586,6 +588,36 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 		return Status.UNAUTHENTICATED
 			.withDescription("Your session is either not set or is not active.")
 			.asRuntimeException();
+	}
+
+	/**
+	 * Sends the outcome of a commit phase to the client after the message of the previous phase. The phases complete on
+	 * different threads, so a later one can be known first, and the message of the last one ends the stream.
+	 *
+	 * All messages go through the event loop of the call. A message sent directly could overtake one that is already
+	 * queued for the client.
+	 *
+	 * @param previousMessage  completed once the message of the previous phase has been sent or has failed
+	 * @param phaseResult      the outcome of the phase to report
+	 * @param phase            the phase to report
+	 * @param responseObserver the response observer through which the update is sent to the client
+	 * @param eventLoop        the event loop of the call
+	 * @return stage completed once the message of this phase has been sent or has failed
+	 */
+	@Nonnull
+	private static CompletionStage<CommitVersions> sendTransactionUpdateAfter(
+		@Nonnull CompletionStage<CommitVersions> previousMessage,
+		@Nonnull CompletionStage<CommitVersions> phaseResult,
+		@Nonnull CommitBehavior phase,
+		@Nonnull StreamObserver<GrpcCloseWithProgressResponse> responseObserver,
+		@Nonnull ContextAwareEventLoop eventLoop
+	) {
+		return previousMessage
+			.handle((result, throwable) -> null)
+			.thenCompose(ignored -> phaseResult)
+			.whenCompleteAsync(
+				(result, throwable) -> sendTransactionUpdate(responseObserver, result, throwable, phase), eventLoop
+			);
 	}
 
 	/**
@@ -1139,36 +1171,21 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						session.setRollbackOnly();
 					}
 					final CommitProgress commitProgress = session.closeNowWithProgress();
-					// Queue every progress callback on the same event loop so a message sent directly
-					// cannot overtake one already queued for the client.
-					commitProgress.onConflictResolved()
-						.whenCompleteAsync(
-							(result, throwable) -> sendTransactionUpdate(
-								responseObserver, result, throwable,
-								CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION
-							),
-							eventLoop
-						);
-					commitProgress.onWalAppended()
-						.whenCompleteAsync(
-							(result, throwable) -> sendTransactionUpdate(
-								responseObserver, result, throwable,
-								CommitBehavior.WAIT_FOR_WAL_PERSISTENCE
-							),
-							eventLoop
-						);
-					commitProgress.onChangesVisible()
-						.whenCompleteAsync(
-							(result, throwable) -> {
-								sendTransactionUpdate(
-									responseObserver, result, throwable,
-									CommitBehavior.WAIT_FOR_CHANGES_VISIBLE
-								);
-								// transaction reached the final phase, we can close the stream
-								responseObserver.onCompleted();
-							},
-							eventLoop
-						);
+					final CompletionStage<CommitVersions> conflictResolutionSent = sendTransactionUpdateAfter(
+						CompletableFuture.completedFuture(null), commitProgress.onConflictResolved(),
+						CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION, responseObserver, eventLoop
+					);
+					final CompletionStage<CommitVersions> walPersistenceSent = sendTransactionUpdateAfter(
+						conflictResolutionSent, commitProgress.onWalAppended(),
+						CommitBehavior.WAIT_FOR_WAL_PERSISTENCE, responseObserver, eventLoop
+					);
+					sendTransactionUpdateAfter(
+						walPersistenceSent, commitProgress.onChangesVisible(),
+						CommitBehavior.WAIT_FOR_CHANGES_VISIBLE, responseObserver, eventLoop
+					).whenCompleteAsync(
+						// transaction reached the final phase, we can close the stream
+						(result, throwable) -> responseObserver.onCompleted(), eventLoop
+					);
 				} else {
 					final Metadata metadata = METADATA.get();
 					final String sessionId = metadata
