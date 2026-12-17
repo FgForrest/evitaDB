@@ -138,7 +138,9 @@ class ChainIndexLoaderPagingRoundTripTest implements EvitaTestSupport {
 	 * The analyzer registry every load context carries. These manifests list no fulltext index, so it is never asked
 	 * for an analyzer and holds nothing that would need closing.
 	 */
-	private static final FulltextAnalyzerRegistry ANALYZER_REGISTRY = new FulltextAnalyzerRegistry(new AnalysisStepRegistry());
+	private static final FulltextAnalyzerRegistry ANALYZER_REGISTRY = new FulltextAnalyzerRegistry(
+		new AnalysisStepRegistry()
+	);
 	private static final String ENTITY_TYPE = "product";
 	private static final int ENTITY_INDEX_PK = 7;
 	private static final AttributeIndexKey CHAIN_KEY = new AttributeIndexKey(null, "order", null);

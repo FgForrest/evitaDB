@@ -893,7 +893,9 @@ class TextMatchesExpansionTest {
 			final TransformingWords provider = omitted
 				? new OmittedFragmentWords("synonym") : new TransformingWords("synonym");
 			withAnalyzer(provider, analyzer -> assertEquals(omitted ? 0 : 1,
-				FulltextSurfaceTestSupport.expand(analyzer, "car", "automobileshop", fragments(analyzer, "car")).size()));
+				FulltextSurfaceTestSupport.expand(
+					analyzer, "car", "automobileshop", fragments(analyzer, "car")
+				).size()));
 		}
 	}
 

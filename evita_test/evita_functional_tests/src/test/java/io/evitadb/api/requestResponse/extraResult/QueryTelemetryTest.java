@@ -324,7 +324,9 @@ class QueryTelemetryTest implements EvitaTestSupport {
 			)));
 			root.recordTextMatching(new TextMatchingExplanation(List.of()));
 			final String result = root.toString();
-			assertTrue(result.contains("\n   · metrics: ESTIMATED_CARDINALITY=6, ACTUAL_CARDINALITY=4, PREFETCHED=false"));
+			assertTrue(result.contains(
+				"\n   · metrics: ESTIMATED_CARDINALITY=6, ACTUAL_CARDINALITY=4, PREFETCHED=false"
+			));
 			assertTrue(result.contains("""
 
 				   · plan:

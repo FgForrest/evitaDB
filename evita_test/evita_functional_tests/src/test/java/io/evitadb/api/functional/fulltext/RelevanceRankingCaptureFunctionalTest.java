@@ -799,7 +799,8 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 					assertSame(segments[i], occurrence.segment());
 					assertSame(plan.getSorterOrigins().get(i).sorter(), occurrence.sorter());
 					assertSame(i < 2 ? first : second, plan.getSorterOrigins().get(i).origin());
-					final List<Sorter> embedded = readField(SegmentSorter.class, occurrence.sorter(), "embeddedSorters");
+					final List<Sorter> embedded =
+						readField(SegmentSorter.class, occurrence.sorter(), "embeddedSorters");
 					assertEquals(embedded.size(), occurrence.sorters().size());
 					for (int j = 0; j < embedded.size(); j++) {
 						assertSame(embedded.get(j), occurrence.sorters().get(j).sorter());
@@ -1176,7 +1177,8 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				final QueryPlanningContext context = rankingContext(evita, session, query, ACTIVE);
 				final IndexSelectionVisitor selection = new IndexSelectionVisitor(context);
 				selection.visit(query.getFilterBy());
-				assertEquals(2, selection.getTargetIndexes().stream().filter(TargetIndexes::isEligibleForSeparateQueryPlan)
+				assertEquals(2, selection.getTargetIndexes().stream()
+					.filter(TargetIndexes::isEligibleForSeparateQueryPlan)
 					.count());
 				final QueryPlan plan = QueryPlanner.planQuery(context);
 				final List<QueryExecutionContext> observed = new ArrayList<>();
@@ -1240,7 +1242,9 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 	}
 
 	/** Observes the execution context of each run through its real top-level sorters. */
-	private static void observeSegmentExecution(@Nonnull QueryPlan plan, @Nonnull List<QueryExecutionContext> observed) {
+	private static void observeSegmentExecution(
+		@Nonnull QueryPlan plan, @Nonnull List<QueryExecutionContext> observed
+	) {
 		writeField(QueryPlan.class, plan, "sorters", plan.getSorters().stream().map(
 			sorter -> (Sorter) (context, result, skipped) -> {
 				final QueryExecutionContext execution = context.queryContext();
@@ -2572,7 +2576,8 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				final OrderBy order = orderBy(shared, shared);
 				assertSame(order.getChildren()[0], order.getChildren()[1]);
 				final List<OrderingOccurrence> orderings = rankingPlan(evita, session, query(collection("Item"),
-					filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("quartz ")), order)).getOrderingOccurrences();
+					filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("quartz ")), order))
+					.getOrderingOccurrences();
 				assertEquals(2, orderings.size());
 				assertOrderingPosition(orderings, 0, null, 0);
 				assertOrderingPosition(orderings, 1, null, 1);
@@ -2678,12 +2683,17 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				final SegmentSorter bound = assertInstanceOf(SegmentSorter.class, root.getSorters().iterator().next());
 				assertEquals(1, predicateOf(bound).getTextMatchesOccurrences().occurrences().size());
 
-				final EntityCollection collection = (EntityCollection) evita.getCatalogInstanceOrThrowException(TEST_CATALOG)
+				final EntityCollection collection = (EntityCollection) evita.getCatalogInstanceOrThrowException(
+					TEST_CATALOG
+				)
 					.getCollectionForEntityOrThrowException("Item");
 				final Query nestedQuery = query(rootQuery.getCollection(), rootQuery.getFilterBy(),
-					orderBy(segments(segment(entityHaving(textMatches("quartz ")), orderBy(entityPrimaryKeyNatural(ASC))),
+					orderBy(segments(
+						segment(entityHaving(textMatches("quartz ")), orderBy(entityPrimaryKeyNatural(ASC))),
 						segment(orderBy(entityPrimaryKeyNatural(ASC))))));
-				final EvitaRequest request = new EvitaRequest(nestedQuery, OffsetDateTime.now(), EntityReference.class, null);
+				final EvitaRequest request = new EvitaRequest(
+					nestedQuery, OffsetDateTime.now(), EntityReference.class, null
+				);
 				final QueryPlanningContext nestedContext =
 					collection.createQueryContext(rootContext, request, rootContext.getEvitaSession());
 				final QueryPlan nested = QueryPlanner.planNestedQuery(nestedContext, () -> "nested segment ordering");
@@ -2692,7 +2702,9 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				assertSame(List.of(), nested.getSegmentOccurrences());
 				assertSame(List.of(), nested.getSorterOrigins());
 				assertNull(readField(QueryPlanningContext.class, nestedContext, "orderingOccurrenceEnumeration"));
-				final SegmentSorter unbound = assertInstanceOf(SegmentSorter.class, nested.getSorters().iterator().next());
+				final SegmentSorter unbound = assertInstanceOf(
+					SegmentSorter.class, nested.getSorters().iterator().next()
+				);
 				assertNotSame(predicateOf(bound), predicateOf(unbound));
 				assertSame(TextMatchesOccurrences.EMPTY, predicateOf(unbound).getTextMatchesOccurrences());
 			});
@@ -2743,7 +2755,9 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				final List<TextMatchesOccurrence> occurrences =
 					context.getOrderingOccurrenceEnumeration().getSegmentPredicateOccurrences(0).occurrences();
 				assertEquals(List.of(0, 1, 2), occurrences.stream().map(TextMatchesOccurrence::id).toList());
-				final SegmentSorter segment = assertInstanceOf(SegmentSorter.class, plan.getSorters().iterator().next());
+				final SegmentSorter segment = assertInstanceOf(
+					SegmentSorter.class, plan.getSorters().iterator().next()
+				);
 				final TextMatchesOccurrences bindings = predicateOf(segment).getTextMatchesOccurrences();
 				final NestedBinding pruned = assertInstanceOf(NestedBinding.class, bindings.bindings(0).getFirst());
 				assertTrue(FulltextScoreCombiner.findSources(pruned.formula()).isEmpty());
@@ -2816,7 +2830,9 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 						segment(orderBy(entityPrimaryKeyNatural(ASC)))))));
 				assertInstanceOf(NestedBinding.class, plan.getTextMatchesOccurrences().bindings(0).getFirst());
 				assertArrayEquals(new int[]{0, 2}, plan.getOrderingOccurrences().getFirst().slotOccurrenceIds()[0]);
-				assertArrayEquals(new int[]{0, 2, 3, 5}, plan.getOrderingOccurrences().getLast().slotOccurrenceIds()[0]);
+				assertArrayEquals(
+					new int[]{0, 2, 3, 5}, plan.getOrderingOccurrences().getLast().slotOccurrenceIds()[0]
+				);
 			});
 		}
 
@@ -2836,14 +2852,17 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 						and(textMatches("quartz "), entityPrimaryKeyInSet(104)), textMatches("quartz ")
 					)))), orderBy(relevanceText()));
 				final QueryPlan ordinary = QueryPlanner.planQuery(rankingContext(evita, session, query, null));
-				final OrderingOccurrence ordering = rankingPlan(evita, session, query).getOrderingOccurrences().getFirst();
+				final OrderingOccurrence ordering = rankingPlan(evita, session, query).getOrderingOccurrences()
+					.getFirst();
 				final FulltextScoreAccessor[] ordinaryAccessors = readField(
 					RelevanceTextSorter.class, ordinary.getSorters().iterator().next(), "accessors"
 				);
 				final int[] keys = {4};
 				final long[] expected = ordinaryAccessors[0].getFulltextScores(keys, ordering.weights()).composites();
 				assertTrue(expected[0] != 0);
-				assertArrayEquals(expected, ordering.accessors()[0].getFulltextScores(keys, ordering.weights()).composites());
+				assertArrayEquals(
+					expected, ordering.accessors()[0].getFulltextScores(keys, ordering.weights()).composites()
+				);
 				assertArrayEquals(new int[]{0, 1}, ordering.slotOccurrenceIds()[0]);
 			});
 		}
@@ -2861,7 +2880,9 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 			evita.queryCatalog(TEST_CATALOG, session -> {
 				final FilterConstraint target = referenceHaving("r", entityHaving(textMatches("quartz ")));
 				final QueryPlan plan = rankingPlan(evita, session, query(collection("ScopedMappedText"),
-					filterBy(scope(LIVE, ARCHIVED), entityLocaleEquals(Locale.ENGLISH), or(inScope(LIVE, target), target)),
+					filterBy(
+						scope(LIVE, ARCHIVED), entityLocaleEquals(Locale.ENGLISH), or(inScope(LIVE, target), target)
+					),
 					orderBy(inScope(ARCHIVED, relevanceText()), relevanceText())));
 				final List<OrderingOccurrence> orderings = plan.getOrderingOccurrences();
 				assertEquals(1, orderings.getFirst().accessors().length);
@@ -2883,7 +2904,9 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 			evita.queryCatalog(TEST_CATALOG, session -> {
 				final FilterConstraint target = referenceHaving("r", entityHaving(textMatches("quartz ")));
 				final Query query = query(collection("ScopedMappedText"),
-					filterBy(scope(LIVE, ARCHIVED), entityLocaleEquals(Locale.ENGLISH), or(target, inScope(LIVE, target))),
+					filterBy(
+						scope(LIVE, ARCHIVED), entityLocaleEquals(Locale.ENGLISH), or(target, inScope(LIVE, target))
+					),
 					orderBy(inScope(ARCHIVED, relevanceText()), relevanceText()));
 				final QueryPlan plan = rankingPlan(evita, session, query);
 				assertRankingDemandParity(evita, session, query);
@@ -2945,7 +2968,8 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				final QueryPlan plan = QueryPlanner.planQuery(rankingContext(evita, session, query, null));
 				assertInstanceOf(RelevanceTextSorter.class, plan.getSorters().iterator().next());
 				assertSame(TextMatchesOccurrences.EMPTY, plan.getTextMatchesOccurrences());
-				// the shape is the contract: ranking provenance travels beside an ordinary registration, never inside it
+				// the shape is the contract: ranking provenance travels beside an ordinary registration,
+				// never inside it
 				final Class<?> registration = Arrays.stream(FilterByVisitor.class.getDeclaredClasses())
 					.filter(type -> type.getSimpleName().equals("ReferencedFulltextScores")).findFirst().orElseThrow();
 				assertEquals(List.of("place", "scope", "accessor"),
@@ -2960,7 +2984,8 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 		@Tag(REFERENCE)
 		@DisplayName("Keeps the nested target result at its index and formula")
 		void shouldKeepNestedTargetResultFreeOfRankingProvenance() {
-			assertEquals(List.of("globalIndex", "filter"), Arrays.stream(GlobalIndexAndFormula.class.getRecordComponents())
+			assertEquals(List.of("globalIndex", "filter"),
+				Arrays.stream(GlobalIndexAndFormula.class.getRecordComponents())
 				.map(RecordComponent::getName).toList());
 		}
 
@@ -2993,7 +3018,8 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				final long rankedBuilds = target.getQueryCount() - beforeRanked;
 
 				final List<String> rankedSteps = stepPaths(rankedTelemetry);
-				assertEquals(1, rankedSteps.stream().filter(step -> step.endsWith(QueryPhase.PLANNING_NESTED_QUERY.name()))
+				assertEquals(1, rankedSteps.stream()
+					.filter(step -> step.endsWith(QueryPhase.PLANNING_NESTED_QUERY.name()))
 					.count(), rankedSteps::toString);
 				assertEquals(stepPaths(ordinaryTelemetry), rankedSteps);
 				assertEquals(1, ordinaryBuilds);
@@ -3020,8 +3046,12 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 						or(inScope(LIVE, referenceHaving("r", text)), inScope(ARCHIVED, referenceHaving("r", text)))),
 					orderBy(inScope(ARCHIVED, relevanceText()), relevanceText()));
 				final QueryPlanningContext context = rankingContext(evita, session, query, ACTIVE);
-				assertNotNull(context.getGlobalEntityIndexIfExists(LIVE).orElseThrow().getFulltextIndex(Locale.ENGLISH));
-				assertNull(context.getGlobalEntityIndexIfExists(ARCHIVED).orElseThrow().getFulltextIndex(Locale.ENGLISH));
+				assertNotNull(
+					context.getGlobalEntityIndexIfExists(LIVE).orElseThrow().getFulltextIndex(Locale.ENGLISH)
+				);
+				assertNull(
+					context.getGlobalEntityIndexIfExists(ARCHIVED).orElseThrow().getFulltextIndex(Locale.ENGLISH)
+				);
 				final QueryPlan plan = QueryPlanner.planQuery(context);
 				final TextMatchesOccurrences.ScopeBinding archived = assertInstanceOf(
 					TextMatchesOccurrences.ScopeBinding.class, plan.getTextMatchesOccurrences().bindings(1).getFirst()
@@ -3051,7 +3081,8 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 					referenceHaving("grouped", groupHaving(text)), referenceHaving("r", not(negated)));
 				final QueryPlan plan = rankingPlan(evita, session, query(collection("Item"),
 					filterBy(entityLocaleEquals(Locale.ENGLISH), choices), orderBy(relevanceText(), segments(
-						segment(entityHaving(choices), orderBy(relevanceText())), segment(orderBy(entityPrimaryKeyNatural(ASC)))
+						segment(entityHaving(choices), orderBy(relevanceText())),
+						segment(orderBy(entityPrimaryKeyNatural(ASC)))
 					))));
 				assertEquals(NEGATED, plan.getTextMatchesOccurrences().occurrences().get(3).role());
 				assertReferenceSlots(plan.getOrderingOccurrences().getFirst(), text, negated, false);
@@ -3071,14 +3102,22 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 		void shouldResolveNestedSlotWhenReferenceIsRewrittenBidirectionally(@Nonnull Evita evita) {
 			evita.queryCatalog(TEST_CATALOG, session -> {
 				final QueryPlan plan = rankingPlan(evita, session, query(collection("LinkedOwner"),
-					filterBy(entityLocaleEquals(Locale.ENGLISH), referenceHaving("linked", entityHaving(textMatches("amber ")))),
+					filterBy(
+						entityLocaleEquals(Locale.ENGLISH),
+						referenceHaving("linked", entityHaving(textMatches("amber ")))
+					),
 					orderBy(relevanceText())));
-				assertFalse(FormulaFinder.find(plan.getFilter(), ReferencedOwnerExistenceFormula.class, LookUp.DEEP).isEmpty());
+				assertFalse(
+					FormulaFinder.find(plan.getFilter(), ReferencedOwnerExistenceFormula.class, LookUp.DEEP).isEmpty()
+				);
 				final OrderingOccurrence ordering = plan.getOrderingOccurrences().getFirst();
 				assertEquals(1, ordering.slotKeys().length);
-				final ReferencedFulltextPlace key = assertInstanceOf(ReferencedFulltextPlace.class, ordering.slotKeys()[0]);
+				final ReferencedFulltextPlace key = assertInstanceOf(
+					ReferencedFulltextPlace.class, ordering.slotKeys()[0]
+				);
 				assertEquals("linked", key.referenceName());
-				assertEquals(plan.getTextMatchesOccurrences().occurrences().getFirst().route().getFirst().referenceName(),
+				assertEquals(plan.getTextMatchesOccurrences().occurrences().getFirst().route()
+					.getFirst().referenceName(),
 					key.referenceName());
 				assertArrayEquals(new int[]{0}, ordering.slotOccurrenceIds()[0]);
 			});
@@ -3168,7 +3207,9 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				final QueryPlanningContext context = rankingContext(evita, session, query, ACTIVE);
 				assertTrue(context.isFormulaSharingVerificationRequired());
 				final QueryPlan plan = QueryPlanner.planQuery(context);
-				final SegmentSorter segment = assertInstanceOf(SegmentSorter.class, plan.getSorters().iterator().next());
+				final SegmentSorter segment = assertInstanceOf(
+					SegmentSorter.class, plan.getSorters().iterator().next()
+				);
 				final ScoredFilterFormula bound = predicateOf(segment);
 				assertEquals(1, bound.getTextMatchesOccurrences().occurrences().size());
 				assertEquals(List.of(bound), scoredPredicatesInMemo(context));
@@ -3235,7 +3276,10 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 			evita.queryCatalog(TEST_CATALOG, session -> {
 				final Query query = query(collection("Scopes"),
 					filterBy(scope(LIVE, ARCHIVED), entityLocaleEquals(Locale.ENGLISH),
-						or(textMatches("quartz ", inAttribute("text")), textMatches("quartz ", inAssociatedData("text")))),
+						or(
+							textMatches("quartz ", inAttribute("text")),
+							textMatches("quartz ", inAssociatedData("text"))
+						)),
 					orderBy(relevanceText(associatedDataWeight("text", BigDecimal.valueOf(3)))), require(page(1, 2)));
 				final QueryPlan plan = rankingPlan(evita, session, query);
 				final List<SortInvocation> observed = new ArrayList<>();
@@ -3487,16 +3531,20 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 		void shouldCaptureOnlyTheExecutedPlanWhenAlternativesAreVerified(@Nonnull Evita evita) {
 			evita.queryCatalog(TEST_CATALOG, session -> {
 				final Query query = query(collection("LinkedOwner"), filterBy(entityLocaleEquals(Locale.ENGLISH),
-					textMatches("amber "), referenceHaving("linked", entityPrimaryKeyInSet(1)), entityPrimaryKeyBetween(1, 2)),
+					textMatches("amber "), referenceHaving("linked", entityPrimaryKeyInSet(1)),
+					entityPrimaryKeyBetween(1, 2)),
 					orderBy(relevanceText()),
 					require(page(1, 1), debug(VERIFY_ALTERNATIVE_INDEX_RESULTS, VERIFY_POSSIBLE_CACHING_TREES)));
 				final QueryPlanningContext context = rankingContext(evita, session, query, ACTIVE);
 				final IndexSelectionVisitor selection = new IndexSelectionVisitor(context);
 				selection.visit(query.getFilterBy());
-				assertEquals(2, selection.getTargetIndexes().stream().filter(TargetIndexes::isEligibleForSeparateQueryPlan)
+				assertEquals(2, selection.getTargetIndexes().stream()
+					.filter(TargetIndexes::isEligibleForSeparateQueryPlan)
 					.count());
 				final QueryPlan plan = QueryPlanner.planQuery(context);
-				assertFalse(FormulaFinder.find(plan.getFilter(), EntityPrimaryKeyRangeFormula.class, LookUp.DEEP).isEmpty());
+				assertFalse(
+					FormulaFinder.find(plan.getFilter(), EntityPrimaryKeyRangeFormula.class, LookUp.DEEP).isEmpty()
+				);
 				final List<SortInvocation> observed = new ArrayList<>();
 				probeRankingPlan(plan, observed);
 				plan.execute(RandomUtils.getFrozenRandom());
@@ -3508,8 +3556,10 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				final EvitaResponse<EntityReference> first = plan.execute();
 				final EvitaResponse<EntityReference> second = plan.execute();
 				assertEquals(2, observed.size());
-				final RankingCollector firstCapture = observed.getFirst().context().queryContext().getRankingCollector();
-				final RankingCollector secondCapture = observed.getLast().context().queryContext().getRankingCollector();
+				final RankingCollector firstCapture = observed.getFirst().context()
+					.queryContext().getRankingCollector();
+				final RankingCollector secondCapture = observed.getLast().context()
+					.queryContext().getRankingCollector();
 				assertNotSame(firstCapture, secondCapture);
 				assertEquals(1, firstCapture.getInvocations().size());
 				assertEquals(1, secondCapture.getInvocations().size());
@@ -4022,7 +4072,9 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 	) {
 		assertEquals(4, ordering.slotKeys().length);
 		for (int i = 0; i < ordering.slotKeys().length; i++) {
-			final ReferencedFulltextPlace place = assertInstanceOf(ReferencedFulltextPlace.class, ordering.slotKeys()[i]);
+			final ReferencedFulltextPlace place = assertInstanceOf(
+				ReferencedFulltextPlace.class, ordering.slotKeys()[i]
+			);
 			final int[] ids = ordering.slotOccurrenceIds()[i];
 			if (place.textKind() == ReferenceTextPlaceKind.DIRECT_REFERENCE_TEXT && negated.equals(place.origin())) {
 				assertEquals(0, ids.length);

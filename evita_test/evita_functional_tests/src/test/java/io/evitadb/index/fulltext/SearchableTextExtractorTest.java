@@ -449,9 +449,15 @@ class SearchableTextExtractorTest {
 			);
 			assertTrue(exception.getPrivateMessage().contains("`article`"), exception.getPrivateMessage());
 			assertTrue(exception.getPrivateMessage().contains("`product`"), exception.getPrivateMessage());
-			assertTrue(exception.getPrivateMessage().contains("$value.blocks.*[$.text]"), exception.getPrivateMessage());
+			assertTrue(
+				exception.getPrivateMessage().contains("$value.blocks.*[$.text]"),
+				exception.getPrivateMessage()
+			);
 			assertTrue(exception.getPrivateMessage().contains("java.lang.Long"), exception.getPrivateMessage());
-			assertThrows(ExpressionEvaluationException.class, () -> extract(ARTICLE, "$value.views", ExtractionMode.STRICT));
+			assertThrows(
+				ExpressionEvaluationException.class,
+				() -> extract(ARTICLE, "$value.views", ExtractionMode.STRICT)
+			);
 		}
 
 		/** Strict extraction wraps a shape failure with the field and expression details. */

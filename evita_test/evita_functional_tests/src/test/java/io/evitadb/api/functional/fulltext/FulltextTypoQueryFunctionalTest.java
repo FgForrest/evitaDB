@@ -342,7 +342,8 @@ class FulltextTypoQueryFunctionalTest implements EvitaTestSupport {
 		void shouldNormalizeGermanFragmentBeforeGuard() {
 			FulltextTypoQueryFunctionalTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
 				session.getCatalogSchema().openForWrite()
-					.withFulltextAnalyzer("german-lane", a -> a.words(lowercase(), germanStemming())).updateVia(session);
+					.withFulltextAnalyzer("german-lane", a -> a.words(lowercase(), germanStemming()))
+					.updateVia(session);
 				session.getEntitySchemaOrThrowException("product").openForWrite()
 					.withAttribute("title", String.class, a -> a.analyzer("german-lane")).updateVia(session);
 			});

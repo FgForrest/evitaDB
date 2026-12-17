@@ -50,7 +50,8 @@ import java.util.Set;
  */
 public record OrderingOccurrence(
 	int id, @Nonnull int[] positions, @Nullable Integer segment, @Nullable Set<Scope> scopes,
-	@Nonnull Map<Place, Float> weights, @Nullable FulltextScoringPolicy policy, @Nonnull FulltextScoreAccessor[] accessors,
+	@Nonnull Map<Place, Float> weights, @Nullable FulltextScoringPolicy policy,
+	@Nonnull FulltextScoreAccessor[] accessors,
 	@Nonnull Object[] slotKeys, @Nonnull int[][] slotOccurrenceIds
 ) {
 	/**
@@ -97,7 +98,8 @@ public record OrderingOccurrence(
 		return other instanceof OrderingOccurrence that && this.id == that.id &&
 			Arrays.equals(this.positions, that.positions) && Objects.equals(this.segment, that.segment) &&
 			Objects.equals(this.scopes, that.scopes) && this.weights.equals(that.weights) &&
-			Objects.equals(this.policy, that.policy) && this.accessors == that.accessors && this.slotKeys == that.slotKeys &&
+			Objects.equals(this.policy, that.policy) &&
+			this.accessors == that.accessors && this.slotKeys == that.slotKeys &&
 			this.slotOccurrenceIds == that.slotOccurrenceIds;
 	}
 

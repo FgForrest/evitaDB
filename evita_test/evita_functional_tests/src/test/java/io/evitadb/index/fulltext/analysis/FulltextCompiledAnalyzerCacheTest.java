@@ -99,9 +99,11 @@ class FulltextCompiledAnalyzerCacheTest {
 					final List<String> fromSplit = collectTerms(compiled.textSplitWord(), term.term()).stream()
 						.map(t -> t.term()).toList();
 					assertEquals(fromSurface, fromSplit, "A split term must pass the text phase exactly once");
-					assertEquals(collectTerms(compiled.surface(), term.surfaceForm()).stream().map(t -> t.term()).toList(),
+					assertEquals(
+						collectTerms(compiled.surface(), term.surfaceForm()).stream().map(t -> t.term()).toList(),
 						collectTerms(compiled.textSplitSurface(), term.term()).stream().map(t -> t.term()).toList());
-					assertEquals(collectTerms(compiled.fragment(), term.surfaceForm()).stream().map(t -> t.term()).toList(),
+					assertEquals(
+						collectTerms(compiled.fragment(), term.surfaceForm()).stream().map(t -> t.term()).toList(),
 						collectTerms(compiled.textSplitFragment(), term.term()).stream().map(t -> t.term()).toList());
 				}
 			}
@@ -232,7 +234,9 @@ class FulltextCompiledAnalyzerCacheTest {
 			final List<AnalysisStepFactory> providers = new ArrayList<>(ServiceLoader.load(AnalysisStepFactory.class)
 				.stream().map(ServiceLoader.Provider::get).toList());
 			providers.add(new BlockingWords(compiling, finish));
-			try (final FulltextAnalyzerRegistry cache = new FulltextAnalyzerRegistry(new AnalysisStepRegistry(providers));
+			try (final FulltextAnalyzerRegistry cache = new FulltextAnalyzerRegistry(
+				new AnalysisStepRegistry(providers)
+			);
 				 final java.util.concurrent.ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
 				final CompiledFulltextAnalyzer ready = cache.getCompiledAnalyzer(SCHEMA, "text", Locale.ENGLISH);
 				final java.util.concurrent.Future<?> blocked = executor.submit(() -> cache.getCompiledAnalyzer(

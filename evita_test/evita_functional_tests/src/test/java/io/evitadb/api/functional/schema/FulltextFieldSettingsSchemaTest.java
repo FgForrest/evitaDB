@@ -107,7 +107,9 @@ class FulltextFieldSettingsSchemaTest implements EvitaTestSupport {
 	}
 
 	@Test
-	@DisplayName("should keep the analyzer, the length pivot and the search weight of every kind of field across a restart")
+	@DisplayName(
+		"should keep the analyzer, the length pivot and the search weight of every kind of field across a restart"
+	)
 	void shouldKeepFieldSettingsAcrossRestart() {
 		this.evita.updateCatalog(
 			TEST_CATALOG,

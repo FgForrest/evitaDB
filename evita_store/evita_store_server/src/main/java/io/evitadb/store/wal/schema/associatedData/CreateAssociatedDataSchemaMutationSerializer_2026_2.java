@@ -41,7 +41,8 @@ import java.io.Serializable;
  * @deprecated the current format stores the searchable scopes and the text expression
  */
 @Deprecated(since = "2026.3", forRemoval = true)
-public class CreateAssociatedDataSchemaMutationSerializer_2026_2 extends Serializer<CreateAssociatedDataSchemaMutation> {
+public class CreateAssociatedDataSchemaMutationSerializer_2026_2
+	extends Serializer<CreateAssociatedDataSchemaMutation> {
 
 	@Override
 	public void write(Kryo kryo, Output output, CreateAssociatedDataSchemaMutation mutation) {
@@ -49,7 +50,10 @@ public class CreateAssociatedDataSchemaMutationSerializer_2026_2 extends Seriali
 	}
 
 	@Override
-	public CreateAssociatedDataSchemaMutation read(Kryo kryo, Input input, Class<? extends CreateAssociatedDataSchemaMutation> type) {
+	public CreateAssociatedDataSchemaMutation read(
+		Kryo kryo, Input input,
+		Class<? extends CreateAssociatedDataSchemaMutation> type
+	) {
 		final String name = input.readString();
 		final String description = input.readString();
 		final String deprecationNotice = input.readString();
@@ -57,7 +61,8 @@ public class CreateAssociatedDataSchemaMutationSerializer_2026_2 extends Seriali
 		final Class<? extends Serializable> theType = kryo.readClass(input).getType();
 		final boolean localized = input.readBoolean();
 		final boolean nullable = input.readBoolean();
-		final ConflictResolutionOverride conflictResolutionOverride = kryo.readObject(input, ConflictResolutionOverride.class);
+		final ConflictResolutionOverride conflictResolutionOverride =
+			kryo.readObject(input, ConflictResolutionOverride.class);
 		return new CreateAssociatedDataSchemaMutation(
 			name,
 			description,

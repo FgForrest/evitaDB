@@ -800,8 +800,10 @@ public final class FulltextCatalogFixture {
 		}
 
 		/**
-		 * Splits once and runs one query word chain per current field group. Positive position increments start
-		 * words, as in the translator; offset-containment grouping remains the open P5 comparison §6 decision.
+		 * Splits once and runs one query word chain per current field group.
+		 * The fixture starts a new word at each positive position increment and adds zero-increment terms to the
+		 * current word, while the translator uses corrected offset containment to keep split parts within their
+		 * original word.
 		 *
 		 * @param text the text
 		 * @return the tokens in text order

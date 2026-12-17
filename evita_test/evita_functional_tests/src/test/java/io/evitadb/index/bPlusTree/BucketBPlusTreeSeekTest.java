@@ -65,7 +65,9 @@ class BucketBPlusTreeSeekTest {
 	/** Builds a boxed-key tree with single, small and bitmap buckets and stable value ids. */
 	@Nonnull
 	private static TransactionalBucketBPlusTree<String> tree(boolean impacts, int blockSize) {
-		final TransactionalBucketBPlusTree<String> tree = new TransactionalBucketBPlusTree<>(blockSize, String.class, null);
+		final TransactionalBucketBPlusTree<String> tree = new TransactionalBucketBPlusTree<>(
+			blockSize, String.class, null
+		);
 		tree.installValueIdMinter(new AtomicInteger(1)::getAndIncrement);
 		if (impacts) {
 			tree.enableImpacts();
@@ -299,7 +301,9 @@ class BucketBPlusTreeSeekTest {
 		@DisplayName("keeps in-leaf seeks on the captured path and descends only beyond the leaf")
 		void shouldAvoidDescentWithinLeaf() {
 			final AtomicInteger descents = new AtomicInteger();
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(7, Integer.class, null) {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				7, Integer.class, null
+			) {
 				@Nonnull
 				@Override
 				Cursor<Integer> createCursor(@Nonnull Integer key) {
@@ -589,7 +593,9 @@ class BucketBPlusTreeSeekTest {
 		@DisplayName("preserves the first recovered bucket when a captured descent loses its leaf")
 		@SuppressWarnings("unchecked")
 		void shouldSeekAfterCapturedDescentRecovery() throws ReflectiveOperationException {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class, null);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			for (int i = 0; i < 80; i++) {
 				tree.addRecord(i, i);
 			}
@@ -626,7 +632,9 @@ class BucketBPlusTreeSeekTest {
 		@Test
 		@DisplayName("seeks after recovering past an emptied leftmost subtree")
 		void shouldSeekAfterLeftmostRecovery() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class, null);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
 			for (int i = 0; i < 80; i++) {
 				tree.addRecord(i, i);
 			}

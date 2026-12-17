@@ -86,7 +86,9 @@ class NullArgumentsInventoryTest {
 	 * Scalar `String` parameters that carry a value rather than a name, so null or blank leaves the constraint out
 	 * instead of being refused.
 	 */
-	private static final Set<String> VALUE_STRINGS = Set.of("textToSearch", "text", "currency", "expression", "priceList");
+	private static final Set<String> VALUE_STRINGS = Set.of(
+		"textToSearch", "text", "currency", "expression", "priceList"
+	);
 	private static final Set<String> REQUIRED_ENUMS = Set.of("inScope", "attributeIs", "priceContent");
 	private static final List<Map.Entry<String, String>> BLANK_NAMES = List.of(
 		Map.entry("empty", ""), Map.entry("space", " "), Map.entry("tab and newline", "\t\n")

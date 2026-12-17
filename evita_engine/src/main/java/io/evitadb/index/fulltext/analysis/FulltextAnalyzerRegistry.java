@@ -228,7 +228,8 @@ public class FulltextAnalyzerRegistry implements Closeable {
 				releaseUnpublished(candidate);
 			}
 			final DefinitionReferences references = new DefinitionReferences(List.copyOf(definitions),
-				schema.getFulltextLanguages().get(locale.getLanguage()), Map.copyOf(schema.getFulltextResources()), result);
+				schema.getFulltextLanguages().get(locale.getLanguage()),
+				Map.copyOf(schema.getFulltextResources()), result);
 			final List<SchemaMemo> memos = new ArrayList<>(this.schemaMemos);
 			final Map<AnalyzerLocale, DefinitionReferences> lookups = CollectionUtils.createHashMap(8);
 			int memoIndex = -1;

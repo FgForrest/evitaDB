@@ -61,7 +61,8 @@ final class FulltextAnalyzerSchemaBuilder implements FulltextAnalyzerSchemaEdito
 	/**
 	 * The per-language overrides in the order they were first declared.
 	 */
-	@Nonnull private final Map<String, FulltextAnalysisPhasesBuilder> languages = CollectionUtils.createLinkedHashMap(4);
+	@Nonnull private final Map<String, FulltextAnalysisPhasesBuilder> languages =
+		CollectionUtils.createLinkedHashMap(4);
 
 	/**
 	 * Author samples of this declaration; the base analyzer does not supply them.

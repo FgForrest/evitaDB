@@ -67,7 +67,8 @@ final class FulltextRankingFixtures {
 				.setAttribute("text", Locale.ENGLISH, "plain"));
 			definePlaceWeights(session, new String[]{"Item"}, LIVE_KEYS);
 			definePlaceIdentity(session);
-			session.upsertEntity(session.getEntity("Item", 4, entityFetchAll().getRequirements()).orElseThrow().openForWrite()
+			session.upsertEntity(session.getEntity("Item", 4, entityFetchAll().getRequirements())
+				.orElseThrow().openForWrite()
 				.setReference("r", 104, row -> row.setAttribute("text", Locale.ENGLISH, "quartz cobalt")));
 			session.upsertEntity(session.createNewEntity("Item", 8).setScope(Scope.ARCHIVED)
 				.setAttribute("text", Locale.ENGLISH, "quartz"));
@@ -78,7 +79,8 @@ final class FulltextRankingFixtures {
 							ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY)
 						.withGroupTypeRelatedToEntity("ItemBlock"))
 				.updateVia(session);
-			session.upsertEntity(session.getEntity("Item", 1, entityFetchAll().getRequirements()).orElseThrow().openForWrite()
+			session.upsertEntity(session.getEntity("Item", 1, entityFetchAll().getRequirements())
+				.orElseThrow().openForWrite()
 				.setAssociatedData("text", Locale.ENGLISH, "quartz")
 				.setReference("grouped", 106, row -> row.setGroup("ItemBlock", 104)));
 			session.upsertEntity(session.createNewEntity("PlaceTarget", 5).setScope(Scope.ARCHIVED)

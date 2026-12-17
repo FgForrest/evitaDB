@@ -1649,7 +1649,8 @@ class FulltextChainCompilerTest {
 	}
 
 	/** Drops a final s so the lookup space can collapse terms that differ at the stemmer boundary. */
-	private static final class TrailingPluralNormalization extends TestStep implements FulltextWordsAnalysisStepFactory {
+	private static final class TrailingPluralNormalization extends TestStep
+		implements FulltextWordsAnalysisStepFactory {
 		/** Supplies the registration name. */
 		@Nonnull
 		@Override

@@ -93,7 +93,8 @@ public final class TextMatchesOccurrences {
 		if (scorerBindings.isEmpty()) {
 			this.scorerBindings = Map.of();
 		} else {
-			final Map<FulltextScoreAccessor, List<ScorerBinding>> detached = new IdentityHashMap<>(scorerBindings.size());
+			final Map<FulltextScoreAccessor, List<ScorerBinding>> detached =
+				new IdentityHashMap<>(scorerBindings.size());
 			scorerBindings.forEach((scorer, entries) -> detached.put(scorer, List.copyOf(entries)));
 			this.scorerBindings = Collections.unmodifiableMap(detached);
 		}
@@ -168,7 +169,9 @@ public final class TextMatchesOccurrences {
 	private static void collectScorers(
 		@Nonnull Formula filter, @Nonnull Map<FulltextFormula, List<ScoringOccurrence>> destination
 	) {
-		for (final FulltextScoreAccessor scorer : FormulaFinder.find(filter, FulltextScoreAccessor.class, LookUp.SHALLOW)) {
+		for (final FulltextScoreAccessor scorer : FormulaFinder.find(
+			filter, FulltextScoreAccessor.class, LookUp.SHALLOW
+		)) {
 			if (scorer instanceof FulltextFormula prepared) {
 				destination.computeIfAbsent(prepared, ignored -> new ArrayList<>());
 			} else if (scorer instanceof SelectionFormula selection && selection.providesFulltextScores()) {

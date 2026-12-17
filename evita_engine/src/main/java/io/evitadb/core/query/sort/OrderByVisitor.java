@@ -924,7 +924,9 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 			if (this.orderingOccurrenceRegistry == null) {
 				currentSorters.forEach(sortersQueue::add);
 			} else {
-				appendRecordedRootSorters(this.orderingOccurrenceRegistry, sortersQueue, currentSorters, orderConstraint);
+				appendRecordedRootSorters(
+					this.orderingOccurrenceRegistry, sortersQueue, currentSorters, orderConstraint
+				);
 			}
 		} else {
 			// restrict each child independently, preserving the block for its following child orderings

@@ -168,7 +168,9 @@ class ConstraintProcessingUtilsTest {
 			assertEquals(
 				Set.of(QueryTelemetry.class, QueryTelemetryTextMatching.class),
 				ConstraintDescriptorProvider.getAllConstraints().stream()
-					.filter(descriptor -> ConstraintProcessingUtils.isContainerWithOptionalChildren(descriptor.creator()))
+					.filter(
+						descriptor -> ConstraintProcessingUtils.isContainerWithOptionalChildren(descriptor.creator())
+					)
 					.map(ConstraintDescriptor::constraintClass)
 					.collect(Collectors.toSet())
 			);

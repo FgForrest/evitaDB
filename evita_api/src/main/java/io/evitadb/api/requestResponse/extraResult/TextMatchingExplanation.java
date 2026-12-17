@@ -625,7 +625,8 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 		}
 
 		/**
-		 * Constructs an entry that lists no variants, as the word outcomes do before any expansion evidence is attached.
+		 * Constructs an entry that lists no variants, as the word outcomes do before
+		 * any expansion evidence is attached.
 		 * With no variant to name as a witness, it accepts no expansion rows.
 		 * @param group zero-based group id within this search
 		 * @param outcomes original outcome followed by the part outcomes

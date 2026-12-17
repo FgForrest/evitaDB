@@ -304,7 +304,8 @@ public final class FulltextScoreCombiner {
 					final long previous = composites[i];
 					final long merged = mergeBest(score, previous);
 					if (qualityCopy[i] == -1 ||
-						(merged & FulltextScoringPolicy.QUALITY_MASK) != (previous & FulltextScoringPolicy.QUALITY_MASK)) {
+						(merged & FulltextScoringPolicy.QUALITY_MASK) != (previous & FulltextScoringPolicy.QUALITY_MASK)
+					) {
 						qualityCopy[i] = copy;
 					}
 					if (strengthCopy[i] == -1 ||

@@ -127,7 +127,10 @@ public final class FulltextQueryVariants implements AutoCloseable {
 	private static final class VariantOriginAccumulator {
 		/** A synonym-only term starts with synonym origin. An ordinary emission supersedes it. */
 		@Nullable private FulltextVariantOrigin from = FulltextVariantOrigin.SYNONYM;
-		/** Whether any ordinary emission equalled its normalized stemmer input, null when no comparison was possible. */
+		/**
+		 * Whether any ordinary emission equalled its normalized stemmer input,
+		 * null when no comparison was possible.
+		 */
 		@Nullable private Boolean unchanged;
 		/** Distinct marked spellings, in emission order. */
 		@Nonnull private final Set<String> spellings = CollectionUtils.createLinkedHashSet(2);

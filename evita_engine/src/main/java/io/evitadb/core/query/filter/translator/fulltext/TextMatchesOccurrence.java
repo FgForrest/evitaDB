@@ -97,7 +97,9 @@ public record TextMatchesOccurrence(
 	public static void appendSegmentPredicateOccurrences(
 		@Nonnull FilterBy predicate, int mainFilterCount, @Nonnull List<TextMatchesOccurrence> occurrences
 	) {
-		appendOccurrences(predicate, new int[0], false, List.of(), occurrences, mainFilterCount, Role.SEGMENT_PREDICATE);
+		appendOccurrences(
+			predicate, new int[0], false, List.of(), occurrences, mainFilterCount, Role.SEGMENT_PREDICATE
+		);
 	}
 
 	/**

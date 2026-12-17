@@ -98,7 +98,9 @@ class LongRunningSavepointFulltextIndexTest extends AbstractSavepointFuzzTest<St
 	@BeforeAll
 	static void setUpAnalyzer() {
 		registry = new FulltextAnalyzerRegistry(new AnalysisStepRegistry());
-		analyzer = registry.getCompiledAnalyzer(FulltextIndexModel.ANALYSIS_SCHEMA, "text", Locale.forLanguageTag("cs"));
+		analyzer = registry.getCompiledAnalyzer(
+			FulltextIndexModel.ANALYSIS_SCHEMA, "text", Locale.forLanguageTag("cs")
+		);
 	}
 
 	@AfterAll

@@ -162,7 +162,10 @@ class FulltextSurfaceFormDerivationTest {
 				final CompiledFulltextAnalyzer analyzer = registry.getCompiledAnalyzer(schema.toInstance(),
 					"expanded", Locale.ROOT);
 				final List<String> postingTerms = new ArrayList<>();
-				analyzer.indexSurface().analyze("Straße", (term, surface, start, end, increment) -> postingTerms.add(term));
+				analyzer.indexSurface().analyze(
+					"Straße",
+					(term, surface, start, end, increment) -> postingTerms.add(term)
+				);
 				assertEquals(List.of("strasse"), postingTerms);
 				final FulltextIndex index = new FulltextIndex();
 
@@ -454,7 +457,8 @@ class FulltextSurfaceFormDerivationTest {
 
 	/** Supplies independent operation instances to both captured and uncaptured compilers. */
 	private static AnalysisStepRegistry pluginSteps() {
-		final List<AnalysisStepFactory> factories = new ArrayList<>(java.util.ServiceLoader.load(AnalysisStepFactory.class)
+		final List<AnalysisStepFactory> factories = new ArrayList<>(
+			java.util.ServiceLoader.load(AnalysisStepFactory.class)
 			.stream().map(java.util.ServiceLoader.Provider::get).toList());
 		factories.add(new PluginWordsFactory("concat"));
 		factories.add(new PluginWordsFactory("cjk"));

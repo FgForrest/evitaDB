@@ -856,7 +856,9 @@ class FulltextAnalyzerTest {
 								"formáty", "stoličiek", "książki", "mașină", "JackETS", "Häuser", "Kirjat", "the", ""
 							)) {
 								assertTokenParity(production, diagnostic, word);
-								assertTokenParity(production, diagnostic, Normalizer.normalize(word, Normalizer.Form.NFD));
+								assertTokenParity(
+									production, diagnostic, Normalizer.normalize(word, Normalizer.Form.NFD)
+								);
 							}
 						}
 					}

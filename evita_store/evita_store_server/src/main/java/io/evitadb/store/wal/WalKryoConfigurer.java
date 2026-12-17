@@ -184,7 +184,9 @@ public class WalKryoConfigurer implements Consumer<Kryo> {
 		kryo.register(
 			CreateAssociatedDataSchemaMutation.class,
 			new SerialVersionBasedSerializer<>(new CreateAssociatedDataSchemaMutationSerializer(), CreateAssociatedDataSchemaMutation.class)
-				.addBackwardCompatibleSerializer(-7368528015832499968L, new CreateAssociatedDataSchemaMutationSerializer_2026_1())
+				.addBackwardCompatibleSerializer(
+					-7368528015832499968L, new CreateAssociatedDataSchemaMutationSerializer_2026_1()
+				)
 				.addBackwardCompatibleSerializer(
 					-7368528015832499967L, new CreateAssociatedDataSchemaMutationSerializer_2026_2()
 				),

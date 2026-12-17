@@ -1333,7 +1333,8 @@ public final class FulltextPhaseOneScorer {
 		private int[] batches = this.buffer;
 		/**
 		 * The buffer roaring lists are decoded into, as long as the longest one decoded so far; the current list
-		 * occupies its prefix of {@link #wholeBatchLength} postings, and what lies past it is left over from longer lists.
+		 * occupies its prefix of {@link #wholeBatchLength} postings, and what lies
+		 * past it is left over from longer lists.
 		 */
 		private int[] decoded = new int[0];
 		/**

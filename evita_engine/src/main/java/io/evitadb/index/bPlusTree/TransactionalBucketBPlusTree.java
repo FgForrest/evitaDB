@@ -7547,7 +7547,8 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 
 		/**
 		 * Adds multiple records to the existing bucket at `index`, promoting it if needed. Journals exactly as
-		 * {@link #addToExistingBucket(int, Comparable, int, int)} does — nothing on the multi and no-op arms, a demotion
+		 * {@link #addToExistingBucket(int, Comparable, int, int)} does — nothing
+		 * on the multi and no-op arms, a demotion
 		 * inverse before the promotion's first column write.
 		 *
 		 * @param index the bucket index

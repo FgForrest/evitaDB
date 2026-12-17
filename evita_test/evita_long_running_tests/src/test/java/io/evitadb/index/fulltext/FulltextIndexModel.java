@@ -389,7 +389,8 @@ public final class FulltextIndexModel {
 		}
 		if (field == null) {
 			final double pivot = PIVOTS[random.nextInt(PIVOTS.length)];
-			assertEquals(this.fields.size(), index.getOrAssignFieldId(key, this.analyzer.indexSurface().getAnalyzerName(),
+			assertEquals(this.fields.size(), index.getOrAssignFieldId(
+				key, this.analyzer.indexSurface().getAnalyzerName(),
 				this.analyzer.fingerprint().index(), this.analyzer.fingerprint().wordPhase(), pivot, null),
 				"the id assigned to " + key);
 			field = new ModelField(key, pivot);

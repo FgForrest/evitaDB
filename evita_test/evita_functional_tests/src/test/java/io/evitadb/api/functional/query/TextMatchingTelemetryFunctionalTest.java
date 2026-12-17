@@ -534,7 +534,9 @@ class TextMatchingTelemetryFunctionalTest {
 		void shouldListTwoSourcesWhenEqualTextStandsAtTwoPaths(@Nonnull Evita evita) {
 			evita.queryCatalog(CATALOG, session -> {
 				final FilterConstraint branch = and(textMatches("amber "), entityPrimaryKeyInSet(1, 2));
-				final TextMatchingExplanation record = explanation(recorded(evita, session, search(or(branch, branch))));
+				final TextMatchingExplanation record = explanation(
+					recorded(evita, session, search(or(branch, branch)))
+				);
 				assertEquals(List.of(
 					new TextSearch(0, "filterBy › or › and[0] › textMatches", "amber ", Locale.ENGLISH, LIVE, false,
 						PREPARED, null, null),

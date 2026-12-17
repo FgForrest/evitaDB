@@ -88,7 +88,9 @@ final class RankingProbe {
 				substitute(embedded, invocations, recordEmptyInvocations));
 		} else if (sorter instanceof ScopedSorter scoped) {
 			final Sorter delegate = readField(ScopedSorter.class, scoped, "delegate");
-			writeField(ScopedSorter.class, scoped, "delegate", substitute(delegate, invocations, recordEmptyInvocations));
+			writeField(
+				ScopedSorter.class, scoped, "delegate", substitute(delegate, invocations, recordEmptyInvocations)
+			);
 		}
 		return sorter;
 	}

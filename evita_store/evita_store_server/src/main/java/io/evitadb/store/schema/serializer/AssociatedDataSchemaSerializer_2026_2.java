@@ -74,7 +74,8 @@ public class AssociatedDataSchemaSerializer_2026_2 extends Serializer<Associated
 		final boolean nullable = input.readBoolean();
 		final String description = input.readBoolean() ? input.readString() : null;
 		final String deprecationNotice = input.readBoolean() ? input.readString() : null;
-		final ConflictResolutionOverride conflictResolutionOverride = kryo.readObject(input, ConflictResolutionOverride.class);
+		final ConflictResolutionOverride conflictResolutionOverride =
+			kryo.readObject(input, ConflictResolutionOverride.class);
 		return AssociatedDataSchema._internalBuild(
 			name, nameVariants, description, deprecationNotice, type, localized, nullable, null, null,
 			conflictResolutionOverride,

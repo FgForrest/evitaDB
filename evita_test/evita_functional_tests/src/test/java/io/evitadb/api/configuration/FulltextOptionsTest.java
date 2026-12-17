@@ -59,7 +59,8 @@ class FulltextOptionsTest {
 				.minFragmentLength(3).openEndedStartLength(5).textMatchMetric(true).build();
 			assertEquals(new FulltextOptions(6, 10, 0, false, false, false, 3, 5, true), custom);
 			assertEquals(custom, new FulltextOptions.Builder(custom).build());
-			final EvitaConfiguration config = EvitaConfiguration.builder().name("options-test").fulltext(custom).build();
+			final EvitaConfiguration config = EvitaConfiguration.builder()
+				.name("options-test").fulltext(custom).build();
 			assertSame(custom, EvitaConfiguration.builder(config).build().fulltext());
 		}
 

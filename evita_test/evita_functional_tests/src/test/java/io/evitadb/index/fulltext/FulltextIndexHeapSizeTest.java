@@ -315,7 +315,9 @@ class FulltextIndexHeapSizeTest {
 						source.getIndexFingerprint(fieldId), source.getWordPhaseId(fieldId),
 						source.getLengthPivot(fieldId), source.getTextExpression(fieldId),
 						source.isFieldRetired(fieldId),
-						FieldLengthTable.fromPersistedBlocks(lengths[fieldId].changedBlocks().toArray(LengthBlock[]::new)))
+						FieldLengthTable.fromPersistedBlocks(
+							lengths[fieldId].changedBlocks().toArray(LengthBlock[]::new)
+						))
 				);
 			}
 			final PageEmission<FulltextIndex.SurfaceFormPage> surfaces = source.collectChangedSurfaceFormPages();

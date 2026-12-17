@@ -222,7 +222,9 @@ class FulltextSurfaceExpansionTest {
 				.withFulltextAnalyzer("folded-lane", a -> a.words(lowercase(), asciiFolding())).toInstance();
 			try (final FulltextAnalyzerRegistry registry = new FulltextAnalyzerRegistry(new AnalysisStepRegistry())) {
 				for (final String profile : List.of("plain-lane", "folded-lane")) {
-					final CompiledFulltextAnalyzer analyzer = registry.getCompiledAnalyzer(schema, profile, Locale.ENGLISH);
+					final CompiledFulltextAnalyzer analyzer = registry.getCompiledAnalyzer(
+						schema, profile, Locale.ENGLISH
+					);
 					final FulltextIndex index = new FulltextIndex();
 					final FulltextFieldKey field = FulltextFieldKey.attribute("title");
 					index.addValue(field, 1, analyzer, 25, null, "café");
@@ -254,7 +256,9 @@ class FulltextSurfaceExpansionTest {
 				}
 				index.addValue(FulltextFieldKey.attribute("title"), 1000, analyzer, 25, null, "surfzz");
 				index.addValue(FulltextFieldKey.attribute("title"), 1001, analyzer, 25, null, "surfzz");
-				final List<ExpandedTerm> actual = new FulltextTermExpansion(new FulltextTypoParameters(new FulltextOptions()))
+				final List<ExpandedTerm> actual = new FulltextTermExpansion(
+					new FulltextTypoParameters(new FulltextOptions())
+				)
 					.expand(index, new int[]{id}, unitWeights(index), new String[]{"stem"}, new String[]{"surf"},
 						new String[]{"surf"}, true, null);
 				final List<String> prefixes = actual.stream().filter(t -> t.exactness() == FulltextTermExactness.PREFIX)
@@ -287,7 +291,9 @@ class FulltextSurfaceExpansionTest {
 					}
 				}
 				index.addValue(FulltextFieldKey.attribute("title"), 1000, analyzer, 25, null, "surf" + popularSuffix);
-				final List<ExpandedTerm> actual = new FulltextTermExpansion(new FulltextTypoParameters(new FulltextOptions()))
+				final List<ExpandedTerm> actual = new FulltextTermExpansion(
+					new FulltextTypoParameters(new FulltextOptions())
+				)
 					.expand(index, new int[]{id}, unitWeights(index), new String[]{"stem" + querySuffix},
 						new String[]{"surf" + querySuffix}, new String[0], false, null);
 				final List<String> winners = new ArrayList<>();
@@ -343,7 +349,9 @@ class FulltextSurfaceExpansionTest {
 		final CatalogSchemaContract schema = new InternalCatalogSchemaBuilder(FulltextAnalysisTestSupport.SCHEMA)
 			.withFulltextAnalyzer("cap-lane", a -> a.words(lowercase(), wordsStep("test-surface-lane-stem")))
 			.toInstance();
-		try (final FulltextAnalyzerRegistry registry = new FulltextAnalyzerRegistry(new AnalysisStepRegistry(factories))) {
+		try (final FulltextAnalyzerRegistry registry = new FulltextAnalyzerRegistry(
+			new AnalysisStepRegistry(factories)
+		)) {
 			final CompiledFulltextAnalyzer analyzer = registry.getCompiledAnalyzer(schema, "cap-lane", Locale.ENGLISH);
 			final FulltextIndex index = new FulltextIndex();
 			index.addValue(FulltextFieldKey.attribute("title"), 2000, analyzer, 25, null, "unrelated");

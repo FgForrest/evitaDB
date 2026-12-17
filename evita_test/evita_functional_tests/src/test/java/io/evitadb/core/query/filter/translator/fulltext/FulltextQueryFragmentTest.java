@@ -197,7 +197,8 @@ class FulltextQueryFragmentTest {
 		@ValueSource(booleans = {true, false})
 		@DisplayName("Lets a custom stop filter declare fragment omission, retaining the legacy default")
 		void shouldRespectCustomStopDeclaration(boolean omitted) {
-			final TransformingWords provider = omitted ? new OmittedFragmentWords("stop") : new TransformingWords("stop");
+			final TransformingWords provider =
+				omitted ? new OmittedFragmentWords("stop") : new TransformingWords("stop");
 			withAnalyzer(provider, analyzer -> {
 				final String[] fragment = fragments(analyzer, "that");
 				assertArrayEquals(omitted ? new String[]{"that"} : new String[0], fragment);

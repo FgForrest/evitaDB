@@ -77,8 +77,11 @@ public class CatalogSchemaSerializer_2026_2 extends Serializer<CatalogSchema> {
 		}
 		final String description = input.readBoolean() ? input.readString() : null;
 		final ConflictResolution conflictResolution = EntitySchemaSerializer.readConflictResolution(kryo, input);
-		@SuppressWarnings("unchecked") final Set<CatalogEvolutionMode> catalogEvolutionMode = kryo.readObject(input, Set.class);
-		@SuppressWarnings("unchecked") final Map<String, GlobalAttributeSchemaContract> attributeSchema = kryo.readObject(input, LinkedHashMap.class);
+		@SuppressWarnings("unchecked")
+		final Set<CatalogEvolutionMode> catalogEvolutionMode = kryo.readObject(input, Set.class);
+		@SuppressWarnings("unchecked")
+		final Map<String, GlobalAttributeSchemaContract> attributeSchema =
+			kryo.readObject(input, LinkedHashMap.class);
 		final CatalogContract theCatalog = CatalogSchemaStoragePart.getDeserializationContextCatalog();
 		return CatalogSchema._internalBuild(
 			version,

@@ -161,7 +161,9 @@ class EntitySchemaConverterTest {
 					FulltextAnalyzerSchemaContract.TEXT, AttributeSchemaContract.DEFAULT_LENGTH_PIVOT,
 					AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT
 				),
-				"test2", AssociatedDataSchema._internalBuild("test2", "Lorem ipsum", "Alert", String[].class, true, true, null, null, ConflictResolutionOverride.INHERITED,
+				"test2", AssociatedDataSchema._internalBuild(
+					"test2", "Lorem ipsum", "Alert", String[].class, true, true,
+					null, null, ConflictResolutionOverride.INHERITED,
 					FulltextAnalyzerSchemaContract.TEXT, AttributeSchemaContract.DEFAULT_LENGTH_PIVOT,
 					AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT)
 			),

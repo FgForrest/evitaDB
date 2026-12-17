@@ -370,7 +370,9 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 	@DisplayName("Binds the memoized empty formula when the analyzer drops all words")
 	void shouldBindEmptyWhenAllWordsAreDropped(@Nonnull Evita evita) {
 		evita.queryCatalog(CATALOG, session -> {
-			final QueryPlanningContext context = context(evita, CATALOG, session, search(textMatches("the and of ")), ACTIVE);
+			final QueryPlanningContext context = context(
+				evita, CATALOG, session, search(textMatches("the and of ")), ACTIVE
+			);
 			final TextMatchesOccurrences first = candidate(context, visitor(context)).build()
 				.getTextMatchesOccurrences();
 			final TextMatchesOccurrences second = candidate(context, visitor(context)).build()
@@ -734,7 +736,9 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 	@DisplayName("Binds the same formula on a later candidate's preparation memo hit")
 	void shouldBindOnMemoHitWhenLaterCandidateReusesPreparation(@Nonnull Evita evita) {
 		evita.queryCatalog(CATALOG, session -> {
-			final QueryPlanningContext context = context(evita, CATALOG, session, search(textMatches("amber ")), ACTIVE);
+			final QueryPlanningContext context = context(
+				evita, CATALOG, session, search(textMatches("amber ")), ACTIVE
+			);
 			final TextMatchesOccurrences first = candidate(context, visitor(context)).build()
 				.getTextMatchesOccurrences();
 			final TextMatchesOccurrences second = candidate(context, visitor(context)).build()
@@ -784,7 +788,9 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 	@DisplayName("Publishes per-visitor immutable snapshots and reuses them across builders")
 	void shouldPublishOwnSnapshotPerCandidateWhenBuiltFromSeparateVisitors(@Nonnull Evita evita) {
 		evita.queryCatalog(CATALOG, session -> {
-			final QueryPlanningContext context = context(evita, CATALOG, session, search(textMatches("amber ")), ACTIVE);
+			final QueryPlanningContext context = context(
+				evita, CATALOG, session, search(textMatches("amber ")), ACTIVE
+			);
 			final FilterByVisitor firstVisitor = visitor(context);
 			final QueryPlanBuilder first = candidate(context, firstVisitor);
 			final TextMatchesOccurrences snapshot = first.build().getTextMatchesOccurrences();
@@ -846,7 +852,9 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 	@DisplayName("Publishes the shared empty snapshot from nested planning")
 	void shouldPublishEmptyWhenPlanIsNested(@Nonnull Evita evita) {
 		evita.queryCatalog(CATALOG, session -> {
-			final QueryPlanningContext context = context(evita, CATALOG, session, search(textMatches("amber ")), ACTIVE);
+			final QueryPlanningContext context = context(
+				evita, CATALOG, session, search(textMatches("amber ")), ACTIVE
+			);
 			assertSame(TextMatchesOccurrences.EMPTY, QueryPlanner.planNestedQuery(context, () -> "nested search")
 				.getTextMatchesOccurrences());
 			assertNull(field(context, "textMatchesOccurrenceEnumeration"));

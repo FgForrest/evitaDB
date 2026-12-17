@@ -51,7 +51,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  *
  * Two metrics, both taken from the records the design was chosen on and computed by the same
  * {@link AnalysisApproachMeasurer} that produced those records. Every accented form of the language's fixture
- * is typed on a bare keyboard and run through the language's compiled `text` query chain; its terms then have to share at
+ * is typed on a bare keyboard and run through the language's compiled `text` query chain;
+ * its terms then have to share at
  * least one term with the `*index*` chain's terms of
  *
  * - **that same form** — accent-typed recall, the minimum a folding pair has to deliver;

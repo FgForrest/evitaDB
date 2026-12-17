@@ -243,7 +243,8 @@ public final class OrderingOccurrenceRegistry {
 			);
 			final List<OrderingOccurrence> resolved = new ArrayList<>(this.orderings.size());
 			final List<Map<FulltextFormula, Integer>> formulaSources = new ArrayList<>(this.orderings.size());
-			final Map<FulltextFormula, List<ScoringOccurrence>> mainScorers = mainBindings.findScoringOccurrences(mainFilter);
+			final Map<FulltextFormula, List<ScoringOccurrence>> mainScorers =
+				mainBindings.findScoringOccurrences(mainFilter);
 			final Map<ScoredFilterFormula, Map<FulltextFormula, List<ScoringOccurrence>>> segmentScorers =
 				new IdentityHashMap<>();
 			for (final OrderingSources sources : this.orderings) {
