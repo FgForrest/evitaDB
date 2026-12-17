@@ -1061,14 +1061,23 @@ public class EvitaClient implements EvitaContract {
 
 	/**
 	 * Removes the cache from new session lookup if it is still the catalog's current entry. Without a schema version
-	 * a cache that has replaced it is removed as well, because it may hold the same outdated schemas.
+	 * a cache that has replaced it can be outdated as well, so any such cache is removed unless it is known to
+	 * represent the committed schema.
 	 *
 	 * @param schemaCache cache whose schemas are still held by sessions that already use it
+	 * @param committedSchemaVersion schema version reported at the close, or null if there is none
 	 */
-	void removeSchemaCache(@Nonnull EvitaEntitySchemaCache schemaCache) {
+	void removeSchemaCache(
+		@Nonnull EvitaEntitySchemaCache schemaCache, @Nullable Integer committedSchemaVersion
+	) {
 		this.entitySchemaCache.computeIfPresent(
 			schemaCache.getCatalogName(),
-			(name, current) -> current == schemaCache || current.isUnversioned() ? null : current
+			(name, current) -> {
+				final boolean evict = current.isUnversioned() ?
+					committedSchemaVersion == null || !current.isUpToDateWith(committedSchemaVersion) :
+					current == schemaCache;
+				return evict ? null : current;
+			}
 		);
 	}
 
@@ -1543,15 +1552,7 @@ public class EvitaClient implements EvitaContract {
 		boolean warmingUp, @Nonnull Throwable failure
 	) {
 		final CommitProgressRecord failed = new CommitProgressRecord();
-		if (!session.isActive() && !session.isClosedByGoLive()) {
-			final CommitProgress ownClose = session.closeNowWithProgress();
-			for (final CommitBehavior milestone : CommitBehavior.values()) {
-				final CompletableFuture<CommitVersions> stage = ownClose.on(milestone).toCompletableFuture();
-				if (stage.isDone() && !stage.isCompletedExceptionally()) {
-					failed.complete(milestone, stage.join());
-				}
-			}
-		}
+		session.copyConfirmedCommitMilestonesTo(failed);
 		try {
 			final CompletionStage<CommitVersions> close = session.closeNow(commitBehavior);
 			if (warmingUp) {

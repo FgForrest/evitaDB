@@ -455,8 +455,8 @@ public final class PendingCommitProgressRegistry {
 	}
 
 	/**
-	 * Fails a stalled record. If success already claimed termination, fail any stranded futures directly so
-	 * the watchdog or shutdown can still unblock clients without invoking termination a second time.
+	 * Fails a stalled record. Publication establishes durability even when an earlier milestone notification
+	 * is missing, so the session can terminate successfully while stranded futures report failure.
 	 *
 	 * @param entry stalled record and its claim
 	 * @param failure cause to report
@@ -471,6 +471,9 @@ public final class PendingCommitProgressRegistry {
 		} else if (claimed == Completion.SUCCESS_QUEUED) {
 			record.onConflictResolved().toCompletableFuture().completeExceptionally(failure);
 			record.onWalAppended().toCompletableFuture().completeExceptionally(failure);
+			if (!record.isTerminationStarted()) {
+				record.complete(record.getTerminationStage(), entry.commitVersions());
+			}
 			return record.onChangesVisible().toCompletableFuture().completeExceptionally(failure);
 		}
 		return false;

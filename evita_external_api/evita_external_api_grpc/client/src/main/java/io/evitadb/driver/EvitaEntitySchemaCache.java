@@ -56,7 +56,7 @@ import static java.util.Optional.of;
 /**
  * Holds fetched catalog and entity schemas for one catalog schema state. Sessions of the same client
  * share a cache when they open on the same catalog id and schema version. With an older server that
- * omits the version, sessions share by catalog id until the cache is removed from the client.
+ * omits the version, readers share by catalog id and writers start with a private copy.
  *
  * A session that changes a schema keeps its subsequent reads in a private cache. Each cache also
  * retains specific entity schema versions for decoding fetched entities and evicts unused entries.
@@ -126,11 +126,16 @@ class EvitaEntitySchemaCache {
 	}
 
 	/**
-	 * Forgets all cached schemas. Sessions that use this cache fetch their own ones again.
+	 * Copies the cached schemas into a session-private cache.
+	 *
+	 * @return an independent cache seeded with the fetched schemas
 	 */
-	public void clear() {
-		this.schemaIndex.set(null);
-		this.cachedSchemas.clear();
+	@Nonnull
+	EvitaEntitySchemaCache copy() {
+		final EvitaEntitySchemaCache copy = new EvitaEntitySchemaCache(this.catalogName, this.catalogId, null);
+		copy.cachedSchemas.putAll(this.cachedSchemas);
+		copy.schemaIndex.set(this.schemaIndex.get());
+		return copy;
 	}
 
 	/**
@@ -140,11 +145,34 @@ class EvitaEntitySchemaCache {
 	 * @return whether the known version or cached catalog schema is older than the committed version
 	 */
 	public boolean isOlderThan(int catalogSchemaVersion) {
+		final Integer knownVersion = getKnownCatalogSchemaVersion();
+		return knownVersion != null && knownVersion < catalogSchemaVersion;
+	}
+
+	/**
+	 * Checks whether this cache certainly represents the committed schema version or a later one. Both this method
+	 * and {@link #isOlderThan(int)} answer `false` when the version of the cached schemas is not known.
+	 *
+	 * @param catalogSchemaVersion committed schema version
+	 * @return whether the known version or cached catalog schema is at least as recent as the committed version
+	 */
+	public boolean isUpToDateWith(int catalogSchemaVersion) {
+		final Integer knownVersion = getKnownCatalogSchemaVersion();
+		return knownVersion != null && knownVersion >= catalogSchemaVersion;
+	}
+
+	/**
+	 * Returns the version of the catalog schema the cached schemas belong to.
+	 *
+	 * @return version reported when the cache was created, or the one of the cached catalog schema, null if unknown
+	 */
+	@Nullable
+	private Integer getKnownCatalogSchemaVersion() {
 		if (this.catalogSchemaVersion != null) {
-			return this.catalogSchemaVersion < catalogSchemaVersion;
+			return this.catalogSchemaVersion;
 		}
 		final SchemaWrapper schema = this.cachedSchemas.get(LatestCatalogSchema.INSTANCE);
-		return schema != null && schema.getCatalogSchema().version() < catalogSchemaVersion;
+		return schema == null ? null : Integer.valueOf(schema.getCatalogSchema().version());
 	}
 
 	/**

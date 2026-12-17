@@ -634,6 +634,42 @@ class PendingCommitProgressRegistryTest {
 		);
 
 		/**
+		 * @param end the mechanism that handles the missing WAL notification
+		 */
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(value = PipelineEnd.class, names = {"PASSED_BY_LIVE_VIEW", "SHUTDOWN"})
+		@DisplayName("Publication allows a WAL-bound session to end after its WAL notification is lost")
+		void shouldTerminateWalBoundSessionWhenVisibilityArrivesFirst(@Nonnull PipelineEnd end) {
+			final AtomicInteger calls = new AtomicInteger();
+			final CompletableFuture<CommitVersions> terminated = new CompletableFuture<>();
+			final CommitProgressRecord walBound = new CommitProgressRecord((versions, failure) -> {
+				calls.incrementAndGet();
+				if (failure == null) {
+					terminated.complete(versions);
+				} else {
+					terminated.completeExceptionally(failure);
+				}
+			});
+			walBound.setTerminationStage(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE);
+			this.registry.register(5L, walBound, this.versions);
+			walBound.complete(CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION, this.versions);
+			final CompletableFuture<CommitVersions> visible = walBound.onChangesVisible().toCompletableFuture();
+			assertThrows(ExecutionException.class, () -> visible.orTimeout(1, TimeUnit.MILLISECONDS)
+				.get(30, TimeUnit.SECONDS));
+			this.registry.completeChangesVisibleInRange(4L, 5L, SYNCHRONOUS);
+			assertEquals(0, calls.get());
+
+			end.action.accept(this.registry, walBound);
+			end.action.accept(this.registry, walBound);
+
+			assertEquals(1, calls.get());
+			assertSame(this.versions, terminated.join());
+			assertEquals(0, this.registry.size());
+			assertTrue(walBound.onWalAppended().toCompletableFuture().isCompletedExceptionally());
+			assertTrue(visible.isCompletedExceptionally());
+		}
+
+		/**
 		 * The client gives up once the pipeline has written the commit.
 		 *
 		 * @param end how the pipeline ends its work on the record

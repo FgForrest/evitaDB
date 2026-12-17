@@ -137,7 +137,6 @@ import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.grpc.stub.ClientCalls;
 import io.grpc.stub.StreamObserver;
-import lombok.AccessLevel;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
@@ -219,8 +218,9 @@ public class EvitaClientSession implements EvitaSessionContract {
 	private final EvitaEntitySchemaCache sharedSchemaCache;
 	/**
 	 * Schemas this session sees. The same object as {@link #sharedSchemaCache} until this session changes a schema,
-	 * then an object no other session knows, because the change is not committed yet. The close callback reads it on
-	 * a transport thread.
+	 * then an object no other session knows, because the change is not committed yet. A writer on a server that does
+	 * not report the schema version cannot tell when that happens, so it starts with an object of its own. The close
+	 * callback reads it on a transport thread.
 	 */
 	private volatile EvitaEntitySchemaCache schemaCache;
 	/**
@@ -308,14 +308,17 @@ public class EvitaClientSession implements EvitaSessionContract {
 	 */
 	private final Duration streamingTimeout;
 	/**
-	 * Future that is instantiated when the session is closed. When initialized, subsequent calls of the close method
-	 * will return the same future. When the future is non-null any calls after {@link #close()} method has been called.
+	 * Internal close outcome, initialized when the session starts closing and completed after local termination.
 	 */
 	private CompletableFuture<CommitVersions> closedFuture;
 	/**
-	 * Whether the session was closed by taking its catalog live. Its progress then reports the go-live, not a commit.
+	 * The shared caller-facing close stage. Local termination depends on the internal future.
 	 */
-	@Getter(AccessLevel.PACKAGE) private boolean closedByGoLive;
+	private CompletableFuture<CommitVersions> publicCloseFuture;
+	/**
+	 * Snapshot of milestones acknowledged by a commit close RPC, including any implied earlier milestones.
+	 */
+	private volatile Map<CommitBehavior, CommitVersions> confirmedCommitMilestones = Map.of();
 	/**
 	 * Timestamp of the last session activity (call).
 	 */
@@ -493,7 +496,6 @@ public class EvitaClientSession implements EvitaSessionContract {
 		this.reflectionLookup = evita.getReflectionLookup();
 		this.proxyFactory = proxyFactory;
 		this.sharedSchemaCache = schemaCache;
-		this.schemaCache = schemaCache;
 		this.catalogVersion = catalogVersion;
 		this.evitaSessionServiceFutureStub = unaryChannel.stub(EvitaSessionServiceFutureStub.class);
 		this.evitaSessionServiceStub = streamingChannel.stub(EvitaSessionServiceStub.class);
@@ -503,6 +505,8 @@ public class EvitaClientSession implements EvitaSessionContract {
 		this.catalogId = catalogId;
 		this.sessionId = sessionId;
 		this.sessionTraits = sessionTraits;
+		this.schemaCache = sessionTraits.isReadWrite() && schemaCache.isUnversioned() ?
+			schemaCache.copy() : schemaCache;
 		this.onTerminationCallback = onTerminationCallback;
 		this.callTimeout.add(timeout);
 
@@ -628,7 +632,6 @@ public class EvitaClientSession implements EvitaSessionContract {
 		// wire the termination callback chain so that stream completion (or error) removes
 		// the session from EvitaClient.activeSessions via onTerminationCallback
 		final CompletableFuture<CommitVersions> closeFuture = closeInternally();
-		this.closedByGoLive = true;
 		final Duration timeout = this.streamingTimeout;
 
 		try {
@@ -707,7 +710,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 	 *
 	 * Like {@link #registerChangeCatalogCapture(ChangeCatalogCaptureRequest)}, this is an **asynchronous,
 	 * ungated** session call: the observer is attached to the streaming stub and the method returns the
-	 * still-incomplete `closedFuture` without waiting for the server. It is safe only because the session is
+	 * close stage without waiting for the server. It is safe only because the session is
 	 * being torn down — no further call may be issued on it — so there is nothing left to order against. Do
 	 * not copy the shape into a call that leaves the session usable; see
 	 * {@link #registerChangeCatalogCapture(ChangeCatalogCaptureRequest)} for the serialization invariant.
@@ -715,8 +718,8 @@ public class EvitaClientSession implements EvitaSessionContract {
 	 * The server answers `UNAUTHENTICATED` when the session is missing or inactive, for example after it
 	 * suspends the catalog. The returned stage then fails with {@link InstanceTerminatedException}.
 	 *
-	 * Every call returns a stage of its own. A caller that stops waiting and completes it, for example with
-	 * `orTimeout`, has no effect on the close, which is finished once the server answers.
+	 * All calls share the same stage. Completing that stage locally, for example with `orTimeout`, affects its
+	 * waiters. The session still terminates when the server answers.
 	 */
 	@Nonnull
 	@Override
@@ -732,12 +735,11 @@ public class EvitaClientSession implements EvitaSessionContract {
 						final StreamObserver<GrpcCloseResponse> observer = new StreamObserver<>() {
 							@Override
 							public void onNext(GrpcCloseResponse grpcResponse) {
-								result.complete(
-									new CommitVersions(
-										grpcResponse.getCatalogVersion(),
-										grpcResponse.getCatalogSchemaVersion()
-									)
+								final CommitVersions versions = new CommitVersions(
+									grpcResponse.getCatalogVersion(), grpcResponse.getCatalogSchemaVersion()
 								);
+								confirmCommitMilestone(commitBehaviour, versions);
+								result.complete(versions);
 								// restart the response deadline from now so a silent stream unblocks the
 								// caller within `streamingTimeout` of the last event, regardless of how
 								// many events have already been received
@@ -783,7 +785,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 				throw ex;
 			}
 		}
-		return this.closedFuture.copy();
+		return this.publicCloseFuture;
 	}
 
 	/**
@@ -898,13 +900,15 @@ public class EvitaClientSession implements EvitaSessionContract {
 									grpcResponse.getCatalogVersion(),
 									grpcResponse.getCatalogSchemaVersion()
 								);
-								final GrpcTransactionPhase finishedPhase = grpcResponse.getFinishedPhase();
-								switch (finishedPhase) {
-									case CONFLICTS_RESOLVED -> EvitaClientSession.this.commitProgress.complete(CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION, commitVersions);
-									case WAL_PERSISTED -> EvitaClientSession.this.commitProgress.complete(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE, commitVersions);
-									case CHANGES_VISIBLE -> EvitaClientSession.this.commitProgress.complete(
-										CommitBehavior.WAIT_FOR_CHANGES_VISIBLE, commitVersions
-									);
+								final CommitBehavior milestone = switch (grpcResponse.getFinishedPhase()) {
+									case CONFLICTS_RESOLVED -> CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION;
+									case WAL_PERSISTED -> CommitBehavior.WAIT_FOR_WAL_PERSISTENCE;
+									case CHANGES_VISIBLE -> CommitBehavior.WAIT_FOR_CHANGES_VISIBLE;
+									case UNRECOGNIZED -> null;
+								};
+								if (milestone != null) {
+									confirmCommitMilestone(milestone, commitVersions);
+									EvitaClientSession.this.commitProgress.complete(milestone, commitVersions);
 								}
 								// restart the response deadline from now so a silent stream unblocks the
 								// caller within `streamingTimeout` of the last event, regardless of how
@@ -2368,6 +2372,35 @@ public class EvitaClientSession implements EvitaSessionContract {
 	}
 
 	/**
+	 * Reports the server-confirmed milestones to another progress record in milestone order.
+	 *
+	 * @param progress the record to complete for acknowledged milestones
+	 */
+	void copyConfirmedCommitMilestonesTo(@Nonnull CommitProgressRecord progress) {
+		this.confirmedCommitMilestones.forEach(progress::complete);
+	}
+
+	/**
+	 * Records a server acknowledgement before notifying callers. Reaching a milestone also establishes its
+	 * predecessors, whose explicitly acknowledged versions take precedence.
+	 *
+	 * @param milestone the acknowledged milestone
+	 * @param versions the versions reported by the server
+	 */
+	private void confirmCommitMilestone(@Nonnull CommitBehavior milestone, @Nonnull CommitVersions versions) {
+		final Map<CommitBehavior, CommitVersions> confirmed = new EnumMap<>(CommitBehavior.class);
+		confirmed.putAll(this.confirmedCommitMilestones);
+		confirmed.put(milestone, versions);
+		for (final CommitBehavior earlier : CommitBehavior.values()) {
+			if (earlier == milestone) {
+				break;
+			}
+			confirmed.putIfAbsent(earlier, versions);
+		}
+		this.confirmedCommitMilestones = confirmed;
+	}
+
+	/**
 	 * Marks this session as closing and arranges local termination when its close completes.
 	 *
 	 * @return the future for the caller to complete, or the existing close future if the session is already closing
@@ -2381,22 +2414,11 @@ public class EvitaClientSession implements EvitaSessionContract {
 			}
 			final CompletableFuture<CommitVersions> closeFuture = new CompletableFuture<>();
 			// join both futures together and apply termination callback
-			this.closedFuture = closeFuture.whenComplete((versions, throwable) -> {
+			final CompletableFuture<CommitVersions> terminated = closeFuture.whenComplete((versions, throwable) -> {
 				if (versions == null) {
 					discardEditorWrites();
 				}
-				// Older servers need eviction for later sessions to see our changes. In warm-up, a refused
-				// change can also leave partial schemas behind even when the schema version is restored.
-				final boolean outdated = versions == null ?
-					!isReadOnly() : this.sharedSchemaCache.isOlderThan(versions.catalogSchemaVersion());
-				if (outdated || this.schemaCache != this.sharedSchemaCache) {
-					this.evita.removeSchemaCache(this.sharedSchemaCache);
-				}
-				if (versions == null && !isReadOnly() && this.sharedSchemaCache.isUnversioned()) {
-					// An older server does not tell that an upsert has evolved a schema, so this session may have
-					// fetched its uncommitted schema into the cache that sessions opened before still use.
-					this.sharedSchemaCache.clear();
-				}
+				evictOutdatedSchemas(versions);
 				// then apply termination callbacks
 				ofNullable(this.onTerminationCallback)
 					.ifPresent(it -> it.accept(this));
@@ -2408,9 +2430,39 @@ public class EvitaClientSession implements EvitaSessionContract {
 					throw new TransactionException("Unexpected exception occurred while executing transaction!", throwable);
 				}
 			});
+			// the closed future marks the session as inactive, callers may then ask for the public one
+			this.publicCloseFuture = terminated.copy();
+			this.closedFuture = terminated;
 			return closeFuture;
 		}
 		return this.closedFuture;
+	}
+
+	/**
+	 * Removes the shared schemas from the lookup of new sessions when the closed session has learnt that they are
+	 * outdated, or cannot rule it out.
+	 *
+	 * @param versions versions reported by the server, or null when the session was closed without a commit
+	 */
+	private void evictOutdatedSchemas(@Nullable CommitVersions versions) {
+		final boolean evict;
+		if (versions == null) {
+			// Changes made in warm-up can persist although the close fails and the schema version stays the same.
+			// Outside of it a writer on a server without schema versions has fetched only into its own cache.
+			evict = !isReadOnly() &&
+				(!this.sharedSchemaCache.isUnversioned() || this.catalogState == CatalogState.WARMING_UP);
+		} else if (this.sharedSchemaCache.isUnversioned() && !isReadOnly()) {
+			// the server does not tell whether the writer has changed a schema
+			evict = true;
+		} else {
+			evict = this.schemaCache != this.sharedSchemaCache ||
+				this.sharedSchemaCache.isOlderThan(versions.catalogSchemaVersion());
+		}
+		if (evict) {
+			this.evita.removeSchemaCache(
+				this.sharedSchemaCache, versions == null ? null : versions.catalogSchemaVersion()
+			);
+		}
 	}
 
 	/**
