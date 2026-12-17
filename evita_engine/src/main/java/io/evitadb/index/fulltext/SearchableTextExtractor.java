@@ -374,10 +374,11 @@ public final class SearchableTextExtractor {
 		try {
 			return expression.compute(context);
 		} catch (EvitaInvalidUsageException | ArithmeticException | UnsupportedOperationException e) {
-			// EvitaEL uses these types for incompatible access or conversion, zero divisors or non-terminating
-			// decimal division, and unsupported accessor modes. The generic JDK types are here because EvitaEL has
-			// no dedicated value-evaluation exception, so a defect throwing the same type is indistinguishable here.
-			// TOBEDONE JNO #2258 - catch only ExpressionEvaluationException once #2258 reaches this branch
+			// EvitaEL reports most value failures as ExpressionEvaluationException, a subtype of
+			// EvitaInvalidUsageException (#2263). Some still keep their earlier types, such as math function domain
+			// errors, map key types and array conversion shapes, and lenient extraction must skip them too. A defect
+			// throwing one of these types is therefore indistinguishable here.
+			// TOBEDONE JNO #2364 - catch only ExpressionEvaluationException once EvitaEL wraps the remaining sites
 			if (mode == ExtractionMode.STRICT) {
 				final String hint = e.getMessage() != null && e.getMessage().contains(NULL_SPREAD_OPERAND) ?
 					" Use `?.*` for an optional collection." : "";

@@ -39,6 +39,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -50,6 +52,7 @@ import java.util.Set;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FULLTEXT;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -363,6 +366,24 @@ class SearchableTextExtractorTest {
 			assertTrue(extract(ARTICLE, "$value.title.length").isEmpty());
 			assertTrue(extract(ARTICLE, "$value.blocks.*[$.text.foo]").isEmpty());
 			assertTrue(extract(ARTICLE, "$value.title.*[$]", ExtractionMode.LENIENT).isEmpty());
+		}
+
+		/**
+		 * EvitaEL reports a spread over a value of the wrong shape and a zero divisor as value failures. Strict
+		 * extraction reports them to the writer, lenient extraction skips the value.
+		 *
+		 * @param expression text expression that fails on the `ARTICLE` value
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = {"$value.title.*[$]", "$value.views / 0", "$value.chapters.*[$]"})
+		@DisplayName("reports EvitaEL value failures on writes and skips them in stored values")
+		void shouldHandleEvitaElValueFailure(String expression) {
+			final ExpressionEvaluationException failure = assertThrows(
+				ExpressionEvaluationException.class,
+				() -> extract(ARTICLE, expression, ExtractionMode.STRICT)
+			);
+			assertInstanceOf(ExpressionEvaluationException.class, failure.getCause());
+			assertTrue(extract(ARTICLE, expression, ExtractionMode.LENIENT).isEmpty());
 		}
 
 		/** An unexpected evaluator failure must propagate even when the value is stored. */
