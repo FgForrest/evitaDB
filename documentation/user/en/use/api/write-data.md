@@ -798,7 +798,7 @@ and `C`. Deep upserts refuse cycles.
 
 The primary key might be assigned by evitaDB, but can also be set from the outside. To allow setting the primary key, you
 need to declare a setter accepting `int`, `Integer`, `long` or `Long` and annotate it with `@PrimaryKey` or
-`@PrimaryKeyRef`. Class contracts can also annotate the field. You can change the key until the entity is stored.
+`@PrimaryKeyRef`. Class contracts can also annotate the field. Set the final key before storing the entity or linking it to another editor.
 The method may return `void` or the editor itself:
 
 <SourceAlternativeTabs requires="documentation/user/en/use/api/example/primary-key-read-interface.java" variants="interface|class">
@@ -900,7 +900,7 @@ If the reference has `ZERO_OR_MORE` or `ONE_OR_MORE` cardinality, you can also w
 (or its specializations [List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html)
 or [Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html)), or pass it as a simple array
 to rewrite all the values at once. References to retained keys keep their attributes and groups. An empty array or
-collection clears the references of that name. Fetch the references before replacing them on a stored entity.
+collection clears the references of that name. Fetch the complete reference collection before replacing it on a stored entity.
 If the reference has `ZERO_OR_ONE` cardinality and you pass a `NULL` value, the reference is automatically removed.
 
 <SourceAlternativeTabs requires="documentation/user/en/use/api/example/reference-read-interface.java" variants="interface|class">

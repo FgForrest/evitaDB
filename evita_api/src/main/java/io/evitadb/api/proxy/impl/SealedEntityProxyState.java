@@ -89,6 +89,8 @@ public class SealedEntityProxyState
 	 * it may contain newly assigned {@link EntityContract#getPrimaryKey()} that is not available in the wrapped entity.
 	 */
 	@Nullable private EntityReferenceContract entityReference;
+	/** A link has already captured this editor's primary key. */
+	private boolean primaryKeyLocked;
 	/** Links a newly stored entity to the editor that created it. */
 	@Nullable private transient Consumer<EntityReferenceContract> firstUpsertCallback;
 
@@ -122,12 +124,18 @@ public class SealedEntityProxyState
 	}
 
 	/**
-	 * Sets the key of a new entity or checks the key of a stored entity.
+	 * Sets the key of an unlinked draft or checks that a linked or stored entity keeps its key.
 	 *
 	 * @param primaryKey the key requested by the caller
 	 */
 	public void setPrimaryKey(int primaryKey) {
 		if (this.entityReference == null && this.entity instanceof InitialEntityBuilder initial) {
+			final Integer current = initial.getPrimaryKey();
+			Assert.isTrue(
+				!this.primaryKeyLocked || Integer.valueOf(primaryKey).equals(current),
+				() -> "Cannot change the primary key of linked entity `" + getType() + "` with key `" + current +
+					"`. Set the primary key before linking the entity."
+			);
 			initial.setPrimaryKey(primaryKey);
 			this.entityBuilder = initial;
 		} else {
@@ -135,6 +143,18 @@ public class SealedEntityProxyState
 				Integer.valueOf(primaryKey).equals(getPrimaryKey()),
 				"Cannot change the primary key of an existing entity!"
 			);
+		}
+	}
+
+	/**
+	 * Protects the key captured by a link when the supplied object is an entity editor.
+	 *
+	 * @param entity the entity supplied to the link setter
+	 */
+	public static void lockPrimaryKey(@Nonnull Object entity) {
+		if (entity instanceof ProxyStateAccessor accessor &&
+			accessor.getProxyState() instanceof SealedEntityProxyState state) {
+			state.primaryKeyLocked = true;
 		}
 	}
 

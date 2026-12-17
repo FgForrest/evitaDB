@@ -47,6 +47,7 @@ import io.evitadb.api.requestResponse.data.annotation.EntityRef;
 import io.evitadb.api.requestResponse.data.annotation.RemoveWhenExists;
 import io.evitadb.api.requestResponse.data.annotation.ResetWhenExists;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
+import io.evitadb.api.requestResponse.data.structure.ExistingEntityBuilder;
 import io.evitadb.api.requestResponse.data.structure.InternalEntityBuilder;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
@@ -1155,7 +1156,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	 * @param referenceName      the reference schema name
 	 * @param args               the original method arguments (used only when referencedIdIndex >= 0)
 	 * @param referencedIdIndex  position of the referenced primary key in `args`, or `-1` if none
-	 * @param targetArgument schema when the first argument supplies targets outside the single key shape
+	 * @param targetArgument target argument outside the single key shape
 	 * @return the candidate references and the draft keys for an unconditional removal
 	 */
 	@Nonnull
@@ -1164,7 +1165,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull String referenceName,
 		@Nonnull Object[] args,
 		int referencedIdIndex,
-		@Nullable ReferenceSchemaContract targetArgument
+		@Nullable RemovalTarget targetArgument
 	) {
 		final EntityBuilder entityBuilder = theState.entityBuilder();
 		if (referencedIdIndex >= 0) {
@@ -1174,7 +1175,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		if (targetArgument == null) {
 			return new ReferenceRemoval(entityBuilder.getReferences(referenceName), key -> true);
 		}
-		final int[] keys = extractReferenceKeys(targetArgument, args[0]);
+		final int[] keys = extractReferenceKeys(targetArgument.schema(), args[targetArgument.index()]);
 		if (keys.length == 0) {
 			return new ReferenceRemoval(List.of(), key -> false);
 		}
@@ -1191,6 +1192,15 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 			.filter(reference -> targets.contains(reference.getReferencedPrimaryKey()))
 			.toList();
 		return new ReferenceRemoval(references, targets::contains);
+	}
+
+	/**
+	 * Describes the entity argument of a removal.
+	 *
+	 * @param schema the reference used to validate the target type
+	 * @param index the position of the argument supplying the targets
+	 */
+	private record RemovalTarget(@Nonnull ReferenceSchemaContract schema, int index) {
 	}
 
 	/**
@@ -1226,7 +1236,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	 * @param referenceName reference being changed
 	 * @param args removal arguments
 	 * @param referencedIdIndex position of the target key, or -1 when there is no separate key argument
-	 * @param targetArgument schema used to interpret a target or list of targets, or null when absent
+	 * @param targetArgument target selector, or null when absent
 	 * @param unconditional whether the removal uses no predicate
 	 * @return the candidate links
 	 */
@@ -1236,7 +1246,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull String referenceName,
 		@Nonnull Object[] args,
 		int referencedIdIndex,
-		@Nullable ReferenceSchemaContract targetArgument,
+		@Nullable RemovalTarget targetArgument,
 		boolean unconditional
 	) {
 		final ReferenceRemoval removal = planReferenceRemoval(
@@ -1251,7 +1261,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	 *
 	 * @param referenceSchema the reference schema to use
 	 * @param referencedIdIndex index of the referenced primary key in the method args, or -1 if none
-	 * @param targetArgument schema when the first argument supplies targets outside the single key shape
+	 * @param targetArgument target argument outside the single key shape
 	 * @return the method implementation
 	 */
 	@Nonnull
@@ -1264,7 +1274,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		int predicateIndex,
 		@Nullable Class<?> predicateType,
 		@Nullable ConstantPredicate constantPredicate,
-		@Nullable ReferenceSchemaContract targetArgument
+		@Nullable RemovalTarget targetArgument
 	) {
 		final Class<?> returnType = resolvedParameter.resolvedType();
 		final String referenceName = referenceSchema.getName();
@@ -1462,7 +1472,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		int predicateIndex,
 		@Nullable Class<?> predicateType,
 		@Nullable ConstantPredicate constantPredicate,
-		@Nullable ReferenceSchemaContract targetArgument
+		@Nullable RemovalTarget targetArgument
 	) {
 		return (proxy, theMethod, args, theState, invokeSuper) -> {
 			final String referenceName = referenceSchema.getName();
@@ -1525,7 +1535,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	 * @param returnType                   the return type
 	 * @param entityRecognizedInReturnType true if the entity annotation is recognized in the return type
 	 * @param referencedIdIndex            index of the referenced PK in method args, or -1 if none
-	 * @param targetArgument               schema when the first argument supplies targets
+	 * @param targetArgument               target selector
 	 * @return the method implementation
 	 */
 	@Nonnull
@@ -1538,7 +1548,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		int predicateIndex,
 		@Nullable Class<?> predicateType,
 		@Nullable ConstantPredicate constantPredicate,
-		@Nullable ReferenceSchemaContract targetArgument
+		@Nullable RemovalTarget targetArgument
 	) {
 		return (proxy, theMethod, args, theState, invokeSuper) -> {
 			final String referenceName = referenceSchema.getName();
@@ -1675,6 +1685,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 			} else {
 				setReferencedEntityPrimaryKey(referenceName, cardinality, primaryKey, theState);
 			}
+			SealedEntityProxyState.lockPrimaryKey(referencedClassifier);
 		}
 	}
 
@@ -1867,7 +1878,9 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		final String referenceName = referenceSchema.getName();
 		final EntityBuilder builder = theState.entityBuilder();
 		final boolean allowsDuplicates = referenceSchema.getCardinality().allowsDuplicates();
-		if (!allowsDuplicates && !builder.referencesAvailable(referenceName)) {
+		if ((!allowsDuplicates && !builder.referencesAvailable(referenceName)) ||
+			(builder instanceof ExistingEntityBuilder existingBuilder &&
+				existingBuilder.getReferencePredicate().isPartial(referenceName))) {
 			throw ContextMissingException.referenceContextMissing(referenceName);
 		}
 		final Collection<ReferenceContract> existing = allowsDuplicates ?
@@ -1897,6 +1910,13 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		requested.removeAll(retained);
 		for (int key : requested) {
 			builder.setReference(referenceName, key);
+		}
+		if (argument instanceof Collection<?> targets) {
+			targets.forEach(SealedEntityProxyState::lockPrimaryKey);
+		} else if (argument instanceof Object[] targets) {
+			for (final Object target : targets) {
+				SealedEntityProxyState.lockPrimaryKey(target);
+			}
 		}
 	}
 
@@ -1959,7 +1979,12 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	private static void removeReference(@Nonnull SealedEntityProxyState theState, @Nonnull ReferenceKey key) {
 		theState.entityBuilder().removeReference(key);
 		theState.unregisterReferenceObject(key);
-		theState.unregisterReferencedEntityObject(key.referenceName(), key.primaryKey(), ReferencedObjectType.TARGET);
+		if (theState.entityBuilder().getReferences(key.referenceName(), key.primaryKey()).isEmpty()) {
+			theState.unregisterReferencedEntityObject(
+				key.referenceName(), key.primaryKey(), ReferencedObjectType.TARGET
+			);
+			theState.discardPendingReferenceTargets(key.referenceName(), Integer.valueOf(key.primaryKey())::equals);
+		}
 	}
 
 	/**
@@ -2673,13 +2698,32 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 				final boolean predicatePresent = parsedArguments.predicateIndex().isPresent() ||
 					parsedArguments.constantPredicate().isPresent();
 				final boolean singleId = parameterCount == 1 && parsedArguments.referencedIdIndex().isPresent();
-				final boolean targetArgument = parameterCount == 1 && !singleId && !predicatePresent &&
+				final int predicateIndex = parsedArguments.predicateIndex().orElse(-1);
+				final RemovalTarget targetArgument;
+				if (parameterCount == 2 && predicateIndex >= 0 &&
+					parsedArguments.referencedIdIndex().isEmpty() && parsedArguments.constantPredicate().isEmpty() &&
+					method.isAnnotationPresent(RemoveWhenExists.class)) {
+					final int index = 1 - predicateIndex;
+					final Class<?> type = method.getParameterTypes()[index];
+					Assert.isTrue(
+						EntityClassifier.class.isAssignableFrom(type) ||
+							recognizeCallContext(
+								reflectionLookup, referenceSchema, null, new ResolvedParameter(type, type), null
+							).filter(it -> !it.isGroup()).isPresent(),
+						() -> "A predicate removal with a second argument requires a target: " + method
+					);
+					targetArgument = new RemovalTarget(referenceSchema, index);
+				} else if (parameterCount == 1 && !singleId && !predicatePresent &&
 					(isEntityRecognizedIn(parsedArguments.entityRecognizedIn(), EntityRecognizedIn.PARAMETER) ||
 						EntityClassifier.class.isAssignableFrom(firstParameter.resolvedType()) ||
-						resolvedTypeIsNumber(parsedArguments.referencedType()));
+						resolvedTypeIsNumber(parsedArguments.referencedType()))) {
+					targetArgument = new RemovalTarget(referenceSchema, 0);
+				} else {
+					targetArgument = null;
+				}
 				final Class<?> resultType = method.getReturnType();
 				final boolean annotatedRemoval = method.isAnnotationPresent(RemoveWhenExists.class) &&
-					(parameterCount == 0 || parameterCount == 2 || targetArgument ||
+					(parameterCount == 0 || parameterCount == 2 || targetArgument != null ||
 						(singleId && (resultType.isArray() || resultType == Set.class)));
 				if (annotatedRemoval || (parameterCount == 1 && predicatePresent)) {
 					final ResolvedParameter result = resolveRemovalResult(method, proxyState);
@@ -2693,7 +2737,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 						parsedArguments.predicateIndex().orElse(-1),
 						parsedArguments.predicateType().map(ResolvedParameter::resolvedType).orElse(null),
 						parsedArguments.constantPredicate().orElse(null),
-						targetArgument ? referenceSchema : null
+						targetArgument
 					);
 				}
 

@@ -340,11 +340,7 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 		if (parameterCount == 1 && PriceContract.class.isAssignableFrom(method.getParameterTypes()[0])) {
 			priceExtractor = fixedPriceList.isBlank() ? args -> (PriceContract) args[0] : args -> {
 				final PriceContract price = (PriceContract) args[0];
-				Assert.isTrue(
-					fixedPriceList.equals(price.priceList()),
-					() -> "Method `" + method.getName() + "` accepts only prices of the price list `" + fixedPriceList +
-						"`, but the price belongs to `" + price.priceList() + "`!"
-				);
+				checkPriceList(method, fixedPriceList, price.priceList());
 				return price;
 			};
 		} else if (parameterCount > 0) {
@@ -970,7 +966,28 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 		} else {
 			priceKeyExtractor = null;
 		}
-		return ofNullable(priceKeyExtractor);
+		return ofNullable(priceKeyExtractor).map(extractor -> fixedPriceList.isBlank() ? extractor : args -> {
+			final PriceKey key = extractor.apply(args);
+			checkPriceList(method, fixedPriceList, key.priceList());
+			return key;
+		});
+	}
+
+	/**
+	 * Checks that an explicit price belongs to the method's list.
+	 *
+	 * @param method the custom contract method
+	 * @param fixedPriceList the list selected by the method
+	 * @param actualPriceList the supplied price's list
+	 */
+	private static void checkPriceList(
+		@Nonnull Method method, @Nonnull String fixedPriceList, @Nonnull String actualPriceList
+	) {
+		Assert.isTrue(
+			fixedPriceList.equals(actualPriceList),
+			() -> "Method `" + method.getName() + "` accepts only prices of the price list `" + fixedPriceList +
+				"`, but the price belongs to `" + actualPriceList + "`!"
+		);
 	}
 
 	/**

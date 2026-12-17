@@ -1467,6 +1467,118 @@ class ReferenceEditorProxyingFunctionalTest {
 			});
 		}
 
+		/**
+		 * Removes only links whose target and predicate both match.
+		 *
+		 * @param evita the database
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Keeps other targets when the predicate also matches them")
+		void shouldKeepOtherTargetsWhenRemovingAnEntityMatchingPredicate(@Nonnull Evita evita) {
+			final SealedEntity product = editProductWithParameters(evita, 250, (session, editor) ->
+				editor.removeParameter(session.getEntity(Parameter.class, 1).orElseThrow(), link -> true)
+			);
+			assertEquals(List.of(2), getReferencedIds(product, PARAMETERS));
+			assertEquals(20L, product.getReference(PARAMETERS, 2).orElseThrow().<Long>getAttribute(PRIORITY));
+			final SealedEntity predicateFirst = editProductWithParameters(evita, 255, (session, editor) ->
+				editor.removeParameter(link -> true, session.getEntity(Parameter.class, 1).orElseThrow())
+			);
+			assertEquals(List.of(2), getReferencedIds(predicateFirst, PARAMETERS));
+		}
+
+		/**
+		 * Removes a staged target whose link has been added to the owner.
+		 *
+		 * @param evita the database
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Discards the staged target of a link removed by a predicate")
+		void shouldDiscardOnlyDraftWhoseLinkMatchedPredicate(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = session.createNewEntity(ProductEditor.class, 251);
+				product.setNewParameter(251, draft -> draft.setCode("first"));
+				product.setNewParameter(252, draft -> draft.setCode("second"));
+				product.addParameter(251);
+				assertEquals(List.of(251), List.copyOf(product.removeParametersAndReturnTheirIds(link -> true)));
+				product.upsertDeeplyVia(session);
+				assertTrue(session.getEntity(PARAMETER, 251).isEmpty());
+				assertTrue(session.getEntity(PARAMETER, 252).isPresent());
+				assertEquals(List.of(252), getReferencedIds(fetchProduct(session, 251), PARAMETERS));
+			});
+		}
+
+		/**
+		 * A target draft accepts its final key before the owner captures it.
+		 *
+		 * @param evita the database
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Keeps the key of a linked target draft")
+		void shouldKeepKeyWhenDraftIsLinkedAsTarget(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ParameterEditor draft = session.createNewEntity(ParameterEditor.class, 1);
+				draft.setCode("draft");
+				draft.setId(253);
+				final ProductEditor product = session.createNewEntity(ProductEditor.class, 252);
+				product.addParameterEntity(draft);
+				draft.setId(253);
+				final EvitaInvalidUsageException error =
+					assertThrows(EvitaInvalidUsageException.class, () -> draft.setId(1));
+				assertTrue(error.getMessage().contains(PARAMETER));
+				assertTrue(error.getMessage().contains("253"));
+				product.upsertDeeplyVia(session);
+				assertEquals("draft", fetchCode(session, PARAMETER, 253));
+				assertEquals(List.of(253), getReferencedIds(fetchProduct(session, 252), PARAMETERS));
+			});
+		}
+
+		/**
+		 * Stores the owner link while the supplied target is still a draft.
+		 *
+		 * @param evita the database
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Stores the target link on a shallow owner upsert")
+		void shouldStoreTargetLinkWhenOnlyOwnerIsUpserted(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ParameterEditor draft = session.createNewEntity(ParameterEditor.class, 255);
+				final ProductEditor product = session.createNewEntity(ProductEditor.class, 256);
+				product.addParameterEntity(draft);
+				product.upsertVia(session);
+				assertEquals(List.of(255), getReferencedIds(fetchProduct(session, 256), PARAMETERS));
+				assertTrue(session.getEntity(PARAMETER, 255).isEmpty());
+			});
+		}
+
+		/**
+		 * Clears one attachment while another owner still needs the same draft.
+		 *
+		 * @param evita the database
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Keeps a draft that another owner still links")
+		void shouldKeepSharedDraftWhenOneOwnerClearsItsLink(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ParameterEditor draft = session.createNewEntity(ParameterEditor.class, 254);
+				draft.setCode("shared");
+				final ProductEditor first = session.createNewEntity(ProductEditor.class, 253);
+				final ProductEditor second = session.createNewEntity(ProductEditor.class, 254);
+				first.addParameterEntity(draft);
+				second.addParameterEntity(draft);
+				first.removeParameterByKey(254);
+				second.upsertDeeplyVia(session);
+				first.upsertDeeplyVia(session);
+				assertEquals("shared", fetchCode(session, PARAMETER, 254));
+				assertEquals(List.of(), getReferencedIds(fetchProduct(session, 253), PARAMETERS));
+				assertEquals(List.of(254), getReferencedIds(fetchProduct(session, 254), PARAMETERS));
+			});
+		}
+
 	}
 
 	/**
@@ -1709,6 +1821,14 @@ class ReferenceEditorProxyingFunctionalTest {
 
 	/** Editor of a parameter target. */
 	public interface ParameterEditor extends Parameter {
+		/**
+		 * Assigns the draft's final key.
+		 *
+		 * @param id the key to store
+		 */
+		@PrimaryKeyRef
+		void setId(int id);
+
 		/**
 		 * Sets the parameter code.
 		 *
@@ -2114,6 +2234,26 @@ class ReferenceEditorProxyingFunctionalTest {
 		 */
 		@ReferenceRef(PARAMETERS)
 		void addParameterEntity(@Nonnull Parameter target);
+
+		/**
+		 * Removes matching links to the supplied target.
+		 *
+		 * @param target the selected target
+		 * @param filter selects links to that target
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		void removeParameter(@Nonnull Parameter target, @Nonnull Predicate<ProductParameter> filter);
+
+		/**
+		 * Removes matching links to the supplied target.
+		 *
+		 * @param filter selects links to that target
+		 * @param target the selected target
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		void removeParameter(@Nonnull Predicate<ProductParameter> filter, @Nonnull Parameter target);
 
 		/**
 		 * Adds a reference to the target.

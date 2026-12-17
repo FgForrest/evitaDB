@@ -34,6 +34,7 @@ import io.evitadb.api.requestResponse.data.SealedInstance;
 import io.evitadb.api.requestResponse.data.annotation.AttributeRef;
 import io.evitadb.api.requestResponse.data.annotation.EntityRef;
 import io.evitadb.api.requestResponse.data.annotation.ParentEntity;
+import io.evitadb.api.requestResponse.data.annotation.PrimaryKeyRef;
 import io.evitadb.api.requestResponse.data.annotation.ReferenceRef;
 import io.evitadb.api.requestResponse.data.annotation.RemoveWhenExists;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
@@ -400,6 +401,52 @@ class ParentEditorProxyingFunctionalTest {
 			});
 		}
 
+		/**
+		 * Clearing hierarchy placement discards a generated parent.
+		 *
+		 * @param evita the database
+		 */
+		@Test
+		@DisplayName("Discards a generated parent when the child becomes a root")
+		void shouldDiscardDraftWhenParentIsCleared(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.defineEntitySchema("generatedCategory").withHierarchy().withGeneratedPrimaryKey()
+					.withAttribute(CODE, String.class, AttributeSchemaEditor::nullable).updateVia(session);
+				final GeneratedCategory child = session.createNewEntity(GeneratedCategory.class);
+				child.setCode("child");
+				child.withParent(parent -> parent.setCode("discarded"));
+				child.setParentId(null);
+				final int id = session.upsertEntityDeeply(child).getLast().getPrimaryKeyOrThrowException();
+				assertEquals(1, session.getEntityCollectionSize("generatedCategory"));
+				assertTrue(session.getEntity("generatedCategory", id, hierarchyContent()).orElseThrow()
+					.getParentEntity().isEmpty());
+			});
+		}
+
+		/**
+		 * A parent draft keeps the key captured by its child.
+		 *
+		 * @param evita the database
+		 */
+		@Test
+		@UseDataSet(PARENT_EDITOR_DATA_SET)
+		@DisplayName("Keeps the key of a linked parent draft")
+		void shouldKeepKeyWhenDraftIsLinkedAsParent(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final CategoryEditor parent = session.createNewEntity(CategoryEditor.class, 251);
+				parent.setId(252);
+				final CategoryEditor child = session.createNewEntity(CategoryEditor.class, 250);
+				child.setParentEntity(parent);
+				parent.setId(252);
+				final EvitaInvalidUsageException error =
+					assertThrows(EvitaInvalidUsageException.class, () -> parent.setId(253));
+				assertTrue(error.getMessage().contains(CATEGORY));
+				assertTrue(error.getMessage().contains("252"));
+				child.upsertDeeplyVia(session);
+				assertEquals(252, fetchParentId(session, 250));
+			});
+		}
+
 	}
 
 	@Test
@@ -595,6 +642,14 @@ class ParentEditorProxyingFunctionalTest {
 	 * Write contract of the category.
 	 */
 	public interface CategoryEditor extends Category, InstanceEditor<Category> {
+		/**
+		 * Assigns the category draft's key before it is linked.
+		 *
+		 * @param id the key to store
+		 */
+		@PrimaryKeyRef
+		void setId(int id);
+
 
 		/**
 		 * Sets the code of the category.
@@ -702,6 +757,14 @@ class ParentEditorProxyingFunctionalTest {
 		 */
 		@ParentEntity
 		void withParent(@Nonnull Consumer<GeneratedCategory> setup);
+
+		/**
+		 * Sets the parent key, or clears it to make this category a root.
+		 *
+		 * @param parentId the parent key, or null
+		 */
+		@ParentEntity
+		void setParentId(@Nullable Integer parentId);
 	}
 
 }

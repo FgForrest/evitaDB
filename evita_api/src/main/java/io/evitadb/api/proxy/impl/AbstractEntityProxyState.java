@@ -69,6 +69,7 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.IntFunction;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -413,20 +414,21 @@ abstract class AbstractEntityProxyState implements
 		@Nonnull Class<T> expectedType,
 		@Nonnull Consumer<EntityReferenceContract> callback
 	) throws EntityClassInvalidException {
+		final ParentProxyCacheKey pendingKey = new ParentProxyCacheKey(Integer.MIN_VALUE);
 		final Supplier<ProxyWithUpsertCallback> instanceSupplier = () -> new ProxyWithUpsertCallback(
 			ProxycianFactory.createEntityProxy(
-				expectedType, this.recipes, this.collectedRecipes,
-				new InitialEntityBuilder(entitySchema),
-				this.referencedEntitySchemas,
-				getReflectionLookup(),
-				state -> state.onFirstUpsert(callback)
-			),
-			true
+				expectedType, this.recipes, this.collectedRecipes, new InitialEntityBuilder(entitySchema),
+				this.referencedEntitySchemas, getReflectionLookup()
+			), true
 		);
-		return this.generatedProxyObjects.computeIfAbsent(
-			           new ParentProxyCacheKey(Integer.MIN_VALUE),
-			           key -> instanceSupplier.get()
-		           ).proxy(expectedType, instanceSupplier);
+		final ProxyWithUpsertCallback pending = this.generatedProxyObjects.get(pendingKey);
+		final ProxyWithUpsertCallback holder = pending == null ? instanceSupplier.get() : pending;
+		final T proxy = holder.proxy(expectedType, instanceSupplier);
+		if (pending == null) {
+			registerPendingDraft(pendingKey, () -> pendingKey, holder, (SealedEntityProxy) proxy, callback,
+				key -> new ParentProxyCacheKey(key));
+		}
+		return proxy;
 	}
 
 	/**
@@ -538,21 +540,41 @@ abstract class AbstractEntityProxyState implements
 			discardPendingReferenceTargets(referenceName, key -> true);
 		}
 		if (registered == null) {
-			this.generatedProxyObjects.put(cacheKey, holder);
-			final SealedEntityProxyState proxyState =
-				(SealedEntityProxyState) ((ProxyStateAccessor) proxy).getProxyState();
-			proxyState.onFirstUpsert(entityReference -> {
-				final ProxyInstanceCacheKey pendingKey = target ? cacheKey : pendingReferenceGroupKey();
-				if (this.generatedProxyObjects.get(pendingKey) == holder) {
-					callback.accept(entityReference);
-					this.generatedProxyObjects.remove(pendingKey);
-					this.generatedProxyObjects.put(new ReferencedEntityProxyCacheKey(
-						referenceName, entityReference.getPrimaryKeyOrThrowException(), type
-					), holder);
-				}
-			});
+			registerPendingDraft(
+				cacheKey, () -> target ? cacheKey : pendingReferenceGroupKey(), holder, (SealedEntityProxy) proxy,
+				callback, key -> new ReferencedEntityProxyCacheKey(referenceName, key, type)
+			);
 		}
 		return proxy;
+	}
+
+	/**
+	 * Publishes a draft's link only while its owner still holds the same registration.
+	 *
+	 * @param cacheKey the initial registration key
+	 * @param currentKey locates the registration after a link key is assigned
+	 * @param holder the registered draft
+	 * @param proxy the draft editor
+	 * @param callback links the stored draft to its owner
+	 * @param storedKey computes the cache key for the stored entity
+	 */
+	private void registerPendingDraft(
+		@Nonnull ProxyInstanceCacheKey cacheKey, @Nonnull Supplier<ProxyInstanceCacheKey> currentKey,
+		@Nonnull ProxyWithUpsertCallback holder, @Nonnull SealedEntityProxy proxy,
+		@Nonnull Consumer<EntityReferenceContract> callback,
+		@Nonnull IntFunction<ProxyInstanceCacheKey> storedKey
+	) {
+		this.generatedProxyObjects.put(cacheKey, holder);
+		final SealedEntityProxyState state = (SealedEntityProxyState) ((ProxyStateAccessor) proxy).getProxyState();
+		state.onFirstUpsert(entityReference -> {
+			final ProxyInstanceCacheKey key = currentKey.get();
+			if (this.generatedProxyObjects.remove(key, holder)) {
+				callback.accept(entityReference);
+				this.generatedProxyObjects.put(
+					storedKey.apply(entityReference.getPrimaryKeyOrThrowException()), holder
+				);
+			}
+		});
 	}
 
 	/**
@@ -717,6 +739,7 @@ abstract class AbstractEntityProxyState implements
 		@Nonnull ReferencedObjectType type,
 		@Nonnull Object proxy
 	) {
+		SealedEntityProxyState.lockPrimaryKey(proxy);
 		this.generatedProxyObjects.put(
 			new ReferencedEntityProxyCacheKey(referenceName, referencedPrimaryKey, type),
 			new ProxyWithUpsertCallback(proxy)
@@ -734,6 +757,7 @@ abstract class AbstractEntityProxyState implements
 		int primaryKey,
 		@Nonnull Object proxy
 	) {
+		SealedEntityProxyState.lockPrimaryKey(proxy);
 		this.generatedProxyObjects.put(
 			new ParentProxyCacheKey(primaryKey),
 			new ProxyWithUpsertCallback(proxy)
@@ -748,7 +772,7 @@ abstract class AbstractEntityProxyState implements
 	 */
 	public void unregisterReferenceObject(@Nonnull ReferenceKey referenceKey) {
 		this.generatedProxyObjects.remove(new ReferenceProxyCacheKey(referenceKey));
-		this.generatedProxyObjects.remove(new PendingReferenceGroupCacheKey(referenceKey));
+		discardPendingDrafts(entry -> entry.getKey().equals(new PendingReferenceGroupCacheKey(referenceKey)));
 	}
 
 	/**
@@ -803,11 +827,34 @@ abstract class AbstractEntityProxyState implements
 	public void discardPendingReferenceTargets(
 		@Nonnull String referenceName, @Nonnull Predicate<Integer> discard
 	) {
-		this.generatedProxyObjects.entrySet().removeIf(
+		discardPendingDrafts(
 			entry -> entry.getKey() instanceof PendingReferenceTargetCacheKey target &&
 				target.referenceName().equals(referenceName) &&
 				discard.test(((SealedEntityProxy) entry.getValue().proxies.get(0)).entity().getPrimaryKey())
 		);
+	}
+
+	/** Cancels the draft of the reference's group. */
+	public void discardPendingReferenceGroup() {
+		final PendingReferenceGroupCacheKey key = pendingReferenceGroupKey();
+		discardPendingDrafts(entry -> entry.getKey().equals(key));
+	}
+
+	/** Cancels the generated parent draft. */
+	public void discardPendingParent() {
+		final ParentProxyCacheKey key = new ParentProxyCacheKey(Integer.MIN_VALUE);
+		discardPendingDrafts(entry -> entry.getKey().equals(key));
+	}
+
+	/**
+	 * Removes draft registrations, which also disables their first-upsert callbacks.
+	 *
+	 * @param selection selects registrations to cancel
+	 */
+	private void discardPendingDrafts(
+		@Nonnull Predicate<Map.Entry<ProxyInstanceCacheKey, ProxyWithUpsertCallback>> selection
+	) {
+		this.generatedProxyObjects.entrySet().removeIf(selection);
 	}
 
 	/**

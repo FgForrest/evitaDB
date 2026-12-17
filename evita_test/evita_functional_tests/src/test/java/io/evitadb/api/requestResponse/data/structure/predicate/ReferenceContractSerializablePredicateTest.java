@@ -2065,7 +2065,8 @@ class ReferenceContractSerializablePredicateTest {
 				Arrays.stream(referenceNames)
 					.collect(Collectors.toMap(Function.identity(), it -> AttributeRequest.EMPTY)),
 				Collections.emptySet(), null, true, null, Collections.emptySet(),
-				referenceKeyNarrowing
+				referenceKeyNarrowing,
+				referenceKeyNarrowing.keySet().stream().collect(Collectors.toMap(Function.identity(), it -> true))
 			);
 		}
 

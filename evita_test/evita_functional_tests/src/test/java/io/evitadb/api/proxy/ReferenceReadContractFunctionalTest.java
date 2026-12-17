@@ -175,6 +175,8 @@ class ReferenceReadContractFunctionalTest {
 				.updateVia(session);
 			session.createNewEntity(Entities.BRAND, 1).setAttribute(CODE, "acme").upsertVia(session);
 			session.createNewEntity(Entities.PARAMETER_GROUP, 1).setAttribute(CODE, "size").upsertVia(session);
+			session.createNewEntity(Entities.PARAMETER_GROUP, 2).setAttribute(CODE, "material").upsertVia(session);
+			session.createNewEntity(Entities.PARAMETER, 3).setAttribute(CODE, "depth").upsertVia(session);
 			session.createNewEntity(Entities.PARAMETER, 1).setAttribute(CODE, "width").upsertVia(session);
 			session.createNewEntity(Entities.PARAMETER, 2).setAttribute(CODE, "height").upsertVia(session);
 			session.createNewEntity(Entities.CATEGORY, 1).setAttribute(CODE, "root").upsertVia(session);
@@ -199,6 +201,11 @@ class ReferenceReadContractFunctionalTest {
 				.setReference(PARAMETERS, 2)
 				.upsertVia(session);
 			session.createNewEntity(Entities.PRODUCT, UNLINKED_PRODUCT).upsertVia(session);
+			session.createNewEntity(Entities.PRODUCT, 30)
+				.setReference(PARAMETERS, 3, link -> link.setGroup(1))
+				.setReference(PARAMETERS, 1, link -> link.setGroup(2))
+				.setReference(PARAMETERS, 2)
+				.upsertVia(session);
 		});
 		return new DataCarrier();
 	}
@@ -488,6 +495,28 @@ class ReferenceReadContractFunctionalTest {
 		}
 
 		/**
+		 * Reads groups when their keys also identify targets on other links.
+		 *
+		 * @param session the active session
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("Resolves group membership before reading a cached group")
+		void shouldResolveGroupByItsOwnKey(@Nonnull EvitaSessionContract session) {
+			final ProductContract product = fetch(
+				session, ProductContract.class, 30, referenceContent(PARAMETERS, entityGroupFetchAll())
+			);
+			assertEquals("size", product.getParameterGroup(3).getCode());
+			assertEquals("material", product.getParameterGroup(1).getCode());
+
+			final ProductContract another = fetch(
+				session, ProductContract.class, 30, referenceContent(PARAMETERS, entityGroupFetchAll())
+			);
+			assertEquals("material", another.getParameterGroup(1).getCode());
+			assertNull(another.getParameterGroup(2));
+		}
+
+		/**
 		 * Lists of bodies read the available bodies, while a single body can report missing context.
 		 *
 		 * @param session the session to read in
@@ -731,6 +760,15 @@ class ReferenceReadContractFunctionalTest {
 	 */
 	@EntityRef(Entities.PRODUCT)
 	public interface ProductContract extends Serializable {
+		/**
+		 * Reads the group assigned to a target link.
+		 *
+		 * @param id the target key
+		 * @return the group or null when the link is ungrouped
+		 */
+		@ReferenceRef(PARAMETERS)
+		@Nullable ParameterGroup getParameterGroup(int id) throws ContextMissingException;
+
 		/**
 		 * @return the supplier group body
 		 * @throws ContextMissingException when the group was not fetched
