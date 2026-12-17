@@ -27,8 +27,10 @@ import io.evitadb.api.exception.InvalidMutationException;
 import io.evitadb.api.exception.ReferenceAllowsDuplicatesException;
 import io.evitadb.api.exception.ReferenceCardinalityViolatedException;
 import io.evitadb.api.exception.ReferenceNotKnownException;
+import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.ReferenceContract.GroupEntityReference;
+import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.mutation.attribute.RemoveAttributeMutation;
 import io.evitadb.api.requestResponse.data.mutation.attribute.UpsertAttributeMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.InsertReferenceMutation;
@@ -57,6 +59,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -65,6 +68,11 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import static io.evitadb.api.query.Query.query;
+import static io.evitadb.api.query.QueryConstraints.collection;
+import static io.evitadb.api.query.QueryConstraints.entityFetch;
+import static io.evitadb.api.query.QueryConstraints.referenceContentAllWithAttributes;
+import static io.evitadb.api.query.QueryConstraints.require;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.test.TestTags.REFERENCE;
@@ -596,6 +604,114 @@ class ExistingReferencesBuilderTest extends AbstractBuilderTest {
 	class RemovingReferencesTest {
 
 		/**
+		 * Bulk removal must visit each row of a target even when their keys compare equal.
+		 *
+		 * @param stored whether the first of the two rows is in the base
+		 * @param byName whether to remove by name or by predicate
+		 */
+		@ParameterizedTest
+		@CsvSource({"false, true", "false, false", "true, true", "true, false"})
+		@DisplayName("Removes both matching duplicates and allows the same values to be added again")
+		void shouldRemoveBothDuplicatesWhenBothRowsMatch(boolean stored, boolean byName) {
+			final ExistingReferencesBuilder builder = createBuilderWithDuplicatePair(stored);
+
+			if (byName) {
+				builder.removeReferences(BRAND);
+			} else {
+				builder.removeReferences(ref -> ref.getReferencedPrimaryKey() == 1);
+			}
+
+			assertTrue(builder.getReferences(BRAND, 1).isEmpty());
+			final List<? extends ReferenceMutation<?>> changes = builder.buildChangeSet().toList();
+			assertEquals(stored ? 1 : 0, changes.size());
+			if (stored) {
+				final RemoveReferenceMutation removal = assertInstanceOf(RemoveReferenceMutation.class, changes.get(0));
+				assertEquals(1, removal.getReferenceKey().internalPrimaryKey());
+			}
+
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "CZ"));
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "DE"));
+			assertEquals(
+				Set.of("CZ", "DE"),
+				builder.getReferences(BRAND, 1).stream()
+					.map(ref -> ref.getAttribute(COUNTRY)).collect(Collectors.toSet())
+			);
+		}
+
+		/**
+		 * A predicate can remove either row without removing its sibling that points to the same target.
+		 *
+		 * @param stored whether the first of the two rows is in the base
+		 * @param removedCountry representative value selected by the predicate
+		 * @param survivingCountry representative value of the row that stays
+		 */
+		@ParameterizedTest
+		@CsvSource({"false, CZ, DE", "true, CZ, DE", "true, DE, CZ"})
+		@DisplayName("Removes only the duplicate selected by the predicate")
+		void shouldKeepSiblingWhenPredicateSelectsOneDuplicate(
+			boolean stored, @Nonnull String removedCountry, @Nonnull String survivingCountry
+		) {
+			final ExistingReferencesBuilder builder = createBuilderWithDuplicatePair(stored);
+
+			builder.removeReferences(ref -> removedCountry.equals(ref.getAttribute(COUNTRY)));
+
+			final List<ReferenceContract> remaining = builder.getReferences(BRAND, 1);
+			assertEquals(1, remaining.size());
+			assertEquals(survivingCountry, remaining.getFirst().getAttribute(COUNTRY));
+			final List<? extends ReferenceMutation<?>> changes = builder.buildChangeSet().toList();
+			final boolean removedStoredRow = stored && "CZ".equals(removedCountry);
+			final boolean keptPendingRow = !stored || removedStoredRow;
+			assertEquals((removedStoredRow ? 1 : 0) + (keptPendingRow ? 2 : 0), changes.size());
+			assertEquals(
+				removedStoredRow ? 1 : 0, changes.stream().filter(RemoveReferenceMutation.class::isInstance).count()
+			);
+			assertEquals(
+				keptPendingRow ? 1 : 0, changes.stream().filter(InsertReferenceMutation.class::isInstance).count()
+			);
+
+			builder.setOrUpdateReference(
+				BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, removedCountry)
+			);
+			assertEquals(
+				Set.of("CZ", "DE"),
+				builder.getReferences(BRAND, 1).stream()
+					.map(ref -> ref.getAttribute(COUNTRY)).collect(Collectors.toSet())
+			);
+		}
+
+		/**
+		 * Creates two references to the same brand with distinct representative values.
+		 *
+		 * @param stored whether to put the first row in the base under a persistent key
+		 * @return the builder with both rows visible
+		 */
+		@Nonnull
+		private ExistingReferencesBuilder createBuilderWithDuplicatePair(boolean stored) {
+			final EntitySchemaContract schema = createSchemaWithReferences();
+			final InitialReferencesBuilder initial = new InitialReferencesBuilder(schema);
+			final References base;
+			if (stored) {
+				initial.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "CZ"));
+				final Reference reference = (Reference) initial.getReferences(BRAND, 1).getFirst();
+				base = new InitialReferencesBuilder(schema, List.of(new Reference(1, reference))).build();
+			} else {
+				base = initial.build();
+			}
+			final EvitaRequest request = new EvitaRequest(
+				query(collection(schema.getName()), require(entityFetch(referenceContentAllWithAttributes()))),
+				OffsetDateTime.now(), SealedEntity.class, null
+			);
+			final ExistingReferencesBuilder builder = new ExistingReferencesBuilder(
+				schema, base, new ReferenceContractSerializablePredicate(request), key -> Optional.empty()
+			);
+			if (!stored) {
+				builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "CZ"));
+			}
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "DE"));
+			return builder;
+		}
+
+		/**
 		 * Removes a raw insert after editing a base row has initialized the reference bundle.
 		 *
 		 * @param strict whether schema evolution is disabled
@@ -808,6 +924,199 @@ class ExistingReferencesBuilderTest extends AbstractBuilderTest {
 				InvalidMutationException.class,
 				() -> builder.removeReference(STORE, 999)
 			);
+		}
+	}
+
+	/**
+	 * Refused removals preserve pending reference edits.
+	 */
+	@Nested
+	@DisplayName("Refused removals")
+	class RefusedRemovalTest {
+
+		/**
+		 * The schema can refuse an incomplete key even when there is only one pending row.
+		 *
+		 * @param target the referenced primary key, with or without matching rows in the base
+		 */
+		@ParameterizedTest
+		@ValueSource(ints = {1, 2})
+		@DisplayName("Keeps a pending reference and its attributes after refusal by cardinality")
+		void shouldKeepPendingReferenceWhenSchemaRefusesRemoval(int target) {
+			final ExistingReferencesBuilder builder = createDefaultBuilder();
+			builder.setOrUpdateReference(
+				BRAND, target, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "AT")
+			);
+			final int expectedCount = target == 1 ? 3 : 1;
+
+			assertThrows(ReferenceAllowsDuplicatesException.class, () -> builder.removeReference(BRAND, target));
+
+			final List<ReferenceContract> references = builder.getReferences(BRAND, target);
+			assertEquals(expectedCount, references.size());
+			assertTrue(references.stream().anyMatch(ref -> "AT".equals(ref.getAttribute(COUNTRY, String.class))));
+		}
+
+		/**
+		 * Two pending row queues make an incomplete key ambiguous even with a non-duplicating schema.
+		 */
+		@Test
+		@DisplayName("Keeps both rows after refusal by pending row count")
+		void shouldKeepBothPendingRowsWhenIncompleteKeyIsAmbiguous() {
+			final ExistingReferencesBuilder builder = createDefaultBuilder();
+			final ReferenceKey first = new ReferenceKey(STORE, 3, -1);
+			final ReferenceKey second = new ReferenceKey(STORE, 3, -2);
+			builder.mutateReference(new InsertReferenceMutation(first));
+			builder.mutateReference(new InsertReferenceMutation(second));
+
+			assertThrows(ReferenceAllowsDuplicatesException.class, () -> builder.removeReference(STORE, 3));
+
+			assertEquals(2, builder.getReferences(STORE, 3).size());
+		}
+
+		/**
+		 * Bulk removal must validate the incomplete key before it removes the complete one.
+		 *
+		 * @param named whether to select the rows by name or by a predicate
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("Keeps all selected rows when bulk removal encounters an incomplete key")
+		void shouldKeepAllRowsWhenBulkRemovalIsRefused(boolean named) {
+			final EntitySchemaContract schema = createSchemaWithReferences();
+			final References base = new InitialReferencesBuilder(schema).build();
+			final ExistingReferencesBuilder builder = createBuilder(schema, base);
+			final ReferenceKey complete = new ReferenceKey(STORE, 5, -1);
+			final ReferenceKey incomplete = new ReferenceKey(STORE, 4);
+			builder.mutateReference(new InsertReferenceMutation(complete));
+			builder.mutateReference(new InsertReferenceMutation(incomplete));
+			builder.mutateReference(new InsertReferenceMutation(new ReferenceKey(STORE, 4, -3)));
+
+			assertThrows(ReferenceAllowsDuplicatesException.class, () -> {
+				if (named) {
+					builder.removeReferences(STORE);
+				} else {
+					builder.removeReferences(ref -> STORE.equals(ref.getReferenceName()));
+				}
+			});
+
+			assertEquals(Set.of(-1), builder.getRawReferenceMutations().get(complete).keySet());
+			assertEquals(Set.of(complete, incomplete), builder.getRawReferenceMutations().keySet());
+			assertEquals(3, builder.getReferences(STORE).size());
+		}
+	}
+
+	/**
+	 * Effective mutations for rows added and removed within the same edit.
+	 */
+	@Nested
+	@DisplayName("Pending reference lifetimes")
+	class PendingReferenceLifetimeTest {
+
+		/**
+		 * Removal cancels the draft insert and any edits made to it.
+		 *
+		 * @param edited whether to attach an attribute before removing the draft
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Drops the draft row and its edits while retaining the raw queue")
+		void shouldDropDraftMutationsWhenRowIsRemoved(boolean edited) {
+			final ExistingReferencesBuilder builder = createDefaultBuilder();
+			final ReferenceKey key = new ReferenceKey(BRAND, 2, -1);
+			builder.mutateReference(new InsertReferenceMutation(key));
+			if (edited) {
+				builder.mutateReference(
+					new ReferenceAttributeMutation(key, new UpsertAttributeMutation(COUNTRY, "AT"))
+				);
+			}
+			builder.mutateReference(new RemoveReferenceMutation(key));
+
+			assertEquals(0, builder.buildChangeSet().count());
+			assertEquals(edited ? 3 : 2, builder.getRawReferenceMutations().get(key).get(-1).size());
+		}
+
+		/**
+		 * Reusing a temporary key starts a fresh row and discards edits from its previous lifetime.
+		 */
+		@Test
+		@DisplayName("Emits one insert when a removed draft is inserted again")
+		void shouldEmitOnlyNewInsertWhenDraftKeyIsReused() {
+			final ExistingReferencesBuilder builder = createDefaultBuilder();
+			final ReferenceKey key = new ReferenceKey(BRAND, 2, -1);
+			builder.mutateReference(new InsertReferenceMutation(key));
+			builder.mutateReference(new ReferenceAttributeMutation(key, new UpsertAttributeMutation(COUNTRY, "AT")));
+			builder.mutateReference(new RemoveReferenceMutation(key));
+			builder.mutateReference(new InsertReferenceMutation(key));
+
+			final List<? extends ReferenceMutation<?>> changes = builder.buildChangeSet().toList();
+			assertEquals(1, changes.size());
+			assertInstanceOf(InsertReferenceMutation.class, changes.get(0));
+		}
+
+		/**
+		 * A row in the base still emits its raw removal and reinsertion.
+		 */
+		@Test
+		@DisplayName("Retains removal and reinsertion of a base row")
+		void shouldKeepBothMutationsWhenBaseRowIsReinserted() {
+			final ExistingReferencesBuilder builder = createDefaultBuilder();
+			final ReferenceKey key = builder.getReference(STORE, 1).orElseThrow().getReferenceKey();
+			final RemoveReferenceMutation removal = new RemoveReferenceMutation(key);
+			builder.mutateReference(removal);
+			builder.mutateReference(new InsertReferenceMutation(key));
+
+			final List<? extends ReferenceMutation<?>> changes = builder.buildChangeSet().toList();
+			assertEquals(2, changes.size());
+			assertSame(removal, changes.get(0));
+			assertInstanceOf(InsertReferenceMutation.class, changes.get(1));
+		}
+
+		/**
+		 * A removed draft consumes no capacity on a bounded reference.
+		 */
+		@Test
+		@DisplayName("Counts only the surviving insert on a bounded reference")
+		void shouldAllowSurvivingInsertWhenCanceledDraftWouldExceedLimit() {
+			final EntitySchemaContract schema = createSchemaWithStrictCardinality();
+			final References base = new InitialReferencesBuilder(schema).build();
+			final ExistingReferencesBuilder builder = createBuilder(schema, base);
+			final ReferenceKey canceled = new ReferenceKey(STORE, 1, -1);
+			final ReferenceKey surviving = new ReferenceKey(STORE, 2, -2);
+			builder.mutateReference(new InsertReferenceMutation(canceled));
+			builder.mutateReference(new RemoveReferenceMutation(canceled));
+			builder.mutateReference(new InsertReferenceMutation(surviving));
+
+			final List<? extends ReferenceMutation<?>> changes = builder.buildChangeSet().toList();
+			assertEquals(1, changes.size());
+			final InsertReferenceMutation insert = assertInstanceOf(InsertReferenceMutation.class, changes.get(0));
+			assertEquals(surviving, insert.getReferenceKey());
+			assertEquals(Cardinality.ZERO_OR_ONE, insert.getReferenceCardinality());
+		}
+
+		/**
+		 * A draft with the same representative value as a surviving row cannot make that row a duplicate.
+		 */
+		@Test
+		@DisplayName("Ignores a removed draft when validating representative values")
+		void shouldKeepSurvivorWhenCanceledDraftSharesRepresentativeValue() {
+			final ExistingReferencesBuilder builder = createDefaultBuilder();
+			final ReferenceKey canceled = new ReferenceKey(BRAND, 2, -1);
+			final ReferenceKey surviving = new ReferenceKey(BRAND, 2, -2);
+			builder.mutateReference(new InsertReferenceMutation(canceled));
+			builder.mutateReference(
+				new ReferenceAttributeMutation(canceled, new UpsertAttributeMutation(COUNTRY, "AT"))
+			);
+			builder.mutateReference(new RemoveReferenceMutation(canceled));
+			builder.mutateReference(new InsertReferenceMutation(surviving));
+			final ReferenceAttributeMutation survivingAttribute =
+				new ReferenceAttributeMutation(surviving, new UpsertAttributeMutation(COUNTRY, "AT"));
+			builder.mutateReference(survivingAttribute);
+
+			final List<? extends ReferenceMutation<?>> changes = builder.buildChangeSet().toList();
+			assertEquals(2, changes.size());
+			assertEquals(surviving.internalPrimaryKey(), changes.get(0).getReferenceKey().internalPrimaryKey());
+			assertInstanceOf(InsertReferenceMutation.class, changes.get(0));
+			assertSame(survivingAttribute, changes.get(1));
 		}
 	}
 

@@ -23,6 +23,7 @@
 
 package io.evitadb.api.requestResponse.data.structure;
 
+import io.evitadb.api.exception.InvalidMutationException;
 import io.evitadb.api.exception.ReferenceAllowsDuplicatesException;
 import io.evitadb.api.exception.ReferenceCardinalityViolatedException;
 import io.evitadb.api.exception.ReferenceNotKnownException;
@@ -678,6 +679,38 @@ class InitialReferencesBuilderTest extends AbstractBuilderTest {
 	@DisplayName("Removing references")
 	class RemovingReferencesTest {
 
+		/**
+		 * Every removed row frees its representative value, including siblings of the first matching row.
+		 *
+		 * @param allRows whether the predicate selects both duplicates
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("Removes matching duplicates and allows their representative values to be reused")
+		void shouldReleaseRepresentativeValuesWhenPredicateRemovesDuplicates(boolean allRows) {
+			final InitialReferencesBuilder builder = new InitialReferencesBuilder(createSchemaWithReferences());
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "CZ"));
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "DE"));
+
+			builder.removeReferences(ref -> allRows || "CZ".equals(ref.getAttribute(COUNTRY)));
+
+			assertEquals(
+				allRows ? List.of() : List.of("DE"),
+				builder.getReferences(BRAND, 1).stream().map(ref -> ref.getAttribute(COUNTRY)).toList()
+			);
+			assertEquals(allRows ? 0 : 2, builder.buildChangeSet().count());
+
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "CZ"));
+			if (allRows) {
+				builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "DE"));
+			}
+			assertEquals(
+				Set.of("CZ", "DE"),
+				builder.getReferences(BRAND, 1).stream()
+					.map(ref -> ref.getAttribute(COUNTRY)).collect(Collectors.toSet())
+			);
+		}
+
 		@Test
 		@DisplayName(
 			"should remove reference by name and id"
@@ -725,6 +758,26 @@ class InitialReferencesBuilderTest extends AbstractBuilderTest {
 				ReferenceAllowsDuplicatesException.class,
 				() -> builder.removeReference(BRAND, 1)
 			);
+		}
+
+		/**
+		 * A refused key lookup must retain the index entry for all duplicates.
+		 */
+		@Test
+		@DisplayName("Keeps duplicate lookups after refusing a missing internal key")
+		void shouldKeepDuplicateRowsWhenRemovalKeyDoesNotExist() {
+			final InitialReferencesBuilder builder = new InitialReferencesBuilder(createSchemaWithReferences());
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "AT"));
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "DE"));
+			final List<ReferenceContract> references = List.copyOf(builder.getReferences(BRAND));
+			final ReferenceKey absent = new ReferenceKey(BRAND, 1, -100);
+
+			assertThrows(InvalidMutationException.class, () -> builder.removeReference(absent));
+
+			for (final ReferenceContract reference : references) {
+				assertSame(reference, builder.getReference(reference.getReferenceKey()).orElseThrow());
+			}
+			assertEquals(2, builder.getReferences(BRAND).size());
 		}
 
 		@Test

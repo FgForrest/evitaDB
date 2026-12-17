@@ -726,12 +726,12 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 	public ReferencesBuilder removeReference(@Nonnull String referenceName, int referencedPrimaryKey) {
 		if (this.references != null) {
 			final ReferenceKey referenceKey = new ReferenceKey(referenceName, referencedPrimaryKey);
-			final ReferenceContract removedReference = this.references.remove(referenceKey);
+			final ReferenceContract removedReference = this.references.get(referenceKey);
 			if (removedReference == References.DUPLICATE_REFERENCE) {
-				this.references.put(referenceKey, References.DUPLICATE_REFERENCE);
 				// removing duplicates this way is not supported - caller must use filter variant
 				throw new ReferenceAllowsDuplicatesException(referenceName, this.entitySchema, Operation.WRITE);
 			} else if (removedReference != null) {
+				this.references.remove(referenceKey);
 				getReferenceBundleForUpdate(referenceName, 8).removeNonDuplicateReference(removedReference);
 				getReferenceCollectionForUpdate().remove(removedReference);
 			}
@@ -744,10 +744,9 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 	public ReferencesBuilder removeReference(@Nonnull ReferenceKey referenceKey) throws ReferenceNotKnownException {
 		if (this.references != null) {
 			final String referenceName = referenceKey.referenceName();
-			final ReferenceContract removedReference = this.references.remove(referenceKey);
+			final ReferenceContract removedReference = this.references.get(referenceKey);
 			if (removedReference == References.DUPLICATE_REFERENCE) {
 				if (referenceKey.isUnknownReference()) {
-					this.references.put(referenceKey, References.DUPLICATE_REFERENCE);
 					// removing duplicates this way is not supported - caller must use filter variant
 					throw new ReferenceAllowsDuplicatesException(referenceName, this.entitySchema, Operation.WRITE);
 				} else {
@@ -776,6 +775,7 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 							"Reference with key `" + referenceKey + "` was not found!"
 						)
 					);
+					this.references.remove(referenceKey);
 					final BuilderReferenceBundle referenceBundle = getReferenceBundleForUpdate(referenceName, 8);
 					referenceBundle.removeDuplicateReference(removedReferenceOccurence);
 					if (duplicateCounter == 1) {
@@ -788,6 +788,7 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 					}
 				}
 			} else if (removedReference != null) {
+				this.references.remove(referenceKey);
 				getReferenceCollectionForUpdate().remove(removedReference);
 				getReferenceBundleForUpdate(referenceName, 8)
 					.removeNonDuplicateReference(removedReference);
@@ -875,16 +876,17 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 				if (filter.test(reference)) {
 					it.remove();
 					final ReferenceKey key = reference.getReferenceKey();
-					final ReferenceContract removed = this.references.remove(key);
-					// if it was duplicate, remember the key for later reconciliation
+					final ReferenceContract removed = this.references.get(key);
+					// Keep the marker until all matching siblings have been removed from the bundle.
 					if (removed == References.DUPLICATE_REFERENCE) {
 						if (duplicateReferenceKeys == null) {
 							duplicateReferenceKeys = new HashSet<>(16);
 						}
-						duplicateReferenceKeys.add(key);
+						duplicateReferenceKeys.add(new ReferenceKey(key.referenceName(), key.primaryKey()));
 						getReferenceBundleForUpdate(reference.getReferenceName(), 8)
 							.removeDuplicateReference(reference);
 					} else {
+						this.references.remove(key);
 						getReferenceBundleForUpdate(reference.getReferenceName(), 8)
 							.removeNonDuplicateReference(reference);
 					}
@@ -897,8 +899,10 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 				final Map<ReferenceKey, ReferenceContract> singleCandidate = new HashMap<>(duplicateReferenceKeys.size() << 1);
 
 				// Count remaining occurrences for affected keys and keep the single candidate if count == 1
-				for (ReferenceContract ref : referenceCollection) {
-					final ReferenceKey key = ref.getReferenceKey();
+				for (final ReferenceContract ref : referenceCollection) {
+					final ReferenceKey rowKey = ref.getReferenceKey();
+					final ReferenceKey key = rowKey.isKnownInternalPrimaryKey() ?
+						new ReferenceKey(rowKey.referenceName(), rowKey.primaryKey()) : rowKey;
 					if (duplicateReferenceKeys.contains(key)) {
 						final int newCount = counts.getOrDefault(key, 0) + 1;
 						counts.put(key, newCount);
@@ -919,10 +923,9 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 						this.references.put(key, remainingReference);
 						getReferenceBundleForUpdate(key.referenceName(), 8)
 							.discardDuplicates(remainingReference.getReferenceKey());
-					} else if (c > 1) {
-						this.references.put(key, References.DUPLICATE_REFERENCE);
+					} else if (c == 0) {
+						this.references.remove(key);
 					}
-					// if c == 0, nothing remains for that key
 				}
 			}
 		}

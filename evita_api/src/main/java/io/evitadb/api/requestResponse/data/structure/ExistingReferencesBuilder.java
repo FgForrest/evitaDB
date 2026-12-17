@@ -884,21 +884,23 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 	@Nonnull
 	@Override
 	public ReferencesBuilder removeReference(@Nonnull String referenceName, int referencedPrimaryKey) {
-		removeReferenceInternal(new ReferenceKey(referenceName, referencedPrimaryKey), false);
-		return this;
+		return removeReference(new ReferenceKey(referenceName, referencedPrimaryKey));
 	}
 
 	@Nonnull
 	@Override
 	public ReferencesBuilder removeReference(@Nonnull ReferenceKey referenceKey) throws ReferenceNotKnownException {
-		removeReferenceInternal(referenceKey, false);
+		checkReferenceRemoval(referenceKey, false);
+		removeReferenceInternal(referenceKey);
 		return this;
 	}
 
 	@Nonnull
 	@Override
 	public ReferencesBuilder removeReferences(@Nonnull String referenceName, int referencedPrimaryKey) {
-		removeReferenceInternal(new ReferenceKey(referenceName, referencedPrimaryKey), true);
+		final ReferenceKey referenceKey = new ReferenceKey(referenceName, referencedPrimaryKey);
+		checkReferenceRemoval(referenceKey, true);
+		removeReferenceInternal(referenceKey);
 		return this;
 	}
 
@@ -928,16 +930,20 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 			throw ContextMissingException.referenceContextMissing();
 		}
 		final Collection<ReferenceContract> currentReferences = getReferences();
-		final Set<ReferenceKey> keysToRemove = new HashSet<>(currentReferences.size());
-		for (ReferenceContract currentReference : currentReferences) {
+		// Temporary keys can compare equal to other keys for the same target.
+		final List<ReferenceKey> keysToRemove = new ArrayList<>(currentReferences.size());
+		for (final ReferenceContract currentReference : currentReferences) {
 			if (filter.test(currentReference)) {
 				keysToRemove.add(currentReference.getReferenceKey());
 			}
 		}
 
-		for (ReferenceKey referenceKey : keysToRemove) {
-			// the reference key is complete - it should never throw exception due to duplicate references
-			removeReferenceInternal(referenceKey, false);
+		// A row supplied by a raw insert may still have an incomplete key.
+		for (final ReferenceKey referenceKey : keysToRemove) {
+			checkReferenceRemoval(referenceKey, false);
+		}
+		for (final ReferenceKey referenceKey : keysToRemove) {
+			removeReferenceInternal(referenceKey);
 		}
 
 		return this;
@@ -986,8 +992,8 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 	/**
 	 * Returns the raw, unfiltered mutation queues indexed by the business reference key and the internal
 	 * primary key of the reference they target. Unlike {@link #buildChangeSet()} these queues are not narrowed
-	 * by the version increase rule - the working layer indexes consume them eagerly during the session, before
-	 * that filter ever runs, so this is the state their correctness depends on.
+	 * by version checks or draft cancellations. The working layer indexes consume the queues eagerly during
+	 * the session, before the effective change set is built.
 	 *
 	 * @return the mutation queues, empty when nothing is pending
 	 */
@@ -998,6 +1004,7 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 
 	/**
 	 * Builds the effective change set, resolving the cardinality of inserts from the final rows.
+	 * Cancels the mutations of a row added and removed under a temporary key in the same edit.
 	 * Verifies representative values of touched duplicate groups when those values were fetched.
 	 *
 	 * @return the mutations that change the base entity
@@ -1052,6 +1059,10 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 							.orElse(null);
 					}
 
+					// Known and incomplete keys can target stored rows that were not fetched.
+					final boolean canCancelRow = updatedReference == null && composedReferenceKey.isNewReference();
+					final int rowStart = filtered.size();
+					boolean insertsCurrentRow = false;
 					// apply all mutations in the order they were added
 					final List<ReferenceMutation<?>> mutations = entry.getValue();
 					for (final ReferenceMutation<?> mutation : mutations) {
@@ -1072,13 +1083,17 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 								.getAttributeTypes()
 						);
 
-						// only keep the mutation if it increases version, or initial version was null (non-existent)
-						if (updatedReference == null || newReference.version() > updatedReference.version()) {
+						if (canCancelRow && mutation instanceof RemoveReferenceMutation) {
+							filtered.subList(rowStart, filtered.size()).clear();
+							updatedReference = null;
+							insertsCurrentRow = false;
+						} else if (updatedReference == null || newReference.version() > updatedReference.version()) {
 							filtered.add(mutation);
 							updatedReference = newReference;
-							insertsRow |= mutation instanceof InsertReferenceMutation;
+							insertsCurrentRow |= mutation instanceof InsertReferenceMutation;
 						}
 					}
+					insertsRow |= insertsCurrentRow;
 					if (duplicateGroup != null && updatedReference != null) {
 						duplicateGroup.put(updatedReference.getReferenceKey().internalPrimaryKey(), updatedReference);
 					}
@@ -1898,75 +1913,56 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 	}
 
 	/**
-	 * Removes a reference from the entity's internal state based on the reference name and primary key.
-	 * This method handles validation of the reference existence, schema, and conditions for allowing or disallowing
-	 * the removal of duplicates for references that support duplication.
+	 * Checks whether the removal can identify the intended rows before changing pending mutations.
 	 *
-	 * @param referenceKey               the key of the reference to be removed
-	 * @param allowRemovingAllDuplicates specifies whether all duplicate references are allowed to be removed
-	 *                                   (when multiple reference mutations exist for the same primary key)
-	 *                                   or if such an operation should raise an exception
-	 * @throws ContextMissingException            if the reference context is missing
-	 * @throws IllegalArgumentException           if the entity's references were not properly fetched or updated
-	 * @throws ReferenceAllowsDuplicatesException if the reference supports duplicates and
-	 *                                            the removal operation was disallowed to remove all duplicates
+	 * @param referenceKey the key of the reference to be removed
+	 * @param allowRemovingAllDuplicates whether an incomplete key may remove every matching row
+	 * @throws ContextMissingException if the reference context is missing
+	 * @throws ReferenceAllowsDuplicatesException if the removal requires a complete key
 	 */
-	private void removeReferenceInternal(
-		@Nonnull ReferenceKey referenceKey,
-		boolean allowRemovingAllDuplicates
-	) {
+	private void checkReferenceRemoval(@Nonnull ReferenceKey referenceKey, boolean allowRemovingAllDuplicates) {
 		final String referenceName = referenceKey.referenceName();
-		final int referencedPrimaryKey = referenceKey.primaryKey();
-
 		assertReferenceAvailableAndMatchPredicate(referenceName);
 
-		final ReferenceKey genericReferenceKey = referenceKey.isUnknownReference() ?
-			referenceKey :
-			new ReferenceKey(referenceName, referencedPrimaryKey);
-
-		// remove possibly added / updated reference mutation
-		final Map<Integer, List<ReferenceMutation<?>>> removedMutations;
-		if (this.referenceMutations == null) {
-			removedMutations = Map.of();
-		} else {
-			removedMutations = this.referenceMutations.remove(genericReferenceKey);
-		}
-
-		// if the schema allows duplicates, we cannot remove the reference without knowing
-		// the exact internal primary key to remove - unless explicitly allowed
-		if (
-			!allowRemovingAllDuplicates &&
-				referenceKey.isUnknownReference() &&
-				getReferenceSchemaContract(referenceName)
-					.map(ReferenceSchemaContract::getCardinality)
-					.map(Cardinality::allowsDuplicates)
-					.orElse(false)
-		) {
-			throw new ReferenceAllowsDuplicatesException(referenceName, this.entitySchema, Operation.WRITE);
-		}
-
-		boolean removed = removedMutations != null && !removedMutations.isEmpty();
-		// mutations discarded by this removal, keyed by the internal primary key of the reference they target
-		Map<Integer, List<ReferenceMutation<?>>> discardedMutations = null;
-		if (removed) {
-			if (referenceKey.isUnknownReference()) {
-				// an incomplete key discards the pending mutations of every duplicate sharing the business key,
-				// which is allowed only when the caller asked for removing all of them
-				Assert.isTrue(
-					allowRemovingAllDuplicates || removedMutations.size() == 1,
-					() -> new ReferenceAllowsDuplicatesException(referenceName, this.entitySchema, Operation.WRITE)
-				);
-				// the map was already detached from the mutation index and is ours to keep
-				discardedMutations = removedMutations;
-			} else {
-				this.referenceMutations.put(genericReferenceKey, removedMutations);
-				final int internalPrimaryKey = referenceKey.internalPrimaryKey();
-				final List<ReferenceMutation<?>> singleReferenceMutations = removedMutations.remove(internalPrimaryKey);
-				removed = singleReferenceMutations != null && !singleReferenceMutations.isEmpty();
-				// a detached single entry map - the index still holds the queues of the remaining duplicates
-				discardedMutations = removed ? Map.of(internalPrimaryKey, singleReferenceMutations) : null;
+		if (!allowRemovingAllDuplicates && referenceKey.isUnknownReference()) {
+			final boolean schemaAllowsDuplicates = getReferenceSchemaContract(referenceName)
+				.map(ReferenceSchemaContract::getCardinality)
+				.map(Cardinality::allowsDuplicates)
+				.orElse(false);
+			final Map<Integer, List<ReferenceMutation<?>>> pending = this.referenceMutations == null ?
+				null : this.referenceMutations.get(referenceKey);
+			if (schemaAllowsDuplicates || (pending != null && pending.size() > 1)) {
+				throw new ReferenceAllowsDuplicatesException(referenceName, this.entitySchema, Operation.WRITE);
 			}
 		}
+	}
+
+	/**
+	 * Removes matching rows and their pending edits after the caller validates the removal.
+	 *
+	 * @param referenceKey the validated key of the reference to be removed
+	 */
+	private void removeReferenceInternal(@Nonnull ReferenceKey referenceKey) {
+		final String referenceName = referenceKey.referenceName();
+		final int referencedPrimaryKey = referenceKey.primaryKey();
+		final ReferenceKey genericReferenceKey = referenceKey.isUnknownReference() ?
+			referenceKey : new ReferenceKey(referenceName, referencedPrimaryKey);
+
+		final Map<Integer, List<ReferenceMutation<?>>> pending = this.referenceMutations == null ?
+			null : this.referenceMutations.get(genericReferenceKey);
+		Map<Integer, List<ReferenceMutation<?>>> discardedMutations = null;
+		if (pending != null && !pending.isEmpty()) {
+			if (referenceKey.isUnknownReference()) {
+				discardedMutations = this.referenceMutations.remove(genericReferenceKey);
+			} else {
+				final int internalPrimaryKey = referenceKey.internalPrimaryKey();
+				final List<ReferenceMutation<?>> singleReferenceMutations = pending.remove(internalPrimaryKey);
+				if (singleReferenceMutations != null && !singleReferenceMutations.isEmpty()) {
+					discardedMutations = Map.of(internalPrimaryKey, singleReferenceMutations);
+				}
+			}
+		}
+		boolean removed = discardedMutations != null;
 
 		// an incomplete reference key may match multiple duplicates of the very same business key
 		List<ReferenceContract> formerReferences = null;

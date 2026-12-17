@@ -696,8 +696,8 @@ class BuilderReferenceBundle {
 
 	/**
 	 * Removes the specified reference key from the used reference keys map.
-	 * If the reference key's associated cardinality is 1 or less, the key is removed entirely.
-	 * Otherwise, the cardinality is decremented by 1.
+	 * Decrements the cardinality by 1. The last row removes the key entirely, together with the marker that put
+	 * its target in duplicate mode.
 	 *
 	 * @param rrk the RepresentativeReferenceKey object that contains the reference key to be removed
 	 */
@@ -706,6 +706,7 @@ class BuilderReferenceBundle {
 			rrk.referenceKey(),
 			(rk, cardinality) -> {
 				if (cardinality == null || cardinality <= 1) {
+					this.repRefKeysToInternalPk.remove(new RepresentativeReferenceKey(rk), 0);
 					return null;
 				} else {
 					return cardinality - 1;

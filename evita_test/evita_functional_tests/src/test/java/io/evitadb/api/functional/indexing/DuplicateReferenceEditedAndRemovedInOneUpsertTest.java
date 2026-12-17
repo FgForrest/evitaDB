@@ -24,6 +24,7 @@
 package io.evitadb.api.functional.indexing;
 
 import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.exception.ReferenceAllowsDuplicatesException;
 import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
@@ -35,6 +36,7 @@ import io.evitadb.api.requestResponse.data.mutation.attribute.UpsertAttributeMut
 import io.evitadb.api.requestResponse.data.mutation.reference.InsertReferenceMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceAttributeMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
+import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.RemoveReferenceMutation;
 import io.evitadb.api.requestResponse.data.mutation.scope.SetEntityScopeMutation;
 import io.evitadb.api.requestResponse.schema.Cardinality;
@@ -46,10 +48,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -70,8 +74,11 @@ import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.REFERENCE;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -134,6 +141,128 @@ class DuplicateReferenceEditedAndRemovedInOneUpsertTest implements EvitaTestSupp
 	void tearDown() {
 		this.evita.close();
 		cleanupTestPaths(this.paths);
+	}
+
+	/**
+	 * Pending reference changes made through an entity builder.
+	 */
+	@Nested
+	@DisplayName("when an upsert includes a pending reference removal")
+	class PendingReferenceRemoval {
+
+		/**
+		 * A refused removal leaves the pending reference available to store.
+		 */
+		@Test
+		@DisplayName("stores the pending reference after refusing removal by target")
+		void shouldKeepPendingInsertWhenRemovalByTargetIsRefused() {
+			createOwner(Cardinality.ZERO_OR_MORE_WITH_DUPLICATES);
+			final Evita database = DuplicateReferenceEditedAndRemovedInOneUpsertTest.this.evita;
+			final List<Integer> pendingRanks = database.updateCatalog(TEST_CATALOG, session -> {
+				final EntityBuilder owner = fetch(session, NODE, OWNER).openForWrite();
+				owner.setOrUpdateReference(LINKS, TARGET, ref -> false, ref -> ref.setAttribute(RANK, FIRST_RANK));
+				assertThrows(ReferenceAllowsDuplicatesException.class, () -> owner.removeReference(LINKS, TARGET));
+				final List<Integer> ranks = owner.getReferences(LINKS).stream()
+					.map(ref -> ref.getAttribute(RANK, Integer.class))
+					.toList();
+				owner.upsertVia(session);
+				return ranks;
+			});
+			final List<Integer> storedRanks = database.queryCatalog(TEST_CATALOG, session -> {
+				return fetch(session, NODE, OWNER).getReferences(LINKS, TARGET).stream()
+					.map(ref -> ref.getAttribute(RANK, Integer.class))
+					.toList();
+			});
+			assertAll(
+				() -> assertEquals(List.of(FIRST_RANK), pendingRanks),
+				() -> assertEquals(List.of(FIRST_RANK), storedRanks)
+			);
+		}
+
+		/**
+		 * A canceled draft leaves the persisted owner untouched.
+		 */
+		@Test
+		@DisplayName("stores no reference when a draft is inserted and removed")
+		void shouldStoreNoReferenceWhenDraftRowIsInsertedAndRemoved() {
+			createOwner(Cardinality.ZERO_OR_MORE);
+			final Evita database = DuplicateReferenceEditedAndRemovedInOneUpsertTest.this.evita;
+			final boolean emptyMutation = database.updateCatalog(TEST_CATALOG, session -> {
+				final EntityBuilder owner = fetch(session, NODE, OWNER).openForWrite();
+				final ReferenceKey key = new ReferenceKey(LINKS, TARGET, -1);
+				owner.mutateReference(new InsertReferenceMutation(key));
+				owner.mutateReference(new RemoveReferenceMutation(key));
+				final boolean empty = owner.toMutation().isEmpty();
+				owner.upsertVia(session);
+				return empty;
+			});
+			assertTrue(emptyMutation);
+			database.queryCatalog(TEST_CATALOG, session -> {
+				assertTrue(fetch(session, NODE, OWNER).getReferences(LINKS).isEmpty());
+				return null;
+			});
+		}
+
+		/**
+		 * A projection without references still needs to emit mutations that can target a stored row.
+		 *
+		 * @param knownKey whether to include the stored internal primary key
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("Emits the insert, rank change and removal for an unfetched reference")
+		void shouldKeepAllMutationsWhenStoredReferenceWasNotFetched(boolean knownKey) {
+			createOwner(Cardinality.ZERO_OR_MORE);
+			final Evita database = DuplicateReferenceEditedAndRemovedInOneUpsertTest.this.evita;
+			database.updateCatalog(TEST_CATALOG, session -> {
+				fetch(session, NODE, OWNER).openForWrite()
+					.setReference(LINKS, TARGET, ref -> ref.setAttribute(RANK, FIRST_RANK))
+					.upsertVia(session);
+			});
+			database.queryCatalog(TEST_CATALOG, session -> {
+				final ReferenceKey storedKey = fetch(session, NODE, OWNER)
+					.getReference(LINKS, TARGET).orElseThrow().getReferenceKey();
+				assertTrue(storedKey.internalPrimaryKey() > 0);
+				final SealedEntity projection = session.getEntity(NODE, OWNER, Scope.values()).orElseThrow();
+				assertFalse(projection.referencesAvailable());
+				final EntityBuilder owner = projection.openForWrite();
+				final ReferenceKey key = knownKey ? storedKey : new ReferenceKey(LINKS, TARGET);
+				final ReferenceAttributeMutation rankChange = editRank(key, EDITED_RANK);
+				final RemoveReferenceMutation removal = new RemoveReferenceMutation(key);
+				owner.mutateReference(new InsertReferenceMutation(key));
+				owner.mutateReference(rankChange);
+				owner.mutateReference(removal);
+
+				final EntityUpsertMutation upsert = assertInstanceOf(
+					EntityUpsertMutation.class, owner.toMutation().orElse(null)
+				);
+				final List<? extends LocalMutation<?, ?>> changes = upsert.getLocalMutations();
+				assertEquals(3, changes.size());
+				assertTrue(changes.stream().anyMatch(InsertReferenceMutation.class::isInstance));
+				assertTrue(changes.contains(rankChange));
+				assertTrue(changes.contains(removal));
+				for (final LocalMutation<?, ?> change : changes) {
+					final ReferenceMutation<?> referenceChange = assertInstanceOf(ReferenceMutation.class, change);
+					assertEquals(key.internalPrimaryKey(), referenceChange.getReferenceKey().internalPrimaryKey());
+				}
+				return null;
+			});
+		}
+
+		/**
+		 * Creates the owner with an empty reference set.
+		 *
+		 * @param cardinality the cardinality of its reference to the peer
+		 */
+		private void createOwner(@Nonnull Cardinality cardinality) {
+			DuplicateReferenceEditedAndRemovedInOneUpsertTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.defineEntitySchema(NODE).withoutGeneratedPrimaryKey()
+					.withReferenceTo(LINKS, PEER, cardinality,
+						ref -> ref.withAttribute(RANK, Integer.class, attr -> attr.representative()))
+					.updateVia(session);
+				session.createNewEntity(NODE, OWNER).upsertVia(session);
+			});
+		}
 	}
 
 	/**
