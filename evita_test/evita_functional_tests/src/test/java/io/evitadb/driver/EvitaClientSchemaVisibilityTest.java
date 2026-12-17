@@ -23,6 +23,7 @@
 
 package io.evitadb.driver;
 
+import io.evitadb.api.CommitProgress;
 import io.evitadb.api.EvitaContract;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.exception.RollbackException;
@@ -30,11 +31,14 @@ import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation.EntityExistence;
 import io.evitadb.api.requestResponse.data.mutation.EntityUpsertMutation;
+import io.evitadb.api.requestResponse.data.mutation.attribute.UpsertAttributeMutation;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.SealedCatalogSchema;
 import io.evitadb.api.requestResponse.schema.mutation.engine.ModifyCatalogSchemaNameMutation;
 import io.evitadb.api.requestResponse.schema.mutation.engine.RemoveCatalogSchemaMutation;
+import io.evitadb.driver.EvitaClientSessionFailureTest.Fault;
+import io.evitadb.driver.EvitaClientSessionFailureTest.FaultInjector;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.externalApi.grpc.GrpcProvider;
 import io.evitadb.externalApi.grpc.generated.EvitaSessionServiceGrpc;
@@ -66,6 +70,7 @@ import javax.annotation.Nonnull;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -401,6 +406,8 @@ class EvitaClientSchemaVisibilityTest {
 				for (int i = 0; i < 3; i++) {
 					if (i == 1) {
 						countingClient.updateCatalog(catalog, writer -> {
+							assertFalse(hasDescription(writer));
+							assertEquals(catalog, writer.getCatalogSchema().getName());
 							writer.upsertEntity(emptyCategoryUpsert());
 						});
 					}
@@ -418,6 +425,107 @@ class EvitaClientSchemaVisibilityTest {
 	@Nested
 	@DisplayName("Servers that omit schema version metadata")
 	class OlderServer {
+
+		/**
+		 * @param client client whose configuration connects to the dataset
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("A commit refreshes an entity schema cached without its catalog schema")
+		void shouldRefreshEntitySchemaWhenOnlyEntitySchemaWasCached(@Nonnull EvitaClient client) {
+			final SchemaCallInterceptor schemaCalls = new SchemaCallInterceptor(true);
+			try (final EvitaClient legacy = new EvitaClient(
+				client.getConfiguration(), builder -> builder.intercept(schemaCalls)
+			)) {
+				final String catalog = "legacyEntityOnly";
+				createCatalog(legacy, catalog, true);
+				final int catalogFetches = schemaCalls.catalogSchemas.get();
+				try (final EvitaSessionContract reader = legacy.createReadOnlySession(catalog)) {
+					assertFalse(hasDescription(reader));
+					final int entityFetches = schemaCalls.entitySchemas.get();
+					legacy.updateCatalog(catalog, writer -> {
+						assertFalse(hasDescription(writer));
+						assertEquals(entityFetches, schemaCalls.entitySchemas.get());
+						writer.upsertEntity(new EntityUpsertMutation(
+							CATEGORY, 1, EntityExistence.MUST_NOT_EXIST,
+							List.of(new UpsertAttributeMutation(DESCRIPTION, "sample"))
+						));
+					});
+					assertEquals(catalogFetches, schemaCalls.catalogSchemas.get());
+					assertTrue(legacy.<Boolean>queryCatalog(catalog, EvitaClientSchemaVisibilityTest::hasDescription));
+					assertFalse(hasDescription(reader));
+				}
+			}
+		}
+
+		/**
+		 * A reader learns at its close that the catalog schema is newer than the one it has cached.
+		 *
+		 * @param client second client that changes the schema
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("The close of a reader drops a schema that another client has changed")
+		void shouldRefreshSchemaWhenAnotherClientHasChangedIt(@Nonnull EvitaClient client) {
+			try (final EvitaClient legacy = new EvitaClient(
+				client.getConfiguration(), builder -> builder.intercept(new SchemaCallInterceptor(true))
+			)) {
+				final String catalog = "legacyForeignChange";
+				createCatalog(legacy, catalog, true);
+				legacy.queryCatalog(catalog, session -> {
+					assertEquals(catalog, session.getCatalogSchema().getName());
+					assertFalse(hasDescription(session));
+				});
+				client.updateCatalog(catalog, session -> {
+					session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
+						.withAttribute(DESCRIPTION, String.class).updateVia(session);
+				});
+
+				legacy.queryCatalog(catalog, session -> {
+					assertFalse(hasDescription(session));
+				});
+				assertTrue(legacy.<Boolean>queryCatalog(catalog, EvitaClientSchemaVisibilityTest::hasDescription));
+			}
+		}
+
+		/**
+		 * @param client client whose configuration connects to the dataset
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("Readers keep the original schema while the rollback response is in flight")
+		void shouldHideEvolvedSchemaWhenRollbackResponseIsHeld(@Nonnull EvitaClient client) {
+			final FaultInjector faults = new FaultInjector();
+			try (final EvitaClient legacy = new EvitaClient(
+				client.getConfiguration(), builder -> builder.intercept(new SchemaCallInterceptor(true), faults)
+			)) {
+				final String catalog = "legacyHeldRollback";
+				createCatalog(legacy, catalog, true);
+				try (final EvitaSessionContract reader = legacy.createReadOnlySession(catalog)) {
+					faults.inject("Close", Fault.ANSWER_HELD);
+					final IllegalStateException failure = new IllegalStateException();
+					final CommitProgress progress = legacy.updateCatalogAsync(
+						catalog, (Consumer<EvitaSessionContract>) writer -> {
+							SchemaChange.UPSERT_AND_FETCH.apply.accept(writer);
+							assertTrue(hasDescription(writer));
+							throw failure;
+						}
+					);
+					try {
+						assertSame(failure, assertThrows(ExecutionException.class,
+							() -> progress.onChangesVisible().toCompletableFuture().get(30, TimeUnit.SECONDS))
+							.getCause());
+						faults.awaitHeldAnswer();
+						assertFalse(hasDescription(reader));
+						assertFalse(legacy.<Boolean>queryCatalog(
+							catalog, EvitaClientSchemaVisibilityTest::hasDescription
+						));
+					} finally {
+						faults.deliverHeldAnswer();
+					}
+				}
+			}
+		}
 
 		/**
 		 * @param server server with the embedded database
