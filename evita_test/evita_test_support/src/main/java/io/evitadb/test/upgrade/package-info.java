@@ -39,16 +39,17 @@
  * - {@link io.evitadb.test.upgrade.ReleaseFixtureWriter} — runs a recipe on whichever engine is on the class path;
  * - {@link io.evitadb.test.upgrade.Release2026_1FixtureGenerator} and
  *   {@link io.evitadb.test.upgrade.Release2026_2FixtureGenerator} — the entry points run inside the releases, each
- *   with a `write` mode and a `probe` mode that prints the release's answers to the recipes' probes.
+ *   with a `write` mode and a `probe` mode that prints the release's answers to the recipes' probes;
+ * - {@link io.evitadb.test.upgrade.Release2026_3FixtureGenerator} — writes a 2026.3 checkpoint and a pending WAL
+ *   transaction from the released engine.
  *
- * The build runs `tools/fixtures/GenerateReleaseFixtures.java` — it resolves both releases' class paths (or takes
- * them from `RELEASE_2026_1_CLASSPATH` / `RELEASE_2026_2_CLASSPATH`), compiles this package against the 2026.2 jars
- * and, against the 2026.1 jars, only the recipes that name nothing newer than 2026.1 together with their generator,
- * writes the 2026.1 fixtures, then the 2026.2 ones, and opens the 2026.1 fixtures 2026.2 is to upgrade; it skips the
- * run while its inputs and its output are unchanged. A recipe must keep to the API the releases share with the
- * current engine, or the build fails to compile it against the release. Editing a recipe changes the fixture the next
- * build writes, so a recipe a test already relies on changes only together with that test, and a new shape gets a
- * recipe of its own.
+ * The build runs `tools/fixtures/GenerateReleaseFixtures.java`. It resolves the release class paths or reads them
+ * from `RELEASE_2026_1_CLASSPATH`, `RELEASE_2026_2_CLASSPATH` and `RELEASE_2026_3_CLASSPATH`, compiles each release's
+ * fixture sources against those jars, and runs its generator. The 2026.2 generator also opens the 2026.1 fixtures
+ * that 2026.2 is to upgrade. The build skips generation while its inputs and output are unchanged. A recipe must
+ * keep to API shared with the current engine so it compiles against the release. Editing a recipe changes the
+ * fixture the next build writes. Change an existing recipe together with its tests and give a new shape its own
+ * recipe.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */

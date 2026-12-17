@@ -50,8 +50,9 @@ import java.util.stream.Stream;
  *
  * - `<testDataDir>/release_upgrade_fixtures/<fixture>` - one storage directory per recipe of
  *   `evita_test/evita_test_support/src/main/java/io/evitadb/test/upgrade`, written by the v2026.1.20 engine
- *   (`Release2026_1FixtureRecipes`) or the v2026.2.18 engine (`Release2026_2FixtureRecipes` and its siblings). The
- *   2026.2 run then opens the 2026.1 fixtures that 2026.2 is to upgrade;
+ *   (`Release2026_1FixtureRecipes`), the v2026.2.18 engine (`Release2026_2FixtureRecipes` and its siblings), or
+ *   the v2026.3.0 engine (`Release2026_3FixtureGenerator`). The 2026.2 run then opens the 2026.1 fixtures that
+ *   2026.2 is to upgrade;
  * - `<testDataDir>/released_sort_2026_1/*.bin` - single sort storage parts written by the v2026.1.20 engine
  *   (`tools/fixtures/GenerateRelease2026_1SortParts.java`).
  *
@@ -68,8 +69,8 @@ import java.util.stream.Stream;
  * to the work directory. A run that writes wipes both before and after.
  *
  * The recipes compile against the release jars because they use only the API the releases and the current engine
- * share. This program compiles all of them against the 2026.2 class path, and against the 2026.1 class path only the
- * ones that name nothing newer (`RECIPES_2026_1`), together with the sort-part generator.
+ * share. This program compiles the corresponding sources against each release's class path, together with the
+ * sort-part generator for 2026.1.
  *
  * Release class paths: by default `mvn dependency:build-classpath` over a throw-away pom depending on
  * `io.evitadb:evita_db` and `io.evitadb:evita_export_fs` of the release version, which downloads the published release
@@ -79,9 +80,9 @@ import java.util.stream.Stream;
  * naming `-DreleaseFixtures.skip=true`, which builds without the fixtures and leaves the upgrade tests failing on the
  * fixture they miss. To use jars built from a tag instead (`git archive <tag> | tar -x -C <dir>`, then
  * `mvn package -DskipTests` there with `-Dmaven.repo.local=<scratch>` - never `install` a release tree into the shared
- * repository), put the class path into a file and pass it as `RELEASE_2026_1_CLASSPATH` / `RELEASE_2026_2_CLASSPATH`;
- * such a run always writes the fixtures and never marks them reusable, because the jars a supplied class path names
- * may change under the same name.
+ * repository), put the class path into a file and pass it as `RELEASE_2026_1_CLASSPATH`, `RELEASE_2026_2_CLASSPATH`
+ * or `RELEASE_2026_3_CLASSPATH`. A supplied class path always forces generation because the jars at the specified
+ * paths may change between runs.
  *
  * Usage:
  *
@@ -96,6 +97,8 @@ public final class GenerateReleaseFixtures {
 	private static final String RELEASE_2026_1 = "2026.1.20";
 	/** The 2026.2 release whose engine writes the 2026.2 fixtures and upgrades the 2026.1 ones. */
 	private static final String RELEASE_2026_2 = "2026.2.18";
+	/** The 2026.3 release whose engine writes the attribute catalog and its WAL. */
+	private static final String RELEASE_2026_3 = "2026.3.0";
 	/** The goal that writes a release's class path, its plugin pinned so that the nested Maven resolves no version. */
 	private static final String BUILD_CLASSPATH_GOAL =
 		"org.apache.maven.plugins:maven-dependency-plugin:3.9.0:build-classpath";
@@ -114,6 +117,16 @@ public final class GenerateReleaseFixtures {
 		"ReleaseFixtureWriter.java",
 		"Release2026_1FixtureRecipes.java",
 		"Release2026_1FixtureGenerator.java"
+	);
+	/** Source compiled exclusively against the 2026.3 release. */
+	private static final String GENERATOR_2026_3 = "Release2026_3FixtureGenerator.java";
+	/** Sources needed by the generator for the 2026.3 release. */
+	private static final List<String> RECIPES_2026_3 = List.of(
+		"ReleaseFixtureOrigin.java",
+		"ReleaseFixtureProbe.java",
+		"ReleaseFixtureRecipe.java",
+		"ReleaseFixtureWriter.java",
+		GENERATOR_2026_3
 	);
 	/** Output folder of the catalogs, inside `<testDataDir>`. */
 	private static final String FIXTURES = "release_upgrade_fixtures";
@@ -176,7 +189,8 @@ public final class GenerateReleaseFixtures {
 		final Path stamp = testData.resolve(STAMP);
 		final String supplied2026_1 = suppliedClasspath("RELEASE_2026_1_CLASSPATH");
 		final String supplied2026_2 = suppliedClasspath("RELEASE_2026_2_CLASSPATH");
-		final boolean classpathSupplied = supplied2026_1 != null || supplied2026_2 != null;
+		final String supplied2026_3 = suppliedClasspath("RELEASE_2026_3_CLASSPATH");
+		final boolean classpathSupplied = supplied2026_1 != null || supplied2026_2 != null || supplied2026_3 != null;
 		final String inputsDigest = hashInputs(options.projectRoot());
 		if (!classpathSupplied && Files.isRegularFile(stamp) &&
 			Files.readString(stamp).equals(currentStamp(inputsDigest, testData))) {
@@ -190,6 +204,7 @@ public final class GenerateReleaseFixtures {
 		try {
 			final Path fixtures = Files.createDirectories(staging.resolve(FIXTURES));
 			final Path sortParts = Files.createDirectories(staging.resolve(SORT_PARTS));
+			final String classpath2026_3 = resolveClasspath(options, work, RELEASE_2026_3, supplied2026_3);
 			final String classpath2026_1 = resolveClasspath(options, work, RELEASE_2026_1, supplied2026_1);
 			final String classpath2026_2 = resolveClasspath(options, work, RELEASE_2026_2, supplied2026_2);
 
@@ -197,7 +212,13 @@ public final class GenerateReleaseFixtures {
 			final Path classes2026_1 = compile(
 				classpath2026_1, RECIPES_2026_1.stream().map(recipes::resolve).toList(), work.resolve("classes-2026-1")
 			);
-			final Path classes2026_2 = compile(classpath2026_2, listRecipes(recipes), work.resolve("classes-2026-2"));
+			final List<Path> recipes2026_2 = listRecipes(recipes).stream()
+				.filter(it -> !it.getFileName().toString().equals(GENERATOR_2026_3))
+				.toList();
+			final Path classes2026_2 = compile(classpath2026_2, recipes2026_2, work.resolve("classes-2026-2"));
+			final Path classes2026_3 = compile(
+				classpath2026_3, RECIPES_2026_3.stream().map(recipes::resolve).toList(), work.resolve("classes-2026-3")
+			);
 			final Path classesSort2026_1 = compile(
 				classpath2026_1,
 				List.of(options.projectRoot().resolve(SORT_PART_GENERATOR)),
@@ -217,6 +238,12 @@ public final class GenerateReleaseFixtures {
 				work, List.of(), classes2026_2 + File.pathSeparator + classpath2026_2,
 				"io.evitadb.test.upgrade.Release2026_2FixtureGenerator",
 				List.of("write", fixtures.toString(), work.resolve("work-2026-2").toString())
+			);
+			System.out.println("Writing the 2026.3 catalog and WAL with v" + RELEASE_2026_3 + " ...");
+			runJava(
+				work, List.of(), classes2026_3 + File.pathSeparator + classpath2026_3,
+				"io.evitadb.test.upgrade.Release2026_3FixtureGenerator",
+				List.of(fixtures.toString(), work.resolve("work-2026-3").toString())
 			);
 			System.out.println("Writing the 2026.1 sort parts with v" + RELEASE_2026_1 + " ...");
 			runJava(
