@@ -250,6 +250,8 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 * termination callback runs - see {@link #isActive()}.
 	 */
 	private volatile CompletionStage<CommitVersions> closedFuture;
+	/** Thread closing this session's returned streams through the close sequence. */
+	@Nullable private volatile Thread streamCloseOwner;
 	/** Thread settling a refused go-live, including its synchronous progress listeners. */
 	@Nullable private volatile Thread goLiveCloseOwner;
 	/**
@@ -602,10 +604,28 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	}
 
 	/**
-	 * @return whether the calling thread owns the refused go-live settlement for this session
+	 * @return whether the calling thread is cleaning up or settling this session after a refused go-live
 	 */
 	boolean isGoLiveCloseOwner() {
-		return this.goLiveCloseOwner == Thread.currentThread();
+		final Thread caller = Thread.currentThread();
+		return this.goLiveCloseOwner == caller || (this.streamCloseOwner == caller && this.goLiveCloseFailure != null);
+	}
+
+	/**
+	 * A synchronous close from a stream handler can report a refused go-live while the outer close still
+	 * needs to finish closing streams. Async closes during stream cleanup can observe the shared progress.
+	 *
+	 * @param commitBehavior the milestone to await
+	 * @return the versions reached at that milestone on successful close
+	 */
+	@Nonnull
+	@Override
+	public CommitVersions closeWhen(@Nonnull CommitBehavior commitBehavior) {
+		final GoLiveCloseFailure refusal = this.goLiveCloseFailure;
+		if (refusal != null && this.streamCloseOwner == Thread.currentThread()) {
+			return refusal.progress().on(commitBehavior).toCompletableFuture().join();
+		}
+		return EvitaInternalSessionContract.super.closeWhen(commitBehavior);
 	}
 
 	@Nonnull
@@ -2226,10 +2246,11 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	@Nullable
 	private CommitProgress getRefusedGoLiveCloseProgress() {
 		final GoLiveCloseFailure settled = this.goLiveCloseFailure;
+		final boolean settling = this.goLiveCloseOwner == Thread.currentThread();
 		if (settled != null) {
-			return isGoLiveCloseOwner() && !this.commitProgress.isDone() ? settled.progress() : this.commitProgress;
+			return settling && !this.commitProgress.isDone() ? settled.progress() : this.commitProgress;
 		}
-		if (isGoLiveCloseOwner()) {
+		if (settling) {
 			return failedCloseProgress(new EvitaInvalidUsageException("Session is being closed by a refused go-live."));
 		}
 		return null;
@@ -2420,7 +2441,11 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 * Closes every returned stream still held by the caller, logging individual failures.
 	 */
 	private void closeReturnedStreams() {
-		if (this.returnedStreams != null) {
+		if (this.returnedStreams == null) {
+			return;
+		}
+		this.streamCloseOwner = Thread.currentThread();
+		try {
 			// take a snapshot because closing a stream unregisters it
 			for (final WeakReference<Stream<?>> weakReference : new ArrayList<>(this.returnedStreams)) {
 				final Stream<?> stream = weakReference.get();
@@ -2436,6 +2461,8 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 					}
 				}
 			}
+		} finally {
+			this.streamCloseOwner = null;
 		}
 	}
 

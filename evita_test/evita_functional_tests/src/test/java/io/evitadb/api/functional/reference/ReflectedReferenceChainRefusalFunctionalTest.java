@@ -29,6 +29,7 @@ import ch.qos.logback.classic.spi.ThrowableProxy;
 import ch.qos.logback.core.AppenderBase;
 import io.evitadb.api.CatalogState;
 import io.evitadb.api.CommitProgress;
+import io.evitadb.api.CommitProgressRecord;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.configuration.ServerOptions;
@@ -54,6 +55,7 @@ import io.evitadb.api.requestResponse.schema.mutation.reference.RemoveReferenceS
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.exception.CatalogUnpublishableException;
+import io.evitadb.core.session.EvitaInternalSessionContract;
 import io.evitadb.core.session.EvitaSession;
 import io.evitadb.core.session.SessionRegistry;
 import io.evitadb.dataType.Scope;
@@ -83,6 +85,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
@@ -105,6 +108,8 @@ import static io.evitadb.store.catalog.OfflineCatalogImages.withOfflineCatalog;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.REFERENCE;
 import static io.evitadb.test.TestTags.SCHEMA;
+import static io.evitadb.test.TestTags.SESSION;
+import static io.evitadb.test.TestTags.STREAM;
 import static io.evitadb.test.utils.ReflectionUtils.getNonnullFieldValue;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -342,17 +347,7 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 	@DisplayName("Deactivates the catalog when a stream close triggers a refused go-live")
 	void shouldDeactivateWhenStreamCloseTriggersRefusedGoLive() {
 		addMiddleReflection();
-		this.evita.close();
-		final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(this.paths)
-			.server(ServerOptions.builder()
-				.serviceThreadPool(ThreadPoolOptions.serviceThreadPoolBuilder()
-					.minThreadCount(1)
-					.maxThreadCount(1)
-					.build())
-				.build())
-			.build();
-		this.evita = new Evita(configuration, true, null, null, false);
-		this.evita.waitUntilFullyInitialized();
+		restartWithSingleServiceWorker();
 
 		final SessionRegistry registry = this.evita.obtainCatalogSessionRegistry(TEST_CATALOG).orElseThrow();
 		final EvitaSessionContract writer = this.evita.createReadWriteSession(TEST_CATALOG);
@@ -383,6 +378,100 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 			}
 			deactivation.await();
 		}
+	}
+
+	/** The stream that triggers the refusal can close its writer while the outer close still owns cleanup. */
+	@ParameterizedTest(name = "deferred close = {0}")
+	@ValueSource(booleans = {false, true})
+	@Tag(SESSION)
+	@Tag(STREAM)
+	@DisplayName("Reports the refused go-live to a synchronous close inside stream cleanup")
+	void shouldReportRefusedGoLiveToReentrantStreamClose(boolean deferredClose) {
+		addMiddleReflection();
+		restartWithSingleServiceWorker();
+		final CompletableFuture<Void> schedulerHeld = new CompletableFuture<>();
+		final CompletableFuture<Void> releaseScheduler = new CompletableFuture<>();
+		this.evita.getServiceExecutor().execute(() -> {
+			schedulerHeld.complete(null);
+			releaseScheduler.join();
+		});
+		try {
+			schedulerHeld.orTimeout(CONCURRENT_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS).join();
+			final EvitaInternalSessionContract writer =
+				(EvitaInternalSessionContract) this.evita.createReadWriteSession(TEST_CATALOG);
+			final CommitProgressRecord sharedProgress = writer.getCommitProgress();
+			addOuterReflection(writer);
+			final AtomicReference<InvalidSchemaMutationException> refusal = new AtomicReference<>();
+			final AtomicReference<RuntimeException> nestedFailure = new AtomicReference<>();
+			final CompletableFuture<Void> nestedCloseStarted = new CompletableFuture<>();
+			final AtomicInteger closedStreams = new AtomicInteger();
+			final CompletionStage<Integer> streamsClosedAtSettlement = sharedProgress.on(WAIT_FOR_CHANGES_VISIBLE)
+				.handle((__, failure) -> closedStreams.get());
+			final Runnable closeHandler = () -> {
+				// Stream iteration is unordered. The first handler runs the reentrant call.
+				if (closedStreams.incrementAndGet() == 1) {
+					refusal.set(assertRefusesChain(
+						writer::goLiveAndClose, "alpha.outer", "beta.middle", "alpha.plain"
+					));
+					if (deferredClose) {
+						writer.executeWhenMethodIsNotRunning(() -> writer.closeNow(WAIT_FOR_CHANGES_VISIBLE));
+					}
+					nestedCloseStarted.complete(null);
+					try {
+						writer.close();
+					} catch (RuntimeException ex) {
+						nestedFailure.set(ex);
+					}
+				}
+			};
+			final ChangeCatalogCaptureRequest request = ChangeCatalogCaptureRequest.builder().sinceVersion(1L).build();
+			try (
+				final Stream<ChangeCatalogCapture> forward =
+					writer.getMutationsHistoryForward(request).onClose(closeHandler);
+				final Stream<ChangeCatalogCapture> reverse =
+					writer.getMutationsHistoryReversed(request).onClose(closeHandler)
+			) {
+				final CompletableFuture<InvalidSchemaMutationException> closing = CompletableFuture.supplyAsync(() ->
+					assertRefusesChain(writer::closeNowWithProgress, "alpha.outer", "beta.middle", "alpha.plain")
+				);
+				try {
+					nestedCloseStarted.orTimeout(CONCURRENT_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS).join();
+					final InvalidSchemaMutationException reported = assertDoesNotThrow(
+						() -> closing.get(5, TimeUnit.SECONDS), "The nested close must not wait on its own cleanup"
+					);
+					assertSame(refusal.get(), reported);
+					final RuntimeException failure = nestedFailure.get();
+					assertSame(refusal.get(), failure == null ? null : ExceptionUtils.getRootCause(failure));
+					assertEquals(2, streamsClosedAtSettlement.toCompletableFuture()
+						.orTimeout(CONCURRENT_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS).join());
+				} finally {
+					if (!closing.isDone()) {
+						// Release the self-wait on a regression so the worker and engine can still shut down.
+						sharedProgress.completeExceptionally(new IllegalStateException("Timed out waiting for close"));
+						closing.handle((__, failure) -> null)
+							.orTimeout(CONCURRENT_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+							.join();
+					}
+				}
+			}
+		} finally {
+			releaseScheduler.complete(null);
+		}
+	}
+
+	/** Restarts the catalog with a service executor whose scheduler the test can hold. */
+	private void restartWithSingleServiceWorker() {
+		this.evita.close();
+		final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(this.paths)
+			.server(ServerOptions.builder()
+				.serviceThreadPool(ThreadPoolOptions.serviceThreadPoolBuilder()
+					.minThreadCount(1)
+					.maxThreadCount(1)
+					.build())
+				.build())
+			.build();
+		this.evita = new Evita(configuration, true, null, null, false);
+		this.evita.waitUntilFullyInitialized();
 	}
 
 	/** Both async overloads report the updater failure even when closing its stream triggers a refused go-live. */
