@@ -1017,7 +1017,8 @@ public class ExistingEntityBuilder implements InternalEntityBuilder {
 
 	/**
 	 * Opens a new builder for the state that this builder has just stored. Data that were not fetched stay
-	 * unavailable in it, so it cannot take them for missing. Of the parent it knows the primary key only.
+	 * unavailable in it, so it cannot take them for missing. Of the parent it knows the primary key only, and a parent
+	 * that the fetch left out stays out until the placement changes.
 	 *
 	 * @param snapshot the stored entity including the keys assigned by the engine
 	 * @return a builder without any change
@@ -1027,8 +1028,12 @@ public class ExistingEntityBuilder implements InternalEntityBuilder {
 		if (this.baseEntityDecorator == null) {
 			return new ExistingEntityBuilder(snapshot);
 		}
+		// the snapshot knows the key of a parent that the fetch left out, only the end of the fetched chain hides it
+		final EntityClassifierWithParent chainEnd = this.hierarchyMutation == null ?
+			this.baseEntityDecorator.getParentEntityWithoutCheckingPredicate()
+				.filter(ParentChainEnd::isChainEnd).orElse(null) : null;
 		final EntityDecorator refreshed = new EntityDecorator(
-			snapshot, snapshot.getSchema(), null, this.localePredicate,
+			snapshot, snapshot.getSchema(), chainEnd, this.localePredicate,
 			// a stored change of the placement makes the hierarchy known even if it was not fetched
 			this.hierarchyMutation == null ? this.hierarchyPredicate : HierarchySerializablePredicate.DEFAULT_INSTANCE,
 			this.attributePredicate, this.associatedDataPredicate, this.referencePredicate, this.pricePredicate,

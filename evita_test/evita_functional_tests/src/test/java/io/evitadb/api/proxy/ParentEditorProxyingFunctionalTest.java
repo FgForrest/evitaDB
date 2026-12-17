@@ -27,6 +27,7 @@ import io.evitadb.api.CatalogState;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.exception.ContextMissingException;
 import io.evitadb.api.exception.EntityClassInvalidException;
+import io.evitadb.api.query.require.HierarchyContent;
 import io.evitadb.api.requestResponse.data.EntityClassifier;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.api.requestResponse.data.InstanceEditor;
@@ -55,21 +56,33 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
+import static io.evitadb.api.query.Query.query;
+import static io.evitadb.api.query.QueryConstraints.and;
 import static io.evitadb.api.query.QueryConstraints.attributeContentAll;
+import static io.evitadb.api.query.QueryConstraints.collection;
+import static io.evitadb.api.query.QueryConstraints.entityFetch;
 import static io.evitadb.api.query.QueryConstraints.entityFetchAll;
 import static io.evitadb.api.query.QueryConstraints.entityFetchAllContent;
+import static io.evitadb.api.query.QueryConstraints.entityLocaleEquals;
+import static io.evitadb.api.query.QueryConstraints.entityPrimaryKeyInSet;
+import static io.evitadb.api.query.QueryConstraints.filterBy;
 import static io.evitadb.api.query.QueryConstraints.hierarchyContent;
+import static io.evitadb.api.query.QueryConstraints.level;
 import static io.evitadb.api.query.QueryConstraints.referenceContent;
+import static io.evitadb.api.query.QueryConstraints.require;
+import static io.evitadb.api.query.QueryConstraints.stopAt;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.HIERARCHY;
 import static io.evitadb.test.TestTags.PROXY;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -93,6 +106,8 @@ class ParentEditorProxyingFunctionalTest {
 	private static final String WARM_PARENT_EDITOR_DATA_SET = "warmParentEditorDataSet";
 	private static final String CATEGORY = "category";
 	private static final String CODE = "code";
+	private static final String NAME = "name";
+	private static final Locale CZECH = new Locale("cs");
 	private static final String RELATED = "related";
 	private static final int FIRST_ROOT = 1;
 	private static final int SECOND_ROOT = 2;
@@ -112,6 +127,8 @@ class ParentEditorProxyingFunctionalTest {
 					.withHierarchy()
 					.withReferenceToEntity(RELATED, CATEGORY, Cardinality.ZERO_OR_ONE)
 					.withAttribute(CODE, String.class, AttributeSchemaEditor::nullable)
+					.withLocale(CZECH, Locale.ENGLISH)
+					.withAttribute(NAME, String.class, whichIs -> whichIs.localized().nullable())
 					.updateVia(session);
 				session.createNewEntity(CATEGORY, FIRST_ROOT).upsertVia(session);
 				session.createNewEntity(CATEGORY, SECOND_ROOT).upsertVia(session);
@@ -361,6 +378,85 @@ class ParentEditorProxyingFunctionalTest {
 				assertNull(fetchParentId(session, 72));
 				assertNull(child.getParentId());
 			});
+		}
+
+		/**
+		 * Verifies that a parent without data in the language of the query does not appear after a save, and that a new
+		 * parent does.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(PARENT_EDITOR_DATA_SET)
+		@DisplayName("Keeps the placement under a parent that the query left out")
+		void shouldKeepPlacementWhenParentWasLeftOut(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(CATEGORY, 73).setAttribute(NAME, CZECH, "rodic").upsertVia(session);
+				session.createNewEntity(CATEGORY, 74).setAttribute(NAME, Locale.ENGLISH, "child").setParent(73)
+					.upsertVia(session);
+				final CategoryEditor child = session.queryOne(
+					query(
+						collection(CATEGORY),
+						filterBy(and(entityPrimaryKeyInSet(74), entityLocaleEquals(Locale.ENGLISH))),
+						require(entityFetch(
+							attributeContentAll(), hierarchyContent(entityFetch(attributeContentAll()))
+						))
+					),
+					SealedCategory.class
+				).orElseThrow().openForWrite();
+				assertNull(child.getParentId());
+
+				for (final String code : List.of("first", "second")) {
+					child.setCode(code);
+					child.upsertVia(session);
+					assertNull(child.getParentId());
+					assertFalse(child.removeParentWhenPresent());
+				}
+				assertEquals(73, fetchParentId(session, 74));
+
+				child.setParentId(SECOND_ROOT).upsertVia(session);
+				assertEquals(SECOND_ROOT, child.getParentId());
+				assertTrue(child.removeParentWhenPresent());
+			});
+		}
+
+		/**
+		 * Verifies the same for a parent beyond the limit of the query and for a deleted parent.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(PARENT_EDITOR_DATA_SET)
+		@DisplayName("Reports no parent after a save when the fetch stopped below it or when it was deleted")
+		void shouldReportNoParentWhenFetchedChainEndedBelowIt(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(CATEGORY, 75).setParent(FIRST_ROOT).upsertVia(session);
+				session.createNewEntity(CATEGORY, 76).upsertVia(session);
+				session.createNewEntity(CATEGORY, 77).setParent(76).upsertVia(session);
+				session.deleteEntity(CATEGORY, 76);
+
+				assertNoParentAfterSave(session, 75, hierarchyContent(stopAt(level(3)), entityFetchAll()));
+				assertNoParentAfterSave(session, 77, hierarchyContent(entityFetchAll()));
+			});
+		}
+
+		/**
+		 * Stores an unrelated change and checks what the editor reports before and after it.
+		 *
+		 * @param session the session to write to
+		 * @param categoryId the primary key of the category
+		 * @param hierarchyContent the requirement that leaves the parent out
+		 */
+		private static void assertNoParentAfterSave(
+			@Nonnull EvitaSessionContract session, int categoryId, @Nonnull HierarchyContent hierarchyContent
+		) {
+			final CategoryEditor child = session.getEntity(
+				SealedCategory.class, categoryId, attributeContentAll(), hierarchyContent
+			).orElseThrow().openForWrite();
+			assertNull(child.getParentId());
+			child.setCode("updated");
+			child.upsertVia(session);
+			assertNull(child.getParentId());
 		}
 
 		/** Verifies a parent identifier alone cannot supply an editor for a stored parent. */
@@ -727,6 +823,15 @@ class ParentEditorProxyingFunctionalTest {
 		@RemoveWhenExists
 		@Nonnull
 		CategoryEditor removeParent();
+
+		/**
+		 * Removes the parent when the editor knows one.
+		 *
+		 * @return true when a parent was removed
+		 */
+		@ParentEntity
+		@RemoveWhenExists
+		boolean removeParentWhenPresent();
 
 		/**
 		 * Removes the parent and returns it.
