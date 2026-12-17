@@ -647,6 +647,36 @@ class EvitaClientSessionFailureTest implements EvitaTestSupport {
 		}
 
 		/**
+		 * @param configuration connection to the test server
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("A close listener can await the progress of the same close")
+		void shouldCompleteProgressWhenCloseListenerAwaitsIt(
+			@Nonnull EvitaClientConfiguration configuration
+		) throws Exception {
+			final FaultInjector interceptor = new FaultInjector();
+			try (final EvitaClient client = createClient(configuration, interceptor)) {
+				final EvitaClientSession session = client.createSession(new SessionTraits(
+					TEST_CATALOG, SessionFlags.READ_WRITE
+				));
+				interceptor.inject("Close", Fault.ANSWER_HELD);
+				final CompletableFuture<CommitVersions> close =
+					session.closeNow(CommitBehavior.WAIT_FOR_CHANGES_VISIBLE).toCompletableFuture();
+				final CompletableFuture<CommitVersions> visible =
+					session.closeNowWithProgress().onChangesVisible().toCompletableFuture();
+				final CompletableFuture<CommitVersions> listener = close.thenApply(versions -> visible.join());
+				final CompletableFuture<Void> delivery = CompletableFuture.runAsync(interceptor::deliverHeldAnswer);
+				try {
+					delivery.get(30, TimeUnit.SECONDS);
+					assertEquals(close.join(), listener.get(30, TimeUnit.SECONDS));
+				} finally {
+					visible.cancel(false);
+				}
+			}
+		}
+
+		/**
 		 * Even a checked updater exception releases both session registrations.
 		 *
 		 * @param warmingUp whether to update a catalog that has yet to go live
