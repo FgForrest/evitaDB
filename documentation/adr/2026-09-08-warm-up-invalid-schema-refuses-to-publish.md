@@ -1,7 +1,7 @@
 ---
 title: A warm-up schema change refused by validation raises the unpublishable barrier, so the catalog deactivates and recovers by reload rather than by an undo
 date: 2026-09-08
-updated: 2026-12-17 00:30
+updated: 2026-12-17 12:10
 status: accepted
 kind: fix
 issues: [1466, 2014, 2032, 2033, 2040]
@@ -9,7 +9,15 @@ prs: [1520, 2015, 2037, 2041]
 areas: [evita_engine/src/main/java/io/evitadb/core/session, evita_engine/src/main/java/io/evitadb/core/catalog, evita_engine/src/main/java/io/evitadb/core/transaction/engine, evita_api/src/main/java/io/evitadb/api, evita_store/evita_store_server/src/main/java/io/evitadb/store/catalog]
 supersedes: []
 superseded-by: []
-relates: [2026-07-18-paged-index-corruption-and-flush-failure-boundary, 2026-08-26-warm-up-per-entity-mutation-atomicity, 2026-09-06-go-live-session-drain, 2026-10-05-schema-changes-never-refused-dormant-accelerator, 2026-11-16-warm-up-trigger-build-refusal-raises-the-barrier, 2026-12-01-compound-elements-checked-on-finished-schema]
+relates: [
+  2026-07-18-paged-index-corruption-and-flush-failure-boundary,
+  2026-08-26-warm-up-per-entity-mutation-atomicity,
+  2026-09-06-go-live-session-drain,
+  2026-10-05-schema-changes-never-refused-dormant-accelerator,
+  2026-11-16-warm-up-trigger-build-refusal-raises-the-barrier,
+  2026-12-01-compound-elements-checked-on-finished-schema,
+  2026-08-24-fulltext-search-lucene-vs-inhouse,
+]
 ---
 
 # A warm-up schema change refused by validation raises the unpublishable barrier
@@ -591,6 +599,8 @@ but was: <false>`).
 
 ## Related work
 
+- The fulltext decision records the analyzer checks and the query-side go-live behaviour.
+  [Fulltext search in evitaDB](2026-08-24-fulltext-search-lucene-vs-inhouse/README.md)
 - `2026-07-18-paged-index-corruption-and-flush-failure-boundary` — introduced the unpublishable barrier and its
   deactivation for failed and cancelled flushes. This record adds a fourth cause to it and gives that cause its
   own operator message.

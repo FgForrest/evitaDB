@@ -1,15 +1,37 @@
 ---
 title: Prototype an in-house fulltext core over evitaDB's bitmap algebra instead of integrating Lucene
 date: 2026-08-24
-updated: 2026-11-11 00:46
+updated: 2026-12-17 15:04
 status: partially-implemented
 kind: feature
 issues: [258, 1454]
-prs: [1453, 1483, 1647, 1704]
-areas: [evita_engine, evita_api, evita_query, evita_store, evita_external_api, evita_engine/index/trigram, evita_engine/index/fulltext, evita_roaring_bitmap]
+prs: [1453, 1483, 1647, 1704, 1833, 2136, 2157]
+areas: [
+  evita_engine, evita_api, evita_query, evita_store, evita_external_api, evita_engine/index/trigram,
+  evita_engine/index/fulltext, evita_roaring_bitmap, evita_engine/core/query, evita_engine/core/metric,
+  evita_engine/core/catalog, evita_external_api/evita_external_api_grpc, evita_external_api/evita_external_api_graphql,
+  evita_external_api/evita_external_api_rest
+]
 supersedes: []
 superseded-by: []
-relates: [2026-07-07-roaring-bitmap-vendoring, 2026-07-10-more-optimized-data-structures, 2026-08-01-bplustree-cursor-free-insert-path, 2026-07-27-write-path-performance-tuning, 2026-08-31-trigram-query-path-optimization, 2026-08-31-front-coded-column-stores-wtf8, 2026-09-10-simd-vector-api-feasibility, 2026-09-08-jdk21-safe-modernization, 2026-09-10-jdk21-virtual-threads-and-scoped-values, 2026-10-05-schema-changes-never-refused-dormant-accelerator, 2026-09-04-millisecond-temporal-precision, 2026-10-27-string-attribute-normalization]
+relates: [
+  2026-07-07-roaring-bitmap-vendoring,
+  2026-07-10-more-optimized-data-structures,
+  2026-08-01-bplustree-cursor-free-insert-path,
+  2026-07-27-write-path-performance-tuning,
+  2026-08-31-trigram-query-path-optimization,
+  2026-08-31-front-coded-column-stores-wtf8,
+  2026-09-10-simd-vector-api-feasibility,
+  2026-09-08-jdk21-safe-modernization,
+  2026-09-10-jdk21-virtual-threads-and-scoped-values,
+  2026-10-05-schema-changes-never-refused-dormant-accelerator,
+  2026-09-04-millisecond-temporal-precision,
+  2026-10-27-string-attribute-normalization,
+  2026-09-08-warm-up-invalid-schema-refuses-to-publish,
+  2026-12-01-query-telemetry-parts-as-child-constraints,
+  2026-11-14-formula-cache-redesign,
+  2026-08-19-per-schema-capability-usage-statistics,
+]
 ---
 
 # Fulltext search in evitaDB: an in-house core over the bitmap algebra, not a Lucene integration
@@ -19,13 +41,19 @@ examined first and declined; the research recommends building a fulltext core on
 bitmap algebra, taking from Lucene only the two parts that are genuinely hard and genuinely
 separable (linguistic analysis and the Levenshtein automaton) as an ordinary Maven dependency.
 
-**The fulltext core itself is not implemented; one prototype of it is.** P8 — the trigram substring
+**The fulltext core and its query path are implemented at `9fc9ad3ae9` (draft PR #1833).**
+`textMatches` produces the membership bitmap from selected searchable places, and `relevanceText()` orders
+the filtered entities using the scores from those searches. Schema settings, queries and query diagnostics
+have Java, gRPC, GraphQL and REST surfaces. The separate analyzer walkthrough is available through Java and
+gRPC. Promotion, the suggester, semantic search and reindexing remain open.
+
+P8 — the trigram substring
 index of issue [#1454](https://github.com/FgForrest/evitaDB/issues/1454), a sub-issue of #258 — shipped
 in full: an opt-in per-attribute accelerator for literal `attributeContains` / `attributeEndsWith`,
 deliberately targeted **before** P1 because its value does not depend on the fulltext gate and because
 it path-finds the shared hard parts (a scoped schema capability with reindex refusal, an MVCC-safe id
 allocator on the shared value tree, a new index component on the global index, the formula-cache
-contract) at membership-only scale. Everything else here is still a proposal. This record captures the
+contract) at membership-only scale. This record captures the
 reasoning, the design decisions that were settled along the way, what P8's implementation measured and
 changed, and the numeric gate that decides whether the rest proceeds — so that the options already
 weighed are not re-proposed, and so that whoever starts the implementation knows which questions are
@@ -55,11 +83,14 @@ extraction from PDF and Office documents, and ninety-seven classes of an index-s
 module — S3 distribution, index twins, locks, watermarks, upload validation, retries and
 diagnostics. All of that exists because the index is not in the database.
 
+Keeping the postings on the catalog snapshot removes that second commit boundary.
+Each query can now count facets on the full filtered bitmap and apply weighted text ranking to the same entities.
+
 ### Previous state
 
-Nothing in evitaDB indexes text today. `attributeContains` / `attributeStartsWith` match exact
-substrings, case-sensitively, over NFD-normalised values — they search characters, not words, and
-they have no notion of relevance. The existing production fulltext therefore lives outside the
+Before #258, nothing in evitaDB indexed text. `attributeContains` / `attributeStartsWith` matched exact
+substrings, case-sensitively, over NFD-normalised values — they searched characters, not words, and
+they had no notion of relevance. The existing production fulltext therefore lived outside the
 database entirely:
 
 - A second copy of the data, built **from** evitaDB and maintained by a batch rewrite, with an N+1
@@ -166,6 +197,208 @@ database entirely:
 | 2026-11-10 | **A reference may declare `searchableThrough(ReferenceSearchMode.COMPOSITION, weight)`: the searchable text of the entities it references counts as the owner's own text, composed when the query runs.** The mode is per scope and needs the reference indexed with `REFERENCED_ENTITY` and a managed target there. A declaration, an index withdrawal or a retarget that breaks this is refused when the mutation applies; for a reflected reference whose indexing is still inherited from an unbound original, the check waits for session close. Nothing on the target side is ever refused. The weight is one value for all scopes, finite and `>= 0`, default 0.5; annotation scope entries that declare different non-default weights are refused instead of one silently winning. A reflected reference does not inherit the declaration but may declare its own. The schema builder never merges two declarations, nor an index or target change of the reference across a declaration, because the checks replay the mutations in order (`InternalSchemaBuilderHelper#isOrderedSince`). The setting is metadata only: no index stores anything for it, so declaring, removing or reweighting it applies to the next query | **Composition at index time** (the 2026-08 schema sketch, prototype design §6.8: copy the target's text into the owners' postings) - *rejected because* one edit of a block shared by N owners rewrites N owners' postings in every locale, and switching it on over existing data would wait for the reindex of #409 while results stay silently incomplete; query time costs matched targets × their owners per query instead. **The enum shipping `ASSOCIATION` refused** - *rejected because* an API value that always fails is a trap; adding the value later is additive. **A boolean instead of the enum** - *rejected because* `ASSOCIATION` would then need a second method, against the 2026-11-02 rule that the mode is visible in the API. **Inheriting it on reflected references** - *rejected because* composition has a direction: a content block is part of a product's page, the product is not part of the block's text. **Last scoped weight wins in annotations** - *rejected because* 0.2 in one scope and 0.8 in another asks for per-scope weights the model does not have, and using one of them silently produces a schema nobody declared | `ReferenceSchemaContract#getSearchableThroughInScopes`, `#getSearchableThroughWeight`, `SetReferenceSchemaSearchableThroughMutation`, `ReferenceSchema#validateSearchableThrough`; `ReferenceSearchableThroughSchemaTest`, `ReferenceSearchableThroughTest`, `ReferenceSearchableThroughSerializationTest`, `ClassSchemaAnalyzerTest$SearchableThroughAnnotations` |
 | 2026-11-10 | **A plain `textMatches` composes declared references at query time by lifting the target's matching terms into owner space.** Each query word is also expanded in the target collection's own fulltext index, in every scope the query processes; each matching target is replaced by its owners from the owner's reference partitions in the formula's scope (one lookup per distinct target per reference and scope), and the lifted terms join the owner's word rows. Membership, quality lanes and place scoring are therefore unchanged: words may split across own places and several referenced entities, and the intersection is taken at the owner. Every searchable target place is its own owner place (a query-local id shared across target scopes), weighted target `searchWeight` × reference weight; the referenced entities are items of that place, so an owner takes the best impact among its targets. Selectors and text directly inside `referenceHaving` never compose; a nested plain `textMatches` on the target composes one level relative to that collection. The budget prices an inexact lifted term as target postings plus owner fan-out and keeps exact lifted terms like own exact terms; lifted impacts are computed only when scoring reads them | **A separate score source per reference** (as `entityHaving(textMatches)` is) - *rejected because* words would then have to match within one source, so "leather" in the name plus "winter" in a block would not match, against the decided flat places. **Copying target text into owner postings** - rejected in the schema row (write amplification, reindex). **Pricing only the target postings** - *rejected because* the work is target postings × their owners; a word in a block shared by thousands of owners would pass a budget it then exceeds. **Eager impact aggregation** - *rejected because* filter-only queries would pay the fan-out twice. **Composed places sharing the target's physical field id** - *rejected because* it collides with an own place of the same id and splits one target place into several across scopes (pinned by `shouldKeepComposedPlaceSeparateFromOwnPhysicalField`, `shouldKeepOneComposedPlaceAcrossTargetScopes`) | `TextMatchesTranslator#resolveSources`, `FulltextTermLifter`, `FulltextPostingsBudget#retainLifted`, `ImpactView#deferred`; `FulltextCompositionFunctionalTest`, `FulltextTermLifterTest` |
 | 2026-11-10 | **The attribute selector is `inAttribute` and names one or more attributes.** `inField` is renamed after the kind of place it selects, beside the coming `inAssociatedData` and `inReference`. `inAttribute("a", "b")` searches the union of the named searchable attributes and equals `inAttribute("a"), inAttribute("b")` in matches and scores; a name repeated within or across selectors counts once; inside `referenceHaving` the names are the reference's attributes; any selector still disables composition. A selector without a name is refused, never read as "every attribute" - that is the explicit `inAttributeAll()` of the selector step. The single-name constructor stays the descriptor `@Creator`, so the external APIs can keep one name per classifier key. The Kryo registration id is kept and the format is unreleased, so there is no reader for the single-name form | **Keeping `inField`** - *rejected because* a field is any searchable place (attribute, associated data, reference attribute), so the name cannot tell the sibling selectors apart. **Several names in the weight constraints** (`attributeWeight("a", "b", 3.0)`) - *rejected because* weight constraints follow the name-first convention and a name list would have to follow the number. **`inAttribute()` meaning every attribute** - *rejected because* a dropped or empty argument would silently widen the search | `InAttributeTest`, `FulltextCompositionFunctionalTest#shouldUnionSelectedAttributesWithoutComposingTargets`, `FulltextReferenceHavingFunctionalTest#shouldUnionSeveralReferenceAttributes`, `QuerySerializationTest` |
+
+### Query-side decisions
+
+<table>
+<thead>
+<tr><th>Date</th><th>Decision</th><th>Why the alternative lost</th></tr>
+</thead>
+<tbody>
+<tr>
+<td>2026-10-09</td>
+<td>Keep text in the mandatory filter. A blank input drops the constraint. A non-blank input that leaves no
+searchable word matches nothing. Reject text anywhere under <code>userFilter</code>.</td>
+<td>Facet counts and paging need the same base search. Treating an analyzed-empty search as absent would
+make a submitted string of only punctuation or stop words select the entire remaining catalog.</td>
+</tr>
+<tr>
+<td>2026-10-09</td>
+<td>Use native EvitaEL access to complex associated data, with one optional extraction expression per place
+across scopes. Keep using the stored expression for an existing field generation until #409.</td>
+<td>A path-only grammar would duplicate EvitaEL access and spread. Switching immediately to the new
+expression would make removals analyse different text and leave phantom postings.</td>
+</tr>
+<tr>
+<td>2026-10-29</td>
+<td>Share ASCII folding with attribute normalization. Keep English possessive, stop words and stemming
+separate. Central European stemming steps that fold accents own the fold.</td>
+<td>Separate folding implementations would drift. A string allocation per token would add about
+229 million allocations on the CMS corpus. Bundling English stop words would hide a resource.</td>
+</tr>
+<tr>
+<td>2026-10-31</td>
+<td>Make word/number splitting opt-in at language level. Require a finished schema to resolve every
+analyzer and resource a field uses. Keep explicit built-in language chains.</td>
+<td>Universal splitting expands postings on prose workloads. Falling back after removal would silently
+take the affected fields out of search. A single generic chain would change the built-in terms.</td>
+</tr>
+<tr>
+<td>2026-11-03</td>
+<td>Align the query on one split per locale and run the words phase per compiled analyzer group. Equal
+query text phases can run before the split. Differing phases run once per word after a raw split.</td>
+<td>Independent splits can disagree about which spans are the same mandatory word. A single field's
+text phase would impose its word boundaries on all the other fields. The shared raw split can cost recall
+where another text phase would have removed a delimiter.</td>
+</tr>
+<tr>
+<td>2026-11-09</td>
+<td>Name the searchable places by kind in the public query model. Use named selectors and weights
+for attributes, associated data and references, with classified keys on the web APIs.</td>
+<td>A unified field namespace needed new schema names and collision rules and hid the context that
+drives editor completion. A generic name-value constraint lost the attribute and reference classifier.</td>
+</tr>
+<tr>
+<td>2026-11-10</td>
+<td>Share row-level text membership for duplicate owner/target pairs.</td>
+<td>Per-row identities for duplicate pairs add state and complexity for an edge case. Words and sibling
+predicates can combine across the duplicate rows. A negation can miss that owner.</td>
+</tr>
+<tr>
+<td>2026-11-14</td>
+<td>Keep the cross-place tie-breaker at 0.3. Judge catalog ranking on the product families a shopper sees.</td>
+<td>Zero appeared better on raw entity keys because parents and variants were scored separately. On
+families, 0.3 beat zero for submitted search and autocomplete. See <em>Verification</em>.</td>
+</tr>
+<tr>
+<td>2026-11-17</td>
+<td>Selectors behave as if only the chosen places were searchable, including analyzer and budget choices.</td>
+<td>Taking a subset of the plain answer would let excluded places impose words, alter splitting and spend
+the selected places' term budget. A narrowed selection can therefore add matches.</td>
+</tr>
+<tr id="per-ordering-fulltext-weights">
+<td>2026-11-17</td>
+<td>Resolve overrides per <code>relevanceText</code> in its ordering scope and apply them when scoring.
+Text in segment predicates contributes. Hierarchy-only text provides no ranking source.</td>
+<td>A query-wide policy would rule out different weights for different segments. A weight validated
+against a hierarchy predicate could be accepted without affecting the order.</td>
+</tr>
+<tr>
+<td>2026-11-17</td>
+<td>Use bounded, non-negative <code>BigDecimal</code> for schema and query weights. Print constraint
+weights in plain notation.</td>
+<td>Binary floating-point loses user-entered precision. Unbounded plain conversion can allocate enormous
+strings. Changing the shared decimal formatter also changed released complex-data map keys.</td>
+</tr>
+<tr>
+<td>2026-11-18</td>
+<td>Check analyzer behaviour only for changed definitions and explicitly attached fields, in their used
+languages. Lower-case self-match is mandatory. Accent-free self-match applies to built-in language samples.</td>
+<td>Checking all declared locales, or checking when a write first uses a locale, could refuse ordinary
+writes and unrelated schema updates. Mandating accent folding of every author sample would reject supported
+accent-sensitive chains.</td>
+</tr>
+<tr>
+<td>2026-12-01</td>
+<td>Make diagnostic modes children of <code>queryTelemetry</code> before the 2026.3 release.
+Use <code>expandedTerms</code> as the display limit and a separate, general named-entity explanation.</td>
+<td>The enum could not take per-mode arguments. Shipping it first would require compatibility shims.
+A rank-only explanation could not explain a missing entity excluded by an ordinary filter.</td>
+</tr>
+<tr>
+<td>2026-12-01</td>
+<td>Trace an analyzer by catalog, declared name and locale in Java and gRPC management. Report the
+fallback phase definitions and let a writer inspect its pending catalog schema.</td>
+<td>A query requirement would need a collection, field and search. Accepting arbitrary unsaved definitions
+would duplicate builder and validation logic. A saved analyzer can be inspected before fields use it.</td>
+</tr>
+<tr>
+<td>2026-12-01</td>
+<td>Support signed entity primary keys in the scorer and the reference-value dictionary.</td>
+<td>Assuming positive keys dropped real candidates on the signed half of the key space. The fix preserves
+the disk format. New references to target key zero are subject to the separate reservation below.</td>
+</tr>
+<tr>
+<td>2026-12-03</td>
+<td>Keep the shared match evaluation and opt-in server classification. Defer the public match summary,
+entity provenance and full nested-reference evaluation to semantic search. Count terms lost inside each
+field's cap in the query record.</td>
+<td>The production response is meant to explain semantic-only results and needs both legs. The server
+metric already answers an operational question. Omitting field-local truncation would under-report the cap.</td>
+</tr>
+<tr>
+<td>2026-12-04</td>
+<td>Use prefixed public telemetry type names and reserve built-in REST and GraphQL type names at collection
+creation and rename.</td>
+<td>Generic nested type names collide with collection types. An alias workaround would leave API type
+ownership dependent on the current catalog. The accepted upgrade limits are below.</td>
+</tr>
+<tr>
+<td>2026-12-04</td>
+<td>Fail immediately on broken diagnostic and indexing premises. Use exact decimal strengths and report
+nested search totals where the scorer lacks attributable per-place evidence.</td>
+<td>Swallowing invariant failures can publish a plausible but false record. Floats can change the displayed
+comparison. Guessing how a nested score breaks down would attribute evidence the sorter never had.</td>
+</tr>
+<tr>
+<td>2026-12-04</td>
+<td>In the future re-rank, apply one window after the full segmented order. Equal attribute values share
+one position when attribute ranks enter fusion.</td>
+<td>A window per segment would multiply the bound and forbid movement across segments. Breaking equal
+attribute values by primary key would turn an arbitrary tie into a ranking signal.</td>
+</tr>
+<tr>
+<td>2026-12-05</td>
+<td>Build the ranking record from the score accessors of the executed ordering, including when a segment
+and the main query share a search.</td>
+<td>Reconstructing attribution from planner registration or forcing an index-only plan can explain the
+wrong search and make the query being debugged run differently.</td>
+</tr>
+<tr>
+<td>2026-12-05</td>
+<td>After a late warm-up schema refusal, block publication and deactivate.</td>
+<td>Repair at the end of a partially applied schema batch cannot undo every index and trigger side effect.</td>
+</tr>
+<tr id="reserve-zero-reference-targets">
+<td>2026-12-05</td>
+<td>Reserve zero for absent reference targets on new writes.</td>
+<td>A target key zero is ambiguous with the reference sentinel, including for external types.</td>
+</tr>
+<tr>
+<td>2026-12-10</td>
+<td>Require a resolved collection for <code>explainMissingPrimaryKeys</code>. Accept old name-collision
+edge cases in WAL replay and REST/GraphQL schema building.</td>
+<td>A primary key alone cannot identify an entity across collections. Legacy fallbacks need a trusted
+mutation reconstruction path and a second set of names for existing web API schemas.</td>
+</tr>
+<tr>
+<td>2026-12-16</td>
+<td>Keep warm-up recoverable after a refused normalization preflight that installed nothing.</td>
+<td>Unconditional deactivation would discard an otherwise publishable catalog. A refusal after an accepted
+schema change still needs the publication barrier.</td>
+</tr>
+<tr>
+<td>2026-12-17</td>
+<td>Keep fulltext formulas query-local.</td>
+<td>Result caching has poor measured reuse inside write windows and must retain scoring state.</td>
+</tr>
+<tr>
+<td>2026-12-17</td>
+<td>Move runnable user documentation to #2351.</td>
+<td>The demo catalog needs to be rebuilt with searchable places before examples can run. Waiting for that
+dataset would keep the implemented query changes in draft.</td>
+</tr>
+<tr>
+<td>2026-12-17</td>
+<td>Count <code>SEARCHABLE</code> on searchable attributes, reference attributes and associated data in the
+schema capability usage statistics. A request is every field the <code>textMatches</code> selection resolves,
+including fields with no postings and constraint-check plans. An update is a change of the field's indexed
+value, so an identical rewrite does not count.</td>
+<td>Counting only fields that contributed postings would make a field the query depends on look unused
+whenever the data happened not to match. Counting every write that names the field would inflate the
+maintenance signal with rewrites that leave the index unchanged.</td>
+</tr>
+<tr>
+<td>2026-12-17</td>
+<td>Withhold the new <code>ASSOCIATED_DATA</code> and <code>SEARCHABLE</code> usage rows from gRPC clients
+that declare a version older than 2027.1. The filter is marked <code>@Deprecated(forRemoval = true)</code>
+so it can be found and removed later.</td>
+<td>A released 2026.3 Java client throws on an unknown enum value, so sending the rows unconditionally would
+fail its whole listing. Mapping them onto existing values would report false data. A separate RPC or field
+would add permanent API surface for a transitional problem.</td>
+</tr>
+</tbody>
+</table>
 
 ### Why the in-house core won
 
@@ -308,6 +541,45 @@ dearer than linear costing suggests and the gate should be tighter.
 | **Semantic** — `VectorEmbedding` in evitaQL text as decimal numbers, or only through parameters | Decimals need nine significant digits per value to round-trip a float32 and take 7–9 KB for 768 dimensions; a parameter-only type would print a query (`toString()`, the traffic recorder, logs) that cannot be parsed back | Never |
 | **Relevance** — a weight on a negated constraint to demote its matches (`not(textMatches("dětská", 0.5))`), or a weight argument on a filter constraint at all | In `filterBy` the negation removes those entities, so nothing remains to demote: "keep it, but rank it lower" is ordering, and every compared engine keeps it apart from exclusion — Elasticsearch's `must_not` adds nothing to the score while its separate `boosting` query multiplies by a `negative_boost`; Typesense buries a set with `_eval` in `sort_by`; Solr allows no negative boost. In the tiered composite a multiplier would reorder ties only, so a text demotion is a tier (`segments`) or a weighted input of `fusion` | A demotion need appears: then as an ordering, never as a filter argument |
 
+**Query-side options rejected outright.**
+
+- **A result cache for fulltext formulas (2026-12-17).** A fulltext formula's identity is bound to its instance.
+  `FulltextFormula#identity()` wraps `IdentityToken.OPAQUE`. The key and every parent key become query-local,
+  and `FormulaCacheSupervisor#eligible` rejects them before lookup or retention. Eligible sibling subtrees stay
+  cacheable, as `FulltextResultCacheFunctionalTest` proves. A cached result would have to hold each match's
+  scoring state, which grows with the number of matches. The head phrases have the largest results. The key is
+  phrase × locale × scopes × selectors × server options, and any write to a searched field invalidates it.
+  The formula cache is disabled by default (`CacheOptions.DEFAULT_ENABLED = false`).
+
+  A production e-commerce search log, 40 days from 15 Oct to 24 Nov 2026, contained 427,414 typed searches over
+  56,803 distinct phrases. Singletons were 3.4% of searches, the top 1,000 covered 45.7%, and the infinite-cache
+  bound was 86.7%. Assuming random arrivals, a phrase cache could serve 0.4%, 3.3%, 12.3% and 44.5% of typed
+  searches within write-invalidation windows of 1 min, 10 min, 1 h and 1 day. Automated searches (318 phrases,
+  558,500 requests, 57% of all searches) reached 3.4%, 26.6%, 69.9% and 98.0%. A cache in front of the database
+  can serve those identical requests more cheaply. The mean was 1.86 searches per phrase-user pair for repeats
+  on the search page, with no timing evidence (internal, §1).
+
+  A typical submitted two-edit search already costs 6.3 ms at p50 and 24.9 ms at p99. Revisit only if production
+  measurement shows fulltext dominating query time and phrases repeating inside the write window. The candidate
+  then is a per-word cache of merged postings, since tail phrases are built from head words. Expanding one word
+  into dictionary terms costs 12–28 µs at one edit and 140–630 µs at two.
+- **A second search for rank diagnostics.** Replaying membership or forcing a different plan can change which
+  branches contribute and which segment placed a key. Revisit if an ordering offers a replay contract that can
+  preserve all of its original inputs and decisions.
+- **Unbounded exact fan-out stopped by the inexact budget.** An exact term can reach millions of owner postings
+  through a composing reference. Cutting it loses true matches, and the measured catalog does not establish a
+  safe refusal threshold. Revisit with production fan-out evidence and an explicit, opt-in query bound.
+- **Diagnostic replay of arbitrary analyzer extensions.** A custom step can depend on private token state and
+  fail on synthetic replay input. Revisit if the SPI can carry the variant origin during ordinary execution.
+- **Legacy naming fallbacks for REST and GraphQL.** An ambiguous built-in name would require a compatibility
+  name and a trusted path for reading historical mutations. Revisit with evidence of a real upgrade collision.
+- **A single ordering weight policy and filter-side weight arguments.** Segments need different weights.
+  A filter argument would put ranking policy in the part of the query that defines membership. Revisit shared
+  presets through query profiles (#12), where a preset can still expand to weights per ordering.
+- **A production match response folded into telemetry.** Applications need a stable response without requesting
+  developer evidence. The first reason to expose it is a semantic-only result. Revisit it with semantic search
+  as a minimal extra result driven by the existing match evaluation.
+
 **If the persisted form is ever re-proposed, four properties of the existing paged-index machinery decide
 its shape and none of them is visible from the outside.** Nothing bounds a leaf page by *bytes* — the only
 knob is a key count, and a page of trigram postings spans six orders of magnitude of payload. A leaf split
@@ -334,7 +606,7 @@ already know where the compressor's entries come from.
 
 Shallow pointers only — the depth is in the supporting files.
 
-### The fulltext core — index, schema flag, write path and persistence implemented; no query path yet
+### The fulltext core — index, schema flag, write path and persistence implemented
 
 - **Three new structures, one of them genuinely new.** The term dictionary is an arrangement of
   (field, term) pairs over the existing `TransactionalBucketBPlusTree`; the postings are
@@ -346,11 +618,16 @@ Shallow pointers only — the depth is in the supporting files.
   possible at all, and it is the direct answer to the flat blob of the existing solution. It also
   means the filter formula has to know the effective weights **at build time** so it can collapse
   per-field impacts into one weighted value in a single pass — hence the plumbing requirement below.
+  **Superseded on 2026-11-17:** the postings still have the same keys, and `FulltextFormula#getFulltextScores`
+  receives the effective weights when it scores (see the [per-ordering decision](#per-ordering-fulltext-weights)).
 - **The filter planner reads `orderBy`.** `QueryPlanner.createFilterFormula` runs before
   `createSorter`, but the whole query is on the request from the start; the precedent is
   `FilterByVisitor.isHistogramSideOutputApplicable()`, which already reads a flag derived from the
   `require` part. The effective field weights must be mixed into the formula's
   `includeAdditionalHash()`, or the cache will serve a result computed under different weights.
+  **Superseded on 2026-11-17:** `QueryPlanner#validateFulltextOrderings` validates weights before index selection,
+  and `RelevanceTextSorter#rank` supplies them at scoring time, with `FulltextFormula#identity`
+  making the resulting formula query-local at this revision (see the cache decision of 2026-12-17).
 - **A silent-failure trap worth knowing before writing the code.** `FormulaFinder` in
   `LookUp.SHALLOW` mode does not descend into a node it has already matched, and with prefetch on,
   the engine wraps the filter tree in `SelectionFormula` / `EntityFilteringFormula`. The fulltext
@@ -358,6 +635,8 @@ Shallow pointers only — the depth is in the supporting files.
   `FilteredPriceRecordAccessor` is. Without it, `relevance()` degrades to `NoSorter` precisely when
   the planner chooses prefetch — i.e. on small results and small test datasets, where nobody
   notices until production.
+  **Done on 2026-10-09:** `SelectionFormula` and `EntityFilteringFormula` implement `FulltextScoreAccessor`
+  and delegate to their underlying sources.
 - **`orderBy` is a chain of substitutes, not a lexicographic sort.** The second order constraint
   applies only to entities the first could not sort *at all*. Multi-criteria relevance therefore has
   to be one 64-bit value; there is no other way to express "on a tie, continue with the next
@@ -367,6 +646,9 @@ Shallow pointers only — the depth is in the supporting files.
   the page afterwards. With full-set scoring (85–95 % of the corpus is a candidate) `relevance()`
   inherits O(N log N) per page. Partial selection to `offset + limit` would be a new precedent, not
   a following of one.
+  **Superseded on 2026-10-09:** `RelevanceTextSorter` scores the full candidate set and
+  `FulltextPhaseOneScorer#selectTopN` uses a heap for the first `offset + limit` places, breaking score ties
+  by ascending primary key.
 - **Reindexing does not exist and a schema change passes silently.** Switching an indexing flag on
   over existing data leaves the index empty and nothing back-fills it;
   `SetAttributeSchemaFilterableMutation` has no use in `evita_engine`. Fulltext did not cause this,
@@ -408,20 +690,101 @@ Shallow pointers only — the depth is in the supporting files.
   formula tree and carries only the union preparation's identity; partitions resolve in the collection that owns the
   rows, which differs from the queried one under a `hierarchyWithin` parent filter or a `histogramHaving` group
   selector.
+  **Superseded on 2026-12-05:** `EntityCollection#inspectUpsertMutation` refuses new zero targets in session
+  writes ([zero-target decision](#reserve-zero-reference-targets)), while `ReferenceFulltextValueIndex` still
+  handles signed targets including legacy zero.
+  **Superseded on 2026-12-16:** `ReferenceFulltextFormula#identity` is bound to the preparation instance,
+  including its dictionary and partition lookups, and the formula still stays outside the tree.
 - **The fulltext structures must be confined to the global index deliberately.** `AttributeIndex`
   lives on the common `EntityIndex` ancestor, not on `GlobalEntityIndex`, so reduced indexes have it
   too; the restriction is enforced the way `ReferencedTypeEntityIndex` does it for the sort
   structure — by overriding the method with an empty body and a comment saying why.
 
-### F1b — typo tolerance on the query-side branch
+### The fulltext query side
+
+- **Matching.** `TextMatchesTranslator` validates locale, scopes, selectors, context and the 255-word ceiling
+  during planning, including check-only plans and empty indexes. Named places are strict in each processed scope.
+  Wildcards can be empty in one scope if they resolve somewhere and the overall selection covers each scope.
+  Only selected places affect the split, retained words and expansion budget. `FulltextFormula` intersects the
+  unions of retained words. It uses the global index for each scope and intersects reduced-index keys against that
+  scope's answer. Fulltext itself has no prefetch implementation.
+- **Reference spaces.** Top-level search pools reference attribute values across an owner's references. Inside
+  `referenceHaving` the query finds all words in the same target/owner partition through
+  `ReferenceFulltextFormula`. Only `inAttribute` and `inAttributeAll()` apply there. The rare duplicate pair
+  shares row membership. `FulltextTermLifter` maps declared `COMPOSITION` targets back to owners before word
+  intersection, without copying their text into the owner's index. Composition reaches one reference level.
+- **Ordering.** `FulltextWeightResolver` validates each ordering against reachable scoring places independently
+  of data. `RelevanceTextSorter`, `FulltextScoreCombiner` and `FulltextPhaseOneScorer` read the filter accessors
+  and score all candidates before page selection. Quality is matched words, typo distance and exactness, followed
+  by strength. Per-place words sum, array values and targets collapse to their best impact, then places combine as
+  best + 0.3 × the rest. A zero weight leaves membership and quality intact. Own places default to 1, referenced
+  entity/group sources to 0.5. Direct reference-row scoring uses the attribute weights and a matching owner mask.
+  `ReferenceOwnerFulltextScoreAccessor` carries nested reference scores in owner key space.
+  A blank search with plain `relevanceText()` passes to the next sorter.
+- **Identity.** The plan memo can reuse a prepared operand within its query. It distinguishes scopes,
+  selectors, reference context and analyzer preparation. `FulltextFormula#identity` supplies an opaque token:
+  ancestors with a query-local child are ineligible for shared caching. Eligible siblings can still be cached.
+- **Analysis lifecycle.** `FulltextChainCompiler` builds the typed phases. `FulltextAnalyzerValidator` checks
+  compilation and dependencies, and `FulltextAnalyzerBehaviourCheck` checks self-match, stop words, protected
+  words and synonyms. Schema validation checks touched analyzer/locale pairs, including before warm-up flush.
+  Loading a catalog and replaying WAL skip the behaviour check. Its limits include 100 author samples of
+  1,000 UTF-16 code units each, up to 500 stop and 500 protected words, and 100 synonym groups of 8 sampled members.
+  An indexed place with a stale chain or length pivot contributes nothing pending its fresh generation.
+  Associated-data extraction uses the recorded expression for an existing generation.
+  `SearchableTextExtractor` distinguishes a stored value mismatch from a broken engine premise.
+- **API mirrors.** `ConstraintDomain.TEXT` and the schema builders expose searchable-place classifier keys in
+  REST and GraphQL. Schema settings and change capture round-trip through the fulltext mutation converters,
+  including associated-data expressions, scopes, reference composition, analyzers, resources and weights.
+  REST and GraphQL carry decimal outputs as strings. GraphQL takes decimal weight strings and REST also
+  accepts numeric inputs. `TextPlaceWeightSupport` bounds precision to 100 digits and stripped scale to ±100.
+  Protobuf and the query serializers carry typed constraints. The schema wire readers retain the pre-fulltext
+  defaults, as checked by `FulltextSchemaWireFallbackTest`.
+- **Query record.** `queryTelemetry(textMatching(expandedTerms(n)))` requests `TextMatchingExplanation`.
+  `TextMatchesOccurrences` and `TextMatchesIdRegistry` connect the plan, analyzer groups, places and words.
+  `TextMatchingExplanationFactory` reports delivered, capped and budget-cut expansions, lifts and reasons.
+  The display defaults to 20 inexact terms per word and execution group, keeps exact terms and counts omissions.
+  Variant origin is unavailable where safe replay would require running a user extension on synthetic input.
+- **Rank explanation.** `queryTelemetry(textRanking())` requests `RankingExplanation` from
+  `RankingExplanationFactory`. It records the segments, orderings, page positions and comparison evidence of
+  the plan that ran. Source attribution follows the score accessors. Shared searches, sliced scope copies and
+  alternative-plan verification must not produce duplicate execution steps. Missing cross-record place IDs
+  remain unknown in the text output.
+- **Entity record.** `queryTelemetry(explainMissingPrimaryKeys(...))` requests `explainedEntities`.
+  `EntityExplanationFactory` explains existence, exclusion, paging and text-source outcomes.
+  `EntityTextFactory` compares the missing words with stored text analyzed through the active field chains,
+  for up to 20 distinct keys in a resolved collection, 10 targets per composing reference and key,
+  and 20 displayed terms per place, with omission counts. Without those bounds, 20 explained keys can fan out
+  past 200 reads per reference. The index evidence distinguishes budget or completion cuts from outdated
+  places. Diagnostic reads run after the normal I/O snapshot. All three query records have gRPC, REST and GraphQL
+  equivalents and plain-text renderings through query telemetry.
+- **Analyzer trace.** `EvitaManagementContract#traceAnalyzer` returns `AnalyzerWalkthrough` via Java and gRPC.
+  `FulltextAnalyzerWalkthrough` reports resolved phase locales, both sides' step outputs, offsets, alternatives
+  and self-match. It is schema-only and bounds each input to 1,000 UTF-16 code units and 255 words.
+- **Capability usage.** `TextMatchesTranslator#recordSearchableRequests` records a request for each selected field
+  and scope through `QueryPlanningContext`, which deduplicates per logical query. `FulltextIndexMutator` calls
+  `EntityIndexLocalMutationExecutor#reportSearchableFieldTouched` only when the field's indexed value changes,
+  or when an entity holding a value enters or leaves a scope. `SchemaCapabilityUsageRegistry#alignWith` seeds and
+  prunes the rows from `isSearchableInScope`. A reference attribute is seeded whether or not the reference is
+  indexed, which matters only during a schema change and for an unattached reflected reference.
+- **Server metric.** `FulltextOptions` gates `TextMatchClassifiedEvent`, independently of response telemetry.
+  `TextMatchesEvaluation` measures source membership against the complete filtered result before paging.
+  It yields `none`, `noMatch`, `matched` or `unknown`. Unevaluated reference routes can cause `unknown`.
+  A separate JFR series leaves the standard query duration series alone. The event is emitted once for the
+  logical query, including with explicit telemetry and plan verification.
+- **Warm-up publication.** `Catalog` and `EvitaSession` leave the durable schema intact after a late refusal
+  and settle the refused go-live and deactivation once. A close racing deactivation preserves the refusal.
+  `Evita#updateCatalogAsync` preserves an updater's original failure. A normalization preflight that changes
+  nothing can be corrected and retried. See the [warm-up record][warm-up] for the publication barrier and
+  settlement tests.
+
+### F1b — typo tolerance in submitted search
 
 `TextMatchesTranslator` delegates expansion to `FulltextTermExpansion`; `FulltextTypoParameters` supplies the
 submitted-search policy. `FulltextDictionaryWalker` builds the automaton once per variant and walks each field's
 range, seeking strictly forward through `BucketCursor#seek`. The surface-form lane in `FulltextIndex` maps the
 profile's normalized typed spelling to stems; it is maintained and persisted with the index. Stem and surface legs
 merge before each leg's cap, by smallest distance, largest per-field frequency and term order. A discarded prefix
-can still compete in the typo leg. These are query-side branch implementations, not claims about the integration
-branch. The historical algorithm is in
+can still compete in the typo leg. The historical algorithm is in
 [the algorithm specification](prototypes/typo-tolerance-fulltext-dictionary-algorithm.md);
 the decisions above record the later cap and single-walk changes.
 
@@ -508,14 +871,15 @@ A typo of the original reaching its own part does not earn whole-word coverage.
 
 ## Verification
 
-### The fulltext core — the P1 and P2 gates are measured, the rest is still a plan
+### The fulltext core — the P1 and P2 gates are measured
 
-**The fulltext core is implemented up to the query side (PR #1704, merged into the integration branch
-2026-10-07); nothing can query it yet.** `io.evitadb.index.fulltext` holds the transactional index, its length
+**The fulltext core up to the query side merged into the integration branch on 2026-10-07 (PR #1704).**
+`io.evitadb.index.fulltext` holds the transactional index, its length
 tables and the phase-1 scorer, with the impacts stored in the dictionary's own leaves instead of a sidecar; an
 attribute declared `searchable()` is indexed on every mutation into the global index's per-locale fulltext index,
 which is persisted and reloaded with the catalog. The query constraint, the relevance sorter and the external-API
-mirrors are F1. What changed on 2026-09-17 is that P1's three gate
+mirrors are implemented in F1 (draft PR #1833), with their verification below.
+What changed on 2026-09-17 is that P1's three gate
 criteria have been *measured* rather than planned — on two production corpora, with every structure
 built outside the engine from an extracted corpus and thrown away afterwards. The gate remains
 deliberately numeric so that the answer is not a matter of opinion:
@@ -585,11 +949,10 @@ containing it, recoverable with `git show abc35da8ac:<path>`), read in
 972,611 articles on 2026-10-20 (same document, §10.7 d–e): a keystroke meets it from five letters, and a
 submitted search with two edits costs 6.3 ms at p50 and 24.9 ms at p99, inside the 25 ms phase-1 budget.
 
-### F1: the phase-one posting feed — measured on the query-side branch
+### F1: the phase-one posting feed
 
-F1's query path exists on the `258-fulltext-query-side` branch and has not reached the integration branch yet, so
-the opening of *The fulltext core — P1's gate is measured* ("nothing can query it yet") still describes the
-integration branch; F1's own record comes with its pull request. Two decisions taken on that branch are measured enough to record now: how the phase-one scorer
+F1's query path is implemented at `9fc9ad3ae9` and recorded here for draft PR #1833. Two decisions taken on the
+query-side branch were measured: how the phase-one scorer
 feeds a roaring posting list to the linear and the galloping merge (decision row 2026-11-02), and when a further
 query token narrows the matching entities term by term (decision row 2026-11-03).
 
@@ -652,12 +1015,12 @@ A second run swept the limit over 5,000 / 7,000 / 10,000 / 15,000 / 20,000: CMS 
 0.789 on CMS 2 × HIGH). The best route chosen per decision in hindsight would reach 0.73 there, so some headroom is
 left. `FulltextFormulaTest#shouldReadEveryTermThroughTheUnionPastTheNarrowingLimit` pins the route.
 
-### F1b: typo tolerance — measured on the query-side branch
+### F1b: typo tolerance
 
 The engine walker, cursor seek, stem and surface expansion, configuration and ranking landed on
 `258-fulltext-query-side` on 2026-11-04 / 05; the cap, single walk and postings budget followed on 2026-11-06
 (`f32d0b0b84`, test follow-up `abc35da8ac`). The measurements below are aggregates from internal working notes;
-they cover this branch, before its pull request. `textMatches` uses submitted-search rules; the as-you-type mode
+they cover work on that branch before PR #1833. `textMatches` uses submitted-search rules; the as-you-type mode
 waits for P3's suggester.
 
 **Night comparison, 2026-11-05 / 06.** `TextMatchesQueryBenchmark`, plain and ranked queries on the e-commerce
@@ -1113,6 +1476,57 @@ concurrency, index build time and memory footprint, the formula cache (deliberat
 `SubstringCacheRepeatBenchmark` asks that question), and `attributeEndsWith`, which shares the path but
 was not swept.
 
+### Query-side verification
+
+These are recorded runs at the stated revisions. The query-side merge run with `-Dgroups=fulltext` covered
+**3,979 tests, 0 failures, 0 errors, 0 skipped**. The first expanded tag run on 5 Dec covered 187 classes and
+3,221 tests, up from 116 classes and 2,615. The whole-suite run at `65a4f3a368` reported **51,187 tests,
+0 failures, 0 errors, 68 skipped** in 21 min 30 s. The later cache-order and distinct-plan regression assertions
+landed at `cffd2fc6ba`. The refused implicit-collection-create case was documented at `21d7b62ed4`. The searchable usage statistics
+landed at `9fc9ad3ae9`. Their whole-suite run reported **51,217 tests, 1 failure, 0 errors, 68 skipped**. The
+failure was `EvitaServiceCatalogLifecycleTest#shouldNotAnnounceFailedOperationAsFinished`, which passed 19 of 19
+in isolation and passed in both earlier full runs. `FulltextSchemaCapabilityUsageFunctionalTest` (10 tests) and
+`EvitaManagementServiceCapabilityUsageFunctionalTest` (one test against a real gRPC server) cover the counting
+rules and the client-version filter.
+
+- `FulltextQueryFunctionalTest`, `FulltextFieldAnalysisFunctionalTest`, `FulltextWordRankingFunctionalTest`
+  and `FulltextTypoQueryFunctionalTest` pin mandatory words, analyzer alignment, quality lanes and completion.
+  `FulltextPostingsBudgetIntegrationTest` pins the dropped final-stop-word reprice.
+- `FulltextPlaceSelectorsFunctionalTest` compares selection with the equivalent restricted schema.
+  `FulltextReferenceHavingFunctionalTest`, `FulltextCompositionFunctionalTest` and
+  `FulltextNegativeReferenceKeysFunctionalTest` cover pooled versus row-local semantics, lifting and signed keys.
+  `FulltextAssociatedDataFunctionalTest` covers associated-data matching.
+- `FulltextPlaceWeightsFunctionalTest` covers scoring by place, independent ordering policies, scopes,
+  segments and validation when nothing matches. `FulltextResultCacheFunctionalTest` checks four cache-enabled
+  cases, including sibling admissions/hits, stable scores and order on repeat, and new order after a write.
+- `FulltextQueryApiFunctionalTest`, `FulltextSchemaValuesFunctionalTest`,
+  `FulltextDecimalWeightApiValidationTest` and `GrpcFulltextMutationCdcFunctionalTest` exercise the public API
+  mirrors and decimal values. `FulltextAnalyzerBehaviourSchemaTest`, `FulltextAnalyzerSamplesPersistenceTest`
+  and `AnalyzerWalkthroughManagementTest` cover sample rules, lifecycle, persistence and tracing.
+- `TextMatchingTelemetryFunctionalTest`, `TextMatchingTelemetryApiFunctionalTest`,
+  `RankingTelemetryFunctionalTest`, `FulltextRankExplanationFunctionalTest` and the REST, GraphQL and gRPC
+  entity telemetry tests cover record fidelity and transport. `TextMatchMetricFunctionalTest` checks the JFR
+  event with and without explicit telemetry, on both execution paths, and across distinct verified plans.
+- `WarmUpRefusedSchemaPersistenceTest`, `NormalizationAfterWarmUpSchemaRefusalTest` and the lifecycle cases
+  in `FulltextAnalyzerBehaviourSchemaTest` cover restart, repair before publication, a refused go-live racing
+  close, and the distinction between preflight refusal and refusal after an accepted change.
+
+**Click replay.** Mean reciprocal rank (MRR) on the real product-family replay went from **0.3284 to 0.3487**
+for submitted search and **0.4023 to 0.4241** for autocomplete with weighted places. Zero cross-place bonus
+returned 0.3396 and 0.4156. Searching parent products through composed variant text gave 0.3633 and 0.4318 versus
+0.3029 and 0.4072 with a parent filter alone. The content-block composition replay and its reproducible comparison
+conditions are retained in [query-side measurements](query-side-measurements.md) (internal, §7–§10).
+
+**Measured costs.** The planner-path refit found about 13 µs fixed, 4 µs per additional word and 4–7 ns per posting.
+Ranking added about 13 ns per match. Sparse postings cost 6–8 ns each and dense postings 0.3–4 ns each. These
+are empirical fit coefficients, not budget constants. In the 2–3 Dec CMS comparison, cap 50 was 11–16% faster
+for fragments than cap 100 but changed results for 102 of 128 fragment queries. Removing the cap took 5.0×
+as long on fragments (2.9× with ranking), with the slowest query rising from 0.10 s to 1.15 s. The signed-key
+scorer fix returned identical results and nine of ten timing sets were within 2.3% of the previous build.
+The supporting note gives the remaining cells and limits of the measurements.
+
+<!-- TIMED RUN: final numbers are added after the last code change -->
+
 ## Consequences & open follow-ups
 
 **What this enables.** Fulltext, facets, prices and hierarchy in one query over one snapshot; a
@@ -1148,6 +1562,47 @@ follow-up work. And **no existing catalog can turn the feature on**: the two ref
 capability safe compose into a lock-out with no reindex path behind it, which is a shipping question
 rather than a tuning one. Both are open items below.
 
+### Open items — the fulltext query side
+
+- **User documentation (#2351, 2027.1).** On 17 Dec it moved out of PR #1833. Runnable examples require a demo
+  dataset rebuilt with searchable places. The filtering and ordering chapters need examples for locales and
+  scopes, associated-data extraction, top-level versus row-local reference search, composition, and weights.
+  The existing external API links to those chapters resolve when the chapters land.
+- **Searchable-place capability usage.** It reuses the schema capability registry of
+  [2026-08-19][capability-usage] and inherits two counting defects of that registry, which are tracked on `dev`.
+  An ALIVE commit counts each update twice (#2358), because the session and the WAL incorporation both
+  flush. A rolled-back schema change can prune a still-declared row (#2359). The fix tried for #2358 was not
+  enough: the session and the replay do not always update the same registry with the same work. Remove
+  `EvitaManagementService#filterCapabilityUsageForClient` once 2026.3 clients are no longer served. The
+  management surface still has no user documentation page.
+- **Reindexing (#409).** Enabling search on existing data or changing the indexed chain, pivot or extraction
+  cannot build a complete replacement on its own. Rebuild under the new definition on the catalog snapshot.
+  Preserve the retired generation's identity, and make the rollout cost visible. Retune lifted-postings pricing
+  when a production reference fan-out replay exists.
+- **Accepted legacy collection-name collisions.** A catalog already containing a name newly reserved by
+  telemetry can load, but the affected catalog's REST and GraphQL schemas fail to build when a type collides.
+  Java, gRPC and other catalogs remain available. A historical create or rename to one of the reserved names
+  still in WAL can fail on replay, because it invokes the same mutation constructor as a new call.
+- **Diagnostic and reference limits.** Direct nested references do not yet have final-result membership
+  evaluation. The query record marks unavailable evidence and the metric can be unknown. Entity text comparison
+  may fetch self-target fields in the one owner read even when the self-target falls outside the 10-target cap.
+  Eliminating that extra field read would require a second fetch for the common case. Reference duplicates,
+  exact lift fan-out, fetched-reference filtering and deeper reference scores have the limits below.
+- **Semantic search and ranking.** A production `matchSummary` with `onlySemantic`, per-entity origins,
+  semantic threshold/ordering records, fusion and re-ranking diagnostics wait for the semantic leg. The
+  synonym weight affects strength only and the phrase-boost table reorders the found set, if those two
+  designs are implemented. The future boost policy promotes ahead of text quality, demotes within a quality
+  tier, and keys by a phrase normalized for case, accents and spacing (internal, §A13–A15).
+- **evitaLab.** Build Text and Ranking tabs, the separate Entity tab and the analyzer view linked from the
+  schema. Numbered search, word, place and ordering IDs connect the views. Keep analyzer groups collapsible,
+  list ranking evidence on the entity row, and show each missing word beside the stored-text evidence
+  (internal, §3–§5, §14).
+- **EvitaEL value failures (#2258).** PR #2263 established the evaluator's concrete exception contract.
+  The narrower catch in the fulltext extractor remains a follow-up at this revision.
+- **Final verification.** Exercise the six new 2026.3 readers against released catalog bytes. The last timed
+  query comparison is still pending. The recorded scorer comparison also left long sampled queries and
+  reference fan-out unmeasured.
+
 ### Open items — the fulltext core
 
 - **Exact terms reached through a composed reference stay uncapped (decided 2026-11-10).** One exact word held by
@@ -1176,6 +1631,9 @@ rather than a tuning one. Both are open items below.
   real query token walks 811,725 postings — more than the whole-query budget. A first attempt at the
   merge binary-searched the *whole* candidate array and left the dense cases flat; gallop from the
   cursor instead.
+  **Done on 2026-11-06:** `FulltextPhaseOneScorer#chooseMerge` selects the merge per expansion and
+  `FulltextPostingsBudget#limit` bounds inexact expansion using the real query-path fit with a 25 ms floor and
+  a default one-character non-fuzzy prefix (`FulltextOptions#DEFAULT_NON_FUZZY_PREFIX`).
 - **The index is persisted, not derived on open, which pulls sidecar format versioning into P1
   (2026-09-17).** Build 325,352 ms against a measured catalogue open of ~33,000 ms — 9.9×, against P8's
   "derive" precedent, because P1 re-analyses the corpus where P8 replays value counts. §4.3.5 of the
@@ -1220,11 +1678,16 @@ rather than a tuning one. Both are open items below.
   output is built by reflection over the mutation's constructor; and `SetAttributeSchemaSearchableMutation` has no
   external-API converter, so a change-data-capture stream reaching one through those APIs fails. The user
   documentation of `searchable()` and its schema-capability usage statistics wait for the query constraint as well.
+  **Done on 2026-11-16:** `EntitySchemaConverter` and `CatalogSchemaConverter` preserve searchable settings in
+  gRPC schema reads, and `CreateAttributeSchemaMutationDescriptor` and the
+  `SetAttributeSchemaSearchableMutationConverter` implementations cover mutation output and CDC through gRPC,
+  GraphQL and REST, with user documentation and usage statistics tracked under query-side open items above.
 - **A runtime-registered analyzer does not survive a restart (2026-10-05) - closed 2026-11-03: runtime registration
   is gone.** `FulltextAnalyzerRegistry#register` never had a production caller and was removed together with the
   machinery it served - `AnalysisMode`, `AnalyzerSlot`, the assignment resolver and the phrase slot. Analyzers are
   declared in the catalog schema instead (F1c), which is persisted and replicated through the WAL and so available
   before the indexes load. The fingerprint that pins what an analyzer *does* under its name is still F1c's work.
+  **Done on 2026-11-03:** `FulltextIndex#getOrAssignFieldId` records the resolved index chain's fingerprint.
 - **A persisted analyzer or pivot that disagrees with the schema degrades, it is never refused (decided 2026-10-05).**
   Until F1 moves them into the schema, each fulltext index persists the analyzer that built its terms and every field's
   length pivot (the `TODO JNO … #258` sites). When the schema later says otherwise, the catalog still loads and the
@@ -1235,6 +1698,9 @@ rather than a tuning one. Both are open items below.
   with until it is rebuilt. Removing a value re-analyzes its text to find the postings to drop, so removing with a
   different analyzer than the one that indexed it would leave stale postings behind - phantom hits, the one outcome the
   rule forbids.
+  **Superseded on 2026-11-03:** `TextMatchesTranslator#prepareUnionFormula` skips mismatched generations, and
+  `FulltextIndex#getOrAssignFieldId` and `removeValue` retire them without changing the catalog's loadability,
+  with #409 still needed to build the complete replacement.
 - **P5 merged on 2026-09-24 (PR #1453); the 2026-09-02 blockers are closed.** The two red tests
   asserted accent-stripped recall the index chain alone could not deliver; the asymmetric M7 analyzer
   pairs that graduated on 2026-09-15 deliver it on the search side, and `CzechAccentTypingTest` was
@@ -1505,7 +1971,7 @@ rather than a tuning one. Both are open items below.
 
 ### Open items — typo tolerance
 
-The term-dictionary path is built on the query-side branch; its historical analysis and algorithm remain in
+The term-dictionary path is implemented; its historical analysis and algorithm remain in
 [`prototypes/typo-tolerance-fulltext-dictionary.md`](prototypes/typo-tolerance-fulltext-dictionary.md) and
 [the algorithm specification](prototypes/typo-tolerance-fulltext-dictionary-algorithm.md).
 *Verification → F1b* records the later decisions and the e-commerce and CMS measurements. The Damerau metric for
@@ -1562,6 +2028,23 @@ fuzzy `contains` is decided. What is still open:
 - [`2026-10-27-string-attribute-normalization`](../2026-10-27-string-attribute-normalization.md) — starts
   the `AnalysisStep` vocabulary (`AnalysisStep`, `AnalysisSteps`, ServiceLoader `NormalizingAnalysisStepFactory`)
   that the analyzer configuration is to reuse.
+
+- The [warm-up publication refusal record][warm-up] owns durable state, close settlement and recovery after
+  analyzer or normalization validation fails.
+- The [telemetry child-constraints record][telemetry-children] owns the public request shape and its release
+  compatibility. PRs #2136 and #2157 established the container and GraphQL support used by #1833.
+- The [dormant accelerator decision][dormant-accelerator] applies when changed search settings would require
+  a rebuild of existing data.
+- The [formula cache redesign][formula-cache] owns declared value identity and query-local key propagation,
+  which keep the fulltext formula and its ancestors out of the shared result cache.
+- The [schema capability usage record][capability-usage] owns the registry, its counting units and its
+  since-load contract. Fulltext adds the `SEARCHABLE` capability and the `ASSOCIATED_DATA` element kind to it.
+
+[formula-cache]: ../2026-11-14-formula-cache-redesign.md
+[warm-up]: ../2026-09-08-warm-up-invalid-schema-refuses-to-publish.md
+[capability-usage]: ../2026-08-19-per-schema-capability-usage-statistics.md
+[telemetry-children]: ../2026-12-01-query-telemetry-parts-as-child-constraints.md
+[dormant-accelerator]: ../2026-10-05-schema-changes-never-refused-dormant-accelerator.md
 
 ## Timeline
 
@@ -1694,6 +2177,7 @@ fuzzy `contains` is decided. What is still open:
   round that followed — `searchable` and `acceleratedFor` on `@Attribute`, an existing index keeping its own
   analyzer when the locale's changes (`TOBEDONE JNO #409`), long-running generational proofs for the index, and a
   guard refusing to carry an unflushed fulltext index into a transaction's merged copy
+- **2026-10-09** — `textMatches` and relevance enter the planner and scorer, with searchable associated data.
 - **2026-10-15** — the submitted search and the as-you-type query separated, with rules per type and pattern 1
   for their consistency; precomputed short-prefix postings measured (same document, §11, §12)
 - **2026-10-16** — the threshold measurement repeated for Slovak, Polish and Romanian (§10.6)
@@ -1755,8 +2239,27 @@ fuzzy `contains` is decided. What is still open:
   (`07a7f61d03`) and its query side, with membership, ranking, negation and the partition paths cross-checked by an
   adversarial review and three mutations of the new tests
 
+- **2026-11-10 to 2026-11-14** — query-time composition and the product-family click replay that
+  retained the 0.3 cross-place bonus.
+- **2026-11-16 to 2026-11-19** — select by place, validate scoped per-ordering decimal weights, mirror the public
+  APIs, and check analyzer behaviour during schema validation.
+- **2026-12-01** — #2136 merged. Telemetry uses child constraints before the 2026.3 release.
+- **2026-12-03 to 2026-12-05** — shared text match evaluation, JFR classification, query and ranking
+  records, stage-by-stage analyzer trace, type-name reservations and late warm-up publication refusal.
+- **2026-12-10 to 2026-12-13** — diagnostics folded into #1833. Ranking and explained entities reached every
+  query API. Go-live and close preserve the original refusal through deactivation.
+- **2026-12-16 to 2026-12-17** — reconciled the release merge at `21d7b62ed4`. Preserved recoverable preflight,
+  opaque formula identity and eligible sibling caching. The December integration passes on 2, 3 and 10 Dec
+  brought in telemetry and migration contracts. The 16 Dec release merge brought in the new cache contract.
+- **2026-12-17** — rejected a fulltext result cache and moved executable user documentation to #2351.
+- **2026-12-17** — counted searchable places in the schema capability usage statistics at `9fc9ad3ae9`, with
+  rows withheld from 2026.3 gRPC clients. The two counting defects that review found on `dev` were filed as
+  #2358 and #2359 for 2027.1.
+
 ## Supporting material
 
+- [Query-side measurements](query-side-measurements.md) preserves the anonymized click replays and timed
+  comparisons on production-derived corpora, including the conditions needed to interpret their numbers.
 - [`management-summary.md`](management-summary.md) — the decision basis written for management: what
   is being asked for, the investment, the risks and their cover. Read this first if you want the
   argument without the source-code anchors.
