@@ -613,7 +613,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 	) {
 		return previousMessage
 			.handle((result, throwable) -> null)
-			.thenCompose(ignored -> phaseResult)
+			.thenCombine(phaseResult, (ignored, result) -> result)
 			.whenCompleteAsync(
 				(result, throwable) -> sendTransactionUpdate(responseObserver, result, throwable, phase), eventLoop
 			);
@@ -1170,7 +1170,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						session.setRollbackOnly();
 					}
 					final CommitProgress commitProgress = session.closeNowWithProgress();
-					// the first message has nothing to wait for but its own phase
+					// the first message waits only for its own phase
 					final CompletionStage<CommitVersions> conflictResolved = commitProgress.onConflictResolved();
 					final CompletionStage<CommitVersions> conflictResolutionSent = sendTransactionUpdateAfter(
 						conflictResolved, conflictResolved,
