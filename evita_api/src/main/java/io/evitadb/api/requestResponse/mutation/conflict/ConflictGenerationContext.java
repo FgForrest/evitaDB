@@ -39,9 +39,12 @@ import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Function;
+
+import static io.evitadb.api.requestResponse.schema.internal.ReferenceCardinality.hasReferenceUpperLimit;
 
 /**
  * A scoped context holder for tracking hierarchical entity information during conflict generation.
@@ -212,13 +215,30 @@ public class ConflictGenerationContext {
 			counterpart = getReflectedReference(target, getEntityType(), referenceName);
 		}
 		if (counterpart != null) {
-			if (counterpart.getCardinality().getMax() < Integer.MAX_VALUE) {
+			if (hasReferenceUpperLimit(counterpart)) {
 				keys.accept(
 					new ReferenceCardinalityConflictKey(targetType, referenceKey.primaryKey(), counterpart.getName())
 				);
 			}
-			if (reference.getCardinality().getMax() < Integer.MAX_VALUE && this.entityPrimaryKey != null) {
+			if (hasReferenceUpperLimit(reference) && this.entityPrimaryKey != null) {
 				keys.accept(new ReferenceCardinalityConflictKey(getEntityType(), this.entityPrimaryKey, referenceName));
+			}
+		}
+	}
+
+	/**
+	 * Claims limits for reflections that can be populated by existing rows when their owner is created.
+	 *
+	 * @param keys the collector for schema constraint keys
+	 */
+	public void collectCreationCardinalityKeys(@Nonnull Consumer<ConflictKey> keys) {
+		final EntitySchema schema = entitySchema(this.currentEntitySchema);
+		if (schema != null && this.entityPrimaryKey != null) {
+			final List<String> referenceNames = schema.getLimitedReflectedReferenceNames();
+			for (int i = 0; i < referenceNames.size(); i++) {
+				keys.accept(
+					new ReferenceCardinalityConflictKey(getEntityType(), this.entityPrimaryKey, referenceNames.get(i))
+				);
 			}
 		}
 	}
@@ -237,11 +257,22 @@ public class ConflictGenerationContext {
 		@Nonnull String entityType,
 		@Nonnull String referenceName
 	) {
-		if (target instanceof EntitySchemaDecorator decorator) {
-			return decorator.getDelegate().getReflectedReferenceForOrNull(entityType, referenceName);
+		final EntitySchema schema = entitySchema(target);
+		return schema == null ? null : schema.getReflectedReferenceForOrNull(entityType, referenceName);
+	}
+
+	/**
+	 * Accesses the internal schema indexes used to resolve reflected references.
+	 *
+	 * @param schema the scoped schema, or null when none is available
+	 * @return the indexed schema, or null when unavailable
+	 */
+	@Nullable
+	private static EntitySchema entitySchema(@Nullable EntitySchemaContract schema) {
+		if (schema instanceof EntitySchemaDecorator decorator) {
+			return decorator.getDelegate();
 		}
-		return target instanceof EntitySchema schema ?
-			schema.getReflectedReferenceForOrNull(entityType, referenceName) : null;
+		return schema instanceof EntitySchema entitySchema ? entitySchema : null;
 	}
 
 	/**

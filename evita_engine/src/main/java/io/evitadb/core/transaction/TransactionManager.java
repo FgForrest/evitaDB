@@ -42,14 +42,17 @@ import io.evitadb.api.requestResponse.data.mutation.EntityUpsertMutation;
 import io.evitadb.api.requestResponse.mutation.CatalogBoundMutation;
 import io.evitadb.api.requestResponse.mutation.Mutation;
 import io.evitadb.api.requestResponse.mutation.conflict.AttributeDeltaConflictKey;
+import io.evitadb.api.requestResponse.mutation.conflict.CatalogConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.CommutativeConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContext;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
+import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
 import io.evitadb.api.requestResponse.mutation.conflict.EffectiveConflictResolutionResolver;
 import io.evitadb.api.requestResponse.mutation.conflict.IncomingConflictScope;
 import io.evitadb.api.requestResponse.mutation.conflict.ResolvedConflictResolution;
 import io.evitadb.api.requestResponse.mutation.conflict.ReferenceAttributeDeltaConflictKey;
+import io.evitadb.api.requestResponse.mutation.conflict.ReferenceCardinalityConflictKey;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.api.requestResponse.progress.ProgressingFuture;
 import io.evitadb.api.requestResponse.schema.SealedCatalogSchema;
@@ -1127,6 +1130,13 @@ public class TransactionManager implements Closeable {
 				// tested by containment (ancestry chain) rather than raw equality
 				final IncomingConflictScope incomingScope = IncomingConflictScope.of(conflictKeys);
 
+				// Only offers under the conflict lock can leave a partial transaction at the start.
+				// The WAL scan reads that transaction in full, so its retained deltas are checked there.
+				final CatalogVersionIndex ringStart =
+					aggregates == null ? null : this.conflictRingBuffer.getEffectiveStart();
+				final long walDeltaVersion =
+					ringStart != null && ringStart.index() > 0 ? ringStart.catalogVersion() : -1;
+
 				try {
 					// keys registered at exactly `sessionCatalogVersion` belong to a predecessor whose
 					// changes the snapshot already saw, so the scan starts one version above it
@@ -1136,7 +1146,7 @@ public class TransactionManager implements Closeable {
 							vck.conflictKey(),
 							incomingScope,
 							theLivingCatalog,
-							aggregates,
+							vck.version() == walDeltaVersion ? null : aggregates,
 							vck.version(),
 							livingCatalogVersion
 						)
@@ -1249,6 +1259,9 @@ public class TransactionManager implements Closeable {
 			theLivingCatalog.getSchema(),
 			theLivingCatalog.getEntitySchemaIndex()::get
 		);
+		final String livingCatalogName = theLivingCatalog.getName();
+		final CatalogConflictKey catalogFallback = context.coarsePolicy() == ConflictPolicy.CATALOG ?
+			new CatalogConflictKey(livingCatalogName) : null;
 		final long livingCatalogVersion = theLivingCatalog.getVersion();
 		long processedCatalogVersion = sessionCatalogVersion;
 		// the stream must be closed, and the loop below `break`s out of it long before exhaustion on every
@@ -1276,23 +1289,29 @@ public class TransactionManager implements Closeable {
 					// transaction's keys (index > 0), the whole boundary transaction is examined here as well —
 					// the ring buffer indexes conflict-key ordinals while this stream yields mutations, so the
 					// two index domains cannot be matched exactly and the conservative overlap is preferred.
-					// Re-examining the retained suffix is safe: absolute keys yield the same verdict, and
-					// commutative deltas are only accumulated for versions ahead of the living catalog, which
-					// the buffer's oldest transaction cannot be unless the buffer is sized smaller than the
-					// in-flight transaction window
+					// Absolute keys in the retained suffix can be compared again. Its deltas are accumulated here.
 					if (processedCatalogVersion > until.catalogVersion() ||
 						(processedCatalogVersion == until.catalogVersion() && until.index() == 0)) {
 						break;
 					}
+					continue;
 				}
 
-				final Iterator<ConflictKey> conflictKeyIterator = mutation
-					.collectConflictKeys(context)
-					.iterator();
+				final Iterator<ConflictKey> conflictKeyIterator = context
+					.withCatalogName(livingCatalogName, mutation::collectConflictKeys).iterator();
+				boolean policyKeyCollected = false;
 				while (conflictKeyIterator.hasNext()) {
 					final ConflictKey conflictKey = conflictKeyIterator.next();
+					policyKeyCollected |= !(conflictKey instanceof ReferenceCardinalityConflictKey);
 					examineConflictKey(
 						conflictKey, incomingScope, theLivingCatalog, aggregates,
+						processedCatalogVersion, livingCatalogVersion
+					);
+				}
+				// The isolated WAL supplies the catalog policy when a mutation emits only schema claims or no key.
+				if (!policyKeyCollected && catalogFallback != null) {
+					examineConflictKey(
+						catalogFallback, incomingScope, theLivingCatalog, aggregates,
 						processedCatalogVersion, livingCatalogVersion
 					);
 				}

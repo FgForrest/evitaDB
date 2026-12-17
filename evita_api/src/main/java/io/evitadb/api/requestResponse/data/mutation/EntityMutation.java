@@ -189,7 +189,9 @@ public non-sealed interface EntityMutation extends CatalogBoundMutation {
 			}
 		}
 
-		// Build a single stream instance
+		if (expects != EntityExistence.MUST_EXIST) {
+			context.collectCreationCardinalityKeys(keys);
+		}
 		return keys.build();
 	}
 

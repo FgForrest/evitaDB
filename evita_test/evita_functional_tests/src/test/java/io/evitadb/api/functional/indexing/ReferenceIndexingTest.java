@@ -1504,11 +1504,17 @@ class ReferenceIndexingTest implements EvitaTestSupport, IndexingTestSupport {
 
 			/**
 			 * Checks that an unlimited inverse accepts several parallel inserts.
+			 *
+			 * @param policy effective conflict policy
+			 * @param reflected cardinality to declare, or null to inherit it
 			 */
-			@Test
+			@ParameterizedTest
+			@CsvSource({"ENTITY, ZERO_OR_MORE", "ENTITY,", "NONE,"})
 			@DisplayName("Accepts several parallel product links to an unlimited brand")
-			void shouldAcceptParallelLinksWhenBrandHasNoUpperLimit() {
-				seedParallelReferences(ConflictPolicy.ENTITY, Cardinality.ZERO_OR_MORE, Scope.LIVE);
+			void shouldAcceptParallelLinksWhenBrandHasNoUpperLimit(
+				@Nonnull ConflictPolicy policy, @Nullable Cardinality reflected
+			) {
+				seedParallelReferences(policy, reflected, Scope.LIVE);
 				final Evita engine = ReferenceIndexingTest.this.evita;
 				try (
 					final EvitaSessionContract third = engine.createReadWriteSession(TEST_CATALOG);
@@ -1521,6 +1527,46 @@ class ReferenceIndexingTest implements EvitaTestSupport, IndexingTestSupport {
 				}
 				ReferenceIndexingTest.this.evita.queryCatalog(TEST_CATALOG, session -> {
 					assertEquals(List.of(1, 2, 3), brandProductIds(session, 1));
+					return null;
+				});
+			}
+
+
+			/**
+			 * An inherited inverse limit leaves the product's own limit in force.
+			 *
+			 * @param policy effective conflict policy
+			 */
+			@ParameterizedTest
+			@EnumSource(value = ConflictPolicy.class, names = {"ENTITY", "NONE"})
+			@DisplayName("Refuses two brands for one product when the inverse inherits its cardinality")
+			void shouldRefuseSecondBrandWhenTheInverseInheritsCardinality(@Nonnull ConflictPolicy policy) {
+				seedParallelReferences(policy, null, Scope.LIVE);
+				assertThrows(
+					ConflictingCatalogMutationException.class,
+					() -> commitParallelWrites(first -> linkBrand(first, 1, 1), second -> linkBrand(second, 2, 1))
+				);
+			}
+
+			/**
+			 * Creating the brand reflects existing links that were waiting for it.
+			 *
+			 * @param policy effective conflict policy
+			 */
+			@ParameterizedTest
+			@EnumSource(value = ConflictPolicy.class, names = {"ENTITY", "NONE"})
+			@DisplayName("Refuses a competing link when creating a brand populates its limited reflection")
+			void shouldRefuseLinkWhenCreatingTheBrandReflectsAnExistingLink(@Nonnull ConflictPolicy policy) {
+				seedParallelReferences(policy, Cardinality.ZERO_OR_ONE, Scope.LIVE, false);
+				assertThrows(
+					ConflictingCatalogMutationException.class,
+					() -> commitParallelWrites(
+						first -> first.createNewEntity(Entities.BRAND, 1).upsertVia(first),
+						second -> linkProduct(second, 2, 1)
+					)
+				);
+				ReferenceIndexingTest.this.evita.queryCatalog(TEST_CATALOG, session -> {
+					assertEquals(List.of(1), brandProductIds(session, 1));
 					return null;
 				});
 			}
@@ -1619,30 +1665,51 @@ class ReferenceIndexingTest implements EvitaTestSupport, IndexingTestSupport {
 			 * Seeds two brands and three products, with stored links only for the archived fixture.
 			 *
 			 * @param policy policy in effect after publishing the catalog
-			 * @param reflected cardinality of the brand's reflected reference
+			 * @param reflected cardinality of the brand's reflected reference, or null to inherit it
 			 * @param productScope scope to assign to each product
 			 */
 			private void seedParallelReferences(
-				@Nonnull ConflictPolicy policy, @Nonnull Cardinality reflected, @Nonnull Scope productScope
+				@Nonnull ConflictPolicy policy, @Nullable Cardinality reflected, @Nonnull Scope productScope
+			) {
+				seedParallelReferences(policy, reflected, productScope, true);
+			}
+
+			/**
+			 * Seeds the reference schema and optionally leaves the first brand absent with a waiting link.
+			 *
+			 * @param policy policy in effect after publishing the catalog
+			 * @param reflected cardinality to declare, or null to inherit it
+			 * @param productScope scope to assign to each product
+			 * @param createFirstBrand whether to populate the first brand
+			 */
+			private void seedParallelReferences(
+				@Nonnull ConflictPolicy policy,
+				@Nullable Cardinality reflected,
+				@Nonnull Scope productScope,
+				boolean createFirstBrand
 			) {
 				ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
 					session.updateCatalogSchema(
 						session.getCatalogSchema().openForWrite()
 							.withConflictResolution(new ConflictResolution(policy))
 					);
-					defineBrandSchemas(session, false);
-					session.defineEntitySchema(Entities.BRAND)
-						.withAttribute("name", String.class, AttributeSchemaEditor::nullable)
-						.withReflectedReferenceToEntity(
+					defineBrandSchemas(session, reflected == null);
+					final EntitySchemaBuilder brandSchema = session.defineEntitySchema(Entities.BRAND)
+						.withAttribute("name", String.class, AttributeSchemaEditor::nullable);
+					if (reflected != null) {
+						brandSchema.withReflectedReferenceToEntity(
 							PRODUCTS, Entities.PRODUCT, Entities.BRAND, ref -> ref.withCardinality(reflected)
-						)
-						.updateVia(session);
-					session.createNewEntity(Entities.BRAND, 1).upsertVia(session);
+						);
+					}
+					brandSchema.updateVia(session);
+					if (createFirstBrand) {
+						session.createNewEntity(Entities.BRAND, 1).upsertVia(session);
+					}
 					session.createNewEntity(Entities.BRAND, 2).upsertVia(session);
 					for (int i = 1; i <= 3; i++) {
 						final EntityBuilder builder = session.createNewEntity(Entities.PRODUCT, i)
 							.setScope(productScope);
-						if (productScope == Scope.ARCHIVED) {
+						if (productScope == Scope.ARCHIVED || (!createFirstBrand && i == 1)) {
 							builder.setReference(Entities.BRAND, 1);
 						}
 						builder.upsertVia(session);

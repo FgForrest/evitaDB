@@ -26,9 +26,10 @@ package io.evitadb.api.requestResponse.mutation.conflict;
 import javax.annotation.Nonnull;
 
 /**
- * Claim on an upper-bounded reference with a counterpart. Parallel inserts sharing the claim conflict
- * under every policy. For a move between scopes, the limit is checked only within the moving transaction
- * because the scope mutation carries only the destination scope.
+ * Claim on a reference with a declared upper limit and a counterpart. An explicit insert or a possible
+ * owner creation can claim the limit. Parallel writes that share the claim conflict under every policy.
+ * For a move between scopes, the limit is checked only within the moving transaction because the scope
+ * mutation carries only the destination scope.
  *
  * @param entityType collection owning the limited reference
  * @param entityPrimaryKey primary key of the owner

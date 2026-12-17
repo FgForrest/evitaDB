@@ -29,6 +29,7 @@ import io.evitadb.api.exception.SchemaAlteringException;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
 import io.evitadb.api.requestResponse.schema.*;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract.AttributeElement;
+import io.evitadb.api.requestResponse.schema.internal.ReferenceCardinality;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedAttributeUniquenessType;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedBucketedPartially;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedFacetedPartially;
@@ -192,6 +193,12 @@ public final class EntitySchema implements EntitySchemaContract {
 	 * List of all reflected reference schemas within {@link #references}, prepared for quick lookup.
 	 */
 	private final Map<String, Map<String, ReflectedReferenceSchema>> reflectedReferences;
+	/**
+	 * Names of reflected references whose own limits may be reached when this entity is created.
+	 *
+	 * @return the cached names, empty when creation needs no cardinality claims
+	 */
+	@Getter private final List<String> limitedReflectedReferenceNames;
 	/**
 	 * Contains allowed evolution modes for the entity schema.
 	 */
@@ -775,6 +782,11 @@ public final class EntitySchema implements EntitySchemaContract {
 					Collectors.toMap(ReflectedReferenceSchema::getReflectedReferenceName, Function.identity())
 				)
 			);
+		this.limitedReflectedReferenceNames = this.references.values().stream()
+			.filter(ReflectedReferenceSchema.class::isInstance)
+			.filter(ReferenceCardinality::hasReferenceUpperLimit)
+			.map(ReferenceSchemaContract::getName)
+			.toList();
 		this.evolutionMode = Collections.unmodifiableSet(evolutionMode);
 		this.nonNullableOrDefaultValueAttributes = this.attributes
 			.values()

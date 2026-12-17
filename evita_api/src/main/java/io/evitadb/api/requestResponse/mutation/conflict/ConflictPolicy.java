@@ -59,8 +59,8 @@ public enum ConflictPolicy {
 
 	/**
 	 * This policy disables policy-based conflict detection. For overlapping writes, the last commit wins.
-	 * Schema constraints still emit keys for range-constrained deltas and for inserts that claim an upper
-	 * cardinality limit on either end of a reflected relation.
+	 * Schema constraints still emit keys for range-constrained deltas and for writes that may add rows to
+	 * a reference with a declared upper limit in a reflected relation.
 	 */
 	NONE,
 

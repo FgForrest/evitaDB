@@ -82,8 +82,8 @@ import java.util.stream.Stream;
 
 import static io.evitadb.api.requestResponse.data.structure.InitialReferencesBuilder.assertReferenceSchemaCompatibility;
 import static io.evitadb.api.requestResponse.data.structure.InitialReferencesBuilder.canWidenCardinality;
-import static io.evitadb.api.requestResponse.data.structure.InitialReferencesBuilder.hasReferenceUpperLimit;
 import static io.evitadb.api.requestResponse.data.structure.InitialReferencesBuilder.resolveInsertCardinality;
+import static io.evitadb.api.requestResponse.schema.internal.ReferenceCardinality.hasReferenceUpperLimit;
 import static java.util.Optional.empty;
 import static java.util.Optional.ofNullable;
 
