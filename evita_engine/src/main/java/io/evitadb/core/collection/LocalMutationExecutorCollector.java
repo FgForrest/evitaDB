@@ -568,7 +568,9 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 				localMutations = computeLocalMutationsForEntityRemoval(result.entity());
 				entityRemoval = true;
 			} else if (entityMutation instanceof EntityUpsertMutation) {
-				localMutations = entityMutation.getLocalMutations();
+				// the local mutations execute in the order ReferenceReplacementOrder chooses, while the submitted
+				// entityMutation keeps its order for the WAL, conflict keys, traffic recording and change capture
+				localMutations = ReferenceReplacementOrder.order(entitySchema, entityMutation.getLocalMutations());
 				entityRemoval = false;
 			} else {
 				throw new GenericEvitaInternalError(
@@ -778,8 +780,11 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 					"An implicit mutation targeting its own entity must be an upsert."
 				);
 				final List<? extends LocalMutation<?, ?>> selfMutations = externalMutation.getLocalMutations();
-				final List<? extends LocalMutation<?, ?>> selfBatch =
-					omitAppliedSelfReferenceChanges(selfMutations, localBatch);
+				// the self batch executes in replacement order, while the recursive pop below still receives the
+				// submitted selfMutations
+				final List<? extends LocalMutation<?, ?>> selfBatch = ReferenceReplacementOrder.order(
+					changeCollector.getEntitySchema(), omitAppliedSelfReferenceChanges(selfMutations, localBatch)
+				);
 				capturePreMutationConditionState(session, entityIndexUpdater, selfBatch, false);
 				entityIndexUpdater.prepareFurtherBatch(selfBatch);
 				applyBatch(orderedExecutors, selfBatch);
