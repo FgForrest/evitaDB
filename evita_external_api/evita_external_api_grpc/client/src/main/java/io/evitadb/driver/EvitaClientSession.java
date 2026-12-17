@@ -964,17 +964,18 @@ public class EvitaClientSession implements EvitaSessionContract {
 			}
 		} else if (this.commitProgress == null) {
 			// Session is already closing via a different path (closeNow() or
-			// goLiveAndCloseWithProgress()) that populated closedFuture but has not
+			// goLiveAndCloseWithProgress()) that populated publicCloseFuture but has not
 			// yet produced a commitProgress record. Synthesize one wired to the
-			// existing closedFuture so we honor the @Nonnull contract instead of
+			// existing publicCloseFuture so we honor the @Nonnull contract instead of
 			// tripping callers like closeWhen() with an NPE. The synthetic is also
-			// time-bounded — a dangling closedFuture (e.g. a previous closeNow stream
+			// time-bounded — a dangling future (e.g. a previous closeNow stream
 			// that died without firing any observer method) would otherwise leave this
 			// record pending forever. copy() yields a detached dependent future so
-			// orTimeout does not mutate the shared closedFuture (which would make
-			// every other consumer of closedFuture susceptible to the same timeout).
+			// orTimeout does not complete the stage shared by the callers of closeNow().
+			// The record depends on that stage rather than on the internal future, so
+			// it is complete before a listener added to the stage later runs.
 			final CommitProgressRecord synthetic = new CommitProgressRecord();
-			this.closedFuture
+			this.publicCloseFuture
 				.copy()
 				.orTimeout(this.streamingTimeout.toMillis(), TimeUnit.MILLISECONDS)
 				.whenComplete((commitVersions, throwable) -> {
@@ -2442,26 +2443,21 @@ public class EvitaClientSession implements EvitaSessionContract {
 	 * Removes the shared schemas from the lookup of new sessions when the closed session has learnt that they are
 	 * outdated, or cannot rule it out.
 	 *
-	 * @param versions versions reported by the server, or null when the session was closed without a commit
+	 * @param versions versions reported by the server, or null when the session has not learnt of a commit
 	 */
 	private void evictOutdatedSchemas(@Nullable CommitVersions versions) {
 		final boolean evict;
-		if (versions == null) {
-			// Changes made in warm-up can persist although the close fails and the schema version stays the same.
-			// Outside of it a writer on a server without schema versions has fetched only into its own cache.
-			evict = !isReadOnly() &&
-				(!this.sharedSchemaCache.isUnversioned() || this.catalogState == CatalogState.WARMING_UP);
-		} else if (this.sharedSchemaCache.isUnversioned() && !isReadOnly()) {
-			// the server does not tell whether the writer has changed a schema
+		if (!isReadOnly() && (versions == null || this.sharedSchemaCache.isUnversioned())) {
+			// A failed close does not mean that nothing has changed. The answer of the server may be lost, and in
+			// warm-up a part of a refused change can persist under the same schema version. A server that does not
+			// report the version does not tell either whether storing an entity has changed a schema.
 			evict = true;
 		} else {
 			evict = this.schemaCache != this.sharedSchemaCache ||
-				this.sharedSchemaCache.isOlderThan(versions.catalogSchemaVersion());
+				versions != null && this.sharedSchemaCache.isOlderThan(versions.catalogSchemaVersion());
 		}
 		if (evict) {
-			this.evita.removeSchemaCache(
-				this.sharedSchemaCache, versions == null ? null : versions.catalogSchemaVersion()
-			);
+			this.evita.removeSchemaCache(this.sharedSchemaCache);
 		}
 	}
 

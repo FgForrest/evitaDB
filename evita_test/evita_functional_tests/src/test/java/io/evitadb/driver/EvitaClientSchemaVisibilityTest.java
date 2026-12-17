@@ -35,8 +35,11 @@ import io.evitadb.api.requestResponse.data.mutation.attribute.UpsertAttributeMut
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.SealedCatalogSchema;
+import io.evitadb.api.requestResponse.schema.mutation.attribute.CreateAttributeSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.engine.ModifyCatalogSchemaNameMutation;
 import io.evitadb.api.requestResponse.schema.mutation.engine.RemoveCatalogSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.entity.ModifyEntitySchemaDescriptionMutation;
 import io.evitadb.driver.EvitaClientSessionFailureTest.Fault;
 import io.evitadb.driver.EvitaClientSessionFailureTest.FaultInjector;
 import io.evitadb.exception.EvitaInvalidUsageException;
@@ -476,13 +479,100 @@ class EvitaClientSchemaVisibilityTest {
 					assertEquals(catalog, session.getCatalogSchema().getName());
 					assertFalse(hasDescription(session));
 				});
-				client.updateCatalog(catalog, session -> {
-					session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
-						.withAttribute(DESCRIPTION, String.class).updateVia(session);
-				});
+				client.updateCatalog(catalog, EvitaClientSchemaVisibilityTest::addDescription);
 
 				legacy.queryCatalog(catalog, session -> {
 					assertFalse(hasDescription(session));
+				});
+				assertTrue(legacy.<Boolean>queryCatalog(catalog, EvitaClientSchemaVisibilityTest::hasDescription));
+			}
+		}
+
+		/**
+		 * The writer does not learn that its commit has succeeded, so its failed close proves nothing.
+		 *
+		 * @param client client whose configuration connects to the dataset
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("A commit whose answer is lost drops the schemas from before it")
+		void shouldRefreshSchemaWhenAnswerToCommitIsLost(@Nonnull EvitaClient client) {
+			final FaultInjector faults = new FaultInjector();
+			try (final EvitaClient legacy = new EvitaClient(
+				client.getConfiguration(), builder -> builder.intercept(new SchemaCallInterceptor(true), faults)
+			)) {
+				final String catalog = "legacyLostAnswer";
+				createCatalog(legacy, catalog, true);
+				assertFalse(legacy.<Boolean>queryCatalog(catalog, EvitaClientSchemaVisibilityTest::hasDescription));
+				final EvitaSessionContract writer = legacy.createReadWriteSession(catalog);
+				addDescription(writer);
+				faults.inject("CloseWithProgress", Fault.ANSWER_HELD);
+				final CommitProgress progress = writer.closeNowWithProgress();
+				faults.deliverEndOfHeldAnswer();
+
+				assertTrue(progress.onChangesVisible().toCompletableFuture().isCompletedExceptionally());
+				assertTrue(legacy.<Boolean>queryCatalog(catalog, EvitaClientSchemaVisibilityTest::hasDescription));
+			}
+		}
+
+		/**
+		 * In warm-up the applied part of a refused change persists and the catalog schema version stays the same.
+		 *
+		 * @param client client whose configuration connects to the dataset
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("A change refused halfway in warm-up drops the schemas from before it")
+		void shouldRefreshSchemaWhenWarmUpChangeIsRefusedHalfway(@Nonnull EvitaClient client) {
+			try (final EvitaClient legacy = new EvitaClient(
+				client.getConfiguration(), builder -> builder.intercept(new SchemaCallInterceptor(true))
+			)) {
+				final String catalog = "legacyRefusedWarmUp";
+				createCatalog(legacy, catalog, false);
+				legacy.updateCatalog(catalog, session -> {
+					session.getCatalogSchema().openForWrite().verifyCatalogSchemaStrictly().updateVia(session);
+				});
+				legacy.queryCatalog(catalog, session -> {
+					assertEquals(catalog, session.getCatalogSchema().getName());
+					assertFalse(hasDescription(session));
+				});
+				legacy.updateCatalog(catalog, session -> {
+					assertThrows(EvitaInvalidUsageException.class, () -> session.updateCatalogSchema(
+						new ModifyEntitySchemaMutation(CATEGORY, new CreateAttributeSchemaMutation(
+							DESCRIPTION, null, null, null, false, false, false, false, false, String.class, null, 0
+						)),
+						new ModifyEntitySchemaMutation(
+							"missing", new ModifyEntitySchemaDescriptionMutation("The collection does not exist.")
+						)
+					));
+				});
+				assertTrue(client.<Boolean>queryCatalog(catalog, EvitaClientSchemaVisibilityTest::hasDescription));
+				assertTrue(legacy.<Boolean>queryCatalog(catalog, EvitaClientSchemaVisibilityTest::hasDescription));
+			}
+		}
+
+		/**
+		 * The catalog schema can be fetched later than the entity schemas in the same cache, so its version says
+		 * nothing about them.
+		 *
+		 * @param client second client that changes the schema
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("A commit drops entity schemas older than the cached catalog schema")
+		void shouldRefreshEntitySchemaWhenCatalogSchemaWasFetchedLater(@Nonnull EvitaClient client) {
+			try (final EvitaClient legacy = new EvitaClient(
+				client.getConfiguration(), builder -> builder.intercept(new SchemaCallInterceptor(true))
+			)) {
+				final String catalog = "legacyMixedVersions";
+				createCatalog(legacy, catalog, true);
+				assertFalse(legacy.<Boolean>queryCatalog(catalog, EvitaClientSchemaVisibilityTest::hasDescription));
+				client.updateCatalog(catalog, EvitaClientSchemaVisibilityTest::addDescription);
+				legacy.queryCatalog(catalog, session -> {
+					assertEquals(catalog, session.getCatalogSchema().getName());
+				});
+				legacy.updateCatalog(catalog, session -> {
+					session.upsertEntity(new EntityUpsertMutation(CATEGORY, 1, EntityExistence.MUST_NOT_EXIST));
 				});
 				assertTrue(legacy.<Boolean>queryCatalog(catalog, EvitaClientSchemaVisibilityTest::hasDescription));
 			}
@@ -819,6 +909,16 @@ class EvitaClientSchemaVisibilityTest {
 				assertEquals(openingVersion, older.getCatalogVersion());
 			}
 		}
+	}
+
+	/**
+	 * Adds the collection attribute explicitly. Entities do not need it.
+	 *
+	 * @param session writer of the schema
+	 */
+	private static void addDescription(@Nonnull EvitaSessionContract session) {
+		session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
+			.withAttribute(DESCRIPTION, String.class, AttributeSchemaEditor::nullable).updateVia(session);
 	}
 
 	/**

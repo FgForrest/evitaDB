@@ -145,34 +145,11 @@ class EvitaEntitySchemaCache {
 	 * @return whether the known version or cached catalog schema is older than the committed version
 	 */
 	public boolean isOlderThan(int catalogSchemaVersion) {
-		final Integer knownVersion = getKnownCatalogSchemaVersion();
-		return knownVersion != null && knownVersion < catalogSchemaVersion;
-	}
-
-	/**
-	 * Checks whether this cache certainly represents the committed schema version or a later one. Both this method
-	 * and {@link #isOlderThan(int)} answer `false` when the version of the cached schemas is not known.
-	 *
-	 * @param catalogSchemaVersion committed schema version
-	 * @return whether the known version or cached catalog schema is at least as recent as the committed version
-	 */
-	public boolean isUpToDateWith(int catalogSchemaVersion) {
-		final Integer knownVersion = getKnownCatalogSchemaVersion();
-		return knownVersion != null && knownVersion >= catalogSchemaVersion;
-	}
-
-	/**
-	 * Returns the version of the catalog schema the cached schemas belong to.
-	 *
-	 * @return version reported when the cache was created, or the one of the cached catalog schema, null if unknown
-	 */
-	@Nullable
-	private Integer getKnownCatalogSchemaVersion() {
 		if (this.catalogSchemaVersion != null) {
-			return this.catalogSchemaVersion;
+			return this.catalogSchemaVersion < catalogSchemaVersion;
 		}
 		final SchemaWrapper schema = this.cachedSchemas.get(LatestCatalogSchema.INSTANCE);
-		return schema == null ? null : Integer.valueOf(schema.getCatalogSchema().version());
+		return schema != null && schema.getCatalogSchema().version() < catalogSchemaVersion;
 	}
 
 	/**
