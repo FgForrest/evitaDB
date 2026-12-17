@@ -2277,9 +2277,9 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	}
 
 	/**
-	 * Returns the original progress once a refused go-live has stored its terminal failure. A reentrant close on
-	 * the settlement thread receives already-failed progress while any original milestones are still pending,
-	 * so it can observe a failure without waiting on its own settlement.
+	 * Returns shared progress for a refused go-live. A reentrant close on the settlement thread receives
+	 * already-failed progress while shared milestones are still pending, so it can observe the refusal during
+	 * cleanup or the selected failure during milestone notification.
 	 *
 	 * @return progress to return directly, or null to follow the normal close path
 	 */
@@ -2291,7 +2291,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			return settling && !this.commitProgress.isDone() ? settled.progress() : this.commitProgress;
 		}
 		if (settling) {
-			return failedCloseProgress(new EvitaInvalidUsageException("Session is being closed by a refused go-live."));
+			throw new GenericEvitaInternalError("The refused go-live close owner has no recorded failure.");
 		}
 		return null;
 	}
@@ -2373,7 +2373,8 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 * Claims the close sequence and raises the barrier before releasing the warm-up slot. When this go-live owns
 	 * the close, deactivation waits for termination so the registry can still resolve the catalog during removal.
 	 * When another close owns the sequence, it settles the refusal and deactivation is submitted immediately.
-	 * The owning go-live publishes the final failure after teardown, before progress notifies its listeners.
+	 * The owning go-live makes the refusal available to stream handlers during teardown. It publishes the final
+	 * failure after teardown, before shared progress notifies its listeners.
 	 *
 	 * @param theCatalog the warming-up catalog whose final schema was refused
 	 * @param refusal the failure that prevented schema validation
@@ -2395,6 +2396,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		}
 		final CompletableFuture<Void> terminated = new CompletableFuture<>();
 		markInvalidGoLiveSchema(theCatalog, refusal, terminated);
+		this.goLiveCloseFailure = new GoLiveCloseFailure(refusal, failedCloseProgress(refusal));
 		this.goLiveCloseOwner = Thread.currentThread();
 		Throwable failure = refusal;
 		try {
@@ -2409,8 +2411,9 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		} finally {
 			try {
 				terminated.complete(null);
-				final CommitProgress failed = failedCloseProgress(failure);
-				this.goLiveCloseFailure = new GoLiveCloseFailure(failure, failed);
+				if (failure != refusal) {
+					this.goLiveCloseFailure = new GoLiveCloseFailure(failure, failedCloseProgress(failure));
+				}
 				publishClosingSequence(this.commitBehaviour);
 				this.commitProgress.completeExceptionally(failure);
 			} finally {

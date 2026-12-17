@@ -67,7 +67,6 @@ import io.evitadb.core.exception.CatalogUnpublishableException;
 import io.evitadb.core.executor.Scheduler;
 import io.evitadb.core.session.EvitaInternalSessionContract;
 import io.evitadb.core.session.SessionRegistry;
-import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.index.fulltext.analysis.CompiledFulltextAnalyzer;
 import io.evitadb.index.fulltext.analysis.FulltextAnalyzer;
 import io.evitadb.index.fulltext.analysis.FulltextAnalyzerBehaviourCheck;
@@ -1323,12 +1322,10 @@ class FulltextAnalyzerBehaviourSchemaTest implements EvitaTestSupport {
 				if (plain.getId().equals(writerId.get())) {
 					terminations.incrementAndGet();
 					if (caller != RefusedCloseCaller.STAGE_LISTENER) {
-						final Throwable failure = assertReentrantCloseFails(
+						reentrantFailure.set(assertReentrantCloseFails(
 							caller == RefusedCloseCaller.PLAIN_SESSION ? plain : writer.get(),
-							EvitaInvalidUsageException.class
-						);
-						assertTrue(failure.getMessage().contains("being closed by a refused go-live"));
-						reentrantFailure.set(failure);
+							InvalidSchemaMutationException.class
+						));
 					}
 				}
 			});
@@ -1365,7 +1362,7 @@ class FulltextAnalyzerBehaviourSchemaTest implements EvitaTestSupport {
 				throw new AssertionError("Reentrant close timed out waiting for refused go-live: " + caller, timeout);
 			}
 			if (listener == null) {
-				assertNotNull(reentrantFailure.get());
+				assertSame(refusal, reentrantFailure.get());
 			} else {
 				assertSame(refusal, listener.get(5, TimeUnit.SECONDS));
 			}

@@ -88,6 +88,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
@@ -345,6 +346,40 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 			}), "alpha.outer", "beta.middle", "alpha.plain");
 			settled.await();
 			assertEquals(CatalogState.INACTIVE, this.evita.getCatalogState(TEST_CATALOG).orElseThrow());
+		}
+	}
+
+	/** A go-live that owns cleanup can tell its stream handlers why publication was refused. */
+	@Test
+	@Tag(SESSION)
+	@Tag(STREAM)
+	@DisplayName("A refused go-live reports the schema failure to its own stream handlers")
+	void shouldReportGoLiveRefusalToItsOwnStreamHandlers() {
+		addMiddleReflection();
+		final Catalog catalog = (Catalog) this.evita.getCatalogInstanceOrThrowException(TEST_CATALOG);
+		final EvitaInternalSessionContract writer =
+			(EvitaInternalSessionContract) this.evita.createReadWriteSession(TEST_CATALOG);
+		final CommitProgress shared = writer.getCommitProgress();
+		final AtomicReference<Throwable> handlerFailure = new AtomicReference<>();
+		final AtomicBoolean sharedProgressPending = new AtomicBoolean();
+		addOuterReflection(writer);
+		try (final Stream<ChangeCatalogCapture> history = writer.getMutationsHistoryForward(
+			ChangeCatalogCaptureRequest.builder().sinceVersion(1L).build()
+		).onClose(() -> {
+			sharedProgressPending.set(!shared.onConflictResolved().toCompletableFuture().isDone());
+			handlerFailure.set(writer.closeNow(WAIT_FOR_CHANGES_VISIBLE).toCompletableFuture().exceptionNow());
+		})) {
+			final InvalidSchemaMutationException refusal = assertRefusesChain(
+				writer::goLiveAndClose, "alpha.outer", "beta.middle", "alpha.plain"
+			);
+			assertSame(refusal, handlerFailure.get());
+			assertTrue(sharedProgressPending.get());
+			for (final CommitBehavior milestone : CommitBehavior.values()) {
+				assertSame(refusal, writer.closeNow(milestone).toCompletableFuture().exceptionNow());
+			}
+			assertSame(refusal, assertThrowsExactly(
+				CatalogUnpublishableException.class, catalog::assertPublishable
+			).getCause());
 		}
 	}
 
