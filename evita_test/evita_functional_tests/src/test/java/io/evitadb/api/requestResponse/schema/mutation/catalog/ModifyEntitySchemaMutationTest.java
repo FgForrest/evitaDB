@@ -25,6 +25,7 @@ package io.evitadb.api.requestResponse.schema.mutation.catalog;
 
 import io.evitadb.api.requestResponse.cdc.Operation;
 import io.evitadb.api.requestResponse.mutation.conflict.CollectionConflictKey;
+import io.evitadb.api.requestResponse.mutation.conflict.CollectionNameVariantConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContext;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
@@ -346,8 +347,12 @@ class ModifyEntitySchemaMutationTest {
 				"product", null,
 				ctx -> mutation.collectConflictKeys(ctx).toList()
 			);
-			assertEquals(1, keys.size());
-			assertInstanceOf(CollectionConflictKey.class, keys.getFirst());
+			assertEquals(new CollectionConflictKey("product"), keys.getFirst());
+			assertEquals(
+				NamingConvention.generate("product").entrySet().stream()
+					.map(it -> new CollectionNameVariantConflictKey(it.getKey(), it.getValue())).toList(),
+				keys.subList(1, keys.size())
+			);
 		}
 
 		@Test
@@ -442,7 +447,8 @@ class ModifyEntitySchemaMutationTest {
 		private List<ConflictKey> collectConflictKeys(@Nonnull ModifyEntitySchemaMutation mutation) {
 			return new ConflictGenerationContext(new ConflictResolution(ConflictPolicy.NONE)).withEntityType(
 				mutation.getName(), null,
-				ctx -> mutation.collectConflictKeys(ctx).toList()
+				ctx -> mutation.collectConflictKeys(ctx)
+					.filter(key -> !(key instanceof CollectionNameVariantConflictKey)).toList()
 			);
 		}
 

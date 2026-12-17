@@ -26,12 +26,15 @@ package io.evitadb.api.functional.schema;
 import io.evitadb.api.CatalogState;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.EvitaConfiguration;
+import io.evitadb.api.configuration.TransactionOptions;
 import io.evitadb.api.exception.ConflictingCatalogMutationException;
 import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.exception.RollbackException;
 import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation.EntityExistence;
 import io.evitadb.api.requestResponse.data.mutation.EntityUpsertMutation;
+import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
+import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.EntitySchemaEditor.EntitySchemaBuilder;
@@ -40,8 +43,9 @@ import io.evitadb.api.requestResponse.schema.SealedCatalogSchema;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract.AttributeElement;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyCatalogSchemaDescriptionMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.entity.ModifyEntitySchemaDescriptionMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaNameMutation;
-import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSortableAttributeCompoundSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.*;
 import io.evitadb.api.requestResponse.schema.mutation.sortableAttributeCompound.*;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
@@ -585,23 +589,9 @@ class SchemaChangeInOlderSessionTest implements EvitaTestSupport {
 		@ValueSource(booleans = {true, false})
 		@DisplayName("Changing inheritance can introduce an attribute collision")
 		void shouldRefuseInheritanceWhenSourceAddsConflictingAttribute(boolean reflectionWins) {
-			createReferenceOwner();
-			evita().updateCatalog(TEST_CATALOG, session -> {
-				session.getEntitySchemaOrThrowException(BRAND).openForWrite()
-					.withReferenceToEntity("link", CATEGORY, Cardinality.ZERO_OR_MORE,
-						it -> it.indexedForFilteringAndPartitioning()).updateVia(session);
-				session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
-					.withReflectedReferenceToEntity("back", BRAND, "link",
-						it -> it.withAttribute("rank", String.class)).updateVia(session);
-			}, WAIT_FOR_CHANGES_VISIBLE);
-			final Consumer<EvitaSessionContract> inherit = session ->
-				session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
-					.withReflectedReferenceToEntity("back", BRAND, "link",
-						it -> it.withAttributesInherited()).updateVia(session);
-			final Consumer<EvitaSessionContract> source = session ->
-				session.getEntitySchemaOrThrowException(BRAND).openForWrite()
-					.withReferenceToEntity("link", CATEGORY, Cardinality.ZERO_OR_MORE,
-						it -> it.withAttribute("rank", Integer.class)).updateVia(session);
+			createReflectionWithLocalAttribute();
+			final Consumer<EvitaSessionContract> inherit = SchemaChangeInOlderSessionTest::inheritAttributes;
+			final Consumer<EvitaSessionContract> source = SchemaChangeInOlderSessionTest::addCollidingAttribute;
 			verifyCommitConflict(
 				true, reflectionWins ? inherit : source, reflectionWins ? source : inherit,
 				session -> assertEquals(!reflectionWins, session.getEntitySchemaOrThrowException(BRAND)
@@ -697,6 +687,328 @@ class SchemaChangeInOlderSessionTest implements EvitaTestSupport {
 		}, WAIT_FOR_CHANGES_VISIBLE);
 	}
 
+	/** Verifies that conflicts are detected before replay against the winning catalog version. */
+	@Nested
+	@DisplayName("Schema dependencies across commits")
+	class SchemaDependenciesAcrossCommits {
+
+		/** A raw collection edit can define the collection under catalog schema evolution. */
+		@Test
+		@DisplayName("An implicitly created collection reserves its naming variants")
+		void shouldRefuseImplicitCreationWhenNamingVariantIsTaken() {
+			verifyCommitConflict(
+				true, session -> session.defineEntitySchema("abc").updateVia(session),
+				session -> session.updateEntitySchema(new ModifyEntitySchemaMutation(
+					"Abc", new ModifyEntitySchemaDescriptionMutation("Implicit")
+				)),
+				session -> {
+					assertTrue(session.getAllEntityTypes().contains("abc"));
+					assertFalse(session.getAllEntityTypes().contains("Abc"));
+				}
+			);
+		}
+
+		/** Existing collections with distinct names can still change concurrently. */
+		@Test
+		@DisplayName("Distinct existing collection schemas can change concurrently")
+		void shouldCommitWhenExistingCollectionNamesAreDistinct() {
+			try (EvitaSessionContract older = openSessionBefore(session -> addAttribute(session, NOTE, "title"))) {
+				addAttribute(older, CATEGORY, "label");
+			}
+			reopen();
+			evita().queryCatalog(TEST_CATALOG, session -> {
+				assertTrue(hasAttribute(session, CATEGORY, "label"));
+				assertTrue(hasAttribute(session, NOTE, "title"));
+			});
+		}
+
+		/** The histogram reads the target of the reference under its new name in an ordered batch. */
+		@Test
+		@DisplayName("Renaming a reference in the histogram batch preserves its dependency")
+		void shouldRefuseHistogramWhenReferenceIsRenamedInSameBatch() {
+			createExpressionReference();
+			verifyCommitConflict(
+				true, SchemaChangeInOlderSessionTest::removeWeightFilterability,
+				session -> session.updateEntitySchema(new ModifyEntitySchemaMutation(
+					BRAND, new ModifyReferenceSchemaNameMutation("link", "renamed"), histogram("renamed")
+				)),
+				session -> {
+					assertTrue(session.getEntitySchemaOrThrowException(BRAND).getReference("link").isPresent());
+					assertFalse(session.getEntitySchemaOrThrowException(CATEGORY).getAttribute("weight")
+						.orElseThrow().isFilterable());
+				}
+			);
+		}
+
+		/**
+		 * Exercises historical keys after their reference or owner has changed names or disappeared.
+		 *
+		 * @param change how the reference moves away from its original name
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = {"renameReference", "removeReference", "renameOwner"})
+		@DisplayName("The WAL preserves the histogram dependency after its declaration moves")
+		void shouldRefuseSourceChangeWhenHistogramKeysAreEvicted(@Nonnull String change) {
+			createExpressionReference();
+			prepareConflictWindow();
+			verifyCommitConflict(
+				false, session -> session.updateEntitySchema(new ModifyEntitySchemaMutation(BRAND, histogram("link"))),
+				session -> {
+					evita().updateCatalog(TEST_CATALOG, peer -> {
+						switch (change) {
+							case "renameReference" -> peer.updateEntitySchema(new ModifyEntitySchemaMutation(
+								BRAND, new ModifyReferenceSchemaNameMutation("link", "renamed")
+							));
+							case "removeReference" -> peer.updateEntitySchema(new ModifyEntitySchemaMutation(
+								BRAND, new RemoveReferenceSchemaMutation("link")
+							));
+							case "renameOwner" -> assertTrue(peer.renameCollection(BRAND, "RenamedBrand"));
+							default -> throw new AssertionError(change);
+						}
+					}, WAIT_FOR_CHANGES_VISIBLE);
+					evictConflictKeys();
+					removeWeightFilterability(session);
+				},
+				session -> assertTrue(session.getEntitySchemaOrThrowException(CATEGORY)
+					.getAttribute("weight").orElseThrow().isFilterable())
+			);
+		}
+
+		/** A reflection that was renamed after the change cannot be found under the name in the log. */
+		@Test
+		@DisplayName("The WAL preserves the dependency of a changed reflection after its rename")
+		void shouldRefuseSourceChangeWhenKeysOfRenamedReflectionAreEvicted() {
+			createReflectionWithLocalAttribute();
+			prepareConflictWindow();
+			verifyCommitConflict(
+				false, SchemaChangeInOlderSessionTest::inheritAttributes,
+				session -> {
+					evita().updateCatalog(TEST_CATALOG, peer -> {
+						peer.updateEntitySchema(new ModifyEntitySchemaMutation(
+							CATEGORY, new ModifyReferenceSchemaNameMutation("back", "renamed")
+						));
+					}, WAIT_FOR_CHANGES_VISIBLE);
+					evictConflictKeys();
+					addCollidingAttribute(session);
+				},
+				session -> assertFalse(session.getEntitySchemaOrThrowException(BRAND)
+					.getReferenceOrThrowException("link").getAttribute("rank").isPresent())
+			);
+		}
+
+		/** A rename alone changes nothing that another collection could contradict. */
+		@Test
+		@DisplayName("An evicted rename of a reference does not conflict with writes elsewhere")
+		void shouldCommitWhenOnlyRenameOfReferenceIsEvicted() {
+			createExpressionReference();
+			prepareConflictWindow();
+			try (EvitaSessionContract older = openSessionBefore(session -> session.updateEntitySchema(
+				new ModifyEntitySchemaMutation(BRAND, new ModifyReferenceSchemaNameMutation("link", "renamed"))
+			))) {
+				evictConflictKeys();
+				removeWeightFilterability(older);
+			}
+			reopen();
+			evita().queryCatalog(TEST_CATALOG, session -> {
+				assertTrue(session.getEntitySchemaOrThrowException(BRAND).getReference("renamed").isPresent());
+				assertFalse(session.getEntitySchemaOrThrowException(CATEGORY).getAttribute("weight")
+					.orElseThrow().isFilterable());
+			});
+		}
+
+		/**
+		 * Exercises declarations for which the writer can determine the correct dependency.
+		 *
+		 * @param sequence how the reference becomes available to the histogram mutation
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = {"sameBatch", "separateSteps", "renameStep"})
+		@DisplayName("An unrelated write can commit alongside a histogram with a resolvable reference")
+		void shouldCommitHistogramWhenItsReferenceCanBeResolved(@Nonnull String sequence) {
+			if ("renameStep".equals(sequence)) {
+				createExpressionReference();
+			} else {
+				createReferenceOwner();
+				evita().updateCatalog(TEST_CATALOG, session -> {
+					session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
+						.withAttribute("weight", Integer.class, it -> it.filterable().nullable()).updateVia(session);
+				}, WAIT_FOR_CHANGES_VISIBLE);
+			}
+			final EvitaSessionContract older = openSessionBefore(SchemaChangeInOlderSessionTest::storeNote);
+			try {
+				final CreateReferenceSchemaMutation creation = new CreateReferenceSchemaMutation(
+					"link", null, null, Cardinality.ZERO_OR_MORE, CATEGORY, true, null, false, true, false
+				);
+				switch (sequence) {
+					case "sameBatch" -> older.updateEntitySchema(
+						new ModifyEntitySchemaMutation(BRAND, creation, histogram("link"))
+					);
+					case "separateSteps" -> {
+						older.updateEntitySchema(new ModifyEntitySchemaMutation(BRAND, creation));
+						older.updateEntitySchema(new ModifyEntitySchemaMutation(BRAND, histogram("link")));
+					}
+					case "renameStep" -> {
+						older.updateEntitySchema(new ModifyEntitySchemaMutation(
+							BRAND, new ModifyReferenceSchemaNameMutation("link", "renamed")
+						));
+						older.updateEntitySchema(new ModifyEntitySchemaMutation(BRAND, histogram("renamed")));
+					}
+					default -> throw new AssertionError(sequence);
+				}
+				awaitVisible(older);
+			} finally {
+				if (older.isActive()) {
+					rollBack(older);
+				}
+			}
+			reopen();
+			assertEquals(CatalogState.ALIVE, evita().getCatalogState(TEST_CATALOG).orElseThrow());
+			evita().queryCatalog(TEST_CATALOG, session -> {
+				final String referenceName = "renameStep".equals(sequence) ? "renamed" : "link";
+				assertTrue(session.getEntitySchemaOrThrowException(BRAND).getReferenceOrThrowException(referenceName)
+					.getHistogramIndexDefinitions(Scope.LIVE).containsKey("weight"));
+				assertTrue(session.getEntity(NOTE, 1).isPresent());
+			});
+		}
+
+		/** An evicted catalog-level schema edit still conflicts with a later entity write. */
+		@Test
+		@DisplayName("An evicted catalog description can be checked for conflicts")
+		void shouldRefuseEntityWriteWhenCatalogDescriptionKeyIsEvicted() {
+			prepareConflictWindow();
+			verifyCommitConflict(
+				false, session -> session.updateCatalogSchema(new ModifyCatalogSchemaDescriptionMutation("changed")),
+				session -> {
+					evictConflictKeys();
+					session.createNewEntity(CATEGORY, 1).upsertVia(session);
+				},
+				session -> {
+					assertEquals("changed", session.getCatalogSchema().getDescription());
+					assertEquals(0, session.getEntityCollectionSize(CATEGORY));
+				}
+			);
+		}
+
+		/** The WAL must also recover a key emitted by the catalog policy fallback. */
+		@Test
+		@DisplayName("The catalog policy fallback survives eviction")
+		void shouldRefuseEntityWriteWhenCatalogFallbackKeyIsEvicted() {
+			evita().updateCatalog(TEST_CATALOG, session -> {
+				session.getCatalogSchema().openForWrite()
+					.withConflictResolution(new ConflictResolution(ConflictPolicy.CATALOG)).updateVia(session);
+				session.getEntitySchemaOrThrowException(NOTE).openForWrite()
+					.withConflictResolution(new ConflictResolution(ConflictPolicy.ENTITY)).updateVia(session);
+				session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
+					.withConflictResolution(new ConflictResolution(ConflictPolicy.NONE)).updateVia(session);
+			}, WAIT_FOR_CHANGES_VISIBLE);
+			prepareConflictWindow();
+			verifyCommitConflict(
+				false, session -> session.upsertEntity(
+					new EntityUpsertMutation(CATEGORY, 1, EntityExistence.MAY_EXIST)
+				),
+				session -> {
+					evictConflictKeys();
+					session.createNewEntity(NOTE, 2).upsertVia(session);
+				},
+				session -> {
+					assertEquals(1, session.getEntityCollectionSize(CATEGORY));
+					assertTrue(session.getEntity(NOTE, 2).isEmpty());
+				}
+			);
+		}
+
+		/** An empty update still requires its entity to exist when it is replayed. */
+		@Test
+		@DisplayName("A primary-key-only update conflicts with removal of its entity")
+		void shouldRefuseEmptyUpdateWhenEntityWasRemoved() {
+			evita().updateCatalog(TEST_CATALOG, session -> {
+				addAttribute(session, CATEGORY, "label");
+				session.createNewEntity(CATEGORY, 1).setAttribute("label", "stored").upsertVia(session);
+			}, WAIT_FOR_CHANGES_VISIBLE);
+			verifyCommitConflict(
+				true, session -> assertTrue(session.deleteEntity(CATEGORY, 1)),
+				session -> session.upsertEntity(new EntityUpsertMutation(CATEGORY, 1, EntityExistence.MUST_EXIST)),
+				session -> assertTrue(session.getEntity(CATEGORY, 1).isEmpty())
+			);
+		}
+	}
+
+	/** Keeps setup schema changes outside the older writer's conflict window. */
+	private void prepareConflictWindow() {
+		this.evita.updateCatalog(TEST_CATALOG, session -> {
+			session.createNewEntity(NOTE, 99).upsertVia(session);
+		}, WAIT_FOR_CHANGES_VISIBLE);
+	}
+
+	/** Advances the ring buffer with transactions that do not overlap the older writer. */
+	private void evictConflictKeys() {
+		for (int i = 0; i < 16; i++) {
+			final int pk = 100 + i;
+			this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(NOTE, pk).upsertVia(session);
+			}, WAIT_FOR_CHANGES_VISIBLE);
+		}
+	}
+
+	/**
+	 * Builds a raw change to the histogram on a reference.
+	 *
+	 * @param referenceName the reference name used in the ordered mutation batch
+	 * @return the histogram mutation
+	 */
+	@Nonnull
+	private static SetReferenceSchemaBucketedMutation histogram(@Nonnull String referenceName) {
+		return new SetReferenceSchemaBucketedMutation(referenceName, new ScopedHistogramIndexDefinition[]{
+			new ScopedHistogramIndexDefinition(Scope.LIVE, "weight",
+				ExpressionFactory.parse("$reference.referencedEntity?.attributes['weight']"), null)
+		});
+	}
+
+	/**
+	 * Disables filterability on the histogram source attribute.
+	 *
+	 * @param session the writer of the source schema
+	 */
+	private static void removeWeightFilterability(@Nonnull EvitaSessionContract session) {
+		session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
+			.withAttribute("weight", Integer.class, AttributeSchemaEditor::nonFilterable).updateVia(session);
+	}
+
+	/** Creates a reference and its reflection, which declares an attribute of its own and inherits none. */
+	private void createReflectionWithLocalAttribute() {
+		createReferenceOwner();
+		this.evita.updateCatalog(TEST_CATALOG, session -> {
+			session.getEntitySchemaOrThrowException(BRAND).openForWrite()
+				.withReferenceToEntity("link", CATEGORY, Cardinality.ZERO_OR_MORE,
+					it -> it.indexedForFilteringAndPartitioning()).updateVia(session);
+			session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
+				.withReflectedReferenceToEntity("back", BRAND, "link",
+					it -> it.withAttribute("rank", String.class)).updateVia(session);
+		}, WAIT_FOR_CHANGES_VISIBLE);
+	}
+
+	/**
+	 * Lets the reflection inherit the attributes of its source.
+	 *
+	 * @param session the writer of the reflection
+	 */
+	private static void inheritAttributes(@Nonnull EvitaSessionContract session) {
+		session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
+			.withReflectedReferenceToEntity("back", BRAND, "link", it -> it.withAttributesInherited())
+			.updateVia(session);
+	}
+
+	/**
+	 * Adds an attribute to the source that the reflection declares with another type.
+	 *
+	 * @param session the writer of the source
+	 */
+	private static void addCollidingAttribute(@Nonnull EvitaSessionContract session) {
+		session.getEntitySchemaOrThrowException(BRAND).openForWrite()
+			.withReferenceToEntity("link", CATEGORY, Cardinality.ZERO_OR_MORE,
+				it -> it.withAttribute("rank", Integer.class)).updateVia(session);
+	}
+
 	/** Creates an indexed reference and its managed target before either writer opens. */
 	private void createExpressionReference() {
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
@@ -759,7 +1071,7 @@ class SchemaChangeInOlderSessionTest implements EvitaTestSupport {
 				assertEquals(CatalogState.ALIVE, this.evita.getCatalogState(TEST_CATALOG).orElseThrow());
 				this.evita.queryCatalog(TEST_CATALOG, session -> {
 					verifyWinner.accept(session);
-					assertEquals(1, session.getEntityCollectionSize(NOTE));
+					assertTrue(session.getEntity(NOTE, 1).isPresent());
 				});
 			}
 		);
@@ -884,6 +1196,7 @@ class SchemaChangeInOlderSessionTest implements EvitaTestSupport {
 	 */
 	@Nonnull
 	private EvitaConfiguration configuration() {
-		return newTestEvitaConfigurationBuilder(this.paths).build();
+		return newTestEvitaConfigurationBuilder(this.paths)
+			.transaction(TransactionOptions.builder().conflictRingBufferSize(8).build()).build();
 	}
 }

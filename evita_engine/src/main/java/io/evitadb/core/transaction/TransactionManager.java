@@ -1284,11 +1284,12 @@ public class TransactionManager implements Closeable {
 						(processedCatalogVersion == until.catalogVersion() && until.index() == 0)) {
 						break;
 					}
+					// The WAL header frames the transaction and has no write-time conflict keys.
+					continue;
 				}
 
-				final Iterator<ConflictKey> conflictKeyIterator = mutation
-					.collectConflictKeys(context)
-					.iterator();
+				final Iterator<ConflictKey> conflictKeyIterator =
+					context.collectMutationKeys(this.catalogName, mutation);
 				while (conflictKeyIterator.hasNext()) {
 					final ConflictKey conflictKey = conflictKeyIterator.next();
 					examineConflictKey(

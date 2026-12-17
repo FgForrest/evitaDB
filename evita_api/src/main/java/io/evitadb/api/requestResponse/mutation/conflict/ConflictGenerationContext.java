@@ -24,6 +24,7 @@
 package io.evitadb.api.requestResponse.mutation.conflict;
 
 
+import io.evitadb.api.requestResponse.mutation.Mutation;
 import io.evitadb.api.requestResponse.schema.AssociatedDataSchemaContract;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
@@ -35,6 +36,8 @@ import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
 
@@ -149,6 +152,22 @@ public class ConflictGenerationContext {
 	@Nonnull
 	public ConflictPolicy coarsePolicy() {
 		return resolvedResolution().policy();
+	}
+
+	/**
+	 * Collects the keys of a WAL mutation using the same catalog scope and policy during writing and recomputation.
+	 *
+	 * @param catalogName catalog owning the WAL
+	 * @param mutation mutation whose conflict keys are needed
+	 * @return the mutation's keys, or the catalog key if the catalog policy requires a fallback
+	 */
+	@Nonnull
+	public Iterator<ConflictKey> collectMutationKeys(@Nonnull String catalogName, @Nonnull Mutation mutation) {
+		final Iterator<ConflictKey> keys = withCatalogName(
+			catalogName, context -> mutation.collectConflictKeys(context).iterator()
+		);
+		return keys.hasNext() || coarsePolicy() != ConflictPolicy.CATALOG ?
+			keys : List.<ConflictKey>of(new CatalogConflictKey(catalogName)).iterator();
 	}
 
 	/**

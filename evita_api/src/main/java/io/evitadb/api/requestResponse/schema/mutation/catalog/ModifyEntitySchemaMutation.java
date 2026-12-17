@@ -27,6 +27,7 @@ import io.evitadb.api.requestResponse.cdc.ChangeCaptureContent;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCapture;
 import io.evitadb.api.requestResponse.cdc.Operation;
 import io.evitadb.api.requestResponse.mutation.MutationPredicate;
+import io.evitadb.api.requestResponse.mutation.conflict.CatalogConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.CollectionConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContext;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
@@ -46,11 +47,13 @@ import io.evitadb.api.requestResponse.schema.mutation.NamedSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.ReferenceSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReferenceSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReflectedReferenceSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSchemaNameMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSchemaRelatedEntityGroupMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSchemaRelatedEntityMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.RemoveReferenceSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.SetReferenceSchemaBucketedMutation;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.utils.CollectionUtils;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 
@@ -62,6 +65,8 @@ import java.io.Serial;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -189,14 +194,45 @@ public class ModifyEntitySchemaMutation
 	) {
 		// The mutation is applied again on the newest catalog, which may contain changes this transaction has not seen.
 		// A concurrent change of a schema the mutation depends on must therefore conflict before WAL admission.
-		return Stream.concat(
-			Stream.of(new CollectionConflictKey(this.name)),
-			Arrays.stream(this.schemaMutations)
-				.<String>mapMulti((mutation, entityTypes) -> collectSchemaDependencies(mutation, context, entityTypes))
-				.filter(entityType -> !this.name.equals(entityType))
-				.distinct()
-				.map(EntitySchemaConflictKey::new)
-		);
+		final Stream.Builder<ConflictKey> keys = Stream.builder();
+		keys.add(new CollectionConflictKey(this.name));
+		CreateEntitySchemaMutation.nameVariantConflictKeys(this.name).forEach(keys);
+		// Names of the references before this mutation, by the names given to them by its steps. References that are
+		// created or removed on the way map to `null`.
+		final Map<String, String> referenceOrigins = CollectionUtils.createHashMap(0);
+		final Set<String> entityTypes = CollectionUtils.createLinkedHashSet(0);
+		boolean dependencyUnknown = false;
+		for (final LocalEntitySchemaMutation mutation : this.schemaMutations) {
+			if (mutation instanceof ReferenceSchemaMutation referenceMutation) {
+				final String referenceName = referenceMutation.getName();
+				final String origin = referenceOrigins.getOrDefault(referenceName, referenceName);
+				final ReferenceSchemaContract reference =
+					origin == null ? null : context.findReferenceSchema(this.name, origin);
+				collectSchemaDependencies(mutation, reference, context, entityTypes::add);
+				if (mutation instanceof ModifyReferenceSchemaNameMutation rename) {
+					referenceOrigins.put(referenceName, null);
+					referenceOrigins.put(rename.getNewName(), origin);
+				} else if (mutation instanceof CreateReferenceSchemaMutation ||
+					mutation instanceof CreateReflectedReferenceSchemaMutation ||
+					mutation instanceof RemoveReferenceSchemaMutation) {
+					referenceOrigins.put(referenceName, null);
+				} else if (!(mutation instanceof ModifyReferenceSchemaRelatedEntityMutation) &&
+					!(mutation instanceof ModifyReferenceSchemaRelatedEntityGroupMutation)) {
+					// those two name the collection themselves, any other change takes it from the reference
+					dependencyUnknown |= origin != null && reference == null;
+				}
+			}
+		}
+		entityTypes.remove(this.name);
+		for (final String entityType : entityTypes) {
+			keys.add(new EntitySchemaConflictKey(entityType));
+		}
+		if (dependencyUnknown) {
+			// The mutation comes from the write-ahead log and its reference has been renamed or removed since. The
+			// collections it depended on cannot be determined any more, so it conflicts with everything.
+			keys.add(new CatalogConflictKey(context.getCatalogName()));
+		}
+		return keys.build();
 	}
 
 	/**
@@ -204,22 +240,24 @@ public class ModifyEntitySchemaMutation
 	 * of a reference that is introduced or changed, and those of an existing reference that reads their attributes.
 	 *
 	 * @param mutation    one change of the schema of this collection
-	 * @param context     gives access to the references that exist already
+	 * @param reference   the original reference, if present before the batch
+	 * @param context     gives access to the source of a reflected reference
 	 * @param entityTypes receives the entity types, possibly repeatedly and including the changed collection
 	 */
 	private void collectSchemaDependencies(
 		@Nonnull LocalEntitySchemaMutation mutation,
+		@Nullable ReferenceSchemaContract reference,
 		@Nonnull ConflictGenerationContext context,
 		@Nonnull Consumer<String> entityTypes
 	) {
 		if (mutation instanceof CreateReflectedReferenceSchemaMutation reflection) {
 			entityTypes.accept(reflection.getReferencedEntityType());
-		} else if (mutation instanceof CreateReferenceSchemaMutation reference) {
-			if (reference.isReferencedEntityTypeManaged()) {
-				entityTypes.accept(reference.getReferencedEntityType());
+		} else if (mutation instanceof CreateReferenceSchemaMutation creation) {
+			if (creation.isReferencedEntityTypeManaged()) {
+				entityTypes.accept(creation.getReferencedEntityType());
 			}
-			if (reference.isReferencedGroupTypeManaged() && reference.getReferencedGroupType() != null) {
-				entityTypes.accept(reference.getReferencedGroupType());
+			if (creation.isReferencedGroupTypeManaged() && creation.getReferencedGroupType() != null) {
+				entityTypes.accept(creation.getReferencedGroupType());
 			}
 		} else if (mutation instanceof ModifyReferenceSchemaRelatedEntityMutation target &&
 			target.isReferencedEntityTypeManaged()) {
@@ -227,14 +265,10 @@ public class ModifyEntitySchemaMutation
 		} else if (mutation instanceof ModifyReferenceSchemaRelatedEntityGroupMutation group &&
 			group.isReferencedGroupTypeManaged()) {
 			entityTypes.accept(group.getReferencedGroupType());
-		} else if (mutation instanceof ReferenceSchemaMutation change &&
-			!(mutation instanceof RemoveReferenceSchemaMutation)) {
-			final ReferenceSchemaContract reference = context.findReferenceSchema(this.name, change.getName());
-			// a reflected reference inherits from its source, a histogram reads attributes of the target and the group
-			if (reference instanceof ReflectedReferenceSchemaContract ||
-				reference != null && mutation instanceof SetReferenceSchemaBucketedMutation) {
-				collectReferencedCollections(reference, context, entityTypes);
-			}
+		} else if (!(mutation instanceof RemoveReferenceSchemaMutation) &&
+			(reference instanceof ReflectedReferenceSchemaContract ||
+				reference != null && mutation instanceof SetReferenceSchemaBucketedMutation)) {
+			collectReferencedCollections(reference, context, entityTypes);
 		}
 	}
 

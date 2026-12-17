@@ -189,19 +189,9 @@ public class DefaultIsolatedWalService implements IsolatedWalPersistenceService 
 							"Entity schema accessor must accompany the catalog schema in schema-aware mode."
 						)
 					);
-				final Iterator<ConflictKey> it = context.withCatalogName(
-					this.catalogName,
-					mutationToWrite::collectConflictKeys
-				).iterator();
-				// register collected conflict keys
-				boolean conflictKeyCollected = false;
+				final Iterator<ConflictKey> it = context.collectMutationKeys(this.catalogName, mutationToWrite);
 				while (it.hasNext()) {
 					this.conflictKeys.add(it.next());
-					conflictKeyCollected = true;
-				}
-				// register catalog conflict key if none collected and catalog policy is requested
-				if (!conflictKeyCollected && effectiveCatalogPolicy() == ConflictPolicy.CATALOG) {
-					this.conflictKeys.add(new CatalogConflictKey(this.catalogName));
 				}
 				// write the mutation
 				final StorageRecord<Mutation> record = new StorageRecord<>(
