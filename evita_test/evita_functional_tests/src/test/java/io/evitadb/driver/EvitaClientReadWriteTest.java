@@ -5117,14 +5117,13 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 			final CompletableFuture<Status> responseHeld = new CompletableFuture<>();
 			final CompletableFuture<Void> releaseResponse = new CompletableFuture<>();
 			final CompletableFuture<Void> responseDelivered = new CompletableFuture<>();
-			final String closeMethod = "Consumer".equals(path) ? "/CloseWithProgress" : "/Close";
 			final ClientInterceptor interceptor = new ClientInterceptor() {
 				@Override
 				public <ReqT, RespT> ClientCall<ReqT, RespT> interceptCall(
 					MethodDescriptor<ReqT, RespT> method, CallOptions options, Channel next
 				) {
 					final ClientCall<ReqT, RespT> call = next.newCall(method, options);
-					if (!method.getFullMethodName().endsWith(closeMethod) || !holdClose.getAndSet(false)) {
+					if (!method.getFullMethodName().endsWith("/Close") || !holdClose.getAndSet(false)) {
 						return call;
 					}
 					return new SimpleForwardingClientCall<>(call) {
@@ -5199,13 +5198,8 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 			};
 			switch (path) {
 				case "Consumer" -> {
-					if (database instanceof EvitaClient) {
-						assertSame(failure, assertThrows(EvitaInvalidUsageException.class, () ->
-							database.updateCatalogAsync(catalog, failingUpdater)));
-					} else {
-						final CommitProgress rollback = database.updateCatalogAsync(catalog, failingUpdater);
-						assertTrue(rollback.isCompletedExceptionally());
-					}
+					final CommitProgress rollback = database.updateCatalogAsync(catalog, failingUpdater);
+					assertTrue(rollback.isCompletedExceptionally());
 				}
 				case "Function" -> {
 					final Function<EvitaSessionContract, Void> updater = session -> {
@@ -5394,9 +5388,10 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 						.serializationFormat(GrpcSerializationFormats.PROTO);
 					final EvitaClientSession driver = new EvitaClientSession(
 						client, (EvitaClientManagement) client.management(), ProxyFactory.createInstance(
-							client.getReflectionLookup()), new EvitaEntitySchemaCache(TEST_CATALOG),
+							client.getReflectionLookup()),
+						new EvitaEntitySchemaCache(TEST_CATALOG, embedded.getCatalogId(), null),
 						new EvitaClientChannel.Unary(grpc), new EvitaClientChannel.Streaming(grpc),
-						TEST_CATALOG, CatalogState.WARMING_UP, embedded.getCatalogId(), embedded.getId(),
+						TEST_CATALOG, CatalogState.WARMING_UP, embedded.getCatalogId(), null, embedded.getId(),
 						CommitBehavior.WAIT_FOR_CHANGES_VISIBLE, new SessionTraits(TEST_CATALOG), ignored -> {},
 						new Timeout(1, TimeUnit.SECONDS)
 					) {

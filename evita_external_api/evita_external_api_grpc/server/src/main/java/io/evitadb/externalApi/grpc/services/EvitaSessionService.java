@@ -54,7 +54,6 @@ import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.data.structure.EntityReferenceWithAssignedPrimaryKeys;
 import io.evitadb.api.requestResponse.mutation.StreamDirection;
-import io.evitadb.api.requestResponse.progress.Progress;
 import io.evitadb.api.requestResponse.schema.EntitySchemaEditor.EntitySchemaBuilder;
 import io.evitadb.api.requestResponse.schema.SealedCatalogSchema;
 import io.evitadb.api.requestResponse.schema.SealedEntitySchema;
@@ -128,6 +127,7 @@ import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -732,6 +732,42 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 	}
 
 	/**
+	 * Starts go-live and closes the session even when the operation is refused before it can close itself.
+	 *
+	 * @param session the session asking to take its catalog live
+	 * @param progressObserver optional observer for go-live progress
+	 * @return the result of go-live, or the refusal after the session closes
+	 */
+	@Nonnull
+	private static CompletionStage<CommitVersions> goLiveAndCloseSession(
+		@Nonnull EvitaInternalSessionContract session, @Nullable IntConsumer progressObserver
+	) {
+		try {
+			return session.goLiveAndCloseWithProgress(progressObserver).onCompletion();
+		} catch (RuntimeException refusal) {
+			if (!session.isActive()) {
+				throw refusal;
+			}
+			try {
+				if (session.isTransactionOpen()) {
+					session.setRollbackOnly();
+				}
+				return session.closeNow(session.getCommitBehavior()).handle((versions, closeFailure) -> {
+					if (closeFailure != null && closeFailure != refusal) {
+						refusal.addSuppressed(closeFailure);
+					}
+					throw refusal;
+				});
+			} catch (Throwable cleanupFailure) {
+				if (cleanupFailure != refusal) {
+					refusal.addSuppressed(cleanupFailure);
+				}
+				throw refusal;
+			}
+		}
+	}
+
+	/**
 	 * Method used to switch catalog state to {@link CatalogState#ALIVE} and close currently used session by calling
 	 * {@link EvitaSessionContract#goLiveAndCloseWithProgress(IntConsumer)}.
 	 *
@@ -745,8 +781,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 				if (session == null) {
 					responseObserver.onError(missingSessionError());
 				} else {
-					session.goLiveAndCloseWithProgress()
-						.onCompletion()
+					goLiveAndCloseSession(session, null)
 						.whenComplete(
 							(commitVersions, throwable) -> {
 								if (throwable == null) {
@@ -803,8 +838,8 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 				if (session == null) {
 					responseObserver.onError(missingSessionError());
 				} else {
-					final Progress<CommitVersions> goLiveProgress = session.goLiveAndCloseWithProgress(
-						new IntConsumer() {
+					final CompletionStage<CommitVersions> goLiveResult = goLiveAndCloseSession(
+						session, new IntConsumer() {
 							private int percentDone;
 							private long lastUpdate = System.currentTimeMillis();
 
@@ -825,7 +860,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						}
 					);
 
-					goLiveProgress.onCompletion().whenComplete(
+					goLiveResult.whenComplete(
 						(commitVersions, throwable) -> {
 							if (throwable == null) {
 								final GrpcGoLiveAndCloseWithProgressResponse response = GrpcGoLiveAndCloseWithProgressResponse.newBuilder()
@@ -1764,6 +1799,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						responseObserver
 					);
 
+				final int schemaVersion = session.getCatalogSchema().version();
 				if (ArrayUtils.isEmpty(entityContentRequires)) {
 					final EntityReferenceContract entityReference = session.upsertEntity(entityMutation);
 					if (entityReference instanceof EntityReferenceWithAssignedPrimaryKeys erwapk) {
@@ -1803,7 +1839,9 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						entityMutation, entityContentRequires);
 					builder.setEntity(EntityConverter.toGrpcSealedEntity(updatedEntity));
 				}
-				responseObserver.onNext(builder.build());
+				responseObserver.onNext(
+					builder.setSchemaChanged(session.getCatalogSchema().version() != schemaVersion).build()
+				);
 				responseObserver.onCompleted();
 			},
 			this.evita.getRequestExecutor(),
