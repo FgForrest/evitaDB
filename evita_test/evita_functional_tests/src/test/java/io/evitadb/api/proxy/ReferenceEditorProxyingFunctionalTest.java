@@ -54,6 +54,8 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -870,6 +872,77 @@ class ReferenceEditorProxyingFunctionalTest {
 				);
 				assertEquals(10L, getReference(fetchProduct(session, 901), PARAMETERS, 1).<Long>getAttribute(PRIORITY));
 			});
+		}
+
+		/**
+		 * Verifies that the failure of a reference editor stored on its own reaches the owner, which was not stored.
+		 * The owner would otherwise be stored without the change of the reference.
+		 *
+		 * @param changedInConsumer whether the reference is changed in the consumer, so the owner knows the change
+		 * @param evita the embedded engine
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Refuses the owner after its reference editor was stored on its own and rolled back")
+		void shouldRefuseOwnerWhenItsReferenceEditorWasRolledBack(boolean changedInConsumer, @Nonnull Evita evita) {
+			final int productId = changedInConsumer ? 903 : 904;
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(PRODUCT, productId)
+					.setReference(PARAMETERS, 1, ref -> ref.setAttribute(PRIORITY, 10L)).upsertVia(session);
+			});
+			final AtomicReference<ProductEditor> owner = new AtomicReference<>();
+			assertThrows(RollbackException.class, () -> evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = openProduct(session, productId);
+				final AtomicReference<ProductParameterEditor> held = new AtomicReference<>();
+				product.editParameter(1, ref -> true, link -> {
+					if (changedInConsumer) {
+						link.setPriority(15L);
+					}
+					held.set(link);
+				});
+				held.get().setPriority(15L);
+				session.upsertEntityDeeply(held.get());
+				assertEquals(
+					15L, getReference(fetchProduct(session, productId), PARAMETERS, 1).<Long>getAttribute(PRIORITY)
+				);
+				owner.set(product);
+				session.setRollbackOnly();
+			}));
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = owner.get();
+				product.setCode("retried");
+				assertAll(
+					() -> assertThrows(EvitaInvalidUsageException.class, () -> product.upsertDeeplyVia(session)),
+					() -> assertThrows(EvitaInvalidUsageException.class, () -> product.upsertVia(session)),
+					() -> assertThrows(EvitaInvalidUsageException.class, product::toMutation)
+				);
+				assertNotNull(product.toInstance());
+				final SealedEntity stored = fetchProduct(session, productId);
+				assertNull(stored.getAttribute(CODE));
+				assertEquals(10L, getReference(stored, PARAMETERS, 1).<Long>getAttribute(PRIORITY));
+			});
+		}
+
+		/**
+		 * Verifies that an editor does not hand out an empty mutation in place of its lost changes.
+		 *
+		 * @param evita the embedded engine
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Refuses the mutation of an editor whose write rolled back")
+		void shouldRefuseMutationWhenWriteRolledBack(@Nonnull Evita evita) {
+			final AtomicReference<ProductEditor> saved = new AtomicReference<>();
+			assertThrows(RollbackException.class, () -> evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = session.createNewEntity(ProductEditor.class, 905);
+				product.setCode("lost");
+				product.upsertVia(session);
+				saved.set(product);
+				session.setRollbackOnly();
+			}));
+			assertThrows(EvitaInvalidUsageException.class, saved.get()::toMutation);
+			assertNotNull(saved.get().toInstance());
 		}
 
 		/**

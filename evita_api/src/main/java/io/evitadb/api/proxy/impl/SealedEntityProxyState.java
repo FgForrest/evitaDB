@@ -51,6 +51,7 @@ import io.evitadb.api.requestResponse.data.structure.References;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
@@ -162,10 +163,7 @@ public class SealedEntityProxyState
 	@Nonnull
 	@Override
 	public Optional<EntityBuilderWithCallback> getEntityBuilderWithCallback(@Nonnull Propagation propagation) {
-		if (this.writeOutcome != null) {
-			this.writeOutcome.checkReusable();
-		}
-		propagateReferenceMutations(propagation);
+		propagateReferenceMutationsForUpsert(propagation);
 		return Optional
 			.ofNullable(this.entityBuilder)
 			.map(
@@ -488,6 +486,8 @@ public class SealedEntityProxyState
 
 	/**
 	 * Method propagates all mutations in reference proxies to the {@link #entityBuilder()}.
+	 *
+	 * @param propagation selects the proxies of each reference
 	 */
 	public void propagateReferenceMutations(@Nonnull Propagation propagation) {
 		final InternalEntityBuilder theEntityBuilder = entityBuilder();
@@ -503,6 +503,28 @@ public class SealedEntityProxyState
 				        .map(Optional::get)
 			)
 			.forEach(refBuilder -> theEntityBuilder.addOrReplaceReferenceMutations(refBuilder, false));
+	}
+
+	/**
+	 * Propagates the mutations in reference proxies to the {@link #entityBuilder()} before it is written. An entity is
+	 * refused when its own last write, or the last write of one of its references, was not committed, because the
+	 * changes of that write would be missing in the new one.
+	 *
+	 * @param propagation selects the proxies of each reference
+	 * @throws EvitaInvalidUsageException when one of the writes did not commit
+	 */
+	public void propagateReferenceMutationsForUpsert(@Nonnull Propagation propagation) {
+		if (this.writeOutcome != null) {
+			this.writeOutcome.checkReusable();
+		}
+		// a reference may be edited through more contracts, and a shallow propagation merges only the first one
+		this.generatedProxyObjects
+			.entrySet()
+			.stream()
+			.filter(it -> it.getKey() instanceof ReferenceProxyCacheKey)
+			.flatMap(it -> it.getValue().getSealedEntityReferenceProxies(Propagation.DEEP))
+			.forEach(SealedEntityReferenceProxy::getReferenceBuilderForUpsert);
+		propagateReferenceMutations(propagation);
 	}
 
 	@Override

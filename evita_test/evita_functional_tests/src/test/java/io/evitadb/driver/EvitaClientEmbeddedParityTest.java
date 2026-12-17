@@ -635,6 +635,43 @@ class EvitaClientEmbeddedParityTest implements EvitaTestSupport {
 		}
 
 		/**
+		 * Verifies that an owner is refused when only the editor of its reference was stored and rolled back.
+		 *
+		 * @param server the running server
+		 * @param client the connected driver
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("Refuses the owner of a reference editor that was stored on its own and rolled back")
+		void shouldRefuseOwnerWhenReferenceEditorRollsBack(
+			@Nonnull EvitaServer server, @Nonnull EvitaClient client
+		) {
+			assertSameBehaviour(server, client, (evita, catalog) -> {
+				final int id = evita.updateCatalog(catalog, session -> {
+					return session.createNewEntity(ENTITY_PRODUCT)
+						.setReference(REFERENCE_PARAMETERS, 1).upsertVia(session).getPrimaryKeyOrThrowException();
+				});
+				final AtomicReference<ProductEditor> owner = new AtomicReference<>();
+				assertThrows(RuntimeException.class, () -> evita.updateCatalog(catalog, session -> {
+					final ProductEditor product = session.getEntity(
+						Product.class, id, attributeContentAll(), referenceContentAllWithAttributes()
+					).orElseThrow().openForWrite();
+					product.setParameter(1, link -> {
+						link.setPriority(15L);
+						session.upsertEntityDeeply(link);
+					});
+					owner.set(product);
+					session.setRollbackOnly();
+				}));
+				evita.updateCatalog(catalog, session -> {
+					final ProductEditor product = owner.get().setCode("retry");
+					assertThrows(EvitaInvalidUsageException.class, () -> product.upsertDeeplyVia(session));
+					assertThrows(EvitaInvalidUsageException.class, () -> product.upsertVia(session));
+				});
+			});
+		}
+
+		/**
 		 * Verifies that neither a rollback nor a dry run leaves a reusable editor behind.
 		 *
 		 * @param behavior the commit milestone requested at close
