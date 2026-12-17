@@ -31,6 +31,9 @@ import io.evitadb.api.requestResponse.data.mutation.EntityMutation;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation.EntityExistence;
 import io.evitadb.api.requestResponse.data.mutation.EntityUpsertMutation;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
+import io.evitadb.api.requestResponse.schema.Cardinality;
+import io.evitadb.api.requestResponse.schema.SealedCatalogSchema;
+import io.evitadb.api.requestResponse.schema.mutation.engine.ModifyCatalogSchemaNameMutation;
 import io.evitadb.api.requestResponse.schema.mutation.engine.RemoveCatalogSchemaMutation;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.externalApi.grpc.GrpcProvider;
@@ -308,6 +311,37 @@ class EvitaClientSchemaVisibilityTest {
 				}));
 			});
 		}
+
+		/**
+		 * The writer fetches the catalog schema first and then refers to a collection that it has not defined yet,
+		 * which is allowed until the commit.
+		 *
+		 * @param readsFirst whether the reader gets its catalog schema before the writer changes the collection
+		 * @param server server with the embedded database
+		 * @param client client of the same server
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(DATA_SET)
+		@DisplayName("A reader validates its own schema while a writer has an unfinished one")
+		void shouldValidateOwnSchemaWhenWriterHasUnfinishedOne(
+			boolean readsFirst, @Nonnull EvitaServer server, @Nonnull EvitaClient client
+		) {
+			assertSameBehavior(server, client, "validate_" + readsFirst, true, (evita, name) -> {
+				final EvitaSessionContract writer = evita.createReadWriteSession(name);
+				try (final EvitaSessionContract reader = evita.createReadOnlySession(name)) {
+					writer.getCatalogSchema();
+					final SealedCatalogSchema early = reader.getCatalogSchema();
+					writer.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
+						.withReferenceToEntity("brand", BRAND, Cardinality.ZERO_OR_ONE)
+						.updateVia(writer);
+					assertDoesNotThrow((readsFirst ? early : reader.getCatalogSchema())::validate);
+				} finally {
+					writer.setRollbackOnly();
+					assertThrows(RuntimeException.class, writer::close);
+				}
+			});
+		}
 	}
 
 	@Nested
@@ -484,6 +518,110 @@ class EvitaClientSchemaVisibilityTest {
 					assertTrue(evita.<Boolean>queryCatalog(name, EvitaClientSchemaVisibilityTest::hasDescription));
 					assertFalse(hasDescription(older));
 				}
+			});
+		}
+
+		/**
+		 * The other writer closes while the first one is open, and a reader then caches the original schema again.
+		 *
+		 * @param rolledBack whether the other writer is rolled back, otherwise it closes after a schema change that
+		 *                   did nothing
+		 * @param server server with the embedded database
+		 * @param client client whose configuration connects to the dataset
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(DATA_SET)
+		@DisplayName("A committed attribute is visible after another writer closed earlier")
+		void shouldShowCommittedChangeWhenAnotherWriterClosedBefore(
+			boolean rolledBack, @Nonnull EvitaServer server, @Nonnull EvitaClient client
+		) {
+			assertLegacyBehavior(server, client, "legacyWriters_" + rolledBack, (evita, name) -> {
+				final EvitaSessionContract writer = evita.createReadWriteSession(name);
+				SchemaChange.ATTRIBUTE.apply.accept(writer);
+				if (rolledBack) {
+					assertThrows(RollbackException.class, () -> evita.updateCatalog(name, other -> {
+						other.upsertEntity(emptyCategoryUpsert());
+						other.setRollbackOnly();
+					}));
+				} else {
+					evita.updateCatalog(name, other -> {
+						assertFalse(other.deleteCollection(BRAND));
+					});
+				}
+				try (final EvitaSessionContract older = evita.createReadOnlySession(name)) {
+					assertFalse(hasDescription(older));
+					writer.close();
+					assertTrue(evita.<Boolean>queryCatalog(name, EvitaClientSchemaVisibilityTest::hasDescription));
+					assertFalse(hasDescription(older));
+				}
+			});
+		}
+
+		/**
+		 * The writer gets a stored entity back, so the driver fetches the evolved schema to read it.
+		 *
+		 * @param fetchedByUpsert whether the upsert returns the entity, otherwise another call reads it
+		 * @param server server with the embedded database
+		 * @param client client whose configuration connects to the dataset
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(DATA_SET)
+		@DisplayName("An attribute evolved by a rolled-back upsert stays absent in an open reader")
+		void shouldKeepSchemaOfOpenReaderWhenLegacyUpsertRollsBack(
+			boolean fetchedByUpsert, @Nonnull EvitaServer server, @Nonnull EvitaClient client
+		) {
+			assertLegacyBehavior(server, client, "legacyReader_" + fetchedByUpsert, (evita, name) -> {
+				try (final EvitaSessionContract reader = evita.createReadOnlySession(name)) {
+					assertThrows(RollbackException.class, () -> evita.updateCatalog(name, writer -> {
+						if (fetchedByUpsert) {
+							SchemaChange.UPSERT_AND_FETCH.apply.accept(writer);
+						} else {
+							SchemaChange.UPSERT.apply.accept(writer);
+							writer.getEntity(CATEGORY, 1, attributeContentAll()).orElseThrow();
+						}
+						assertTrue(hasDescription(writer));
+						writer.setRollbackOnly();
+					}));
+					assertFalse(hasDescription(reader));
+					assertFalse(evita.<Boolean>queryCatalog(name, EvitaClientSchemaVisibilityTest::hasDescription));
+				}
+			});
+		}
+
+		/**
+		 * Both catalogs hold the same version of the collection schema, each with another attribute.
+		 *
+		 * @param server server with the embedded database
+		 * @param client client whose configuration connects to the dataset
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("A catalog replaced by an engine mutation is read with its new schemas")
+		void shouldUseNewSchemasWhenEngineMutationReplacesCatalog(
+			@Nonnull EvitaServer server, @Nonnull EvitaClient client
+		) {
+			assertLegacyBehavior(server, client, "legacyReplacement", (evita, name) -> {
+				final String source = name + "_source";
+				createCatalog(evita, source, true);
+				evita.updateCatalog(source, SchemaChange.UPSERT.apply);
+				evita.updateCatalog(name, writer -> {
+					writer.createNewEntity(CATEGORY, 1).setAttribute("ean", "123").upsertVia(writer);
+				});
+				evita.queryCatalog(name, reader -> {
+					assertEquals("123", reader.getEntity(CATEGORY, 1, attributeContentAll()).orElseThrow()
+						.<String>getAttribute("ean"));
+				});
+
+				evita.applyMutation(new ModifyCatalogSchemaNameMutation(source, name, true))
+					.onCompletion().toCompletableFuture().orTimeout(30, TimeUnit.SECONDS).join();
+
+				evita.queryCatalog(name, reader -> {
+					assertTrue(hasDescription(reader));
+					assertEquals("sample", reader.getEntity(CATEGORY, 1, attributeContentAll()).orElseThrow()
+						.<String>getAttribute(DESCRIPTION));
+				});
 			});
 		}
 	}

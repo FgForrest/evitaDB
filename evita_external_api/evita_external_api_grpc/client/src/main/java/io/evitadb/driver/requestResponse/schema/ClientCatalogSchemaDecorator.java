@@ -23,6 +23,7 @@
 
 package io.evitadb.driver.requestResponse.schema;
 
+import io.evitadb.api.exception.SchemaAlteringException;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaDecorator;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaEditor.CatalogSchemaBuilder;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
@@ -95,6 +96,18 @@ public class ClientCatalogSchemaDecorator extends CatalogSchemaDecorator {
 	@Override
 	public Optional<EntitySchemaContract> getEntitySchema(@Nonnull String entityType) {
 		return this.entitySchemaAccessor.getEntitySchema(entityType);
+	}
+
+	/**
+	 * {@inheritDoc}
+	 *
+	 * The cached catalog schema resolves entity schemas through the session that has fetched it. The validation has
+	 * to check those of the session this decorator belongs to.
+	 */
+	@Override
+	public void validate() throws SchemaAlteringException {
+		CatalogSchema._internalBuildWithUpdatedEntitySchemaAccessor(getDelegate(), this.entitySchemaAccessor)
+			.validate();
 	}
 
 	@Nonnull
