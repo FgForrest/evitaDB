@@ -2313,6 +2313,12 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			this.commitProgress.completeExceptionally(cause);
 			return;
 		}
+		final GoLiveCloseFailure refusedGoLive = this.goLiveCloseFailure;
+		if (refusedGoLive != null && refusedGoLive.cause() == cause &&
+			this.goLiveCloseOwner == Thread.currentThread()) {
+			// A synchronous listener can reenter close before the later milestones receive this same failure.
+			this.goLiveCloseFailure = new GoLiveCloseFailure(cause, failedCloseProgress(failure));
+		}
 		if (failure != cause && !this.commitProgress.isDone()) {
 			log.error(
 				"Closing session `{}` of catalog `{}` failed after the logic it ran had failed. The caller receives " +
@@ -2338,7 +2344,10 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		if (!ownsClose) {
 			markInvalidGoLiveSchema(theCatalog, refusal, null);
 			if (this.goLiveCloseFailure == null) {
-				this.goLiveCloseFailure = new GoLiveCloseFailure(refusal, failedCloseProgress(refusal));
+				final Throwable updaterFailure = this.logicFailure;
+				this.goLiveCloseFailure = new GoLiveCloseFailure(
+					refusal, failedCloseProgress(updaterFailure == null ? refusal : updaterFailure)
+				);
 			}
 			return;
 		}

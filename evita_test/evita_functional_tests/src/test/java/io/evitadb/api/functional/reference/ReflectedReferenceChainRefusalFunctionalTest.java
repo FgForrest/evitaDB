@@ -29,8 +29,10 @@ import ch.qos.logback.classic.spi.ThrowableProxy;
 import ch.qos.logback.core.AppenderBase;
 import io.evitadb.api.CatalogState;
 import io.evitadb.api.CommitProgress;
+import io.evitadb.api.CommitProgress.CommitVersions;
 import io.evitadb.api.CommitProgressRecord;
 import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.TransactionContract.CommitBehavior;
 import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.configuration.ServerOptions;
 import io.evitadb.api.configuration.ThreadPoolOptions;
@@ -94,6 +96,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static io.evitadb.api.TransactionContract.CommitBehavior.WAIT_FOR_CHANGES_VISIBLE;
+import static io.evitadb.api.TransactionContract.CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION;
 import static io.evitadb.api.functional.schema.CatalogUnpublishableBarrierAssertions.activateIfDeactivated;
 import static io.evitadb.api.functional.schema.CatalogUnpublishableBarrierAssertions.activateWithConflictRetry;
 import static io.evitadb.api.functional.schema.CatalogUnpublishableBarrierAssertions.subscribeToSettledState;
@@ -113,6 +116,7 @@ import static io.evitadb.test.TestTags.STREAM;
 import static io.evitadb.test.utils.ReflectionUtils.getNonnullFieldValue;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
@@ -515,6 +519,64 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 			assertSame(goLiveRefusal.get(), barrierCause);
 		} finally {
 			// The session tracks returned streams by weak reference.
+			Reference.reachabilityFence(history.get());
+		}
+	}
+
+	/** A listener on the first shared milestone can close again before visibility is settled. */
+	@Test
+	@Tag(SESSION)
+	@Tag(STREAM)
+	@DisplayName("An early close listener sees the same updater failure as every shared milestone")
+	void shouldKeepUpdaterFailureWhenAnEarlyCloseListenerReentersClose() {
+		addMiddleReflection();
+		final Catalog catalog = (Catalog) this.evita.getCatalogInstanceOrThrowException(TEST_CATALOG);
+		final IllegalStateException updaterFailure = new IllegalStateException("Updater failed");
+		final AtomicReference<Stream<ChangeCatalogCapture>> history = new AtomicReference<>();
+		final AtomicReference<InvalidSchemaMutationException> refusal = new AtomicReference<>();
+		final CompletableFuture<Throwable> nestedFailure = new CompletableFuture<>();
+		final AtomicReference<EvitaSessionContract> writer = new AtomicReference<>();
+		try {
+			final Consumer<EvitaSessionContract> updater = session -> {
+				writer.set(session);
+				final CommitProgress shared = ((EvitaInternalSessionContract) session).getCommitProgress();
+				history.set(session.getMutationsHistoryForward(
+					ChangeCatalogCaptureRequest.builder().sinceVersion(1L).build()
+				).onClose(() -> {
+					refusal.set(assertRefusesChain(
+						session::goLiveAndClose, "alpha.outer", "beta.middle", "alpha.plain"
+					));
+					session.closeNow(WAIT_FOR_CONFLICT_RESOLUTION).whenComplete((__, failure) -> {
+						try {
+							assertSame(shared.onConflictResolved().toCompletableFuture().exceptionNow(), failure);
+							assertFalse(shared.onChangesVisible().toCompletableFuture().isDone());
+							final CompletableFuture<CommitVersions> nested =
+								session.closeNow(WAIT_FOR_CHANGES_VISIBLE).toCompletableFuture();
+							nestedFailure.complete(nested.exceptionNow());
+						} catch (Throwable ex) {
+							nestedFailure.completeExceptionally(ex);
+						}
+					});
+				}));
+				addOuterReflection(session);
+				throw updaterFailure;
+			};
+			final CommitProgress progress = this.evita.updateCatalogAsync(
+				TEST_CATALOG, updater, WAIT_FOR_CHANGES_VISIBLE
+			);
+			final Throwable sharedFailure = progress.onConflictResolved().toCompletableFuture().exceptionNow();
+			assertSame(updaterFailure, ExceptionUtils.getRootCause(sharedFailure));
+			assertSame(
+				sharedFailure, nestedFailure.orTimeout(CONCURRENT_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS).join()
+			);
+			for (final CommitBehavior milestone : CommitBehavior.values()) {
+				assertSame(sharedFailure, progress.on(milestone).toCompletableFuture().exceptionNow());
+				assertSame(sharedFailure, writer.get().closeNow(milestone).toCompletableFuture().exceptionNow());
+			}
+			assertSame(refusal.get(), assertThrowsExactly(
+				CatalogUnpublishableException.class, catalog::assertPublishable
+			).getCause());
+		} finally {
 			Reference.reachabilityFence(history.get());
 		}
 	}
