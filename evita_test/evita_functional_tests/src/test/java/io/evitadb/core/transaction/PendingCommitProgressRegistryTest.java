@@ -30,6 +30,8 @@ import io.evitadb.api.exception.TransactionException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import javax.annotation.Nonnull;
 import java.time.Duration;
@@ -41,11 +43,13 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
 import org.junit.jupiter.api.Tag;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.test.TestTags.ENGINE;
@@ -588,6 +592,101 @@ class PendingCommitProgressRegistryTest {
 
 			assertEquals(1, failed, "a queued completion that has not run for the whole bound is stranded");
 			assertTrue(record.onChangesVisible().toCompletableFuture().isCompletedExceptionally());
+		}
+	}
+
+	/**
+	 * Every way in which the pipeline ends its work on a registered record.
+	 */
+	private enum PipelineEnd {
+		TRUNK_TASK((registry, record) ->
+			registry.completeChangesVisible(record, new CommitVersions(5L, 1), SYNCHRONOUS)),
+		FAILED_TRUNK_TASK((registry, record) ->
+			registry.failChangesVisible(5L, record, new TransactionException("trunk task failed"))),
+		RANGE_FAN_OUT((registry, record) -> registry.completeChangesVisibleInRange(4L, 5L, SYNCHRONOUS)),
+		STALLED((registry, record) -> registry.sweepStalledRecords(Duration.ZERO, 4L)),
+		PASSED_BY_LIVE_VIEW((registry, record) -> registry.sweepStalledRecords(Duration.ZERO, 5L)),
+		SUSPENSION((registry, record) -> registry.failAllPending("the catalog has been suspended")),
+		SHUTDOWN((registry, record) ->
+			registry.failAllPendingAndLaterRegistrations("the transaction manager is being closed"));
+
+		private final BiConsumer<PendingCommitProgressRegistry, CommitProgressRecord> action;
+
+		PipelineEnd(@Nonnull BiConsumer<PendingCommitProgressRegistry, CommitProgressRecord> action) {
+			this.action = action;
+		}
+	}
+
+	/**
+	 * A client may complete the stage it received, for example by `orTimeout` when it stops waiting. The commit goes
+	 * on, and the registry is the only one left to end a session whose commit the pipeline has dropped.
+	 */
+	@Nested
+	@DisplayName("Client that completed the visibility itself")
+	class ClientCompletedVisibilityTest {
+
+		private final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
+		private final CommitVersions versions = new CommitVersions(5L, 1);
+		private final CommitVersions clientVersions = new CommitVersions(99L, 99);
+		private final AtomicInteger terminations = new AtomicInteger();
+		private final CommitProgressRecord record = new CommitProgressRecord(
+			(committedVersions, failure) -> this.terminations.incrementAndGet()
+		);
+
+		/**
+		 * The client gives up once the pipeline has written the commit.
+		 *
+		 * @param end how the pipeline ends its work on the record
+		 */
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(PipelineEnd.class)
+		@DisplayName("should terminate the session once the pipeline ends its work on the record")
+		void shouldTerminateSessionWhenPipelineEnds(@Nonnull PipelineEnd end) {
+			this.registry.register(5L, this.record, this.versions);
+			preCompleteUpstreamStages(this.record, this.versions);
+			this.record.onChangesVisible().toCompletableFuture().complete(this.clientVersions);
+			assertEquals(0, this.terminations.get(), "the pipeline has not finished yet");
+
+			end.action.accept(this.registry, this.record);
+
+			assertEquals(1, this.terminations.get(), "calls of the session termination");
+			assertSame(this.clientVersions, this.record.onChangesVisible().toCompletableFuture().join());
+			assertEquals(0, this.registry.size(), "a settled record must leave the registry");
+		}
+
+		/**
+		 * The client may give up before the conflict resolution has assigned a version to the commit.
+		 *
+		 * @param end how the pipeline ends its work on the record
+		 */
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(PipelineEnd.class)
+		@DisplayName("should terminate the session of a client that gave up before the registration")
+		void shouldTerminateSessionWhenClientGaveUpBeforeRegistration(@Nonnull PipelineEnd end) {
+			this.record.onChangesVisible().toCompletableFuture().complete(this.clientVersions);
+			this.registry.register(5L, this.record, this.versions);
+			preCompleteUpstreamStages(this.record, this.versions);
+
+			end.action.accept(this.registry, this.record);
+
+			assertEquals(1, this.terminations.get(), "calls of the session termination");
+			assertEquals(0, this.registry.size(), "a settled record must leave the registry");
+		}
+
+		/**
+		 * Nothing is left to do for a session that ended with an earlier stage.
+		 */
+		@Test
+		@DisplayName("should drop the record at once when its session has been terminated already")
+		void shouldDropRecordWhenSessionTerminatedAlready() {
+			this.record.setTerminationStage(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE);
+			this.registry.register(5L, this.record, this.versions);
+			preCompleteUpstreamStages(this.record, this.versions);
+			assertEquals(1, this.terminations.get());
+
+			this.record.onChangesVisible().toCompletableFuture().complete(this.clientVersions);
+
+			assertEquals(0, this.registry.size(), "a settled record must leave the registry");
 		}
 	}
 
