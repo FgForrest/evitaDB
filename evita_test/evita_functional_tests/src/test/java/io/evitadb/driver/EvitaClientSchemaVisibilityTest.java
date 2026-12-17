@@ -60,6 +60,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -145,28 +146,6 @@ class EvitaClientSchemaVisibilityTest {
 				new EntityUpsertMutation(BRAND, 1, EntityExistence.MUST_NOT_EXIST, List.of())
 			),
 			EvitaClientSchemaVisibilityTest::hasBrandCollection
-		),
-		DELETE_IN_MISSING_COLLECTION(
-			session -> assertFalse(session.deleteEntity(BRAND, 1)),
-			EvitaClientSchemaVisibilityTest::hasBrandCollection
-		),
-		DELETE_AND_FETCH_IN_MISSING_COLLECTION(
-			session -> assertTrue(session.deleteEntity(BRAND, 1, attributeContentAll()).isEmpty()),
-			EvitaClientSchemaVisibilityTest::hasBrandCollection
-		),
-		DELETE_HIERARCHY_IN_MISSING_COLLECTION(
-			session -> assertThrows(
-				EvitaInvalidUsageException.class, () -> session.deleteEntityAndItsHierarchy(BRAND, 1)
-			),
-			EvitaClientSchemaVisibilityTest::hasBrandCollection
-		),
-		ARCHIVE_IN_MISSING_COLLECTION(
-			session -> assertFalse(session.archiveEntity(BRAND, 1)),
-			EvitaClientSchemaVisibilityTest::hasBrandCollection
-		),
-		RESTORE_IN_MISSING_COLLECTION(
-			session -> assertFalse(session.restoreEntity(BRAND, 1)),
-			EvitaClientSchemaVisibilityTest::hasBrandCollection
 		);
 
 		private final Consumer<EvitaSessionContract> apply;
@@ -186,9 +165,51 @@ class EvitaClientSchemaVisibilityTest {
 		}
 	}
 
+	/**
+	 * Calls that find no entity, because its collection does not exist. The server decides whether they create it.
+	 */
+	private enum RemovalInMissingCollection {
+		DELETE(session -> session.deleteEntity(BRAND, 1)),
+		DELETE_AND_FETCH(session -> session.deleteEntity(BRAND, 1, attributeContentAll()).isPresent()),
+		DELETE_HIERARCHY(session -> session.deleteEntityAndItsHierarchy(BRAND, 1) > 0),
+		ARCHIVE(session -> session.archiveEntity(BRAND, 1)),
+		RESTORE(session -> session.restoreEntity(BRAND, 1));
+
+		private final Predicate<EvitaSessionContract> findsEntity;
+
+		/**
+		 * @param findsEntity makes the call and tells whether it has found the entity
+		 */
+		RemovalInMissingCollection(@Nonnull Predicate<EvitaSessionContract> findsEntity) {
+			this.findsEntity = findsEntity;
+		}
+	}
+
 	@Nested
 	@DisplayName("Session schema views")
 	class SessionSchemaViews {
+
+		/**
+		 * @param removal call in a collection that does not exist
+		 * @param server server with the embedded database
+		 * @param client client of the same server
+		 */
+		@ParameterizedTest
+		@EnumSource(RemovalInMissingCollection.class)
+		@UseDataSet(DATA_SET)
+		@DisplayName("The driver knows whether a removal has created the missing collection")
+		void shouldKnowWhetherRemovalCreatedMissingCollection(
+			@Nonnull RemovalInMissingCollection removal, @Nonnull EvitaServer server, @Nonnull EvitaClient client
+		) {
+			for (final boolean live : new boolean[]{false, true}) {
+				final String name = "removal_" + (live ? "live_" : "warm_") + removal.name();
+				assertEquals(
+					removeAndFindCollection(server.getEvita(), "embedded_" + name, live, removal),
+					removeAndFindCollection(client, "driver_" + name, live, removal),
+					name
+				);
+			}
+		}
 
 		/**
 		 * @param change schema change to commit
@@ -583,6 +604,48 @@ class EvitaClientSchemaVisibilityTest {
 	 */
 	private static boolean hasDescription(@Nonnull EvitaSessionContract session) {
 		return session.getEntitySchemaOrThrowException(CATEGORY).getAttribute(DESCRIPTION).isPresent();
+	}
+
+	/**
+	 * Makes a call in a collection that does not exist and looks for the collection afterwards.
+	 *
+	 * @param evita connection under test
+	 * @param catalog name of the catalog to create
+	 * @param live whether to bring the catalog live
+	 * @param removal call to make
+	 * @return whether the collection is seen by the writing session, by a reader before the commit (only in a live
+	 * catalog) and by the next session
+	 */
+	@Nonnull
+	private static List<Boolean> removeAndFindCollection(
+		@Nonnull EvitaContract evita, @Nonnull String catalog, boolean live, @Nonnull RemovalInMissingCollection removal
+	) {
+		createCatalog(evita, catalog, live);
+		final List<Boolean> found = new ArrayList<>(3);
+		evita.updateCatalog(catalog, writer -> {
+			assertFalse(hasBrandCollection(writer));
+			try {
+				assertFalse(removal.findsEntity.test(writer));
+			} catch (EvitaInvalidUsageException ex) {
+				// a server that creates the collection refuses to remove a hierarchy in it, because it has none
+				assertEquals(RemovalInMissingCollection.DELETE_HIERARCHY, removal);
+			}
+			found.add(hasBrandCollection(writer));
+			if (live) {
+				found.add(
+					CompletableFuture
+						.supplyAsync(
+							() -> evita.<Boolean>queryCatalog(
+								catalog, EvitaClientSchemaVisibilityTest::hasBrandCollection
+							)
+						)
+						.orTimeout(30, TimeUnit.SECONDS)
+						.join()
+				);
+			}
+		});
+		found.add(evita.queryCatalog(catalog, EvitaClientSchemaVisibilityTest::hasBrandCollection));
+		return found;
 	}
 
 	/**
