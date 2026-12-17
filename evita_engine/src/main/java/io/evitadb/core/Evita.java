@@ -1036,7 +1036,9 @@ public final class Evita implements EvitaContract {
 		// stays bound to its instance even when the updater takes the catalog live
 		final boolean warmingUp = createdSession.session().getCatalogState() == CatalogState.WARMING_UP;
 		try {
-			final T resultValue = createdSession.session().execute(updater);
+			final T resultValue = createdSession.session().execute(session -> {
+				return applyCatalogUpdater(session, updater);
+			});
 			// join the transaction future and return the result
 			return createdSession.commitProgress()
 			                     .on(commitBehaviour)
@@ -1098,13 +1100,44 @@ public final class Evita implements EvitaContract {
 		final CreatedSession createdSession = this.createSessionInternal(traits);
 		try {
 			final EvitaInternalSessionContract theSession = createdSession.session();
-			theSession.execute(updater);
+			theSession.execute(session -> {
+				applyCatalogUpdater(session, innerSession -> {
+					updater.accept(innerSession);
+					return null;
+				});
+			});
 			return createdSession.commitProgress();
 		} catch (Throwable ex) {
 			// in warm-up the returned progress fails only once the close has flushed the updater's earlier changes
 			return createdSession.session().closeNowAfterFailure(commitBehaviour, ex);
 		} finally {
 			createdSession.session().closeAfterUpdate(commitBehaviour);
+		}
+	}
+
+	/**
+	 * Runs an updater before the proxy releases the active session call to a waiting registry drain.
+	 *
+	 * @param <T> the type of the updater's result
+	 * @param session the underlying engine session passed to the updater
+	 * @param updater logic to run in the session
+	 * @return the updater's result
+	 */
+	@Nullable
+	private static <T> T applyCatalogUpdater(
+		@Nonnull EvitaSessionContract session,
+		@Nonnull Function<EvitaSessionContract, T> updater
+	) {
+		try {
+			return updater.apply(session);
+		} catch (Throwable failure) {
+			if (!(session instanceof EvitaSession engineSession)) {
+				throw new GenericEvitaInternalError(
+					"Expected the underlying engine session for a catalog update.", failure
+				);
+			}
+			engineSession.recordFailureBeforeBarredWarmUpClose(failure);
+			throw failure;
 		}
 	}
 

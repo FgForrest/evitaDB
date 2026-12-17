@@ -40,6 +40,7 @@ import io.evitadb.api.exception.EntityTypeAlreadyPresentInCatalogSchemaException
 import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.exception.RollbackException;
 import io.evitadb.api.exception.TransactionException;
+import io.evitadb.api.functional.schema.CatalogUnpublishableBarrierAssertions.SettledStateLatch;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaEditor.CatalogSchemaBuilder;
@@ -62,6 +63,8 @@ import io.evitadb.api.requestResponse.schema.mutation.entity.AllowLocaleInEntity
 import io.evitadb.core.Evita;
 import io.evitadb.core.buffer.DataStoreMemoryBuffer;
 import io.evitadb.core.catalog.Catalog;
+import io.evitadb.core.exception.CatalogUnpublishableException;
+import io.evitadb.core.executor.Scheduler;
 import io.evitadb.core.session.EvitaInternalSessionContract;
 import io.evitadb.core.session.SessionRegistry;
 import io.evitadb.exception.EvitaInvalidUsageException;
@@ -103,6 +106,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -567,6 +571,86 @@ class FulltextAnalyzerBehaviourSchemaTest implements EvitaTestSupport {
 				for (final String fragment : List.of("`caseSensitive`", "language `en`", "lower-cased", "Cup")) {
 					assertTrue(refusal.getMessage().contains(fragment), refusal.getMessage());
 				}
+			}
+			reopen();
+			assertEquals("text", catalog().getSchema().getEntitySchema("Item").orElseThrow()
+				.getAttribute("name").orElseThrow().getAnalyzer());
+		}
+
+		/** A close deferred by a drain can run before the async update receives the throwing updater's failure. */
+		@ParameterizedTest(name = "forced close first = {0}, returns value = {1}")
+		@CsvSource({"true, false", "true, true", "false, false", "false, true"})
+		@DisplayName("A refused analyzer batch reports the updater's exception in either close order")
+		void shouldKeepUpdaterFailureWhenAnalyzerRefusalDefersClose(boolean forceCloseFirst, boolean returnsValue) {
+			final Evita testEngine = FulltextAnalyzerBehaviourSchemaTest.this.engine;
+			testEngine.updateCatalog(TEST_CATALOG, session -> {
+				session.getCatalogSchema().openForWrite()
+					.withFulltextAnalyzer("caseSensitive", a -> a.words()).updateVia(session);
+				session.defineEntitySchema("Item").withLocale(Locale.ENGLISH)
+					.withAttribute("name", String.class, a -> a.localized().searchable()).updateVia(session);
+			});
+			final Catalog original = catalog();
+			final Scheduler scheduler = getNonnullFieldValue(original, "scheduler");
+			final Scheduler heldScheduler = mock(Scheduler.class);
+			final AtomicReference<Runnable> scheduledDeactivation = new AtomicReference<>();
+			doAnswer(call -> {
+				scheduledDeactivation.set(call.getArgument(0));
+				return null;
+			}).when(heldScheduler).execute(any(Runnable.class));
+			final AtomicReference<EntityTypeAlreadyPresentInCatalogSchemaException> updaterFailure =
+				new AtomicReference<>();
+			final AtomicReference<CompletionStage<CommitVersions>> forcedClose = new AtomicReference<>();
+			final Consumer<EvitaSessionContract> updater = session -> {
+				try {
+					session.updateCatalogSchema(
+						bindCaseSensitiveAnalyzer(session), new CreateEntitySchemaMutation("Item")
+					);
+				} catch (EntityTypeAlreadyPresentInCatalogSchemaException ex) {
+					updaterFailure.set(ex);
+					if (forceCloseFirst) {
+						final EvitaInternalSessionContract proxy =
+							(EvitaInternalSessionContract) testEngine.getSessionById(session.getId()).orElseThrow();
+						assertTrue(proxy.methodIsRunning());
+						// The registry drain uses this hook to close in the proxy's finally before Evita catches ex.
+						proxy.executeWhenMethodIsNotRunning(() ->
+							forcedClose.set(session.closeNow(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE))
+						);
+					}
+					throw ex;
+				}
+			};
+			try (final SettledStateLatch deactivation = CatalogUnpublishableBarrierAssertions.subscribeToSettledState(
+				testEngine, TEST_CATALOG, CatalogState.INACTIVE
+			)) {
+				setFieldValue(original, "scheduler", heldScheduler);
+				try {
+					final CommitBehavior milestone = CommitBehavior.WAIT_FOR_CHANGES_VISIBLE;
+					final Function<EvitaSessionContract, String> function = session -> {
+						updater.accept(session);
+						return "updated";
+					};
+					final CompletionStage<?> outcome = returnsValue ?
+						testEngine.updateCatalogAsync(TEST_CATALOG, function, milestone) :
+						testEngine.updateCatalogAsync(TEST_CATALOG, updater, milestone).on(milestone);
+					final CompletionException reported = assertThrowsExactly(CompletionException.class, () ->
+						outcome.toCompletableFuture().copy().orTimeout(30, TimeUnit.SECONDS).join()
+					);
+					assertSame(updaterFailure.get(), unwrapCompletionWrappers(reported));
+					if (forceCloseFirst) {
+						assertSame(updaterFailure.get(), forcedClose.get().toCompletableFuture().exceptionNow());
+					}
+					assertSame(updaterFailure.get(), assertThrowsExactly(
+						CatalogUnpublishableException.class, original::assertPublishable
+					).getCause());
+				} finally {
+					setFieldValue(original, "scheduler", scheduler);
+					final Runnable deactivate = scheduledDeactivation.get();
+					if (deactivate != null) {
+						scheduler.execute(deactivate);
+					}
+				}
+				assertNotNull(scheduledDeactivation.get());
+				deactivation.await();
 			}
 			reopen();
 			assertEquals("text", catalog().getSchema().getEntitySchema("Item").orElseThrow()

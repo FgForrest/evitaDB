@@ -650,6 +650,18 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		closeInternal(commitBehavior, false);
 	}
 
+	/**
+	 * Records the updater's exception before the session proxy can run a drain's deferred close on a barred
+	 * warm-up catalog. The close still handles the failed validation and owns the progress settlement.
+	 *
+	 * @param failure the exception the updater is about to rethrow
+	 */
+	public void recordFailureBeforeBarredWarmUpClose(@Nonnull Throwable failure) {
+		if (this.catalog.getCatalogState() == CatalogState.WARMING_UP && !this.catalog.isPublishable()) {
+			this.logicFailure = failure;
+		}
+	}
+
 	@Nonnull
 	@Override
 	public CommitProgress closeNowAfterFailure(@Nonnull CommitBehavior commitBehavior, @Nonnull Throwable failure) {
