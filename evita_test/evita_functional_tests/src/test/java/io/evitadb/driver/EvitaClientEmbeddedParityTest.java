@@ -106,7 +106,6 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -476,7 +475,7 @@ class EvitaClientEmbeddedParityTest implements EvitaTestSupport {
 							ENTITY_CATEGORY, 1, attributeContentAll()
 						);
 						assertEquals(0, deleted.deletedEntities());
-						assertNull(deleted.deletedRootEntity());
+						assertEquals(null, deleted.deletedRootEntity());
 					});
 					evita.queryCatalog(catalogName, session -> {
 						assertFalse(session.getAllEntityTypes().contains(ENTITY_CATEGORY));
