@@ -56,7 +56,7 @@ import static java.util.Optional.of;
 /**
  * Holds fetched catalog and entity schemas for one catalog schema state. Sessions of the same client
  * share a cache when they open on the same catalog id and schema version. With an older server that
- * omits the version, sessions share by catalog name until the cache is removed from the client.
+ * omits the version, sessions share by catalog id until the cache is removed from the client.
  *
  * A session that changes a schema keeps its subsequent reads in a private cache. Each cache also
  * retains specific entity schema versions for decoding fetched entities and evicts unused entries.
@@ -110,11 +110,27 @@ class EvitaEntitySchemaCache {
 	 *
 	 * @param catalogId id reported for the new session
 	 * @param catalogSchemaVersion schema version reported for the new session, or null if unavailable
-	 * @return whether the versions match and, for a known version, the catalog ids also match
+	 * @return whether the catalog ids and the versions match
 	 */
 	public boolean isOf(@Nonnull UUID catalogId, @Nullable Integer catalogSchemaVersion) {
-		return Objects.equals(this.catalogSchemaVersion, catalogSchemaVersion) &&
-			(catalogSchemaVersion == null || this.catalogId.equals(catalogId));
+		return this.catalogId.equals(catalogId) && Objects.equals(this.catalogSchemaVersion, catalogSchemaVersion);
+	}
+
+	/**
+	 * Tells whether the server reported no schema version for this cache.
+	 *
+	 * @return true when the cached schemas can be older or newer than those of another session that shares the cache
+	 */
+	public boolean isUnversioned() {
+		return this.catalogSchemaVersion == null;
+	}
+
+	/**
+	 * Forgets all cached schemas. Sessions that use this cache fetch their own ones again.
+	 */
+	public void clear() {
+		this.schemaIndex.set(null);
+		this.cachedSchemas.clear();
 	}
 
 	/**

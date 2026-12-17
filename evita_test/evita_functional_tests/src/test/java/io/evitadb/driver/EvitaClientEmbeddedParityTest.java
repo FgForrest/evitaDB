@@ -78,6 +78,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -1145,6 +1146,84 @@ class EvitaClientEmbeddedParityTest implements EvitaTestSupport {
 				assertEquals(warmingUp, evita.queryCatalog(catalogName, session -> {
 					return session.getEntitySchema("NewCollection").isPresent();
 				}));
+			});
+		}
+
+		/**
+		 * The updater may close its session and fail in the work that follows. The stored change then stays stored.
+		 *
+		 * @param behavior the milestone the updater waits for
+		 * @param warmingUp whether the catalog has yet to go live
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to it
+		 */
+		@ParameterizedTest
+		@CsvSource({
+			"WAIT_FOR_WAL_PERSISTENCE,false", "WAIT_FOR_CHANGES_VISIBLE,false",
+			"WAIT_FOR_WAL_PERSISTENCE,true", "WAIT_FOR_CHANGES_VISIBLE,true"
+		})
+		@UseDataSet(DATA_SET)
+		@DisplayName("A milestone reached by the consumer's own close stays reached when the consumer fails")
+		void shouldKeepReachedMilestoneWhenConsumerFailsAfterOwnClose(
+			@Nonnull CommitBehavior behavior, boolean warmingUp,
+			@Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient
+		) {
+			assertSameBehaviour(evitaServer, evitaClient, (evita, liveCatalog) -> {
+				final String catalogName = warmingUp ? liveCatalog + "WarmUp" : liveCatalog;
+				if (warmingUp) {
+					evita.defineCatalog(catalogName);
+				}
+				final CommitProgress progress = evita.updateCatalogAsync(
+					catalogName,
+					(Consumer<EvitaSessionContract>) session -> {
+						session.defineEntitySchema("NewCollection").updateVia(session);
+						session.closeWhen(behavior);
+						throw new EvitaInvalidUsageException("Update refused.");
+					}
+				);
+
+				assertNotNull(progress.onConflictResolved().toCompletableFuture()
+					.get(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+				assertNotNull(progress.on(behavior).toCompletableFuture()
+					.get(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+			});
+		}
+
+		/**
+		 * Neither going live nor a successful close of the updater may hide that the updater has failed.
+		 *
+		 * @param goesLive whether the updater takes the catalog live, otherwise it only closes its session
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to it
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(DATA_SET)
+		@DisplayName("A warm-up update reports the failure of an updater that has closed its session")
+		void shouldReportFailureWhenUpdaterFailsAfterOwnCloseInWarmUp(
+			boolean goesLive, @Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient
+		) {
+			assertSameBehaviour(evitaServer, evitaClient, (evita, liveCatalog) -> {
+				final String catalogName = liveCatalog + "WarmUp";
+				evita.defineCatalog(catalogName);
+				final EvitaInvalidUsageException expected = new EvitaInvalidUsageException("Update refused.");
+				final Function<EvitaSessionContract, Void> updater = session -> {
+					if (goesLive) {
+						session.goLiveAndClose();
+					} else {
+						session.closeWhen(CommitBehavior.WAIT_FOR_CHANGES_VISIBLE);
+					}
+					throw expected;
+				};
+				final CompletionStage<?> result = goesLive ?
+					evita.updateCatalogAsync(catalogName, (Consumer<EvitaSessionContract>) updater::apply)
+						.onChangesVisible() :
+					evita.updateCatalogAsync(catalogName, updater, CommitBehavior.WAIT_FOR_CHANGES_VISIBLE);
+
+				final ExecutionException failure = assertThrows(ExecutionException.class, () ->
+					result.toCompletableFuture().get(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+				);
+				assertSame(expected, failure.getCause());
 			});
 		}
 

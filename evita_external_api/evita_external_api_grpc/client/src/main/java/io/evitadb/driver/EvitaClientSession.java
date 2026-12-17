@@ -137,6 +137,7 @@ import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.grpc.stub.ClientCalls;
 import io.grpc.stub.StreamObserver;
+import lombok.AccessLevel;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
@@ -311,6 +312,10 @@ public class EvitaClientSession implements EvitaSessionContract {
 	 * will return the same future. When the future is non-null any calls after {@link #close()} method has been called.
 	 */
 	private CompletableFuture<CommitVersions> closedFuture;
+	/**
+	 * Whether the session was closed by taking its catalog live. Its progress then reports the go-live, not a commit.
+	 */
+	@Getter(AccessLevel.PACKAGE) private boolean closedByGoLive;
 	/**
 	 * Timestamp of the last session activity (call).
 	 */
@@ -623,6 +628,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 		// wire the termination callback chain so that stream completion (or error) removes
 		// the session from EvitaClient.activeSessions via onTerminationCallback
 		final CompletableFuture<CommitVersions> closeFuture = closeInternally();
+		this.closedByGoLive = true;
 		final Duration timeout = this.streamingTimeout;
 
 		try {
@@ -708,6 +714,9 @@ public class EvitaClientSession implements EvitaSessionContract {
 	 *
 	 * The server answers `UNAUTHENTICATED` when the session is missing or inactive, for example after it
 	 * suspends the catalog. The returned stage then fails with {@link InstanceTerminatedException}.
+	 *
+	 * Every call returns a stage of its own. A caller that stops waiting and completes it, for example with
+	 * `orTimeout`, has no effect on the close, which is finished once the server answers.
 	 */
 	@Nonnull
 	@Override
@@ -774,7 +783,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 				throw ex;
 			}
 		}
-		return this.closedFuture;
+		return this.closedFuture.copy();
 	}
 
 	/**
@@ -916,7 +925,8 @@ public class EvitaClientSession implements EvitaSessionContract {
 
 							@Override
 							public void onCompleted() {
-								if (!EvitaClientSession.this.commitProgress.isDone()) {
+								// the caller may have completed the stages itself, the session still has to end
+								if (!result.isDone() || !EvitaClientSession.this.commitProgress.isDone()) {
 									discardEditorWrites();
 									EvitaClientSession.this.commitProgress.completeExceptionally(
 										new GenericEvitaInternalError(
@@ -2381,6 +2391,11 @@ public class EvitaClientSession implements EvitaSessionContract {
 					!isReadOnly() : this.sharedSchemaCache.isOlderThan(versions.catalogSchemaVersion());
 				if (outdated || this.schemaCache != this.sharedSchemaCache) {
 					this.evita.removeSchemaCache(this.sharedSchemaCache);
+				}
+				if (versions == null && !isReadOnly() && this.sharedSchemaCache.isUnversioned()) {
+					// An older server does not tell that an upsert has evolved a schema, so this session may have
+					// fetched its uncommitted schema into the cache that sessions opened before still use.
+					this.sharedSchemaCache.clear();
 				}
 				// then apply termination callbacks
 				ofNullable(this.onTerminationCallback)
