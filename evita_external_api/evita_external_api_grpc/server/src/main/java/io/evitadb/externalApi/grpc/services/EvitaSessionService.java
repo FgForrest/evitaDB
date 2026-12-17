@@ -25,6 +25,7 @@ package io.evitadb.externalApi.grpc.services;
 
 import com.google.protobuf.Empty;
 import com.google.protobuf.GeneratedMessageV3;
+import com.linecorp.armeria.common.ContextAwareEventLoop;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import io.evitadb.api.CatalogState;
 import io.evitadb.api.CommitProgress;
@@ -1127,6 +1128,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 		GrpcCloseWithProgressRequest request,
 		StreamObserver<GrpcCloseWithProgressResponse> responseObserver
 	) {
+		final ContextAwareEventLoop eventLoop = ServiceRequestContext.current().eventLoop();
 		executeWithClientContext(
 			session -> {
 				if (session != null) {
@@ -1137,22 +1139,26 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						session.setRollbackOnly();
 					}
 					final CommitProgress commitProgress = session.closeNowWithProgress();
+					// Queue every progress callback on the same event loop so a message sent directly
+					// cannot overtake one already queued for the client.
 					commitProgress.onConflictResolved()
-						.whenComplete(
+						.whenCompleteAsync(
 							(result, throwable) -> sendTransactionUpdate(
 								responseObserver, result, throwable,
 								CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION
-							)
+							),
+							eventLoop
 						);
 					commitProgress.onWalAppended()
-						.whenComplete(
+						.whenCompleteAsync(
 							(result, throwable) -> sendTransactionUpdate(
 								responseObserver, result, throwable,
 								CommitBehavior.WAIT_FOR_WAL_PERSISTENCE
-							)
+							),
+							eventLoop
 						);
 					commitProgress.onChangesVisible()
-						.whenComplete(
+						.whenCompleteAsync(
 							(result, throwable) -> {
 								sendTransactionUpdate(
 									responseObserver, result, throwable,
@@ -1160,7 +1166,8 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 								);
 								// transaction reached the final phase, we can close the stream
 								responseObserver.onCompleted();
-							}
+							},
+							eventLoop
 						);
 				} else {
 					final Metadata metadata = METADATA.get();
