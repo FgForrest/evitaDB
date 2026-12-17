@@ -27,20 +27,28 @@ import io.evitadb.api.proxy.EditorWriteOutcome;
 import io.evitadb.api.proxy.SealedEntityProxy;
 import io.evitadb.api.proxy.SealedEntityReferenceProxy;
 import io.evitadb.api.proxy.impl.ProxycianFactory.ProxyEntityCacheKey;
+import io.evitadb.api.requestResponse.data.AttributesContract.AttributeKey;
+import io.evitadb.api.requestResponse.data.AttributesContract.AttributeValue;
 import io.evitadb.api.requestResponse.data.EntityClassifier;
 import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.ReferenceEditor.ReferenceBuilder;
 import io.evitadb.api.requestResponse.data.mutation.LocalMutation;
+import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceAttributeMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
+import io.evitadb.api.requestResponse.data.mutation.reference.RemoveReferenceGroupMutation;
+import io.evitadb.api.requestResponse.data.mutation.reference.SetReferenceGroupMutation;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.data.structure.EntityReferenceWithAssignedPrimaryKeys;
 import io.evitadb.api.requestResponse.data.structure.ExistingReferenceBuilder;
+import io.evitadb.api.requestResponse.data.structure.ReferenceDecorator;
+import io.evitadb.api.requestResponse.data.structure.predicate.ReferenceAttributeValueSerializablePredicate;
+import io.evitadb.api.requestResponse.data.structure.predicate.ReferenceContractSerializablePredicate;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
-import io.evitadb.utils.Assert;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.utils.ReflectionLookup;
 import lombok.EqualsAndHashCode;
 import one.edee.oss.proxycian.recipe.ProxyRecipe;
@@ -48,6 +56,7 @@ import one.edee.oss.proxycian.recipe.ProxyRecipe;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serial;
+import java.io.Serializable;
 import java.util.Collection;
 import java.util.Map;
 import java.util.Optional;
@@ -64,20 +73,15 @@ import static java.util.Optional.ofNullable;
 public class SealedEntityReferenceProxyState
 	extends AbstractEntityProxyState
 	implements SealedEntityReferenceProxy {
-	@Serial private static final long serialVersionUID = 729164827539401783L;
+	@Serial private static final long serialVersionUID = -5500682675941081034L;
 	/**
 	 * Supplier of the wrapped entity primary key that might be assigned later when {@link SealedEntityProxy} is persisted.
 	 */
 	@Nonnull private final Supplier<Integer> entityPrimaryKeySupplier;
-	/**
-	 * Optional reference to the {@link ReferenceBuilder} that is created on demand by calling mutation method on
-	 * internally wrapped entity {@link #getReference()}.
-	 */
-	@Nullable protected ReferenceBuilder referenceBuilder;
-	/**
-	 * Wrapped sealed entity reference.
-	 */
+	/** Initial reference used for proxy equality. */
 	@Nonnull private final ReferenceContract reference;
+	/** Editing state backing this contract. */
+	@Nonnull private ReferenceEditingState editingState;
 	/**
 	 * Proxy class of the main entity class this reference proxy belongs to.
 	 */
@@ -86,9 +90,6 @@ public class SealedEntityReferenceProxyState
 	 * Map of attribute types for the reference shared for all references of the same type.
 	 */
 	@Nonnull private final Map<String, AttributeSchemaContract> attributeTypes;
-
-	/** Outcome of the session that made the last write, null when nothing was stored in a transaction. */
-	@Nullable private transient EditorWriteOutcome writeOutcome;
 
 	public SealedEntityReferenceProxyState(
 		@Nonnull EntityContract entity,
@@ -107,7 +108,121 @@ public class SealedEntityReferenceProxyState
 		this.entityProxyClass = entityProxyClass;
 		this.entityPrimaryKeySupplier = entityPrimaryKeySupplier;
 		this.reference = reference;
+		this.editingState = new ReferenceEditingState(reference);
 		this.attributeTypes = attributeTypes;
+	}
+
+	/**
+	 * Returns the editing state used by this contract.
+	 *
+	 * @return the editing state
+	 */
+	@Nonnull
+	ReferenceEditingState editingState() {
+		return this.editingState;
+	}
+
+	/**
+	 * Binds this contract to the owner's editing state and applies any changes it made separately.
+	 *
+	 * @param ownerState the editing state of the owner
+	 * @param reset whether the owner is replacing the reference content
+	 */
+	void useEditingState(@Nonnull ReferenceEditingState ownerState, boolean reset) {
+		if (this.editingState != ownerState) {
+			final ReferenceBuilder separate = getReferenceBuilderForUpsert().orElse(null);
+			this.editingState = ownerState;
+			if (!reset && separate != null && separate.hasChanges()) {
+				applyReferenceChanges(separate, getReferenceBuilder());
+			}
+		}
+	}
+
+	/**
+	 * Keeps pending edits under the key assigned by a write that omitted them.
+	 *
+	 * @param key the assigned key
+	 */
+	void rekeyReference(@Nonnull ReferenceKey key) {
+		final ReferenceBuilder pending = this.editingState.builder;
+		this.editingState.reference = SealedEntityProxyState.withAssignedReferenceKey(
+			this.editingState.reference, key, getEntitySchema()
+		);
+		if (pending != null) {
+			this.editingState.builder = null;
+			applyReferenceChanges(pending, getReferenceBuilder());
+		}
+	}
+
+	/**
+	 * Applies the pending changes of one reference builder to another.
+	 *
+	 * @param source the builder with the pending changes
+	 * @param target the builder that receives the changes
+	 */
+	static void applyReferenceChanges(@Nonnull ReferenceBuilder source, @Nonnull ReferenceBuilder target) {
+		source.buildChangeSet().forEach(mutation -> {
+			if (mutation instanceof ReferenceAttributeMutation attribute) {
+				final AttributeKey key = attribute.getAttributeMutation().getAttributeKey();
+				final Serializable value = source.getAttributeValue(key).filter(AttributeValue::exists)
+					.map(AttributeValue::valueOrThrowException).orElse(null);
+				if (key.localized()) {
+					target.setAttribute(key.attributeName(), key.localeOrThrowException(), value);
+				} else {
+					target.setAttribute(key.attributeName(), value);
+				}
+			} else if (mutation instanceof SetReferenceGroupMutation) {
+				source.getGroup().ifPresent(group -> target.setGroup(group.getType(), group.getPrimaryKey()));
+			} else if (mutation instanceof RemoveReferenceGroupMutation && target.getGroup().isPresent()) {
+				target.removeGroup();
+			}
+		});
+	}
+
+	/**
+	 * Captures a reference's values and fetched bodies independently of its builder. The copy still reports attributes
+	 * that were neither fetched nor written.
+	 *
+	 * @param reference the reference to capture
+	 * @return an immutable reference or a view of it with the fetched bodies
+	 */
+	@Nonnull
+	public static ReferenceContract copyReference(@Nonnull ReferenceContract reference) {
+		if (reference instanceof ExistingReferenceBuilder builder) {
+			final ReferenceContract built = builder.build();
+			if (built == builder.getBaseReference()) {
+				return built;
+			}
+			return new ReferenceDecorator(
+				built, builder.getReferencedEntity().orElse(null), builder.getGroupEntity().orElse(null),
+				getAttributePredicate(builder)
+			);
+		}
+		if (reference instanceof ReferenceBuilder builder) {
+			return builder.build();
+		}
+		return reference;
+	}
+
+	/**
+	 * Returns the predicate accepting the attributes that were fetched with the edited reference or written since.
+	 *
+	 * @param builder the editor of the reference
+	 * @return the predicate of the known attributes
+	 */
+	@Nonnull
+	private static ReferenceAttributeValueSerializablePredicate getAttributePredicate(
+		@Nonnull ExistingReferenceBuilder builder
+	) {
+		if (builder.getBaseReference() instanceof ReferenceDecorator fetched) {
+			return fetched.getAttributePredicate().including(
+				builder.buildChangeSet()
+					.filter(ReferenceAttributeMutation.class::isInstance)
+					.map(it -> ((ReferenceAttributeMutation) it).getAttributeMutation().getAttributeKey())
+					.toList()
+			);
+		}
+		return ReferenceContractSerializablePredicate.DEFAULT_INSTANCE.getAllAttributePredicate();
 	}
 
 	@Nonnull
@@ -122,73 +237,105 @@ public class SealedEntityReferenceProxyState
 	 */
 	@Nonnull
 	public ReferenceSchemaContract getReferenceSchema() {
-		return this.reference.getReferenceSchemaOrThrow();
+		return getReference().getReferenceSchemaOrThrow();
 	}
 
 	@Nonnull
 	public ReferenceBuilder getReferenceBuilderWithMutations(@Nonnull Collection<LocalMutation<?, ?>> mutations) {
-		Assert.isPremiseValid(this.referenceBuilder == null, "Entity builder already created!");
-		if (this.reference instanceof ReferenceBuilder theBuilder) {
-			this.referenceBuilder = theBuilder;
-		} else {
-			this.referenceBuilder = new ExistingReferenceBuilder(
-				this.reference, getEntitySchema(), mutations, this.attributeTypes
+		if (this.editingState.builder == null && !(this.editingState.reference instanceof ReferenceBuilder)) {
+			this.editingState.builder = new ExistingReferenceBuilder(
+				this.editingState.reference, getEntitySchema(), mutations, this.attributeTypes
 			);
+		} else {
+			final ReferenceBuilder builder = getReferenceBuilder();
+			for (final LocalMutation<?, ?> mutation : mutations) {
+				if (mutation instanceof ReferenceAttributeMutation attribute) {
+					builder.mutateAttribute(attribute.getAttributeMutation());
+				} else if (mutation instanceof SetReferenceGroupMutation group) {
+					builder.setGroup(group.getGroupType(), group.getGroupPrimaryKey());
+				} else if (mutation instanceof RemoveReferenceGroupMutation) {
+					builder.removeGroup();
+				} else {
+					throw new EvitaInvalidUsageException("Unsupported mutation type: " + mutation.getClass().getName());
+				}
+			}
 		}
-		return this.referenceBuilder;
+		return this.editingState.builder;
 	}
 
 	@Override
 	@Nonnull
 	public ReferenceBuilder getReferenceBuilder() {
-		if (this.referenceBuilder == null) {
-			if (this.reference instanceof ReferenceBuilder theBuilder) {
-				this.referenceBuilder = theBuilder;
+		if (this.editingState.builder == null) {
+			if (this.editingState.reference instanceof ReferenceBuilder theBuilder) {
+				this.editingState.builder = theBuilder;
 			} else {
-				this.referenceBuilder = new ExistingReferenceBuilder(
-					this.reference, getEntitySchema(), this.attributeTypes
+				this.editingState.builder = new ExistingReferenceBuilder(
+					this.editingState.reference, getEntitySchema(), this.attributeTypes
 				);
 			}
 		}
-		return this.referenceBuilder;
+		return this.editingState.builder;
 	}
 
 	@Override
 	public void notifyBuilderUpserted(
 		@Nonnull EntityReferenceContract entityReference, @Nullable EditorWriteOutcome outcome
 	) {
-		if (this.referenceBuilder != null) {
-			// a write that carried no change of this reference says nothing about its earlier changes
-			if (this.referenceBuilder.hasChanges()) {
-				this.writeOutcome = outcome;
+		notifyBuilderUpserted(entityReference, outcome, true);
+	}
+
+	/**
+	 * Rebases the editor on the written reference.
+	 *
+	 * @param entityReference the written owner with any assigned keys
+	 * @param outcome the outcome of the write
+	 * @param standalone whether the owner still holds the editor's earlier contributions
+	 */
+	void notifyBuilderUpserted(
+		@Nonnull EntityReferenceContract entityReference, @Nullable EditorWriteOutcome outcome, boolean standalone
+	) {
+		final ReferenceBuilder builder = this.editingState.builder;
+		final ReferenceKey original = getReference().getReferenceKey();
+		final ReferenceKey assigned = entityReference instanceof EntityReferenceWithAssignedPrimaryKeys keys ?
+			keys.findReferenceKeysWithReassignedPrimaryKey(original) : null;
+		if (assigned != null) {
+			rekeyPendingReferenceGroup(original, assigned);
+		}
+		if (builder != null) {
+			if (builder.hasChanges()) {
+				this.editingState.writeOutcome = outcome;
 			}
-			final ReferenceKey reassignedReferenceKey =
-				entityReference instanceof EntityReferenceWithAssignedPrimaryKeys erwapk ?
-					erwapk.findReferenceKeysWithReassignedPrimaryKey(this.referenceBuilder.getReferenceKey()) : null;
-			if (reassignedReferenceKey == null) {
-				this.referenceBuilder = new ExistingReferenceBuilder(
-					this.referenceBuilder.build(), getEntitySchema(), this.attributeTypes
-				);
+			final ReferenceContract reference = SealedEntityProxyState.withAssignedReferenceKey(
+				copyReference(builder), assigned == null ? original : assigned, getEntitySchema()
+			);
+			this.editingState.reference = reference;
+			if (
+				standalone && original.isKnownInternalPrimaryKey() &&
+					builder instanceof ExistingReferenceBuilder existing
+			) {
+				this.editingState.builder = existing.reopen(reference);
 			} else {
-				rekeyPendingReferenceGroup(this.referenceBuilder.getReferenceKey(), reassignedReferenceKey);
-				this.referenceBuilder = new ExistingReferenceBuilder(
-					reassignedReferenceKey, this.referenceBuilder.build(), getEntitySchema(), this.attributeTypes
+				this.editingState.builder = new ExistingReferenceBuilder(
+					reference, getEntitySchema(), this.attributeTypes
 				);
 			}
+		} else if (assigned != null) {
+			rekeyReference(assigned);
 		}
 	}
 
 	@Nonnull
 	@Override
 	public Optional<ReferenceBuilder> getReferenceBuilderIfPresent() {
-		return ofNullable(this.referenceBuilder);
+		return ofNullable(this.editingState.builder);
 	}
 
 	@Nonnull
 	@Override
 	public Optional<ReferenceBuilder> getReferenceBuilderForUpsert() {
-		if (this.writeOutcome != null) {
-			this.writeOutcome.checkReusable();
+		if (this.editingState.writeOutcome != null) {
+			this.editingState.writeOutcome.checkReusable();
 		}
 		return getReferenceBuilderIfPresent();
 	}
@@ -196,8 +343,7 @@ public class SealedEntityReferenceProxyState
 	@Override
 	@Nonnull
 	public ReferenceContract getReference() {
-		return this.referenceBuilder == null ?
-			this.reference : this.referenceBuilder;
+		return this.editingState.currentReference();
 	}
 
 	/**
@@ -234,7 +380,7 @@ public class SealedEntityReferenceProxyState
 
 	@Override
 	public String toString() {
-		return this.reference instanceof ReferenceBuilder rb ?
-			rb.build().toString() : this.reference.toString();
+		return this.editingState.reference instanceof ReferenceBuilder rb ?
+			rb.build().toString() : this.editingState.reference.toString();
 	}
 }

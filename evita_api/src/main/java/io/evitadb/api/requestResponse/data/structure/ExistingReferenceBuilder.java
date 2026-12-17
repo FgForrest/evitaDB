@@ -137,6 +137,22 @@ public class ExistingReferenceBuilder implements ReferenceBuilder, Serializable 
 	}
 
 	/**
+	 * Opens the written reference while retaining the contributions to the owner's pending changes.
+	 *
+	 * @param written the reference as written
+	 * @return an editor of the written reference
+	 */
+	@Nonnull
+	public ExistingReferenceBuilder reopen(@Nonnull ReferenceContract written) {
+		final ExistingReferenceBuilder reopened = new ExistingReferenceBuilder(
+			written, this.entitySchema, this.attributesBuilder.attributeTypes
+		);
+		reopened.contributedMutations = this.contributedMutations;
+		reopened.contributedTo = this.contributedTo;
+		return reopened;
+	}
+
+	/**
 	 * Creates a builder for an existing reference without any pre-applied mutations.
 	 *
 	 * The provided `attributeTypes` may speed up schema resolution of attributes for this

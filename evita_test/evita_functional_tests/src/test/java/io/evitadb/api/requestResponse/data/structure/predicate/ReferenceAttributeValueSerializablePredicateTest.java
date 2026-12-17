@@ -32,11 +32,14 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import org.junit.jupiter.api.Tag;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.test.TestTags.CONTRACT;
@@ -497,6 +500,60 @@ class ReferenceAttributeValueSerializablePredicateTest {
 			);
 
 			assertTrue(predicate.test(value));
+		}
+	}
+
+	@Nested
+	@DisplayName("Attributes written after the fetch")
+	class WrittenAttributesTest {
+
+		@Test
+		@DisplayName("accepts a written attribute and still refuses the others")
+		void shouldAcceptWrittenAttribute() {
+			final ReferenceAttributeValueSerializablePredicate predicate =
+				new ReferenceAttributeValueSerializablePredicate(
+					null, null, new AttributeRequest(Set.of("fetched"), true)
+				).including(List.of(new AttributeKey("written")));
+
+			assertTrue(predicate.wasFetched("fetched"));
+			assertTrue(predicate.wasFetched("written"));
+			assertFalse(predicate.wasFetched("other"));
+		}
+
+		@Test
+		@DisplayName("accepts only the written attribute when none was fetched")
+		void shouldAcceptOnlyWrittenAttributeWhenNoneWasFetched() {
+			final ReferenceAttributeValueSerializablePredicate predicate =
+				new ReferenceAttributeValueSerializablePredicate(null, null, AttributeRequest.EMPTY)
+					.including(List.of(new AttributeKey("written")));
+
+			assertTrue(predicate.wasFetched("written"));
+			assertFalse(predicate.wasFetched("other"));
+		}
+
+		@Test
+		@DisplayName("keeps the resolved locale when a value in another locale is written")
+		void shouldKeepResolvedLocale() {
+			final ReferenceAttributeValueSerializablePredicate predicate =
+				new ReferenceAttributeValueSerializablePredicate(null, Set.of(Locale.ENGLISH), AttributeRequest.ALL)
+					.including(List.of(new AttributeKey("written", Locale.FRENCH)));
+
+			assertEquals(Locale.ENGLISH, predicate.getLocale());
+			assertTrue(predicate.wasFetched("written", Locale.ENGLISH));
+			assertTrue(predicate.wasFetched("written", Locale.FRENCH));
+			assertFalse(predicate.wasFetched("written", Locale.GERMAN));
+			assertTrue(
+				predicate.test(new AttributeValue(1, new AttributeKey("written", Locale.FRENCH), "value", false))
+			);
+		}
+
+		@Test
+		@DisplayName("stays the same when the written attribute was fetched")
+		void shouldStaySameWhenWrittenAttributeWasFetched() {
+			final ReferenceAttributeValueSerializablePredicate predicate =
+				new ReferenceAttributeValueSerializablePredicate(null, Collections.emptySet(), AttributeRequest.ALL);
+
+			assertSame(predicate, predicate.including(List.of(new AttributeKey("written", Locale.FRENCH))));
 		}
 	}
 }
