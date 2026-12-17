@@ -814,6 +814,70 @@ class EvitaClientEmbeddedParityTest implements EvitaTestSupport {
 		}
 
 		/**
+		 * The session was opened before the other one stored its entity, and the two changes do not conflict.
+		 *
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to it
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("should define a collection after another session has stored an entity")
+		void shouldDefineCollectionWhenAnotherSessionHasStoredEntity(
+			@Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient
+		) {
+			assertSameBehaviour(evitaServer, evitaClient, (evita, catalogName) -> {
+				final EvitaSessionContract older = evita.createReadWriteSession(catalogName);
+				evita.updateCatalog(catalogName, session -> {
+					session.createNewEntity(ENTITY_PARAMETER, 2).upsertVia(session);
+				});
+
+				older.defineEntitySchema("Store")
+					.withoutGeneratedPrimaryKey()
+					.withAttribute(ATTRIBUTE_CODE, String.class, AttributeSchemaEditor::nullable)
+					.updateVia(older);
+				assertTrue(
+					older.getEntitySchemaOrThrowException("Store").getAttribute(ATTRIBUTE_CODE).isPresent()
+				);
+				older.createNewEntity("Store", 1).setAttribute(ATTRIBUTE_CODE, "prague").upsertVia(older);
+				older.close();
+
+				assertTrue(isStored(evita, catalogName, "Store", 1));
+				assertTrue(isStored(evita, catalogName, ENTITY_PARAMETER, 2));
+			});
+		}
+
+		/**
+		 * Both sessions change the schema of the same collection, so only the first commit may succeed.
+		 *
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to it
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("should refuse the later commit of two sessions that changed the same collection schema")
+		void shouldRefuseLaterCommitWhenTwoSessionsChangedSameCollectionSchema(
+			@Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient
+		) {
+			assertSameBehaviour(evitaServer, evitaClient, (evita, catalogName) -> {
+				final EvitaSessionContract older = evita.createReadWriteSession(catalogName);
+				evita.updateCatalog(catalogName, session -> {
+					session.getEntitySchemaOrThrowException(ENTITY_PARAMETER).openForWrite()
+						.withAttribute("first", String.class, AttributeSchemaEditor::nullable).updateVia(session);
+				});
+
+				older.getEntitySchemaOrThrowException(ENTITY_PARAMETER).openForWrite()
+					.withAttribute("second", String.class, AttributeSchemaEditor::nullable).updateVia(older);
+				assertThrows(RuntimeException.class, older::close);
+
+				evita.queryCatalog(catalogName, session -> {
+					final SealedEntitySchema schema = session.getEntitySchemaOrThrowException(ENTITY_PARAMETER);
+					assertTrue(schema.getAttribute("first").isPresent());
+					assertTrue(schema.getAttribute("second").isEmpty());
+				});
+			});
+		}
+
+		/**
 		 * A rolled back schema change is absent from the schema seen by a new session.
 		 *
 		 * @param evitaServer the running server
