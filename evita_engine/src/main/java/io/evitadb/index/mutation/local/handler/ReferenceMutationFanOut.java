@@ -24,6 +24,7 @@
 package io.evitadb.index.mutation.local.handler;
 
 import io.evitadb.api.requestResponse.data.ReferenceContract;
+import io.evitadb.api.requestResponse.data.mutation.reference.ComparableReferenceKey;
 import io.evitadb.api.requestResponse.data.mutation.reference.InsertReferenceMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceAttributeMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
@@ -89,21 +90,22 @@ final class ReferenceMutationFanOut {
 				indexForRemoval,
 				indexForUpsert
 			);
-		// avoid indexing the referenced index that got updated by updateReferences method
-		final Predicate<ReferenceContract> crossRefPredicate =
-			referenceContract -> !referenceKey.equalsInGeneral(referenceContract.getReferenceKey());
+		// updateReferences handled the mutated row's own partition. Other representative partitions carry its
+		// target's facet as well, but this fan-out has no facet write for a reference attribute mutation.
+		final boolean fanOutToSameTarget = referenceSchema.getCardinality().allowsDuplicates() &&
+			referenceSchema.isFacetedInScope(executor.getScope()) && !(mutation instanceof ReferenceAttributeMutation);
+		final Predicate<ReferenceContract> crossRefPredicate = fanOutToSameTarget ?
+			row -> !ComparableReferenceKey.isEquivalent(referenceKey, row.getReferenceKey()) :
+			row -> !referenceKey.equalsInGeneral(row.getReferenceKey());
 		final boolean presenceExpected = !(mutation instanceof InsertReferenceMutation);
-		// per-reference: facet add/remove is keyed by the individual reference key, so when N
-		// references share a single shared RGEI, each reference must still process its own facet
-		// bookkeeping for its own reference key (the consumer is a no-op for ReferenceAttributeMutation,
-		// and the other branches use the iterating reference's data, not entity-level state).
 		executor.fanOutPerReference(
 			ReferenceIndexType.FOR_FILTERING_AND_PARTITIONING,
 			crossRefConsumer, crossRefPredicate, presenceExpected,
 			ReferenceIndexMutator.IterationPath.BOTH,
 			// a facet or a facet group enters the other partitions; the attribute change writes nothing into them
 			mutation instanceof InsertReferenceMutation || mutation instanceof SetReferenceGroupMutation ?
-				PartitionWriteKind.ADDING : PartitionWriteKind.REMOVING
+				PartitionWriteKind.ADDING : PartitionWriteKind.REMOVING,
+			fanOutToSameTarget ? referenceKey : null
 		);
 		// defer re-evaluation to after storage write so expression reads updated reference attributes
 		if (executor.hasFacetExpressionTriggers() && mutation instanceof ReferenceAttributeMutation ram) {
