@@ -1010,6 +1010,18 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	}
 
 	/**
+	 * Tells whether {@link #recordRequestedCapability} would record anything in this context. A caller that walks a
+	 * list of elements only to record them asks first, so a query with usage statistics off, or an internal or
+	 * diagnostic plan, does not pay for the walk. Check mode records like any other plan, so this does not depend on
+	 * it.
+	 *
+	 * @return true when requests made in this context reach the usage registries
+	 */
+	public boolean isRecordingRequestedCapabilities() {
+		return this.recordingRequestedCapabilities && this.catalog.isUsageStatisticsTracked();
+	}
+
+	/**
 	 * Records that this query asked for one capability of one schema element - `filterable()` on `ean`, `sortable()` on
 	 * a compound, and so on - at the moment a translator was handed the schema it needs to build its part of the plan.
 	 *
@@ -1040,7 +1052,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @param owner         the entity schema declaring the element, as the caller resolved it - the request is counted
 	 *                      on the registry of its collection
 	 * @param containerName name of the reference declaring the element, or NULL when the entity declares it directly
-	 * @param elementKind   whether the element is an attribute or a sortable attribute compound
+	 * @param elementKind   kind of schema element that carries the flag
 	 * @param elementName   name of the element, canonical as the schema spells it
 	 * @param capability    the flag the query needed
 	 * @param scope         the scope whose indexes maintain it
@@ -1057,7 +1069,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		// N times per logical query and each run would otherwise allocate a `SchemaCapabilityKey` and hash it into the
 		// registry. That is the per-query cost `server.usageStatisticsTracking: false` exists to remove - and the cost
 		// an internal evaluation of a write must not pay at all, since it is no query
-		if (!this.recordingRequestedCapabilities || !this.catalog.isUsageStatisticsTracked()) {
+		if (!isRecordingRequestedCapabilities()) {
 			return;
 		}
 		final String ownerType = owner.getName();

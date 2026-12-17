@@ -1064,15 +1064,14 @@ message GrpcSchemaCapabilityUsage {
   // `SCHEMA_ELEMENT_KIND_ATTRIBUTE` and an unset `containerName`: a catalog schema declares no references and no
   // compounds.
   google.protobuf.StringValue entityType = 1;
-  // What kind of schema element this row describes - the only thing telling an attribute apart from a sortable
-  // compound carrying the same name in the same container.
+  // Kind of schema element, distinguishing attributes, sortable compounds and associated data that share a name.
   GrpcSchemaElementKind elementKind = 2;
   // Name of the reference the element is declared on. Unset when the entity - or the catalog - declares it directly,
   // rather than naming an unnamed reference. Attribute names are unique within their owner and not across owners, so
   // `priority` on the entity and `priority` on the `categories` reference are routinely both present and are different
   // elements.
   google.protobuf.StringValue containerName = 3;
-  // Name of the attribute or sortable compound itself.
+  // Name of the schema element.
   string elementName = 4;
   // Which of the element's flags this row counts.
   GrpcSchemaCapability capability = 5;
@@ -1089,6 +1088,10 @@ message GrpcSchemaCapabilityUsage {
   // "physical maintenance operations" - and `GrpcBrowsedIndex.updateCount` is where it is visible. Like the per-index
   // counters this measures work performed, including work a later rollback undoes, because the maintenance was paid
   // either way.
+  //
+  // For `SCHEMA_CAPABILITY_SEARCHABLE` a mutation counts when it changes the value the fulltext index holds for the
+  // field - its first value, a changed value, its removal, or an entity holding a value entering or leaving the
+  // scope. Writing the very value the entity already holds does not count.
   int64 updatedCount = 8;
   // When the last query asking for this capability was planned. Unset when none has since the catalog was loaded -
   // which is a statement about the observation window rather than about the capability's whole life.

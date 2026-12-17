@@ -1154,8 +1154,8 @@ enum GrpcAttributeIndexType {
 // What kind of schema element one schema-capability usage row describes. Deliberately not split by owner - an entity
 // attribute and a reference attribute are the same kind of thing declared in two places, and
 // `GrpcSchemaCapabilityUsage.containerName` already says which place. What this separates is the things that would
-// otherwise be indistinguishable: an attribute and a sortable compound may carry the same name in the same container,
-// and a reference is both a container of elements and an element in its own right.
+// otherwise be indistinguishable: an attribute, a sortable compound and associated data may share a name.
+// A reference is both a container of elements and an element in its own right.
 enum GrpcSchemaElementKind {
 
   // Default value, never sent by the server. Every reported row carries an explicit kind.
@@ -1172,6 +1172,8 @@ enum GrpcSchemaElementKind {
   // The entity itself - the element carrying `withHierarchy()` and `withPrice()`. Both are declared on the entity
   // schema rather than on anything inside it, so `containerName` is empty and `elementName` repeats the entity type.
   SCHEMA_ELEMENT_KIND_ENTITY = 4;
+  // An associated data item declared directly on the entity.
+  SCHEMA_ELEMENT_KIND_ASSOCIATED_DATA = 5;
 
 }
 
@@ -1186,9 +1188,9 @@ enum GrpcSchemaElementKind {
 // `GrpcSchemaCapabilityUsage`.
 //
 // The values span every schema flag whose maintenance a physical index pays for, and which of them a row can carry is
-// fixed by its `GrpcSchemaElementKind`: an attribute has three, a sortable compound exactly one, a reference three of
-// its own, and the entity two. Nothing outside that set is reported, because a flag no index maintains costs nothing
-// to keep and is therefore not a thing an operator would act on.
+// fixed by its `GrpcSchemaElementKind`. An attribute can carry five, a sortable compound carries `SORTABLE`, and
+// associated data carries `SEARCHABLE`. A reference has three of its own, and the entity has two. A flag no index
+// maintains costs nothing to keep and is therefore not reported.
 enum GrpcSchemaCapability {
 
   // Default value, never sent by the server. Every reported row carries an explicit capability.
@@ -1230,6 +1232,11 @@ enum GrpcSchemaCapability {
   // `attributeContains` or `attributeEndsWith`, which is exactly the reading that justifies dropping the capability
   // while keeping the attribute filterable.
   SCHEMA_CAPABILITY_SUBSTRING_ACCELERATED = 9;
+  // The field participates in fulltext search - `searchable()` in a scope, and the collection's fulltext index it
+  // costs. Carried by a `SCHEMA_ELEMENT_KIND_ATTRIBUTE` row, of the entity or of one of its references, and by a
+  // `SCHEMA_ELEMENT_KIND_ASSOCIATED_DATA` row. Never carried by a catalog-owned row (unset `entityType`), because
+  // fulltext indexes belong to entity collections.
+  SCHEMA_CAPABILITY_SEARCHABLE = 10;
 
 }
 

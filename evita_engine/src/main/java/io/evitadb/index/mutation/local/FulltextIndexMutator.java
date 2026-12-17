@@ -159,12 +159,20 @@ public interface FulltextIndexMutator {
 				"Attribute `" + attributeName + "` is not defined in the schema of `" + executor.getEntityType() + "`!"
 			));
 		final FulltextFieldKey fieldKey = FulltextFieldKey.attribute(attributeName);
-		if (!attributeSchema.isSearchableInScope(globalIndex.getIndexKey().scope())) {
+		final Scope scope = globalIndex.getIndexKey().scope();
+		if (!attributeSchema.isSearchableInScope(scope)) {
 			retireField(globalIndex, locale, fieldKey);
 			return;
 		}
 
 		final AttributeValue existingValue = existingValueSupplier.getAttributeValue(attributeKey).orElse(null);
+		final Serializable upserted = mutation instanceof UpsertAttributeMutation upsertMutation ?
+			toSchemaType(upsertMutation.getAttributeValue(), attributeSchema) : null;
+		final Serializable existing = existingValue != null && existingValue.exists() ? existingValue.value() : null;
+		// the comparison only feeds the usage statistics, so it is skipped when they are not tracked
+		if (executor.isUsageStatisticsTracking() && !Objects.deepEquals(existing, upserted)) {
+			executor.reportSearchableFieldTouched(fieldKey, scope);
+		}
 		if (existingValue != null && existingValue.value() != null) {
 			removeValue(
 				executor, globalIndex, locale, fieldKey,
@@ -172,11 +180,11 @@ public interface FulltextIndexMutator {
 				distinctValues(existingValue.value())
 			);
 		}
-		if (mutation instanceof UpsertAttributeMutation upsertMutation) {
+		if (upserted != null) {
 			addValue(
 				executor, globalIndex, locale, fieldKey,
 				executor.getPrimaryKeyToIndex(IndexType.ENTITY_INDEX, Target.NEW),
-				distinctValues(toSchemaType(upsertMutation.getAttributeValue(), attributeSchema))
+				distinctValues(upserted)
 			);
 		}
 	}
@@ -217,7 +225,8 @@ public interface FulltextIndexMutator {
 					executor.getEntityType() + "`!"
 			));
 		final FulltextFieldKey fieldKey = FulltextFieldKey.associatedData(associatedDataName);
-		if (!associatedDataSchema.isSearchableInScope(globalIndex.getIndexKey().scope())) {
+		final Scope scope = globalIndex.getIndexKey().scope();
+		if (!associatedDataSchema.isSearchableInScope(scope)) {
 			retireField(globalIndex, locale, fieldKey);
 			return;
 		}
@@ -226,13 +235,17 @@ public interface FulltextIndexMutator {
 		final Serializable existing = existingValue != null && existingValue.exists() ? existingValue.value() : null;
 		final Serializable upserted = mutation instanceof UpsertAssociatedDataMutation upsertMutation ?
 			upsertMutation.getAssociatedDataValue() : null;
-		if (existing != null && Objects.deepEquals(existing, upserted) &&
+		final boolean changed = !Objects.deepEquals(existing, upserted);
+		if (!changed && existing != null &&
 			isIndexedInCurrentField(
 				executor, globalIndex, locale, fieldKey,
 				executor.getPrimaryKeyToIndex(IndexType.ENTITY_INDEX, Target.EXISTING)
 			)) {
 			// the very value is written again - its text is indexed already
 			return;
+		}
+		if (changed) {
+			executor.reportSearchableFieldTouched(fieldKey, scope);
 		}
 		final String entityType = executor.getEntityType();
 		final Expression textExpression = resolveTextExpression(globalIndex, locale, fieldKey, associatedDataSchema);
@@ -286,7 +299,7 @@ public interface FulltextIndexMutator {
 		} else if (mutation instanceof InsertReferenceMutation insertMutation) {
 			reconcileReferenceRows(executor, globalIndex,
 				executor.getReferencesStoragePart().getReferencesAsCollection(),
-				insertMutation.getReferenceKey(), 1);
+				insertMutation.getReferenceKey(), null);
 		} else if (mutation instanceof RemoveReferenceMutation removeMutation) {
 			executeReferenceRemoval(executor, globalIndex, removeMutation.getReferenceKey());
 		}
@@ -306,11 +319,14 @@ public interface FulltextIndexMutator {
 		@Nonnull Entity entity
 	) {
 		final int primaryKey = entity.getPrimaryKeyOrThrowException();
+		final Scope scope = globalIndex.getIndexKey().scope();
 		reconcileEntityReferences(executor, globalIndex, entity, false);
 		forEachSearchableValue(
 			executor.getEntitySchema(), globalIndex, entity,
-			(fieldKey, locale, values, textExpression) -> removeValue(executor, globalIndex, locale, fieldKey,
-				primaryKey, values)
+			(fieldKey, locale, values, textExpression) -> {
+				executor.reportSearchableFieldTouched(fieldKey, scope);
+				removeValue(executor, globalIndex, locale, fieldKey, primaryKey, values);
+			}
 		);
 	}
 
@@ -328,12 +344,14 @@ public interface FulltextIndexMutator {
 		@Nonnull Entity entity
 	) {
 		final int primaryKey = entity.getPrimaryKeyOrThrowException();
+		final Scope scope = globalIndex.getIndexKey().scope();
 		reconcileEntityReferences(executor, globalIndex, entity, true);
 		forEachSearchableValue(
 			executor.getEntitySchema(), globalIndex, entity,
-			(fieldKey, locale, values, textExpression) -> addValue(
-				executor, globalIndex, locale, fieldKey, primaryKey, values, textExpression
-			)
+			(fieldKey, locale, values, textExpression) -> {
+				executor.reportSearchableFieldTouched(fieldKey, scope);
+				addValue(executor, globalIndex, locale, fieldKey, primaryKey, values, textExpression);
+			}
 		);
 	}
 
@@ -386,7 +404,8 @@ public interface FulltextIndexMutator {
 			.getAttribute(attributeName)
 			.orElse(null);
 		final FulltextFieldKey fieldKey = FulltextFieldKey.referenceAttribute(referenceName, attributeName);
-		if (attributeSchema == null || !attributeSchema.isSearchableInScope(globalIndex.getIndexKey().scope())) {
+		final Scope scope = globalIndex.getIndexKey().scope();
+		if (attributeSchema == null || !attributeSchema.isSearchableInScope(scope)) {
 			retireField(globalIndex, locale, fieldKey);
 			return;
 		}
@@ -395,6 +414,16 @@ public interface FulltextIndexMutator {
 			executor.getReferencesStoragePart().getReferencesAsCollection();
 		final Serializable newValue = attributeMutation instanceof UpsertAttributeMutation upsertMutation ?
 			toSchemaType(upsertMutation.getAttributeValue(), attributeSchema) : null;
+		// the union may stay the same while this row's value changes, because another row can supply the same text, so
+		// the usage report compares the row's own stored value with the new one rather than the union before and after
+		if (executor.isUsageStatisticsTracking()) {
+			final ReferenceContract reference =
+				executor.getReferencesStoragePart().findReference(referenceKey).orElse(null);
+			final Serializable stored = reference == null ? null : storedAttributeValue(reference, attributeKey);
+			if (!Objects.deepEquals(stored, newValue)) {
+				executor.reportSearchableFieldTouched(fieldKey, scope);
+			}
+		}
 		reconcileReferenceField(executor, globalIndex, locale, fieldKey,
 			collectRows(references, referenceName, attributeKey, null, null, 0),
 			collectRows(references, referenceName, attributeKey, referenceKey, newValue, 0), true);
@@ -435,7 +464,7 @@ public interface FulltextIndexMutator {
 			return;
 		}
 
-		reconcileReferenceRows(executor, globalIndex, references, referenceKey, -1);
+		reconcileReferenceRows(executor, globalIndex, references, referenceKey, removedReference);
 	}
 
 	/**
@@ -444,19 +473,25 @@ public interface FulltextIndexMutator {
 	 * @param globalIndex current scope index, acquired through the executor
 	 * @param references live pre-storage image
 	 * @param changedRow exact changed row identity
-	 * @param rowChange one for insertion, minus one for removal
+	 * @param removedReference pre-storage image of the removed row, or null when inserting
 	 */
 	private static void reconcileReferenceRows(
 		@Nonnull EntityIndexLocalMutationExecutor executor, @Nonnull GlobalEntityIndex globalIndex,
-		@Nonnull Collection<ReferenceContract> references, @Nonnull ReferenceKey changedRow, int rowChange
+		@Nonnull Collection<ReferenceContract> references, @Nonnull ReferenceKey changedRow,
+		@Nullable ReferenceContract removedReference
 	) {
 		final String name = changedRow.referenceName();
+		final int rowChange = removedReference == null ? 1 : -1;
 		for (final UnionKey key : referenceFields(globalIndex, references, name)) {
 			if (!isReferenceFieldSearchable(executor, globalIndex, key)) {
 				continue;
 			}
 			final AttributeKey attribute = new AttributeKey(key.attributeName(), key.locale());
 			final FulltextFieldKey field = FulltextFieldKey.referenceAttribute(name, key.attributeName());
+			if (removedReference != null && executor.isUsageStatisticsTracking() &&
+				storedAttributeValue(removedReference, attribute) != null) {
+				executor.reportSearchableFieldTouched(field, globalIndex.getIndexKey().scope());
+			}
 			final List<RowValues> before = collectRows(references, name, attribute, null, null, 0);
 			final List<RowValues> after = collectRows(references, name, attribute, changedRow, null, rowChange);
 			reconcileReferenceField(executor, globalIndex, key.locale(), field, before, after, true);
@@ -611,14 +646,8 @@ public interface FulltextIndexMutator {
 			if (changed && rowChange == -1) {
 				removedRowFound = true;
 			} else {
-				Serializable stored = null;
-				for (final AttributeValue value : reference.getAttributeValues()) {
-					if (value.exists() && value.key().equals(attribute)) {
-						stored = value.value();
-						break;
-					}
-				}
-				final Serializable raw = changed && rowChange == 0 ? replacement : stored;
+				final Serializable raw = changed && rowChange == 0 ?
+					replacement : storedAttributeValue(reference, attribute);
 				result.add(new RowValues(reference.getReferencedPrimaryKey(),
 					raw == null ? Set.of() : distinctValues(raw)));
 			}
@@ -630,6 +659,25 @@ public interface FulltextIndexMutator {
 			result.add(new RowValues(Objects.requireNonNull(changedRow).primaryKey(), Set.of()));
 		}
 		return result;
+	}
+
+	/**
+	 * Reads a value from the stored reference row by its exact name and locale.
+	 *
+	 * @param reference live reference row from the pre-storage image
+	 * @param attribute key of the localized attribute
+	 * @return stored value, or null when the row has no live value under the key
+	 */
+	@Nullable
+	private static Serializable storedAttributeValue(
+		@Nonnull ReferenceContract reference, @Nonnull AttributeKey attribute
+	) {
+		for (final AttributeValue value : reference.getAttributeValues()) {
+			if (value.exists() && value.key().equals(attribute)) {
+				return value.value();
+			}
+		}
+		return null;
 	}
 
 	/**

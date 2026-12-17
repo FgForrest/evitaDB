@@ -55,6 +55,7 @@ import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.api.requestResponse.schema.ReferenceSearchMode;
 import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.StepToken;
+import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics.Capability;
 import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.exception.AttributeNotSearchableException;
 import io.evitadb.core.query.QueryPlanningContext;
@@ -106,6 +107,7 @@ import io.evitadb.index.fulltext.analysis.FulltextAnalyzer;
 import io.evitadb.index.fulltext.analysis.FulltextAnalyzerRegistry;
 import io.evitadb.index.fulltext.analysis.FulltextQueryVariant;
 import io.evitadb.index.fulltext.analysis.FulltextQueryVariants;
+import io.evitadb.index.usage.SchemaCapabilityKey;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 import net.openhft.hashing.LongHashFunction;
@@ -280,6 +282,17 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 				Assert.isTrue(entry.getValue().length > 0 || sources != null && !sources.get(entry.getKey()).isEmpty(),
 					() -> new EvitaInvalidUsageException("Selectors of `" + textMatches +
 						"` select no searchable place in scope `" + entry.getKey() + "`!"));
+			}
+		}
+		// Selection already identifies every requested field, even when check mode reads no index.
+		if (queryContext.isRecordingRequestedCapabilities()) {
+			for (final Map.Entry<Scope, FulltextFieldDefinition[]> entry : fieldsByScope.entrySet()) {
+				recordSearchableRequests(queryContext, entitySchema, entry.getKey(), entry.getValue());
+				if (sources != null) {
+					for (final SearchableSource source : sources.get(entry.getKey())) {
+						recordSearchableRequests(queryContext, source.schema(), source.scope(), source.fields());
+					}
+				}
 			}
 		}
 		// All selector validation precedes shortcuts, including locales with no indexed data.
@@ -459,6 +472,28 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		return filterByVisitor.applyOnIndexes(
 			entityIndex -> resolveFromIndex(entityIndex, formulasByScope)
 		);
+	}
+
+	/**
+	 * Records the fields selected by the schema, including those with no postings. The planning context applies
+	 * tracking settings and deduplicates fields shared by candidates, constraints and composition sources.
+	 *
+	 * @param context planning context accumulating requests for the logical query
+	 * @param owner collection schema declaring the fields
+	 * @param scope scope whose fulltext index supplies the fields
+	 * @param fields selected fields, which may be empty in this scope
+	 */
+	private static void recordSearchableRequests(
+		@Nonnull QueryPlanningContext context, @Nonnull EntitySchemaContract owner, @Nonnull Scope scope,
+		@Nonnull FulltextFieldDefinition[] fields
+	) {
+		for (final FulltextFieldDefinition field : fields) {
+			final FulltextFieldKey key = field.key();
+			context.recordRequestedCapability(
+				owner, key.referenceName(), SchemaCapabilityKey.elementKindOf(key), key.name(), Capability.SEARCHABLE,
+				scope
+			);
+		}
 	}
 
 	/**

@@ -2111,6 +2111,7 @@ public class EvitaEnumConverter {
 			case SCHEMA_ELEMENT_KIND_SORTABLE_COMPOUND -> ElementKind.SORTABLE_COMPOUND;
 			case SCHEMA_ELEMENT_KIND_REFERENCE -> ElementKind.REFERENCE;
 			case SCHEMA_ELEMENT_KIND_ENTITY -> ElementKind.ENTITY;
+			case SCHEMA_ELEMENT_KIND_ASSOCIATED_DATA -> ElementKind.ASSOCIATED_DATA;
 			case SCHEMA_ELEMENT_KIND_UNSPECIFIED, UNRECOGNIZED ->
 				throw new EvitaInvalidUsageException("Unrecognized schema element kind: " + grpcElementKind);
 		};
@@ -2129,6 +2130,7 @@ public class EvitaEnumConverter {
 			case SORTABLE_COMPOUND -> GrpcSchemaElementKind.SCHEMA_ELEMENT_KIND_SORTABLE_COMPOUND;
 			case REFERENCE -> GrpcSchemaElementKind.SCHEMA_ELEMENT_KIND_REFERENCE;
 			case ENTITY -> GrpcSchemaElementKind.SCHEMA_ELEMENT_KIND_ENTITY;
+			case ASSOCIATED_DATA -> GrpcSchemaElementKind.SCHEMA_ELEMENT_KIND_ASSOCIATED_DATA;
 		};
 	}
 
@@ -2154,6 +2156,7 @@ public class EvitaEnumConverter {
 			case SCHEMA_CAPABILITY_BUCKETED -> Capability.BUCKETED;
 			case SCHEMA_CAPABILITY_HIERARCHY_INDEXED -> Capability.HIERARCHICAL;
 			case SCHEMA_CAPABILITY_PRICE_INDEXED -> Capability.PRICED;
+			case SCHEMA_CAPABILITY_SEARCHABLE -> Capability.SEARCHABLE;
 			case SCHEMA_CAPABILITY_UNSPECIFIED, UNRECOGNIZED ->
 				throw new EvitaInvalidUsageException("Unrecognized schema capability: " + grpcCapability);
 		};
@@ -2177,6 +2180,7 @@ public class EvitaEnumConverter {
 			case BUCKETED -> GrpcSchemaCapability.SCHEMA_CAPABILITY_BUCKETED;
 			case HIERARCHICAL -> GrpcSchemaCapability.SCHEMA_CAPABILITY_HIERARCHY_INDEXED;
 			case PRICED -> GrpcSchemaCapability.SCHEMA_CAPABILITY_PRICE_INDEXED;
+			case SEARCHABLE -> GrpcSchemaCapability.SCHEMA_CAPABILITY_SEARCHABLE;
 		};
 	}
 	/**

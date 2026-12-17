@@ -85,6 +85,7 @@ import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.function.TriConsumer;
 import io.evitadb.index.*;
 import io.evitadb.index.analysis.AttributeNormalizationResolver;
+import io.evitadb.index.fulltext.FulltextFieldKey;
 import io.evitadb.index.fulltext.analysis.FulltextAnalyzerRegistry;
 import io.evitadb.index.mutation.ConsistencyCheckingLocalMutationExecutor;
 import io.evitadb.index.mutation.EntityIndexMutation;
@@ -1500,7 +1501,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
-	 * Reports that this entity mutation maintained the indexes an attribute's capabilities cost, in the given scope.
+	 * Reports that this entity mutation maintained an attribute's ordinary indexes in the given scope.
 	 *
 	 * Callers report **every** time they touch the attribute — once per index the write fans out over — and this
 	 * method throws away all but the first, because the number being accumulated is *"entity mutations that touched
@@ -1508,10 +1509,9 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * metric and the per-index counters are where it is visible; see {@link SchemaCapabilityUsage} for why the two
 	 * must not be conflated.
 	 *
-	 * Which capabilities are counted follows the attribute's flags in **that** scope, and matches
-	 * {@link SchemaCapabilityUsageRegistry#alignWith(EntitySchemaContract)} exactly - notably `unique()` counts as
-	 * `FILTERABLE` too, because a unique attribute is filterable by that fact alone. That agreement is what makes the
-	 * registry's eager seeding honest: every row alignment mints for this collection is one this method can raise.
+	 * The attribute's flags in that scope determine the counters. A unique attribute also counts as `FILTERABLE`
+	 * because queries can filter by its uniqueness index. The fulltext mutator reports `SEARCHABLE` independently
+	 * through {@link #reportSearchableFieldTouched}.
 	 *
 	 * Nothing is incremented here: the holders are only collected, and {@link #applyChanges()} increments them once,
 	 * with the instant it stamps the touched indexes with.
@@ -1579,6 +1579,39 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 			);
 			rememberCatalogCapability(
 				new SchemaCapabilityKey(ElementKind.ATTRIBUTE, null, attributeName, Capability.UNIQUE, scope)
+			);
+		}
+	}
+
+	/**
+	 * Tells whether this entity mutation collects maintenance counters - the `server.usageStatisticsTracking` switch,
+	 * fixed when the executor is built. {@link FulltextIndexMutator} asks before the value lookups and comparisons of
+	 * attributes and reference attributes that serve only the usage report.
+	 *
+	 * @return true when the mutation tracks usage statistics
+	 */
+	public boolean isUsageStatisticsTracking() {
+		return this.usageStatisticsTracking;
+	}
+
+	/**
+	 * Reports that this entity mutation changed what the collection's fulltext index holds for a searchable field - an
+	 * attribute of the entity or of a reference, or associated data. {@link FulltextIndexMutator} reports a changed
+	 * indexed value, and every value it indexes or unindexes as the entity enters or leaves a scope. The report is
+	 * deduplicated per field and scope within the entity mutation. The fulltext mutator reports independently of
+	 * ordinary attribute indexing, so a field is counted even when it has no filter or sort index.
+	 *
+	 * @param field field whose indexed value changed, with the declaring reference when applicable
+	 * @param scope scope of the fulltext index that changed
+	 */
+	public void reportSearchableFieldTouched(@Nonnull FulltextFieldKey field, @Nonnull Scope scope) {
+		if (!this.usageStatisticsTracking) {
+			return;
+		}
+		final ElementKind kind = SchemaCapabilityKey.elementKindOf(field);
+		if (markTouched(kind, field.referenceName(), field.name(), Capability.SEARCHABLE, scope)) {
+			rememberCapability(
+				new SchemaCapabilityKey(kind, field.referenceName(), field.name(), Capability.SEARCHABLE, scope)
 			);
 		}
 	}
@@ -1659,7 +1692,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * Reports that this entity mutation maintained one of the two indexes the **entity itself** declares - its
 	 * hierarchy placement or its prices.
 	 *
-	 * Unlike every other reporting method here this deduplicates **per capability**, not per element: both flags
+	 * This deduplicates **per capability** because both flags
 	 * belong to the same element - the entity - but are maintained by different mutators reacting to different
 	 * mutations, so an element-level entry would let whichever ran first swallow the other. See
 	 * {@link TouchedSchemaElement}.
@@ -1677,7 +1710,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		final boolean maintained = switch (capability) {
 			case HIERARCHICAL -> entitySchema.isHierarchyIndexedInScope(scope);
 			case PRICED -> entitySchema.isPriceIndexedInScope(scope);
-			case FILTERABLE, SUBSTRING_ACCELERATED, SORTABLE, UNIQUE, FACETED, INDEXED, BUCKETED ->
+			case FILTERABLE, SUBSTRING_ACCELERATED, SORTABLE, UNIQUE, FACETED, INDEXED, BUCKETED, SEARCHABLE ->
 				throw new GenericEvitaInternalError(
 					"Entity `" + entitySchema.getName() + "` cannot carry capability " + capability + " directly."
 				);
@@ -1695,7 +1728,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * Records that the named element has been reported in this entity mutation, and says whether that was the first
 	 * time - which is the whole of the per-entity-mutation deduplication.
 	 *
-	 * @param kind          what kind of element it is - an attribute and a compound may share a name
+	 * @param kind          kind of element, distinguishing elements that share a name
 	 * @param containerName name of the declaring reference, or null when the entity declares the element
 	 * @param elementName   name of the element
 	 * @param capability    the single flag to deduplicate, or null to deduplicate the element as a whole - see
@@ -5496,16 +5529,11 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * One schema element this entity mutation has already reported as touched, in one scope - the deduplication key
 	 * of {@link #markTouched}.
 	 *
-	 * It is not a {@link SchemaCapabilityKey}: an element is reported once and yields up to three capabilities, so
-	 * deduplicating at the element level performs one scan where a capability-level one would perform three.
+	 * Ordinary attribute, compound and reference indexing report their flags together, so these sites deduplicate
+	 * at element level with a null capability. Fulltext reports its field maintenance separately and deduplicates
+	 * by `SEARCHABLE`. The entity's hierarchy and price flags likewise have independent reporting sites.
 	 *
-	 * `capability` is the exception that keeps that true. An attribute, a compound and a reference each have **one**
-	 * reporting site that files all of their capabilities together, so they deduplicate at the element level and leave
-	 * it null. The entity does not: its `withHierarchy()` and `withPrice()` flags are maintained by different mutators
-	 * reacting to different mutations, so a shared element-level entry would let whichever ran first swallow the
-	 * other. Those rows therefore carry the capability and deduplicate per flag.
-	 *
-	 * @param kind          what kind of element it is - an attribute and a sortable compound may carry the same name
+	 * @param kind          kind of element, distinguishing elements that share a name
 	 * @param containerName name of the reference declaring the element, or null when the entity declares it
 	 * @param elementName   name of the element
 	 * @param capability    the single flag being deduplicated, or null to deduplicate the element as a whole
