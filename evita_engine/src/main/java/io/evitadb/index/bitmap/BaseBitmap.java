@@ -98,11 +98,27 @@ public class BaseBitmap implements RoaringBitmapBackedBitmap {
 		this.memoizedCardinality = bitmap.size();
 	}
 
+	/**
+	 * Wraps `bitmap` without copying it, and **takes ownership** of it.
+	 *
+	 * The wrapper memoizes the cardinality and the content hash, and only its own mutators clear those memos. After
+	 * this call, write to the delegate only through this wrapper. A write through the caller's reference or through
+	 * a second wrapper of the same delegate leaves {@link #size()} and the content hash describing the old contents.
+	 * A bitmap that must change independently is built with {@link #BaseBitmap(Bitmap)}, which copies.
+	 *
+	 * @param bitmap delegate this wrapper takes ownership of
+	 */
 	public BaseBitmap(@Nonnull PersistentRoaringBitmap bitmap) {
 		this.roaringBitmap = bitmap;
 		this.memoizedCardinality = bitmap.getCardinality();
 	}
 
+	/**
+	 * Returns the delegate itself, not a copy. Callers may read it but must not write to it: see
+	 * {@link #BaseBitmap(PersistentRoaringBitmap)} for the memos such a write would leave stale.
+	 *
+	 * @return the backing roaring bitmap
+	 */
 	@Nonnull
 	@Override
 	public PersistentRoaringBitmap getRoaringBitmap() {
@@ -278,6 +294,11 @@ public class BaseBitmap implements RoaringBitmapBackedBitmap {
 
 	/**
 	 * Shares the ordinary content-hash memo and reports posting reads only when computing the hash.
+	 *
+	 * The memo is published **before** `postingsRead` runs. The callback runs on the calling thread and may write to
+	 * this bitmap; that write clears the memo like any other. Publishing afterwards would store the hash of the
+	 * contents as they stood before the write over the cleared slot.
+	 *
 	 * @param hashFunction function used to hash the record ids
 	 * @param postingsRead receives the number of ids read on a memo miss
 	 * @return the same hash as the ordinary content hash
@@ -290,9 +311,10 @@ public class BaseBitmap implements RoaringBitmapBackedBitmap {
 		if (memoized != null && memoized.function() == hashFunction) {
 			return memoized.hash();
 		}
-		final long contentHash =
-			RoaringBitmapBackedBitmap.super.getContentHashWithReadCount(hashFunction, postingsRead);
+		final int[] records = getArray();
+		final long contentHash = hashFunction.hashInts(records);
 		this.memoizedContentHash = new ContentHash(hashFunction, contentHash);
+		postingsRead.accept(records.length);
 		return contentHash;
 	}
 

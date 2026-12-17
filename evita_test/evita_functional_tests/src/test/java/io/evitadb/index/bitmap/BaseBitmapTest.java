@@ -866,6 +866,45 @@ class BaseBitmapTest {
 			assertHashRecomputedAndCorrect(bitmap, hashFunction);
 		}
 
+		/**
+		 * The read-count callback runs on the calling thread and may write to the bitmap it reports for. The memo of
+		 * the hash computed before that write must not survive it.
+		 */
+		@Test
+		@DisplayName("should refresh the hash after the read-count callback adds a record")
+		void shouldRefreshHashAfterMutationInReadCountCallback() {
+			final BaseBitmap bitmap = new BaseBitmap(1);
+			final CountingHashFunction hashFunction = new CountingHashFunction();
+			final long first = bitmap.getContentHashWithReadCount(hashFunction, count -> {
+				assertEquals(1, count);
+				assertTrue(bitmap.add(2));
+			});
+
+			assertEquals(hashFunction.hashIntsUncounted(new int[]{1}), first);
+			assertHashRecomputedAndCorrect(bitmap, hashFunction);
+		}
+
+		/**
+		 * A bitmap that must change independently of a hashed one is built with the copying constructor, which gives
+		 * it a delegate of its own. Writes through the copy leave the original's contents and memo valid.
+		 */
+		@Test
+		@DisplayName("should keep the original's memo valid when a copy is mutated")
+		void shouldKeepMemoValidWhenCopyIsMutated() {
+			final BaseBitmap original = new BaseBitmap(1, 2);
+			final CountingHashFunction hashFunction = new CountingHashFunction();
+			final long hash = original.getContentHash(hashFunction);
+
+			final BaseBitmap copy = new BaseBitmap((Bitmap) original);
+			assertTrue(copy.add(3));
+			assertTrue(copy.remove(1));
+
+			assertEquals(hashFunction.hashIntsUncounted(new int[]{1, 2}), hash);
+			assertEquals(hash, original.getContentHash(hashFunction));
+			assertEquals(2, original.size());
+			assertEquals(1, hashFunction.getHashIntsCallCount(), "the copy's writes must not touch the original");
+		}
+
 		/** Lifting evidence counts the owner ids a cold hash reads, so a miss reports them and warms the same memo. */
 		@Test
 		@DisplayName("should report every id read on a memo miss and share the memo with the ordinary hash")
