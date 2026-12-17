@@ -218,11 +218,12 @@ public interface EvitaInternalSessionContract extends EvitaSessionContract, Traf
 	 * frees the catalog for its next session, so no next session can write while this session's flush may still
 	 * publish. When the warm-up close itself fails, the progress still fails with `failure`, and the close's own
 	 * failure is logged rather than attached to it, because `failure` belongs to the caller.
+	 * If a refused go-live already settled the session's progress with its refusal, the update caller receives
+	 * separate progress carrying the updater's failure.
 	 *
 	 * @param commitBehavior the commit stage at which the session counts as closed
 	 * @param failure        what the logic threw; never `null`
-	 * @return the commit progress of this session, which fails with `failure` unless a close that started earlier
-	 * completed it first
+	 * @return progress for the update caller to observe the close milestones and updater failure
 	 * @throws RuntimeException carrying the refusal to dispatch the warm-up close's flush - realistically an executor
 	 *                          that is shutting down - by which time the progress has already failed
 	 */

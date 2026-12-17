@@ -668,11 +668,26 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		}
 	}
 
+	/**
+	 * Closes an update's session and returns progress for reporting the updater's failure to its caller.
+	 *
+	 * @param commitBehavior the milestone at which the session counts as closed
+	 * @param failure the updater's exception as reported by the session call
+	 * @return the close progress, or separate failed progress if go-live already settled the close with its refusal
+	 */
 	@Nonnull
 	@Override
 	public CommitProgress closeNowAfterFailure(@Nonnull CommitBehavior commitBehavior, @Nonnull Throwable failure) {
 		final CommitProgress refusedClose = getRefusedGoLiveCloseProgress();
 		if (refusedClose != null) {
+			if (this.commitProgress.isDone()) {
+				final Throwable settledFailure =
+					this.commitProgress.onChangesVisible().toCompletableFuture().exceptionNow();
+				// A deferred close may already carry the original exception from before proxy translation.
+				if (settledFailure != failure && settledFailure != this.logicFailure) {
+					return failedCloseProgress(failure);
+				}
+			}
 			return refusedClose;
 		}
 		if (this.catalog.getCatalogState() == CatalogState.WARMING_UP) {

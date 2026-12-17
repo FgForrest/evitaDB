@@ -577,6 +577,53 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 		}
 	}
 
+	/** Both update overloads report a failure thrown after their session has already closed. */
+	@ParameterizedTest(name = "returns stage = {0}")
+	@ValueSource(booleans = {false, true})
+	@Tag(SESSION)
+	@DisplayName("Returns the updater failure after its refused go-live has settled")
+	void shouldReturnUpdaterFailureAfterRefusedGoLiveSettles(boolean returnsStage) {
+		addMiddleReflection();
+		final Catalog catalog = (Catalog) this.evita.getCatalogInstanceOrThrowException(TEST_CATALOG);
+		final IllegalStateException updaterFailure = new IllegalStateException("Updater failed");
+		final AtomicReference<InvalidSchemaMutationException> refusal = new AtomicReference<>();
+		final AtomicReference<CommitProgress> shared = new AtomicReference<>();
+		final Consumer<EvitaSessionContract> updater = session -> {
+			shared.set(((EvitaInternalSessionContract) session).getCommitProgress());
+			addOuterReflection(session);
+			refusal.set(assertRefusesChain(session::goLiveAndClose, "alpha.outer", "beta.middle", "alpha.plain"));
+			assertTrue(shared.get().isDone());
+			throw updaterFailure;
+		};
+		if (returnsStage) {
+			final CompletionStage<Void> result = assertDoesNotThrow(() ->
+				this.evita.updateCatalogAsync(TEST_CATALOG, session -> {
+					updater.accept(session);
+					return null;
+				}, WAIT_FOR_CHANGES_VISIBLE)
+			);
+			final CompletionException reported = assertThrowsExactly(
+				CompletionException.class, () -> result.toCompletableFuture().join()
+			);
+			assertSame(updaterFailure, ExceptionUtils.getRootCause(reported));
+		} else {
+			final CommitProgress result = assertDoesNotThrow(() ->
+				this.evita.updateCatalogAsync(TEST_CATALOG, updater, WAIT_FOR_CHANGES_VISIBLE)
+			);
+			for (final CommitBehavior milestone : CommitBehavior.values()) {
+				assertSame(updaterFailure, ExceptionUtils.getRootCause(
+					result.on(milestone).toCompletableFuture().exceptionNow()
+				));
+			}
+		}
+		for (final CommitBehavior milestone : CommitBehavior.values()) {
+			assertSame(refusal.get(), shared.get().on(milestone).toCompletableFuture().exceptionNow());
+		}
+		assertSame(refusal.get(), assertThrowsExactly(
+			CatalogUnpublishableException.class, catalog::assertPublishable
+		).getCause());
+	}
+
 	/** A listener on the first shared milestone can close again before visibility is settled. */
 	@Test
 	@Tag(SESSION)
