@@ -461,8 +461,16 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 		// otherwise just replace the updated references in the list on found positions
 		final Map<ReferenceKey, ReferenceContract> referenceIndex = getReferenceIndexForUpdate();
 		for (ReferenceExchange update : updates) {
-			theReferenceCollection.set(update.index(), update.updatedReference());
-			referenceIndex.put(update.updatedReference().getReferenceKey(), update.updatedReference());
+			final ReferenceContract updatedReference = update.updatedReference();
+			final ReferenceKey referenceKey = updatedReference.getReferenceKey();
+			theReferenceCollection.set(update.index(), updatedReference);
+			if (referenceIndex.get(referenceKey) == References.DUPLICATE_REFERENCE) {
+				// the index keeps the marker of several rows, and these may share representative values for a while
+				getReferenceBundleForUpdate(referenceKey.referenceName(), 8)
+					.upsertDuplicateReference(updatedReference, true);
+			} else {
+				referenceIndex.put(referenceKey, updatedReference);
+			}
 		}
 		return this;
 	}
@@ -615,9 +623,9 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 			theRefSchema -> assertReferenceSchemaCompatibility(theRefSchema, referencedEntityType, cardinality)
 		);
 
+		final BuilderReferenceBundle referenceBundle = getReferenceBundleForUpdate(referenceName, 8);
 		if (existingReference == null) {
 			// no existing reference was found - create brand new, and we know it's not duplicate
-			final BuilderReferenceBundle referenceBundle = getReferenceBundleForUpdate(referenceName, 8);
 			final InitialReferenceBuilder refBuilder = new InitialReferenceBuilder(
 				this.entitySchema,
 				referenceSchema.orElseGet(
@@ -631,32 +639,29 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 			final Reference newReference = refBuilder.build();
 			addOrReplaceReferenceInternal(newReference);
 			referenceBundle.upsertNonDuplicateReference(newReference);
-			return this;
 		} else if (existingReference == References.DUPLICATE_REFERENCE) {
-			// existing list of references was found - and we know it's duplicates
-			final List<ReferenceExchange> updates = new LinkedList<>();
-			// we need to traverse all references and filter those matching reference key and predicate
 			final List<ReferenceContract> theReferenceCollection = getReferenceCollectionForUpdate();
+			final List<ReferenceExchange> updates = new ArrayList<>();
+			final List<ReferenceContract> finalRows = new ArrayList<>();
 			for (int i = 0; i < theReferenceCollection.size(); i++) {
-				final ReferenceContract referenceContract = theReferenceCollection.get(i);
-				if (referenceKey.equals(referenceContract.getReferenceKey()) && filter.test(referenceContract)) {
-					final BuilderReferenceBundle referenceBundle = getReferenceBundleForUpdate(referenceName, 8);
-					// if the predicate passes, we need to update the reference
-					final ExistingReferenceBuilder refBuilder = new ExistingReferenceBuilder(
-						referenceContract,
-						this.entitySchema,
-						referenceBundle.getAttributeTypes()
-					);
-					whichIs.accept(refBuilder);
-					final ReferenceContract updatedReference = refBuilder.build();
-					referenceBundle.upsertDuplicateReference(updatedReference);
-					updates.add(new ReferenceExchange(i, updatedReference));
+				final ReferenceContract reference = theReferenceCollection.get(i);
+				if (referenceKey.equals(reference.getReferenceKey())) {
+					if (filter.test(reference)) {
+						final ExistingReferenceBuilder refBuilder = new ExistingReferenceBuilder(
+							reference, this.entitySchema, referenceBundle.getAttributeTypes()
+						);
+						whichIs.accept(refBuilder);
+						final ReferenceContract updatedReference = refBuilder.build();
+						updates.add(new ReferenceExchange(i, updatedReference));
+						finalRows.add(updatedReference);
+					} else {
+						finalRows.add(reference);
+					}
 				}
 			}
 			if (updates.isEmpty()) {
 				// if no updates were made - it means that the predicate did not pass for any of the references
 				// so we create another duplicate and add it to the list
-				final BuilderReferenceBundle referenceBundle = getReferenceBundleForUpdate(referenceName, 8);
 				final ReferenceSchemaContract theReferenceSchema = referenceSchema.orElseGet(
 					() -> getReferenceSchemaOrCreateImplicit(referenceName, referencedEntityType, cardinality)
 				);
@@ -674,19 +679,22 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 				referenceBundle.upsertDuplicateReference(newReference);
 				theReferenceCollection.add(newReference);
 			} else {
-				// otherwise just replace the updated references in the list on found positions
-				for (ReferenceExchange update : updates) {
+				// all updated rows are checked before the first one is stored, so a refused call changes nothing
+				RepresentativeReferenceKey.verifyDistinct(
+					finalRows, referenceBundle.getInitializedRepresentativeAttributeDefinition(finalRows.get(0))
+				);
+				for (final ReferenceExchange update : updates) {
+					// the final keys are distinct, but a row stored later may still hold the new key of this one
+					referenceBundle.upsertDuplicateReference(update.updatedReference(), true);
 					theReferenceCollection.set(update.index(), update.updatedReference());
 				}
 			}
-			return this;
 		} else {
 			final List<ReferenceContract> theReferenceCollection = getReferenceCollectionForUpdate();
 			// we found exactly one reference to this particular reference key
 			final ReferenceContract theFinalReference;
 			if (filter.test(existingReference)) {
 				// if the predicate matches, we update the existing reference
-				final BuilderReferenceBundle referenceBundle = getReferenceBundleForUpdate(referenceName, 8);
 				final ExistingReferenceBuilder refBuilder = new ExistingReferenceBuilder(
 					existingReference, this.entitySchema, referenceBundle.getAttributeTypes()
 				);
@@ -701,7 +709,6 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 						() -> getReferenceSchemaOrCreateImplicit(referenceName, referencedEntityType, cardinality));
 				// otherwise we create a new reference, which makes existing and new one duplicates
 				verifyReferenceInsert(theReferenceSchema, true);
-				final BuilderReferenceBundle referenceBundle = getReferenceBundleForUpdate(referenceName, 8);
 				final InitialReferenceBuilder refBuilder = new InitialReferenceBuilder(
 					this.entitySchema,
 					theReferenceSchema,
@@ -717,8 +724,8 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 				// we're adding a new reference with the same key - mark as duplicate
 				theReferenceIndex.put(referenceKey, References.DUPLICATE_REFERENCE);
 			}
-			return this;
 		}
+		return this;
 	}
 
 	@Nonnull

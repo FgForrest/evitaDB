@@ -43,6 +43,7 @@ import javax.annotation.concurrent.NotThreadSafe;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
@@ -433,7 +434,7 @@ class BuilderReferenceBundle {
 		);
 		final int internalPk = referenceKey.internalPrimaryKey();
 		final RepresentativeReferenceKey genericRRK = new RepresentativeReferenceKey(referenceKey);
-		final Integer genericInternalPk = this.repRefKeysToInternalPk.remove(genericRRK);
+		final Integer genericInternalPk = this.repRefKeysToInternalPk.get(genericRRK);
 		Assert.isPremiseValid(
 			genericInternalPk != null,
 			() -> "The reference `" + reference.getReferenceName() + "` is not present in the structure!"
@@ -453,6 +454,9 @@ class BuilderReferenceBundle {
 				previousReference.getReferenceKey(),
 				rad.getRepresentativeValues(previousReference)
 			);
+			if (!allowTemporaryCollision) {
+				RepresentativeReferenceKey.verifyDistinct(List.of(previousReference, reference), rad);
+			}
 			// zero in the map means that there are duplicates for this generic key
 			this.repRefKeysToInternalPk.put(genericRRK, 0);
 			this.repRefKeysToInternalPk.put(newRRK, previousRefInternalPk);

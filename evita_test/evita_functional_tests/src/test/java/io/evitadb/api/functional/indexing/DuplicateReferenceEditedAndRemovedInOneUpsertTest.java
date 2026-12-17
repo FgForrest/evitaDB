@@ -27,8 +27,12 @@ import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.exception.ReferenceAllowsDuplicatesException;
 import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
+import io.evitadb.api.requestResponse.data.InstanceEditor;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.SealedEntity;
+import io.evitadb.api.requestResponse.data.annotation.AttributeRef;
+import io.evitadb.api.requestResponse.data.annotation.EntityRef;
+import io.evitadb.api.requestResponse.data.annotation.ReferenceRef;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation.EntityExistence;
 import io.evitadb.api.requestResponse.data.mutation.EntityUpsertMutation;
 import io.evitadb.api.requestResponse.data.mutation.LocalMutation;
@@ -60,6 +64,8 @@ import javax.annotation.Nullable;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -67,6 +73,7 @@ import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.attributeEquals;
 import static io.evitadb.api.query.QueryConstraints.collection;
 import static io.evitadb.api.query.QueryConstraints.filterBy;
+import static io.evitadb.api.query.QueryConstraints.referenceContent;
 import static io.evitadb.api.query.QueryConstraints.referenceContentAllWithAttributes;
 import static io.evitadb.api.query.QueryConstraints.referenceHaving;
 import static io.evitadb.api.query.QueryConstraints.scope;
@@ -78,6 +85,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -141,6 +149,219 @@ class DuplicateReferenceEditedAndRemovedInOneUpsertTest implements EvitaTestSupp
 	void tearDown() {
 		this.evita.close();
 		cleanupTestPaths(this.paths);
+	}
+
+	/**
+	 * Maps the owner to an editor that propagates each reference configuration to the entity builder.
+	 */
+	@EntityRef(NODE)
+	public interface OwnerEditor extends InstanceEditor<OwnerEditor> {
+
+		/**
+		 * Updates the existing link to the given target.
+		 *
+		 * @param target the referenced entity primary key
+		 * @param configure callback for the rank editor
+		 */
+		@ReferenceRef(LINKS)
+		void updateLink(int target, @Nonnull Consumer<LinkEditor> configure);
+
+		/**
+		 * Updates the same row through a separate reference proxy.
+		 *
+		 * @param target the referenced entity primary key
+		 * @param configure callback for the alternate editor
+		 */
+		@ReferenceRef(LINKS)
+		void updateOtherLink(int target, @Nonnull Consumer<OtherLinkEditor> configure);
+	}
+
+	/**
+	 * Edits the rank attribute on a link.
+	 */
+	public interface LinkEditor {
+
+		/**
+		 * Assigns the rank used for this link.
+		 *
+		 * @param rank the new rank
+		 */
+		@AttributeRef(RANK)
+		void setRank(int rank);
+
+		/**
+		 * Assigns the note on this link.
+		 *
+		 * @param note the new note
+		 */
+		@AttributeRef("note")
+		void setNote(@Nonnull String note);
+	}
+
+	/** Alternate projection of a link used to obtain a separate editor for the rank. */
+	public interface OtherLinkEditor {
+
+		/**
+		 * Assigns the rank on the link.
+		 *
+		 * @param rank the new rank
+		 */
+		@AttributeRef(RANK)
+		void setRank(int rank);
+	}
+
+	/**
+	 * Stores the original attribute value after two updates in one edit through both public editors.
+	 */
+	@Nested
+	@DisplayName("when an upsert restores a reference attribute")
+	class AttributeRoundTrip {
+
+		/** Checks the persisted rank separately after using the entity builder and the proxy. */
+		@Test
+		@DisplayName("stores the original rank after two updates through the builder or proxy")
+		void shouldStoreOriginalRankWhenUpdatedAndRestoredInOneEdit() {
+			final Evita database = DuplicateReferenceEditedAndRemovedInOneUpsertTest.this.evita;
+			database.updateCatalog(TEST_CATALOG, session -> {
+				seedUniqueLinks(session);
+			});
+			database.updateCatalog(TEST_CATALOG, session -> {
+				final EntityBuilder owner = fetch(session, NODE, OWNER).openForWrite();
+				owner.updateReference(LINKS, TARGET, ref -> ref.setAttribute(RANK, EDITED_RANK));
+				owner.updateReference(LINKS, TARGET, ref -> ref.setAttribute(RANK, FIRST_RANK));
+				owner.upsertVia(session);
+			});
+			database.updateCatalog(TEST_CATALOG, session -> {
+				final OwnerEditor owner = session.getEntity(
+					OwnerEditor.class, OWNER, referenceContentAllWithAttributes()
+				).orElseThrow();
+				owner.updateLink(OTHER, ref -> ref.setRank(EDITED_RANK));
+				owner.updateLink(OTHER, ref -> ref.setRank(FIRST_RANK));
+				owner.upsertVia(session);
+			});
+			database.queryCatalog(TEST_CATALOG, session -> {
+				final SealedEntity owner = fetch(session, NODE, OWNER);
+				assertAll(
+					() -> assertEquals(FIRST_RANK, owner.getReference(LINKS, TARGET).orElseThrow()
+						.getAttribute(RANK, Integer.class), "builder"),
+					() -> assertEquals(FIRST_RANK, owner.getReference(LINKS, OTHER).orElseThrow()
+						.getAttribute(RANK, Integer.class), "proxy")
+				);
+				return null;
+			});
+		}
+
+		/** Replaces the stored content of a link twice in one edit, and the second call repeats a part of the first. */
+		@Test
+		@DisplayName("Stores the content of the second replacement when a link is replaced twice")
+		void shouldStoreSecondReplacementWhenLinkIsReplacedTwice() {
+			DuplicateReferenceEditedAndRemovedInOneUpsertTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				seedUniqueLinks(session);
+				fetch(session, NODE, OWNER).openForWrite()
+					.updateReference(LINKS, TARGET, ref -> ref.setAttribute("note", "stored"))
+					.upsertVia(session);
+
+				final EntityBuilder owner = fetch(session, NODE, OWNER).openForWrite();
+				owner.setReference(LINKS, TARGET, ref -> ref.setAttribute(RANK, EDITED_RANK));
+				owner.setReference(LINKS, TARGET, ref -> ref.setAttribute(RANK, EDITED_RANK));
+				owner.setReference(
+					LINKS, OTHER, ref -> ref.setAttribute(RANK, EDITED_RANK).setAttribute("note", "added")
+				);
+				owner.setReference(LINKS, OTHER, ref -> ref.setAttribute(RANK, FIRST_RANK));
+				owner.upsertVia(session);
+
+				final SealedEntity stored = fetch(session, NODE, OWNER);
+				final ReferenceContract repeated = stored.getReference(LINKS, TARGET).orElseThrow();
+				final ReferenceContract restored = stored.getReference(LINKS, OTHER).orElseThrow();
+				assertAll(
+					() -> assertEquals(EDITED_RANK, repeated.getAttribute(RANK, Integer.class), "repeated value"),
+					() -> assertNull(repeated.getAttribute("note", String.class), "attribute left out twice"),
+					() -> assertTrue(repeated.getGroup().isEmpty(), "group left out twice"),
+					() -> assertEquals(FIRST_RANK, restored.getAttribute(RANK, Integer.class), "stored value"),
+					() -> assertNull(restored.getAttribute("note", String.class), "attribute added and left out")
+				);
+			});
+		}
+
+		/** A held proxy with an earlier no-op must preserve a later rank edit. */
+		@Test
+		@DisplayName("Keeps a newer rank when a held proxy updates the note")
+		void shouldKeepLaterRankWhenHeldProxyUpdatesNote() {
+			final Evita database = DuplicateReferenceEditedAndRemovedInOneUpsertTest.this.evita;
+			database.updateCatalog(TEST_CATALOG, session -> {
+				seedUniqueLinks(session);
+				final OwnerEditor owner = session.getEntity(
+					OwnerEditor.class, OWNER, referenceContentAllWithAttributes()
+				).orElseThrow();
+				final AtomicReference<LinkEditor> held = new AtomicReference<>();
+				owner.updateLink(TARGET, link -> {
+					held.set(link);
+					link.setRank(FIRST_RANK);
+				});
+				owner.toMutation();
+				owner.updateOtherLink(TARGET, link -> link.setRank(EDITED_RANK));
+				held.get().setNote("updated");
+				owner.upsertVia(session);
+
+				final ReferenceContract link = fetch(session, NODE, OWNER).getReference(LINKS, TARGET).orElseThrow();
+				assertEquals(EDITED_RANK, link.getAttribute(RANK, Integer.class));
+				assertEquals("updated", link.getAttribute("note", String.class));
+			});
+		}
+
+		/** A business-key mutation and a subsequent update must both reach storage. */
+		@Test
+		@DisplayName("Updates a row after queuing a raw attribute mutation keyed by target")
+		void shouldKeepRawAttributeMutationWhenUpdatingSameRow() {
+			DuplicateReferenceEditedAndRemovedInOneUpsertTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				seedUniqueLinks(session);
+				final EntityBuilder owner = fetch(session, NODE, OWNER).openForWrite();
+				owner.mutateReference(new ReferenceAttributeMutation(
+					new ReferenceKey(LINKS, TARGET), new UpsertAttributeMutation(RANK, EDITED_RANK)
+				));
+				owner.updateReference(LINKS, TARGET, ref -> ref.setAttribute("note", "updated"));
+				owner.upsertVia(session);
+
+				final ReferenceContract link = fetch(session, NODE, OWNER).getReference(LINKS, TARGET).orElseThrow();
+				assertEquals(EDITED_RANK, link.getAttribute(RANK, Integer.class));
+				assertEquals("updated", link.getAttribute("note", String.class));
+			});
+		}
+
+		/** A group edit requires only the reference itself to be fetched. */
+		@Test
+		@DisplayName("Updates a group when reference attributes were not fetched")
+		void shouldUpdateGroupWhenReferenceAttributesWereNotFetched() {
+			DuplicateReferenceEditedAndRemovedInOneUpsertTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				seedUniqueLinks(session);
+				final EntityBuilder owner = session.getEntity(NODE, OWNER, referenceContent(LINKS))
+					.orElseThrow().openForWrite();
+				owner.updateReference(LINKS, TARGET, ref -> ref.setGroup(20));
+				owner.upsertVia(session);
+
+				final ReferenceContract link = fetch(session, NODE, OWNER).getReference(LINKS, TARGET).orElseThrow();
+				assertEquals(20, link.getGroup().orElseThrow().getPrimaryKey());
+				assertEquals(FIRST_RANK, link.getAttribute(RANK, Integer.class));
+			});
+		}
+
+		/**
+		 * Stores two unique links, with a group on the first link.
+		 *
+		 * @param session session that owns the test catalog
+		 */
+		private void seedUniqueLinks(@Nonnull EvitaSessionContract session) {
+			session.defineEntitySchema(NODE).withoutGeneratedPrimaryKey()
+				.withReferenceTo(LINKS, PEER, Cardinality.ZERO_OR_MORE, ref -> ref
+					.withGroupType("group")
+					.withAttribute(RANK, Integer.class)
+					.withAttribute("note", String.class, attr -> attr.nullable()))
+				.updateVia(session);
+			session.createNewEntity(NODE, OWNER)
+				.setReference(LINKS, TARGET, ref -> ref.setAttribute(RANK, FIRST_RANK).setGroup(10))
+				.setReference(LINKS, OTHER, ref -> ref.setAttribute(RANK, FIRST_RANK))
+				.upsertVia(session);
+		}
 	}
 
 	/**

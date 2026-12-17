@@ -29,9 +29,11 @@ import io.evitadb.api.exception.ReferenceCardinalityViolatedException;
 import io.evitadb.api.exception.ReferenceNotKnownException;
 import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
+import io.evitadb.api.requestResponse.data.ReferenceEditor.ReferenceBuilder;
 import io.evitadb.api.requestResponse.data.ReferenceContract.GroupEntityReference;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.mutation.attribute.RemoveAttributeMutation;
+import io.evitadb.api.requestResponse.data.mutation.attribute.ApplyDeltaAttributeMutation;
 import io.evitadb.api.requestResponse.data.mutation.attribute.UpsertAttributeMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.InsertReferenceMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceAttributeMutation;
@@ -63,9 +65,11 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import static io.evitadb.api.query.Query.query;
@@ -471,6 +475,190 @@ class ExistingReferencesBuilderTest extends AbstractBuilderTest {
 	@Nested
 	@DisplayName("Updating references")
 	class UpdatingReferencesTest {
+
+		/** Creates an editor over a stored row with an ordinary attribute, a localized attribute and a group. */
+		@Nonnull
+		private ExistingReferencesBuilder createEditorWithStoredValues() {
+			final EntitySchemaContract schema = new InternalEntitySchemaBuilder(CATALOG_SCHEMA, PRODUCT_SCHEMA)
+				.withLocale(Locale.ENGLISH)
+				.withReferenceTo(STORE, STORE, Cardinality.ZERO_OR_MORE, ref -> ref
+					.withGroupType(GROUP)
+					.withAttribute("priority", Integer.class)
+					.withAttribute("label", String.class, attr -> attr.localized()))
+				.toInstance();
+			final InitialReferencesBuilder base = new InitialReferencesBuilder(schema);
+			base.setReference(STORE, 1, ref ->
+				ref.setAttribute("priority", 0).setAttribute("label", Locale.ENGLISH, "original").setGroup(10));
+			return createBuilder(schema, base.build());
+		}
+
+		/** Verifies that a second update can restore the stored value. */
+		@Test
+		@DisplayName("Restores the stored attribute value after an earlier update")
+		void shouldRestoreStoredValueWhenUpdatedTwice() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("priority", 1));
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("priority", 0));
+
+			assertEquals(0, builder.getReference(STORE, 1).orElseThrow().getAttribute("priority", Integer.class));
+			assertEquals(0, builder.buildChangeSet().count());
+		}
+
+		/** Verifies that an inserted row is visible to an update in the same edit. */
+		@Test
+		@DisplayName("Updates a row added during the current edit")
+		void shouldUpdateRowWhenAddedInSameEdit() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.setReference(STORE, 2, ref -> ref.setAttribute("priority", 1));
+			builder.updateReference(STORE, 2, ref -> ref.setAttribute("priority", 2));
+
+			assertEquals(2, builder.getReference(STORE, 2).orElseThrow().getAttribute("priority", Integer.class));
+		}
+
+		/** Verifies that update-only ignores a row removed by an earlier call. */
+		@Test
+		@DisplayName("Keeps a removed row absent when asked to update it")
+		void shouldIgnoreUpdateWhenRowWasRemoved() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.removeReference(STORE, 1);
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("priority", 1));
+
+			assertTrue(builder.getReferences(STORE, 1).isEmpty());
+		}
+
+		/** Verifies that a removed row and its replacement do not count as two live rows. */
+		@Test
+		@DisplayName("Updates the sole replacement after a remove and insert")
+		void shouldUpdateReplacementWhenStoredRowWasRemoved() {
+			final ExistingReferencesBuilder builder = createDefaultBuilder();
+			builder.removeReference(STORE, 1);
+			builder.setOrUpdateReference(STORE, 1, Functions.alwaysTrue(), ref -> ref.setAttribute("priority", 1));
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("priority", 2));
+
+			final List<ReferenceContract> references = builder.getReferences(STORE, 1);
+			assertEquals(1, references.size());
+			assertEquals(2, references.get(0).getAttribute("priority", Integer.class));
+		}
+
+		/** Verifies that restoring a value through a filtered update clears its pending mutation. */
+		@Test
+		@DisplayName("Clears the pending attribute change when a filtered update restores the value")
+		void shouldClearPendingChangeWhenFilteredUpdateRestoresStoredValue() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.updateReferences(Functions.alwaysTrue(), ref -> ref.setAttribute("priority", 1));
+			builder.updateReferences(
+				ref -> Integer.valueOf(1).equals(ref.getAttribute("priority", Integer.class)),
+				ref -> ref.setAttribute("priority", 0)
+			);
+
+			assertTrue(builder.getRawReferenceMutations().values().stream()
+				.flatMap(bucket -> bucket.values().stream()).allMatch(List::isEmpty));
+		}
+
+		/** Verifies that assigning the original group cancels the previous group assignment. */
+		@Test
+		@DisplayName("Restores the stored group after an earlier group update")
+		void shouldRestoreStoredGroupWhenUpdatedTwice() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.updateReference(STORE, 1, ref -> ref.setGroup(20));
+			builder.updateReference(STORE, 1, ref -> ref.setGroup(10));
+
+			assertEquals(10, builder.getReference(STORE, 1).orElseThrow().getGroup().orElseThrow().getPrimaryKey());
+			assertEquals(0, builder.buildChangeSet().count());
+		}
+
+		/**
+		 * Removes a stored group that was reassigned earlier in the edit.
+		 *
+		 * @param filtered whether to use the bulk editor
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("Removes the stored group after a pending reassignment")
+		void shouldRemoveStoredGroupAfterReassignment(boolean filtered) {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.updateReference(STORE, 1, ref -> ref.setGroup(20));
+			if (filtered) {
+				builder.updateReferences(Functions.alwaysTrue(), ReferenceBuilder::removeGroup);
+			} else {
+				builder.setOrUpdateReference(STORE, 1, Functions.alwaysTrue(), ReferenceBuilder::removeGroup);
+			}
+
+			assertTrue(builder.getReference(STORE, 1).orElseThrow().getGroup().isEmpty());
+		}
+
+		/** Takes back a group assigned earlier in the edit to a row that is stored without one. */
+		@Test
+		@DisplayName("Keeps a row without a group when a pending assignment is removed")
+		void shouldLeaveNoChangeWhenGroupAssignedInSameEditIsRemoved() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.updateReference(STORE, 1, ReferenceBuilder::removeGroup);
+			final ExistingReferencesBuilder groupless = createBuilder(builder.getSchema(), builder.build());
+			groupless.updateReferences(Functions.alwaysTrue(), ref -> ref.setGroup(20));
+			groupless.updateReferences(Functions.alwaysTrue(), ReferenceBuilder::removeGroup);
+
+			assertTrue(groupless.getReference(STORE, 1).orElseThrow().getGroup().isEmpty());
+			assertEquals(0, groupless.buildChangeSet().count());
+		}
+
+		/**
+		 * Applies a delta to the pending value on a stored row.
+		 *
+		 * @param filtered whether to use the bulk editor
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("Applies a delta to a pending reference attribute")
+		void shouldApplyDeltaToPendingAttribute(boolean filtered) {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("priority", 10));
+			final Consumer<ReferenceBuilder> applyDelta = ref ->
+				ref.mutateAttribute(new ApplyDeltaAttributeMutation<>("priority", 2));
+			if (filtered) {
+				builder.updateReferences(Functions.alwaysTrue(), applyDelta);
+			} else {
+				builder.setOrUpdateReference(STORE, 1, Functions.alwaysTrue(), applyDelta);
+			}
+
+			assertEquals(12, builder.getReference(STORE, 1).orElseThrow().getAttribute("priority", Integer.class));
+		}
+
+		/** A later update can load the pending group removal and edit an unrelated attribute. */
+		@Test
+		@DisplayName("Retains a group removal when a later update sets an attribute")
+		void shouldKeepGroupRemovalWhenLaterUpdateSetsAttribute() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.updateReference(STORE, 1, ReferenceBuilder::removeGroup);
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("priority", 20));
+
+			final ReferenceContract reference = builder.getReference(STORE, 1).orElseThrow();
+			assertTrue(reference.getGroup().isEmpty());
+			assertEquals(20, reference.getAttribute("priority", Integer.class));
+		}
+
+		/** Verifies that an attribute removed locally can be restored to its stored value. */
+		@Test
+		@DisplayName("Restores an attribute removed earlier in the edit")
+		void shouldRestoreStoredValueWhenAttributeWasRemoved() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.updateReference(STORE, 1, ref -> ref.removeAttribute("priority"));
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("priority", 0));
+
+			assertEquals(0, builder.getReference(STORE, 1).orElseThrow().getAttribute("priority", Integer.class));
+		}
+
+		/** Verifies that a localized attribute is restored using its complete key. */
+		@Test
+		@DisplayName("Restores the stored localized value after an earlier update")
+		void shouldRestoreStoredLocalizedValueWhenUpdatedTwice() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("label", Locale.ENGLISH, "edited"));
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("label", Locale.ENGLISH, "original"));
+
+			assertEquals(
+				"original", builder.getReference(STORE, 1).orElseThrow().getAttribute("label", Locale.ENGLISH)
+			);
+		}
 
 		@Test
 		@DisplayName("should update existing reference attributes")
@@ -2055,12 +2243,12 @@ class ExistingReferencesBuilderTest extends AbstractBuilderTest {
 		}
 
 		/**
-		 * The very same range set again in the same session is the value the working layer already holds, so its
-		 * upsert is redundant and leaves the queue.
+		 * The second setting of the reference replaces what the first one queued. The same range has to stay queued,
+		 * otherwise the stored one would win.
 		 */
 		@Test
-		@DisplayName("should drop a range that is the very same value as the one set earlier in the session")
-		void shouldDropRangeThatIsVerySameValueAsOneSetEarlierInSession() {
+		@DisplayName("should keep a range that is set again to the value queued earlier in the session")
+		void shouldKeepRangeThatIsSetAgainToValueQueuedEarlierInSession() {
 			final ExistingReferencesBuilder builder = createBuilderWithDecimalRange(
 				BigDecimalNumberRange.between(new BigDecimal("3"), new BigDecimal("4"))
 			);
@@ -2078,7 +2266,9 @@ class ExistingReferencesBuilderTest extends AbstractBuilderTest {
 				)
 			);
 
-			assertEquals(List.of(), queuedDecimalRanges(builder));
+			assertEquals(List.of("[10,20]"), queuedDecimalRanges(builder));
+			final ReferenceContract reference = builder.getReference(BRAND, 1).orElseThrow();
+			assertEquals("[10,20]", String.valueOf((Object) reference.getAttribute("decimalRange")));
 		}
 
 		/**

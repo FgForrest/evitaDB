@@ -537,6 +537,50 @@ class InitialReferencesBuilderTest extends AbstractBuilderTest {
 	@DisplayName("Updating references")
 	class UpdatingReferencesTest {
 
+		/** Verifies that a bulk update keeps the rows of one target registered under their current values. */
+		@Test
+		@DisplayName("Swaps the representative values of two duplicates by a bulk update")
+		void shouldKeepDuplicatesApartWhenBulkUpdateSwapsTheirValues() {
+			final InitialReferencesBuilder builder = new InitialReferencesBuilder(createSchemaWithReferences());
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "CZ"));
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "DE"));
+
+			builder.updateReferences(Functions.alwaysTrue(), ref -> ref.setAttribute(
+				COUNTRY, "CZ".equals(ref.getAttribute(COUNTRY, String.class)) ? "DE" : "CZ"
+			));
+
+			assertEquals(List.of("DE", "CZ"), builder.getReferences(BRAND, 1).stream()
+				.map(ref -> ref.getAttribute(COUNTRY, String.class)).toList());
+			assertThrows(InvalidMutationException.class, () -> builder.setOrUpdateReference(
+				BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "CZ")
+			));
+			builder.removeReferences(BRAND, 1);
+			assertTrue(builder.getReferences(BRAND, 1).isEmpty());
+		}
+
+		/** Verifies that rejecting a conflicting batch leaves both original representative keys registered. */
+		@Test
+		@DisplayName("Keeps all original rows when a batch update would give them the same representative value")
+		void shouldKeepRowsWhenBatchWouldCreateRepresentativeCollision() {
+			final InitialReferencesBuilder builder = new InitialReferencesBuilder(createSchemaWithReferences());
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "CZ"));
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "DE"));
+
+			assertThrows(InvalidMutationException.class, () -> builder.setOrUpdateReference(
+				BRAND, 1, Functions.alwaysTrue(), ref -> ref.setAttribute(COUNTRY, "AT")
+			));
+			assertThrows(InvalidMutationException.class, () -> builder.setOrUpdateReference(
+				BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "CZ")
+			));
+
+			builder.setOrUpdateReference(
+				BRAND, 1, Functions.alwaysTrue(), ref -> ref.setAttribute("priority", 7)
+			);
+			builder.removeReferences(ref -> "CZ".equals(ref.getAttribute(COUNTRY, String.class)));
+			assertEquals(List.of("DE"), builder.getReferences(BRAND, 1).stream()
+				.map(ref -> ref.getAttribute(COUNTRY, String.class)).toList());
+		}
+
 		@Test
 		@DisplayName(
 			"should update existing reference via updateReference"

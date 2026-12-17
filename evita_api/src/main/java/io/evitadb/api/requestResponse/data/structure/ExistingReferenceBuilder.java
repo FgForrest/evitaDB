@@ -34,7 +34,6 @@ import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceAttribute
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.RemoveReferenceGroupMutation;
-import io.evitadb.api.requestResponse.data.mutation.reference.RemoveReferenceMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.SetReferenceGroupMutation;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.Cardinality;
@@ -97,6 +96,12 @@ public class ExistingReferenceBuilder implements ReferenceBuilder, Serializable 
 	 * Pending mutation changing the reference group (set/remove). When null, no group change is staged.
 	 */
 	private ReferenceMutation<?> referenceGroupMutation;
+	/**
+	 * The mutations this builder was opened with or last handed over to the builder of the entity, which keeps them
+	 * among its pending mutations. The next hand-over takes back those that are no longer wanted. A mutation that
+	 * another edit has replaced in the meantime is not among the pending ones any more and stays replaced.
+	 */
+	@Nonnull List<? extends LocalMutation<?, ?>> contributedMutations;
 
 	/**
 	 * Creates a builder for an existing reference without any pre-applied mutations.
@@ -202,13 +207,14 @@ public class ExistingReferenceBuilder implements ReferenceBuilder, Serializable 
 		this.referenceKey = referenceKey;
 		this.baseReference = baseReference;
 		this.entitySchema = entitySchema;
+		this.contributedMutations = List.copyOf(mutations);
 		final List<AttributeMutation> attributeMutations = new ArrayList<>(mutations.size());
 		for (LocalMutation<?, ?> mutation : mutations) {
 			if (mutation instanceof ReferenceAttributeMutation ram) {
 				attributeMutations.add(ram.getAttributeMutation());
 			} else if (mutation instanceof SetReferenceGroupMutation referenceMutation) {
 				this.referenceGroupMutation = referenceMutation;
-			} else if (mutation instanceof RemoveReferenceMutation referenceMutation) {
+			} else if (mutation instanceof RemoveReferenceGroupMutation referenceMutation) {
 				this.referenceGroupMutation = referenceMutation;
 			} else {
 				throw new EvitaInvalidUsageException("Unsupported mutation type: " + mutation.getClass().getName());
@@ -322,9 +328,17 @@ public class ExistingReferenceBuilder implements ReferenceBuilder, Serializable 
 	@Nonnull
 	@Override
 	public ReferenceBuilder removeGroup() {
-		this.referenceGroupMutation = new RemoveReferenceGroupMutation(
-			this.getReferenceKey()
-		);
+		if (
+			this.referenceGroupMutation instanceof SetReferenceGroupMutation &&
+				this.baseReference.getGroup().filter(GroupEntityReference::exists).isEmpty()
+		) {
+			// the group was assigned only in this edit, so there is nothing to remove from the base reference
+			this.referenceGroupMutation = null;
+		} else {
+			this.referenceGroupMutation = new RemoveReferenceGroupMutation(
+				this.getReferenceKey()
+			);
+		}
 		return this;
 	}
 
