@@ -614,11 +614,15 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	}
 
 	/**
-	 * A synchronous close from a stream handler can report a refused go-live while the outer close still
-	 * needs to finish closing streams. Async closes during stream cleanup can observe the shared progress.
+	 * On the thread closing this session's returned streams after a refused go-live, joins the already-failed progress
+	 * that go-live recorded for reentrant closes instead of waiting for the close that very thread is running.
+	 * Otherwise it behaves as {@link EvitaSessionContract#closeWhen(CommitBehavior)}. Asynchronous closes need no such
+	 * special case, because they return progress without waiting on it.
 	 *
 	 * @param commitBehavior the milestone to await
 	 * @return the versions reached at that milestone on successful close
+	 * @throws CompletionException when the awaited milestone fails, which the progress a refused go-live recorded
+	 *                             always does
 	 */
 	@Nonnull
 	@Override
@@ -642,20 +646,18 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		return closeInternal(this.commitBehaviour);
 	}
 
-	/**
-	 * Closes the session for an update caller that observes the result through commit progress.
-	 *
-	 * @param commitBehavior the milestone at which the session counts as closed
-	 */
 	@Override
 	public void closeAfterUpdate(@Nonnull CommitBehavior commitBehavior) {
 		closeInternal(commitBehavior, false);
 	}
 
 	/**
-	 * Records the warm-up updater's exception before the proxy can run a drain's deferred close. The failure
-	 * takes precedence in shared progress once warm-up publication is barred or the close's stream cleanup
-	 * discovers a refused go-live.
+	 * Records the warm-up updater's exception before the proxy can run a drain's deferred close. During warm-up the
+	 * failure is always remembered, but it takes precedence in shared progress at once only when publication is
+	 * already barred when the updater throws; a refused go-live that the close's stream cleanup discovers later selects
+	 * it as well. A barrier that a deferred close raises through its own warm-up validation leaves the validation
+	 * refusal in shared progress - see
+	 * {@link EvitaInternalSessionContract#closeNowAfterFailure(CommitBehavior, Throwable)}.
 	 *
 	 * @param failure the exception the updater is about to rethrow
 	 */
@@ -673,7 +675,8 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 *
 	 * @param commitBehavior the milestone at which the session counts as closed
 	 * @param failure the updater's exception as reported by the session call
-	 * @return the close progress, or separate failed progress if go-live already settled the close with its refusal
+	 * @return the close progress, or separate progress failed with `failure` when a refused go-live has already ended
+	 * the close progress with a failure other than the updater's
 	 */
 	@Nonnull
 	@Override
@@ -2294,9 +2297,11 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	/**
 	 * Returns shared progress for a refused go-live. A reentrant close on the settlement thread receives
 	 * already-failed progress while shared milestones are still pending, so it can observe the refusal during
-	 * cleanup or the selected failure during milestone notification.
+	 * cleanup or the selected failure during milestone notification. Once a refusal is recorded, every other thread,
+	 * and the settlement thread once the shared progress is done, receives the session's shared progress.
 	 *
 	 * @return progress to return directly, or null to follow the normal close path
+	 * @throws GenericEvitaInternalError when the calling thread settles a refused go-live that has no recorded failure
 	 */
 	@Nullable
 	private CommitProgress getRefusedGoLiveCloseProgress() {
@@ -2387,7 +2392,9 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	/**
 	 * Claims the close sequence and raises the barrier before releasing the warm-up slot. When this go-live owns
 	 * the close, deactivation waits for termination so the registry can still resolve the catalog during removal.
-	 * When another close owns the sequence, it settles the refusal and deactivation is submitted immediately.
+	 * When another close owns the sequence, this call raises the barrier, records the refusal and returns, leaving the
+	 * owning close to settle the progress; deactivation is submitted at once. When the updater has failed, its failure
+	 * is recorded as what the owning close settles the progress with and what reentrant closes receive.
 	 * The owning go-live makes the refusal available to stream handlers during teardown. It publishes the final
 	 * failure after teardown, before shared progress notifies its listeners.
 	 *

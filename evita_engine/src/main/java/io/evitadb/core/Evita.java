@@ -1007,7 +1007,11 @@ public final class Evita implements EvitaContract {
 	 * @param updater logic to run in the update session
 	 * @param commitBehaviour the close milestone to observe
 	 * @param flags optional traits for the update session
-	 * @return the updater's value or a failure reported at the requested milestone
+	 * @return a stage completing with the updater's value at the requested milestone. Outside warm-up a runtime
+	 * exception the updater throws is rethrown synchronously once the session has closed, while in warm-up the stage
+	 * fails with it after the close has flushed the updater's earlier changes. When the updater returns normally but
+	 * the close fails, for example because a go-live is refused during stream cleanup, the stage fails with that
+	 * failure.
 	 */
 	@Nonnull
 	@Override
@@ -1068,11 +1072,16 @@ public final class Evita implements EvitaContract {
 	/**
 	 * Runs a catalog updater and returns the progress of closing its session.
 	 *
+	 * Any `Throwable` the updater throws is caught rather than rethrown, and the returned progress reports it as
+	 * {@link EvitaInternalSessionContract#closeNowAfterFailure(CommitBehavior, Throwable)} describes - in warm-up only
+	 * once the close has flushed the updater's earlier changes. When the updater returns normally, a go-live refused
+	 * during the session's stream cleanup reaches the caller through that progress as well.
+	 *
 	 * @param catalogName the catalog to update
 	 * @param updater logic to run in the update session
 	 * @param commitBehaviour the milestone at which the session counts as closed
 	 * @param flags optional traits for the update session
-	 * @return progress for the update's commit milestones
+	 * @return progress for the update's commit milestones, which also reports a failed update
 	 */
 	@Nonnull
 	@Override
@@ -1116,12 +1125,17 @@ public final class Evita implements EvitaContract {
 	}
 
 	/**
-	 * Runs an updater before the proxy releases the active session call to a waiting registry drain.
+	 * Runs an updater before the proxy releases the active session call to a waiting registry drain. When the updater
+	 * throws, the failure is recorded on the engine session before it is rethrown, so a close the drain deferred until
+	 * this call unwinds can still report the updater's failure. The session keeps it only in warm-up - see
+	 * {@link EvitaSession#recordWarmUpUpdaterFailure(Throwable)}.
 	 *
 	 * @param <T> the type of the updater's result
 	 * @param session the underlying engine session passed to the updater
 	 * @param updater logic to run in the session
 	 * @return the updater's result
+	 * @throws GenericEvitaInternalError when the updater throws in a session that is not the engine session, with the
+	 *                                   updater's failure as its cause
 	 */
 	@Nullable
 	private static <T> T applyCatalogUpdater(

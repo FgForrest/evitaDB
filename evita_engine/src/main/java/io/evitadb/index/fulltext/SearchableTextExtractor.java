@@ -375,7 +375,7 @@ public final class SearchableTextExtractor {
 			return expression.compute(context);
 		} catch (EvitaInvalidUsageException | ArithmeticException | UnsupportedOperationException e) {
 			// EvitaEL reports most value failures as ExpressionEvaluationException, a subtype of
-			// EvitaInvalidUsageException (#2263). Some still keep their earlier types, such as math function domain
+			// EvitaInvalidUsageException. Some still keep their earlier types, such as math function domain
 			// errors, map key types and array conversion shapes, and lenient extraction must skip them too. A defect
 			// throwing one of these types is therefore indistinguishable here.
 			// TOBEDONE JNO #2364 - catch only ExpressionEvaluationException once EvitaEL wraps the remaining sites

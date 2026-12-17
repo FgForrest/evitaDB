@@ -212,6 +212,7 @@ public final class GenerateReleaseFixtures {
 			final Path classes2026_1 = compile(
 				classpath2026_1, RECIPES_2026_1.stream().map(recipes::resolve).toList(), work.resolve("classes-2026-1")
 			);
+			// the 2026.3 generator uses API that release 2026.2 lacks, so it compiles separately against 2026.3
 			final List<Path> recipes2026_2 = listRecipes(recipes).stream()
 				.filter(it -> !it.getFileName().toString().equals(GENERATOR_2026_3))
 				.toList();
