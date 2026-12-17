@@ -374,9 +374,7 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 			);
 			assertSame(refusal, handlerFailure.get());
 			assertTrue(sharedProgressPending.get());
-			for (final CommitBehavior milestone : CommitBehavior.values()) {
-				assertSame(refusal, writer.closeNow(milestone).toCompletableFuture().exceptionNow());
-			}
+			assertEveryMilestoneFailsWith(refusal, writer::closeNow);
 			assertSame(refusal, assertThrowsExactly(
 				CatalogUnpublishableException.class, catalog::assertPublishable
 			).getCause());
@@ -402,14 +400,8 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 				ChangeCatalogCaptureRequest.builder().sinceVersion(1L).build()
 			).onClose(writer::goLiveAndClose)
 		) {
-			final CompletableFuture<Void> schedulerHeld = new CompletableFuture<>();
-			final CompletableFuture<Void> releaseScheduler = new CompletableFuture<>();
-			this.evita.getServiceExecutor().execute(() -> {
-				schedulerHeld.complete(null);
-				releaseScheduler.join();
-			});
+			final CompletableFuture<Void> releaseScheduler = holdServiceScheduler();
 			try {
-				schedulerHeld.orTimeout(CONCURRENT_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS).join();
 				assertRefusesChain(writer::closeNowWithProgress, "alpha.outer", "beta.middle", "alpha.plain");
 				// The throwing stream strands the writer. Remove it before releasing the scheduler so that any
 				// requested deactivation can drain the registry.
@@ -430,14 +422,8 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 	void shouldReportRefusedGoLiveToReentrantStreamClose(boolean deferredClose) {
 		addMiddleReflection();
 		restartWithSingleServiceWorker();
-		final CompletableFuture<Void> schedulerHeld = new CompletableFuture<>();
-		final CompletableFuture<Void> releaseScheduler = new CompletableFuture<>();
-		this.evita.getServiceExecutor().execute(() -> {
-			schedulerHeld.complete(null);
-			releaseScheduler.join();
-		});
+		final CompletableFuture<Void> releaseScheduler = holdServiceScheduler();
 		try {
-			schedulerHeld.orTimeout(CONCURRENT_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS).join();
 			final EvitaInternalSessionContract writer =
 				(EvitaInternalSessionContract) this.evita.createReadWriteSession(TEST_CATALOG);
 			final CommitProgressRecord sharedProgress = writer.getCommitProgress();
@@ -478,7 +464,8 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 				try {
 					nestedCloseStarted.orTimeout(CONCURRENT_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS).join();
 					final InvalidSchemaMutationException reported = assertDoesNotThrow(
-						() -> closing.get(5, TimeUnit.SECONDS), "The nested close must not wait on its own cleanup"
+						() -> closing.get(CONCURRENT_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS),
+						"The nested close must not wait on its own cleanup"
 					);
 					assertSame(refusal.get(), reported);
 					final RuntimeException failure = nestedFailure.get();
@@ -513,6 +500,31 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 			.build();
 		this.evita = new Evita(configuration, true, null, null, false);
 		this.evita.waitUntilFullyInitialized();
+	}
+
+	/**
+	 * Parks the single service worker of {@link #restartWithSingleServiceWorker()} until the returned future completes,
+	 * so tasks submitted to the service executor meanwhile, such as a deactivation, queue behind it. The caller must
+	 * complete the future in a `finally`, or the worker stays parked and the engine cannot shut down; when the worker
+	 * does not start in time, the future is completed here before the failure propagates.
+	 *
+	 * @return the future that releases the worker once completed
+	 */
+	@Nonnull
+	private CompletableFuture<Void> holdServiceScheduler() {
+		final CompletableFuture<Void> schedulerHeld = new CompletableFuture<>();
+		final CompletableFuture<Void> releaseScheduler = new CompletableFuture<>();
+		this.evita.getServiceExecutor().execute(() -> {
+			schedulerHeld.complete(null);
+			releaseScheduler.join();
+		});
+		try {
+			schedulerHeld.orTimeout(CONCURRENT_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS).join();
+		} catch (RuntimeException ex) {
+			releaseScheduler.complete(null);
+			throw ex;
+		}
+		return releaseScheduler;
 	}
 
 	/** Both async overloads report the updater failure even when closing its stream triggers a refused go-live. */
@@ -616,9 +628,7 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 				));
 			}
 		}
-		for (final CommitBehavior milestone : CommitBehavior.values()) {
-			assertSame(refusal.get(), shared.get().on(milestone).toCompletableFuture().exceptionNow());
-		}
+		assertEveryMilestoneFailsWith(refusal.get(), shared.get()::on);
 		assertSame(refusal.get(), assertThrowsExactly(
 			CatalogUnpublishableException.class, catalog::assertPublishable
 		).getCause());
@@ -670,10 +680,8 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 			assertSame(
 				sharedFailure, nestedFailure.orTimeout(CONCURRENT_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS).join()
 			);
-			for (final CommitBehavior milestone : CommitBehavior.values()) {
-				assertSame(sharedFailure, progress.on(milestone).toCompletableFuture().exceptionNow());
-				assertSame(sharedFailure, writer.get().closeNow(milestone).toCompletableFuture().exceptionNow());
-			}
+			assertEveryMilestoneFailsWith(sharedFailure, progress::on);
+			assertEveryMilestoneFailsWith(sharedFailure, writer.get()::closeNow);
 			assertSame(refusal.get(), assertThrowsExactly(
 				CatalogUnpublishableException.class, catalog::assertPublishable
 			).getCause());
@@ -1270,6 +1278,15 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 			exception.getMessage()
 		);
 		return exception;
+	}
+
+	/** Asserts that the stage of every commit milestone has already failed with the same `expected` instance. */
+	private static void assertEveryMilestoneFailsWith(
+		@Nonnull Throwable expected, @Nonnull Function<CommitBehavior, CompletionStage<?>> milestone
+	) {
+		for (final CommitBehavior commitBehavior : CommitBehavior.values()) {
+			assertSame(expected, milestone.apply(commitBehavior).toCompletableFuture().exceptionNow());
+		}
 	}
 
 	/** Compares collection membership, schema versions and reference declarations after a refusal. */
