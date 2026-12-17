@@ -481,16 +481,20 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 	}
 
 	/** Both async overloads report the updater failure even when closing its stream triggers a refused go-live. */
-	@ParameterizedTest(name = "returns stage = {0}")
-	@ValueSource(booleans = {false, true})
+	@ParameterizedTest(name = "returns stage = {0}, deferred close = {1}")
+	@CsvSource({"false, false", "true, false", "false, true", "true, true"})
+	@Tag(SESSION)
+	@Tag(STREAM)
 	@DisplayName("Returns the updater failure when stream cleanup triggers a refused go-live")
-	void shouldReturnUpdaterFailureWhenStreamCloseTriggersRefusedGoLive(boolean returnsStage) {
+	void shouldReturnUpdaterFailureWhenStreamCloseTriggersRefusedGoLive(boolean returnsStage, boolean deferredClose) {
 		addMiddleReflection();
 		final Catalog catalog = (Catalog) this.evita.getCatalogInstanceOrThrowException(TEST_CATALOG);
 		final IllegalStateException updaterFailure = new IllegalStateException("Updater failed");
 		final AtomicReference<Stream<ChangeCatalogCapture>> history = new AtomicReference<>();
 		final AtomicReference<InvalidSchemaMutationException> goLiveRefusal = new AtomicReference<>();
+		final AtomicReference<CommitProgress> sharedProgress = new AtomicReference<>();
 		final Consumer<EvitaSessionContract> updater = session -> {
+			sharedProgress.set(((EvitaInternalSessionContract) session).getCommitProgress());
 			history.set(session.getMutationsHistoryForward(
 				ChangeCatalogCaptureRequest.builder().sinceVersion(1L).build()
 			).onClose(() -> {
@@ -500,6 +504,14 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 				throw refusal;
 			}));
 			addOuterReflection(session);
+			if (deferredClose) {
+				final EvitaInternalSessionContract proxy =
+					(EvitaInternalSessionContract) this.evita.getSessionById(session.getId()).orElseThrow();
+				assertTrue(proxy.methodIsRunning());
+				assertTrue(catalog.isPublishable());
+				// Run the same raw close as a registry drain before the proxy returns the updater's exception.
+				proxy.executeWhenMethodIsNotRunning(() -> session.closeNow(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE));
+			}
 			throw updaterFailure;
 		};
 		try {
@@ -516,6 +528,11 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 					.orTimeout(CONCURRENT_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS).join()
 			);
 			assertSame(updaterFailure, ExceptionUtils.getRootCause(reported));
+			for (final CommitBehavior milestone : CommitBehavior.values()) {
+				assertSame(updaterFailure, ExceptionUtils.getRootCause(
+					sharedProgress.get().on(milestone).toCompletableFuture().exceptionNow()
+				));
+			}
 			final Throwable barrierCause =
 				assertThrowsExactly(CatalogUnpublishableException.class, catalog::assertPublishable).getCause();
 			assertSame(goLiveRefusal.get(), barrierCause);

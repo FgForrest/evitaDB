@@ -1136,7 +1136,7 @@ public final class Evita implements EvitaContract {
 					"Expected the underlying engine session for a catalog update.", failure
 				);
 			}
-			engineSession.recordFailureBeforeBarredWarmUpClose(failure);
+			engineSession.recordWarmUpUpdaterFailure(failure);
 			throw failure;
 		}
 	}

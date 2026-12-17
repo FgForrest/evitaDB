@@ -258,6 +258,8 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 * Terminal failure of a refused go-live and the progress available to reentrant closes during settlement.
 	 */
 	@Nullable private volatile GoLiveCloseFailure goLiveCloseFailure;
+	/** Updater failure captured before a deferred close can discover a go-live refusal in stream cleanup. */
+	@Nullable private volatile Throwable warmUpUpdaterFailure;
 	/**
 	 * What the logic `Evita#updateCatalogAsync` ran in this session of a warming-up catalog threw, once it has. From
 	 * then on every completion of the warm-up close ends {@link #commitProgress} with it rather than with the outcome
@@ -651,14 +653,18 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	}
 
 	/**
-	 * Records the updater's exception before the session proxy can run a drain's deferred close on a barred
-	 * warm-up catalog. The close still handles the failed validation and owns the progress settlement.
+	 * Records the warm-up updater's exception before the proxy can run a drain's deferred close. The failure
+	 * takes precedence in shared progress once warm-up publication is barred or the close's stream cleanup
+	 * discovers a refused go-live.
 	 *
 	 * @param failure the exception the updater is about to rethrow
 	 */
-	public void recordFailureBeforeBarredWarmUpClose(@Nonnull Throwable failure) {
-		if (this.catalog.getCatalogState() == CatalogState.WARMING_UP && !this.catalog.isPublishable()) {
-			this.logicFailure = failure;
+	public void recordWarmUpUpdaterFailure(@Nonnull Throwable failure) {
+		if (this.catalog.getCatalogState() == CatalogState.WARMING_UP) {
+			this.warmUpUpdaterFailure = failure;
+			if (!this.catalog.isPublishable()) {
+				this.logicFailure = failure;
+			}
 		}
 	}
 
@@ -2378,7 +2384,9 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		if (!ownsClose) {
 			markInvalidGoLiveSchema(theCatalog, refusal, null);
 			if (this.goLiveCloseFailure == null) {
-				final Throwable updaterFailure = this.logicFailure;
+				final Throwable updaterFailure =
+					this.logicFailure == null ? this.warmUpUpdaterFailure : this.logicFailure;
+				this.logicFailure = updaterFailure;
 				this.goLiveCloseFailure = new GoLiveCloseFailure(
 					refusal, failedCloseProgress(updaterFailure == null ? refusal : updaterFailure)
 				);
