@@ -2689,8 +2689,8 @@ public class EvitaClientSession implements EvitaSessionContract {
 	}
 
 	/**
-	 * Removing, archiving or restoring an entity creates the collection when it does not exist. Such a call finds no
-	 * entity, and this session cannot have the schema of the collection yet.
+	 * Removing, archiving or restoring an entity may create a missing collection, it depends on the version of the
+	 * server. Such a call finds no entity, and this session cannot have the schema of the collection yet.
 	 *
 	 * @param entityType collection the call was made for
 	 * @param entityFound whether the call found the entity
