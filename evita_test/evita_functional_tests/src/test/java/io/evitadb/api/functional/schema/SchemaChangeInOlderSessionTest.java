@@ -29,11 +29,23 @@ import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.exception.ConflictingCatalogMutationException;
 import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.exception.RollbackException;
+import io.evitadb.api.query.expression.ExpressionFactory;
+import io.evitadb.api.requestResponse.data.mutation.EntityMutation.EntityExistence;
+import io.evitadb.api.requestResponse.data.mutation.EntityUpsertMutation;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
 import io.evitadb.api.requestResponse.schema.Cardinality;
+import io.evitadb.api.requestResponse.schema.EntitySchemaEditor.EntitySchemaBuilder;
+import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.SealedCatalogSchema;
+import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract.AttributeElement;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyCatalogSchemaDescriptionMutation;
+import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaNameMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSortableAttributeCompoundSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.sortableAttributeCompound.*;
 import io.evitadb.core.Evita;
+import io.evitadb.core.catalog.Catalog;
+import io.evitadb.dataType.Scope;
 import io.evitadb.test.EvitaTestSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,14 +54,20 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
+import static io.evitadb.api.TransactionContract.CommitBehavior.WAIT_FOR_CHANGES_VISIBLE;
+import static io.evitadb.api.requestResponse.schema.AttributeFilterAccelerator.SUBSTRING_SEARCH;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.TestTags.TRANSACTION;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -321,6 +339,447 @@ class SchemaChangeInOlderSessionTest implements EvitaTestSupport {
 			assertTrue(hasAttribute(session, BRAND, ATTRIBUTE_OWN));
 			assertEquals(DESCRIPTION, session.getCatalogSchema().getDescription());
 		});
+	}
+
+	/** Verifies that incompatible schema changes are refused before their WAL entry is written. */
+	@Nested
+	@DisplayName("Schema changes that conflict with another writer")
+	class SchemaCommitConflicts {
+
+		/**
+		 * Exercises the name check for two collection creations.
+		 *
+		 * @param stageFirst whether to stage the losing change before the winning commit
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("Collection creations cannot claim the same naming variant")
+		void shouldRefuseCollidingCollectionCreations(boolean stageFirst) {
+			verifyCommitConflict(
+				stageFirst,
+				session -> session.defineEntitySchema("abc").updateVia(session),
+				session -> session.defineEntitySchema("Abc").updateVia(session),
+				session -> {
+					assertTrue(session.getAllEntityTypes().contains("abc"));
+					assertFalse(session.getAllEntityTypes().contains("Abc"));
+				}
+			);
+		}
+
+		/**
+		 * Exercises collection creation and rename with either operation committing first.
+		 *
+		 * @param stageFirst whether to stage the losing change before the winning commit
+		 * @param renameWins whether the rename commits first
+		 */
+		@ParameterizedTest
+		@CsvSource({"true,true", "true,false", "false,true", "false,false"})
+		@DisplayName("A collection rename and creation cannot claim the same naming variant")
+		void shouldRefuseCollidingRenameAndCreation(boolean stageFirst, boolean renameWins) {
+			final Consumer<EvitaSessionContract> create =
+				session -> session.defineEntitySchema("abc").updateVia(session);
+			final Consumer<EvitaSessionContract> rename =
+				session -> assertTrue(session.renameCollection(CATEGORY, "Abc"));
+			verifyCommitConflict(
+				stageFirst, renameWins ? rename : create, renameWins ? create : rename,
+				session -> {
+					assertEquals(renameWins, session.getAllEntityTypes().contains("Abc"));
+					assertEquals(!renameWins, session.getAllEntityTypes().contains("abc"));
+					assertEquals(!renameWins, session.getAllEntityTypes().contains(CATEGORY));
+				}
+			);
+		}
+
+		/**
+		 * Exercises a raw rename that allows replacement when the destination does not exist in its snapshot.
+		 *
+		 * @param renameWins whether the rename commits first
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("A rename allowing overwrite reserves naming variants of a free destination")
+		void shouldReserveDestinationWhenOverwriteIsAllowed(boolean renameWins) {
+			final Consumer<EvitaSessionContract> create =
+				session -> session.defineEntitySchema("abc").updateVia(session);
+			final Consumer<EvitaSessionContract> rename =
+				session -> session.updateCatalogSchema(new ModifyEntitySchemaNameMutation(CATEGORY, "Abc", true));
+			verifyCommitConflict(
+				true, renameWins ? rename : create, renameWins ? create : rename,
+				session -> {
+					assertEquals(renameWins, session.getAllEntityTypes().contains("Abc"));
+					assertEquals(!renameWins, session.getAllEntityTypes().contains("abc"));
+					assertEquals(!renameWins, session.getAllEntityTypes().contains(CATEGORY));
+				}
+			);
+		}
+
+		/**
+		 * Exercises adding a managed target or group against concurrent removal of the collection.
+		 *
+		 * @param stageFirst whether to stage the losing change before the winning commit
+		 * @param removalWins whether removal commits first
+		 * @param group whether the removed collection is used as the group
+		 */
+		@ParameterizedTest
+		@CsvSource({
+			"true,true,false", "true,false,false", "false,true,false", "false,false,false",
+			"true,true,true", "true,false,true", "false,true,true", "false,false,true"
+		})
+		@DisplayName("Adding a managed target or group conflicts with removing its collection")
+		void shouldRefuseReferenceAndCollectionRemoval(boolean stageFirst, boolean removalWins, boolean group) {
+			final Consumer<EvitaSessionContract> remove = session -> assertTrue(session.deleteCollection(CATEGORY));
+			final Consumer<EvitaSessionContract> reference = session -> {
+				final EntitySchemaBuilder owner = session.defineEntitySchema(BRAND);
+				if (group) {
+					owner.withReferenceTo("link", "external", Cardinality.ZERO_OR_MORE,
+						it -> it.withGroupTypeRelatedToEntity(CATEGORY));
+				} else {
+					owner.withReferenceToEntity("link", CATEGORY, Cardinality.ZERO_OR_MORE);
+				}
+				owner.updateVia(session);
+			};
+			verifyCommitConflict(
+				stageFirst, removalWins ? remove : reference, removalWins ? reference : remove,
+				session -> {
+					assertEquals(!removalWins, session.getAllEntityTypes().contains(CATEGORY));
+					assertEquals(!removalWins, session.getAllEntityTypes().contains(BRAND));
+					if (!removalWins) {
+						final ReferenceSchemaContract referenceSchema = session.getEntitySchemaOrThrowException(BRAND)
+							.getReference("link").orElseThrow();
+						assertEquals(CATEGORY, group ? referenceSchema.getReferencedGroupType() :
+							referenceSchema.getReferencedEntityType());
+					}
+				}
+			);
+		}
+
+		/**
+		 * Exercises the histogram expression that reads schema through the managed reference.
+		 *
+		 * @param stageFirst whether to stage the losing change before the winning commit
+		 * @param renameWins whether renaming the referenced collection commits first
+		 */
+		@ParameterizedTest
+		@CsvSource({"true,true", "true,false", "false,true", "false,false"})
+		@DisplayName("A histogram reference conflicts with renaming the collection it reads")
+		void shouldRefuseHistogramReferenceAndRenameOfManagedCollection(boolean stageFirst, boolean renameWins) {
+			createReferenceOwner();
+			evita().updateCatalog(TEST_CATALOG, session -> {
+				session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
+					.withAttribute("weight", Integer.class, it -> it.filterable().nullable()).updateVia(session);
+				session.createNewEntity(CATEGORY, 1).setAttribute("weight", 10).upsertVia(session);
+			}, WAIT_FOR_CHANGES_VISIBLE);
+			final Consumer<EvitaSessionContract> rename = session -> assertTrue(
+				session.renameCollection(CATEGORY, "RenamedCategory")
+			);
+			final Consumer<EvitaSessionContract> reference = session ->
+				session.getEntitySchemaOrThrowException(BRAND).openForWrite()
+					.withReferenceToEntity("link", CATEGORY, Cardinality.ZERO_OR_MORE, it -> it
+						.indexedForFilteringAndPartitioning()
+						.bucketed(
+							"weight",
+							ExpressionFactory.parse("$reference.referencedEntity?.attributes['weight']")
+						))
+					.updateVia(session);
+			verifyCommitConflict(
+				stageFirst, renameWins ? rename : reference, renameWins ? reference : rename,
+				session -> {
+					assertEquals(!renameWins, session.getAllEntityTypes().contains(CATEGORY));
+					assertEquals(renameWins, session.getAllEntityTypes().contains("RenamedCategory"));
+					assertEquals(!renameWins, session.getEntitySchemaOrThrowException(BRAND)
+						.getReference("link").isPresent());
+				}
+			);
+		}
+
+		/**
+		 * Exercises the emptiness check with an insert carrying only an explicit primary key.
+		 *
+		 * @param stageFirst whether to stage the losing change before the winning commit
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("Adding an accelerator conflicts with a primary-key-only upsert")
+		void shouldRefuseAcceleratorWhenPrimaryKeyOnlyUpsertCommitted(boolean stageFirst) {
+			evita().updateCatalog(TEST_CATALOG, session -> {
+				session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
+					.withAttribute("label", String.class, it -> it.filterable().nullable()).updateVia(session);
+			}, WAIT_FOR_CHANGES_VISIBLE);
+			final Consumer<EvitaSessionContract> insert = session ->
+				session.upsertEntity(new EntityUpsertMutation(CATEGORY, 1, EntityExistence.MAY_EXIST));
+			final Consumer<EvitaSessionContract> accelerate = session ->
+				session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
+					.withAttribute("label", String.class, it -> it.acceleratedFor(SUBSTRING_SEARCH)).updateVia(session);
+			verifyCommitConflict(
+				stageFirst, insert, accelerate,
+				session -> {
+					assertEquals(1, session.getEntityCollectionSize(CATEGORY));
+					assertTrue(session.getEntitySchemaOrThrowException(CATEGORY)
+						.getAttribute("label").orElseThrow().getAccelerators().isEmpty());
+				}
+			);
+		}
+
+		/**
+		 * Exercises two owners introducing references to the same managed target.
+		 *
+		 * @param stageFirst whether to stage the losing change before the winning commit
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("Two new managed references to the same collection conflict")
+		void shouldRefuseSecondReferenceWhenWritersChooseSameManagedCollection(boolean stageFirst) {
+			createReferenceOwner();
+			verifyCommitConflict(
+				stageFirst,
+				session -> session.getEntitySchemaOrThrowException(BRAND).openForWrite()
+					.withReferenceToEntity("link", CATEGORY, Cardinality.ZERO_OR_MORE).updateVia(session),
+				session -> session.getEntitySchemaOrThrowException(NOTE).openForWrite()
+					.withReferenceToEntity("link", CATEGORY, Cardinality.ZERO_OR_MORE).updateVia(session),
+				session -> {
+					assertTrue(session.getEntitySchemaOrThrowException(BRAND).getReference("link").isPresent());
+					assertTrue(session.getEntitySchemaOrThrowException(NOTE).getReference("link").isEmpty());
+				}
+			);
+		}
+
+		/**
+		 * Exercises a histogram on an existing reference against changes to its source attribute.
+		 *
+		 * @param expressionWins whether adding the expression commits first
+		 * @param remove whether to remove the source attribute or its filterability
+		 */
+		@ParameterizedTest
+		@CsvSource({"true,true", "false,true", "true,false", "false,false"})
+		@DisplayName("An existing reference histogram depends on its source attribute")
+		void shouldRefuseHistogramWhenItsSourceAttributeChanges(boolean expressionWins, boolean remove) {
+			createExpressionReference();
+			final Consumer<EvitaSessionContract> histogram = session ->
+				session.getEntitySchemaOrThrowException(BRAND).openForWrite()
+					.withReferenceToEntity("link", CATEGORY, Cardinality.ZERO_OR_MORE, it -> it.bucketed(
+						"weight", ExpressionFactory.parse("$reference.referencedEntity?.attributes['weight']")
+					)).updateVia(session);
+			final Consumer<EvitaSessionContract> change = session -> {
+				final EntitySchemaBuilder target = session.getEntitySchemaOrThrowException(CATEGORY).openForWrite();
+				if (remove) {
+					target.withoutAttribute("weight");
+				} else {
+					target.withAttribute("weight", Integer.class, AttributeSchemaEditor::nonFilterable);
+				}
+				target.updateVia(session);
+			};
+			verifyCommitConflict(
+				true, expressionWins ? histogram : change, expressionWins ? change : histogram,
+				session -> assertEquals(expressionWins, session.getEntitySchemaOrThrowException(BRAND)
+					.getReferenceOrThrowException("link").getHistogramIndexDefinitions(Scope.LIVE)
+					.containsKey("weight"))
+			);
+		}
+
+		/**
+		 * Exercises enabling inheritance alongside a change that would shadow an existing local attribute.
+		 *
+		 * @param reflectionWins whether enabling inheritance commits first
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("Changing inheritance can introduce an attribute collision")
+		void shouldRefuseInheritanceWhenSourceAddsConflictingAttribute(boolean reflectionWins) {
+			createReferenceOwner();
+			evita().updateCatalog(TEST_CATALOG, session -> {
+				session.getEntitySchemaOrThrowException(BRAND).openForWrite()
+					.withReferenceToEntity("link", CATEGORY, Cardinality.ZERO_OR_MORE,
+						it -> it.indexedForFilteringAndPartitioning()).updateVia(session);
+				session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
+					.withReflectedReferenceToEntity("back", BRAND, "link",
+						it -> it.withAttribute("rank", String.class)).updateVia(session);
+			}, WAIT_FOR_CHANGES_VISIBLE);
+			final Consumer<EvitaSessionContract> inherit = session ->
+				session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
+					.withReflectedReferenceToEntity("back", BRAND, "link",
+						it -> it.withAttributesInherited()).updateVia(session);
+			final Consumer<EvitaSessionContract> source = session ->
+				session.getEntitySchemaOrThrowException(BRAND).openForWrite()
+					.withReferenceToEntity("link", CATEGORY, Cardinality.ZERO_OR_MORE,
+						it -> it.withAttribute("rank", Integer.class)).updateVia(session);
+			verifyCommitConflict(
+				true, reflectionWins ? inherit : source, reflectionWins ? source : inherit,
+				session -> assertEquals(!reflectionWins, session.getEntitySchemaOrThrowException(BRAND)
+					.getReferenceOrThrowException("link").getAttribute("rank").isPresent())
+			);
+		}
+
+		/**
+		 * Exercises conflicting rename destinations on a source and an existing reflection.
+		 *
+		 * @param reflectionWins whether the reflected compound rename commits first
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("A reflected compound rename depends on the inherited compound namespace")
+		void shouldRefuseCompoundRenameWhenInheritedCompoundUsesDestination(boolean reflectionWins) {
+			createReferenceOwner();
+			evita().updateCatalog(TEST_CATALOG, session -> {
+				session.getEntitySchemaOrThrowException(BRAND).openForWrite()
+					.withReferenceToEntity("link", CATEGORY, Cardinality.ZERO_OR_MORE,
+						it -> it.indexedForFilteringAndPartitioning()
+							.withAttribute("rank", Integer.class)
+							.withAttribute("weight", Integer.class)
+							.withSortableAttributeCompound("sourceOrder", AttributeElement.attributeElement("rank"),
+								AttributeElement.attributeElement("weight"))).updateVia(session);
+				session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
+					.withReflectedReferenceToEntity("back", BRAND, "link",
+						it -> it.withAttribute("priority", Integer.class)
+							.withAttribute("score", Integer.class)
+							.withSortableAttributeCompound("localOrder", AttributeElement.attributeElement("priority"),
+								AttributeElement.attributeElement("score"))).updateVia(session);
+			}, WAIT_FOR_CHANGES_VISIBLE);
+			evita().updateCatalog(TEST_CATALOG, session -> {
+				session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
+					.withReflectedReferenceToEntity("back", BRAND, "link",
+						it -> it.withAttributesInherited()).updateVia(session);
+			}, WAIT_FOR_CHANGES_VISIBLE);
+			final Consumer<EvitaSessionContract> source = session ->
+				session.updateEntitySchema(new ModifyEntitySchemaMutation(BRAND,
+					new ModifyReferenceSortableAttributeCompoundSchemaMutation("link",
+						new ModifySortableAttributeCompoundSchemaNameMutation("sourceOrder", "sharedOrder"))));
+			final Consumer<EvitaSessionContract> reflection = session ->
+				session.updateEntitySchema(new ModifyEntitySchemaMutation(CATEGORY,
+					new ModifyReferenceSortableAttributeCompoundSchemaMutation("back",
+						new ModifySortableAttributeCompoundSchemaNameMutation("localOrder", "sharedOrder"))));
+			verifyCommitConflict(
+				true, reflectionWins ? reflection : source, reflectionWins ? source : reflection,
+				session -> assertEquals(!reflectionWins, session.getEntitySchemaOrThrowException(BRAND)
+					.getReferenceOrThrowException("link").getSortableAttributeCompound("sharedOrder").isPresent())
+			);
+		}
+
+		/**
+		 * A reference only depends on the target schema, so its writer can commit alongside a target entity.
+		 *
+		 * @param stageFirst whether to stage the reference before the entity commits
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("A managed reference can commit alongside an entity write in its target")
+		void shouldCommitManagedReferenceWhenTargetEntityWasWritten(boolean stageFirst) {
+			createReferenceOwner();
+			try (EvitaSessionContract older = evita().createReadWriteSession(TEST_CATALOG)) {
+				final Consumer<EvitaSessionContract> reference = session ->
+					session.getEntitySchemaOrThrowException(BRAND).openForWrite()
+						.withReferenceToEntity("link", CATEGORY, Cardinality.ZERO_OR_MORE).updateVia(session);
+				if (stageFirst) {
+					reference.accept(older);
+				}
+				evita().updateCatalog(TEST_CATALOG, session -> {
+					session.createNewEntity(CATEGORY, 1).upsertVia(session);
+				}, WAIT_FOR_CHANGES_VISIBLE);
+				if (!stageFirst) {
+					reference.accept(older);
+				}
+				awaitVisible(older);
+			}
+			reopen();
+			assertEquals(CatalogState.ALIVE, evita().getCatalogState(TEST_CATALOG).orElseThrow());
+			evita().queryCatalog(TEST_CATALOG, session -> {
+				assertEquals(1, session.getEntityCollectionSize(CATEGORY));
+				assertTrue(session.getEntitySchemaOrThrowException(BRAND).getReference("link").isPresent());
+			});
+		}
+	}
+
+	/**
+	 * Creates the existing collection on which a test can introduce or change a reference.
+	 */
+	private void createReferenceOwner() {
+		this.evita.updateCatalog(TEST_CATALOG, session -> {
+			session.defineEntitySchema(BRAND).withoutGeneratedPrimaryKey().updateVia(session);
+		}, WAIT_FOR_CHANGES_VISIBLE);
+	}
+
+	/** Creates an indexed reference and its managed target before either writer opens. */
+	private void createExpressionReference() {
+		this.evita.updateCatalog(TEST_CATALOG, session -> {
+			session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
+				.withAttribute("weight", Integer.class, it -> it.filterable().nullable()).updateVia(session);
+			session.defineEntitySchema(BRAND).withReferenceToEntity("link", CATEGORY, Cardinality.ZERO_OR_MORE,
+				it -> it.indexedForFilteringAndPartitioning()).updateVia(session);
+		}, WAIT_FOR_CHANGES_VISIBLE);
+	}
+
+	/**
+	 * Opens both writers at the same version and checks refusal, continued writes and the durable winning state.
+	 *
+	 * @param stageFirst whether the losing change is staged before the winning commit
+	 * @param winner change committed first
+	 * @param loser conflicting change committed second
+	 * @param verifyWinner assertions on the winning state after reopening
+	 */
+	private void verifyCommitConflict(
+		boolean stageFirst,
+		@Nonnull Consumer<EvitaSessionContract> winner,
+		@Nonnull Consumer<EvitaSessionContract> loser,
+		@Nonnull Consumer<EvitaSessionContract> verifyWinner
+	) {
+		assertAll(
+			() -> {
+				final EvitaSessionContract older = this.evita.createReadWriteSession(TEST_CATALOG);
+				try {
+					if (stageFirst) {
+						loser.accept(older);
+					}
+					this.evita.updateCatalog(TEST_CATALOG, winner, WAIT_FOR_CHANGES_VISIBLE);
+					if (!stageFirst) {
+						loser.accept(older);
+					}
+					final Catalog catalog = (Catalog) this.evita.getCatalogInstanceOrThrowException(TEST_CATALOG);
+					final long walTip = catalog.getLastCatalogVersionInMutationStream();
+					assertThrows(ConflictingCatalogMutationException.class, () -> awaitVisible(older));
+					assertEquals(walTip, catalog.getLastCatalogVersionInMutationStream());
+				} finally {
+					// A refused commit has closed the session. Closing it twice reports the same refusal again.
+					if (older.isActive()) {
+						rollBack(older);
+					}
+				}
+			},
+			() -> {
+				final EvitaSessionContract next = this.evita.createReadWriteSession(TEST_CATALOG);
+				try {
+					storeNote(next);
+					awaitVisible(next);
+				} finally {
+					if (next.isActive()) {
+						rollBack(next);
+					}
+				}
+			},
+			() -> {
+				reopen();
+				assertEquals(CatalogState.ALIVE, this.evita.getCatalogState(TEST_CATALOG).orElseThrow());
+				this.evita.queryCatalog(TEST_CATALOG, session -> {
+					verifyWinner.accept(session);
+					assertEquals(1, session.getEntityCollectionSize(NOTE));
+				});
+			}
+		);
+	}
+
+	/**
+	 * Commits the writer and waits for replay, surfacing a commit refusal directly.
+	 *
+	 * @param session writer to commit
+	 */
+	private static void awaitVisible(@Nonnull EvitaSessionContract session) {
+		try {
+			session.closeNowWithProgress().onChangesVisible().toCompletableFuture()
+				.orTimeout(10, TimeUnit.SECONDS).join();
+		} catch (CompletionException ex) {
+			if (ex.getCause() instanceof RuntimeException refusal) {
+				throw refusal;
+			}
+			throw ex;
+		}
 	}
 
 	/**

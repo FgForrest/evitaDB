@@ -119,7 +119,7 @@ public non-sealed interface EntityMutation extends CatalogBoundMutation {
 	/**
 	 * Generates a stream of {@link ConflictKey} objects based on the provided parameters. The method collects
 	 * conflict keys from the specified local mutations and appends additional conflict keys if any mutation fails
-	 * to produce a key and relevant conflict policies are applied. Under {@link ConflictPolicy#ENTITY} the
+	 * to produce a key or a primary-key-only upsert may create the entity. Under {@link ConflictPolicy#ENTITY} the
 	 * appended key is not always the full {@link EntityConflictKey}: a forced creation emits the full key (it
 	 * contends on the entity's very existence, which subsumes every carved-out item), while a missing granular
 	 * key on its own only emits the finer {@link EntityResidualConflictKey} for the entity's shared surface.
@@ -157,18 +157,16 @@ public non-sealed interface EntityMutation extends CatalogBoundMutation {
 			atLeastOneKeyMissing = atLeastOneKeyMissing || !keyAdded;
 		}
 
-		// Add the coarse fallback key when either (a) some mutation produced no granular key, or
-		// (b) this is a forced creation (MUST_NOT_EXIST): two concurrent creations of the same
+		// Add the coarse fallback key for a missing granular key, a primary-key-only upsert that may
+		// create the entity, or a forced creation (MUST_NOT_EXIST). Two concurrent creations of the same
 		// primary key contend on the entity's very existence even when they touch disjoint fields
 		// and each emit only granular keys, so a fully-granular creation must still surface the
 		// entity-level conflict. NONE policy still emits nothing (coarsePolicy yields neither ENTITY nor COLLECTION),
 		// preserving the opt-out. Under ENTITY policy the fallback key itself is split: a forced creation
 		// contends on the entity's very existence, which already subsumes every carved-out item, so the full
-		// entity key is emitted; otherwise the fallback is triggered solely by a missing granular key, meaning
-		// some mutation only touched the entity's shared, non-carved-out surface, so the finer residual key is
-		// emitted instead — it still conflicts with another shared-surface writer, but no longer with a writer
-		// of a disjoint carved-out item.
-		if (atLeastOneKeyMissing || expects == EntityExistence.MUST_NOT_EXIST) {
+		// entity key is emitted. Other upserts using the fallback take the residual key for the shared surface.
+		if (atLeastOneKeyMissing || expects == EntityExistence.MUST_NOT_EXIST ||
+			(localMutations.isEmpty() && expects == EntityExistence.MAY_EXIST)) {
 			final ConflictPolicy coarsePolicy = context.coarsePolicy();
 			if (entityPrimaryKey == null) {
 				if (coarsePolicy == ConflictPolicy.COLLECTION) {

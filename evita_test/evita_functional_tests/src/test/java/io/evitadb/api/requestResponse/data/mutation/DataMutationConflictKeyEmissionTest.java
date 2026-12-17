@@ -199,6 +199,22 @@ class DataMutationConflictKeyEmissionTest {
 	@DisplayName("Entity upsert coarse fallback")
 	class EntityUpsertCoarseFallback {
 
+		/** A primary-key-only upsert can create the entity under either coarse policy. */
+		@Test
+		@DisplayName("A primary-key-only upsert uses the shared-surface conflict policy")
+		void shouldUseCoarsePolicyWhenUpsertHasNoLocalMutations() {
+			final EntityUpsertMutation mutation = new EntityUpsertMutation(ENTITY, PK, EntityExistence.MAY_EXIST);
+			assertEquals(
+				List.of(new EntityResidualConflictKey(ENTITY, PK)),
+				mutation.collectConflictKeys(coarse(ConflictPolicy.ENTITY)).toList()
+			);
+			assertEquals(
+				List.of(new CollectionConflictKey(ENTITY)),
+				mutation.collectConflictKeys(coarse(ConflictPolicy.COLLECTION)).toList()
+			);
+			assertTrue(mutation.collectConflictKeys(coarse(ConflictPolicy.NONE)).findAny().isEmpty());
+		}
+
 		@Test
 		@DisplayName("A non-granular mutation triggers the coarse residual key, not the full entity key, under ENTITY policy")
 		void shouldEmitResidualKeyWhenAtLeastOneKeyMissing() {

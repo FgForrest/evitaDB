@@ -192,6 +192,25 @@ class ConflictKeyTest implements EvitaTestSupport {
 		}
 	}
 
+	/** Verifies that a naming reservation has no collection identity. */
+	@Nested
+	@DisplayName("Collection name variant key")
+	class CollectionNameVariantConflictKeyTest {
+
+		/** A naming reservation has an independent identity within its convention. */
+		@Test
+		@DisplayName("The collection scope reports the variant without identifying a collection")
+		void shouldReportVariantWhenCollectionIdentityIsAbsent() {
+			final ConflictKey key = new CollectionNameVariantConflictKey(NamingConvention.CAMEL_CASE, "product");
+			assertNull(key.entityType());
+			assertNull(key.parentConflictKey());
+			assertEquals(ConflictScope.COLLECTION, key.conflictScope());
+			assertTrue(key.toString().contains("product"));
+			assertNotEquals(new CollectionNameVariantConflictKey(NamingConvention.SNAKE_CASE, "product"), key);
+			assertNotEquals(new CollectionConflictKey("product"), key);
+		}
+	}
+
 	@Nested
 	@DisplayName("EntitySchemaConflictKey")
 	class EntitySchemaConflictKeyTest {

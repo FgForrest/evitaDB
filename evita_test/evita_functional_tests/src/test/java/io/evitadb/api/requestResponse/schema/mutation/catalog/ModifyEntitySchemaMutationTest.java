@@ -50,7 +50,10 @@ import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedAttributeU
 import io.evitadb.api.requestResponse.schema.mutation.attribute.SetAttributeSchemaFilterableMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.SetAttributeSchemaUniqueMutation;
 import io.evitadb.api.requestResponse.schema.mutation.engine.ModifyCatalogSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReferenceSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReflectedReferenceSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSchemaRelatedEntityGroupMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSchemaRelatedEntityMutation;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.NamingConvention;
@@ -392,6 +395,41 @@ class ModifyEntitySchemaMutationTest {
 				),
 				keys
 			);
+		}
+
+		/** A retargeting reserves the new managed target and group schema. */
+		@Test
+		@DisplayName("Changing a managed target or group reserves the new collection schema")
+		void shouldEmitSchemaKeysWhenManagedTargetsChange() {
+			final ModifyEntitySchemaMutation mutation = new ModifyEntitySchemaMutation(
+				"alpha",
+				new ModifyReferenceSchemaRelatedEntityMutation("first", "beta", true),
+				new ModifyReferenceSchemaRelatedEntityGroupMutation("first", "gamma", true)
+			);
+			assertEquals(
+				List.of(
+					new CollectionConflictKey("alpha"),
+					new EntitySchemaConflictKey("beta"),
+					new EntitySchemaConflictKey("gamma")
+				),
+				collectConflictKeys(mutation)
+			);
+		}
+
+		/** Unmanaged and absent destinations, and the edited collection, need no schema dependencies. */
+		@Test
+		@DisplayName("Changes to unmanaged or same-collection targets emit no schema dependency")
+		void shouldSkipSchemaKeysWhenTargetsAreUnmanagedOrOwnCollection() {
+			final ModifyEntitySchemaMutation mutation = new ModifyEntitySchemaMutation(
+				"alpha",
+				new ModifyReferenceSchemaRelatedEntityMutation("first", "beta", false),
+				new ModifyReferenceSchemaRelatedEntityGroupMutation("first", "gamma", false),
+				new ModifyReferenceSchemaRelatedEntityMutation("second", "alpha", true),
+				new ModifyReferenceSchemaRelatedEntityGroupMutation("second", "alpha", true),
+				new ModifyReferenceSchemaRelatedEntityGroupMutation("third", null, false),
+				new CreateReferenceSchemaMutation("fourth", null, null, null, "alpha", true, null, true, false, false)
+			);
+			assertEquals(List.of(new CollectionConflictKey("alpha")), collectConflictKeys(mutation));
 		}
 
 		/**

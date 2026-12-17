@@ -315,6 +315,20 @@ public class ConflictGenerationContext {
 	}
 
 	/**
+	 * Looks up an existing reference in the schema used for conflict generation.
+	 *
+	 * @param entityType collection owning the reference
+	 * @param referenceName name of the reference before the mutation
+	 * @return the reference, or null when the schema or reference is unavailable
+	 */
+	@Nullable
+	public ReferenceSchemaContract findReferenceSchema(@Nonnull String entityType, @Nonnull String referenceName) {
+		final EntitySchemaContract schema = this.schemaScope == null ? null :
+			this.schemaScope.entitySchemaAccessor().apply(entityType);
+		return schema == null ? null : schema.getReference(referenceName).orElse(null);
+	}
+
+	/**
 	 * Looks up the per-item {@link ConflictResolutionOverride} declared on the named reference.
 	 *
 	 * @param referenceName the reference name

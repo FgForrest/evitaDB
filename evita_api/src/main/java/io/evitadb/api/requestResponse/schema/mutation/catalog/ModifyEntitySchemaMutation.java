@@ -33,6 +33,8 @@ import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.EntitySchemaConflictKey;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
+import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
+import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.builder.InternalSchemaBuilderHelper;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchemaProvider;
 import io.evitadb.api.requestResponse.schema.mutation.CatalogSchemaMutation;
@@ -41,7 +43,13 @@ import io.evitadb.api.requestResponse.schema.mutation.EntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.LocalEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.NamedSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.ReferenceSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReferenceSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReflectedReferenceSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSchemaRelatedEntityGroupMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSchemaRelatedEntityMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.RemoveReferenceSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.SetReferenceSchemaBucketedMutation;
 import io.evitadb.exception.GenericEvitaInternalError;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -54,6 +62,7 @@ import java.io.Serial;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -178,18 +187,93 @@ public class ModifyEntitySchemaMutation
 	public Stream<ConflictKey> collectConflictKeys(
 		@Nonnull ConflictGenerationContext context
 	) {
-		// Introducing a reflection reads the source schema. A concurrent change of that source must conflict
-		// before WAL admission, even when each transaction's own snapshot independently has no new chain.
+		// The mutation is applied again on the newest catalog, which may contain changes this transaction has not seen.
+		// A concurrent change of a schema the mutation depends on must therefore conflict before WAL admission.
 		return Stream.concat(
 			Stream.of(new CollectionConflictKey(this.name)),
 			Arrays.stream(this.schemaMutations)
-				.filter(CreateReflectedReferenceSchemaMutation.class::isInstance)
-				.map(CreateReflectedReferenceSchemaMutation.class::cast)
-				.map(CreateReflectedReferenceSchemaMutation::getReferencedEntityType)
-				.filter(source -> !this.name.equals(source))
+				.<String>mapMulti((mutation, entityTypes) -> collectSchemaDependencies(mutation, context, entityTypes))
+				.filter(entityType -> !this.name.equals(entityType))
 				.distinct()
 				.map(EntitySchemaConflictKey::new)
 		);
+	}
+
+	/**
+	 * Names the managed collections whose schemas decide whether the mutation can be applied: the target and the group
+	 * of a reference that is introduced or changed, and those of an existing reference that reads their attributes.
+	 *
+	 * @param mutation    one change of the schema of this collection
+	 * @param context     gives access to the references that exist already
+	 * @param entityTypes receives the entity types, possibly repeatedly and including the changed collection
+	 */
+	private void collectSchemaDependencies(
+		@Nonnull LocalEntitySchemaMutation mutation,
+		@Nonnull ConflictGenerationContext context,
+		@Nonnull Consumer<String> entityTypes
+	) {
+		if (mutation instanceof CreateReflectedReferenceSchemaMutation reflection) {
+			entityTypes.accept(reflection.getReferencedEntityType());
+		} else if (mutation instanceof CreateReferenceSchemaMutation reference) {
+			if (reference.isReferencedEntityTypeManaged()) {
+				entityTypes.accept(reference.getReferencedEntityType());
+			}
+			if (reference.isReferencedGroupTypeManaged() && reference.getReferencedGroupType() != null) {
+				entityTypes.accept(reference.getReferencedGroupType());
+			}
+		} else if (mutation instanceof ModifyReferenceSchemaRelatedEntityMutation target &&
+			target.isReferencedEntityTypeManaged()) {
+			entityTypes.accept(target.getReferencedEntityType());
+		} else if (mutation instanceof ModifyReferenceSchemaRelatedEntityGroupMutation group &&
+			group.isReferencedGroupTypeManaged()) {
+			entityTypes.accept(group.getReferencedGroupType());
+		} else if (mutation instanceof ReferenceSchemaMutation change &&
+			!(mutation instanceof RemoveReferenceSchemaMutation)) {
+			final ReferenceSchemaContract reference = context.findReferenceSchema(this.name, change.getName());
+			// a reflected reference inherits from its source, a histogram reads attributes of the target and the group
+			if (reference instanceof ReflectedReferenceSchemaContract ||
+				reference != null && mutation instanceof SetReferenceSchemaBucketedMutation) {
+				collectReferencedCollections(reference, context, entityTypes);
+			}
+		}
+	}
+
+	/**
+	 * Names the managed target and group of an existing reference.
+	 *
+	 * @param reference   the reference being changed
+	 * @param context     gives access to the source of a reflected reference
+	 * @param entityTypes receives the entity types
+	 */
+	private static void collectReferencedCollections(
+		@Nonnull ReferenceSchemaContract reference,
+		@Nonnull ConflictGenerationContext context,
+		@Nonnull Consumer<String> entityTypes
+	) {
+		if (reference.isReferencedEntityTypeManaged()) {
+			entityTypes.accept(reference.getReferencedEntityType());
+		}
+		// the group of a reflected reference is known only from its source until both are bound
+		final ReferenceSchemaContract groupSource = isUnboundReflection(reference) ?
+			context.findReferenceSchema(
+				reference.getReferencedEntityType(),
+				((ReflectedReferenceSchemaContract) reference).getReflectedReferenceName()
+			) : reference;
+		if (groupSource != null && !isUnboundReflection(groupSource) &&
+			groupSource.isReferencedGroupTypeManaged() && groupSource.getReferencedGroupType() != null) {
+			entityTypes.accept(groupSource.getReferencedGroupType());
+		}
+	}
+
+	/**
+	 * Tells whether the reference is a reflected one that is not bound to its source.
+	 *
+	 * @param reference the reference to examine
+	 * @return true when its inherited properties cannot be read
+	 */
+	private static boolean isUnboundReflection(@Nonnull ReferenceSchemaContract reference) {
+		return reference instanceof ReflectedReferenceSchemaContract reflection &&
+			!reflection.isReflectedReferenceAvailable();
 	}
 
 	@Nonnull
