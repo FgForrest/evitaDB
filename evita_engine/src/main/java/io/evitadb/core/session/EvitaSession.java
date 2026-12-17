@@ -242,6 +242,8 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 * termination callback runs - see {@link #isActive()}.
 	 */
 	private volatile CompletionStage<CommitVersions> closedFuture;
+	/** Thread closing this session's returned streams through the close sequence. */
+	@Nullable private volatile Thread streamCloseOwner;
 	/**
 	 * What the logic `Evita#updateCatalogAsync` ran in this session of a warming-up catalog threw, once it has. From
 	 * then on every completion of the warm-up close ends {@link #commitProgress} with it rather than with the outcome
@@ -542,6 +544,19 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 				quiescedRegistry.ifPresent(SessionRegistry::resumeOperations);
 				throw ex;
 			}
+		}
+	}
+
+	/**
+	 * Closes the session and waits for its commit milestone. Only a call made on the thread that is currently closing
+	 * the returned streams - that is, from a returned stream's close handler run by the session's own close - returns
+	 * at once, so the outer close can finish closing the streams and settle the progress. A call from any other
+	 * thread, including a handler run elsewhere, waits as usual.
+	 */
+	@Override
+	public void close() {
+		if (this.streamCloseOwner != Thread.currentThread()) {
+			EvitaInternalSessionContract.super.close();
 		}
 	}
 
@@ -1968,24 +1983,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	private CommitProgress closeInternal(@Nonnull CommitBehavior commitBehavior) {
 		if (this.closedFuture == null && this.closingSequenceFuture.get() == null) {
 			if (this.closingSequenceFuture.compareAndSet(null, new CompletableFuture<>())) {
-				// forcefully close all opened stateful streams
-				if (this.returnedStreams != null) {
-					// take a snapshot because closing a stream unregisters it
-					for (final WeakReference<Stream<?>> weakReference : new ArrayList<>(this.returnedStreams)) {
-						final Stream<?> stream = weakReference.get();
-						if (stream != null) {
-							try {
-								stream.close();
-							} catch (Throwable ex) {
-								// Like CommitProgressRecord#invokeTerminationSequence, log the failure and continue.
-								log.error(
-									"Failed to close a returned stream for session {} in catalog {}.",
-									this.id, this.catalog.getName(), ex
-								);
-							}
-						}
-					}
-				}
+				closeReturnedStreams();
 				// flush changes if we're not in transactional mode
 				final Transaction transaction = this.transactionAccessor.get();
 				this.commitProgress.setTerminationStage(commitBehavior);
@@ -2232,6 +2230,35 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 				refusal.addSuppressed(markingFailure);
 			}
 			failure.addSuppressed(refusal);
+		}
+	}
+
+	/**
+	 * Closes every returned stream still held by the caller, logging individual failures.
+	 */
+	private void closeReturnedStreams() {
+		if (this.returnedStreams == null) {
+			return;
+		}
+		this.streamCloseOwner = Thread.currentThread();
+		try {
+			// take a snapshot because closing a stream unregisters it
+			for (final WeakReference<Stream<?>> weakReference : new ArrayList<>(this.returnedStreams)) {
+				final Stream<?> stream = weakReference.get();
+				if (stream != null) {
+					try {
+						stream.close();
+					} catch (Throwable ex) {
+						// Like CommitProgressRecord#invokeTerminationSequence, log the failure and continue.
+						log.error(
+							"Failed to close a returned stream for session {} in catalog {}.",
+							this.id, this.catalog.getName(), ex
+						);
+					}
+				}
+			}
+		} finally {
+			this.streamCloseOwner = null;
 		}
 	}
 

@@ -29,6 +29,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.classic.spi.ThrowableProxy;
 import ch.qos.logback.core.read.ListAppender;
 import io.evitadb.api.CatalogState;
+import io.evitadb.api.CommitProgressRecord;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCapture;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCaptureRequest;
@@ -43,6 +44,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.Timeout.ThreadMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nonnull;
@@ -50,6 +53,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -280,6 +284,53 @@ class EvitaSessionReturnedStreamCloseTest implements EvitaTestSupport {
 			session.close();
 			assertEquals(2, closeAttempts.get());
 		}
+	}
+
+	/**
+	 * A stream handler can close its own session while the outer close still owns the commit progress.
+	 *
+	 * @param state the catalog state in which the writer closes
+	 */
+	@ParameterizedTest
+	@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+	@DisplayName("should finish closing when a returned stream handler closes the same session")
+	void shouldFinishClosingWhenStreamHandlerClosesSession(@Nonnull CatalogState state) throws Exception {
+		if (state == CatalogState.ALIVE) {
+			startLiveCatalog();
+		} else {
+			this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.defineEntitySchema(Entities.PRODUCT).withoutGeneratedPrimaryKey().updateVia(session);
+			});
+		}
+		final EvitaInternalSessionContract session =
+			(EvitaInternalSessionContract) this.evita.createReadWriteSession(TEST_CATALOG);
+		assertEquals(state, session.getCatalogState());
+		session.createNewEntity(Entities.PRODUCT, 2).upsertVia(session);
+		final CommitProgressRecord progress = session.getCommitProgress();
+
+		final FutureTask<Void> close = new FutureTask<>(() -> {
+			final AtomicInteger closeAttempts = new AtomicInteger();
+			try (
+				final Stream<ChangeCatalogCapture> forward =
+					session.getMutationsHistoryForward(HISTORY).onClose(closeAttempts::incrementAndGet);
+				final Stream<ChangeCatalogCapture> reversed =
+					session.getMutationsHistoryReversed(HISTORY).onClose(() -> {
+						session.close();
+						assertSame(progress, session.closeNowWithProgress());
+						assertFalse(progress.isDone(), "The outer close must settle the progress");
+						closeAttempts.incrementAndGet();
+					})
+			) {
+				session.close();
+				assertEquals(2, closeAttempts.get(), "Both stream close handlers must finish");
+				assertFalse(session.isActive());
+				assertTrue(progress.isCompletedSuccessfully());
+			}
+			return null;
+		});
+		// A self-wait in CompletableFuture.join() cannot be interrupted.
+		Thread.ofPlatform().daemon().name("reentrant-session-close").start(close);
+		close.get(CLOSE_TIMEOUT_SECONDS, SECONDS);
 	}
 
 	/**
