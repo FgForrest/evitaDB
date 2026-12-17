@@ -137,7 +137,12 @@ public class ChangeSystemCapturePublisher implements ChangeCapturePublisher<Chan
 			hostEventFilter,
 			mutationFilter
 		);
-		this.subscribers.add(subscription.getSubscriptionId());
+		final UUID subscriptionId = subscription.getSubscriptionId();
+		this.subscribers.add(subscriptionId);
+		if (this.closed.get()) {
+			this.sharedPublisher.unsubscribe(subscriptionId);
+			this.subscribers.remove(subscriptionId);
+		}
 	}
 
 	/**

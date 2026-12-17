@@ -154,7 +154,12 @@ public class ChangeCatalogCapturePublisher implements ChangeCapturePublisher<Cha
 		if (subscription.isEmpty()) {
 			return false;
 		}
-		this.subscribers.add(subscription.get().getSubscriptionId());
+		final UUID subscriptionId = subscription.get().getSubscriptionId();
+		this.subscribers.add(subscriptionId);
+		if (this.closed.get()) {
+			theSharedPublisher.unsubscribe(subscriptionId);
+			this.subscribers.remove(subscriptionId);
+		}
 		return true;
 	}
 

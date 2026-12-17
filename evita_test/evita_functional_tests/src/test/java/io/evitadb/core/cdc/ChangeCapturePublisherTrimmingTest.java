@@ -27,6 +27,7 @@ import io.evitadb.api.CatalogContract;
 import io.evitadb.api.TransactionContract.CommitBehavior;
 import io.evitadb.api.configuration.ChangeDataCaptureOptions;
 import io.evitadb.api.configuration.ServerOptions;
+import io.evitadb.api.requestResponse.cdc.ChangeCapture;
 import io.evitadb.api.requestResponse.cdc.ChangeCaptureContent;
 import io.evitadb.api.requestResponse.cdc.ChangeCapturePublisher;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCapture;
@@ -49,8 +50,12 @@ import jdk.jfr.consumer.RecordingFile;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import java.io.IOException;
@@ -61,8 +66,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Flow.Subscriber;
+import java.util.concurrent.Flow.Subscription;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 import static io.evitadb.test.TestTags.CDC;
@@ -307,6 +317,256 @@ class ChangeCapturePublisherTrimmingTest implements EvitaTestSupport {
 	@DisplayName("should keep serving a parked subscriber from the ring buffer when a fill trims up to its version")
 	void shouldServeParkedSubscriberFromTheRingBufferWhenAnotherFillTrimsUpToItsVersion() throws Exception {
 		assertParkedSubscriberServedFromTheRingBuffer(true);
+	}
+
+	/** Checks that closing a facade during activation returns its version accounting. */
+	@Nested
+	@DisplayName("Closing during registration")
+	class ClosingDuringRegistration {
+		/**
+		 * Parks a catalog subscription until closing it during onSubscribe, then observes ring-buffer trimming.
+		 *
+		 * @param concurrent whether close runs on a separate thread
+		 * @throws Exception if a commit, wait or statistics read fails
+		 */
+		@ParameterizedTest(name = "close from another thread: {0}")
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Returns the catalog version when closed during onSubscribe")
+		void shouldReleaseCatalogSubscriptionWhenClosedInOnSubscribe(boolean concurrent) throws Exception {
+			startEvita(CATALOG_RECENT_EVENTS_CACHE_LIMIT, CATALOG_SUBSCRIBER_BUFFER_SIZE);
+			final AwaitableCaptureSubscriber<ChangeCatalogCapture> head = AwaitableCaptureSubscriber.unbounded();
+			try (
+				final ChangeCatalogCapturePublisher headPublisher = registerProducts();
+				final ChangeCatalogCapturePublisher parkedPublisher = registerProducts()
+			) {
+				headPublisher.subscribe(head);
+				final ChangeCatalogCaptureSharedPublisher shared = headPublisher.getSharedPublisher();
+				final int initialCount = shared.getSubscribersCount();
+				final DefaultChangeCaptureSubscription<?> parked = closeOnSubscribe(parkedPublisher, concurrent, () -> {
+					final List<Long> versions = commitProducts(1, 5);
+					assertTrue(head.awaitUntil(items -> versionsOf(items).equals(versions), 30, TimeUnit.SECONDS));
+					assertTrue(ringBufferStatistic(shared::emitObservabilityEvents, "itemsPresent") > 0);
+				});
+				try {
+					assertTrue(parked.isFinished());
+					assertEquals(initialCount, shared.getSubscribersCount());
+					changeObserver().cleanInactivePublishers();
+					assertEquals(0, ringBufferStatistic(shared::emitObservabilityEvents, "itemsPresent"));
+				} finally {
+					parked.cancel();
+				}
+			}
+		}
+
+		/**
+		 * Parks a system subscription until closing it during onSubscribe, then observes ring-buffer trimming.
+		 *
+		 * @param concurrent whether close runs on a separate thread
+		 * @throws Exception if a commit, wait or statistics read fails
+		 */
+		@ParameterizedTest(name = "close from another thread: {0}")
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Returns the engine version when closed during onSubscribe")
+		void shouldReleaseSystemSubscriptionWhenClosedInOnSubscribe(boolean concurrent) throws Exception {
+			startEvita(CATALOG_RECENT_EVENTS_CACHE_LIMIT, CATALOG_SUBSCRIBER_BUFFER_SIZE);
+			final SystemChangeObserver observer = ChangeCapturePublisherTrimmingTest.this.evita.getChangeObserver();
+			final ChangeSystemCaptureRequest request = new ChangeSystemCaptureRequest(
+				ChangeCapturePublisherTrimmingTest.this.evita.getEngineState().version() + 1,
+				0, null, ChangeCaptureContent.BODY
+			);
+			final AwaitableCaptureSubscriber<ChangeSystemCapture> head = AwaitableCaptureSubscriber.unbounded();
+			try (
+				final ChangeCapturePublisher<ChangeSystemCapture> headPublisher =
+					ChangeCapturePublisherTrimmingTest.this.evita.registerSystemChangeCapture(request);
+				final ChangeCapturePublisher<ChangeSystemCapture> parkedPublisher =
+					ChangeCapturePublisherTrimmingTest.this.evita.registerSystemChangeCapture(request)
+			) {
+				headPublisher.subscribe(head);
+				final int initialCount = observer.getSubscribersCount();
+				final DefaultChangeCaptureSubscription<?> parked = closeOnSubscribe(parkedPublisher, concurrent, () -> {
+					for (int i = 0; i < 5; i++) {
+						final Evita engine = ChangeCapturePublisherTrimmingTest.this.evita;
+						engine.defineCatalog(ChangeCapturePublisherTrimmingTest.this.catalogName + "_" + i);
+						final long version = engine.getEngineState().version();
+						assertTrue(head.awaitUntil(
+							items -> endsWithWholeVersion(items, version), 30, TimeUnit.SECONDS
+						));
+					}
+					assertTrue(ringBufferStatistic(observer::emitChangeCaptureStatistics, "itemsPresent") > 0);
+				});
+				try {
+					assertTrue(parked.isFinished());
+					assertEquals(initialCount, observer.getSubscribersCount());
+					observer.cleanSubscribers();
+					assertEquals(0, ringBufferStatistic(observer::emitChangeCaptureStatistics, "itemsPresent"));
+				} finally {
+					parked.cancel();
+				}
+			}
+		}
+
+		/**
+		 * Refuses capture executor work and checks registration during a terminal callback and after delivery.
+		 *
+		 * @param close whether the observer shuts down while onSubscribe is still active
+		 */
+		@ParameterizedTest(name = "observer shuts down: {0}")
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Keeps the registration through terminal delivery even if the sweep or shutdown runs")
+		void shouldKeepRegistrationWhenErrorWaitsForOnSubscribe(boolean close) {
+			startEvita(CATALOG_RECENT_EVENTS_CACHE_LIMIT, CATALOG_SUBSCRIBER_BUFFER_SIZE);
+			try (final ExecutorService executor = Executors.newSingleThreadExecutor();
+			     final SystemChangeObserver observer = newSystemObserver(executor);
+			     final ChangeCapturePublisher<ChangeSystemCapture> publisher = observer.registerObserver(
+				     new ChangeSystemCaptureRequest(null, null, null, ChangeCaptureContent.HEADER)
+			     )) {
+				executor.shutdown();
+				final List<Integer> subscriberCounts = new ArrayList<>();
+				publisher.subscribe(new Subscriber<>() {
+					@Override
+					public void onSubscribe(@Nonnull Subscription subscription) {
+						subscription.request(0);
+						observer.cleanSubscribers();
+						subscriberCounts.add(observer.getSubscribersCount());
+						if (close) {
+							observer.close();
+						}
+					}
+
+					@Override
+					public void onNext(@Nonnull ChangeSystemCapture capture) {
+						throw new AssertionError(capture);
+					}
+
+					@Override
+					public void onError(@Nonnull Throwable failure) {
+						subscriberCounts.add(observer.getSubscribersCount());
+					}
+
+					@Override
+					public void onComplete() {
+						throw new AssertionError();
+					}
+				});
+				assertEquals(List.of(1, 1), subscriberCounts);
+				if (!close) {
+					observer.cleanSubscribers();
+				}
+				assertEquals(0, observer.getSubscribersCount());
+			}
+		}
+
+		/** Mixes live subscriptions with failed ones whose subscribers throw when their release closes them. */
+		@Test
+		@DisplayName("Ends every registration at shutdown although some subscribers fail to close")
+		void shouldEndAllRegistrationsWhenSubscribersFailToClose() {
+			startEvita(CATALOG_RECENT_EVENTS_CACHE_LIMIT, CATALOG_SUBSCRIBER_BUFFER_SIZE);
+			try (final ExecutorService executor = Executors.newSingleThreadExecutor();
+			     final SystemChangeObserver observer = newSystemObserver(executor);
+			     final ChangeCapturePublisher<ChangeSystemCapture> publisher = observer.registerObserver(
+				     new ChangeSystemCaptureRequest(null, null, null, ChangeCaptureContent.HEADER)
+			     )) {
+				// The refused executor leaves the release of the failed subscriptions to the shutdown.
+				executor.shutdown();
+				final int count = 32;
+				// The shutdown walks the registrations in no particular order, so both kinds have to alternate.
+				for (int i = 0; i < count; i++) {
+					publisher.subscribe(new FailingToCloseSubscriber(i % 2 == 0));
+				}
+				assertEquals(count, observer.getSubscribersCount());
+				observer.close();
+				assertEquals(0, observer.getSubscribersCount());
+			}
+		}
+	}
+
+	/**
+	 * Throws from {@link #close()}, which the release of its registration calls.
+	 *
+	 * @param failing whether the subscriber ends its subscription by an invalid request and then fails to close
+	 */
+	private record FailingToCloseSubscriber(boolean failing)
+		implements Subscriber<ChangeSystemCapture>, AutoCloseable {
+
+		@Override
+		public void onSubscribe(@Nonnull Subscription subscription) {
+			if (this.failing) {
+				subscription.request(0);
+			}
+		}
+
+		@Override
+		public void onNext(@Nonnull ChangeSystemCapture capture) {
+			throw new AssertionError(capture);
+		}
+
+		@Override
+		public void onError(@Nonnull Throwable failure) {
+		}
+
+		@Override
+		public void onComplete() {
+		}
+
+		@Override
+		public void close() {
+			if (this.failing) {
+				throw new AssertionError("The subscriber failed to close.");
+			}
+		}
+	}
+
+	/**
+	 * Closes the facade while its subscription callback is active and calls close again after it returns.
+	 *
+	 * @param publisher facade under test
+	 * @param concurrent whether close runs on a separate thread
+	 * @param beforeClose operations that pin and observe captures before close
+	 * @param <T> capture type accepted by the facade
+	 * @return the subscription whose registration should have been removed
+	 */
+	@Nonnull
+	private static <T extends ChangeCapture> DefaultChangeCaptureSubscription<?> closeOnSubscribe(
+		@Nonnull ChangeCapturePublisher<T> publisher,
+		boolean concurrent,
+		@Nonnull Executable beforeClose
+	) {
+		final AtomicReference<Subscription> control = new AtomicReference<>();
+		publisher.subscribe(new Subscriber<>() {
+			@Override
+			public void onSubscribe(@Nonnull Subscription subscription) {
+				control.set(subscription);
+				try {
+					beforeClose.execute();
+					if (concurrent) {
+						final FutureTask<Void> close = new FutureTask<>(publisher::close, null);
+						Thread.ofVirtual().start(close);
+						close.get(30, TimeUnit.SECONDS);
+					} else {
+						publisher.close();
+					}
+				} catch (Throwable ex) {
+					throw new AssertionError(ex);
+				}
+			}
+
+			@Override
+			public void onNext(@Nonnull T capture) {
+				throw new AssertionError(capture);
+			}
+
+			@Override
+			public void onError(@Nonnull Throwable failure) {
+				throw new AssertionError(failure);
+			}
+
+			@Override
+			public void onComplete() {
+				throw new AssertionError();
+			}
+		});
+		publisher.close();
+		return assertInstanceOf(DefaultChangeCaptureSubscription.class, control.get());
 	}
 
 	/**
@@ -936,14 +1196,13 @@ class ChangeCapturePublisherTrimmingTest implements EvitaTestSupport {
 
 	/**
 	 * Creates a system change observer apart from the engine's own, with the default change capture options. The
-	 * engine never feeds it, so a test offers it mutations and announces their visibility itself, and the passed
-	 * executor completes every delivery before the call that triggered it returns.
+	 * engine never feeds it, so a test can offer it mutations and announce their visibility itself.
 	 *
-	 * @param executor the executor that runs deliveries on the calling thread
+	 * @param executor the capture executor for this observer
 	 * @return the observer, closed by the caller
 	 */
 	@Nonnull
-	private SystemChangeObserver newSystemObserver(@Nonnull ImmediateExecutorService executor) {
+	private SystemChangeObserver newSystemObserver(@Nonnull ExecutorService executor) {
 		return new SystemChangeObserver(
 			this.evita, ChangeDataCaptureOptions.builder().build(), executor, this.evita.getServiceExecutor()
 		);
