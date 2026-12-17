@@ -1795,9 +1795,8 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	 * @return the method implementation
 	 */
 	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setReferencedEntityWithVoidResult(
-		@Nonnull ReferenceSchemaContract referenceSchema
-	) {
+	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState>
+	setReferencedEntityWithVoidResult(@Nonnull ReferenceSchemaContract referenceSchema) {
 		final String referenceName = referenceSchema.getName();
 		final String expectedEntityType = getReferencedType(referenceSchema, true);
 		final Cardinality cardinality = referenceSchema.getCardinality();
@@ -1815,9 +1814,8 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	 * @return the method implementation
 	 */
 	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setReferencedEntityWithBuilderResult(
-		@Nonnull ReferenceSchemaContract referenceSchema
-	) {
+	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState>
+	setReferencedEntityWithBuilderResult(@Nonnull ReferenceSchemaContract referenceSchema) {
 		final String referenceName = referenceSchema.getName();
 		final String expectedEntityType = getReferencedType(referenceSchema, true);
 		final Cardinality cardinality = referenceSchema.getCardinality();
