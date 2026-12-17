@@ -129,7 +129,6 @@ import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -1171,8 +1170,10 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						session.setRollbackOnly();
 					}
 					final CommitProgress commitProgress = session.closeNowWithProgress();
+					// the first message has nothing to wait for but its own phase
+					final CompletionStage<CommitVersions> conflictResolved = commitProgress.onConflictResolved();
 					final CompletionStage<CommitVersions> conflictResolutionSent = sendTransactionUpdateAfter(
-						CompletableFuture.completedFuture(null), commitProgress.onConflictResolved(),
+						conflictResolved, conflictResolved,
 						CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION, responseObserver, eventLoop
 					);
 					final CompletionStage<CommitVersions> walPersistenceSent = sendTransactionUpdateAfter(
