@@ -1388,8 +1388,10 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	public boolean archiveEntity(@Nonnull String entityType, int primaryKey) {
 		assertActive();
 		return executeInTransactionIfPossible(session -> {
-			final EntityCollectionContract collection = this.catalog.getOrCreateCollectionForEntity(session, entityType);
-			return collection.archiveEntity(this, primaryKey);
+			// there is nothing to archive without a collection, so it must not be created either
+			return this.catalog.getCollectionForEntity(entityType)
+				.map(collection -> collection.archiveEntity(this, primaryKey))
+				.orElse(false);
 		});
 	}
 
@@ -1434,8 +1436,10 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	public boolean restoreEntity(@Nonnull String entityType, int primaryKey) {
 		assertActive();
 		return executeInTransactionIfPossible(session -> {
-			final EntityCollectionContract collection = this.catalog.getOrCreateCollectionForEntity(session, entityType);
-			return collection.restoreEntity(this, primaryKey);
+			// there is nothing to restore without a collection, so it must not be created either
+			return this.catalog.getCollectionForEntity(entityType)
+				.map(collection -> collection.restoreEntity(this, primaryKey))
+				.orElse(false);
 		});
 	}
 
@@ -2589,7 +2593,11 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	) {
 		assertActive();
 		return executeInTransactionIfPossible(session -> {
-			final EntityCollectionContract collection = this.catalog.getOrCreateCollectionForEntity(session, entityType);
+			final EntityCollectionContract collection = this.catalog.getCollectionForEntity(entityType).orElse(null);
+			if (collection == null) {
+				// there is nothing to archive, so the collection must not be created either
+				return empty();
+			}
 			final Optional<SealedEntity> affectedEntity = collection.archiveEntity(
 				this, new EvitaRequest(
 					Query.query(
@@ -2624,7 +2632,11 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	) {
 		assertActive();
 		return executeInTransactionIfPossible(session -> {
-			final EntityCollectionContract collection = this.catalog.getOrCreateCollectionForEntity(session, entityType);
+			final EntityCollectionContract collection = this.catalog.getCollectionForEntity(entityType).orElse(null);
+			if (collection == null) {
+				// there is nothing to restore, so the collection must not be created either
+				return empty();
+			}
 			final Optional<SealedEntity> affectedEntity = collection.restoreEntity(
 				this, new EvitaRequest(
 					Query.query(

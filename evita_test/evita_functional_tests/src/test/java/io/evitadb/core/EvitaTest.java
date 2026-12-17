@@ -1318,10 +1318,10 @@ class EvitaTest implements EvitaTestSupport {
 		}
 	}
 
-	/** Verifies deletes of entities whose type has no collection in the catalog. */
+	/** Verifies deleting, archiving and restoring of entities whose type has no collection in the catalog. */
 	@Nested
-	@DisplayName("Deleting from a collection that does not exist")
-	class MissingCollectionDeletes {
+	@DisplayName("Deleting, archiving and restoring in a collection that does not exist")
+	class MissingCollection {
 
 		/**
 		 * Verifies that deleting a single entity reports that there was none.
@@ -1361,6 +1361,40 @@ class EvitaTest implements EvitaTestSupport {
 		}
 
 		/**
+		 * Verifies that archiving an entity reports that there was none.
+		 *
+		 * @param live whether the catalog is transactional
+		 */
+		@ParameterizedTest(name = "live = {0}")
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Finds no entity and creates no collection when an entity is archived")
+		void shouldArchiveNothingWhenCollectionDoesNotExist(boolean live) {
+			assertNoCollectionCreated(live, session -> {
+				assertFalse(session.archiveEntity(Entities.PRODUCT, 1));
+				assertFalse(session.archiveEntity(ProductInterface.class, 1));
+				assertTrue(session.archiveEntity(Entities.PRODUCT, 1, attributeContentAll()).isEmpty());
+				assertTrue(session.archiveEntity(ProductInterface.class, 1, attributeContentAll()).isEmpty());
+			});
+		}
+
+		/**
+		 * Verifies that restoring an entity reports that there was none.
+		 *
+		 * @param live whether the catalog is transactional
+		 */
+		@ParameterizedTest(name = "live = {0}")
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Finds no entity and creates no collection when an entity is restored")
+		void shouldRestoreNothingWhenCollectionDoesNotExist(boolean live) {
+			assertNoCollectionCreated(live, session -> {
+				assertFalse(session.restoreEntity(Entities.PRODUCT, 1));
+				assertFalse(session.restoreEntity(ProductInterface.class, 1));
+				assertTrue(session.restoreEntity(Entities.PRODUCT, 1, attributeContentAll()).isEmpty());
+				assertTrue(session.restoreEntity(ProductInterface.class, 1, attributeContentAll()).isEmpty());
+			});
+		}
+
+		/**
 		 * Verifies that deleting by a query is refused as any other query of an unknown collection.
 		 *
 		 * @param live whether the catalog is transactional
@@ -1395,11 +1429,11 @@ class EvitaTest implements EvitaTestSupport {
 		}
 
 		/**
-		 * Verifies that a delete does not ask for the permission to add a collection.
+		 * Verifies that none of the methods asks for the permission to add a collection.
 		 */
 		@Test
 		@DisplayName("Finds no entity when the catalog does not allow new collections")
-		void shouldDeleteNothingWhenCatalogForbidsNewCollections() {
+		void shouldFindNoEntityWhenCatalogForbidsNewCollections() {
 			EvitaTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
 				session.getCatalogSchema().openForWrite().verifyCatalogSchemaStrictly().updateVia(session);
 			});
@@ -1407,16 +1441,18 @@ class EvitaTest implements EvitaTestSupport {
 				assertFalse(session.deleteEntity(Entities.PRODUCT, 1));
 				assertTrue(session.deleteEntity(Entities.PRODUCT, 1, attributeContentAll()).isEmpty());
 				assertEquals(0, session.deleteEntityAndItsHierarchy(Entities.CATEGORY, 1));
+				assertFalse(session.archiveEntity(Entities.PRODUCT, 1));
+				assertFalse(session.restoreEntity(Entities.PRODUCT, 1));
 			});
 		}
 
 		/**
-		 * Runs the deletes in the empty catalog and checks that they left its schema as it was.
+		 * Runs the calls in the empty catalog and checks that they left its schema as it was.
 		 *
 		 * @param live whether to leave the warm-up first
-		 * @param deletes the deletes with their own assertions
+		 * @param calls the calls with their own assertions
 		 */
-		private void assertNoCollectionCreated(boolean live, @Nonnull Consumer<EvitaSessionContract> deletes) {
+		private void assertNoCollectionCreated(boolean live, @Nonnull Consumer<EvitaSessionContract> calls) {
 			final Evita evita = EvitaTest.this.evita;
 			if (live) {
 				evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
@@ -1424,7 +1460,7 @@ class EvitaTest implements EvitaTestSupport {
 			final int schemaVersion = evita.queryCatalog(TEST_CATALOG, session -> {
 				return session.getCatalogSchema().version();
 			});
-			evita.updateCatalog(TEST_CATALOG, deletes);
+			evita.updateCatalog(TEST_CATALOG, calls);
 			evita.queryCatalog(TEST_CATALOG, session -> {
 				assertEquals(Set.of(), session.getAllEntityTypes());
 				assertEquals(schemaVersion, session.getCatalogSchema().version());
