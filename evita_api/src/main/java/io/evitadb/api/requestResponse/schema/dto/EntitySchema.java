@@ -191,7 +191,7 @@ public final class EntitySchema implements EntitySchemaContract {
 	/**
 	 * List of all reflected reference schemas within {@link #references}, prepared for quick lookup.
 	 */
-	private final Map<EntityTypeReference, ReflectedReferenceSchema> reflectedReferences;
+	private final Map<String, Map<String, ReflectedReferenceSchema>> reflectedReferences;
 	/**
 	 * Contains allowed evolution modes for the entity schema.
 	 */
@@ -770,9 +770,9 @@ public final class EntitySchema implements EntitySchemaContract {
 			.filter(ReflectedReferenceSchema.class::isInstance)
 			.map(ReflectedReferenceSchema.class::cast)
 			.collect(
-				Collectors.toMap(
-					it -> new EntityTypeReference(it.getReferencedEntityType(), it.getReflectedReferenceName()),
-					Function.identity()
+				Collectors.groupingBy(
+					ReflectedReferenceSchema::getReferencedEntityType,
+					Collectors.toMap(ReflectedReferenceSchema::getReflectedReferenceName, Function.identity())
 				)
 			);
 		this.evolutionMode = Collections.unmodifiableSet(evolutionMode);
@@ -1142,6 +1142,7 @@ public final class EntitySchema implements EntitySchemaContract {
 	/**
 	 * Retrieves the reflected reference schema for the given reference name.
 	 *
+	 * @param entityType the type that owns the source reference
 	 * @param referenceName The name of the reference for which to retrieve the reflected reference schema.
 	 *                      Must not be null.
 	 * @return The optional reflected reference schema for the given reference name. If the reference name is not found,
@@ -1149,7 +1150,23 @@ public final class EntitySchema implements EntitySchemaContract {
 	 */
 	@Nonnull
 	public Optional<ReflectedReferenceSchema> getReflectedReferenceFor(@Nonnull String entityType, @Nonnull String referenceName) {
-		return ofNullable(this.reflectedReferences.get(new EntityTypeReference(entityType, referenceName)));
+		return ofNullable(getReflectedReferenceForOrNull(entityType, referenceName));
+	}
+
+	/**
+	 * Looks up a counterpart without allocating a composite key.
+	 *
+	 * @param entityType the type that owns the source reference
+	 * @param referenceName the source reference name
+	 * @return the reflection or null when there is no counterpart
+	 */
+	@Nullable
+	public ReflectedReferenceSchema getReflectedReferenceForOrNull(
+		@Nonnull String entityType,
+		@Nonnull String referenceName
+	) {
+		final Map<String, ReflectedReferenceSchema> byName = this.reflectedReferences.get(entityType);
+		return byName == null ? null : byName.get(referenceName);
 	}
 
 	/**
@@ -1194,12 +1211,6 @@ public final class EntitySchema implements EntitySchemaContract {
 	private record AttributeToCompound(
 		@Nonnull AttributeElement attribute,
 		@Nonnull EntitySortableAttributeCompoundSchema compoundSchema
-	) {
-	}
-
-	private record EntityTypeReference(
-		@Nonnull String entityType,
-		@Nonnull String referenceName
 	) {
 	}
 

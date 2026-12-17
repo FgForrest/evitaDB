@@ -28,6 +28,8 @@ import io.evitadb.api.EntityCollectionContract;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.configuration.ServerOptions;
+import io.evitadb.api.configuration.TransactionOptions;
+import io.evitadb.api.exception.ConflictingCatalogMutationException;
 import io.evitadb.api.exception.InvalidMutationException;
 import io.evitadb.api.exception.ReferenceAllowsDuplicatesException;
 import io.evitadb.api.exception.ReferenceCardinalityViolatedException;
@@ -48,6 +50,12 @@ import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceAttribute
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.data.mutation.reference.RemoveReferenceMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.SetReferenceGroupMutation;
+import io.evitadb.api.requestResponse.data.mutation.scope.SetEntityScopeMutation;
+import io.evitadb.api.requestResponse.mutation.conflict.CatalogConflictKey;
+import io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContext;
+import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
+import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
+import io.evitadb.api.requestResponse.mutation.conflict.ReferenceCardinalityConflictKey;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
 import io.evitadb.api.requestResponse.schema.Cardinality;
@@ -56,6 +64,7 @@ import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaEditor.EntitySchemaBuilder;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.core.Evita;
+import io.evitadb.dataType.Scope;
 import io.evitadb.core.transaction.stage.mutation.ServerEntityUpsertMutation;
 import io.evitadb.externalApi.grpc.requestResponse.data.EntityConverter;
 import io.evitadb.index.EntityIndex;
@@ -75,6 +84,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
@@ -87,6 +97,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Tag;
 
 import static io.evitadb.api.functional.indexing.IndexingTestSupport.*;
@@ -1326,6 +1338,394 @@ class ReferenceIndexingTest implements EvitaTestSupport, IndexingTestSupport {
 				assertTrue(product.getReference(Entities.BRAND, 1).isPresent());
 			});
 		}
+
+		/**
+		 * Exercises commit admission for reflected reference inserts and their interaction with conflict policies.
+		 */
+		@Nested
+		@DisplayName("Parallel writes to reflected references")
+		class ParallelReflectedReferenceTest {
+
+			/**
+			 * Checks the declared inverse limit under each coarse policy.
+			 *
+			 * @param policy catalog conflict policy
+			 */
+			@ParameterizedTest
+			@EnumSource(ConflictPolicy.class)
+			@DisplayName("Refuses a second product for a limited brand")
+			void shouldRefuseSecondProductWhenBrandHasAnUpperLimit(@Nonnull ConflictPolicy policy) {
+				seedParallelReferences(policy, Cardinality.ZERO_OR_ONE, Scope.LIVE);
+				final ConflictingCatalogMutationException conflict = assertThrows(
+					ConflictingCatalogMutationException.class,
+					() -> commitParallelWrites(first -> linkProduct(first, 1, 1), second -> linkProduct(second, 2, 1))
+				);
+				if (policy == ConflictPolicy.NONE || policy == ConflictPolicy.ENTITY) {
+					assertTrue(conflict.getConflictKey().toString().contains(PRODUCTS));
+				}
+				ReferenceIndexingTest.this.evita.queryCatalog(TEST_CATALOG, session -> {
+					assertEquals(List.of(1), brandProductIds(session, 1));
+					assertTrue(product(session, 1).getReference(Entities.BRAND, 1).isPresent());
+					assertTrue(product(session, 2).getReferences(Entities.BRAND).isEmpty());
+					return null;
+				});
+			}
+
+			/**
+			 * Checks the schema claims produced even when an ordinary policy would already refuse a commit.
+			 *
+			 * @param policy catalog conflict policy
+			 */
+			@ParameterizedTest
+			@EnumSource(ConflictPolicy.class)
+			@DisplayName("Claims both limited ends only for reference inserts")
+			void shouldClaimBothLimitedEndsWhenCollectingInsertKeys(@Nonnull ConflictPolicy policy) {
+				seedParallelReferences(policy, Cardinality.ZERO_OR_ONE, Scope.LIVE);
+				ReferenceIndexingTest.this.evita.queryCatalog(TEST_CATALOG, session -> {
+					final ConflictGenerationContext context = new ConflictGenerationContext(
+						new ConflictResolution(policy),
+						session.getCatalogSchema(),
+						type -> session.getEntitySchema(type).orElse(null)
+					);
+					final ReferenceKey brandKey = new ReferenceKey(Entities.BRAND, 2);
+					final Set<ReferenceCardinalityConflictKey> expected = Set.of(
+						new ReferenceCardinalityConflictKey(Entities.BRAND, 2, PRODUCTS),
+						new ReferenceCardinalityConflictKey(Entities.PRODUCT, 1, Entities.BRAND)
+					);
+					assertEquals(expected, cardinalityKeys(
+						context, Entities.PRODUCT, 1, new InsertReferenceMutation(brandKey)
+					));
+					assertEquals(expected, cardinalityKeys(
+						context, Entities.BRAND, 2, new InsertReferenceMutation(new ReferenceKey(PRODUCTS, 1))
+					));
+					assertTrue(cardinalityKeys(
+						context, Entities.PRODUCT, 1, new RemoveReferenceMutation(brandKey)
+					).isEmpty());
+					assertTrue(cardinalityKeys(
+						context, Entities.PRODUCT, 1, new SetEntityScopeMutation(Scope.ARCHIVED)
+					).isEmpty());
+					return null;
+				});
+			}
+
+			/**
+			 * Collects just the schema constraint keys for one upsert.
+			 *
+			 * @param context schema-aware context for the upsert
+			 * @param type collection of the changed entity
+			 * @param primaryKey identifier of the changed entity
+			 * @param mutation reference or scope edit
+			 * @return the set of cardinality claims
+			 */
+			@Nonnull
+			private Set<ReferenceCardinalityConflictKey> cardinalityKeys(
+				@Nonnull ConflictGenerationContext context,
+				@Nonnull String type,
+				int primaryKey,
+				@Nonnull LocalMutation<?, ?> mutation
+			) {
+				return new EntityUpsertMutation(type, primaryKey, EntityExistence.MUST_EXIST, mutation)
+					.collectConflictKeys(context)
+					.filter(ReferenceCardinalityConflictKey.class::isInstance)
+					.map(ReferenceCardinalityConflictKey.class::cast)
+					.collect(Collectors.toSet());
+			}
+
+			/**
+			 * Checks the limit on the product when both writes start from brands.
+			 */
+			@Test
+			@DisplayName("Refuses a second brand for a limited product when writing from the brand")
+			void shouldRefuseSecondBrandWhenWritingFromTheBrand() {
+				seedParallelReferences(ConflictPolicy.NONE, Cardinality.ZERO_OR_MORE, Scope.LIVE);
+				assertThrows(
+					ConflictingCatalogMutationException.class,
+					() -> commitParallelWrites(first -> linkBrand(first, 1, 1), second -> linkBrand(second, 2, 1))
+				);
+			}
+
+			/**
+			 * Checks that the two write directions claim the same limited reference.
+			 */
+			@Test
+			@DisplayName("Refuses competing writes from opposite ends of a reflected relation")
+			void shouldRefuseSecondWriteWhenTransactionsWriteOppositeEnds() {
+				seedParallelReferences(ConflictPolicy.NONE, Cardinality.ZERO_OR_ONE, Scope.LIVE);
+				assertThrows(
+					ConflictingCatalogMutationException.class,
+					() -> commitParallelWrites(first -> linkProduct(first, 1, 1), second -> linkBrand(second, 1, 2))
+				);
+			}
+
+			/**
+			 * Checks that target identity distinguishes two constrained references.
+			 */
+			@Test
+			@DisplayName("Accepts links to different limited brands")
+			void shouldAcceptLinksWhenBrandsDiffer() {
+				seedParallelReferences(ConflictPolicy.ENTITY, Cardinality.ZERO_OR_ONE, Scope.LIVE);
+				commitParallelWrites(first -> linkProduct(first, 1, 1), second -> linkProduct(second, 2, 2));
+				ReferenceIndexingTest.this.evita.queryCatalog(TEST_CATALOG, session -> {
+					assertEquals(List.of(1), brandProductIds(session, 1));
+					assertEquals(List.of(2), brandProductIds(session, 2));
+					return null;
+				});
+			}
+
+			/**
+			 * Checks coexistence with a policy key for a brand attribute write or with removal of a link.
+			 *
+			 * @param remove whether to remove a previously committed link
+			 */
+			@ParameterizedTest
+			@ValueSource(booleans = {false, true})
+			@DisplayName("Accepts a brand rename in parallel with a link insert or removal")
+			void shouldAcceptBrandRenameWhenAnotherTransactionEditsTheLink(boolean remove) {
+				seedParallelReferences(ConflictPolicy.ENTITY, Cardinality.ZERO_OR_ONE, Scope.LIVE);
+				if (remove) {
+					commitProductLink(1);
+				}
+				commitParallelWrites(
+					session -> {
+						if (remove) {
+							product(session, 1).openForWrite().removeReference(Entities.BRAND, 1).upsertVia(session);
+						} else {
+							linkProduct(session, 1, 1);
+						}
+					},
+					this::renameBrand
+				);
+				ReferenceIndexingTest.this.evita.queryCatalog(TEST_CATALOG, session -> {
+					assertEquals("Renamed", brand(session, 1).getAttribute("name", String.class));
+					assertEquals(remove ? List.of() : List.of(1), brandProductIds(session, 1));
+					return null;
+				});
+			}
+
+			/**
+			 * Checks that an unlimited inverse accepts several parallel inserts.
+			 */
+			@Test
+			@DisplayName("Accepts several parallel product links to an unlimited brand")
+			void shouldAcceptParallelLinksWhenBrandHasNoUpperLimit() {
+				seedParallelReferences(ConflictPolicy.ENTITY, Cardinality.ZERO_OR_MORE, Scope.LIVE);
+				final Evita engine = ReferenceIndexingTest.this.evita;
+				try (
+					final EvitaSessionContract third = engine.createReadWriteSession(TEST_CATALOG);
+					final EvitaSessionContract second = engine.createReadWriteSession(TEST_CATALOG);
+					final EvitaSessionContract first = engine.createReadWriteSession(TEST_CATALOG)
+				) {
+					linkProduct(first, 1, 1);
+					linkProduct(second, 2, 1);
+					linkProduct(third, 3, 1);
+				}
+				ReferenceIndexingTest.this.evita.queryCatalog(TEST_CATALOG, session -> {
+					assertEquals(List.of(1, 2, 3), brandProductIds(session, 1));
+					return null;
+				});
+			}
+
+			/**
+			 * Checks that a retry sees the current cardinality and can proceed after the slot is freed.
+			 */
+			@Test
+			@DisplayName("Checks the limit on retry and accepts the link once the slot is free")
+			void shouldAcceptRetryWhenTheWinningLinkHasBeenRemoved() {
+				seedParallelReferences(ConflictPolicy.NONE, Cardinality.ZERO_OR_ONE, Scope.LIVE);
+				assertThrows(
+					ConflictingCatalogMutationException.class,
+					() -> commitParallelWrites(first -> linkProduct(first, 1, 1), second -> linkProduct(second, 2, 1))
+				);
+				final ReferenceCardinalityViolatedException limit = assertThrows(
+					ReferenceCardinalityViolatedException.class,
+					() -> commitProductLink(2)
+				);
+				assertTrue(limit.getMessage().contains(PRODUCTS));
+				ReferenceIndexingTest.this.evita.updateCatalog(
+					TEST_CATALOG, session -> {
+						product(session, 1).openForWrite().removeReference(Entities.BRAND, 1).upsertVia(session);
+					}
+				);
+				commitProductLink(2);
+				ReferenceIndexingTest.this.evita.queryCatalog(TEST_CATALOG, session -> {
+					assertEquals(List.of(2), brandProductIds(session, 1));
+					return null;
+				});
+			}
+
+			/**
+			 * Checks that the original schema policy still applies alongside the constraint key.
+			 */
+			@Test
+			@DisplayName("Retains a catalog-wide conflict for a reference insert")
+			void shouldRetainCatalogFallbackWhenInsertEmitsCardinalityKeys() {
+				seedParallelReferences(ConflictPolicy.CATALOG, Cardinality.ZERO_OR_ONE, Scope.LIVE);
+				final ConflictingCatalogMutationException conflict = assertThrows(
+					ConflictingCatalogMutationException.class,
+					() -> commitParallelWrites(first -> linkProduct(first, 1, 1), this::renameBrand)
+				);
+				assertInstanceOf(CatalogConflictKey.class, conflict.getConflictKey());
+			}
+
+			/**
+			 * Checks admission after the exact key has been evicted from a two-slot ring.
+			 */
+			@Test
+			@DisplayName("Recovers a limited reference key from the write-ahead log")
+			void shouldRefuseParallelLinkWhenWinningKeyHasAgedOut() {
+				ReferenceIndexingTest.this.evita.close();
+				final EvitaConfiguration.Builder builder =
+					newTestEvitaConfigurationBuilder(ReferenceIndexingTest.this.paths);
+				final TransactionOptions options = TransactionOptions.builder(builder.build().transaction())
+					.conflictRingBufferSize(2).build();
+				ReferenceIndexingTest.this.evita = new Evita(builder.transaction(options).build());
+				ReferenceIndexingTest.this.evita.waitUntilFullyInitialized();
+				seedParallelReferences(ConflictPolicy.ENTITY, Cardinality.ZERO_OR_ONE, Scope.LIVE);
+
+				assertThrows(ConflictingCatalogMutationException.class, () -> {
+					try (final EvitaSessionContract late =
+							     ReferenceIndexingTest.this.evita.createReadWriteSession(TEST_CATALOG)) {
+						linkProduct(late, 2, 1);
+						commitProductLink(1);
+						ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+							// Three ordinary keys evict the earlier transaction even from a full ring.
+							for (int i = 3; i <= 5; i++) {
+								session.createNewEntity(Entities.BRAND, i).upsertVia(session);
+							}
+						});
+					}
+				});
+			}
+
+			/**
+			 * Checks the documented scope-move exception for parallel admission.
+			 */
+			@Test
+			@DisplayName("Accepts two parallel scope restores for the same limited brand")
+			void shouldAcceptParallelRestoresWhenExistingLinksBecomeVisible() {
+				seedParallelReferences(ConflictPolicy.ENTITY, Cardinality.ZERO_OR_ONE, Scope.ARCHIVED);
+				// The limit is checked within each restoring transaction.
+				commitParallelWrites(
+					first -> assertTrue(first.restoreEntity(Entities.PRODUCT, 1)),
+					second -> assertTrue(second.restoreEntity(Entities.PRODUCT, 2))
+				);
+				ReferenceIndexingTest.this.evita.queryCatalog(TEST_CATALOG, session -> {
+					assertEquals(List.of(1, 2), brandProductIds(session, 1));
+					return null;
+				});
+			}
+
+			/**
+			 * Seeds two brands and three products, with stored links only for the archived fixture.
+			 *
+			 * @param policy policy in effect after publishing the catalog
+			 * @param reflected cardinality of the brand's reflected reference
+			 * @param productScope scope to assign to each product
+			 */
+			private void seedParallelReferences(
+				@Nonnull ConflictPolicy policy, @Nonnull Cardinality reflected, @Nonnull Scope productScope
+			) {
+				ReferenceIndexingTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+					session.updateCatalogSchema(
+						session.getCatalogSchema().openForWrite()
+							.withConflictResolution(new ConflictResolution(policy))
+					);
+					defineBrandSchemas(session, false);
+					session.defineEntitySchema(Entities.BRAND)
+						.withAttribute("name", String.class, AttributeSchemaEditor::nullable)
+						.withReflectedReferenceToEntity(
+							PRODUCTS, Entities.PRODUCT, Entities.BRAND, ref -> ref.withCardinality(reflected)
+						)
+						.updateVia(session);
+					session.createNewEntity(Entities.BRAND, 1).upsertVia(session);
+					session.createNewEntity(Entities.BRAND, 2).upsertVia(session);
+					for (int i = 1; i <= 3; i++) {
+						final EntityBuilder builder = session.createNewEntity(Entities.PRODUCT, i)
+							.setScope(productScope);
+						if (productScope == Scope.ARCHIVED) {
+							builder.setReference(Entities.BRAND, 1);
+						}
+						builder.upsertVia(session);
+					}
+					session.goLiveAndClose();
+				});
+			}
+
+			/**
+			 * Commits the first write after both have been staged against the same snapshot.
+			 *
+			 * @param firstWrite write to commit first
+			 * @param secondWrite write to commit second
+			 */
+			private void commitParallelWrites(
+				@Nonnull Consumer<EvitaSessionContract> firstWrite, @Nonnull Consumer<EvitaSessionContract> secondWrite
+			) {
+				final Evita engine = ReferenceIndexingTest.this.evita;
+				try (
+					final EvitaSessionContract second = engine.createReadWriteSession(TEST_CATALOG);
+					final EvitaSessionContract first = engine.createReadWriteSession(TEST_CATALOG)
+				) {
+					firstWrite.accept(first);
+					secondWrite.accept(second);
+				}
+			}
+
+			/**
+			 * Commits a link to the first brand.
+			 *
+			 * @param productId primary key of the product
+			 */
+			private void commitProductLink(int productId) {
+				try (final EvitaSessionContract session =
+					     ReferenceIndexingTest.this.evita.createReadWriteSession(TEST_CATALOG)) {
+					linkProduct(session, productId, 1);
+				}
+			}
+
+			/**
+			 * Inserts a link from the product.
+			 *
+			 * @param session writer holding the product
+			 * @param productId primary key of the product
+			 * @param brandId primary key of the target brand
+			 */
+			private void linkProduct(@Nonnull EvitaSessionContract session, int productId, int brandId) {
+				product(session, productId).openForWrite().setReference(Entities.BRAND, brandId).upsertVia(session);
+			}
+
+			/**
+			 * Inserts a link from the brand.
+			 *
+			 * @param session writer holding the brand
+			 * @param brandId primary key of the brand
+			 * @param productId primary key of the target product
+			 */
+			private void linkBrand(@Nonnull EvitaSessionContract session, int brandId, int productId) {
+				brand(session, brandId).openForWrite().setReference(PRODUCTS, productId).upsertVia(session);
+			}
+
+			/**
+			 * Renames the first brand.
+			 *
+			 * @param session writer holding the brand
+			 */
+			private void renameBrand(@Nonnull EvitaSessionContract session) {
+				brand(session, 1).openForWrite().setAttribute("name", "Renamed").upsertVia(session);
+			}
+
+			/**
+			 * Reads a brand with its attributes and references.
+			 *
+			 * @param session reader holding the brand
+			 * @param brandId primary key of the brand
+			 * @return the fetched brand
+			 */
+			@Nonnull
+			private SealedEntity brand(@Nonnull EvitaSessionContract session, int brandId) {
+				return session.getEntity(Entities.BRAND, brandId, entityFetchAllContent()).orElseThrow();
+			}
+		}
+
 
 		/**
 		 * Defines the indexed reference used in the write and repair scenarios.

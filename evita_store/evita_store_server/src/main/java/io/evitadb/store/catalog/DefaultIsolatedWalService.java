@@ -31,6 +31,7 @@ import io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContex
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
+import io.evitadb.api.requestResponse.mutation.conflict.ReferenceCardinalityConflictKey;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.core.transaction.stage.mutation.ServerEntityMutation;
@@ -194,13 +195,14 @@ public class DefaultIsolatedWalService implements IsolatedWalPersistenceService 
 					mutationToWrite::collectConflictKeys
 				).iterator();
 				// register collected conflict keys
-				boolean conflictKeyCollected = false;
+				boolean policyKeyCollected = false;
 				while (it.hasNext()) {
-					this.conflictKeys.add(it.next());
-					conflictKeyCollected = true;
+					final ConflictKey key = it.next();
+					this.conflictKeys.add(key);
+					policyKeyCollected |= !(key instanceof ReferenceCardinalityConflictKey);
 				}
-				// register catalog conflict key if none collected and catalog policy is requested
-				if (!conflictKeyCollected && effectiveCatalogPolicy() == ConflictPolicy.CATALOG) {
+				// Schema constraint keys are independent of the catalog policy fallback.
+				if (!policyKeyCollected && effectiveCatalogPolicy() == ConflictPolicy.CATALOG) {
 					this.conflictKeys.add(new CatalogConflictKey(this.catalogName));
 				}
 				// write the mutation

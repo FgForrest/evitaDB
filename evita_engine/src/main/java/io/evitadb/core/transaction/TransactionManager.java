@@ -1247,7 +1247,7 @@ public class TransactionManager implements Closeable {
 		final ConflictGenerationContext context = new ConflictGenerationContext(
 			this.conflictResolution,
 			theLivingCatalog.getSchema(),
-			entityType -> theLivingCatalog.getEntitySchema(entityType).orElse(null)
+			theLivingCatalog.getEntitySchemaIndex()::get
 		);
 		final long livingCatalogVersion = theLivingCatalog.getVersion();
 		long processedCatalogVersion = sessionCatalogVersion;

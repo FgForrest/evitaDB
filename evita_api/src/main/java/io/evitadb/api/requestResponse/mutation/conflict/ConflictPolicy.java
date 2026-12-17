@@ -58,12 +58,9 @@ package io.evitadb.api.requestResponse.mutation.conflict;
 public enum ConflictPolicy {
 
 	/**
-	 * This policy disables conflict detection entirely: no conflict keys are generated for the affected
-	 * writes, so concurrent transactions never conflict on this basis and the last commit within an
-	 * overlapping window silently wins (last-writer-wins). It makes the "no consistency" mode an explicit,
-	 * nameable choice; historically the same effect was expressed as an empty policy set. Commutative
-	 * mutations that require a post-application check (e.g. range-constrained deltas) may still emit keys
-	 * even under this policy — see {@link ConflictResolution}.
+	 * This policy disables policy-based conflict detection. For overlapping writes, the last commit wins.
+	 * Schema constraints still emit keys for range-constrained deltas and for inserts that claim an upper
+	 * cardinality limit on either end of a reflected relation.
 	 */
 	NONE,
 

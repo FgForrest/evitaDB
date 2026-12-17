@@ -452,6 +452,8 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 	/**
 	 * Executes a given entity mutation within the context of the specified entity schema,
 	 * optionally checking consistency and generating implicit mutations.
+	 * Implicit mirrored writes have no separate WAL record. An explicit reference insert supplies
+	 * the conflict keys for both upper-bounded ends of the relation.
 	 *
 	 * @param <T>                       the type of the requested result
 	 * @param session                   the active session for query evaluation during index mutation
@@ -540,7 +542,7 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 			addToWAL = false;
 			// while implicit mutations are trapped in memory and stored on next flush
 			changeCollector.setTrapChanges(true);
-			// no record is created for implicit mutations
+			// The root insert supplies any cardinality conflict keys for the mirrored write.
 			record = null;
 		}
 
