@@ -795,6 +795,13 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 					}
 				}
 			} else if (removedReference != null) {
+				// two keys of the same target are equal unless both rows are stored, so the ids have to be compared
+				Assert.isTrue(
+					referenceKey.isUnknownReference() ||
+						referenceKey.internalPrimaryKey() ==
+							removedReference.getReferenceKey().internalPrimaryKey(),
+					() -> new InvalidMutationException("Reference with key `" + referenceKey + "` was not found!")
+				);
 				this.references.remove(referenceKey);
 				getReferenceCollectionForUpdate().remove(removedReference);
 				getReferenceBundleForUpdate(referenceName, 8)

@@ -29,7 +29,9 @@ import io.evitadb.api.requestResponse.data.ReferenceEditor.ReferenceBuilder;
 import io.evitadb.api.requestResponse.data.ReferencesEditor.ReferencesBuilder;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.mutation.LocalMutation;
+import io.evitadb.api.requestResponse.data.mutation.attribute.ApplyDeltaAttributeMutation;
 import io.evitadb.api.requestResponse.data.mutation.attribute.AttributeMutation;
+import io.evitadb.api.requestResponse.data.mutation.attribute.UpsertAttributeMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceAttributeMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceMutation;
@@ -50,6 +52,7 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -97,11 +100,14 @@ public class ExistingReferenceBuilder implements ReferenceBuilder, Serializable 
 	 */
 	private ReferenceMutation<?> referenceGroupMutation;
 	/**
-	 * The mutations this builder was opened with or last handed over to the builder of the entity, which keeps them
-	 * among its pending mutations. The next hand-over takes back those that are no longer wanted. A mutation that
-	 * another edit has replaced in the meantime is not among the pending ones any more and stays replaced.
+	 * The mutations this builder was opened with or last handed over to {@link #contributedTo}, which keeps them among
+	 * its pending mutations. The next hand-over takes back those that are no longer wanted.
 	 */
-	@Nonnull List<? extends LocalMutation<?, ?>> contributedMutations;
+	@Nonnull private List<? extends LocalMutation<?, ?>> contributedMutations;
+	/**
+	 * The builder that received {@link #contributedMutations}, or `null` before the first hand-over.
+	 */
+	@Nullable private ReferencesBuilder contributedTo;
 
 	/**
 	 * Creates a builder for an existing reference without any pre-applied mutations.
@@ -395,6 +401,109 @@ public class ExistingReferenceBuilder implements ReferenceBuilder, Serializable 
 		return this;
 	}
 
+	/**
+	 * Takes the previous contribution of this builder out of the pending mutations of its reference and returns
+	 * the mutations that shall join them instead. The contribution is recognized by identity: when another edit of the
+	 * same reference has replaced a contributed mutation, it stays replaced until this builder writes the value again.
+	 *
+	 * The hand-over has no effect on this builder until {@link #completeHandOver(HandOver, ReferencesBuilder)}.
+	 *
+	 * @param pendingMutations the pending mutations of the reference, the previous contribution is removed from them
+	 * @param recipient the builder that owns the pending mutations
+	 * @return the prepared hand-over
+	 */
+	@Nonnull
+	HandOver prepareHandOver(
+		@Nonnull List<ReferenceMutation<?>> pendingMutations,
+		@Nonnull ReferencesBuilder recipient
+	) {
+		final Map<LocalMutation<?, ?>, LocalMutation<?, ?>> replacedContributions = new IdentityHashMap<>();
+		for (final LocalMutation<?, ?> contributed : this.contributedMutations) {
+			if (!removeSameInstance(pendingMutations, contributed) && this.contributedTo == recipient) {
+				replacedContributions.put(getWrittenMutation(contributed), contributed);
+			}
+		}
+		final boolean addedReference = ExistingReferencesBuilder.insertsReference(pendingMutations);
+		final List<ReferenceMutation<?>> newMutations = new ArrayList<>();
+		final List<LocalMutation<?, ?>> contribution = new ArrayList<>();
+		for (final ReferenceMutation<?> mutation : buildChangeSet().toList()) {
+			final LocalMutation<?, ?> replaced = replacedContributions.get(getWrittenMutation(mutation));
+			if (replaced == null) {
+				final ReferenceMutation<?> newMutation = addedReference ? toAbsoluteMutation(mutation) : mutation;
+				newMutations.add(newMutation);
+				contribution.add(newMutation);
+			} else {
+				contribution.add(replaced);
+			}
+		}
+		return new HandOver(newMutations, contribution);
+	}
+
+	/**
+	 * Remembers the contribution after the recipient has accepted it.
+	 *
+	 * @param handOver the accepted hand-over
+	 * @param recipient the builder that owns the pending mutations
+	 */
+	void completeHandOver(@Nonnull HandOver handOver, @Nonnull ReferencesBuilder recipient) {
+		this.contributedMutations = handOver.contribution();
+		this.contributedTo = recipient;
+	}
+
+	/**
+	 * Replaces a delta by the resulting value. A reference that is not stored yet has no value to apply the delta to.
+	 *
+	 * @param mutation the mutation of this builder
+	 * @return the same mutation, or an upsert of the resulting value for a delta
+	 */
+	@Nonnull
+	private ReferenceMutation<?> toAbsoluteMutation(@Nonnull ReferenceMutation<?> mutation) {
+		if (mutation instanceof ReferenceAttributeMutation attributeMutation &&
+			attributeMutation.getAttributeMutation() instanceof ApplyDeltaAttributeMutation<?> delta) {
+			final AttributeKey attributeKey = delta.getAttributeKey();
+			return new ReferenceAttributeMutation(
+				getReferenceKey(),
+				new UpsertAttributeMutation(
+					attributeKey,
+					this.attributesBuilder.getAttributeValue(attributeKey).orElseThrow().valueOrThrowException()
+				)
+			);
+		}
+		return mutation;
+	}
+
+	/**
+	 * Returns the part of a mutation that stays the same instance over several change sets of this builder.
+	 *
+	 * @param mutation the mutation from a change set
+	 * @return the attribute mutation, or the mutation itself when it changes the group
+	 */
+	@Nonnull
+	private static LocalMutation<?, ?> getWrittenMutation(@Nonnull LocalMutation<?, ?> mutation) {
+		return mutation instanceof ReferenceAttributeMutation attributeMutation ?
+			attributeMutation.getAttributeMutation() : mutation;
+	}
+
+	/**
+	 * Removes exactly the given instance from the list. Mutations of two editors may be equal.
+	 *
+	 * @param mutations the list to change
+	 * @param mutation the instance to remove
+	 * @return whether the list contained the instance
+	 */
+	private static boolean removeSameInstance(
+		@Nonnull List<ReferenceMutation<?>> mutations,
+		@Nonnull LocalMutation<?, ?> mutation
+	) {
+		for (int i = 0; i < mutations.size(); i++) {
+			if (mutations.get(i) == mutation) {
+				mutations.remove(i);
+				return true;
+			}
+		}
+		return false;
+	}
+
 	@Nonnull
 	@Override
 	public Stream<? extends ReferenceMutation<?>> buildChangeSet() {
@@ -448,6 +557,19 @@ public class ExistingReferenceBuilder implements ReferenceBuilder, Serializable 
 		} else {
 			return this.baseReference;
 		}
+	}
+
+	/**
+	 * Mutations prepared for the builder of the entity.
+	 *
+	 * @param newMutations the mutations to add to the pending ones
+	 * @param contribution the mutations of this builder to look for at the next hand-over, including those that
+	 *                     another edit has replaced
+	 */
+	record HandOver(
+		@Nonnull List<ReferenceMutation<?>> newMutations,
+		@Nonnull List<LocalMutation<?, ?>> contribution
+	) {
 	}
 
 }

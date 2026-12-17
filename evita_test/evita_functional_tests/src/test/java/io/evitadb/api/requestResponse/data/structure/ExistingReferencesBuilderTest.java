@@ -64,6 +64,7 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -634,6 +635,176 @@ class ExistingReferencesBuilderTest extends AbstractBuilderTest {
 			final ReferenceContract reference = builder.getReference(STORE, 1).orElseThrow();
 			assertTrue(reference.getGroup().isEmpty());
 			assertEquals(20, reference.getAttribute("priority", Integer.class));
+		}
+
+		/** Two editors of one row hand over their changes in turns, and the later write of each value wins. */
+		@Test
+		@DisplayName("Keeps the value written last when two editors of one row hand over in turns")
+		void shouldKeepValueWrittenLastWhenTwoEditorsHandOverInTurns() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			final ReferenceContract stored = builder.getReference(STORE, 1).orElseThrow();
+			final ExistingReferenceBuilder first = new ExistingReferenceBuilder(
+				stored, builder.getSchema(), new HashMap<>()
+			);
+			final ExistingReferenceBuilder second = new ExistingReferenceBuilder(
+				stored, builder.getSchema(), new HashMap<>()
+			);
+			first.setAttribute("priority", 20);
+			builder.addOrReplaceReferenceMutations(first, false);
+			second.setAttribute("priority", 30);
+			builder.addOrReplaceReferenceMutations(second, false);
+			first.setGroup(20);
+			builder.addOrReplaceReferenceMutations(first, false);
+			builder.addOrReplaceReferenceMutations(first, false);
+			assertPriority(30, builder);
+			assertEquals(20, builder.getReference(STORE, 1).orElseThrow().getGroup().orElseThrow().getPrimaryKey());
+
+			first.setAttribute("priority", 40);
+			builder.addOrReplaceReferenceMutations(first, false);
+			assertPriority(40, builder);
+
+			// an equal value of the other editor is not the contribution of the first one
+			first.setAttribute("priority", 0);
+			second.setAttribute("priority", 40);
+			builder.addOrReplaceReferenceMutations(second, false);
+			builder.addOrReplaceReferenceMutations(first, false);
+			assertPriority(40, builder);
+		}
+
+		/** An editor opened before the row was removed must not bring the row back. */
+		@Test
+		@DisplayName("Keeps a removed row absent when an older editor hands over its changes again")
+		void shouldKeepRowRemovedWhenOlderEditorHandsOverAgain() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			final ExistingReferenceBuilder editor = new ExistingReferenceBuilder(
+				builder.getReference(STORE, 1).orElseThrow(), builder.getSchema(), new HashMap<>()
+			);
+			editor.setAttribute("priority", 20);
+			builder.addOrReplaceReferenceMutations(editor, false);
+			builder.removeReference(STORE, 1);
+			builder.addOrReplaceReferenceMutations(editor, false);
+
+			assertTrue(builder.getReferences(STORE, 1).isEmpty());
+		}
+
+		/**
+		 * Verifies that the methods for a single row refuse a target with several rows before changing anything.
+		 *
+		 * @param addedRows the number of rows added next to the stored one
+		 */
+		@ParameterizedTest
+		@ValueSource(ints = {1, 2})
+		@DisplayName("Refuses to replace or update one row when the target has several")
+		void shouldRefuseSingleRowEditWhenTargetHasSeveralRows(int addedRows) {
+			final EntitySchemaContract schema = new InternalEntitySchemaBuilder(CATALOG_SCHEMA, PRODUCT_SCHEMA)
+				.withReferenceTo(STORE, STORE, Cardinality.ZERO_OR_MORE, ref -> ref.withAttribute(
+					"priority", Integer.class, AttributeSchemaEditor::representative
+				))
+				.toInstance();
+			final InitialReferencesBuilder base = new InitialReferencesBuilder(schema);
+			base.setReference(STORE, 1, ref -> ref.setAttribute("priority", 0));
+			final ExistingReferencesBuilder builder = createBuilder(schema, base.build());
+			for (int i = 1; i <= addedRows; i++) {
+				final int priority = i;
+				builder.setOrUpdateReference(
+					STORE, 1, Functions.alwaysFalse(), ref -> ref.setAttribute("priority", priority)
+				);
+			}
+			assertThrows(
+				ReferenceAllowsDuplicatesException.class,
+				() -> builder.setReference(STORE, 1, ref -> ref.setAttribute("priority", 40))
+			);
+			assertThrows(
+				ReferenceAllowsDuplicatesException.class,
+				() -> builder.updateReference(STORE, 1, ref -> ref.setAttribute("priority", 40))
+			);
+			assertEquals(addedRows + 1, builder.getReferences(STORE, 1).size());
+		}
+
+		/** Mixes an edit of the row with a mutation that names only its target, then replaces the row. */
+		@Test
+		@DisplayName("Replaces a row that has a pending mutation without an internal id")
+		void shouldReplaceRowWithPendingMutationWithoutInternalId() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("label", Locale.ENGLISH, "edited"));
+			builder.mutateReference(new ReferenceAttributeMutation(
+				new ReferenceKey(STORE, 1), new UpsertAttributeMutation("priority", 3)
+			));
+			builder.setReference(STORE, 1, ref -> ref.setAttribute("priority", 7));
+
+			assertPriority(7, builder);
+			assertNull(builder.getReference(STORE, 1).orElseThrow().getAttribute("label", Locale.ENGLISH));
+			assertTrue(builder.buildChangeSet().noneMatch(RemoveReferenceMutation.class::isInstance));
+		}
+
+		/** A delta that names only the target must be applied once, however many edits follow. */
+		@Test
+		@DisplayName("Applies a delta without an internal id once")
+		void shouldApplyDeltaWithoutInternalIdOnce() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.mutateReference(new ReferenceAttributeMutation(
+				new ReferenceKey(STORE, 1), new ApplyDeltaAttributeMutation<>("priority", 2)
+			));
+			builder.updateReference(STORE, 1, ref -> ref.setGroup(20));
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("label", Locale.ENGLISH, "edited"));
+
+			assertPriority(2, builder);
+			assertEquals(
+				1,
+				builder.buildChangeSet()
+					.filter(it -> it instanceof ReferenceAttributeMutation ram &&
+						"priority".equals(ram.getAttributeMutation().getAttributeKey().attributeName()))
+					.count()
+			);
+		}
+
+		/**
+		 * Applies a delta to a value of a row that is not stored yet.
+		 *
+		 * @param filtered whether to use the bulk editor
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("Applies a delta to an attribute of a row added in the same edit")
+		void shouldApplyDeltaToAddedRow(boolean filtered) {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.setReference(STORE, 2, ref -> ref.setAttribute("priority", 10));
+			final Consumer<ReferenceBuilder> applyDelta = ref ->
+				ref.mutateAttribute(new ApplyDeltaAttributeMutation<>("priority", 2));
+			if (filtered) {
+				builder.updateReferences(ref -> ref.getReferencedPrimaryKey() == 2, applyDelta);
+			} else {
+				builder.updateReference(STORE, 2, applyDelta);
+			}
+
+			assertEquals(12, builder.getReference(STORE, 2).orElseThrow().getAttribute("priority", Integer.class));
+			assertEquals(2, builder.buildChangeSet().count());
+		}
+
+		/** Updates a row that raw mutations have removed and inserted again under its stored key. */
+		@Test
+		@DisplayName("Updates a stored row that was removed and inserted again")
+		void shouldUpdateRowRemovedAndInsertedAgain() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			final ReferenceKey key = builder.getReference(STORE, 1).orElseThrow().getReferenceKey();
+			builder.mutateReference(new RemoveReferenceMutation(key));
+			builder.mutateReference(new InsertReferenceMutation(key));
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("priority", 5));
+
+			assertPriority(5, builder);
+			assertEquals(3, builder.buildChangeSet().count());
+		}
+
+		/**
+		 * Checks the priority of the first store.
+		 *
+		 * @param expected the expected value
+		 * @param builder the builder to read
+		 */
+		private static void assertPriority(int expected, @Nonnull ExistingReferencesBuilder builder) {
+			assertEquals(
+				expected, builder.getReference(STORE, 1).orElseThrow().getAttribute("priority", Integer.class)
+			);
 		}
 
 		/** Verifies that an attribute removed locally can be restored to its stored value. */

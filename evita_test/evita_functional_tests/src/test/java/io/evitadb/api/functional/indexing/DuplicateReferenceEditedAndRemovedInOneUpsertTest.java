@@ -283,10 +283,15 @@ class DuplicateReferenceEditedAndRemovedInOneUpsertTest implements EvitaTestSupp
 			});
 		}
 
-		/** A held proxy with an earlier no-op must preserve a later rank edit. */
-		@Test
+		/**
+		 * A held proxy that changes another attribute must preserve a later rank edit.
+		 *
+		 * @param heldRank the rank written by the held proxy first, the stored one or another one
+		 */
+		@ParameterizedTest
+		@ValueSource(ints = {FIRST_RANK, SECOND_RANK})
 		@DisplayName("Keeps a newer rank when a held proxy updates the note")
-		void shouldKeepLaterRankWhenHeldProxyUpdatesNote() {
+		void shouldKeepLaterRankWhenHeldProxyUpdatesNote(int heldRank) {
 			final Evita database = DuplicateReferenceEditedAndRemovedInOneUpsertTest.this.evita;
 			database.updateCatalog(TEST_CATALOG, session -> {
 				seedUniqueLinks(session);
@@ -296,7 +301,7 @@ class DuplicateReferenceEditedAndRemovedInOneUpsertTest implements EvitaTestSupp
 				final AtomicReference<LinkEditor> held = new AtomicReference<>();
 				owner.updateLink(TARGET, link -> {
 					held.set(link);
-					link.setRank(FIRST_RANK);
+					link.setRank(heldRank);
 				});
 				owner.toMutation();
 				owner.updateOtherLink(TARGET, link -> link.setRank(EDITED_RANK));

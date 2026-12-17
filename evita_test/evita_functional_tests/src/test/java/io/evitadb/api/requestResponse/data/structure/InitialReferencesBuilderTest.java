@@ -558,6 +558,26 @@ class InitialReferencesBuilderTest extends AbstractBuilderTest {
 			assertTrue(builder.getReferences(BRAND, 1).isEmpty());
 		}
 
+		/** A key of a row that is already gone must not address the row that is left for the same target. */
+		@Test
+		@DisplayName("Refuses the key of a removed duplicate and keeps the remaining one")
+		void shouldKeepRemainingRowWhenKeyOfRemovedDuplicateIsUsedAgain() {
+			final InitialReferencesBuilder builder = new InitialReferencesBuilder(createSchemaWithReferences());
+			for (final String country : List.of("CZ", "DE", "AT")) {
+				builder.setOrUpdateReference(
+					BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, country)
+				);
+			}
+			final ReferenceKey removedKey = builder.getReferences(BRAND, 1).stream()
+				.filter(ref -> "CZ".equals(ref.getAttribute(COUNTRY, String.class)))
+				.findFirst().orElseThrow().getReferenceKey();
+			builder.removeReferences(ref -> !"DE".equals(ref.getAttribute(COUNTRY, String.class)));
+
+			assertThrows(InvalidMutationException.class, () -> builder.removeReference(removedKey));
+			assertEquals(List.of("DE"), builder.getReferences(BRAND, 1).stream()
+				.map(ref -> ref.getAttribute(COUNTRY, String.class)).toList());
+		}
+
 		/** Verifies that rejecting a conflicting batch leaves both original representative keys registered. */
 		@Test
 		@DisplayName("Keeps all original rows when a batch update would give them the same representative value")
