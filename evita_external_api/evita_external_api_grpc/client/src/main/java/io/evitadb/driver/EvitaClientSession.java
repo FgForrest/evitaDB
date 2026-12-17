@@ -271,9 +271,10 @@ public class EvitaClientSession implements EvitaSessionContract {
 	private CommitProgressRecord commitProgress;
 
 	/**
-	 * Outcome shared with the custom contract editors that this session stored, null until the first one is stored.
+	 * Outcome shared with the custom contract editors that this session stores. It exists from the beginning, because
+	 * another thread may close the session while the first editor is being stored.
 	 */
-	@Nullable private EditorWriteOutcome editorWriteOutcome;
+	private final EditorWriteOutcome editorWriteOutcome = new EditorWriteOutcome();
 	/**
 	 * Callback that will be called when session is closed.
 	 */
@@ -1597,19 +1598,14 @@ public class EvitaClientSession implements EvitaSessionContract {
 	 */
 	@Nullable
 	private EditorWriteOutcome getEditorWriteOutcome() {
-		if (this.editorWriteOutcome == null && this.catalogState == CatalogState.ALIVE) {
-			this.editorWriteOutcome = new EditorWriteOutcome();
-		}
-		return this.editorWriteOutcome;
+		return this.catalogState == CatalogState.ALIVE ? this.editorWriteOutcome : null;
 	}
 
 	/**
 	 * Tells the custom contract editors stored by this session that their changes were not confirmed as committed.
 	 */
 	private void discardEditorWrites() {
-		if (this.editorWriteOutcome != null) {
-			this.editorWriteOutcome.discard();
-		}
+		this.editorWriteOutcome.discard();
 	}
 
 	@Nonnull

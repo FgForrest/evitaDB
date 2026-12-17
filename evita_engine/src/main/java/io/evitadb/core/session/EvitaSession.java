@@ -223,9 +223,10 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	@Nonnull private final CommitProgressRecord commitProgress;
 
 	/**
-	 * Outcome shared with the custom contract editors that this session stored, null until the first one is stored.
+	 * Outcome shared with the custom contract editors that this session stores. It exists from the beginning, because
+	 * another thread may close the session while the first editor is being stored.
 	 */
-	@Nullable private EditorWriteOutcome editorWriteOutcome;
+	private final EditorWriteOutcome editorWriteOutcome = new EditorWriteOutcome();
 	/**
 	 * This future is created when closing sequence is initiated and is completed when the {@link #closedFuture} is
 	 * finally created.
@@ -1157,19 +1158,14 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 */
 	@Nullable
 	private EditorWriteOutcome getEditorWriteOutcome() {
-		if (this.editorWriteOutcome == null && this.catalog.getCatalogState() == CatalogState.ALIVE) {
-			this.editorWriteOutcome = new EditorWriteOutcome();
-		}
-		return this.editorWriteOutcome;
+		return this.catalog.getCatalogState() == CatalogState.ALIVE ? this.editorWriteOutcome : null;
 	}
 
 	/**
 	 * Tells the custom contract editors stored by this session that their changes are lost.
 	 */
 	private void discardEditorWrites() {
-		if (this.editorWriteOutcome != null) {
-			this.editorWriteOutcome.discard();
-		}
+		this.editorWriteOutcome.discard();
 	}
 
 	@Interruptible
