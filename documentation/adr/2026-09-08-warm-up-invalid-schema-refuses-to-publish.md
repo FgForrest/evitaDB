@@ -1,7 +1,7 @@
 ---
 title: A warm-up schema change refused by validation raises the unpublishable barrier, so the catalog deactivates and recovers by reload rather than by an undo
 date: 2026-09-08
-updated: 2026-12-17 12:10
+updated: 2026-12-17 18:42
 status: accepted
 kind: fix
 issues: [1466, 2014, 2032, 2033, 2040]
@@ -597,6 +597,21 @@ but was: <false>`).
     pool its own operator occupies, and engine shutdown queues catalog termination on that same pool, so with one
     worker both starve.
 
+- **Which failure a refused go-live reports, and where that stops.** The barrier always keeps the validation
+  refusal as its cause. What a caller sees is decided separately: an update caller whose own updater threw receives
+  that exception, and every other caller - an updater that returned normally, a plain close, the go-live's own
+  stream handlers - receives the validation refusal, never the generic "Session is being closed by a refused
+  go-live." A close reentered from a stream handler while a refused go-live settles returns already-failed progress
+  instead of waiting on its own settlement; an *ordinary* close reentered the same way still waits on itself, as it
+  does on `dev`. Two routes still report a different failure than that rule asks for. Nothing hangs, leaks or
+  publishes in either:
+  - *A synchronous close nested in a deferred close.* When a deferred close runs a stream handler that catches the
+    refused go-live and calls `close()` on the writer, the nested close reports the updater's exception rather than
+    the refusal.
+  - *A cancelled updater.* When the updater throws `CancellationException` and the deferred close then discovers the
+    refusal, the visibility milestone is cancelled and both `updateCatalogAsync` overloads throw synchronously, with
+    an `IllegalStateException` from `exceptionNow()` as the root.
+
 ## Related work
 
 - The fulltext decision records the analyzer checks and the query-side go-live behaviour.
@@ -641,3 +656,10 @@ but was: <false>`).
   Go-live, a warm-up rename and a compaction's registration were then serialized with the termination as well
   (#2040), each reproduced first. A review of that change had the registration open nothing it might have to close,
   and added the shutdown and retirement paths it found to the uncovered list
+- **2026-12-17** - the fulltext branch's refused go-live close was found reporting the wrong failure, or waiting on
+  itself, in seven reentrant and racing routes: a stream handler reclosing during the refusal, an early progress
+  listener, the async update cleanup, an analyzer refusal racing a deferred close, a deferred stream close, the
+  go-live's own stream handlers, and a `Consumer` updater throwing after settlement. Each was reproduced red and
+  fixed inside the existing close ownership (`ReflectedReferenceChainRefusalFunctionalTest`,
+  `FulltextAnalyzerBehaviourSchemaTest.FieldLanguages#shouldKeepUpdaterFailureWhenAnalyzerRefusalDefersClose`).
+  The verification review's two remaining variants were recorded in the consequences rather than fixed.
