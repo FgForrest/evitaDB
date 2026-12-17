@@ -1264,9 +1264,10 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	public boolean deleteEntity(@Nonnull String entityType, int primaryKey) {
 		assertActive();
 		return executeInTransactionIfPossible(session -> {
-			final EntityCollectionContract collection = this.catalog.getOrCreateCollectionForEntity(session, entityType);
-			// and return result
-			return collection.deleteEntity(this, primaryKey);
+			// there is nothing to delete without a collection, so it must not be created either
+			return this.catalog.getCollectionForEntity(entityType)
+				.map(collection -> collection.deleteEntity(this, primaryKey))
+				.orElse(false);
 		});
 	}
 
@@ -2497,7 +2498,11 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	) {
 		assertActive();
 		return executeInTransactionIfPossible(session -> {
-			final EntityCollectionContract collection = this.catalog.getOrCreateCollectionForEntity(session, entityType);
+			final EntityCollectionContract collection = this.catalog.getCollectionForEntity(entityType).orElse(null);
+			if (collection == null) {
+				// there is nothing to delete, so the collection must not be created either
+				return empty();
+			}
 			// and return result
 			final Optional<SealedEntity> affectedEntity = collection.deleteEntity(
 				this, new EvitaRequest(
@@ -2533,7 +2538,11 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	) {
 		assertActive();
 		return executeInTransactionIfPossible(session -> {
-			final EntityCollectionContract collection = this.catalog.getOrCreateCollectionForEntity(session, entityType);
+			final EntityCollectionContract collection = this.catalog.getCollectionForEntity(entityType).orElse(null);
+			if (collection == null) {
+				// there is nothing to delete, so the collection must not be created either
+				return new DeletedHierarchy<>(0, ArrayUtils.EMPTY_INT_ARRAY, null);
+			}
 			isTrue(
 				collection.getSchema().isWithHierarchy(),
 				"Entity type " + entityType + " doesn't represent a hierarchical entity!"

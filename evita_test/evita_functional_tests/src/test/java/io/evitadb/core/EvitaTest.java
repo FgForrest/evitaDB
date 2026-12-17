@@ -57,11 +57,13 @@ import io.evitadb.api.requestResponse.cdc.ChangeCapturePublisher;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCaptureRequest;
 import io.evitadb.api.requestResponse.cdc.ChangeSystemCapture;
 import io.evitadb.api.requestResponse.cdc.ChangeSystemCaptureRequest;
+import io.evitadb.api.requestResponse.data.DeletedHierarchy;
 import io.evitadb.api.requestResponse.data.EntityClassifier;
 import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.SealedEntity;
+import io.evitadb.api.requestResponse.data.mutation.EntityRemoveMutation;
 import io.evitadb.api.requestResponse.data.structure.EntityDecorator;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.progress.Progress;
@@ -150,6 +152,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.stream.Stream;
@@ -1312,6 +1315,120 @@ class EvitaTest implements EvitaTestSupport {
 			try (final EvitaSessionContract session = EvitaTest.this.evita.createReadWriteSession(catalogName)) {
 				session.defineEntitySchema(Entities.PRODUCT).updateVia(session);
 			}
+		}
+	}
+
+	/** Verifies deletes of entities whose type has no collection in the catalog. */
+	@Nested
+	@DisplayName("Deleting from a collection that does not exist")
+	class MissingCollectionDeletes {
+
+		/**
+		 * Verifies that deleting a single entity reports that there was none.
+		 *
+		 * @param live whether the catalog is transactional
+		 */
+		@ParameterizedTest(name = "live = {0}")
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Finds no entity and creates no collection when a single entity is deleted")
+		void shouldDeleteNothingWhenDeletingSingleEntity(boolean live) {
+			assertNoCollectionCreated(live, session -> {
+				assertFalse(session.deleteEntity(Entities.PRODUCT, 1));
+				assertFalse(session.deleteEntity(ProductInterface.class, 1));
+				assertTrue(session.deleteEntity(Entities.PRODUCT, 1, attributeContentAll()).isEmpty());
+				assertTrue(session.deleteEntity(ProductInterface.class, 1, attributeContentAll()).isEmpty());
+			});
+		}
+
+		/**
+		 * Verifies that deleting an entity with its hierarchy reports that there was none.
+		 *
+		 * @param live whether the catalog is transactional
+		 */
+		@ParameterizedTest(name = "live = {0}")
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Finds no entity and creates no collection when a hierarchy is deleted")
+		void shouldDeleteNothingWhenDeletingHierarchy(boolean live) {
+			assertNoCollectionCreated(live, session -> {
+				assertEquals(0, session.deleteEntityAndItsHierarchy(Entities.CATEGORY, 1));
+				final DeletedHierarchy<SealedEntity> deleted = session.deleteEntityAndItsHierarchy(
+					Entities.CATEGORY, 1, attributeContentAll()
+				);
+				assertEquals(0, deleted.deletedEntities());
+				assertEquals(0, deleted.deletedEntityPrimaryKeys().length);
+				assertNull(deleted.deletedRootEntity());
+			});
+		}
+
+		/**
+		 * Verifies that deleting by a query is refused as any other query of an unknown collection.
+		 *
+		 * @param live whether the catalog is transactional
+		 */
+		@ParameterizedTest(name = "live = {0}")
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Refuses the query and creates no collection when entities are deleted by a query")
+		void shouldRefuseQueryWhenDeletingByQuery(boolean live) {
+			assertNoCollectionCreated(live, session -> {
+				assertThrows(CollectionNotFoundException.class, () -> session.deleteEntities(
+					query(collection(Entities.PRODUCT), filterBy(entityPrimaryKeyInSet(1)))
+				));
+				assertThrows(CollectionNotFoundException.class, () -> session.deleteSealedEntitiesAndReturnBodies(
+					query(collection(Entities.PRODUCT), filterBy(entityPrimaryKeyInSet(1)), require(entityFetch()))
+				));
+			});
+		}
+
+		/**
+		 * Verifies that a remove mutation of an unknown collection is refused.
+		 *
+		 * @param live whether the catalog is transactional
+		 */
+		@ParameterizedTest(name = "live = {0}")
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Refuses the mutation and creates no collection when a remove mutation is applied")
+		void shouldRefuseMutationWhenApplyingRemoveMutation(boolean live) {
+			assertNoCollectionCreated(live, session -> assertThrows(
+				CollectionNotFoundException.class,
+				() -> session.applyMutation(new EntityRemoveMutation(Entities.PRODUCT, 1))
+			));
+		}
+
+		/**
+		 * Verifies that a delete does not ask for the permission to add a collection.
+		 */
+		@Test
+		@DisplayName("Finds no entity when the catalog does not allow new collections")
+		void shouldDeleteNothingWhenCatalogForbidsNewCollections() {
+			EvitaTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.getCatalogSchema().openForWrite().verifyCatalogSchemaStrictly().updateVia(session);
+			});
+			assertNoCollectionCreated(false, session -> {
+				assertFalse(session.deleteEntity(Entities.PRODUCT, 1));
+				assertTrue(session.deleteEntity(Entities.PRODUCT, 1, attributeContentAll()).isEmpty());
+				assertEquals(0, session.deleteEntityAndItsHierarchy(Entities.CATEGORY, 1));
+			});
+		}
+
+		/**
+		 * Runs the deletes in the empty catalog and checks that they left its schema as it was.
+		 *
+		 * @param live whether to leave the warm-up first
+		 * @param deletes the deletes with their own assertions
+		 */
+		private void assertNoCollectionCreated(boolean live, @Nonnull Consumer<EvitaSessionContract> deletes) {
+			final Evita evita = EvitaTest.this.evita;
+			if (live) {
+				evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
+			}
+			final int schemaVersion = evita.queryCatalog(TEST_CATALOG, session -> {
+				return session.getCatalogSchema().version();
+			});
+			evita.updateCatalog(TEST_CATALOG, deletes);
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				assertEquals(Set.of(), session.getAllEntityTypes());
+				assertEquals(schemaVersion, session.getCatalogSchema().version());
+			});
 		}
 	}
 

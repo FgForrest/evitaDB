@@ -334,6 +334,67 @@ class FailedRequestRollbackTest {
 		}
 
 		/**
+		 * Verifies the cleanup after an execution that ends with an exception instead of a result. The condition of
+		 * a field does so when the client overrides the default of its variable with null.
+		 *
+		 * @param evita engine used to read the stored schema and the open sessions
+		 * @param tester HTTP client for the GraphQL schema endpoint
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("Rolls back a mutation whose execution ends without a result")
+		void shouldRollBackMutationWhenExecutionEndsWithoutResult(
+			@Nonnull Evita evita, @Nonnull GraphQLTester tester
+		) {
+			final SessionRegistry registry = evita.getCatalogSessionRegistry(TEST_CATALOG).orElseThrow();
+			final int sessionsBefore = registry.countActiveSessions().activeSessions();
+			describeTrademarksWithoutResult(tester);
+			assertEquals(sessionsBefore, registry.countActiveSessions().activeSessions());
+			assertNull(evita.queryCatalog(TEST_CATALOG, session -> {
+				return session.getEntitySchemaOrThrowException(ENTITY_TRADEMARK).getDescription();
+			}));
+		}
+
+		/**
+		 * Verifies that a read whose execution ends with an exception does not keep its session open.
+		 *
+		 * @param evita engine used to verify session cleanup
+		 * @param tester HTTP client for the GraphQL endpoint
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("Closes the session of a query whose execution ends without a result")
+		void shouldCloseSessionWhenQueryEndsWithoutResult(@Nonnull Evita evita, @Nonnull GraphQLTester tester) {
+			final SessionRegistry registry = evita.getCatalogSessionRegistry(TEST_CATALOG).orElseThrow();
+			final int sessionsBefore = registry.countActiveSessions().activeSessions();
+			tester.test(TEST_CATALOG).document("""
+					query($show: Boolean = true) {
+						getTrademark(primaryKey: 1) @include(if: $show) { primaryKey }
+					}
+					""")
+				.variable("show", null)
+				.executeAndThen()
+				.statusCode(500);
+			assertEquals(sessionsBefore, registry.countActiveSessions().activeSessions());
+		}
+
+		/**
+		 * Verifies that a catalog in warm-up, which admits a single session, accepts the next client.
+		 *
+		 * @param evita engine used to open the next session
+		 * @param tester HTTP client for the warming-up GraphQL catalog
+		 */
+		@Test
+		@UseDataSet(WARM_UP)
+		@DisplayName("Releases a warming-up catalog when an execution ends without a result")
+		void shouldReleaseWarmUpCatalogWhenExecutionEndsWithoutResult(
+			@Nonnull Evita evita, @Nonnull GraphQLTester tester
+		) {
+			describeTrademarksWithoutResult(tester);
+			assertEquals("original", readLabel(evita, 2));
+		}
+
+		/**
 		 * Verifies that a mutation response without errors commits the upsert.
 		 *
 		 * @param evita engine used to read the committed label
@@ -385,6 +446,24 @@ class FailedRequestRollbackTest {
 				.body("errors[0].path", contains("getTrademark", "products"));
 			assertEquals(sessionsBefore, registry.countActiveSessions().activeSessions());
 		}
+	}
+
+	/**
+	 * Changes the description of the schema in a request that fails after the change, before it has a result.
+	 *
+	 * @param tester HTTP client for the GraphQL schema endpoint
+	 */
+	private static void describeTrademarksWithoutResult(@Nonnull GraphQLTester tester) {
+		tester.test(TEST_CATALOG).urlPathSuffix("/schema").document("""
+				mutation($show: Boolean = true) {
+					updateTrademarkSchema(mutations: [{
+						modifyEntitySchemaDescriptionMutation: { description: "changed" }
+					}]) { version @include(if: $show) }
+				}
+				""")
+			.variable("show", null)
+			.executeAndThen()
+			.statusCode(500);
 	}
 
 	/**

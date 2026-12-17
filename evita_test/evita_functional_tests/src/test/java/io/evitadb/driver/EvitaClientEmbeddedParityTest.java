@@ -106,6 +106,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -449,6 +450,38 @@ class EvitaClientEmbeddedParityTest implements EvitaTestSupport {
 						assertTrue(session.deleteEntity(ENTITY_PARAMETER, 1, NO_CONTENT).isEmpty());
 					}
 				)
+			);
+		}
+
+		/**
+		 * A delete finds no entity in a collection that does not exist, and it must not create the collection.
+		 *
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to it
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("Finds no entity and creates no collection when deleting from an unknown collection")
+		void shouldDeleteNothingWhenCollectionDoesNotExist(
+			@Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient
+		) {
+			assertSameBehaviour(
+				evitaServer, evitaClient,
+				(evita, catalogName) -> {
+					evita.updateCatalog(catalogName, session -> {
+						assertFalse(session.deleteEntity(ENTITY_CATEGORY, 1));
+						assertTrue(session.deleteEntity(ENTITY_CATEGORY, 1, attributeContentAll()).isEmpty());
+						assertEquals(0, session.deleteEntityAndItsHierarchy(ENTITY_CATEGORY, 1));
+						final DeletedHierarchy<SealedEntity> deleted = session.deleteEntityAndItsHierarchy(
+							ENTITY_CATEGORY, 1, attributeContentAll()
+						);
+						assertEquals(0, deleted.deletedEntities());
+						assertNull(deleted.deletedRootEntity());
+					});
+					evita.queryCatalog(catalogName, session -> {
+						assertFalse(session.getAllEntityTypes().contains(ENTITY_CATEGORY));
+					});
+				}
 			);
 		}
 
