@@ -1804,34 +1804,9 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 	}
 
 	/**
-	 * Opens a cursor bounded to one word phase and a literal folded prefix. An empty prefix visits the entire phase.
-	 * NUL is ordinary token text here, including at the end. A cursor must not outlive a write to this index.
+	 * Opens a cursor for a phase selected from current fields. In prefix mode an empty prefix visits the entire
+	 * phase. NUL is ordinary token text in either mode. A cursor must not outlive a write to this index.
 	 *
-	 * @param wordPhase persistent fingerprint of the queried profile
-	 * @param foldedPrefix literal query-prepared prefix
-	 * @return bounded prefix cursor yielding normalized lookup keys and their stems
-	 */
-	@Nonnull
-	public SurfaceFormCursor surfaceFormCursor(long wordPhase, @Nonnull String foldedPrefix) {
-		return createSurfaceFormCursor(wordPhase, foldedPrefix, false, false);
-	}
-
-	/**
-	 * Opens a cursor over exactly one literal folded word in one word phase, including words ending in NUL.
-	 * A cursor must not outlive a write to this index.
-	 *
-	 * @param wordPhase persistent fingerprint of the queried profile
-	 * @param foldedWord complete query-prepared lookup word, without any framing delimiter
-	 * @return exact-word cursor yielding every independently counted stem of that word
-	 */
-	@Nonnull
-	public SurfaceFormCursor exactSurfaceFormCursor(long wordPhase, @Nonnull String foldedWord) {
-		return createSurfaceFormCursor(wordPhase, foldedWord, true, false);
-	}
-
-	/**
-	 * Opens a cursor for a phase selected from current fields, which must have a registered surface prefix. Unlike
-	 * the two cursors above, which yield nothing for an unknown phase, a missing prefix here is a broken premise.
 	 * @param wordPhase persistent phase fingerprint of the current fields
 	 * @param folded literal folded word or prefix
 	 * @param exact whether the complete folded component must match
@@ -1840,28 +1815,13 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 	 */
 	@Nonnull
 	public SurfaceFormCursor requiredSurfaceFormCursor(long wordPhase, @Nonnull String folded, boolean exact) {
-		return createSurfaceFormCursor(wordPhase, folded, exact, true);
-	}
-
-	/**
-	 * Resolves the short phase prefix for either explicit cursor mode.
-	 * @param wordPhase persistent phase fingerprint
-	 * @param folded literal folded word or prefix
-	 * @param exact whether the complete folded component must match
-	 * @param required whether the phase must have a registered prefix
-	 * @return bounded cursor, empty when an optional phase has no id
-	 */
-	@Nonnull
-	private SurfaceFormCursor createSurfaceFormCursor(
-		long wordPhase, @Nonnull String folded, boolean exact, boolean required
-	) {
 		final WordPhaseId phaseId = this.wordPhaseIds.get(wordPhase);
-		if (required && phaseId == null) {
+		if (phaseId == null) {
 			throw new GenericEvitaInternalError(
 				"Current fulltext word phase " + wordPhase + " has no surface dictionary prefix."
 			);
 		}
-		return new SurfaceFormCursor(phaseId == null ? null : surfacePhasePrefix(phaseId), folded, exact);
+		return new SurfaceFormCursor(surfacePhasePrefix(phaseId), folded, exact);
 	}
 
 	/**
@@ -1916,8 +1876,8 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 	 * for an identity stem {@link #stemCharacters()} returns the {@link #foldedCharacters()} buffer itself.
 	 */
 	public final class SurfaceFormCursor {
-		/** Encoded word-phase prefix, or null for a phase absent from the index. */
-		@Nullable private final String phasePrefix;
+		/** Encoded word-phase prefix. */
+		@Nonnull private final String phasePrefix;
 		/** Encoded lower bound and range prefix. */
 		@Nonnull private final String keyPrefix;
 		/** Current underlying leaf cursor. */
@@ -1944,15 +1904,14 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 		/**
 		 * Opens a range without exposing the mutable tree.
 		 *
-		 * @param phasePrefix encoded word-phase prefix, null for an absent phase
+		 * @param phasePrefix encoded word-phase prefix
 		 * @param foldedPrefix literal surface prefix or complete word
 		 * @param exact whether to frame the complete word for exact matching
 		 */
-		private SurfaceFormCursor(@Nullable String phasePrefix, @Nonnull String foldedPrefix, boolean exact) {
+		private SurfaceFormCursor(@Nonnull String phasePrefix, @Nonnull String foldedPrefix, boolean exact) {
 			this.phasePrefix = phasePrefix;
-			this.keyPrefix = phasePrefix == null ? ""
-				: phasePrefix + encodeSurfaceComponent(foldedPrefix) + (exact ? "\0" : "");
-			this.delegate = phasePrefix == null ? null : FulltextIndex.this.surfaceForms.cursor(this.keyPrefix);
+			this.keyPrefix = phasePrefix + encodeSurfaceComponent(foldedPrefix) + (exact ? "\0" : "");
+			this.delegate = FulltextIndex.this.surfaceForms.cursor(this.keyPrefix);
 		}
 
 		/**
@@ -1995,7 +1954,7 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 		 * @throws io.evitadb.exception.GenericEvitaInternalError when a key was yielded and the bound is not past it
 		 */
 		public void seek(@Nonnull String foldedLowerBound) {
-			if (this.phasePrefix == null || this.delegate == null && this.pendingLowerBound == null) {
+			if (this.delegate == null && this.pendingLowerBound == null) {
 				return;
 			}
 			final String lowerBound = this.phasePrefix + encodeSurfaceComponent(foldedLowerBound);

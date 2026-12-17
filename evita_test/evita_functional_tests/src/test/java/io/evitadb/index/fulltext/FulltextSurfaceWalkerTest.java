@@ -88,7 +88,7 @@ class FulltextSurfaceWalkerTest {
 				for (final String query : List.of("ab", "ab\0", "ab\1", "𝒜a", "a\ue000", "a\uffff", "running")) {
 					for (int edits = 0; edits <= 2; edits++) {
 						final Map<String, Integer> expected = new TreeMap<>();
-						final SurfaceFormCursor scan = index.surfaceFormCursor(phase, "");
+						final SurfaceFormCursor scan = index.requiredSurfaceFormCursor(phase, "", false);
 						while (scan.next()) {
 							final String folded = folded(scan);
 							final String prefix = query.substring(0, query.offsetByCodePoints(0, frozen));
@@ -114,13 +114,13 @@ class FulltextSurfaceWalkerTest {
 							swaps, openEnd);
 						for (int repeat = 0; repeat < 2; repeat++) {
 							final Map<String, Integer> actual = new TreeMap<>();
-							walker.walkSurface(index, phase, (cursor, distance) -> {
+							walker.walkRequiredSurface(index, phase, (cursor, distance) -> {
 								actual.put(foldedAndStem(cursor), distance);
 								return true;
 							});
 							assertEquals(expected, actual, query + "/" + edits + "/" + openEnd);
 						}
-						walker.walkSurface(index, phase, (cursor, distance) -> false);
+						walker.walkRequiredSurface(index, phase, (cursor, distance) -> false);
 					}
 				}
 			}
@@ -168,7 +168,8 @@ class FulltextSurfaceWalkerTest {
 					assertFalse(lookup.find("missing"));
 					assertThrows(GenericEvitaInternalError.class, lookup::size);
 				}
-				final SurfaceFormCursor lane = index.surfaceFormCursor(analyzer.fingerprint().wordPhase(), "");
+				final SurfaceFormCursor lane =
+					index.requiredSurfaceFormCursor(analyzer.fingerprint().wordPhase(), "", false);
 				final List<String> expected = new ArrayList<>(words);
 				expected.sort(String::compareTo);
 				for (final String word : expected) {
@@ -240,7 +241,8 @@ class FulltextSurfaceWalkerTest {
 				final CountingSurfaceTree tree = new CountingSurfaceTree(
 					(TransactionalBucketBPlusTree<String>) treeField.get(index));
 				treeField.set(index, tree);
-				final SurfaceFormCursor cursor = index.surfaceFormCursor(analyzer.fingerprint().wordPhase(), "ab");
+				final SurfaceFormCursor cursor =
+					index.requiredSurfaceFormCursor(analyzer.fingerprint().wordPhase(), "ab", false);
 				assertTrue(cursor.next());
 				assertEquals("ab0000", folded(cursor));
 				cursor.seek("ab0002");
@@ -272,7 +274,7 @@ class FulltextSurfaceWalkerTest {
 				assertNotEquals(analyzer.fingerprint().wordPhase(), other.fingerprint().wordPhase());
 				index.addValue(attribute("brand"), 2, other, 25, null, "ab0003");
 			}
-			test.accept(index.surfaceFormCursor(analyzer.fingerprint().wordPhase(), "ab"));
+			test.accept(index.requiredSurfaceFormCursor(analyzer.fingerprint().wordPhase(), "ab", false));
 		}
 	}
 

@@ -46,6 +46,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.BiConsumer;
 
@@ -175,7 +176,8 @@ class FulltextSurfaceFormIndexTest {
 				final CompiledFulltextAnalyzer analyzer = registry.getCompiledAnalyzer(SCHEMA, "text", Locale.GERMAN);
 				final FulltextIndex index = new FulltextIndex();
 				index.addValue(attribute("name"), 1, analyzer, 25, null, "Häuser Straße Café");
-				final SurfaceFormCursor cursor = index.surfaceFormCursor(analyzer.fingerprint().wordPhase(), "");
+				final SurfaceFormCursor cursor =
+					index.requiredSurfaceFormCursor(analyzer.fingerprint().wordPhase(), "", false);
 				final List<String> folded = new ArrayList<>();
 				while (cursor.next()) {
 					folded.add(folded(cursor));
@@ -212,7 +214,7 @@ class FulltextSurfaceFormIndexTest {
 			assertEquals(List.of("cafe/cafe"), entriesExact(index, phase, "cafe"));
 			assertPersistedEntries(index, phase, List.of("cafe/cafe/cafe", "cafeteria/cafeteria/cafeteria",
 				"café/café/café", "delta/delta/delta"));
-			final SurfaceFormCursor cursor = index.surfaceFormCursor(phase, "caf");
+			final SurfaceFormCursor cursor = index.requiredSurfaceFormCursor(phase, "caf", false);
 			assertTrue(cursor.next());
 			assertEquals("cafe", folded(cursor));
 			cursor.seek("café");
@@ -220,7 +222,8 @@ class FulltextSurfaceFormIndexTest {
 			assertEquals("café", folded(cursor));
 			assertThrows(GenericEvitaInternalError.class, () -> cursor.seek("cafe"));
 			assertFalse(cursor.next());
-			assertFalse(index.surfaceFormCursor(Long.MIN_VALUE, "").next());
+			assertThrows(GenericEvitaInternalError.class,
+				() -> index.requiredSurfaceFormCursor(Long.MIN_VALUE, "", false));
 		}
 
 		/** Removing a field with no lane keys frees its short identity. */
@@ -335,16 +338,16 @@ class FulltextSurfaceFormIndexTest {
 					assertEquals(1, prepared.size());
 					final String key = prepared.getFirst().term();
 					assertEquals(preservesAccents ? spelling.toLowerCase(Locale.ROOT) : unaccented, key);
-					final SurfaceFormCursor exact = index.exactSurfaceFormCursor(
-						analyzer.fingerprint().wordPhase(), key);
+					final SurfaceFormCursor exact = index.requiredSurfaceFormCursor(
+						analyzer.fingerprint().wordPhase(), key, true);
 					assertTrue(exact.next(), language + ": query key " + key);
 					assertEquals(key, folded(exact));
 					final String stem = stem(exact);
 					final String display = preservesAccents ? spelling.toLowerCase(Locale.ROOT)
 						: accented.toLowerCase(Locale.ROOT);
 					expectedPersisted.put(key, key + "/" + stem + "/" + display);
-					final SurfaceFormCursor prefix = index.surfaceFormCursor(
-						analyzer.fingerprint().wordPhase(), key.substring(0, 2));
+					final SurfaceFormCursor prefix = index.requiredSurfaceFormCursor(
+						analyzer.fingerprint().wordPhase(), key.substring(0, 2), false);
 					boolean found = false;
 					while (prefix.next()) {
 						found |= folded(prefix).equals(key);
@@ -368,12 +371,12 @@ class FulltextSurfaceFormIndexTest {
 		void shouldRepresentTrailingNulPrefixes() {
 			withCursorFixture((index, phase) -> {
 				for (final String value : List.of("ab", "ab\0", "ab\0c", "ac")) {
-					final SurfaceFormCursor exact = index.exactSurfaceFormCursor(phase, value);
+					final SurfaceFormCursor exact = index.requiredSurfaceFormCursor(phase, value, true);
 					assertDoesNotThrow(() -> exact.seek(value));
 					assertWords(exact, List.of(value));
 				}
-				assertWords(index.surfaceFormCursor(phase, "ab\0"), List.of("ab\0", "ab\0c"));
-				assertWords(index.surfaceFormCursor(phase, "ab"), List.of("ab", "ab\0", "ab\0c"));
+				assertWords(index.requiredSurfaceFormCursor(phase, "ab\0", false), List.of("ab\0", "ab\0c"));
+				assertWords(index.requiredSurfaceFormCursor(phase, "ab", false), List.of("ab", "ab\0", "ab\0c"));
 			});
 		}
 
@@ -382,7 +385,7 @@ class FulltextSurfaceFormIndexTest {
 		@DisplayName("should seek forward to real trailing NUL bounds without throwing")
 		void shouldSeekTrailingNulBounds() {
 			withCursorFixture((index, phase) -> {
-				final SurfaceFormCursor cursor = index.surfaceFormCursor(phase, "");
+				final SurfaceFormCursor cursor = index.requiredSurfaceFormCursor(phase, "", false);
 				assertTrue(cursor.next());
 				assertEquals("ab", folded(cursor));
 				assertDoesNotThrow(() -> cursor.seek("ab\0"));
@@ -393,7 +396,7 @@ class FulltextSurfaceFormIndexTest {
 				assertEquals("ab\0c", folded(cursor));
 				cursor.seek("ac");
 				assertWords(cursor, List.of("ac"));
-				final SurfaceFormCursor prefix = index.surfaceFormCursor(phase, "ab");
+				final SurfaceFormCursor prefix = index.requiredSurfaceFormCursor(phase, "ab", false);
 				prefix.seek("ab\0");
 				assertWords(prefix, List.of("ab\0", "ab\0c"));
 			});
@@ -434,7 +437,7 @@ class FulltextSurfaceFormIndexTest {
 	/** Materializes only the bounded production cursor. */
 	static List<String> entries(FulltextIndex index, long phase, String prefix) {
 		final List<String> result = new ArrayList<>();
-		final SurfaceFormCursor cursor = index.surfaceFormCursor(phase, prefix);
+		final SurfaceFormCursor cursor = index.requiredSurfaceFormCursor(phase, prefix, false);
 		while (cursor.next()) {
 			result.add(foldedAndStem(cursor));
 		}
@@ -444,7 +447,7 @@ class FulltextSurfaceFormIndexTest {
 	/** Materializes the explicit exact-word production cursor, with no delimiter convention. */
 	static List<String> entriesExact(FulltextIndex index, long phase, String word) {
 		final List<String> result = new ArrayList<>();
-		final SurfaceFormCursor cursor = index.exactSurfaceFormCursor(phase, word);
+		final SurfaceFormCursor cursor = index.requiredSurfaceFormCursor(phase, word, true);
 		while (cursor.next()) {
 			result.add(foldedAndStem(cursor));
 		}
@@ -462,13 +465,13 @@ class FulltextSurfaceFormIndexTest {
 
 	/** Captures keys, references and short identities for savepoint comparison. */
 	private static String state(FulltextIndex index) {
-		assertEquals(Map.of("cerne\0cern", 1L),
-			surfaceReferenceCounts(index, testAnalyzer().fingerprint().wordPhase()),
+		final long phase = testAnalyzer().fingerprint().wordPhase();
+		final Map<String, Long> references = surfaceReferenceCounts(index, phase);
+		assertEquals(Map.of("cerne\0cern", 1L), references,
 			"The savepoint baseline must contain the lane pair, not just postings.");
-		return index.getWordPhaseIds().toString()
-			+ surfaceReferenceCounts(index, testAnalyzer().fingerprint().wordPhase())
-			+ entries(index, testAnalyzer().fingerprint().wordPhase(), "")
-			+ entries(index, exactAnalyzer().fingerprint().wordPhase(), "");
+		final Map<Long, Integer> phaseIds = index.getWordPhaseIds();
+		assertEquals(Set.of(phase), phaseIds.keySet());
+		return phaseIds.toString() + references + entries(index, phase, "");
 	}
 
 	/** Reads reference counts from the lane payload without changing flush state. */

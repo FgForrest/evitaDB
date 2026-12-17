@@ -375,7 +375,7 @@ class GlobalEntityIndexFulltextPersistenceTest {
 		lines.add("phases " + new TreeMap<>(index.getWordPhaseIds()));
 		for (final long phase : new TreeMap<>(index.getWordPhaseIds()).keySet()) {
 			lines.add("references " + surfaceReferenceCounts(index, phase));
-			final FulltextIndex.SurfaceFormCursor cursor = index.surfaceFormCursor(phase, "");
+			final FulltextIndex.SurfaceFormCursor cursor = index.requiredSurfaceFormCursor(phase, "", false);
 			while (cursor.next()) {
 				lines.add(foldedAndStem(cursor));
 			}

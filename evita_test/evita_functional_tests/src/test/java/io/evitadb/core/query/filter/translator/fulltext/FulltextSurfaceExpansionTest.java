@@ -475,7 +475,7 @@ class FulltextSurfaceExpansionTest {
 	private static void assertAcceptedHits(FulltextIndex index, CompiledFulltextAnalyzer analyzer, int expected) {
 		final int[] hits = {0};
 		new FulltextDictionaryWalker("sury", 1, 1, true, true)
-			.walkSurface(index, analyzer.fingerprint().wordPhase(), (cursor, distance) -> {
+			.walkRequiredSurface(index, analyzer.fingerprint().wordPhase(), (cursor, distance) -> {
 				assertEquals(1, distance);
 				hits[0]++;
 				return true;

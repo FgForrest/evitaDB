@@ -983,9 +983,9 @@ class FulltextIndexStoragePartSerializerTest {
 			assertEquals(surfaceReferenceCounts(index, testAnalyzer().fingerprint().wordPhase()),
 				surfaceReferenceCounts(reloaded, testAnalyzer().fingerprint().wordPhase()));
 			final FulltextIndex.SurfaceFormCursor before =
-				index.surfaceFormCursor(testAnalyzer().fingerprint().wordPhase(), "");
+				index.requiredSurfaceFormCursor(testAnalyzer().fingerprint().wordPhase(), "", false);
 			final FulltextIndex.SurfaceFormCursor after =
-				reloaded.surfaceFormCursor(testAnalyzer().fingerprint().wordPhase(), "");
+				reloaded.requiredSurfaceFormCursor(testAnalyzer().fingerprint().wordPhase(), "", false);
 			while (before.next()) {
 				assertTrue(after.next());
 				assertEquals(folded(before), folded(after));

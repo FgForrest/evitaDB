@@ -872,7 +872,7 @@ class FulltextSingleWalkEquivalenceTest {
 			final SurfaceTermCollector lane = new SurfaceTermCollector(index, fieldIds, exact);
 			for (final long phase : phases) {
 				for (final String surface : surfaces) {
-					final SurfaceFormCursor cursor = index.exactSurfaceFormCursor(phase, surface);
+					final SurfaceFormCursor cursor = index.requiredSurfaceFormCursor(phase, surface, true);
 					while (cursor.next()) {
 						lane.collectUnlessExact(cursor.stemCharacters(), null);
 					}
@@ -936,7 +936,7 @@ class FulltextSingleWalkEquivalenceTest {
 			for (final long phase : phases) {
 				for (final String fragment : fragments) {
 					if (!fragment.isEmpty()) {
-						final SurfaceFormCursor cursor = index.surfaceFormCursor(phase, fragment);
+						final SurfaceFormCursor cursor = index.requiredSurfaceFormCursor(phase, fragment, false);
 						while (cursor.next()) {
 							lane.collectUnlessExact(cursor.stemCharacters(), fields);
 						}
@@ -999,7 +999,7 @@ class FulltextSingleWalkEquivalenceTest {
 						this.parameters.openEndedStartLength();
 					final FulltextDictionaryWalker walker = walker(surface, edits, surfaceOpenEnd);
 					for (final long phase : phases) {
-						walker.walkSurface(index, phase, (cursor, distance) -> {
+						walker.walkRequiredSurface(index, phase, (cursor, distance) -> {
 							if (distance == band) {
 								lane.prepare(cursor.stemCharacters());
 								if (!previousBands.contains(lane.probe) && !exact.containsKey(lane.probe) &&

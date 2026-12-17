@@ -300,8 +300,8 @@ class FulltextSurfaceFormDerivationTest {
 				final String value = "AB\0CD\1EF";
 				index.addValue(attribute("name"), 1, analyzer, 25, null, value);
 				final FulltextIndex restored = reload(index, null, "ab\0cd\1ef/ab\0cd\1ef/abcd\1ef");
-				final FulltextIndex.SurfaceFormCursor cursor = restored.exactSurfaceFormCursor(
-					analyzer.fingerprint().wordPhase(), value.toLowerCase(Locale.ROOT));
+				final FulltextIndex.SurfaceFormCursor cursor = restored.requiredSurfaceFormCursor(
+					analyzer.fingerprint().wordPhase(), value.toLowerCase(Locale.ROOT), true);
 				assertTrue(cursor.next());
 				assertEquals("ab\0cd\1ef", folded(cursor));
 				assertEquals(folded(cursor), stem(cursor));
@@ -716,7 +716,7 @@ class FulltextSurfaceFormDerivationTest {
 				surfaceReferenceCounts(index, analyzer.fingerprint().wordPhase()).keySet());
 			for (final String term : Set.of("ab", "12", "ab12")) {
 				final FulltextIndex.SurfaceFormCursor cursor =
-					index.exactSurfaceFormCursor(analyzer.fingerprint().wordPhase(), term);
+					index.requiredSurfaceFormCursor(analyzer.fingerprint().wordPhase(), term, true);
 				assertTrue(cursor.next());
 				assertEquals(term, folded(cursor));
 				assertEquals(term, stem(cursor));

@@ -283,7 +283,7 @@ public final class FulltextIndexTestSupport {
 			final TransactionalBucketBPlusTree<String> tree = (TransactionalBucketBPlusTree<String>) field.get(index);
 			final String prefix = FulltextTermKeys.fieldPrefix(phase) + '\0';
 			final BucketCursor<String> cursor = tree.cursor(prefix);
-			final FulltextIndex.SurfaceFormCursor decoded = index.surfaceFormCursor(wordPhase, "");
+			final FulltextIndex.SurfaceFormCursor decoded = index.requiredSurfaceFormCursor(wordPhase, "", false);
 			while (cursor.next() && cursor.value().startsWith(prefix)) {
 				assertTrue(decoded.next());
 				result.put(folded(decoded) + '\0' + stem(decoded), cursor.longRecordId());

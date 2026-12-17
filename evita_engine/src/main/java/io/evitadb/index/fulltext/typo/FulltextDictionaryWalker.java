@@ -216,22 +216,9 @@ public final class FulltextDictionaryWalker {
 
 	/**
 	 * Walks a surface phase using the same automaton, DP rows and successors as a stem walk. Cursor bounds encode
-	 * literal components, so neither suffix stems nor displays take part in acceptance or successor construction.
+	 * literal folded components so acceptance and successor construction use those components alone.
 	 * Accepted-key reads borrow cursor storage. Rejected-key successor seeks still materialize keys and bounds.
 	 *
-	 * @param index dictionary owning the phase-bounded cursor
-	 * @param wordPhase persistent index word-phase fingerprint
-	 * @param visitor receives accepted surface pairs and their folded distance
-	 */
-	public void walkSurface(
-		@Nonnull FulltextIndex index, long wordPhase, @Nonnull SurfaceMatchVisitor visitor
-	) {
-		walkSurface(index.surfaceFormCursor(wordPhase, this.frozenPrefix), visitor);
-	}
-
-	/**
-	 * Walks a surface phase selected from current fields, requiring the phase's registered prefix - where the walk
-	 * above visits nothing for an unknown phase, a missing prefix here is a broken premise.
 	 * @param index dictionary owning the phase-bounded cursor
 	 * @param wordPhase persistent index word-phase fingerprint
 	 * @param visitor receives accepted surface pairs and their folded distance
