@@ -24,6 +24,8 @@
 package io.evitadb.api.requestResponse.data.structure.predicate;
 
 import io.evitadb.api.exception.ContextMissingException;
+import io.evitadb.api.query.Constraint;
+import io.evitadb.api.query.RequireConstraint;
 import io.evitadb.api.query.require.AttributeContent;
 import io.evitadb.api.query.require.ManagedReferencesBehaviour;
 import io.evitadb.api.query.require.ReferenceContent;
@@ -1889,6 +1891,24 @@ class ReferenceContractSerializablePredicateTest {
 	@Nested
 	@DisplayName("Decode coverage")
 	class DecodeCoverageTest {
+		/** A named requirement omits rows only for managed target types. */
+		@Test
+		@DisplayName("Recognizes a named existence restriction only for managed targets")
+		void shouldCountNamedExistenceFilterWhenTargetIsManaged() {
+			final ReferenceContent content = new ReferenceContent(
+				"selectedStores", ManagedReferencesBehaviour.EXISTING, new String[]{ "stores" },
+				new RequireConstraint[0], new Constraint<?>[0]
+			);
+			final EvitaRequest request = new EvitaRequest(
+				query(collection("product"), require(entityFetch(content))),
+				OffsetDateTime.now(), SealedEntity.class, null
+			);
+			final ReferenceContractSerializablePredicate predicate =
+				new ReferenceContractSerializablePredicate(request);
+			assertTrue(predicate.isPartial("stores", true));
+			assertFalse(predicate.isPartial("stores", false));
+		}
+
 		private static final String NARROWED = "narrowed";
 		private static final String WHOLE = "whole";
 
@@ -2066,7 +2086,9 @@ class ReferenceContractSerializablePredicateTest {
 					.collect(Collectors.toMap(Function.identity(), it -> AttributeRequest.EMPTY)),
 				Collections.emptySet(), null, true, null, Collections.emptySet(),
 				referenceKeyNarrowing,
-				referenceKeyNarrowing.keySet().stream().collect(Collectors.toMap(Function.identity(), it -> true))
+				referenceKeyNarrowing.keySet().stream().collect(Collectors.toMap(
+					Function.identity(), it -> ReferenceContractSerializablePredicate.RowRestriction.ALL
+				))
 			);
 		}
 

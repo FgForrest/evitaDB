@@ -412,6 +412,7 @@ class ParentEditorProxyingFunctionalTest {
 					assertNull(child.getParentId());
 					assertFalse(child.removeParentWhenPresent());
 				}
+				assertNull(child.toInstance().getParentId());
 				assertEquals(73, fetchParentId(session, 74));
 
 				child.setParentId(SECOND_ROOT).upsertVia(session);
@@ -616,7 +617,11 @@ class ParentEditorProxyingFunctionalTest {
 			session -> {
 				session.createNewEntity(CATEGORY, 41).setParent(FIRST_ROOT).upsertVia(session);
 				final CategoryEditor editor = openCategory(session, 41);
-				editor.withParent(42, parent -> parent.setCode("created"));
+				editor.withParent(42, parent -> {
+					parent.setId(42);
+					assertThrows(EvitaInvalidUsageException.class, () -> parent.setId(43));
+					parent.setCode("created");
+				});
 				editor.upsertDeeplyVia(session);
 
 				assertAll(
@@ -629,6 +634,88 @@ class ParentEditorProxyingFunctionalTest {
 				);
 			}
 		);
+	}
+
+	/**
+	 * A keyed draft that the child replaces is no longer scheduled for insertion.
+	 *
+	 * @param evita the database
+	 */
+	@Test
+	@UseDataSet(PARENT_EDITOR_DATA_SET)
+	@DisplayName("Drops a keyed parent draft when the child selects another parent")
+	void shouldDiscardKeyedDraftWhenParentChanges(@Nonnull Evita evita) {
+		evita.updateCatalog(TEST_CATALOG, session -> {
+			final CategoryEditor child = session.createNewEntity(CategoryEditor.class, 301);
+			child.withParent(302, parent -> parent.setCode("discarded"));
+			child.setParentId(FIRST_ROOT);
+			child.upsertDeeplyVia(session);
+			assertEquals(FIRST_ROOT, fetchParentId(session, 301));
+			assertTrue(session.getEntity(CATEGORY, 302).isEmpty());
+		});
+	}
+
+	/**
+	 * Another child may still use the same parent editor after the first child changes placement.
+	 *
+	 * @param evita the database
+	 */
+	@Test
+	@UseDataSet(PARENT_EDITOR_DATA_SET)
+	@DisplayName("Retains a superseded parent draft used by another child")
+	void shouldKeepKeyedDraftWhenAnotherChildUsesIt(@Nonnull Evita evita) {
+		evita.updateCatalog(TEST_CATALOG, session -> {
+			final CategoryEditor first = session.createNewEntity(CategoryEditor.class, 305);
+			final CategoryEditor second = session.createNewEntity(CategoryEditor.class, 306);
+			first.withParent(307, second::setParentEntity);
+			first.setParentId(FIRST_ROOT);
+			first.upsertDeeplyVia(session);
+			assertTrue(session.getEntity(CATEGORY, 307).isEmpty());
+			second.upsertDeeplyVia(session);
+			assertEquals(307, fetchParentId(session, 306));
+			assertEquals(FIRST_ROOT, fetchParentId(session, 305));
+		});
+	}
+
+	/**
+	 * A parent draft that starts without a key supersedes the earlier keyed draft.
+	 *
+	 * @param evita the database
+	 */
+	@Test
+	@UseDataSet(PARENT_EDITOR_DATA_SET)
+	@DisplayName("Drops a keyed parent draft when the child creates another parent")
+	void shouldDiscardKeyedDraftWhenAnotherParentStartsWithoutKey(@Nonnull Evita evita) {
+		evita.updateCatalog(TEST_CATALOG, session -> {
+			final CategoryEditor child = session.createNewEntity(CategoryEditor.class, 309);
+			child.withParent(310, parent -> parent.setCode("discarded"));
+			child.withParent(parent -> {
+				parent.setId(311);
+				parent.setCode("selected");
+			});
+			child.upsertDeeplyVia(session);
+			assertEquals(311, fetchParentId(session, 309));
+			assertTrue(session.getEntity(CATEGORY, 310).isEmpty());
+		});
+	}
+
+	/**
+	 * Uses the lowest integer as an explicit parent key.
+	 *
+	 * @param evita the database
+	 */
+	@Test
+	@UseDataSet(PARENT_EDITOR_DATA_SET)
+	@DisplayName("Stores a keyed parent at the lowest integer key")
+	void shouldStoreParentWhenKeyIsLowestInteger(@Nonnull Evita evita) {
+		evita.updateCatalog(TEST_CATALOG, session -> {
+			final CategoryEditor child = session.createNewEntity(CategoryEditor.class, 303);
+			child.withParent(Integer.MIN_VALUE, parent -> parent.setCode("parent"));
+			child.upsertDeeplyVia(session);
+			assertEquals(Integer.MIN_VALUE, fetchParentId(session, 303));
+			assertEquals("parent", session.getEntity(CATEGORY, Integer.MIN_VALUE, attributeContentAll())
+				.orElseThrow().getAttribute(CODE));
+		});
 	}
 
 	@Test
@@ -813,6 +900,14 @@ class ParentEditorProxyingFunctionalTest {
 		 */
 		@ParentEntity
 		void withParent(int parentPrimaryKey, @Nonnull Consumer<CategoryEditor> setupLogic);
+
+		/**
+		 * Creates a parent whose key is set in the initializer.
+		 *
+		 * @param setupLogic sets the key and data of the parent
+		 */
+		@ParentEntity
+		void withParent(@Nonnull Consumer<CategoryEditor> setupLogic);
 
 		/**
 		 * Removes the parent and returns the editor itself.

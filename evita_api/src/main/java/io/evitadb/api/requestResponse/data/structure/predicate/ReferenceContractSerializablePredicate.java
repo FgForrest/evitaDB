@@ -26,6 +26,7 @@ package io.evitadb.api.requestResponse.data.structure.predicate;
 import io.evitadb.annotation.Internal;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.exception.ContextMissingException;
+import io.evitadb.api.query.require.ManagedReferencesBehaviour;
 import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.EvitaRequest.AttributeRequest;
 import io.evitadb.api.requestResponse.EvitaRequest.ReferenceContentKey;
@@ -167,7 +168,7 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 	 */
 	@Nonnull private final Map<String, int[]> referenceKeyNarrowing;
 	/** Explicit row restrictions by name, with the empty name denoting the catch-all requirement. */
-	@Nonnull private final Map<String, Boolean> partialReferences;
+	@Nonnull private final Map<String, RowRestriction> partialReferences;
 
 	/**
 	 * Computes {@link #visibleReferenceNames} - the union of the explicitly requested reference names and the names
@@ -363,7 +364,8 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 		this.locales = evitaRequest.getRequiredLocales();
 		this.underlyingPredicate = null;
 		this.referenceKeyNarrowing = Collections.emptyMap();
-		this.partialReferences = isPartial(requirementContext) ? Map.of(referenceName, true) : Map.of();
+		final RowRestriction restriction = rowRestriction(requirementContext);
+		this.partialReferences = restriction == RowRestriction.NONE ? Map.of() : Map.of(referenceName, restriction);
 		this.visibleReferenceNames = computeVisibleReferenceNames();
 	}
 
@@ -460,7 +462,7 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 		@Nullable Locale implicitLocale,
 		@Nullable Set<Locale> locales,
 		@Nonnull Map<String, int[]> referenceKeyNarrowing,
-		@Nonnull Map<String, Boolean> partialReferences
+		@Nonnull Map<String, RowRestriction> partialReferences
 	) {
 		this.referenceSet = referenceSet;
 		this.namedReferenceNames = namedReferenceNames;
@@ -478,11 +480,15 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 	 * Determines whether the fetched rows for a name may be incomplete.
 	 *
 	 * @param name the reference to replace
+	 * @param managed whether the reference target is managed by evitaDB
 	 * @return whether the fetch restricted rows of the reference
 	 */
-	public boolean isPartial(@Nonnull String name) {
-		return this.partialReferences.getOrDefault(name, this.partialReferences.getOrDefault("", false)) ||
-			this.underlyingPredicate != null && this.underlyingPredicate.isPartial(name);
+	public boolean isPartial(@Nonnull String name, boolean managed) {
+		final RowRestriction restriction = this.partialReferences.getOrDefault(
+			name, this.partialReferences.getOrDefault("", RowRestriction.NONE)
+		);
+		return restriction == RowRestriction.ALL || managed && restriction == RowRestriction.MANAGED ||
+			this.underlyingPredicate != null && this.underlyingPredicate.isPartial(name, managed);
 	}
 
 	/**
@@ -493,22 +499,22 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 	 * @return restrictions for explicit names and the catch-all
 	 */
 	@Nonnull
-	private static Map<String, Boolean> collectPartialReferences(
-		@Nonnull EvitaRequest request, @Nonnull Map<String, Boolean> previous
+	private static Map<String, RowRestriction> collectPartialReferences(
+		@Nonnull EvitaRequest request, @Nonnull Map<String, RowRestriction> previous
 	) {
 		final RequirementContext fallback = request.getDefaultReferenceRequirement();
-		final Map<String, Boolean> result = new HashMap<>(fallback == null ? previous : Map.of());
+		final Map<String, RowRestriction> result = new HashMap<>(fallback == null ? previous : Map.of());
 		if (fallback != null) {
-			result.put("", isPartial(fallback));
+			result.put("", rowRestriction(fallback));
 		} else if (!result.containsKey("")) {
-			final Map<String, Boolean> named = new HashMap<>();
+			final Map<String, RowRestriction> named = new HashMap<>();
 			request.getNamedReferenceEntityFetch().forEach((key, context) ->
-				named.merge(key.referenceName(), isPartial(context), (a, b) -> a && b));
+				named.merge(key.referenceName(), rowRestriction(context), (a, b) -> a.compareTo(b) < 0 ? a : b));
 			result.putAll(named);
 		}
-		request.getReferenceEntityFetch().forEach((name, context) -> result.put(name, isPartial(context)));
-		if (!result.getOrDefault("", false)) {
-			result.values().removeIf(Boolean.FALSE::equals);
+		request.getReferenceEntityFetch().forEach((name, context) -> result.put(name, rowRestriction(context)));
+		if (result.getOrDefault("", RowRestriction.NONE) == RowRestriction.NONE) {
+			result.values().removeIf(RowRestriction.NONE::equals);
 		}
 		return Map.copyOf(result);
 	}
@@ -517,10 +523,20 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 	 * Checks whether a requirement can omit rows.
 	 *
 	 * @param context the effective requirement for a name
-	 * @return whether the requirement filters or pages rows
+	 * @return which reference targets can have rows omitted
 	 */
-	private static boolean isPartial(@Nonnull RequirementContext context) {
-		return context.filterBy() != null || !(context.referenceChunkTransformer() instanceof NoTransformer);
+	@Nonnull
+	private static RowRestriction rowRestriction(@Nonnull RequirementContext context) {
+		if (context.filterBy() != null || !(context.referenceChunkTransformer() instanceof NoTransformer)) {
+			return RowRestriction.ALL;
+		}
+		return context.managedReferencesBehaviour() == ManagedReferencesBehaviour.EXISTING ?
+			RowRestriction.MANAGED : RowRestriction.NONE;
+	}
+
+	/** Reference targets for which a fetch can omit rows, from least to most restrictive. */
+	enum RowRestriction {
+		NONE, MANAGED, ALL
 	}
 
 	/**
@@ -777,7 +793,8 @@ public class ReferenceContractSerializablePredicate implements SerializablePredi
 
 		final Map<String, int[]> combinedKeyNarrowing = combineReferenceKeyNarrowing(requestNarrowing);
 
-		final Map<String, Boolean> combinedPartial = collectPartialReferences(evitaRequest, this.partialReferences);
+		final Map<String, RowRestriction> combinedPartial =
+			collectPartialReferences(evitaRequest, this.partialReferences);
 
 		if ((this.requiresEntityReferences || !doesRequireEntityReferences) &&
 			this.partialReferences.equals(combinedPartial) &&

@@ -69,7 +69,7 @@ public class SetParentEntityMethodClassifier extends DirectMethodClassification<
 	 */
 	private static void removeParent(@Nonnull EntityBuilder entityBuilder, @Nonnull SealedEntityProxyState theState) {
 		entityBuilder.removeParent();
-		theState.discardPendingParent();
+		theState.discardPendingParent(null);
 	}
 
 	/**
@@ -83,7 +83,7 @@ public class SetParentEntityMethodClassifier extends DirectMethodClassification<
 		@Nonnull EntityBuilder entityBuilder, @Nonnull SealedEntityProxyState theState, int parentId
 	) {
 		entityBuilder.setParent(parentId);
-		theState.discardPendingParent();
+		theState.discardPendingParent(parentId);
 	}
 
 	/**
@@ -334,7 +334,8 @@ public class SetParentEntityMethodClassifier extends DirectMethodClassification<
 				entityBuilder.setParent(parentId);
 			}
 		}
-		theState.discardPendingParent();
+		theState.discardPendingParent(parentId);
+		SealedEntityProxyState.lockPrimaryKey(referencedEntityInstance);
 		//noinspection unchecked
 		final Consumer<Serializable> consumer = (Consumer<Serializable>) args[consumerLocation];
 		consumer.accept(referencedEntityInstance);
@@ -368,7 +369,7 @@ public class SetParentEntityMethodClassifier extends DirectMethodClassification<
 		return (proxy, theMethod, args, theState, invokeSuper) -> {
 			final EntityBuilder entityBuilder = theState.entityBuilder();
 			final Optional<EntityClassifierWithParent> parentEntity = entityBuilder.getParentEntity();
-			theState.discardPendingParent();
+			theState.discardPendingParent(null);
 			if (parentEntity.isPresent()) {
 				entityBuilder.removeParent();
 				return EvitaDataTypes.toTargetType(parentEntity.get().getPrimaryKey(), returnType);
@@ -388,7 +389,7 @@ public class SetParentEntityMethodClassifier extends DirectMethodClassification<
 		return (proxy, theMethod, args, theState, invokeSuper) -> {
 			final EntityBuilder entityBuilder = theState.entityBuilder();
 			final Optional<EntityClassifierWithParent> parentEntity = entityBuilder.getParentEntity();
-			theState.discardPendingParent();
+			theState.discardPendingParent(null);
 			if (parentEntity.isPresent()) {
 				entityBuilder.removeParent();
 				return true;
@@ -425,14 +426,12 @@ public class SetParentEntityMethodClassifier extends DirectMethodClassification<
 		return (proxy, theMethod, args, theState, invokeSuper) -> {
 			final EntityBuilder entityBuilder = theState.entityBuilder();
 			final Optional<EntityClassifierWithParent> parentEntity = entityBuilder.getParentEntity();
-			theState.discardPendingParent();
 			if (parentEntity.isPresent()) {
-				entityBuilder.removeParent();
 				final Optional<Object> referencedEntityObject = theState.getParentEntityProxyIfPresent(
 					expectedType,
 					parentEntity.get().getPrimaryKeyOrThrowException()
 				);
-				return referencedEntityObject
+				final Object result = referencedEntityObject
 					.orElseGet(() -> {
 						if (parentEntity.get() instanceof EntityContract entityContract) {
 							return theState.createReferencedEntityProxy(expectedType, entityContract);
@@ -440,7 +439,10 @@ public class SetParentEntityMethodClassifier extends DirectMethodClassification<
 							throw ContextMissingException.hierarchyEntityContextMissing();
 						}
 					});
+				removeParent(entityBuilder, theState);
+				return result;
 			} else {
+				theState.discardPendingParent(null);
 				return null;
 			}
 		};

@@ -1561,6 +1561,82 @@ class ReferenceEditorProxyingFunctionalTest {
 		}
 
 		/**
+		 * A target and an attribute value jointly select the links to remove.
+		 *
+		 * @param evita the database
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Keeps other targets with the same reference attribute")
+		void shouldKeepOtherTargetsWhenRemovingByEntityAndAttribute(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(PRODUCT, 301)
+					.setReference(PARAMETERS, 1, link -> link.setAttribute(PRIORITY, 10L))
+					.setReference(PARAMETERS, 2, link -> link.setAttribute(PRIORITY, 10L))
+					.upsertVia(session);
+				final ProductEditor product = openProduct(session, 301);
+				product.removeParameter(session.getEntity(Parameter.class, 1).orElseThrow(), 10L);
+				product.upsertVia(session);
+				final SealedEntity stored = fetchProduct(session, 301);
+				assertEquals(List.of(2), getReferencedIds(stored, PARAMETERS));
+				assertEquals(10L, stored.getReference(PARAMETERS, 2).orElseThrow().<Long>getAttribute(PRIORITY));
+			});
+		}
+
+		/**
+		 * Rejects competing primary-key selectors before removing a link.
+		 *
+		 * @param evita the database
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Rejects a removal with two independent target keys")
+		void shouldKeepLinksWhenRemovalHasTwoTargetKeys(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(PRODUCT, 308).setReference(PARAMETERS, 1)
+					.setReference(PARAMETERS, 2).upsertVia(session);
+				assertThrows(EvitaInvalidUsageException.class, () -> {
+					final AmbiguousRemovalEditor editor = session.getEntity(
+						AmbiguousRemovalEditor.class, 308, referenceContentAll()
+					).orElseThrow();
+					editor.removeParametersByBothKeys(1, 2);
+					editor.upsertVia(session);
+				});
+				assertEquals(List.of(1, 2), getReferencedIds(fetchProduct(session, 308), PARAMETERS));
+			});
+		}
+
+		/**
+		 * Numeric setters capture the key of a draft already held by the owner.
+		 *
+		 * @param evita the database
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Keeps staged target keys when linking by number")
+		void shouldKeepDraftKeyWhenLinkedByNumber(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				for (final int key : List.of(302, 304)) {
+					final ProductEditor product = session.createNewEntity(ProductEditor.class, key);
+					final AtomicReference<ParameterEditor> staged = new AtomicReference<>();
+					product.setNewParameter(key, staged::set);
+					if (key == 302) {
+						product.addParameter(key);
+					} else {
+						product.setParametersByPrimaryKeys(key, 1);
+					}
+					staged.get().setId(key);
+					assertThrows(EvitaInvalidUsageException.class, () -> staged.get().setId(key + 1));
+					product.upsertDeeplyVia(session);
+					assertTrue(session.getEntity(PARAMETER, key).isPresent());
+					assertTrue(session.getEntity(PARAMETER, key + 1).isEmpty());
+					assertEquals(key == 302 ? Set.of(key) : Set.of(1, key),
+						Set.copyOf(getReferencedIds(fetchProduct(session, key), PARAMETERS)));
+				}
+			});
+		}
+
+		/**
 		 * Removes a staged target whose link has been added to the owner.
 		 *
 		 * @param evita the database
@@ -2055,6 +2131,20 @@ class ReferenceEditorProxyingFunctionalTest {
 	public interface SealedProduct extends Product, SealedInstance<Product, ProductEditor> {
 	}
 
+	/** Contract whose removal arguments do not identify a unique selector. */
+	@EntityRef(PRODUCT)
+	public interface AmbiguousRemovalEditor extends ProductEditor {
+		/**
+		 * Attempts a removal with two independent target selectors.
+		 *
+		 * @param first the first target key
+		 * @param second the second target key
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		void removeParametersByBothKeys(int first, int second);
+	}
+
 	/**
 	 * Write contract of the product.
 	 */
@@ -2317,6 +2407,16 @@ class ReferenceEditorProxyingFunctionalTest {
 		@ReferenceRef(PARAMETERS)
 		@RemoveWhenExists
 		void removeParameter(@Nonnull Parameter target, @Nonnull Predicate<ProductParameter> filter);
+
+		/**
+		 * Removes links to the selected target with the given priority.
+		 *
+		 * @param target the selected target
+		 * @param priority the priority to match
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		void removeParameter(@Nonnull Parameter target, @AttributeRef(PRIORITY) long priority);
 
 		/**
 		 * Removes matching links to the supplied target.
