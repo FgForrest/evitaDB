@@ -999,6 +999,16 @@ public final class Evita implements EvitaContract {
 		);
 	}
 
+	/**
+	 * Runs a catalog updater and reports its result after the requested close milestone.
+	 *
+	 * @param <T> the type of the updater's result
+	 * @param catalogName the catalog to update
+	 * @param updater logic to run in the update session
+	 * @param commitBehaviour the close milestone to observe
+	 * @param flags optional traits for the update session
+	 * @return the updater's value or a failure reported at the requested milestone
+	 */
 	@Nonnull
 	@Override
 	public <T> CompletionStage<T> updateCatalogAsync(
@@ -1049,10 +1059,19 @@ public final class Evita implements EvitaContract {
 				               throw new CompletionException(ex);
 			               });
 		} finally {
-			createdSession.session().closeNow(commitBehaviour);
+			createdSession.session().closeAfterUpdate(commitBehaviour);
 		}
 	}
 
+	/**
+	 * Runs a catalog updater and returns the progress of closing its session.
+	 *
+	 * @param catalogName the catalog to update
+	 * @param updater logic to run in the update session
+	 * @param commitBehaviour the milestone at which the session counts as closed
+	 * @param flags optional traits for the update session
+	 * @return progress for the update's commit milestones
+	 */
 	@Nonnull
 	@Override
 	public CommitProgress updateCatalogAsync(
@@ -1085,7 +1104,7 @@ public final class Evita implements EvitaContract {
 			// in warm-up the returned progress fails only once the close has flushed the updater's earlier changes
 			return createdSession.session().closeNowAfterFailure(commitBehaviour, ex);
 		} finally {
-			createdSession.session().closeNow(commitBehaviour);
+			createdSession.session().closeAfterUpdate(commitBehaviour);
 		}
 	}
 

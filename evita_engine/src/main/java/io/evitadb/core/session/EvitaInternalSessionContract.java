@@ -230,6 +230,13 @@ public interface EvitaInternalSessionContract extends EvitaSessionContract, Traf
 	CommitProgress closeNowAfterFailure(@Nonnull CommitBehavior commitBehavior, @Nonnull Throwable failure);
 
 	/**
+	 * Closes an update's session and delivers any refused go-live during stream cleanup through commit progress.
+	 *
+	 * @param commitBehavior the milestone at which the session counts as closed
+	 */
+	void closeAfterUpdate(@Nonnull CommitBehavior commitBehavior);
+
+	/**
 	 * Returns a list of {@link WriteAheadLogVersionDescriptor} instances for the given catalog versions. A version
 	 * not known in history - because it was purged or never committed - is omitted from the result rather than
 	 * represented by a placeholder, so the result can be shorter than `catalogVersion` and does not align with it

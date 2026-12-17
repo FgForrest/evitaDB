@@ -640,6 +640,16 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		return closeInternal(this.commitBehaviour);
 	}
 
+	/**
+	 * Closes the session for an update caller that observes the result through commit progress.
+	 *
+	 * @param commitBehavior the milestone at which the session counts as closed
+	 */
+	@Override
+	public void closeAfterUpdate(@Nonnull CommitBehavior commitBehavior) {
+		closeInternal(commitBehavior, false);
+	}
+
 	@Nonnull
 	@Override
 	public CommitProgress closeNowAfterFailure(@Nonnull CommitBehavior commitBehavior, @Nonnull Throwable failure) {
@@ -2053,6 +2063,18 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 */
 	@Nonnull
 	private CommitProgress closeInternal(@Nonnull CommitBehavior commitBehavior) {
+		return closeInternal(commitBehavior, true);
+	}
+
+	/**
+	 * Sets up a close and settles its progress when cleanup and any publication work finish.
+	 *
+	 * @param commitBehavior the milestone at which the session counts as closed
+	 * @param throwGoLiveRefusal whether a go-live refused during stream cleanup also throws synchronously
+	 * @return the progress for the close
+	 */
+	@Nonnull
+	private CommitProgress closeInternal(@Nonnull CommitBehavior commitBehavior, boolean throwGoLiveRefusal) {
 		final CommitProgress refusedClose = getRefusedGoLiveCloseProgress();
 		if (refusedClose != null) {
 			return refusedClose;
@@ -2072,7 +2094,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 					} finally {
 						this.goLiveCloseOwner = null;
 					}
-					if (this.logicFailure != null) {
+					if (!throwGoLiveRefusal || this.logicFailure != null) {
 						return this.commitProgress;
 					}
 					throw switch (refusedGoLive.cause()) {

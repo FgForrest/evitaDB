@@ -70,6 +70,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
@@ -92,6 +93,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -576,6 +578,62 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 			assertSame(refusal.get(), assertThrowsExactly(
 				CatalogUnpublishableException.class, catalog::assertPublishable
 			).getCause());
+		} finally {
+			Reference.reachabilityFence(history.get());
+		}
+	}
+
+	/** Refused go-live during cleanup reaches the caller through the chosen update API. */
+	@ParameterizedTest(name = "async = {0}, returns value = {1}")
+	@CsvSource({"true, false", "true, true", "false, false", "false, true"})
+	@Tag(SESSION)
+	@Tag(STREAM)
+	@DisplayName("A successful updater observes the go-live refusal from cleanup")
+	void shouldReportRefusedGoLiveDuringCleanupAfterSuccessfulUpdate(boolean async, boolean returnsValue) {
+		addMiddleReflection();
+		final AtomicReference<Stream<ChangeCatalogCapture>> history = new AtomicReference<>();
+		final AtomicReference<InvalidSchemaMutationException> refusal = new AtomicReference<>();
+		final Consumer<EvitaSessionContract> consumer = session -> {
+			history.set(session.getMutationsHistoryForward(
+				ChangeCatalogCaptureRequest.builder().sinceVersion(1L).build()
+			).onClose(() -> {
+				final InvalidSchemaMutationException failure =
+					assertRefusesChain(session::goLiveAndClose, "alpha.outer", "beta.middle", "alpha.plain");
+				refusal.set(failure);
+				throw failure;
+			}));
+			addOuterReflection(session);
+		};
+		final Function<EvitaSessionContract, String> function = session -> {
+			consumer.accept(session);
+			return "updated";
+		};
+		try {
+			if (async) {
+				final CompletionStage<?> outcome = assertDoesNotThrow(
+					() -> returnsValue ?
+						this.evita.updateCatalogAsync(TEST_CATALOG, function, WAIT_FOR_CHANGES_VISIBLE) :
+						this.evita.updateCatalogAsync(TEST_CATALOG, consumer, WAIT_FOR_CHANGES_VISIBLE)
+							.on(WAIT_FOR_CHANGES_VISIBLE),
+					"The async update must return an outcome"
+				);
+				final CompletionException reported = assertThrowsExactly(CompletionException.class, () ->
+					outcome.toCompletableFuture().copy()
+						.orTimeout(CONCURRENT_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS).join()
+				);
+				assertSame(refusal.get(), ExceptionUtils.getRootCause(reported));
+			} else {
+				final InvalidSchemaMutationException reported = assertThrowsExactly(
+					InvalidSchemaMutationException.class, () -> {
+						if (returnsValue) {
+							this.evita.updateCatalog(TEST_CATALOG, function, WAIT_FOR_CHANGES_VISIBLE);
+						} else {
+							this.evita.updateCatalog(TEST_CATALOG, consumer, WAIT_FOR_CHANGES_VISIBLE);
+						}
+					}
+				);
+				assertSame(refusal.get(), reported);
+			}
 		} finally {
 			Reference.reachabilityFence(history.get());
 		}
