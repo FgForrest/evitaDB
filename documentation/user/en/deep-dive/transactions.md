@@ -65,6 +65,8 @@ Recently committed conflict keys are kept in an in-memory ring buffer of configu
 
 </Note>
 
+An upper cardinality limit of a reflected reference, or of the reference it reflects, is guarded under every conflict policy. If a brand may have only one product, two parallel transactions that assign the brand to different products conflict, and the one that commits later is refused. A reflected reference that inherits its cardinality has no limit of its own. When an entity moves between scopes, the limit is checked only within the transaction that moves it.
+
 #### Conflict resolution levels
 
 A conflict policy has two parts: a mandatory **coarse scope** (the level at which two writes are considered to collide) and an optional set of **granular refinements** that narrow the `ENTITY` scope down to individual parts of an entity.

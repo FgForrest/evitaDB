@@ -24,22 +24,27 @@
 package io.evitadb.api.requestResponse.mutation.conflict;
 
 
-import io.evitadb.api.requestResponse.mutation.Mutation;
+import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.schema.AssociatedDataSchemaContract;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.ConflictResolutionOverrideAwareSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
+import io.evitadb.api.requestResponse.schema.EntitySchemaDecorator;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
+import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
+import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Consumer;
 import java.util.function.Function;
+
+import static io.evitadb.api.requestResponse.schema.internal.ReferenceCardinality.hasReferenceUpperLimit;
 
 /**
  * A scoped context holder for tracking hierarchical entity information during conflict generation.
@@ -60,13 +65,13 @@ import java.util.function.Function;
  * The context operates in one of two modes:
  *
  * - **global-backed** (single {@link ConflictResolution} constructor): every entity type resolves to the
- *   same fixed resolution and per-item overrides are ignored. Used where no schema is available — the
- *   historical recompute fallback and unit tests.
+ *   same fixed resolution and per-item overrides are ignored. Used without a schema for
+ *   engine mutations, legacy removal wrappers and unit tests.
  * - **schema-aware** (catalog schema + entity schema accessor constructor): the effective entity-level
  *   resolution is resolved per entity type via {@link EffectiveConflictResolutionResolver} when an entity
  *   is entered through {@link #withEntityType(String, Integer, Function)}, and per-item
  *   {@link ConflictResolutionOverride}s declared on the element schemas refine it. Used on the WAL write
- *   path where the living schema is threaded in.
+ *   and historical WAL scan paths, where both entity schemas are available.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025
  */
@@ -155,22 +160,6 @@ public class ConflictGenerationContext {
 	}
 
 	/**
-	 * Collects the keys of a WAL mutation using the same catalog scope and policy during writing and recomputation.
-	 *
-	 * @param catalogName catalog owning the WAL
-	 * @param mutation mutation whose conflict keys are needed
-	 * @return the mutation's keys, or the catalog key if the catalog policy requires a fallback
-	 */
-	@Nonnull
-	public Iterator<ConflictKey> collectMutationKeys(@Nonnull String catalogName, @Nonnull Mutation mutation) {
-		final Iterator<ConflictKey> keys = withCatalogName(
-			catalogName, context -> mutation.collectConflictKeys(context).iterator()
-		);
-		return keys.hasNext() || coarsePolicy() != ConflictPolicy.CATALOG ?
-			keys : List.<ConflictKey>of(new CatalogConflictKey(catalogName)).iterator();
-	}
-
-	/**
 	 * Decides whether a mutation touching the named entity attribute must emit its own attribute-scoped
 	 * conflict key. True when the effective coarse policy is {@link ConflictPolicy#ENTITY} and either the
 	 * attribute carries a {@link ConflictResolutionOverride#GRANULAR} override or the inherited
@@ -194,6 +183,96 @@ public class ConflictGenerationContext {
 	 */
 	public boolean shouldEmitReferenceKey(@Nonnull String referenceName) {
 		return shouldEmitGranular(GranularConflictPolicy.REFERENCE, referenceOverride(referenceName));
+	}
+
+	/**
+	 * Claims each upper-bounded end of an inserted reference with a counterpart.
+	 *
+	 * @param referenceKey the inserted row's reference name and target primary key
+	 * @param keys the collector for schema constraint keys
+	 */
+	public void collectReferenceCardinalityKeys(
+		@Nonnull ReferenceKey referenceKey,
+		@Nonnull Consumer<ConflictKey> keys
+	) {
+		if (this.schemaScope == null || this.currentEntitySchema == null) {
+			return;
+		}
+		final String referenceName = referenceKey.referenceName();
+		final ReferenceSchemaContract reference = this.currentEntitySchema.getReferences().get(referenceName);
+		if (reference == null || !reference.isReferencedEntityTypeManaged()) {
+			return;
+		}
+		final String targetType = reference.getReferencedEntityType();
+		final EntitySchemaContract target = this.schemaScope.entitySchemaAccessor().apply(targetType);
+		if (target == null) {
+			return;
+		}
+		final ReferenceSchemaContract counterpart;
+		if (reference instanceof ReflectedReferenceSchemaContract reflection) {
+			counterpart = target.getReferences().get(reflection.getReflectedReferenceName());
+		} else {
+			counterpart = getReflectedReference(target, getEntityType(), referenceName);
+		}
+		if (counterpart != null) {
+			if (hasReferenceUpperLimit(counterpart)) {
+				keys.accept(
+					new ReferenceCardinalityConflictKey(targetType, referenceKey.primaryKey(), counterpart.getName())
+				);
+			}
+			if (hasReferenceUpperLimit(reference) && this.entityPrimaryKey != null) {
+				keys.accept(new ReferenceCardinalityConflictKey(getEntityType(), this.entityPrimaryKey, referenceName));
+			}
+		}
+	}
+
+	/**
+	 * Claims limits for reflections that can be populated by existing rows when their owner is created.
+	 *
+	 * @param keys the collector for schema constraint keys
+	 */
+	public void collectCreationCardinalityKeys(@Nonnull Consumer<ConflictKey> keys) {
+		final EntitySchema schema = entitySchema(this.currentEntitySchema);
+		if (schema != null && this.entityPrimaryKey != null) {
+			final List<String> referenceNames = schema.getLimitedReflectedReferenceNames();
+			for (int i = 0; i < referenceNames.size(); i++) {
+				keys.accept(
+					new ReferenceCardinalityConflictKey(getEntityType(), this.entityPrimaryKey, referenceNames.get(i))
+				);
+			}
+		}
+	}
+
+	/**
+	 * Returns the reflected reference of the target that mirrors the given reference.
+	 *
+	 * @param target the schema of the referenced entity type
+	 * @param entityType the entity type that owns the mirrored reference
+	 * @param referenceName the name of the mirrored reference
+	 * @return the reflected reference, or `null` when the target has none
+	 */
+	@Nullable
+	private static ReferenceSchemaContract getReflectedReference(
+		@Nonnull EntitySchemaContract target,
+		@Nonnull String entityType,
+		@Nonnull String referenceName
+	) {
+		final EntitySchema schema = entitySchema(target);
+		return schema == null ? null : schema.getReflectedReferenceForOrNull(entityType, referenceName);
+	}
+
+	/**
+	 * Accesses the internal schema indexes used to resolve reflected references.
+	 *
+	 * @param schema the scoped schema, or null when none is available
+	 * @return the indexed schema, or null when unavailable
+	 */
+	@Nullable
+	private static EntitySchema entitySchema(@Nullable EntitySchemaContract schema) {
+		if (schema instanceof EntitySchemaDecorator decorator) {
+			return decorator.getDelegate();
+		}
+		return schema instanceof EntitySchema entitySchema ? entitySchema : null;
 	}
 
 	/**

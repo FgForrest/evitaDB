@@ -156,6 +156,10 @@ public non-sealed interface EntityMutation extends CatalogBoundMutation {
 			}
 
 			atLeastOneKeyMissing = atLeastOneKeyMissing || !keyAdded;
+			// Collect schema claims after deciding whether the write needs a policy fallback.
+			if (localMutation instanceof InsertReferenceMutation insert) {
+				context.collectReferenceCardinalityKeys(insert.getReferenceKey(), keys);
+			}
 		}
 
 		// Add the coarse fallback key for a missing granular key, an upsert with no local mutations,
@@ -185,7 +189,9 @@ public non-sealed interface EntityMutation extends CatalogBoundMutation {
 			}
 		}
 
-		// Build a single stream instance
+		if (expects != EntityExistence.MUST_EXIST) {
+			context.collectCreationCardinalityKeys(keys);
+		}
 		return keys.build();
 	}
 

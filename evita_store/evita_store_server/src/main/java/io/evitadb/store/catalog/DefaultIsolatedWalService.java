@@ -31,6 +31,7 @@ import io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContex
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
+import io.evitadb.api.requestResponse.mutation.conflict.ReferenceCardinalityConflictKey;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.core.transaction.stage.mutation.ServerEntityMutation;
@@ -189,9 +190,20 @@ public class DefaultIsolatedWalService implements IsolatedWalPersistenceService 
 							"Entity schema accessor must accompany the catalog schema in schema-aware mode."
 						)
 					);
-				final Iterator<ConflictKey> it = context.collectMutationKeys(this.catalogName, mutationToWrite);
+				final Iterator<ConflictKey> it = context.withCatalogName(
+					this.catalogName,
+					mutationToWrite::collectConflictKeys
+				).iterator();
+				// register collected conflict keys
+				boolean policyKeyCollected = false;
 				while (it.hasNext()) {
-					this.conflictKeys.add(it.next());
+					final ConflictKey key = it.next();
+					this.conflictKeys.add(key);
+					policyKeyCollected |= !(key instanceof ReferenceCardinalityConflictKey);
+				}
+				// Schema constraint keys are independent of the catalog policy fallback.
+				if (!policyKeyCollected && effectiveCatalogPolicy() == ConflictPolicy.CATALOG) {
+					this.conflictKeys.add(new CatalogConflictKey(this.catalogName));
 				}
 				// write the mutation
 				final StorageRecord<Mutation> record = new StorageRecord<>(

@@ -140,7 +140,7 @@ class SchemaContentComparatorTest {
 	private static final Set<String> NOT_COMPARED_ENTITY_SCHEMA_FIELDS = Set.of(
 		"version", "sortableAttributeCompoundNameIndex", "attributeNameIndex", "associatedDataNameIndex",
 		"referenceNameIndex", "reflectedReferences", "nonNullableOrDefaultValueAttributes", "nonNullableAssociatedData",
-		"attributeToSortableAttributeCompoundIndex", "memoizedLocalized"
+		"attributeToSortableAttributeCompoundIndex", "memoizedLocalized", "limitedReflectedReferenceNames"
 	);
 	/**
 	 * `CatalogSchema` fields `SchemaContentComparator.isCatalogSchemaContentEqual` compares through the schema contract.

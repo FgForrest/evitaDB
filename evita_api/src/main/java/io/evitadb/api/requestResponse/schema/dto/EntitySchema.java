@@ -29,6 +29,7 @@ import io.evitadb.api.exception.SchemaAlteringException;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
 import io.evitadb.api.requestResponse.schema.*;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract.AttributeElement;
+import io.evitadb.api.requestResponse.schema.internal.ReferenceCardinality;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedAttributeUniquenessType;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedBucketedPartially;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedFacetedPartially;
@@ -191,7 +192,13 @@ public final class EntitySchema implements EntitySchemaContract {
 	/**
 	 * List of all reflected reference schemas within {@link #references}, prepared for quick lookup.
 	 */
-	private final Map<EntityTypeReference, ReflectedReferenceSchema> reflectedReferences;
+	private final Map<String, Map<String, ReflectedReferenceSchema>> reflectedReferences;
+	/**
+	 * Names of reflected references whose own limits may be reached when this entity is created.
+	 *
+	 * @return the cached names, empty when creation needs no cardinality claims
+	 */
+	@Getter private final List<String> limitedReflectedReferenceNames;
 	/**
 	 * Contains allowed evolution modes for the entity schema.
 	 */
@@ -770,11 +777,16 @@ public final class EntitySchema implements EntitySchemaContract {
 			.filter(ReflectedReferenceSchema.class::isInstance)
 			.map(ReflectedReferenceSchema.class::cast)
 			.collect(
-				Collectors.toMap(
-					it -> new EntityTypeReference(it.getReferencedEntityType(), it.getReflectedReferenceName()),
-					Function.identity()
+				Collectors.groupingBy(
+					ReflectedReferenceSchema::getReferencedEntityType,
+					Collectors.toMap(ReflectedReferenceSchema::getReflectedReferenceName, Function.identity())
 				)
 			);
+		this.limitedReflectedReferenceNames = this.references.values().stream()
+			.filter(ReflectedReferenceSchema.class::isInstance)
+			.filter(ReferenceCardinality::hasReferenceUpperLimit)
+			.map(ReferenceSchemaContract::getName)
+			.toList();
 		this.evolutionMode = Collections.unmodifiableSet(evolutionMode);
 		this.nonNullableOrDefaultValueAttributes = this.attributes
 			.values()
@@ -1142,6 +1154,7 @@ public final class EntitySchema implements EntitySchemaContract {
 	/**
 	 * Retrieves the reflected reference schema for the given reference name.
 	 *
+	 * @param entityType the type that owns the source reference
 	 * @param referenceName The name of the reference for which to retrieve the reflected reference schema.
 	 *                      Must not be null.
 	 * @return The optional reflected reference schema for the given reference name. If the reference name is not found,
@@ -1149,7 +1162,23 @@ public final class EntitySchema implements EntitySchemaContract {
 	 */
 	@Nonnull
 	public Optional<ReflectedReferenceSchema> getReflectedReferenceFor(@Nonnull String entityType, @Nonnull String referenceName) {
-		return ofNullable(this.reflectedReferences.get(new EntityTypeReference(entityType, referenceName)));
+		return ofNullable(getReflectedReferenceForOrNull(entityType, referenceName));
+	}
+
+	/**
+	 * Looks up a counterpart without allocating a composite key.
+	 *
+	 * @param entityType the type that owns the source reference
+	 * @param referenceName the source reference name
+	 * @return the reflection or null when there is no counterpart
+	 */
+	@Nullable
+	public ReflectedReferenceSchema getReflectedReferenceForOrNull(
+		@Nonnull String entityType,
+		@Nonnull String referenceName
+	) {
+		final Map<String, ReflectedReferenceSchema> byName = this.reflectedReferences.get(entityType);
+		return byName == null ? null : byName.get(referenceName);
 	}
 
 	/**
@@ -1194,12 +1223,6 @@ public final class EntitySchema implements EntitySchemaContract {
 	private record AttributeToCompound(
 		@Nonnull AttributeElement attribute,
 		@Nonnull EntitySortableAttributeCompoundSchema compoundSchema
-	) {
-	}
-
-	private record EntityTypeReference(
-		@Nonnull String entityType,
-		@Nonnull String referenceName
 	) {
 	}
 
