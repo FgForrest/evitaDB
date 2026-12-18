@@ -24,6 +24,7 @@
 package io.evitadb.api.proxy;
 
 import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.exception.ContextMissingException;
 import io.evitadb.api.requestResponse.data.EntityClassifier;
 import io.evitadb.api.requestResponse.data.InstanceEditor;
 import io.evitadb.api.requestResponse.data.PriceContract;
@@ -134,6 +135,38 @@ class PriceEditorProxyingFunctionalTest {
 				() -> assertEquals(List.of("1:basic:EUR:10", "9:vip:EUR:90"), describePrices(byArray)),
 				() -> assertEquals(List.of(), describePrices(byEmptyList))
 			);
+		}
+
+		/**
+		 * Verifies that storing one change does not turn a partial price fetch into a full one.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(PRICE_EDITOR_DATA_SET)
+		@DisplayName("Keeps the price replacement guard after successive upserts")
+		void shouldKeepPriceReplacementGuardAfterUpsert(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(PRODUCT, 39)
+					.setPrice(price(1, BASIC, EUR, "10"))
+					.setPrice(price(2, VIP, EUR, "20"))
+					.upsertVia(session);
+				final ProductEditor editor = session.queryOne(
+					query(collection(PRODUCT), filterBy(entityPrimaryKeyInSet(39), priceInPriceLists(BASIC)),
+						require(entityFetch(priceContentRespectingFilter()))),
+					SealedProduct.class
+				).orElseThrow().openForWrite();
+				for (String amount : List.of("15", "16", "17")) {
+					assertThrows(ContextMissingException.class, () -> editor.setAllPricesAsList(List.of()));
+					editor.setPrice(price(1, BASIC, EUR, amount));
+					editor.upsertVia(session);
+					assertEquals(
+						List.of("1:basic:EUR:" + amount, "2:vip:EUR:20"),
+						describePrices(fetchProduct(session, 39))
+					);
+				}
+				assertThrows(ContextMissingException.class, () -> editor.setAllPricesAsList(List.of()));
+			});
 		}
 
 		@Test
@@ -338,6 +371,27 @@ class PriceEditorProxyingFunctionalTest {
 					evita, 37, editor -> editor.removePriceByCurrencyCode(1, BASIC, "EUR")
 				)))
 			);
+		}
+
+		/**
+		 * Preserves stored and pending prices when the removal method belongs to another list.
+		 *
+		 * @param evita the database
+		 */
+		@Test
+		@UseDataSet(PRICE_EDITOR_DATA_SET)
+		@DisplayName("Rejects price and key removals outside the method's list")
+		void shouldRejectRemovalWhenPriceBelongsToAnotherList(@Nonnull Evita evita) {
+			final SealedEntity product = editProduct(evita, 250, editor -> {
+				final PriceContract vip = price(2, VIP, EUR, "20");
+				final PriceContract pending = price(4, VIP, CZK, "40");
+				editor.setPrice(pending);
+				assertThrows(EvitaInvalidUsageException.class, () -> editor.removeBasicPrice(vip));
+				assertThrows(EvitaInvalidUsageException.class, () -> editor.removeBasicPrice(vip.priceKey()));
+				assertThrows(EvitaInvalidUsageException.class, () -> editor.removeBasicPrice(pending.priceKey()));
+			});
+			assertTrue(product.getPrice(2, VIP, EUR).isPresent());
+			assertTrue(product.getPrice(4, VIP, CZK).isPresent());
 		}
 
 	}
@@ -600,6 +654,24 @@ class PriceEditorProxyingFunctionalTest {
 		 */
 		@Price(priceList = BASIC)
 		void setBasicPrice(@Nonnull PriceContract price);
+
+		/**
+		 * Removes a price in the basic list.
+		 *
+		 * @param price the price to remove
+		 */
+		@Price(priceList = BASIC)
+		@RemoveWhenExists
+		void removeBasicPrice(@Nonnull PriceContract price);
+
+		/**
+		 * Removes a price by its key in the basic list.
+		 *
+		 * @param key the key to remove
+		 */
+		@Price(priceList = BASIC)
+		@RemoveWhenExists
+		void removeBasicPrice(@Nonnull PriceKey key);
 
 		/**
 		 * Removes a price.

@@ -38,8 +38,10 @@ import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.SessionTraits;
 import io.evitadb.api.TransactionContract.CommitBehavior;
 import io.evitadb.api.exception.ContextMissingException;
+import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.file.FileForFetch;
 import io.evitadb.api.proxy.ProxyFactory;
+import io.evitadb.api.proxy.SealedEntityProxy;
 import io.evitadb.api.proxy.mock.CategoryInterface;
 import io.evitadb.api.proxy.mock.MockCatalogChangeCaptureSubscriber;
 import io.evitadb.api.proxy.mock.MockEngineChangeCaptureSubscriber;
@@ -49,6 +51,8 @@ import io.evitadb.api.query.Query;
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.query.require.HierarchyContent;
 import io.evitadb.api.query.require.HierarchyParentsBehaviour;
+import io.evitadb.api.query.require.ManagedReferencesBehaviour;
+import io.evitadb.api.query.require.ReferenceContent;
 import io.evitadb.api.requestResponse.cdc.CaptureArea;
 import io.evitadb.api.requestResponse.cdc.ChangeCaptureContent;
 import io.evitadb.api.requestResponse.cdc.ChangeCapturePublisher;
@@ -77,6 +81,7 @@ import io.evitadb.api.requestResponse.data.annotation.AttributeRef;
 import io.evitadb.api.requestResponse.data.annotation.CreateWhenMissing;
 import io.evitadb.api.requestResponse.data.annotation.EntityRef;
 import io.evitadb.api.requestResponse.data.annotation.ParentEntity;
+import io.evitadb.api.requestResponse.data.annotation.Price;
 import io.evitadb.api.requestResponse.data.annotation.ReferenceRef;
 import io.evitadb.api.requestResponse.data.annotation.ReferencedEntityGroup;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation;
@@ -145,7 +150,10 @@ import io.grpc.Channel;
 import io.grpc.ClientCall;
 import io.grpc.ClientInterceptor;
 import io.grpc.ForwardingClientCall.SimpleForwardingClientCall;
+import io.grpc.ForwardingClientCallListener.SimpleForwardingClientCallListener;
+import io.grpc.Metadata;
 import io.grpc.MethodDescriptor;
+import io.grpc.Status;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.DisplayName;
@@ -154,6 +162,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
@@ -169,15 +178,19 @@ import java.nio.file.StandardCopyOption;
 import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import static io.evitadb.api.query.Query.query;
@@ -5042,6 +5055,315 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 	class CustomEditorTest {
 
 		/**
+		 * Verifies that the editor is refused as soon as the failed update reaches the caller.
+		 *
+		 * @param embedded whether to exercise the embedded session directly
+		 * @param server the server hosting the fixture
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(EVITA_CLIENT_EMPTY_DATA_SET)
+		@DisplayName("Refuses the editor immediately after pre-commit validation rejects the transaction")
+		void shouldRefuseEditorWhenPreCommitValidationFails(boolean embedded, @Nonnull EvitaServer server) {
+			try (final EvitaClient client = new EvitaClient(clientConfiguration(server))) {
+				final EvitaContract database = embedded ? server.getEvita() : client;
+				final String catalog = embedded ? "editorEmbeddedPreCommit" : "editorDriverPreCommit";
+				database.defineCatalog(catalog);
+				database.updateCatalog(catalog, session -> {
+					defineEditorSchema(session);
+					session.defineEntitySchema("reflectionTarget").updateVia(session);
+					session.defineEntitySchema("reflectionOwner").withReferenceToEntity(
+						"plain", "reflectionTarget", Cardinality.ZERO_OR_MORE, ref -> ref.indexedForFiltering()
+					).updateVia(session);
+					session.getEntitySchemaOrThrowException("reflectionTarget").openForWrite()
+						.withReflectedReferenceToEntity("middle", "reflectionOwner", "plain",
+							ref -> ref.withAttributesInherited())
+						.updateVia(session);
+					session.goLiveAndClose();
+				});
+				final AtomicReference<DriverNodeEditor> saved = new AtomicReference<>();
+				final Class<? extends RuntimeException> failureType =
+					embedded ? InvalidSchemaMutationException.class : CompletionException.class;
+				assertThrows(failureType, () -> database.updateCatalog(catalog, session -> {
+					final DriverNodeEditor draft = session.createNewEntity(DriverNodeEditor.class);
+					draft.upsertVia(session);
+					saved.set(draft);
+					session.getEntitySchemaOrThrowException("reflectionOwner").openForWrite()
+						.withReflectedReferenceToEntity("outer", "reflectionTarget", "middle",
+							ref -> ref.withAttributesInherited())
+						.updateVia(session);
+				}));
+				database.updateCatalog(catalog, session -> {
+					assertThrows(EvitaInvalidUsageException.class, () -> saved.get().upsertVia(session));
+					assertEquals(0, session.getEntityCollectionSize(EDITOR_NODE));
+				});
+			}
+		}
+
+		/**
+		 * Verifies that closing a rollback-only session refuses editor reuse before the server's reply arrives.
+		 *
+		 * @param path how the application starts the close
+		 * @param server the server hosting the fixture
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = {"Consumer", "Function", "Explicit"})
+		@UseDataSet(EVITA_CLIENT_EMPTY_DATA_SET)
+		@DisplayName("Refuses editor reuse while a rollback response is held back")
+		void shouldRefuseEditorBeforeRollbackResponse(@Nonnull String path, @Nonnull EvitaServer server) {
+			assertEditorRefusedAtRollbackStart(
+				server.getEvita(), "editorEmbeddedRollback" + path, path, () -> {}, new AtomicBoolean()
+			);
+
+			final AtomicBoolean holdClose = new AtomicBoolean();
+			final CompletableFuture<Status> responseHeld = new CompletableFuture<>();
+			final CompletableFuture<Void> releaseResponse = new CompletableFuture<>();
+			final CompletableFuture<Void> responseDelivered = new CompletableFuture<>();
+			final ClientInterceptor interceptor = new ClientInterceptor() {
+				@Override
+				public <ReqT, RespT> ClientCall<ReqT, RespT> interceptCall(
+					MethodDescriptor<ReqT, RespT> method, CallOptions options, Channel next
+				) {
+					final ClientCall<ReqT, RespT> call = next.newCall(method, options);
+					if (!method.getFullMethodName().endsWith("/Close") || !holdClose.getAndSet(false)) {
+						return call;
+					}
+					return new SimpleForwardingClientCall<>(call) {
+						@Override
+						public void start(Listener<RespT> listener, Metadata headers) {
+							super.start(new SimpleForwardingClientCallListener<>(listener) {
+								@Override
+								public void onClose(Status status, Metadata trailers) {
+									releaseResponse.thenRun(() -> listener.onClose(status, trailers))
+										.whenComplete((ignored, failure) -> {
+											if (failure == null) {
+												responseDelivered.complete(null);
+											} else {
+												responseDelivered.completeExceptionally(failure);
+											}
+										});
+									responseHeld.complete(status);
+								}
+							}, headers);
+						}
+					};
+				}
+			};
+			try (final EvitaClient client = new EvitaClient(
+				clientConfiguration(server), builder -> builder.intercept(interceptor)
+			)) {
+				try {
+					assertEditorRefusedAtRollbackStart(client, "editorDriverRollback" + path, path, () -> {
+						assertFalse(responseHeld.orTimeout(30, TimeUnit.SECONDS).join().isOk());
+						assertFalse(responseDelivered.isDone());
+					}, holdClose);
+				} finally {
+					releaseResponse.complete(null);
+					if (responseHeld.isDone() && !responseHeld.isCompletedExceptionally()) {
+						responseDelivered.orTimeout(30, TimeUnit.SECONDS).join();
+					}
+				}
+			}
+		}
+
+		/**
+		 * Exercises rollback and retries the same editor as soon as the application regains control.
+		 *
+		 * @param database the embedded engine or driver
+		 * @param catalog name of the fixture catalog
+		 * @param path how the application starts the close
+		 * @param beforeRetry action to run immediately before retrying
+		 * @param holdClose flag arming the driver's response interceptor
+		 */
+		private void assertEditorRefusedAtRollbackStart(
+			@Nonnull EvitaContract database, @Nonnull String catalog, @Nonnull String path,
+			@Nonnull Runnable beforeRetry, @Nonnull AtomicBoolean holdClose
+		) {
+			defineLiveEditorCatalog(database, catalog);
+			final int id = database.updateCatalog(catalog, session -> {
+				return session.createNewEntity(EDITOR_NODE).setAttribute(ATTRIBUTE_CODE, "original")
+					.upsertVia(session).getPrimaryKeyOrThrowException();
+			});
+			final AtomicReference<DriverNodeEditor> saved = new AtomicReference<>();
+			final Consumer<EvitaSessionContract> write = session -> {
+				final DriverNodeEditor draft = session.getEntity(DriverNodeEditor.class, id, attributeContentAll())
+					.orElseThrow();
+				draft.setCode("discarded");
+				draft.upsertVia(session);
+				saved.set(draft);
+				holdClose.set(true);
+			};
+			final EvitaInvalidUsageException failure = new EvitaInvalidUsageException("Updater failed.");
+			final Consumer<EvitaSessionContract> failingUpdater = session -> {
+				write.accept(session);
+				throw failure;
+			};
+			switch (path) {
+				case "Consumer" -> {
+					final CommitProgress rollback = database.updateCatalogAsync(catalog, failingUpdater);
+					assertTrue(rollback.isCompletedExceptionally());
+				}
+				case "Function" -> {
+					final Function<EvitaSessionContract, Void> updater = session -> {
+						failingUpdater.accept(session);
+						return null;
+					};
+					assertSame(failure, assertThrows(EvitaInvalidUsageException.class, () ->
+						database.updateCatalogAsync(catalog, updater, CommitBehavior.WAIT_FOR_CHANGES_VISIBLE)));
+				}
+				case "Explicit" -> {
+					final EvitaSessionContract session = database.createReadWriteSession(catalog);
+					write.accept(session);
+					session.setRollbackOnly();
+					session.closeNow(CommitBehavior.WAIT_FOR_CHANGES_VISIBLE);
+				}
+				default -> throw new AssertionError(path);
+			}
+			beforeRetry.run();
+			database.updateCatalog(catalog, retry -> {
+				assertEquals("original", retry.getEntity(EDITOR_NODE, id, attributeContentAll()).orElseThrow()
+					.getAttribute(ATTRIBUTE_CODE, String.class));
+				assertThrows(EvitaInvalidUsageException.class, () -> saved.get().upsertVia(retry));
+			});
+		}
+
+		/**
+		 * Verifies editor reuse according to whether the driver received confirmation of the commit.
+		 *
+		 * @param closeCall the close call whose terminal status is replaced
+		 * @param dropMilestones whether to suppress the successful responses
+		 * @param server the server hosting the fixture
+		 */
+		@ParameterizedTest
+		@CsvSource({"Close, true", "CloseWithProgress, true", "CloseWithProgress, false"})
+		@UseDataSet(EVITA_CLIENT_EMPTY_DATA_SET)
+		@DisplayName("Allows editor reuse only when the commit was confirmed before a close stream error")
+		void shouldReuseEditorOnlyWhenCommitWasConfirmed(
+			@Nonnull String closeCall, boolean dropMilestones, @Nonnull EvitaServer server
+		) {
+			final AtomicBoolean failClose = new AtomicBoolean();
+			final CompletableFuture<Void> errorDelivered = new CompletableFuture<>();
+			final ClientInterceptor interceptor = new ClientInterceptor() {
+				@Override
+				public <ReqT, RespT> ClientCall<ReqT, RespT> interceptCall(
+					MethodDescriptor<ReqT, RespT> method, CallOptions options, Channel next
+				) {
+					final ClientCall<ReqT, RespT> call = next.newCall(method, options);
+					if (!method.getFullMethodName().endsWith("/" + closeCall) || !failClose.getAndSet(false)) {
+						return call;
+					}
+					return new SimpleForwardingClientCall<>(call) {
+						@Override
+						public void start(Listener<RespT> listener, Metadata headers) {
+							super.start(new SimpleForwardingClientCallListener<>(listener) {
+								@Override
+								public void onMessage(RespT message) {
+									if (dropMilestones) {
+										// Keep draining the stream so the client receives the transport failure.
+										call.request(1);
+									} else {
+										super.onMessage(message);
+									}
+								}
+
+								@Override
+								public void onClose(Status status, Metadata trailers) {
+									super.onClose(status.isOk() ? Status.UNAVAILABLE : status, new Metadata());
+									errorDelivered.complete(null);
+								}
+							}, headers);
+						}
+					};
+				}
+			};
+			try (
+				final EvitaClient client = new EvitaClient(
+					clientConfiguration(server), builder -> builder.intercept(interceptor)
+				)
+			) {
+				final String catalog = "editorDriverClose" + closeCall + dropMilestones;
+				defineLiveEditorCatalog(client, catalog);
+				final int id = client.updateCatalog(catalog, session -> {
+					return session.createNewEntity(EDITOR_NODE).setAttribute(ATTRIBUTE_CODE, "original")
+						.upsertVia(session).getPrimaryKeyOrThrowException();
+				});
+				final EvitaSessionContract session = client.createReadWriteSession(catalog);
+				final DriverNodeEditor draft = session.getEntity(DriverNodeEditor.class, id, attributeContentAll())
+					.orElseThrow();
+				draft.setCode("before");
+				draft.upsertVia(session);
+				failClose.set(true);
+				final CommitProgress progress = "CloseWithProgress".equals(closeCall) ?
+					session.closeNowWithProgress() : null;
+				final CompletionStage<CommitVersions> closed = progress == null ?
+					session.closeNow(CommitBehavior.WAIT_FOR_CHANGES_VISIBLE) : progress.onChangesVisible();
+				if (dropMilestones) {
+					final CompletionException failure = assertThrows(CompletionException.class, () ->
+						closed.toCompletableFuture().orTimeout(30, TimeUnit.SECONDS).join());
+					assertEquals(Status.Code.UNAVAILABLE, Status.fromThrowable(failure).getCode());
+				} else {
+					closed.toCompletableFuture().orTimeout(30, TimeUnit.SECONDS).join();
+					assertTrue(progress.isCompletedSuccessfully());
+				}
+				errorDelivered.orTimeout(30, TimeUnit.SECONDS).join();
+				client.updateCatalog(catalog, retry -> {
+					draft.setCode("after");
+					final SealedEntity stored = retry.getEntity(EDITOR_NODE, id, attributeContentAll()).orElseThrow();
+					assertEquals("before", stored.getAttribute(ATTRIBUTE_CODE, String.class));
+					if (dropMilestones) {
+						assertThrows(EvitaInvalidUsageException.class, () -> draft.upsertVia(retry));
+					} else {
+						draft.upsertVia(retry);
+					}
+				});
+				client.queryCatalog(catalog, reader -> {
+					assertEquals(dropMilestones ? "before" : "after",
+						reader.getEntity(EDITOR_NODE, id, attributeContentAll()).orElseThrow()
+							.getAttribute(ATTRIBUTE_CODE, String.class));
+				});
+			}
+		}
+
+		/**
+		 * Verifies that the driver refuses an editor only after a failed transaction.
+		 *
+		 * @param client the connected driver
+		 */
+		@Test
+		@UseDataSet(EVITA_CLIENT_EMPTY_DATA_SET)
+		@DisplayName("Reuses a driver editor after a warm-up updater throws and after a live commit")
+		void shouldReuseEditorWhenDriverWarmUpUpdaterThrowsAndLiveCommitSucceeds(@Nonnull EvitaClient client) {
+			final String catalog = "editorDriverReuse";
+			client.defineCatalog(catalog);
+			final AtomicReference<DriverNodeEditor> saved = new AtomicReference<>();
+			assertThrows(IllegalStateException.class, () -> client.updateCatalog(
+				catalog, (Consumer<EvitaSessionContract>) session -> {
+					defineEditorSchema(session);
+					final DriverNodeEditor draft = session.createNewEntity(DriverNodeEditor.class);
+					draft.upsertVia(session);
+					saved.set(draft);
+					throw new IllegalStateException();
+				}
+			));
+			final DriverNodeEditor draft = saved.get();
+			client.updateCatalog(catalog, EvitaSessionContract::goLiveAndClose);
+			client.updateCatalog(catalog, session -> {
+				draft.setCode("first");
+				draft.upsertVia(session);
+				draft.setCode("second");
+				draft.upsertVia(session);
+			});
+			client.updateCatalog(catalog, session -> {
+				draft.setCode("third");
+				draft.upsertVia(session);
+			});
+			assertEquals("third", client.queryCatalog(catalog, session -> {
+				return session.getEntity(EDITOR_NODE, draft.getPrimaryKey(), attributeContentAll())
+					.orElseThrow().getAttribute(ATTRIBUTE_CODE, String.class);
+			}));
+		}
+
+		/**
 		 * Exercises the driver's object upsert using the embedded session to apply the resulting mutation.
 		 *
 		 * @param evita the embedded evitaDB instance
@@ -5068,9 +5390,10 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 						.serializationFormat(GrpcSerializationFormats.PROTO);
 					final EvitaClientSession driver = new EvitaClientSession(
 						client, (EvitaClientManagement) client.management(), ProxyFactory.createInstance(
-							client.getReflectionLookup()), new EvitaEntitySchemaCache(TEST_CATALOG),
+							client.getReflectionLookup()),
+						new EvitaEntitySchemaCache(TEST_CATALOG, embedded.getCatalogId(), null),
 						new EvitaClientChannel.Unary(grpc), new EvitaClientChannel.Streaming(grpc),
-						TEST_CATALOG, CatalogState.WARMING_UP, embedded.getCatalogId(), embedded.getId(),
+						TEST_CATALOG, CatalogState.WARMING_UP, embedded.getCatalogId(), null, embedded.getId(),
 						CommitBehavior.WAIT_FOR_CHANGES_VISIBLE, new SessionTraits(TEST_CATALOG), ignored -> {},
 						new Timeout(1, TimeUnit.SECONDS)
 					) {
@@ -5085,6 +5408,197 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 					assertTrue(embedded.getEntity(EDITOR_NODE, ownerId, referenceContent(EDITOR_LINK))
 						.orElseThrow().getReference(EDITOR_LINK, targetId).isPresent());
 				}
+			});
+		}
+
+		/**
+		 * Exercises repeated driver writes when only part of the stored data was fetched.
+		 *
+		 * @param client the connected driver
+		 */
+		@Test
+		@UseDataSet(EVITA_CLIENT_EMPTY_DATA_SET)
+		@DisplayName("Retains partial price and hierarchy context after repeated writes")
+		void shouldPreserveFetchedViewWhenDriverUpsertsSameEditor(@Nonnull EvitaClient client) {
+			final String catalog = "editorPartialFetch";
+			client.defineCatalog(catalog);
+			client.updateCatalog(catalog, session -> {
+				defineEditorSchema(session);
+				session.defineEntitySchema(EDITOR_NODE).withPriceInCurrency(CURRENCY_EUR).updateVia(session);
+				final int parentId = session.createNewEntity(EDITOR_NODE).upsertVia(session)
+					.getPrimaryKeyOrThrowException();
+				final int childId = session.createNewEntity(EDITOR_NODE)
+					.setParent(parentId)
+					.setReference(EDITOR_PARAMETERS, 1)
+					.setPrice(1, "basic", CURRENCY_EUR, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ONE, true)
+					.setPrice(2, "vip", CURRENCY_EUR, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ONE, true)
+					.upsertVia(session).getPrimaryKeyOrThrowException();
+				final DriverNodeEditor editor = session.queryOne(
+					Query.query(collection(EDITOR_NODE),
+						filterBy(entityPrimaryKeyInSet(childId), priceInPriceLists("basic")),
+						require(entityFetch(attributeContentAll(), priceContentRespectingFilter()))),
+					DriverNodeEditor.class
+				).orElseThrow();
+				final SealedEntityProxy proxy = (SealedEntityProxy) editor;
+				for (String code : List.of("first", "second", "third")) {
+					editor.setCode(code);
+					editor.upsertVia(session);
+					assertThrows(ContextMissingException.class, () -> editor.setPrices(new PriceContract[0]));
+					assertThrows(ContextMissingException.class, proxy.entity()::getParentEntity);
+					assertThrows(ContextMissingException.class, editor::setParameterKeys);
+				}
+
+				final SealedEntity stored = session.getEntity(
+					EDITOR_NODE, childId, hierarchyContent(), priceContentAll(), attributeContentAll()
+				).orElseThrow();
+				assertEquals(parentId, stored.getParentEntity().orElseThrow().getPrimaryKeyOrThrowException());
+				assertEquals("third", stored.getAttribute(ATTRIBUTE_CODE));
+				assertEquals(2, stored.getPrices().size());
+
+				final DriverNodeEditor completePrices = session.getEntity(
+					DriverNodeEditor.class, childId, priceContentAll()
+				).orElseThrow();
+				completePrices.setPrices(new PriceContract[0]);
+				completePrices.upsertVia(session);
+				assertTrue(session.getEntity(EDITOR_NODE, childId, priceContentAll()).orElseThrow()
+					.getPrices().isEmpty());
+			});
+		}
+
+		/**
+		 * Requires all rows for reference replacement through either session implementation.
+		 *
+		 * @param embedded whether to use the embedded session
+		 * @param server the server hosting the fixture
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(EVITA_CLIENT_EMPTY_DATA_SET)
+		@DisplayName("Rejects reference replacement from a filtered or paged fetch")
+		void shouldRequireAllReferenceRowsWhenReplacingReferences(boolean embedded, @Nonnull EvitaServer server) {
+			try (final EvitaClient client = new EvitaClient(clientConfiguration(server))) {
+				final EvitaContract database = embedded ? server.getEvita() : client;
+				final String catalog = embedded ? "embeddedReferenceReplacement" : "driverReferenceReplacement";
+				database.defineCatalog(catalog);
+				database.updateCatalog(catalog, session -> {
+					defineEditorSchema(session);
+					session.createNewEntity(EDITOR_PARAMETER, 2).upsertVia(session);
+					final int id = session.createNewEntity(EDITOR_NODE)
+						.setReference(EDITOR_PARAMETERS, 1)
+						.setReference(EDITOR_PARAMETERS, 2)
+						.upsertVia(session).getPrimaryKeyOrThrowException();
+					for (final ReferenceContent content : List.of(
+						referenceContent(EDITOR_PARAMETERS, filterBy(entityPrimaryKeyInSet(1))),
+						referenceContent(EDITOR_PARAMETERS, page(1, 1))
+					)) {
+						final DriverNodeEditor partial = session.getEntity(DriverNodeEditor.class, id, content)
+							.orElseThrow();
+						assertThrows(ContextMissingException.class, partial::setParameterKeys);
+						assertEquals(2, session.getEntity(EDITOR_NODE, id, referenceContentAll())
+							.orElseThrow().getReferences(EDITOR_PARAMETERS).size());
+					}
+					final DriverNodeEditor complete = session.getEntity(
+						DriverNodeEditor.class, id, referenceContentAll()
+					).orElseThrow();
+					complete.setParameterKeys();
+					complete.upsertVia(session);
+					assertTrue(session.getEntity(EDITOR_NODE, id, referenceContentAll())
+						.orElseThrow().getReferences(EDITOR_PARAMETERS).isEmpty());
+				});
+			}
+		}
+
+		/**
+		 * A fetch restricted to existing targets can omit stored links.
+		 *
+		 * @param embedded whether to use the embedded session
+		 * @param server the server hosting the fixture
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(EVITA_CLIENT_EMPTY_DATA_SET)
+		@DisplayName("Rejects reference replacement when the fetch omitted missing managed targets")
+		void shouldRejectReplacementWhenFetchRequiresExistingTargets(boolean embedded, @Nonnull EvitaServer server) {
+			try (final EvitaClient client = new EvitaClient(clientConfiguration(server))) {
+				final EvitaContract database = embedded ? server.getEvita() : client;
+				final String catalog = embedded ? "embeddedExistingTargets" : "driverExistingTargets";
+				database.defineCatalog(catalog);
+				database.updateCatalog(catalog, session -> {
+					defineEditorSchema(session);
+					final int id = session.createNewEntity(EDITOR_NODE)
+						.setReference(EDITOR_PARAMETERS, 1)
+						.setReference(EDITOR_PARAMETERS, 2)
+						.upsertVia(session).getPrimaryKeyOrThrowException();
+					for (final ReferenceContent content : List.of(
+						new ReferenceContent(ManagedReferencesBehaviour.EXISTING),
+						new ReferenceContent(ManagedReferencesBehaviour.EXISTING, EDITOR_PARAMETERS)
+					)) {
+						final DriverNodeEditor partial = session.getEntity(DriverNodeEditor.class, id, content)
+							.orElseThrow();
+						assertThrows(ContextMissingException.class, partial::setParameterKeys);
+					}
+					assertEquals(2, session.getEntity(EDITOR_NODE, id, referenceContentAll()).orElseThrow()
+						.getReferences(EDITOR_PARAMETERS).size());
+				});
+			}
+		}
+
+		/**
+		 * A snapshot of a writable proxy retains the reference page requirements.
+		 *
+		 * @param client the connected driver
+		 */
+		@Test
+		@UseDataSet(EVITA_CLIENT_EMPTY_DATA_SET)
+		@DisplayName("Keeps reference page restrictions in an editor snapshot")
+		void shouldRejectReplacementWhenEditorSnapshotWasPaged(@Nonnull EvitaClient client) {
+			final String catalog = "editorPagedSnapshot";
+			client.defineCatalog(catalog);
+			client.updateCatalog(catalog, session -> {
+				defineEditorSchema(session);
+				session.createNewEntity(EDITOR_PARAMETER, 2).upsertVia(session);
+				final int id = session.createNewEntity(EDITOR_NODE)
+					.setReference(EDITOR_PARAMETERS, 1).setReference(EDITOR_PARAMETERS, 2)
+					.upsertVia(session).getPrimaryKeyOrThrowException();
+				final DriverNodeEditor partial = session.getEntity(
+					DriverNodeEditor.class, id, attributeContentAll(), referenceContent(EDITOR_PARAMETERS, page(1, 1))
+				).orElseThrow();
+				partial.setCode("changed");
+				final DriverNodeEditor snapshot = partial.toInstance();
+				assertThrows(ContextMissingException.class, snapshot::setParameterKeys);
+				assertEquals(2, session.getEntity(EDITOR_NODE, id, referenceContentAll()).orElseThrow()
+					.getReferences(EDITOR_PARAMETERS).size());
+			});
+		}
+
+		/**
+		 * Verifies that the driver refuses a cycle before sending either write.
+		 *
+		 * @param client the connected driver
+		 */
+		@Test
+		@UseDataSet(EVITA_CLIENT_EMPTY_DATA_SET)
+		@DisplayName("Rejects a mutually parenting pair during driver deep upsert")
+		void shouldRejectCyclicParentEditorsWhenDriverUpsertsDeeply(@Nonnull EvitaClient client) {
+			final String catalog = "editorParentCycle";
+			client.defineCatalog(catalog);
+			client.updateCatalog(catalog, session -> {
+				defineEditorSchema(session);
+				final int firstKey = session.createNewEntity(EDITOR_NODE).upsertVia(session)
+					.getPrimaryKeyOrThrowException();
+				final int secondKey = session.createNewEntity(EDITOR_NODE).upsertVia(session)
+					.getPrimaryKeyOrThrowException();
+				final DriverNodeEditor first = session.getEntity(DriverNodeEditor.class, firstKey, hierarchyContent())
+					.orElseThrow();
+				final DriverNodeEditor second = session.getEntity(DriverNodeEditor.class, secondKey, hierarchyContent())
+					.orElseThrow();
+				first.setParent(second);
+				second.setParent(first);
+				assertThrows(EvitaInvalidUsageException.class, () -> first.upsertDeeplyVia(session));
+				assertTrue(session.getEntity(EDITOR_NODE, firstKey, hierarchyContent()).orElseThrow()
+					.getParentEntity().isEmpty());
+				assertTrue(session.getEntity(EDITOR_NODE, secondKey, hierarchyContent()).orElseThrow()
+					.getParentEntity().isEmpty());
 			});
 		}
 
@@ -5182,6 +5696,20 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 	}
 
 	/**
+	 * Creates a transactional catalog with the editor fixture schema.
+	 *
+	 * @param client the database hosting the catalog
+	 * @param catalog name of the catalog to create
+	 */
+	private static void defineLiveEditorCatalog(@Nonnull EvitaContract client, @Nonnull String catalog) {
+		client.defineCatalog(catalog);
+		client.updateCatalog(catalog, session -> {
+			defineEditorSchema(session);
+			session.goLiveAndClose();
+		});
+	}
+
+	/**
 	 * Creates the entity collections used by the custom editor.
 	 *
 	 * @param session the active driver session
@@ -5214,7 +5742,7 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 
 	/** The editor for a hierarchical owner with a direct target and a grouped reference. */
 	@EntityRef(EDITOR_NODE)
-	public interface DriverNodeEditor extends Serializable, InstanceEditor<DriverNodeEditor> {
+	public interface DriverNodeEditor extends EntityClassifier, InstanceEditor<DriverNodeEditor> {
 
 		/**
 		 * Sets the code of the owner.
@@ -5233,6 +5761,30 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 		@CreateWhenMissing
 		@Nonnull
 		DriverTargetEditor getOrCreateTarget();
+
+		/**
+		 * Replaces all prices of the node.
+		 *
+		 * @param prices prices to store
+		 */
+		@Price
+		void setPrices(@Nonnull PriceContract[] prices);
+
+		/**
+		 * Replaces the parameter links of the node.
+		 *
+		 * @param keys the target keys to keep
+		 */
+		@ReferenceRef(EDITOR_PARAMETERS)
+		void setParameterKeys(int... keys);
+
+		/**
+		 * Assigns a parent editor.
+		 *
+		 * @param parent new parent
+		 */
+		@ParentEntity
+		void setParent(@Nonnull DriverNodeEditor parent);
 
 		/**
 		 * Creates a new parent and passes it to the caller.

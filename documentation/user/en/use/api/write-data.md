@@ -115,7 +115,8 @@ are reverted and the rest of the transaction stays valid, so the client may catc
 committing. An entity write may also create a collection automatically or evolve its schema implicitly. If that schema
 change fails, the whole transaction may become rollback-only: when `isRollbackOnly()` returns `true`, closing the
 session rolls back all its changes and throws a `RollbackException` with the failure as its cause, and the client must
-retry the whole transaction in a new session. See
+retry the whole transaction in a new session.
+An editor stored in a transaction that did not commit cannot be stored again. See
 [Atomicity of individual entity mutations](../../deep-dive/transactions.md#atomicity-of-individual-entity-mutations).
 
 ## Model characteristics
@@ -789,7 +790,7 @@ in the correct order (`C`, `B`, `A`). If you call the `upsertDeeply` method on e
 the sub-entities in the correct order (`C`, `B`). You can also manually call the `upsert` method on entity `C`, then `B`
 and finally `A`. However, if you persist entity `A` without first persisting entities `B` and `C`, the reference between
 `A` and `B` will be dropped. You can still call `upsertDeeply` on entity `B`, which will keep the reference between `B`
-and `C`.
+and `C`. Deep upserts refuse cycles.
 
 </Note>
 
@@ -797,7 +798,7 @@ and `C`.
 
 The primary key might be assigned by evitaDB, but can also be set from the outside. To allow setting the primary key, you
 need to declare a setter accepting `int`, `Integer`, `long` or `Long` and annotate it with `@PrimaryKey` or
-`@PrimaryKeyRef`. Class contracts can also annotate the field. You can change the key until the entity is stored.
+`@PrimaryKeyRef`. Class contracts can also annotate the field. Set the final key before storing the entity or linking it to another editor.
 The method may return `void` or the editor itself:
 
 <SourceAlternativeTabs requires="documentation/user/en/use/api/example/primary-key-read-interface.java" variants="interface|class">
@@ -899,7 +900,7 @@ If the reference has `ZERO_OR_MORE` or `ONE_OR_MORE` cardinality, you can also w
 (or its specializations [List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html)
 or [Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html)), or pass it as a simple array
 to rewrite all the values at once. References to retained keys keep their attributes and groups. An empty array or
-collection clears the references of that name. Fetch the references before replacing them on a stored entity.
+collection clears the references of that name. Fetch the complete reference collection before replacing it on a stored entity.
 If the reference has `ZERO_OR_ONE` cardinality and you pass a `NULL` value, the reference is automatically removed.
 
 <SourceAlternativeTabs requires="documentation/user/en/use/api/example/reference-read-interface.java" variants="interface|class">

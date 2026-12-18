@@ -26,6 +26,7 @@ package io.evitadb.externalApi.grpc.services;
 import com.google.protobuf.Empty;
 import com.linecorp.armeria.client.grpc.GrpcClientBuilder;
 import io.evitadb.api.requestResponse.data.SealedEntity;
+import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.core.Evita;
 import io.evitadb.driver.config.EvitaClientConfiguration;
 import io.evitadb.driver.interceptor.ClientSessionInterceptor;
@@ -52,6 +53,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import java.util.List;
@@ -219,6 +222,38 @@ class EvitaServiceFunctionalTest {
 
 		assertNotNull(response.get().getSessionId());
 		assertEquals(GrpcSessionType.READ_WRITE, response.get().getSessionType());
+	}
+
+	/**
+	 * Compares the session creation response with the version pair exposed by the embedded session.
+	 *
+	 * @param readWrite whether to request a read-write session
+	 * @param evita embedded database behind the service
+	 * @param clientBuilder builder for stubs connected to the service
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = {false, true})
+	@UseDataSet(GRPC_THOUSAND_PRODUCTS)
+	@DisplayName("Session creation reports both catalog versions")
+	void shouldReportOpeningVersionsWhenSessionIsCreated(
+		boolean readWrite, @Nonnull Evita evita, @Nonnull GrpcClientBuilder clientBuilder
+	) {
+		final EvitaServiceBlockingStub service = clientBuilder.build(EvitaServiceBlockingStub.class);
+		final GrpcEvitaSessionRequest request = GrpcEvitaSessionRequest.newBuilder()
+			.setCatalogName(TEST_CATALOG)
+			.build();
+		final GrpcEvitaSessionResponse response = readWrite ?
+			service.createReadWriteSession(request) : service.createReadOnlySession(request);
+		try (final EvitaSessionContract embedded = evita.createReadOnlySession(TEST_CATALOG)) {
+			assertTrue(response.hasCatalogVersion());
+			assertTrue(response.hasCatalogSchemaVersion());
+			assertEquals(embedded.getCatalogVersion(), response.getCatalogVersion().getValue());
+			assertEquals(embedded.getCatalogSchema().version(), response.getCatalogSchemaVersion().getValue());
+		} finally {
+			service.terminateSession(GrpcEvitaSessionTerminationRequest.newBuilder()
+				.setSessionId(response.getSessionId())
+				.build());
+		}
 	}
 
 	@Test

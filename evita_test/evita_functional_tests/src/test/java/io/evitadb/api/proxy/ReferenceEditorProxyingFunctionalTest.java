@@ -26,6 +26,7 @@ package io.evitadb.api.proxy;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.exception.ContextMissingException;
 import io.evitadb.api.exception.ReferenceAllowsDuplicatesException;
+import io.evitadb.api.exception.RollbackException;
 import io.evitadb.api.requestResponse.data.EntityClassifier;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.api.requestResponse.data.InstanceEditor;
@@ -53,6 +54,8 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -61,6 +64,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -834,6 +838,170 @@ class ReferenceEditorProxyingFunctionalTest {
 	@DisplayName("References to multiple entities")
 	class MultipleReferencesTest {
 
+		/**
+		 * Verifies that the owner passes the failure of its transaction on to the editors of its references.
+		 *
+		 * @param evita the embedded engine
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Refuses a held reference editor after a deep owner write rolled back")
+		void shouldRefuseReferenceEditorWhenOwnerWriteRolledBack(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(PRODUCT, 901)
+					.setReference(PARAMETERS, 1, ref -> ref.setAttribute(PRIORITY, 10L)).upsertVia(session);
+			});
+			final AtomicReference<ProductParameterEditor> held = new AtomicReference<>();
+			assertThrows(RollbackException.class, () -> evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = openProduct(session, 901);
+				product.editParameter(1, ref -> true, link -> {
+					link.setPriority(15L);
+					held.set(link);
+				});
+				product.upsertDeeplyVia(session);
+				session.setRollbackOnly();
+			}));
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductParameterEditor link = held.get();
+				link.setPriority(20L);
+				assertEquals(20L, link.getPriority());
+				assertAll(
+					() -> assertThrows(EvitaInvalidUsageException.class, () -> session.upsertEntityDeeply(link)),
+					() -> assertThrows(EvitaInvalidUsageException.class, () -> link.upsertVia(session)),
+					() -> assertThrows(EvitaInvalidUsageException.class, link::toMutation)
+				);
+				assertEquals(10L, getReference(fetchProduct(session, 901), PARAMETERS, 1).<Long>getAttribute(PRIORITY));
+			});
+		}
+
+		/**
+		 * Verifies that the failure of a reference editor stored on its own reaches the owner, which was not stored.
+		 * The owner would otherwise be stored without the change of the reference.
+		 *
+		 * @param changedInConsumer whether the reference is changed in the consumer, so the owner knows the change
+		 * @param evita the embedded engine
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Refuses the owner after its reference editor was stored on its own and rolled back")
+		void shouldRefuseOwnerWhenItsReferenceEditorWasRolledBack(boolean changedInConsumer, @Nonnull Evita evita) {
+			final int productId = changedInConsumer ? 903 : 904;
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(PRODUCT, productId)
+					.setReference(PARAMETERS, 1, ref -> ref.setAttribute(PRIORITY, 10L)).upsertVia(session);
+			});
+			final AtomicReference<ProductEditor> owner = new AtomicReference<>();
+			assertThrows(RollbackException.class, () -> evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = openProduct(session, productId);
+				final AtomicReference<ProductParameterEditor> held = new AtomicReference<>();
+				product.editParameter(1, ref -> true, link -> {
+					if (changedInConsumer) {
+						link.setPriority(15L);
+					}
+					held.set(link);
+				});
+				held.get().setPriority(15L);
+				session.upsertEntityDeeply(held.get());
+				assertEquals(
+					15L, getReference(fetchProduct(session, productId), PARAMETERS, 1).<Long>getAttribute(PRIORITY)
+				);
+				owner.set(product);
+				session.setRollbackOnly();
+			}));
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = owner.get();
+				product.setCode("retried");
+				assertAll(
+					() -> assertThrows(EvitaInvalidUsageException.class, () -> product.upsertDeeplyVia(session)),
+					() -> assertThrows(EvitaInvalidUsageException.class, () -> product.upsertVia(session)),
+					() -> assertThrows(EvitaInvalidUsageException.class, product::toMutation)
+				);
+				assertNotNull(product.toInstance());
+				final SealedEntity stored = fetchProduct(session, productId);
+				assertNull(stored.getAttribute(CODE));
+				assertEquals(10L, getReference(stored, PARAMETERS, 1).<Long>getAttribute(PRIORITY));
+			});
+		}
+
+		/**
+		 * Verifies that an editor does not hand out an empty mutation in place of its lost changes.
+		 *
+		 * @param evita the embedded engine
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Refuses the mutation of an editor whose write rolled back")
+		void shouldRefuseMutationWhenWriteRolledBack(@Nonnull Evita evita) {
+			final AtomicReference<ProductEditor> saved = new AtomicReference<>();
+			assertThrows(RollbackException.class, () -> evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = session.createNewEntity(ProductEditor.class, 905);
+				product.setCode("lost");
+				product.upsertVia(session);
+				saved.set(product);
+				session.setRollbackOnly();
+			}));
+			assertThrows(EvitaInvalidUsageException.class, saved.get()::toMutation);
+			assertNotNull(saved.get().toInstance());
+		}
+
+		/**
+		 * Verifies that an editor stored on its own keeps its changes pending, so a retry stores them.
+		 *
+		 * @param evita the embedded engine
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Replays a standalone reference editor's pending changes after rollback")
+		void shouldReplayStandaloneReferenceEditorWhenWriteRollsBack(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(PRODUCT, 902)
+					.setReference(PARAMETERS, 1, ref -> ref.setAttribute(PRIORITY, 10L)).upsertVia(session);
+			});
+			final AtomicReference<ProductParameterEditor> held = new AtomicReference<>();
+			assertThrows(RollbackException.class, () -> evita.updateCatalog(TEST_CATALOG, session -> {
+				openProduct(session, 902).editParameter(1, ref -> true, link -> {
+					link.setPriority(15L);
+					link.upsertVia(session);
+					held.set(link);
+				});
+				assertEquals(15L, getReference(fetchProduct(session, 902), PARAMETERS, 1).<Long>getAttribute(PRIORITY));
+				session.setRollbackOnly();
+			}));
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				assertEquals(10L, getReference(fetchProduct(session, 902), PARAMETERS, 1).<Long>getAttribute(PRIORITY));
+				held.get().upsertVia(session);
+				assertEquals(15L, getReference(fetchProduct(session, 902), PARAMETERS, 1).<Long>getAttribute(PRIORITY));
+			});
+		}
+
+		/**
+		 * Verifies that the builder exposes the same reference rows on both sides of the write.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Keeps the builder reference rows across an upsert with a filtered and paged fetch")
+		void shouldKeepBuilderReferencesAcrossUpsertWithFilteredPage(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(PRODUCT, 229)
+					.setReference(PARAMETERS, 1)
+					.setReference(PARAMETERS, 2)
+					.setReference(PARAMETERS, 3)
+					.upsertVia(session);
+				final ProductEditor editor = session.getEntity(
+					SealedProduct.class, 229, attributeContentAll(),
+					referenceContentWithAttributes(PARAMETERS, filterBy(entityPrimaryKeyInSet(1, 2)), page(1, 1))
+				).orElseThrow().openForWrite();
+				final SealedEntityProxy proxy = (SealedEntityProxy) editor;
+				editor.removeParameterByKey(1);
+				final Collection<ReferenceContract> before = List.copyOf(proxy.entity().getReferences(PARAMETERS));
+				editor.upsertVia(session);
+				assertEquals(before, List.copyOf(proxy.entity().getReferences(PARAMETERS)));
+			});
+		}
+
 		@Test
 		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
 		@DisplayName("should keep the content of the reference when the entity is added again")
@@ -1372,6 +1540,194 @@ class ReferenceEditorProxyingFunctionalTest {
 			});
 		}
 
+		/**
+		 * Removes only links whose target and predicate both match.
+		 *
+		 * @param evita the database
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Keeps other targets when the predicate also matches them")
+		void shouldKeepOtherTargetsWhenRemovingAnEntityMatchingPredicate(@Nonnull Evita evita) {
+			final SealedEntity product = editProductWithParameters(evita, 250, (session, editor) ->
+				editor.removeParameter(session.getEntity(Parameter.class, 1).orElseThrow(), link -> true)
+			);
+			assertEquals(List.of(2), getReferencedIds(product, PARAMETERS));
+			assertEquals(20L, product.getReference(PARAMETERS, 2).orElseThrow().<Long>getAttribute(PRIORITY));
+			final SealedEntity predicateFirst = editProductWithParameters(evita, 255, (session, editor) ->
+				editor.removeParameter(link -> true, session.getEntity(Parameter.class, 1).orElseThrow())
+			);
+			assertEquals(List.of(2), getReferencedIds(predicateFirst, PARAMETERS));
+		}
+
+		/**
+		 * A target and an attribute value jointly select the links to remove.
+		 *
+		 * @param evita the database
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Keeps other targets with the same reference attribute")
+		void shouldKeepOtherTargetsWhenRemovingByEntityAndAttribute(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(PRODUCT, 301)
+					.setReference(PARAMETERS, 1, link -> link.setAttribute(PRIORITY, 10L))
+					.setReference(PARAMETERS, 2, link -> link.setAttribute(PRIORITY, 10L))
+					.upsertVia(session);
+				final ProductEditor product = openProduct(session, 301);
+				product.removeParameter(session.getEntity(Parameter.class, 1).orElseThrow(), 10L);
+				product.upsertVia(session);
+				final SealedEntity stored = fetchProduct(session, 301);
+				assertEquals(List.of(2), getReferencedIds(stored, PARAMETERS));
+				assertEquals(10L, stored.getReference(PARAMETERS, 2).orElseThrow().<Long>getAttribute(PRIORITY));
+			});
+		}
+
+		/**
+		 * Rejects competing primary-key selectors before removing a link.
+		 *
+		 * @param evita the database
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Rejects a removal with two independent target keys")
+		void shouldKeepLinksWhenRemovalHasTwoTargetKeys(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(PRODUCT, 308).setReference(PARAMETERS, 1)
+					.setReference(PARAMETERS, 2).upsertVia(session);
+				assertThrows(EvitaInvalidUsageException.class, () -> {
+					final AmbiguousRemovalEditor editor = session.getEntity(
+						AmbiguousRemovalEditor.class, 308, referenceContentAll()
+					).orElseThrow();
+					editor.removeParametersByBothKeys(1, 2);
+					editor.upsertVia(session);
+				});
+				assertEquals(List.of(1, 2), getReferencedIds(fetchProduct(session, 308), PARAMETERS));
+			});
+		}
+
+		/**
+		 * Numeric setters capture the key of a draft already held by the owner.
+		 *
+		 * @param evita the database
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Keeps staged target keys when linking by number")
+		void shouldKeepDraftKeyWhenLinkedByNumber(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				for (final int key : List.of(302, 304)) {
+					final ProductEditor product = session.createNewEntity(ProductEditor.class, key);
+					final AtomicReference<ParameterEditor> staged = new AtomicReference<>();
+					product.setNewParameter(key, staged::set);
+					if (key == 302) {
+						product.addParameter(key);
+					} else {
+						product.setParametersByPrimaryKeys(key, 1);
+					}
+					staged.get().setId(key);
+					assertThrows(EvitaInvalidUsageException.class, () -> staged.get().setId(key + 1));
+					product.upsertDeeplyVia(session);
+					assertTrue(session.getEntity(PARAMETER, key).isPresent());
+					assertTrue(session.getEntity(PARAMETER, key + 1).isEmpty());
+					assertEquals(key == 302 ? Set.of(key) : Set.of(1, key),
+						Set.copyOf(getReferencedIds(fetchProduct(session, key), PARAMETERS)));
+				}
+			});
+		}
+
+		/**
+		 * Removes a staged target whose link has been added to the owner.
+		 *
+		 * @param evita the database
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Discards the staged target of a link removed by a predicate")
+		void shouldDiscardOnlyDraftWhoseLinkMatchedPredicate(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = session.createNewEntity(ProductEditor.class, 251);
+				product.setNewParameter(251, draft -> draft.setCode("first"));
+				product.setNewParameter(252, draft -> draft.setCode("second"));
+				product.addParameter(251);
+				assertEquals(List.of(251), List.copyOf(product.removeParametersAndReturnTheirIds(link -> true)));
+				product.upsertDeeplyVia(session);
+				assertTrue(session.getEntity(PARAMETER, 251).isEmpty());
+				assertTrue(session.getEntity(PARAMETER, 252).isPresent());
+				assertEquals(List.of(252), getReferencedIds(fetchProduct(session, 251), PARAMETERS));
+			});
+		}
+
+		/**
+		 * A target draft accepts its final key before the owner captures it.
+		 *
+		 * @param evita the database
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Keeps the key of a linked target draft")
+		void shouldKeepKeyWhenDraftIsLinkedAsTarget(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ParameterEditor draft = session.createNewEntity(ParameterEditor.class, 1);
+				draft.setCode("draft");
+				draft.setId(253);
+				final ProductEditor product = session.createNewEntity(ProductEditor.class, 252);
+				product.addParameterEntity(draft);
+				draft.setId(253);
+				final EvitaInvalidUsageException error =
+					assertThrows(EvitaInvalidUsageException.class, () -> draft.setId(1));
+				assertTrue(error.getMessage().contains(PARAMETER));
+				assertTrue(error.getMessage().contains("253"));
+				product.upsertDeeplyVia(session);
+				assertEquals("draft", fetchCode(session, PARAMETER, 253));
+				assertEquals(List.of(253), getReferencedIds(fetchProduct(session, 252), PARAMETERS));
+			});
+		}
+
+		/**
+		 * Stores the owner link while the supplied target is still a draft.
+		 *
+		 * @param evita the database
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Stores the target link on a shallow owner upsert")
+		void shouldStoreTargetLinkWhenOnlyOwnerIsUpserted(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ParameterEditor draft = session.createNewEntity(ParameterEditor.class, 255);
+				final ProductEditor product = session.createNewEntity(ProductEditor.class, 256);
+				product.addParameterEntity(draft);
+				product.upsertVia(session);
+				assertEquals(List.of(255), getReferencedIds(fetchProduct(session, 256), PARAMETERS));
+				assertTrue(session.getEntity(PARAMETER, 255).isEmpty());
+			});
+		}
+
+		/**
+		 * Clears one attachment while another owner still needs the same draft.
+		 *
+		 * @param evita the database
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Keeps a draft that another owner still links")
+		void shouldKeepSharedDraftWhenOneOwnerClearsItsLink(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ParameterEditor draft = session.createNewEntity(ParameterEditor.class, 254);
+				draft.setCode("shared");
+				final ProductEditor first = session.createNewEntity(ProductEditor.class, 253);
+				final ProductEditor second = session.createNewEntity(ProductEditor.class, 254);
+				first.addParameterEntity(draft);
+				second.addParameterEntity(draft);
+				first.removeParameterByKey(254);
+				second.upsertDeeplyVia(session);
+				first.upsertDeeplyVia(session);
+				assertEquals("shared", fetchCode(session, PARAMETER, 254));
+				assertEquals(List.of(), getReferencedIds(fetchProduct(session, 253), PARAMETERS));
+				assertEquals(List.of(254), getReferencedIds(fetchProduct(session, 254), PARAMETERS));
+			});
+		}
+
 	}
 
 	/**
@@ -1615,6 +1971,14 @@ class ReferenceEditorProxyingFunctionalTest {
 	/** Editor of a parameter target. */
 	public interface ParameterEditor extends Parameter {
 		/**
+		 * Assigns the draft's final key.
+		 *
+		 * @param id the key to store
+		 */
+		@PrimaryKeyRef
+		void setId(int id);
+
+		/**
 		 * Sets the parameter code.
 		 *
 		 * @param code the new code
@@ -1712,7 +2076,7 @@ class ReferenceEditorProxyingFunctionalTest {
 	}
 
 	/** Editable reference content used by the parameter update tests. */
-	public interface ProductParameterEditor extends ProductParameter {
+	public interface ProductParameterEditor extends ProductParameter, InstanceEditor<ProductParameter> {
 
 		/**
 		 * Updates the priority on the reference.
@@ -1765,6 +2129,20 @@ class ReferenceEditorProxyingFunctionalTest {
 	 * Stored product that can be opened for write.
 	 */
 	public interface SealedProduct extends Product, SealedInstance<Product, ProductEditor> {
+	}
+
+	/** Contract whose removal arguments do not identify a unique selector. */
+	@EntityRef(PRODUCT)
+	public interface AmbiguousRemovalEditor extends ProductEditor {
+		/**
+		 * Attempts a removal with two independent target selectors.
+		 *
+		 * @param first the first target key
+		 * @param second the second target key
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		void removeParametersByBothKeys(int first, int second);
 	}
 
 	/**
@@ -2019,6 +2397,36 @@ class ReferenceEditorProxyingFunctionalTest {
 		 */
 		@ReferenceRef(PARAMETERS)
 		void addParameterEntity(@Nonnull Parameter target);
+
+		/**
+		 * Removes matching links to the supplied target.
+		 *
+		 * @param target the selected target
+		 * @param filter selects links to that target
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		void removeParameter(@Nonnull Parameter target, @Nonnull Predicate<ProductParameter> filter);
+
+		/**
+		 * Removes links to the selected target with the given priority.
+		 *
+		 * @param target the selected target
+		 * @param priority the priority to match
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		void removeParameter(@Nonnull Parameter target, @AttributeRef(PRIORITY) long priority);
+
+		/**
+		 * Removes matching links to the supplied target.
+		 *
+		 * @param filter selects links to that target
+		 * @param target the selected target
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		void removeParameter(@Nonnull Predicate<ProductParameter> filter, @Nonnull Parameter target);
 
 		/**
 		 * Adds a reference to the target.
