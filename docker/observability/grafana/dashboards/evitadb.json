@@ -140,6 +140,31 @@
     "description": "Query labels exported to Prometheus via `exportedQueryLabels` (comma separated). One pain index panel is rendered for each of them."
    },
    {
+    "name": "sample_hint",
+    "label": "Sample limit hint",
+    "type": "query",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "hide": 2,
+    "skipUrlSync": true,
+    "refresh": 2,
+    "multi": false,
+    "includeAll": false,
+    "sort": 0,
+    "options": [],
+    "current": {},
+    "regex": "/hint=\"([^\"]*)\"/",
+    "definition": "query_result((label_replace(vector(1), \"hint\", \"⏳ shorten range\", \"\", \"\") and on () (count(io_evitadb_query_finished_duration_milliseconds_bucket{${group_label}=\"$group\"}) * $__range_s / 30 > 8e8)) or on () label_replace(vector(0), \"hint\", \"​\", \"\", \"\"))",
+    "query": {
+     "qryType": 3,
+     "query": "query_result((label_replace(vector(1), \"hint\", \"⏳ shorten range\", \"\", \"\") and on () (count(io_evitadb_query_finished_duration_milliseconds_bucket{${group_label}=\"$group\"}) * $__range_s / 30 > 8e8)) or on () label_replace(vector(0), \"hint\", \"​\", \"\", \"\"))",
+     "refId": "PrometheusVariableQueryEditor-VariableQuery"
+    },
+    "description": "Non-empty when the time range times the number of query histogram series (assuming a 30s scrape interval) exceeds 8e8 samples - 80 % of the VictoriaMetrics default `-search.maxSamplesPerQuery`. Shown in the titles of the panels built from query histograms."
+   },
+   {
     "name": "group",
     "label": "🏷️ Deployment",
     "type": "query",
@@ -1003,8 +1028,8 @@
   },
   {
    "type": "stat",
-   "title": "🎥 Query p95",
-   "description": "95th percentile of the total query duration.",
+   "title": "🎥 Query p95 ${sample_hint}",
+   "description": "95th percentile of the total query duration. A ⏳ in the title means the selected range likely exceeds the samples-per-query limit of the data source for this deployment (many exported query label values multiply the histogram buckets); if the panel shows an error, shorten the time range.",
    "datasource": {
     "type": "prometheus",
     "uid": "${datasource}"
@@ -2927,8 +2952,8 @@
     },
     {
      "type": "timeseries",
-     "title": "🎥 Query latency quantiles",
-     "description": "",
+     "title": "🎥 Query latency quantiles ${sample_hint}",
+     "description": "A ⏳ in the title means the selected range likely exceeds the samples-per-query limit of the data source for this deployment (many exported query label values multiply the histogram buckets); if the panel shows an error, shorten the time range.",
      "datasource": {
       "type": "prometheus",
       "uid": "${datasource}"
@@ -3072,8 +3097,8 @@
     },
     {
      "type": "bargauge",
-     "title": "🎥 Query latency distribution",
-     "description": "Number of queries per latency bucket in the selected time range.",
+     "title": "🎥 Query latency distribution ${sample_hint}",
+     "description": "Number of queries per latency bucket in the selected time range. A ⏳ in the title means the selected range likely exceeds the samples-per-query limit of the data source for this deployment (many exported query label values multiply the histogram buckets); if the panel shows an error, shorten the time range.",
      "datasource": {
       "type": "prometheus",
       "uid": "${datasource}"
@@ -3824,8 +3849,8 @@
     },
     {
      "type": "stat",
-     "title": "🧾 p95 returned records",
-     "description": "",
+     "title": "🧾 p95 returned records ${sample_hint}",
+     "description": "A ⏳ in the title means the selected range likely exceeds the samples-per-query limit of the data source for this deployment (many exported query label values multiply the histogram buckets); if the panel shows an error, shorten the time range.",
      "datasource": {
       "type": "prometheus",
       "uid": "${datasource}"

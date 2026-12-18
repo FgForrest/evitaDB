@@ -433,6 +433,16 @@ hidden `query_label` variable (by default `job_name` and `rest_method`, the name
 the variable to the labels you export, or leave it as it is - the panels then simply report that the label is not
 exported.
 
+Every exported query label multiplies the number of time series of the query histograms (latency, returned records)
+by the number of its values - and each histogram already has a series per bucket. With many label values and a long
+time range, the panels built from these histograms may read more raw samples than your Prometheus-compatible server
+allows in a single query. VictoriaMetrics, for example, rejects such a query once it exceeds
+`-search.maxSamplesPerQuery` (10<sup>9</sup> by default), and the panel shows an error instead of data. No rewrite of
+the formula avoids this, because the limit counts the samples read from storage before any function is applied. The
+affected panels therefore show *⏳ shorten range* in their title when the selected range is likely to hit the limit;
+a shorter range gives them their data back at full resolution. If you need these panels over long ranges, raise the
+limit, export fewer query labels, or pre-aggregate the histograms without the query labels using recording rules.
+
 ### JFR events
 
 The [JFR events](https://docs.oracle.com/javacomponents/jmc-5-4/jfr-runtime-guide/about.htm#JFRUH170) can also be

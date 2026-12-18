@@ -1126,6 +1126,33 @@ def constant(name, label, value, description):
             'value': value}]}
 
 
+# Query histograms multiply their buckets by every exported query label, so on a deployment with many label values
+# a long time range may select more raw samples than the server allows (VictoriaMetrics rejects the whole query once
+# `-search.maxSamplesPerQuery`, 1e9 by default, is exceeded). No formula avoids that - the limit counts samples read
+# from storage before any function runs - so the affected panels name the remedy in their title instead.
+SAMPLE_HINT_METRIC = 'io_evitadb_query_finished_duration_milliseconds_bucket'
+SAMPLE_HINT_TEXT = '⏳ shorten range'
+SAMPLE_HINT_LIMIT = '8e8'
+
+
+def add_sample_hint(panel):
+    exprs = ' '.join(t.get('expr', '') for t in panel.get('targets', []))
+    if 'io_evitadb_query_finished_' not in exprs or '_bucket' not in exprs:
+        return
+    panel['title'] += ' ${sample_hint}'
+    panel['description'] = (panel.get('description', '') + ' A ⏳ in the title means the selected range likely '
+        'exceeds the samples-per-query limit of the data source for this deployment (many exported query label '
+        'values multiply the histogram buckets); if the panel shows an error, shorten the time range.').strip()
+
+
+def sample_hint_query():
+    # always resolves to exactly one value - a variable whose query returns nothing keeps its previous value, so the
+    # hint would outlive a switch to a shorter range; the zero-width space renders as nothing in the panel titles
+    return ('query_result((label_replace(vector(1), "hint", "' + SAMPLE_HINT_TEXT + '", "", "") and on () '
+        '(count(' + SAMPLE_HINT_METRIC + '{' + GL + '="$group"}) * $__range_s / 30 > ' + SAMPLE_HINT_LIMIT + ')) '
+        'or on () label_replace(vector(0), "hint", "\u200b", "", ""))')
+
+
 def build():
     panels, pid, y = [], 1, 0
     for title, collapsed, lines in SECTIONS:
@@ -1144,6 +1171,7 @@ def build():
                 p['id'] = pid
                 pid += 1
                 p['gridPos'] = {'x': x, 'y': y, 'w': p.pop('w'), 'h': p.pop('h')}
+                add_sample_hint(p)
                 x += p['gridPos']['w']
                 height = max(height, p['gridPos']['h'])
                 inner.append(p)
@@ -1172,6 +1200,16 @@ def build():
             'current': {'selected': True, 'text': ['All'], 'value': ['$__all']},
             'description': 'Query labels exported to Prometheus via `exportedQueryLabels` (comma separated). One pain '
                 'index panel is rendered for each of them.'},
+        {'name': 'sample_hint', 'label': 'Sample limit hint', 'type': 'query', 'datasource': DS, 'hide': 2,
+            'skipUrlSync': True,
+            'refresh': 2, 'multi': False, 'includeAll': False, 'sort': 0, 'options': [], 'current': {},
+            'regex': '/hint="([^"]*)"/',
+            'definition': sample_hint_query(),
+            'query': {'qryType': 3, 'query': sample_hint_query(),
+                'refId': 'PrometheusVariableQueryEditor-VariableQuery'},
+            'description': 'Non-empty when the time range times the number of query histogram series (assuming a 30s '
+                'scrape interval) exceeds ' + SAMPLE_HINT_LIMIT + ' samples - 80 % of the VictoriaMetrics default '
+                '`-search.maxSamplesPerQuery`. Shown in the titles of the panels built from query histograms.'},
         variable('group', '🏷️ Deployment', 'label_values(io_evitadb_build_info, ' + GL + ')',
             'evitaDB deployment — the values of the label configured in the `group_label` constant.', multi=False),
         variable('instance', '🫛 Instance', 'label_values(io_evitadb_build_info{' + GL + '="$group"}, ' + IL + ')',
