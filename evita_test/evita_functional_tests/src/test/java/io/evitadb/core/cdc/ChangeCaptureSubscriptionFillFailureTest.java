@@ -219,6 +219,7 @@ class ChangeCaptureSubscriptionFillFailureTest {
 					}
 				);
 
+			subscription.activate();
 			subscription.onComplete();
 
 			assertTrue(
@@ -434,6 +435,7 @@ class ChangeCaptureSubscriptionFillFailureTest {
 
 			// a non-positive request is a protocol violation the subscription reports through onError - the
 			// shortest public route to a terminal signal that defers its release to the capture executor
+			subscription.activate();
 			subscription.request(-1);
 
 			assertTrue(
