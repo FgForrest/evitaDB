@@ -48,6 +48,7 @@ import io.evitadb.utils.ReflectionLookup;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import one.edee.oss.proxycian.recipe.ProxyRecipe;
+import one.edee.oss.proxycian.trait.ProxyStateAccessor;
 import one.edee.oss.proxycian.trait.localDataStore.LocalDataStore;
 import one.edee.oss.proxycian.trait.localDataStore.LocalDataStoreProvider;
 
@@ -57,13 +58,15 @@ import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.Serial;
 import java.io.Serializable;
-import java.util.Collection;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -413,9 +416,10 @@ abstract class AbstractEntityProxyState implements
 				expectedType, this.recipes, this.collectedRecipes,
 				new InitialEntityBuilder(entitySchema),
 				this.referencedEntitySchemas,
-				getReflectionLookup()
+				getReflectionLookup(),
+				state -> state.onFirstUpsert(callback)
 			),
-			callback
+			true
 		);
 		return this.generatedProxyObjects.computeIfAbsent(
 			           new ParentProxyCacheKey(Integer.MIN_VALUE),
@@ -475,25 +479,78 @@ abstract class AbstractEntityProxyState implements
 		@Nonnull ReferencedObjectType type,
 		@Nonnull Consumer<EntityReferenceContract> callback
 	) throws EntityClassInvalidException {
+		return getOrCreateReferencedEntityProxyWithCallback(
+			referenceName, primaryKey, entitySchema, expectedType, type, callback, null
+		);
+	}
+
+	/**
+	 * Returns the target registered under the key, or creates a pending one and registers it after the initializer
+	 * succeeds. A new target of a single-valued reference supersedes another pending target.
+	 *
+	 * @param referenceName the reference to link
+	 * @param primaryKey the supplied target key, or null when generated
+	 * @param entitySchema the target schema
+	 * @param expectedType the proxy contract
+	 * @param type whether the proxy represents a target or group
+	 * @param callback links the assigned key to the owner
+	 * @param initializer changes the target before it is registered, or null when the caller gets it unchanged
+	 * @param <T> the proxy contract type
+	 * @return the registered or pending proxy
+	 */
+	@Nonnull
+	public <T> T getOrCreateReferencedEntityProxyWithCallback(
+		@Nonnull String referenceName,
+		@Nullable Integer primaryKey,
+		@Nonnull EntitySchemaContract entitySchema,
+		@Nonnull Class<T> expectedType,
+		@Nonnull ReferencedObjectType type,
+		@Nonnull Consumer<EntityReferenceContract> callback,
+		@Nullable Consumer<? super T> initializer
+	) {
+		final boolean target = type == ReferencedObjectType.TARGET;
+		final ProxyInstanceCacheKey cacheKey = target ?
+			new PendingReferenceTargetCacheKey(referenceName, primaryKey) : pendingReferenceGroupKey();
 		final Supplier<ProxyWithUpsertCallback> instanceSupplier = () -> {
 			final InitialEntityBuilder entityBuilder = primaryKey == null ?
 				new InitialEntityBuilder(entitySchema) :
 				new InitialEntityBuilder(entitySchema, primaryKey);
-			return new ProxyWithUpsertCallback(
-				ProxycianFactory.createEntityProxy(
-					expectedType, this.recipes, this.collectedRecipes,
-					entityBuilder,
-					this.referencedEntitySchemas,
-					getReflectionLookup()
-				),
-				callback
+			final T proxy = ProxycianFactory.createEntityProxy(
+				expectedType, this.recipes, this.collectedRecipes, entityBuilder,
+				this.referencedEntitySchemas, getReflectionLookup()
 			);
+			return new ProxyWithUpsertCallback(proxy, true);
 		};
-		return this.generatedProxyObjects.computeIfAbsent(
-				new ReferencedEntityProxyCacheKey(referenceName, primaryKey == null ? Integer.MIN_VALUE : primaryKey, type),
-				key -> instanceSupplier.get()
-			)
-			.proxy(expectedType, instanceSupplier);
+		final ProxyWithUpsertCallback pending = this.generatedProxyObjects.get(cacheKey);
+		// A target stored earlier is registered under its key, creating it again would be refused as a duplicate.
+		final ProxyWithUpsertCallback registered = pending == null && target && primaryKey != null ?
+			this.generatedProxyObjects.get(new ReferencedEntityProxyCacheKey(referenceName, primaryKey, type)) :
+			pending;
+		final ProxyWithUpsertCallback holder = registered == null ? instanceSupplier.get() : registered;
+		final T proxy = holder.proxy(expectedType, instanceSupplier);
+		if (initializer != null) {
+			initializer.accept(proxy);
+		}
+		if (pending == null && target &&
+			getEntitySchema().getReferenceOrThrowException(referenceName).getCardinality().getMax() == 1) {
+			discardPendingReferenceTargets(referenceName, key -> true);
+		}
+		if (registered == null) {
+			this.generatedProxyObjects.put(cacheKey, holder);
+			final SealedEntityProxyState proxyState =
+				(SealedEntityProxyState) ((ProxyStateAccessor) proxy).getProxyState();
+			proxyState.onFirstUpsert(entityReference -> {
+				final ProxyInstanceCacheKey pendingKey = target ? cacheKey : pendingReferenceGroupKey();
+				if (this.generatedProxyObjects.get(pendingKey) == holder) {
+					callback.accept(entityReference);
+					this.generatedProxyObjects.remove(pendingKey);
+					this.generatedProxyObjects.put(new ReferencedEntityProxyCacheKey(
+						referenceName, entityReference.getPrimaryKeyOrThrowException(), type
+					), holder);
+				}
+			});
+		}
+		return proxy;
 	}
 
 	/**
@@ -618,11 +675,28 @@ abstract class AbstractEntityProxyState implements
 		@Nonnull Class<T> expectedType,
 		@Nonnull ReferencedObjectType type
 	) {
-		return ofNullable(
-			this.generatedProxyObjects.get(
-				new ReferencedEntityProxyCacheKey(referenceName, referencedPrimaryKey, type)
-			)
-		).flatMap(it -> it.proxyIfPossible(expectedType));
+		return ofNullable(this.generatedProxyObjects.get(
+			new ReferencedEntityProxyCacheKey(referenceName, referencedPrimaryKey, type)
+		)).flatMap(it -> it.proxyIfPossible(expectedType));
+	}
+
+	/**
+	 * Looks up a proxy for a referenced object whose primary key has yet to be assigned.
+	 *
+	 * @param referenceName the reference name
+	 * @param expectedType the expected proxy contract
+	 * @param type whether the proxy represents a target or group
+	 * @param <T> the proxy contract type
+	 * @return the pending proxy if available and compatible
+	 */
+	@Nonnull
+	public <T> Optional<T> getPendingReferencedEntityObjectIfPresent(
+		@Nonnull String referenceName, @Nonnull Class<T> expectedType, @Nonnull ReferencedObjectType type
+	) {
+		return type == ReferencedObjectType.TARGET ?
+			ofNullable(this.generatedProxyObjects.get(new PendingReferenceTargetCacheKey(referenceName, null)))
+				.flatMap(it -> it.proxyIfPossible(expectedType)) :
+			empty();
 	}
 
 	/**
@@ -665,33 +739,39 @@ abstract class AbstractEntityProxyState implements
 	}
 
 	/**
-	 * Method registers created proxy object that was created by this proxy instance and relates to referenced objects
-	 * accessed via it. We need to provide exactly the same instances of those objects when the same method is called
-	 * or the logically same object is retrieved via different method with compatible type.
-	 *
-	 * @param referenceKey the {@link ReferenceContract#getReferenceKey()} of the reference
-	 * @param proxy                the proxy object
-	 */
-	public void registerReferenceObject(
-		@Nonnull ReferenceKey referenceKey,
-		@Nonnull Object proxy
-	) {
-		this.generatedProxyObjects.put(
-			new ReferenceProxyCacheKey(referenceKey),
-			new ProxyWithUpsertCallback(proxy)
-		);
-	}
-
-	/**
 	 * Method unregisters created proxy object that was created by this proxy instance and relates to reference
 	 * accessed via it.
 	 *
 	 * @param referenceKey the {@link ReferenceKey} of the reference
 	 */
 	public void unregisterReferenceObject(@Nonnull ReferenceKey referenceKey) {
-		this.generatedProxyObjects.remove(
-			new ReferenceProxyCacheKey(referenceKey)
-		);
+		this.generatedProxyObjects.remove(new ReferenceProxyCacheKey(referenceKey));
+		this.generatedProxyObjects.remove(new PendingReferenceGroupCacheKey(referenceKey));
+	}
+
+	/**
+	 * Uses the owning link's current key to locate its pending group.
+	 *
+	 * @return the cache key for the group's draft
+	 */
+	@Nonnull
+	private PendingReferenceGroupCacheKey pendingReferenceGroupKey() {
+		return new PendingReferenceGroupCacheKey(((SealedEntityReferenceProxyState) this).getReference()
+			.getReferenceKey());
+	}
+
+	/**
+	 * Keeps a pending group attached when its owning link receives a stored key.
+	 *
+	 * @param original the key previously used by the link
+	 * @param assigned the key assigned to the link
+	 */
+	protected void rekeyPendingReferenceGroup(@Nonnull ReferenceKey original, @Nonnull ReferenceKey assigned) {
+		final ProxyWithUpsertCallback group =
+			this.generatedProxyObjects.remove(new PendingReferenceGroupCacheKey(original));
+		if (group != null) {
+			this.generatedProxyObjects.put(new PendingReferenceGroupCacheKey(assigned), group);
+		}
 	}
 
 	/**
@@ -713,6 +793,22 @@ abstract class AbstractEntityProxyState implements
 	}
 
 	/**
+	 * Forgets a superseded target before it can be collected by a deep upsert.
+	 *
+	 * @param referenceName the reference being changed
+	 * @param discard selects draft keys to discard, including null for a draft without a key
+	 */
+	public void discardPendingReferenceTargets(
+		@Nonnull String referenceName, @Nonnull Predicate<Integer> discard
+	) {
+		this.generatedProxyObjects.entrySet().removeIf(
+			entry -> entry.getKey() instanceof PendingReferenceTargetCacheKey target &&
+				target.referenceName().equals(referenceName) &&
+				discard.test(((SealedEntityProxy) entry.getValue().proxies.get(0)).entity().getPrimaryKey())
+		);
+	}
+
+	/**
 	 * Returns a stream of entity builders with upsert callbacks for all referenced entities reachable
 	 * from this proxy according to the provided propagation depth.
 	 *
@@ -725,11 +821,16 @@ abstract class AbstractEntityProxyState implements
 	@Override
 	@Nonnull
 	public Stream<EntityBuilderWithCallback> getReferencedEntityBuildersWithCallback(@Nonnull Propagation propagation) {
+		// Link pending targets first so replacement can detach the old target before collecting its changes.
 		return this.generatedProxyObjects.entrySet().stream()
 			.filter(
 				it -> it.getKey() instanceof ParentProxyCacheKey ||
-					it.getKey() instanceof ReferencedEntityProxyCacheKey
+					it.getKey() instanceof ReferencedEntityProxyCacheKey ||
+					it.getKey() instanceof PendingReferenceTargetCacheKey ||
+					it.getKey() instanceof PendingReferenceGroupCacheKey
 			)
+			.sorted(Comparator.comparing(it -> !(it.getKey() instanceof PendingReferenceTargetCacheKey)))
+			.filter(it -> this.generatedProxyObjects.get(it.getKey()) == it.getValue())
 			.flatMap(
 				it -> Stream.concat(
 					// we need first store the referenced entities of referenced entity (depth wise)
@@ -740,22 +841,6 @@ abstract class AbstractEntityProxyState implements
 						.map(proxy -> proxy.getEntityBuilderWithCallback(propagation))
 						.filter(Optional::isPresent)
 						.map(Optional::get)
-						.map(
-							mutation -> {
-								final EntityBuilder theBuilder = mutation.builder();
-								final Consumer<EntityReferenceContract> mutationCallback = mutation.upsertCallback();
-								final Consumer<EntityReferenceContract> externalCallback = it.getValue().callback();
-								return new EntityBuilderWithCallback(
-									theBuilder,
-									mutationCallback == null ?
-										externalCallback :
-										entityReferenceWithAssignedPrimaryKeys -> {
-											mutation.entityUpserted(entityReferenceWithAssignedPrimaryKeys);
-											externalCallback.accept(entityReferenceWithAssignedPrimaryKeys);
-										}
-								);
-							}
-						)
 				)
 			);
 	}
@@ -805,6 +890,36 @@ abstract class AbstractEntityProxyState implements
 	}
 
 	/**
+	 * Identifies an entity draft before it has been linked to the owner.
+	 *
+	 * @param referenceName the reference to link
+	 * @param primaryKey the supplied target key, or null when generated
+	 */
+	private record PendingReferenceTargetCacheKey(
+		@Nonnull String referenceName,
+		@Nullable Integer primaryKey
+	) implements ProxyInstanceCacheKey {
+	}
+
+	/**
+	 * Identifies a group draft by the link that will receive it.
+	 *
+	 * @param link the owning link, including the internal key of a duplicate
+	 */
+	private record PendingReferenceGroupCacheKey(@Nonnull ReferenceProxyCacheKey link)
+		implements ProxyInstanceCacheKey {
+
+		/**
+		 * Uses the full link key to distinguish duplicates even before storage assigns their internal keys.
+		 *
+		 * @param referenceKey the owning link's current key
+		 */
+		private PendingReferenceGroupCacheKey(@Nonnull ReferenceKey referenceKey) {
+			this(new ReferenceProxyCacheKey(referenceKey));
+		}
+	}
+
+	/**
 	 * Cache key for generated entity proxies of parent entities.
 	 *
 	 * @param entityPrimaryKey entity primary key
@@ -847,45 +962,31 @@ abstract class AbstractEntityProxyState implements
 	}
 
 	/**
-	 * Record contains reference to the proxy instance and the callback lambda, that needs to be invoked when the proxy
-	 * mutations are persisted via. {@link io.evitadb.api.EvitaSessionContract#upsertEntity(EntityMutation)}. If there
-	 * is no need to invoke any callback, the {@link #DO_NOTHING_CALLBACK} is used.
+	 * Holds the proxy instances that represent the same entity or reference through different contracts.
 	 */
 	protected static class ProxyWithUpsertCallback {
-		private static final Consumer<EntityReferenceContract> DO_NOTHING_CALLBACK = entityReference -> {
-		};
 		@Nonnull private final List<Object> proxies;
-		@Nonnull private Consumer<EntityReferenceContract> callback;
+		private final boolean createsEntity;
 
 		/**
-		 * Creates a holder for a proxy instance and an upsert callback to be invoked after persistence.
-		 *
-		 * @param proxy    the proxy instance to register
-		 * @param callback the callback to execute when the entity is upserted
-		 */
-		public ProxyWithUpsertCallback(@Nonnull Object proxy, @Nonnull Consumer<EntityReferenceContract> callback) {
-			this.proxies = new ArrayList<>(2);
-			this.proxies.add(proxy);
-			this.callback = callback;
-		}
-
-		/**
-		 * Creates a holder for a proxy instance without any upsert callback.
+		 * Creates a holder for a proxy instance.
 		 *
 		 * @param proxy the proxy instance to register
 		 */
 		public ProxyWithUpsertCallback(@Nonnull Object proxy) {
-			this(proxy, DO_NOTHING_CALLBACK);
+			this(proxy, false);
 		}
 
 		/**
-		 * Returns the upsert callback associated with this proxy holder.
+		 * Creates a holder for a proxy representing an entity that will be inserted.
 		 *
-		 * @return callback to be invoked after upsert; may be a no-op
+		 * @param proxy the proxy instance to register
+		 * @param createsEntity whether the proxy holds a new entity
 		 */
-		@Nonnull
-		public Consumer<EntityReferenceContract> callback() {
-			return this.callback;
+		private ProxyWithUpsertCallback(@Nonnull Object proxy, boolean createsEntity) {
+			this.proxies = new ArrayList<>(2);
+			this.proxies.add(proxy);
+			this.createsEntity = createsEntity;
 		}
 
 		/**
@@ -906,6 +1007,9 @@ abstract class AbstractEntityProxyState implements
 				}
 			}
 			final ProxyWithUpsertCallback newInstance = newInstanceSupplier.get();
+			Assert.isTrue(!newInstance.createsEntity,
+				() -> "Cannot create another entity for proxy contract `" + classToImplement.getName() + "` " +
+					"because an entity is already registered for this key.");
 			final T proxy = newInstance.proxy(
 				classToImplement,
 				() -> {
@@ -913,10 +1017,6 @@ abstract class AbstractEntityProxyState implements
 				}
 			);
 			this.proxies.add(proxy);
-			if (newInstance.callback != DO_NOTHING_CALLBACK) {
-				Assert.isTrue(this.callback == DO_NOTHING_CALLBACK, "Cannot merge two callbacks");
-				this.callback = newInstance.callback;
-			}
 			return proxy;
 		}
 

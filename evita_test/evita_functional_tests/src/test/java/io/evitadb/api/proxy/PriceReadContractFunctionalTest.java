@@ -25,15 +25,19 @@ package io.evitadb.api.proxy;
 
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.exception.ContextMissingException;
+import io.evitadb.api.proxy.impl.ProxycianFactory;
 import io.evitadb.api.query.require.EntityContentRequire;
+import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.requestResponse.data.PriceContract;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
+import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.annotation.AccompanyingPrice;
 import io.evitadb.api.requestResponse.data.annotation.EntityRef;
 import io.evitadb.api.requestResponse.data.annotation.Price;
 import io.evitadb.api.requestResponse.data.annotation.PriceForSale;
 import io.evitadb.api.requestResponse.data.annotation.PriceForSaleRef;
 import io.evitadb.api.requestResponse.data.annotation.PrimaryKeyRef;
+import io.evitadb.api.requestResponse.data.structure.EntityDecorator;
 import io.evitadb.core.Evita;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.test.Entities;
@@ -41,11 +45,14 @@ import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.DataCarrier;
 import io.evitadb.test.extension.EvitaParameterResolver;
+import io.evitadb.utils.ReflectionLookup;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -57,6 +64,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Currency;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -108,6 +116,7 @@ class PriceReadContractFunctionalTest {
 	 * Product with two variants, each of them with its own price for sale.
 	 */
 	private static final int PRODUCT_WITH_VARIANTS = 3;
+	private static final int PRODUCT_WITH_SUM = 4;
 
 	/**
 	 * Stores the products. The ids of the prices are unique among all products.
@@ -136,7 +145,13 @@ class PriceReadContractFunctionalTest {
 				.setPriceInnerRecordHandling(PriceInnerRecordHandling.LOWEST_PRICE)
 				.setPrice(11, BASIC, CZK, 1, amount(100), amount(21), amount(121), true)
 				.setPrice(12, VIP, CZK, 1, amount(80), amount(21), amount(97), true)
-				.setPrice(13, BASIC, CZK, 2, amount(90), amount(21), amount(109), true)
+				.setPrice(13, BASIC, CZK, 2, amount(90), amount(50), amount(135), true)
+				.upsertVia(session);
+			session.createNewEntity(Entities.PRODUCT, PRODUCT_WITH_SUM)
+				.setPriceInnerRecordHandling(PriceInnerRecordHandling.SUM)
+				.setPrice(21, BASIC, CZK, 1, amount(10), amount(21), amount(12), true)
+				.setPrice(22, VIP, CZK, 1, amount(20), amount(21), amount(24), true)
+				.setPrice(23, BASIC, CZK, 2, amount(30), amount(21), amount(36), true)
 				.upsertVia(session);
 		});
 		return new DataCarrier();
@@ -292,7 +307,10 @@ class PriceReadContractFunctionalTest {
 		void shouldReportMissingContextWhenPricesWereNotFetched(@Nonnull EvitaSessionContract session) {
 			final PriceContractView product = fetch(session, PriceContractView.class, PRICED_PRODUCT);
 
-			assertThrows(ContextMissingException.class, product::getAllPricesOrThrow);
+			assertAll(
+				() -> assertThrows(ContextMissingException.class, product::getAllPricesOrThrow),
+				() -> assertThrows(ContextMissingException.class, product::getAllPricesIfPresentOrThrow)
+			);
 			assertEquals(Optional.empty(), product.getAllPricesIfPresent());
 			assertEquals(Optional.empty(), product.getAllPricesAsArrayIfPresent());
 			assertEquals(Optional.empty(), product.getVipPrice());
@@ -324,6 +342,94 @@ class PriceReadContractFunctionalTest {
 			assertEquals(2, product.getPriceForSaleIfPresent().orElseThrow().priceId());
 			assertEquals(4, product.getReferencePrice().priceId());
 			assertEquals(5, product.getPurchasePrice().orElseThrow().priceId());
+		}
+
+		/**
+		 * The argument narrows the fetched prices independently of the query's price-list priority.
+		 *
+		 * @param session the session to read in
+		 */
+		@Test
+		@DisplayName("Calculates a selling price for the requested list and moment")
+		@UseDataSet(DATA_SET)
+		void shouldReturnPriceOfPassedPriceListWhenQueryUsedSeveralOfThem(@Nonnull EvitaSessionContract session) {
+			final PriceContractView product = queryForSale(session, PriceContractView.class, PRICED_PRODUCT);
+			final PriceContractView withSalePrices = session.queryOne(
+				query(
+					collection(Entities.PRODUCT),
+					filterBy(
+						entityPrimaryKeyInSet(PRICED_PRODUCT), priceInCurrency(CZK), priceInPriceLists(VIP, "sale")
+					),
+					require(entityFetch(priceContentRespectingFilter()))
+				),
+				PriceContractView.class
+			).orElseThrow();
+
+			assertAll(
+				() -> assertEquals(1, product.getPriceForSale(BASIC, CZK).priceId()),
+				() -> assertEquals(6, withSalePrices.getPriceForSale("sale", CZK, DURING_SALE).priceId()),
+				() -> assertNull(withSalePrices.getPriceForSale("sale", CZK, AFTER_SALE)),
+				() -> assertThrows(ContextMissingException.class, () -> product.getPriceForSale("omitted", CZK)),
+				() -> assertThrows(ContextMissingException.class, () -> product.getPriceForSale(BASIC, EUR))
+			);
+		}
+
+		/**
+		 * The price tax mode belongs to the query even when the arguments select another list.
+		 *
+		 * @param session the session to read in
+		 */
+		@Test
+		@DisplayName("Uses the query price mode to select a variant from one list")
+		@UseDataSet(DATA_SET)
+		void shouldUseQueryPriceModeWhenSelectingFromOneList(@Nonnull EvitaSessionContract session) {
+			final PriceContractView product = session.queryOne(
+				query(
+					collection(Entities.PRODUCT),
+					filterBy(
+						entityPrimaryKeyInSet(PRODUCT_WITH_VARIANTS),
+						priceInCurrency(CZK), priceInPriceLists(VIP, BASIC)
+					),
+					require(priceType(QueryPriceMode.WITHOUT_TAX), entityFetch(priceContentRespectingFilter()))
+				),
+				PriceContractView.class
+			).orElseThrow();
+			assertEquals(13, product.getPriceForSale(BASIC, CZK).priceId());
+		}
+
+		/**
+		 * Matching calls agree with the entity for every inner record handling and proxy source.
+		 *
+		 * @param id identifies a product with NONE, LOWEST_PRICE or SUM handling
+		 * @param session the session to read in
+		 */
+		@ParameterizedTest
+		@ValueSource(ints = {PRICED_PRODUCT, PRODUCT_WITH_VARIANTS, PRODUCT_WITH_SUM})
+		@DisplayName("Keeps the matching-context price for decorators, plain entities and builders")
+		@UseDataSet(DATA_SET)
+		void shouldKeepSellingPriceWhenArgumentsMatchTheQuery(int id, @Nonnull EvitaSessionContract session) {
+			final SealedEntity entity = session.queryOne(
+				query(
+					collection(Entities.PRODUCT),
+					filterBy(entityPrimaryKeyInSet(id), priceInCurrency(CZK), priceInPriceLists(BASIC)),
+					require(entityFetch(priceContentRespectingFilter()))
+				),
+				SealedEntity.class
+			).orElseThrow();
+			final PriceContract expected = entity.getPriceForSale(CZK, null, BASIC).orElseThrow();
+			final ProxyFactory factory = new ProxycianFactory(ReflectionLookup.NO_CACHE_INSTANCE);
+			assertAll(
+				() -> assertEquals(
+					expected,
+					factory.createEntityProxy(PriceContractView.class, entity, Map.of()).getPriceForSale(BASIC, CZK)
+				),
+				() -> assertEquals(expected, factory.createEntityProxy(
+					PriceContractView.class, ((EntityDecorator) entity).getDelegate(), Map.of()
+				).getPriceForSale(BASIC, CZK)),
+				() -> assertEquals(expected, factory.createEntityProxy(
+					PriceContractView.class, entity.openForWrite(), Map.of()
+				).getPriceForSale(BASIC, CZK))
+			);
 		}
 
 		/**
@@ -385,7 +491,10 @@ class PriceReadContractFunctionalTest {
 			);
 
 			assertThrows(ContextMissingException.class, product::getPriceForSale);
-			assertThrows(ContextMissingException.class, product::getAllPricesForSale);
+			assertAll(
+				() -> assertThrows(ContextMissingException.class, product::getAllPricesForSale),
+				() -> assertThrows(ContextMissingException.class, product::getPriceForSaleIfPresentOrThrow)
+			);
 			assertThrows(ContextMissingException.class, () -> product.getAllPricesForSale(BASIC));
 			assertThrows(ContextMissingException.class, product::getReferencePrice);
 			assertEquals(Optional.empty(), product.getPriceForSaleIfPresent());
@@ -459,6 +568,20 @@ class PriceReadContractFunctionalTest {
 	 */
 	@EntityRef(Entities.PRODUCT)
 	public interface PriceContractView extends Serializable {
+		/**
+		 * @return the selling price, if the entity has one
+		 * @throws ContextMissingException when the query omitted the selling-price context
+		 */
+		@PriceForSale
+		@Nonnull Optional<PriceContract> getPriceForSaleIfPresentOrThrow() throws ContextMissingException;
+
+		/**
+		 * @return the fetched prices, or an empty optional when the entity has no prices
+		 * @throws ContextMissingException when prices were not fetched
+		 */
+		@Price
+		@Nonnull Optional<List<PriceContract>> getAllPricesIfPresentOrThrow() throws ContextMissingException;
+
 
 		/**
 		 * Reads the prices.

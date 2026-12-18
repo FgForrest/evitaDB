@@ -75,6 +75,7 @@ public class EntityBuilderAdvice implements Advice<SealedEntityProxy> {
 			toMutationCollectionMethodClassification(),
 			setScopeMethodClassification(),
 			openForWriteMethodClassification(),
+			SetPrimaryKeyMethodClassifier.INSTANCE,
 			SetAttributeMethodClassifier.INSTANCE,
 			SetAssociatedDataMethodClassifier.INSTANCE,
 			SetParentEntityMethodClassifier.INSTANCE,

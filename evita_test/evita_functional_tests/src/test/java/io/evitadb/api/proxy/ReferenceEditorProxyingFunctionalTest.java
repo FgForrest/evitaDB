@@ -24,6 +24,8 @@
 package io.evitadb.api.proxy;
 
 import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.exception.ContextMissingException;
+import io.evitadb.api.exception.ReferenceAllowsDuplicatesException;
 import io.evitadb.api.requestResponse.data.EntityClassifier;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.api.requestResponse.data.InstanceEditor;
@@ -42,6 +44,7 @@ import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.core.Evita;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.EvitaParameterResolver;
@@ -54,11 +57,15 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serializable;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
@@ -66,10 +73,17 @@ import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.PROXY;
 import static io.evitadb.test.TestTags.REFERENCE;
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * Verifies what is stored when references of an entity are written through a custom editor contract. Every operation
@@ -92,6 +106,8 @@ class ReferenceEditorProxyingFunctionalTest {
 	private static final String PARAMETER = "parameter";
 	private static final String PARAMETER_GROUP = "parameterGroup";
 	private static final String PARAMETERS = "parameters";
+	private static final String SUPPLIERS = "suppliers";
+	private static final String REPEATED_PARAMETERS = "repeatedParameters";
 	private static final String CODE = "code";
 	private static final String NOTE = "note";
 	private static final String PRIORITY = "priority";
@@ -130,11 +146,18 @@ class ReferenceEditorProxyingFunctionalTest {
 						whichIs -> whichIs.withAttribute(NOTE, String.class, AttributeSchemaEditor::nullable)
 					)
 					.withReferenceToEntity(VENDOR, VENDOR, Cardinality.ZERO_OR_ONE)
+					.withReferenceToEntity(SUPPLIERS, VENDOR, Cardinality.ZERO_OR_MORE)
 					.withReferenceToEntity(
 						PARAMETERS, PARAMETER, Cardinality.ZERO_OR_MORE,
 						whichIs -> whichIs
 							.withGroupTypeRelatedToEntity(PARAMETER_GROUP)
 							.withAttribute(PRIORITY, Long.class, AttributeSchemaEditor::nullable)
+					)
+					.withReferenceToEntity(
+						REPEATED_PARAMETERS, PARAMETER, Cardinality.ZERO_OR_MORE_WITH_DUPLICATES,
+						ref -> ref.indexedForFilteringAndPartitioning()
+							.withGroupTypeRelatedToEntity(VENDOR)
+							.withAttribute(PRIORITY, Long.class, attr -> attr.filterable().representative())
 					)
 					.updateVia(session);
 			}
@@ -321,6 +344,490 @@ class ReferenceEditorProxyingFunctionalTest {
 
 			assertEquals(List.of(), getReferencedIds(product, BRAND));
 		}
+		/** Verifies replacing a single target with a newly created entity. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Replaces the former vendor when the new vendor is created")
+		void shouldReplaceFormerReferenceWhenCreatingAVendor(Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final int former = session.createNewEntity(VENDOR).upsertVia(session)
+					.getPrimaryKeyOrThrowException();
+				session.createNewEntity(PRODUCT, 71).setReference(VENDOR, former).upsertVia(session);
+				final ProductEditor editor = openProduct(session, 71);
+				editor.setNewVendor(vendor -> vendor.setCode("replacement"));
+				editor.upsertDeeplyVia(session);
+				assertEquals(List.of("replacement"), getVendorCodes(session, 71));
+				assertEquals(
+					Cardinality.ZERO_OR_ONE,
+					session.getEntitySchemaOrThrowException(PRODUCT)
+						.getReferenceOrThrowException(VENDOR).getCardinality()
+				);
+			});
+		}
+
+		/** Verifies a supplied-key target also replaces the previous single reference. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Replaces a single reference with a target created under a supplied key")
+		void shouldReplaceFormerReferenceWhenCreatingTargetWithKey(Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(PRODUCT, 72).setReference(BRAND, 1).upsertVia(session);
+				final ProductEditor editor = openProduct(session, 72);
+				editor.setNewBrand(101, brand -> brand.setCode("replacement"));
+				editor.upsertDeeplyVia(session);
+				assertEquals(List.of(101), getReferencedIds(fetchProduct(session, 72), BRAND));
+				assertEquals("replacement", fetchCode(session, BRAND, 101));
+			});
+		}
+
+		/**
+		 * Verifies the setter rejects missing reference content before invoking the consumer or staging a target.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Rejects creation of a single target when reference content was not fetched")
+		void shouldRejectCreationWhenSingleReferenceWasNotFetched(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				storeProduct(session, 76, 1);
+				final ProductEditor editor = session.getEntity(SealedProduct.class, 76, attributeContentAll())
+					.orElseThrow().openForWrite();
+				assertAll(
+					() -> assertThrows(
+						ContextMissingException.class, () -> editor.setNewBrand(102, brand -> brand.setCode("new"))
+					),
+					() -> editor.upsertDeeplyVia(session),
+					() -> assertTrue(session.getEntity(BRAND, 102, attributeContentAll()).isEmpty()),
+					() -> assertEquals(List.of(1), getReferencedIds(fetchProduct(session, 76), BRAND))
+				);
+			});
+		}
+
+		/** Verifies both ways of upserting a created target before its owner. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Links an independently stored target and keeps its version unchanged on deep upsert")
+		void shouldLinkTargetWhenItIsUpsertedBeforeTheOwner(Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				for (int productId : List.of(73, 74)) {
+					final ProductEditor product = session.createNewEntity(ProductEditor.class, productId);
+					final VendorEditor vendor = product.getOrCreateVendor();
+					vendor.setCode("created-" + productId);
+					final int key = productId == 73 ?
+						session.upsertEntity(vendor).getPrimaryKeyOrThrowException() :
+						session.upsertEntityDeeply(vendor).getFirst().getPrimaryKeyOrThrowException();
+					product.upsertVia(session);
+					assertEquals(List.of(key), getReferencedIds(fetchProduct(session, productId), VENDOR));
+					final int version = session.getEntity(VENDOR, key, attributeContentAll()).orElseThrow().version();
+					product.upsertDeeplyVia(session);
+					assertEquals(
+						version, session.getEntity(VENDOR, key, attributeContentAll()).orElseThrow().version()
+					);
+				}
+			});
+		}
+
+		/** Verifies a created target retains its assigned key when edited after a deep upsert. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Stores a second change to a target that was created by a deep upsert")
+		void shouldStoreAnotherTargetChangeWhenOwnerWasUpsertedDeeply(Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = session.createNewEntity(ProductEditor.class, 75);
+				final VendorEditor vendor = product.getOrCreateVendor();
+				vendor.setCode("first");
+				product.upsertDeeplyVia(session);
+				final int key = getReferencedIds(fetchProduct(session, 75), VENDOR).getFirst();
+				assertEquals("first", fetchCode(session, VENDOR, key));
+				vendor.setCode("second");
+				assertEquals(key, session.upsertEntity(vendor).getPrimaryKey());
+				assertEquals("second", fetchCode(session, VENDOR, key));
+			});
+		}
+
+		/**
+		 * Verifies the independently stored target is accessible by its assigned key and can be detached.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Reads the independently stored vendor and forgets it on clear or replacement")
+		void shouldKeepAssignedVendorUntilItsReferenceChanges(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final int replacement = session.createNewEntity(VENDOR).upsertVia(session)
+					.getPrimaryKeyOrThrowException();
+				assertAll(List.of(81, 82).stream().map(productId -> () -> {
+					final ProductEditor product = session.createNewEntity(ProductEditor.class, productId);
+					final VendorEditor vendor = product.getOrCreateVendor();
+					vendor.setCode("stored");
+					assertSame(vendor, product.getVendor());
+					final int key = session.upsertEntity(vendor).getPrimaryKeyOrThrowException();
+					assertAll(
+						() -> assertSame(vendor, product.getVendor()),
+						() -> assertSame(vendor, product.getOrCreateVendor()),
+						() -> {
+							if (productId == 81) {
+								product.clearVendor();
+							} else {
+								product.setVendorId(replacement);
+							}
+							vendor.setCode("detached");
+							product.upsertDeeplyVia(session);
+							assertAll(
+								() -> assertEquals("stored", fetchCode(session, VENDOR, key)),
+								() -> assertEquals(productId == 81 ? List.of() : List.of(replacement),
+									getReferencedIds(fetchProduct(session, productId), VENDOR))
+							);
+						}
+					);
+				}));
+			});
+		}
+
+		/**
+		 * Verifies the generated-key slot can be used again after a target has been stored.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Creates a distinct vendor after deep upsert assigns the first vendor a key")
+		void shouldCreateAnotherVendorAfterTheFirstReceivedItsKey(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = session.createNewEntity(ProductEditor.class, 83);
+				final VendorEditor first = product.getOrCreateVendor();
+				first.setCode("first");
+				product.upsertDeeplyVia(session);
+				final int firstKey = getReferencedIds(fetchProduct(session, 83), VENDOR).getFirst();
+				product.setNewVendor(second -> {
+					assertNotSame(first, second);
+					second.setCode("second");
+				});
+				first.setCode("detached");
+				product.upsertDeeplyVia(session);
+				final int secondKey = getReferencedIds(fetchProduct(session, 83), VENDOR).getFirst();
+				assertNotEquals(firstKey, secondKey);
+				assertEquals("first", fetchCode(session, VENDOR, firstKey));
+				assertEquals("second", fetchCode(session, VENDOR, secondKey));
+			});
+		}
+
+		/**
+		 * Verifies that clearing the link cancels the draft of a target with an unassigned key.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Clears a pending vendor before the owner is stored")
+		void shouldDiscardPendingVendorWhenReferenceIsCleared(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final int vendorCount = session.getEntityCollectionSize(VENDOR);
+				final ProductEditor product = session.createNewEntity(ProductEditor.class, 84);
+				product.setNewVendor(vendor -> vendor.setCode("discard"));
+				product.clearVendor();
+				product.upsertDeeplyVia(session);
+				assertEquals(List.of(), getReferencedIds(fetchProduct(session, 84), VENDOR));
+				assertEquals(vendorCount, session.getEntityCollectionSize(VENDOR));
+			});
+		}
+
+		/**
+		 * Verifies that every single-target setter supersedes an earlier draft of the target.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Stores only the final target after a draft is superseded")
+		void shouldDiscardPendingBrandWhenReferenceChanges(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final List<Consumer<ProductEditor>> replacements = List.of(
+					product -> product.setBrandId(null),
+					product -> product.removeBrand(120),
+					product -> product.setBrandId(2),
+					product -> product.setBrand(fetch(session, Brand.class, 2)),
+					product -> product.setBrandReference(new EntityReference(BRAND, 2)),
+					product -> product.setNewBrand(130, target -> target.setCode("last"))
+				);
+				assertAll(IntStream.range(0, replacements.size()).mapToObj(index -> () -> {
+					final int productId = 85 + index;
+					final int abandonedKey = 119 + index;
+					final ProductEditor product = session.createNewEntity(ProductEditor.class, productId);
+					product.setNewBrand(abandonedKey, target -> target.setCode("discard"));
+					replacements.get(index).accept(product);
+					product.upsertDeeplyVia(session);
+					final List<Integer> expected = index < 2 ? List.of() : List.of(index == 5 ? 130 : 2);
+					assertAll(
+						() -> assertEquals(expected, getReferencedIds(fetchProduct(session, productId), BRAND)),
+						() -> assertTrue(session.getEntity(BRAND, abandonedKey, attributeContentAll()).isEmpty())
+					);
+				}));
+				assertEquals("last", fetchCode(session, BRAND, 130));
+			});
+		}
+
+		/**
+		 * Verifies that a failed consumer preserves both the stored link and an earlier registered draft.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Keeps the previous state when the new target consumer throws")
+		void shouldKeepFormerTargetWhenCreationConsumerThrows(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				assertAll(List.of(91, 92).stream().map(productId -> () -> {
+					storeProduct(session, productId, 1);
+					final ProductEditor product = openProduct(session, productId);
+					if (productId == 92) {
+						product.setNewBrand(131, brand -> brand.setCode("retained"));
+					}
+					assertThrows(IllegalStateException.class, () -> product.setNewBrand(132, draft -> {
+						draft.setCode("failed");
+						throw new IllegalStateException();
+					}));
+					product.upsertDeeplyVia(session);
+					assertAll(
+						() -> assertEquals(List.of(productId == 91 ? 1 : 131),
+							getReferencedIds(fetchProduct(session, productId), BRAND)),
+						() -> assertTrue(session.getEntity(BRAND, 132, attributeContentAll()).isEmpty())
+					);
+				}));
+				assertEquals("retained", fetchCode(session, BRAND, 131));
+			});
+		}
+
+		/**
+		 * Verifies that repeated creation under one key works with the same target, both before and after it is stored.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Continues with the same target when it is created twice under one key")
+		void shouldContinueWithTheSameTargetWhenCreatedTwice(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = session.createNewEntity(ProductEditor.class, 95);
+				final List<BrandEditor> brands = new ArrayList<>(3);
+				product.setNewBrand(134, brand -> {
+					brand.setCode("first");
+					brands.add(brand);
+				});
+				product.setNewBrand(134, brands::add);
+				product.upsertDeeplyVia(session);
+				assertEquals("first", fetchCode(session, BRAND, 134));
+				product.setNewBrand(134, brand -> {
+					brand.setCode("second");
+					brands.add(brand);
+				});
+				product.upsertDeeplyVia(session);
+				assertEquals("second", fetchCode(session, BRAND, 134));
+				assertEquals(List.of(134), getReferencedIds(fetchProduct(session, 95), BRAND));
+				assertSame(brands.get(0), brands.get(1));
+				assertSame(brands.get(0), brands.get(2));
+			});
+		}
+
+		/**
+		 * Verifies that a return to the stored target drops the draft of another one.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Drops the draft of another target when the stored one is created again")
+		void shouldDropDraftWhenStoredTargetIsCreatedAgain(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = session.createNewEntity(ProductEditor.class, 96);
+				product.setNewBrand(135, brand -> brand.setCode("stored"));
+				product.upsertDeeplyVia(session);
+				product.setNewBrand(136, brand -> brand.setCode("discard"));
+				product.setNewBrand(135, brand -> brand.setCode("changed"));
+				product.upsertDeeplyVia(session);
+				assertEquals("changed", fetchCode(session, BRAND, 135));
+				assertTrue(session.getEntity(BRAND, 136, attributeContentAll()).isEmpty());
+				assertEquals(List.of(135), getReferencedIds(fetchProduct(session, 96), BRAND));
+			});
+		}
+
+		/**
+		 * Verifies keyed reference-content creation replaces the previous single link.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Replaces a single target when creating its reference content by key")
+		void shouldReplaceBrandWhenCreatingReferenceWithConsumer(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				storeProduct(session, 93, 1);
+				final ProductEditor product = openProduct(session, 93);
+				for (int targetId : List.of(2, 3)) {
+					product.editBrandReference(targetId, reference -> reference.setNote("new link"));
+					product.upsertDeeplyVia(session);
+					final SealedEntity stored = fetchProduct(session, 93);
+					assertEquals(List.of(targetId), getReferencedIds(stored, BRAND));
+					assertEquals("new link", getReference(stored, BRAND, targetId).getAttribute(NOTE));
+				}
+			});
+		}
+
+		/**
+		 * Verifies that editing a removed target does not write it along with the owner.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Returns a detached body when removing a brand by key")
+		void shouldDetachBodyWhenRemovingTargetByKey(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(BRAND, 133).setAttribute(CODE, "stored").upsertVia(session);
+				session.createNewEntity(PRODUCT, 94).setReference(BRAND, 133).upsertVia(session);
+				final ProductEditor product = openProduct(session, 94);
+				final BrandEditor removed = product.removeBrandAndReturnBody(133);
+				assertEquals(133, removed.getId());
+				removed.setCode("detached");
+				product.upsertDeeplyVia(session);
+				assertEquals(List.of(), getReferencedIds(fetchProduct(session, 94), BRAND));
+				assertEquals("stored", fetchCode(session, BRAND, 133));
+				final BrandEditor attached = fetch(session, BrandEditor.class, 133);
+				product.setBrand(attached);
+				assertSame(attached, product.removeBrandAndReturnBody(133));
+				attached.setCode("also detached");
+				product.upsertDeeplyVia(session);
+				assertEquals("stored", fetchCode(session, BRAND, 133));
+			});
+		}
+
+		/** Verifies that the key setter keeps the target draft for the requested link. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Keeps a staged target when setting its key or entity reference")
+		void shouldKeepDraftWhenSettingItsKey(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				for (int id : List.of(191, 192)) {
+					final ProductEditor product = session.createNewEntity(ProductEditor.class, id);
+					product.setNewBrand(id, draft -> draft.setCode("draft"));
+					if (id == 191) {
+						product.setBrandId(Integer.valueOf(id));
+					} else {
+						product.setBrandReference(new EntityReference(BRAND, id));
+					}
+					product.upsertDeeplyVia(session);
+					assertEquals(List.of(id), getReferencedIds(fetchProduct(session, id), BRAND));
+					assertEquals("draft", fetchCode(session, BRAND, id));
+				}
+			});
+		}
+
+		/** Verifies that an explicitly supplied body takes over the draft's place. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Uses the supplied target body in place of its draft")
+		void shouldReplaceDraftWhenSettingItsBody(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = session.createNewEntity(ProductEditor.class, 193);
+				product.setNewParameter(193, draft -> draft.setCode("draft"));
+				final ParameterEditor replacement = session.createNewEntity(ParameterEditor.class, 193);
+				replacement.setCode("replacement");
+				product.addParameterEntity(replacement);
+				product.upsertDeeplyVia(session);
+				assertEquals("replacement", fetchCode(session, PARAMETER, 193));
+				assertEquals(List.of(193), getReferencedIds(fetchProduct(session, 193), PARAMETERS));
+			});
+		}
+
+		/** Verifies that storing a new target inside its initializer defers linking until it succeeds. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Links an independently stored target when its creation consumer succeeds")
+		void shouldLinkTargetWhenItsConsumerStoresIt(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = session.createNewEntity(ProductEditor.class, 194);
+				final List<Integer> stored = new ArrayList<>(1);
+				product.setNewVendorWithoutResult(vendor -> {
+					vendor.setCode("stored");
+					stored.add(session.upsertEntity(vendor).getPrimaryKeyOrThrowException());
+					assertNull(product.getVendor());
+				});
+				product.upsertDeeplyVia(session);
+				assertEquals(stored, getReferencedIds(fetchProduct(session, 194), VENDOR));
+			});
+		}
+
+		/** Verifies that a failed initializer leaves the owner and its former draft intact. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Keeps the former draft when the consumer throws after storing its replacement")
+		void shouldKeepOwnerWhenTargetConsumerThrowsAfterStoring(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = session.createNewEntity(ProductEditor.class, 195);
+				product.setNewBrand(195, draft -> draft.setCode("former"));
+				assertThrows(IllegalStateException.class, () -> product.setNewBrand(196, draft -> {
+					draft.setCode("stored independently");
+					session.upsertEntity(draft);
+					throw new IllegalStateException();
+				}));
+				product.upsertDeeplyVia(session);
+				assertEquals(List.of(195), getReferencedIds(fetchProduct(session, 195), BRAND));
+				assertEquals("former", fetchCode(session, BRAND, 195));
+				assertEquals("stored independently", fetchCode(session, BRAND, 196));
+			});
+		}
+
+		/** Verifies that keyed creation refuses an incompatible contract before running its consumer. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Rejects a second contract for a target already stored through keyed creation")
+		void shouldRefuseDifferentContractWhenTargetWasAlreadyStored(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = session.createNewEntity(ProductEditor.class, 196);
+				product.setNewBrand(197, draft -> draft.setCode("stored"));
+				product.upsertDeeplyVia(session);
+				final EvitaInvalidUsageException exception = assertThrows(
+					EvitaInvalidUsageException.class,
+					() -> product.setNewBrandWithOtherContract(197, draft -> fail("Consumer should not run"))
+				);
+				assertTrue(exception.getMessage().contains(OtherBrandEditor.class.getName()));
+				product.upsertDeeplyVia(session);
+				assertEquals("stored", fetchCode(session, BRAND, 197));
+				assertEquals(List.of(197), getReferencedIds(fetchProduct(session, 196), BRAND));
+			});
+		}
+
+		/** Verifies that both scalar removal paths keep the link when its body was not fetched. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Keeps a stored link when removing it requires an unavailable body")
+		void shouldKeepLinkWhenRemovedBodyWasNotFetched(@Nonnull Evita evita) {
+			final List<Consumer<ProductEditor>> removals = List.of(
+				editor -> editor.removeBrandAndReturnBody(1),
+				editor -> editor.removeBrandAndReturnItsBody(),
+				editor -> editor.removeBrandBodyByReference(new EntityReference(BRAND, 1))
+			);
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				assertAll(IntStream.range(0, removals.size()).mapToObj(index -> () -> {
+					final int id = 200 + index;
+					storeProduct(session, id, 1);
+					final ProductEditor product = session.getEntity(
+						SealedProduct.class, id, referenceContentAllWithAttributes()
+					).orElseThrow().openForWrite();
+					product.setNewBrand(210 + index, draft -> draft.setCode("still pending"));
+					assertThrows(ContextMissingException.class, () -> removals.get(index).accept(product));
+					product.upsertVia(session);
+					assertEquals(List.of(1), getReferencedIds(fetchProduct(session, id), BRAND));
+					if (index == 1) {
+						product.upsertDeeplyVia(session);
+						assertEquals(List.of(210 + index), getReferencedIds(fetchProduct(session, id), BRAND));
+					}
+				}));
+			});
+		}
+
 	}
 
 	@Nested
@@ -451,6 +958,420 @@ class ReferenceEditorProxyingFunctionalTest {
 				() -> assertEquals(List.of(1), getReferencedIds(returningNothing, PARAMETERS))
 			);
 		}
+		/**
+		 * Verifies one-argument predicate removals remain available without a method-level instruction.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Removes references by predicate or attribute without a removal annotation")
+		void shouldRemoveWhenOnlyAPredicateOrReferenceAttributeIsSupplied(@Nonnull Evita evita) {
+			assertAll(
+				() -> assertEquals(List.of(2), getReferencedIds(editProductWithParameters(
+					evita, 176, (session, editor) -> editor.removeMatchingParameter(ref -> ref.getParameter() == 1)
+				), PARAMETERS)),
+				() -> assertEquals(List.of(1), getReferencedIds(editProductWithParameters(
+					evita, 182, (session, editor) -> editor.removeParameterWithPriority(20L)
+				), PARAMETERS))
+			);
+		}
+
+		/**
+		 * Verifies that a consumer combined with a key and a predicate edits the reference despite the annotation.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Edits the matching reference when a method with a removal annotation accepts a consumer")
+		void shouldEditWhenRemovalAnnotationAppearsOnAConsumerMethod(@Nonnull Evita evita) {
+			final SealedEntity product = editProductWithParameters(evita, 178, (session, editor) ->
+				editor.editParameter(1, ref -> ref.getPriority() == 10L, ref -> ref.setPriority(40L)));
+			assertEquals(40L, getReference(product, PARAMETERS, 1).<Long>getAttribute(PRIORITY));
+		}
+
+		/**
+		 * Verifies zero counts have the same type as positive counts for the supported numeric results.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Returns typed counts when removing matching or absent references")
+		void shouldReturnTypedCountsWhenRemovalIsEmpty(@Nonnull Evita evita) {
+			assertAll(
+				() -> editProductWithParameters(evita, 179, (session, editor) -> {
+					final EntityReferenceContract target = new EntityReference(PARAMETER, 1);
+					assertEquals(1L, editor.removeParameterCount(target));
+					assertEquals(0L, editor.removeParameterCount(target));
+				}),
+				() -> editProductWithParameters(evita, 180, (session, editor) -> {
+					assertEquals(2L, editor.clearAndCountParameters());
+					assertEquals(0L, editor.clearAndCountParameters());
+				}),
+				() -> editProductWithParameters(evita, 181, (session, editor) -> {
+					assertEquals((short) 2, editor.clearAndCountParametersAsShort());
+					assertEquals((short) 0, editor.clearAndCountParametersAsShort());
+				})
+			);
+		}
+
+		/** Verifies replacement preserves the contents of the retained reference. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Replaces references and keeps attributes and group of retained targets")
+		void shouldKeepReferenceContentWhenReplacingTargets(Evita evita) {
+			final SealedEntity product = editProductWithParameters(
+				evita, 151, (session, editor) -> editor.setParametersByPrimaryKeys(1, 3, 3)
+			);
+			assertEquals(List.of(1, 3), getReferencedIds(product, PARAMETERS));
+			final ReferenceContract retained = getReference(product, PARAMETERS, 1);
+			assertEquals(10L, retained.<Long>getAttribute(PRIORITY));
+			assertEquals(1, retained.getGroup().orElseThrow().getPrimaryKey());
+		}
+
+		/** Verifies that an empty bulk setter clears the selected reference. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Clears references when given an empty collection")
+		void shouldClearReferencesWhenGivenAnEmptyCollection(Evita evita) {
+			final SealedEntity product = editProductWithParameters(
+				evita, 152, (session, editor) -> editor.setParametersFromKeys(List.of())
+			);
+			assertEquals(List.of(), getReferencedIds(product, PARAMETERS));
+		}
+
+		/** Verifies that both containers of entity references replace the stored targets. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Replaces references from arrays and lists of entity references")
+		void shouldReplaceReferencesWhenGivenEntityReferences(Evita evita) {
+			final EntityReference first = new EntityReference(PARAMETER, 1);
+			final EntityReference third = new EntityReference(PARAMETER, 3);
+			assertAll(
+				() -> assertEquals(List.of(1, 3), getReferencedIds(editProductWithParameters(
+					evita, 153, (session, editor) -> editor.setParametersFromReferences(first, third)
+				), PARAMETERS)),
+				() -> assertEquals(List.of(1, 3), getReferencedIds(editProductWithParameters(
+					evita, 154, (session, editor) -> editor.setParametersFromReferences(List.of(first, third))
+				), PARAMETERS))
+			);
+		}
+
+		/** Verifies that a bad element leaves the reference builder untouched. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Validates every target before changing references")
+		void shouldKeepReferencesWhenABulkTargetIsNull(Evita evita) {
+			final SealedEntity product = editProductWithParameters(
+				evita, 155, (session, editor) -> assertThrows(
+					NullPointerException.class,
+					() -> editor.setParametersAsEntities(fetch(session, Parameter.class, 3), null)
+				)
+			);
+			assertEquals(List.of(1, 2), getReferencedIds(product, PARAMETERS));
+		}
+
+		/** Verifies that a replacement requires the original references to be available. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Requires reference content even when the replacement is empty")
+		void shouldRequireReferenceContentWhenClearingReferences(Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(PRODUCT, 156).setReference(PARAMETERS, 1).upsertVia(session);
+				final ProductEditor editor = session.getEntity(SealedProduct.class, 156, attributeContentAll())
+					.orElseThrow().openForWrite();
+				assertThrows(ContextMissingException.class, () -> editor.setParametersFromKeys(List.of()));
+			});
+		}
+
+		/** Verifies that adding an entity keeps the existing reference content. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Keeps reference content when the referenced entity is added again")
+		void shouldKeepReferenceContentWhenAddingAnEntityAgain(Evita evita) {
+			final SealedEntity product = editProductWithParameters(
+				evita, 157, (session, editor) -> editor.addParameterEntity(fetch(session, Parameter.class, 1))
+			);
+			final ReferenceContract reference = getReference(product, PARAMETERS, 1);
+			assertEquals(10L, reference.<Long>getAttribute(PRIORITY));
+			assertEquals(1, reference.getGroup().orElseThrow().getPrimaryKey());
+		}
+
+		/**
+		 * Verifies a single entity reference leaves an existing target's reference content intact.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Keeps reference content when setting an entity reference to an existing target")
+		void shouldKeepReferenceContentWhenSettingAnExistingEntityReference(@Nonnull Evita evita) {
+			final SealedEntity product = editProductWithParameters(
+				evita, 173, (session, editor) -> {
+					editor.addParameterReference(new EntityReference(PARAMETER, 1));
+					editor.addParameterReference(new EntityReference(PARAMETER, 3));
+				}
+			);
+			final ReferenceContract reference = getReference(product, PARAMETERS, 1);
+			assertAll(
+				() -> assertEquals(List.of(1, 2, 3), getReferencedIds(product, PARAMETERS)),
+				() -> assertEquals(10L, reference.<Long>getAttribute(PRIORITY)),
+				() -> assertEquals(1, reference.getGroup().orElseThrow().getPrimaryKey())
+			);
+		}
+
+		/** Verifies that a predicate-based update leaves missing references alone. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Skips a missing reference when the update only matches existing references")
+		void shouldSkipMissingReferenceWhenUpdatingByAttribute(Evita evita) {
+			final SealedEntity product = editProductWithParameters(
+				evita, 158, (session, editor) -> editor.updateParameterOfPriority(3, 5L, ref -> fail())
+			);
+			assertEquals(List.of(1, 2), getReferencedIds(product, PARAMETERS));
+		}
+
+		/** Verifies removal ignores keys without a matching reference. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Removes references supplied as entities, entity references and collections of keys")
+		void shouldRemoveOnlyReferencesMatchingSuppliedTargets(Evita evita) {
+			assertAll(
+				() -> assertEquals(List.of(2), getReferencedIds(editProductWithParameters(
+					evita, 159, (session, editor) -> editor.removeParameterEntity(fetch(session, Parameter.class, 1))
+				), PARAMETERS)),
+				() -> assertEquals(List.of(2), getReferencedIds(editProductWithParameters(
+					evita, 160, (session, editor) -> editor.removeParametersFromKeys(List.of(1, 3))
+				), PARAMETERS)),
+				() -> assertEquals(List.of(2), getReferencedIds(editProductWithParameters(
+					evita, 161, (session, editor) -> editor.removeParametersFromReferences(
+						new EntityReference(PARAMETER, 1), new EntityReference(PARAMETER, 3)
+					)
+				), PARAMETERS))
+			);
+		}
+
+		/** Verifies removal can return the keys or reference bodies in the declared container. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Returns removed references and keys as sets and arrays")
+		void shouldReturnRemovedKeysAndBodiesInDeclaredContainers(Evita evita) {
+			final List<Consumer<ProductEditor>> removals = List.of(
+				editor -> assertEquals(Set.of(1, 2), editor.removeParameterKeySet()),
+				editor -> assertArrayEquals(new int[] {1, 2}, editor.removeParameterKeyArray()),
+				editor -> assertEquals(Set.of(10L, 20L), editor.removeParameterBodySet().stream()
+					.map(ProductParameter::getPriority).collect(Collectors.toSet())),
+				editor -> assertEquals(List.of(10L, 20L), List.of(editor.removeParameterBodyArray()).stream()
+					.map(ProductParameter::getPriority).toList())
+			);
+			assertAll(IntStream.range(0, removals.size()).mapToObj(index -> () -> {
+				final Consumer<ProductEditor> remove = removals.get(index);
+				assertEquals(List.of(), getReferencedIds(editProductWithParameters(
+					evita, 162 + index, (session, editor) -> remove.accept(editor)
+				), PARAMETERS));
+			}));
+		}
+
+		/**
+		 * Verifies that list and collection results use the declared numeric type for removed keys.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Returns removed keys as longs in both lists and collections")
+		void shouldReturnLongKeysWhenRemovingReferencesIntoListsAndCollections(@Nonnull Evita evita) {
+			assertAll(
+				() -> assertEquals(List.of(), getReferencedIds(editProductWithParameters(
+					evita, 174, (session, editor) -> assertEquals(List.of(1L, 2L), editor.removeParameterKeyList())
+				), PARAMETERS)),
+				() -> assertEquals(List.of(), getReferencedIds(editProductWithParameters(
+					evita, 175,
+					(session, editor) -> assertEquals(List.of(1L, 2L), editor.removeParameterKeyCollection())
+				), PARAMETERS))
+			);
+		}
+
+		/** Verifies a boolean result reports whether anything was removed. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Returns true only when at least one reference was removed")
+		void shouldReportWhetherClearingRemovedAnyReference(Evita evita) {
+			final SealedEntity product = editProductWithParameters(evita, 166, (session, editor) -> {
+				assertTrue(editor.clearParameters());
+				assertFalse(editor.clearParameters());
+			});
+			assertEquals(List.of(), getReferencedIds(product, PARAMETERS));
+		}
+
+		/** Verifies that a reference of another type cannot leave a partial replacement. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Keeps the original references when a later target is of the wrong type")
+		void shouldKeepReferencesWhenABulkTargetHasTheWrongType(Evita evita) {
+			final SealedEntity product = editProductWithParameters(
+				evita, 171, (session, editor) -> assertThrows(EvitaInvalidUsageException.class,
+					() -> editor.setParametersFromReferences(
+						new EntityReference(PARAMETER, 3), new EntityReference(BRAND, 4)
+					)
+				)
+			);
+			assertEquals(List.of(1, 2), getReferencedIds(product, PARAMETERS));
+		}
+
+		/** Verifies bulk setters keep their established semantics for duplicate-enabled cardinality. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Keeps repeated references when a bulk unique-target setter is called")
+		void shouldKeepRepeatedReferencesWhenUsingBulkSetter(Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(PRODUCT, 172)
+					.setOrUpdateReference(REPEATED_PARAMETERS, 1, ref -> false, ref -> ref.setAttribute(PRIORITY, 1L))
+					.setOrUpdateReference(REPEATED_PARAMETERS, 1, ref -> false, ref -> ref.setAttribute(PRIORITY, 2L))
+					.upsertVia(session);
+				final ProductEditor editor = openProduct(session, 172);
+				editor.setRepeatedParameters();
+				assertThrows(ReferenceAllowsDuplicatesException.class, () -> editor.setRepeatedParameters(2));
+				editor.upsertVia(session);
+				assertEquals(List.of(1, 1), getReferencedIds(fetchProduct(session, 172), REPEATED_PARAMETERS));
+			});
+		}
+
+		/** Verifies that a scalar entity reference uses the duplicate-enabled builder's refusal. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Rejects an entity reference setter when the reference allows duplicate links")
+		void shouldRefuseEntityReferenceWhenDuplicatesAreAllowed(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = session.createNewEntity(ProductEditor.class, 204);
+				product.editRepeatedParameter(1, 10L, link -> {});
+				assertThrows(ReferenceAllowsDuplicatesException.class,
+					() -> product.setRepeatedParameterReference(new EntityReference(PARAMETER, 1)));
+			});
+		}
+
+		/** Verifies that a held duplicate link can be edited after the first write assigns its key. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Edits an assigned duplicate link on successive upserts")
+		void shouldWriteSeveralChangesWhenLinkKeyWasAssigned(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = session.createNewEntity(ProductEditor.class, 205);
+				final List<ProductParameterEditor> held = new ArrayList<>(1);
+				product.editRepeatedParameter(1, 10L, held::add);
+				product.editRepeatedParameter(1, 20L, link -> {});
+				product.upsertVia(session);
+				held.getFirst().setPriority(30L);
+				product.upsertVia(session);
+				assertEquals(Set.of(20L, 30L), fetchProduct(session, 205).getReferences(REPEATED_PARAMETERS)
+					.stream().map(link -> link.<Long>getAttribute(PRIORITY)).collect(Collectors.toSet()));
+			});
+		}
+
+		/** Verifies draft ownership survives the assignment of internal keys to two duplicate links. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Retains only the remaining duplicate link's group after keys are assigned")
+		void shouldKeepGroupWithItsLinkWhenDuplicateKeysAreAssigned(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final int groupCount = session.getEntityCollectionSize(VENDOR);
+				final ProductEditor product = session.createNewEntity(ProductEditor.class, 206);
+				final List<VendorEditor> groups = new ArrayList<>(2);
+				for (long priority : List.of(10L, 20L)) {
+					product.editRepeatedParameter(1, priority, link -> {
+						final VendorEditor group = link.getOrCreateVendorGroup();
+						group.setCode("group " + priority);
+						groups.add(group);
+					});
+				}
+				assertNotSame(groups.get(0), groups.get(1));
+				product.upsertVia(session);
+				product.removeRepeatedParameters(link -> link.getPriority() == 10L);
+				product.editRepeatedParameter(1, 20L, link -> assertSame(groups.get(1), link.getOrCreateVendorGroup()));
+				product.upsertDeeplyVia(session);
+				final ReferenceContract link = fetchProduct(session, 206).getReferences(REPEATED_PARAMETERS)
+					.iterator().next();
+				assertEquals(20L, link.getAttribute(PRIORITY, Long.class));
+				assertEquals("group 20", fetchCode(session, VENDOR, link.getGroup().orElseThrow().getPrimaryKey()));
+				assertEquals(groupCount + 1, session.getEntityCollectionSize(VENDOR));
+			});
+		}
+
+		/** Verifies that replacing or removing links affects just the drafts selected by the operation. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Retains only the staged targets selected by the requested link changes")
+		void shouldDiscardOnlyDraftsWhoseLinksAreRemoved(@Nonnull Evita evita) {
+			final List<Consumer<ProductEditor>> changes = List.of(
+				editor -> editor.setParametersByPrimaryKeys(220),
+				editor -> editor.removeParameterByKey(222),
+				editor -> editor.removeParametersFromReferences(new EntityReference(PARAMETER, 224)),
+				editor -> editor.removeParametersFromKeys(List.of(226)),
+				editor -> {
+					editor.addParameter(1);
+					editor.removeParametersAndReturnTheirIds(link -> true);
+				}
+			);
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				assertAll(IntStream.range(0, changes.size()).mapToObj(index -> () -> {
+					final int id = 220 + index;
+					final int first = 220 + index * 2;
+					final ProductEditor product = session.createNewEntity(ProductEditor.class, id);
+					product.setNewParameter(first, draft -> draft.setCode("first"));
+					product.setNewParameter(first + 1, draft -> draft.setCode("second"));
+					changes.get(index).accept(product);
+					product.upsertDeeplyVia(session);
+					assertEquals(index == 4 ? List.of(first, first + 1) : List.of(index == 0 ? first : first + 1),
+						getReferencedIds(fetchProduct(session, id), PARAMETERS));
+					if (index < 4) {
+						assertTrue(session.getEntity(PARAMETER, index == 0 ? first + 1 : first).isEmpty());
+					}
+				}));
+			});
+		}
+
+		/** Verifies that clearing a reference drops drafts whose generated keys are still unknown. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Clears pending generated targets from a many-valued reference")
+		void shouldDiscardGeneratedDraftWhenClearingManyLinks(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final int count = session.getEntityCollectionSize(VENDOR);
+				final ProductEditor product = session.createNewEntity(ProductEditor.class, 225);
+				product.setNewSupplier(draft -> draft.setCode("discarded"));
+				product.clearSuppliers();
+				product.upsertDeeplyVia(session);
+				assertEquals(count, session.getEntityCollectionSize(VENDOR));
+				assertEquals(List.of(), getReferencedIds(fetchProduct(session, 225), SUPPLIERS));
+			});
+		}
+
+		/** Verifies that a missing body prevents deletion of every selected link, including fetched ones. */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Keeps all matched links when a body-returning collection removal cannot resolve every result")
+		void shouldKeepAllLinksWhenAnyRemovedBodyIsUnavailable(@Nonnull Evita evita) {
+			final List<Consumer<ProductEditor>> removals = List.of(
+				ProductEditor::removeParameterTargets,
+				ProductEditor::removeParameterTargetSet,
+				editor -> editor.removeParameterTargetArray(List.of(1, 2)),
+				editor -> editor.removeMatchingParameterTargets(link -> true)
+			);
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				assertAll(IntStream.range(0, removals.size()).mapToObj(index -> () -> {
+					final int id = 230 + index;
+					session.createNewEntity(PRODUCT, id).setReference(PARAMETERS, 1).upsertVia(session);
+					final ProductEditor product = openProduct(session, id);
+					product.addParameter(2);
+					assertThrows(ContextMissingException.class, () -> removals.get(index).accept(product));
+					product.upsertDeeplyVia(session);
+					assertEquals(List.of(1, 2), getReferencedIds(fetchProduct(session, id), PARAMETERS));
+				}));
+			});
+		}
+
 	}
 
 	/**
@@ -686,6 +1607,22 @@ class ReferenceEditorProxyingFunctionalTest {
 		BrandEditor setCode(@Nullable String code);
 	}
 
+	/** An independent write contract for the same brand entity. */
+	@EntityRef(BRAND)
+	public interface OtherBrandEditor extends Serializable {
+	}
+
+	/** Editor of a parameter target. */
+	public interface ParameterEditor extends Parameter {
+		/**
+		 * Sets the parameter code.
+		 *
+		 * @param code the new code
+		 */
+		@AttributeRef(CODE)
+		void setCode(@Nonnull String code);
+	}
+
 	/**
 	 * Vendor referenced by the product, its primary key is assigned by the database.
 	 */
@@ -760,6 +1697,43 @@ class ReferenceEditorProxyingFunctionalTest {
 		@ReferencedEntityGroup
 		@Nullable
 		Integer getParameterGroup();
+	}
+
+	/** Editable reference content used by a keyed reference consumer. */
+	public interface BrandReferenceEditor extends Serializable {
+
+		/**
+		 * Updates the note on the reference.
+		 *
+		 * @param note the new note
+		 */
+		@AttributeRef(NOTE)
+		void setNote(@Nonnull String note);
+	}
+
+	/** Editable reference content used by the parameter update tests. */
+	public interface ProductParameterEditor extends ProductParameter {
+
+		/**
+		 * Updates the priority on the reference.
+		 *
+		 * @param priority the new priority
+		 */
+		void setPriority(@Nonnull Long priority);
+	}
+
+	/** Editor of a duplicate link with a generated group. */
+	public interface RepeatedParameterEditor extends ProductParameterEditor {
+
+		/**
+		 * Gets or creates the group for this link.
+		 *
+		 * @return the group editor
+		 */
+		@ReferencedEntityGroup
+		@CreateWhenMissing
+		@Nonnull
+		VendorEditor getOrCreateVendorGroup();
 	}
 
 	/**
@@ -1013,5 +1987,415 @@ class ReferenceEditorProxyingFunctionalTest {
 		@ReferenceRef(PARAMETERS)
 		@RemoveWhenExists
 		void removeParametersWithoutResult(@Nonnull Predicate<ProductParameter> predicate);
+
+		/**
+		 * Sets the targets from keys.
+		 *
+		 * @param keys the target keys
+		 */
+		@ReferenceRef(PARAMETERS)
+		void setParametersFromKeys(@Nonnull List<Integer> keys);
+
+		/**
+		 * Sets the targets from an array of entity references.
+		 *
+		 * @param targets the targets
+		 */
+		@ReferenceRef(PARAMETERS)
+		void setParametersFromReferences(@Nonnull EntityReferenceContract... targets);
+
+		/**
+		 * Sets the targets from a list of entity references.
+		 *
+		 * @param targets the targets
+		 */
+		@ReferenceRef(PARAMETERS)
+		void setParametersFromReferences(@Nonnull List<EntityReferenceContract> targets);
+
+		/**
+		 * Adds the target.
+		 *
+		 * @param target the entity to reference
+		 */
+		@ReferenceRef(PARAMETERS)
+		void addParameterEntity(@Nonnull Parameter target);
+
+		/**
+		 * Adds a reference to the target.
+		 *
+		 * @param target the entity reference to add
+		 */
+		@ReferenceRef(PARAMETERS)
+		void addParameterReference(@Nonnull EntityReferenceContract target);
+
+		/**
+		 * Updates a reference matching the given key and priority.
+		 *
+		 * @param key target primary key
+		 * @param priority priority to match
+		 * @param consumer consumes the matching reference
+		 */
+		@ReferenceRef(PARAMETERS)
+		void updateParameterOfPriority(
+			int key, @AttributeRef(PRIORITY) Long priority, @Nonnull Consumer<ProductParameter> consumer
+		);
+
+		/**
+		 * Removes a reference to the given entity.
+		 *
+		 * @param target the target entity
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		void removeParameterEntity(@Nonnull Parameter target);
+
+		/**
+		 * Removes references to the given keys.
+		 *
+		 * @param keys the target keys
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		void removeParametersFromKeys(@Nonnull List<Integer> keys);
+
+		/**
+		 * Removes references to the given entity references.
+		 *
+		 * @param targets the targets
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		void removeParametersFromReferences(@Nonnull EntityReferenceContract... targets);
+
+		/**
+		 * Removes all references.
+		 *
+		 * @return the removed keys as a set
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		@Nonnull
+		Set<Integer> removeParameterKeySet();
+
+		/**
+		 * Removes all references.
+		 *
+		 * @return the removed keys as a list of longs
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		@Nonnull
+		List<Long> removeParameterKeyList();
+
+		/**
+		 * Removes all references.
+		 *
+		 * @return the removed keys as a collection of longs
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		@Nonnull
+		Collection<Long> removeParameterKeyCollection();
+
+		/**
+		 * Removes all references.
+		 *
+		 * @return the removed keys as an array
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		@Nonnull
+		int[] removeParameterKeyArray();
+
+		/**
+		 * Removes all references.
+		 *
+		 * @return the removed references as a set
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		@Nonnull
+		Set<ProductParameter> removeParameterBodySet();
+
+		/**
+		 * Removes all references.
+		 *
+		 * @return the removed references as an array
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		@Nonnull
+		ProductParameter[] removeParameterBodyArray();
+
+		/**
+		 * Clears all references.
+		 *
+		 * @return whether anything was removed
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		boolean clearParameters();
+		/**
+		 * Creates or edits a vendor to which the product refers.
+		 *
+		 * @return the vendor editor
+		 */
+		@ReferenceRef(VENDOR)
+		@CreateWhenMissing
+		@Nonnull
+		VendorEditor getOrCreateVendor();
+
+		/**
+		 * Replaces the brand with an entity created under a specific key.
+		 *
+		 * @param brandId the key to assign
+		 * @param consumer sets up the brand
+		 */
+		@ReferenceRef(BRAND)
+		void setNewBrand(int brandId, @CreateWhenMissing @Nonnull Consumer<BrandEditor> consumer);
+
+		/**
+		 * Reads the current vendor body.
+		 *
+		 * @return the vendor, or null when there is none
+		 */
+		@ReferenceRef(VENDOR)
+		@Nullable
+		Vendor getVendor();
+
+		/** Removes the current vendor link. */
+		@ReferenceRef(VENDOR)
+		@RemoveWhenExists
+		void clearVendor();
+
+		/**
+		 * Replaces the vendor link.
+		 *
+		 * @param id the new vendor key
+		 */
+		@ReferenceRef(VENDOR)
+		void setVendorId(int id);
+
+		/**
+		 * Removes a brand link by key.
+		 *
+		 * @param id the key to remove
+		 */
+		@ReferenceRef(BRAND)
+		@RemoveWhenExists
+		void removeBrand(int id);
+
+		/**
+		 * Removes a brand link by key and returns its target.
+		 *
+		 * @param id the key to remove
+		 * @return the removed target body, or null when absent
+		 */
+		@ReferenceRef(BRAND)
+		@RemoveWhenExists
+		@Nullable
+		BrandEditor removeBrandAndReturnBody(int id);
+
+		/**
+		 * Creates a brand through another contract.
+		 *
+		 * @param id the brand key
+		 * @param edit initializes the brand
+		 */
+		@ReferenceRef(BRAND)
+		void setNewBrandWithOtherContract(int id, @CreateWhenMissing @Nonnull Consumer<OtherBrandEditor> edit);
+
+		/**
+		 * Removes a brand link by entity reference and returns the body.
+		 *
+		 * @param target the brand reference
+		 * @return the removed brand, or null when absent
+		 */
+		@ReferenceRef(BRAND)
+		@RemoveWhenExists
+		@Nullable
+		BrandEditor removeBrandBodyByReference(@Nonnull EntityReferenceContract target);
+
+		/**
+		 * Creates a parameter and links it.
+		 *
+		 * @param id the parameter key
+		 * @param edit initializes the parameter
+		 */
+		@ReferenceRef(PARAMETERS)
+		void setNewParameter(int id, @CreateWhenMissing @Nonnull Consumer<ParameterEditor> edit);
+
+		/**
+		 * Removes a parameter link.
+		 *
+		 * @param id the parameter key
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		void removeParameterByKey(int id);
+
+		/**
+		 * Creates a supplier with a generated key.
+		 *
+		 * @param edit initializes the supplier
+		 */
+		@ReferenceRef(SUPPLIERS)
+		void setNewSupplier(@CreateWhenMissing @Nonnull Consumer<VendorEditor> edit);
+
+		/** Clears all supplier links. */
+		@ReferenceRef(SUPPLIERS)
+		@RemoveWhenExists
+		void clearSuppliers();
+
+		/**
+		 * Sets a repeated parameter by entity reference.
+		 *
+		 * @param target the target to set
+		 */
+		@ReferenceRef(REPEATED_PARAMETERS)
+		void setRepeatedParameterReference(@Nonnull EntityReferenceContract target);
+
+		/**
+		 * Edits a repeated parameter selected by key and priority.
+		 *
+		 * @param id the parameter key
+		 * @param priority the representative priority
+		 * @param edit updates the selected link
+		 */
+		@ReferenceRef(REPEATED_PARAMETERS)
+		@CreateWhenMissing
+		void editRepeatedParameter(
+			int id, @AttributeRef(PRIORITY) long priority, @Nonnull Consumer<RepeatedParameterEditor> edit
+		);
+
+		/**
+		 * Removes duplicate links selected by a predicate.
+		 *
+		 * @param predicate selects the links
+		 */
+		@ReferenceRef(REPEATED_PARAMETERS)
+		@RemoveWhenExists
+		void removeRepeatedParameters(@Nonnull Predicate<ProductParameter> predicate);
+
+		/**
+		 * Removes all parameters.
+		 *
+		 * @return the removed targets
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		@Nonnull
+		List<ParameterEditor> removeParameterTargets();
+
+		/**
+		 * Removes all parameters.
+		 *
+		 * @return the removed targets
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		@Nonnull
+		Set<ParameterEditor> removeParameterTargetSet();
+
+		/**
+		 * Removes parameters by key.
+		 *
+		 * @param keys the keys to remove
+		 * @return the removed targets
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		@Nonnull
+		ParameterEditor[] removeParameterTargetArray(@Nonnull List<Integer> keys);
+
+		/**
+		 * Removes links selected by a predicate.
+		 *
+		 * @param predicate selects the links
+		 * @return the removed targets
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		@Nonnull
+		Collection<ParameterEditor> removeMatchingParameterTargets(@Nonnull Predicate<ProductParameter> predicate);
+
+		/**
+		 * Creates or edits the brand link through its content editor.
+		 *
+		 * @param id the target key
+		 * @param consumer sets up reference content
+		 */
+		@ReferenceRef(BRAND)
+		@CreateWhenMissing
+		void editBrandReference(int id, @Nonnull Consumer<BrandReferenceEditor> consumer);
+
+		/**
+		 * Removes references selected by a predicate.
+		 *
+		 * @param predicate selects the reference to remove
+		 */
+		@ReferenceRef(PARAMETERS)
+		void removeMatchingParameter(@Nonnull Predicate<ProductParameter> predicate);
+
+		/**
+		 * Removes references with a specific priority.
+		 *
+		 * @param priority the priority to match
+		 */
+		@ReferenceRef(PARAMETERS)
+		void removeParameterWithPriority(@AttributeRef(PRIORITY) long priority);
+
+		/**
+		 * Updates a parameter link selected by key and predicate.
+		 *
+		 * @param id the target key
+		 * @param predicate selects a reference with this key
+		 * @param consumer edits reference content
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		void editParameter(
+			int id,
+			@Nonnull Predicate<ProductParameter> predicate,
+			@Nonnull Consumer<ProductParameterEditor> consumer
+		);
+
+		/**
+		 * Removes links to the supplied target.
+		 *
+		 * @param target the entity to unlink
+		 * @return the number of links removed
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		long removeParameterCount(@Nonnull EntityReferenceContract target);
+
+		/**
+		 * Clears the parameter links.
+		 *
+		 * @return the number of links removed
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		@Nonnull
+		Long clearAndCountParameters();
+
+		/**
+		 * Clears the parameter links.
+		 *
+		 * @return the number of links removed
+		 */
+		@ReferenceRef(PARAMETERS)
+		@RemoveWhenExists
+		short clearAndCountParametersAsShort();
+
+		/**
+		 * Invokes a bulk unique-target setter on a reference that allows duplicates.
+		 *
+		 * @param keys the supplied targets
+		 */
+		@ReferenceRef(REPEATED_PARAMETERS)
+		void setRepeatedParameters(int... keys);
+
 	}
 }

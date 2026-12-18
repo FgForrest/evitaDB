@@ -1614,7 +1614,7 @@ public class EvitaDataTypes {
 	 * - Unwraps array component types and resolves primitives to wrappers
 	 * - Validates that requested type is supported
 	 * - Delegates to {@link #convertSingleObject(Serializable, Class, int)} for actual conversion
-	 * - Handles array conversions element-wise, preserving null elements
+	 * - Handles array conversions element-wise, preserving null elements in reference arrays
 	 * - Wraps scalar results in single-element arrays if requested type is an array
 	 *
 	 * @param unknownObject        the object to convert (may be null)
@@ -1662,13 +1662,18 @@ public class EvitaDataTypes {
 			return (T) unknownObject;
 		}
 
+		final Class<?> arrayComponentType = requestedType.isArray() ?
+			requestedType.getComponentType() : baseRequestedType;
 		final Object result;
 		if (unknownObject.getClass().isArray()) {
 			final int inputArrayLength = Array.getLength(unknownObject);
-			result = Array.newInstance(baseRequestedType, inputArrayLength);
+			result = Array.newInstance(arrayComponentType, inputArrayLength);
 			for (int i = 0; i < inputArrayLength; i++) {
 				final Object element = Array.get(unknownObject, i);
 				if (element == null) {
+					if (arrayComponentType.isPrimitive()) {
+						throw new InconvertibleDataTypeException(requestedType, unknownObject);
+					}
 					Array.set(result, i, null);
 				} else {
 					Array.set(
@@ -1693,7 +1698,7 @@ public class EvitaDataTypes {
 			if (result.getClass().isArray()) {
 				return (T) result;
 			} else {
-				final Object wrappedResult = Array.newInstance(baseRequestedType, 1);
+				final Object wrappedResult = Array.newInstance(arrayComponentType, 1);
 				Array.set(wrappedResult, 0, result);
 				return (T) wrappedResult;
 			}

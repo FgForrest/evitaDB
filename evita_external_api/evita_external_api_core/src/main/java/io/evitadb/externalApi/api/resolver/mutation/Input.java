@@ -37,6 +37,7 @@ import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.externalApi.api.model.PropertyDescriptor;
 import io.evitadb.externalApi.dataType.Any;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.NumberUtils;
 import lombok.RequiredArgsConstructor;
 
 import javax.annotation.Nonnull;
@@ -44,7 +45,6 @@ import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.lang.reflect.Array;
 import java.math.BigDecimal;
-import java.math.BigInteger;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -347,19 +347,34 @@ public class Input {
 			final Class<? extends Serializable> componentType = (Class<? extends Serializable>) targetType.getComponentType();
 			return (T) toArrayOfSpecificType(propertyName, rawPropertyValue, componentType);
 		} else if (Predecessor.class.equals(targetType) || ReferencedEntityPredecessor.class.equals(targetType)) {
-			// Use exact narrowing when JSON decodes an oversized primary key as a BigInteger.
-			final Object primaryKey = rawPropertyValue instanceof BigInteger integer
-				? new BigDecimal(integer)
-				: rawPropertyValue;
-			final int predecessorPk = toTargetType(propertyName, primaryKey, Integer.class);
+			final int predecessorPk = toTargetType(propertyName, rawPropertyValue, Integer.class);
 			return targetType.cast(Predecessor.class.equals(targetType)
 				? new Predecessor(predecessorPk)
 				: new ReferencedEntityPredecessor(predecessorPk));
 		} else {
 			// cannot be null, if value is not nullable on input
 			//noinspection DataFlowIssue
-			return EvitaDataTypes.toTargetType((Serializable) rawPropertyValue, targetType);
+			return EvitaDataTypes.toTargetType(
+				targetType == Integer.class || targetType == int.class ?
+					normalizeIntegerInput((Serializable) rawPropertyValue) : (Serializable) rawPropertyValue,
+				targetType
+			);
 		}
+	}
+
+	/**
+	 * JSON can represent an integer with a decimal point. Pass it to the same exact conversion as other numbers.
+	 *
+	 * @param value decoded input, or null for an open range bound
+	 * @return the decimal representation of a finite floating-point value, or the input itself
+	 */
+	@Nullable
+	private static Serializable normalizeIntegerInput(@Nullable Serializable value) {
+		if ((value instanceof Double number && Double.isFinite(number)) ||
+			(value instanceof Float floatingPoint && Float.isFinite(floatingPoint))) {
+			return NumberUtils.convertToBigDecimal((Number) value);
+		}
+		return value;
 	}
 
 	@Nonnull
@@ -439,8 +454,12 @@ public class Input {
 				throw this.exceptionFactory.createInvalidArgumentException("Long range can never be created with both bounds null!");
 			}
 		} else if (targetType.equals(IntegerNumberRange.class)) {
-			final Integer from = EvitaDataTypes.toTargetType((Serializable) tuple.get(0), Integer.class);
-			final Integer to = EvitaDataTypes.toTargetType((Serializable) tuple.get(1), Integer.class);
+			final Integer from = EvitaDataTypes.toTargetType(
+				normalizeIntegerInput((Serializable) tuple.get(0)), Integer.class
+			);
+			final Integer to = EvitaDataTypes.toTargetType(
+				normalizeIntegerInput((Serializable) tuple.get(1)), Integer.class
+			);
 			if (from != null && to != null) {
 				return (T) IntegerNumberRange.between(from, to);
 			} else if (from != null) {

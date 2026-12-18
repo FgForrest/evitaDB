@@ -48,6 +48,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import java.io.ByteArrayOutputStream;
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -86,6 +87,55 @@ import static io.evitadb.test.TestTags.DATA_TYPE;
 @Tag(CONTRACT)
 @Tag(DATA_TYPE)
 class EvitaDataTypesTest {
+
+	/** Reports exact numeric conversion failures through the evitaDB type conversion contract. */
+	@Nested
+	@DisplayName("Exact numeric conversion")
+	class ExactNumericConversion {
+		/**
+		 * Supplies JSON number shapes and non-finite Java floating-point inputs.
+		 *
+		 * @return the numbers to reject
+		 */
+		static Stream<Number> inexactValues() {
+			return Stream.of(
+				new BigInteger("18446744073709551621"), 1.5f, 1.5d,
+				Float.NaN, Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY,
+				Double.NaN, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY
+			);
+		}
+
+		/**
+		 * All four integral types report these inputs consistently.
+		 *
+		 * @param value the number to convert
+		 */
+		@ParameterizedTest
+		@MethodSource("inexactValues")
+		@DisplayName("Reports non-finite or oversized numbers as inconvertible")
+		void shouldReportInconvertibleTypeWhenNumberDoesNotFit(@Nonnull Number value) {
+			assertThrows(
+				InconvertibleDataTypeException.class, () -> EvitaDataTypes.toTargetType(value, Long.class)
+			);
+			assertThrows(
+				InconvertibleDataTypeException.class, () -> EvitaDataTypes.toTargetType(value, Integer.class)
+			);
+			assertThrows(
+				InconvertibleDataTypeException.class, () -> EvitaDataTypes.toTargetType(value, Short.class)
+			);
+			assertThrows(
+				InconvertibleDataTypeException.class, () -> EvitaDataTypes.toTargetType(value, Byte.class)
+			);
+		}
+
+		/** The Java conversion keeps its existing treatment of a floating-point input for Integer. */
+		@Test
+		@DisplayName("Keeps floating-point to Integer conversion explicit")
+		void shouldRefuseIntegerWhenInputIsFloatingPoint() {
+			assertThrows(InconvertibleDataTypeException.class, () -> EvitaDataTypes.toTargetType(5.0d, Integer.class));
+			assertEquals(5L, EvitaDataTypes.toTargetType(5.0d, Long.class));
+		}
+	}
 
 	@Nested
 	@DisplayName("Value formatting")

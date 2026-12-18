@@ -26,15 +26,20 @@ package io.evitadb.driver;
 import com.github.javafaker.Faker;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.Empty;
+import com.linecorp.armeria.client.grpc.GrpcClientBuilder;
+import com.linecorp.armeria.client.grpc.GrpcClients;
+import com.linecorp.armeria.common.grpc.GrpcSerializationFormats;
 import io.evitadb.api.CatalogState;
 import io.evitadb.api.CommitProgress;
 import io.evitadb.api.CommitProgress.CommitVersions;
 import io.evitadb.api.EvitaContract;
 import io.evitadb.api.EvitaManagementContract;
 import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.SessionTraits;
 import io.evitadb.api.TransactionContract.CommitBehavior;
 import io.evitadb.api.exception.ContextMissingException;
 import io.evitadb.api.file.FileForFetch;
+import io.evitadb.api.proxy.ProxyFactory;
 import io.evitadb.api.proxy.mock.CategoryInterface;
 import io.evitadb.api.proxy.mock.MockCatalogChangeCaptureSubscriber;
 import io.evitadb.api.proxy.mock.MockEngineChangeCaptureSubscriber;
@@ -58,13 +63,22 @@ import io.evitadb.api.requestResponse.cdc.HostSystemEvent;
 import io.evitadb.api.requestResponse.cdc.SystemCaptureArea;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeValue;
 import io.evitadb.api.requestResponse.data.DeletedHierarchy;
+import io.evitadb.api.requestResponse.data.EntityClassifier;
+import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
+import io.evitadb.api.requestResponse.data.InstanceEditor;
 import io.evitadb.api.requestResponse.data.PriceContract;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.PricesContract;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.SealedEntity;
+import io.evitadb.api.requestResponse.data.annotation.AttributeRef;
+import io.evitadb.api.requestResponse.data.annotation.CreateWhenMissing;
+import io.evitadb.api.requestResponse.data.annotation.EntityRef;
+import io.evitadb.api.requestResponse.data.annotation.ParentEntity;
+import io.evitadb.api.requestResponse.data.annotation.ReferenceRef;
+import io.evitadb.api.requestResponse.data.annotation.ReferencedEntityGroup;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation.EntityExistence;
 import io.evitadb.api.requestResponse.data.mutation.EntityUpsertMutation;
@@ -135,6 +149,7 @@ import io.grpc.MethodDescriptor;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -189,6 +204,7 @@ import static io.evitadb.test.TestTags.TRANSACTION;
 @ExtendWith(EvitaParameterResolver.class)
 @Tag(DRIVER)
 @Tag(MANAGEMENT)
+@DisplayName("Java driver reads and writes")
 class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 	public static final String ATTRIBUTE_ORDER = "order";
 	public static final String ATTRIBUTE_CATEGORY_ORDER = "orderInCategory";
@@ -211,6 +227,12 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 	private final static int SEED = 42;
 	private static final String EVITA_CLIENT_DATA_SET = "EvitaReadWriteClientDataSet";
 	private static final String EVITA_CLIENT_EMPTY_DATA_SET = "EvitaReadWriteClientEmptyDataSet";
+	private static final String EDITOR_NODE = "editorNode";
+	private static final String EDITOR_TARGET = "editorTarget";
+	private static final String EDITOR_PARAMETER = "editorParameter";
+	private static final String EDITOR_PARAMETERS = "editorParameters";
+	private static final String EDITOR_LINK = "editorLink";
+
 	/**
 	 * Overall budget for the live-tail host-event retry loops in the HOST-area gRPC tests. Host
 	 * events are dispatched only to subscribers already registered server-side and are NOT replayed,
@@ -5012,6 +5034,271 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 	 * @param note optional note
 	 */
 	public record Label(@Nonnull String text, @Nullable String note) implements Serializable {
+	}
+
+	/** Exercises deep writes that link objects created through a custom editor. */
+	@Nested
+	@DisplayName("Custom entity editors")
+	class CustomEditorTest {
+
+		/**
+		 * Exercises the driver's object upsert using the embedded session to apply the resulting mutation.
+		 *
+		 * @param evita the embedded evitaDB instance
+		 */
+		@Test
+		@DisplayName("Links an independently stored target whose editor also implements EntityContract")
+		void shouldLinkTargetWhenItsEditorAlsoImplementsEntityContract(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, embedded -> {
+				defineEditorSchema(embedded);
+				final EntityContractOwner owner = embedded.createNewEntity(EntityContractOwner.class);
+				final EntityContractTarget target = owner.getOrCreateTarget();
+				target.setCode("target");
+				final EvitaClientConfiguration configuration = EvitaClientConfiguration.builder()
+					.tls(ClientTlsOptions.builder().tlsEnabled(false).build()).build();
+				try (final EvitaClient client = new EvitaClient(configuration) {
+					/** Returns an empty version so the constructor skips the remote version check. */
+					@Nonnull
+					@Override
+					public String getVersion() {
+						return "";
+					}
+				}) {
+					final GrpcClientBuilder grpc = GrpcClients.builder("http://localhost/")
+						.serializationFormat(GrpcSerializationFormats.PROTO);
+					final EvitaClientSession driver = new EvitaClientSession(
+						client, (EvitaClientManagement) client.management(), ProxyFactory.createInstance(
+							client.getReflectionLookup()), new EvitaEntitySchemaCache(TEST_CATALOG),
+						new EvitaClientChannel.Unary(grpc), new EvitaClientChannel.Streaming(grpc),
+						TEST_CATALOG, CatalogState.WARMING_UP, embedded.getCatalogId(), embedded.getId(),
+						CommitBehavior.WAIT_FOR_CHANGES_VISIBLE, new SessionTraits(TEST_CATALOG), ignored -> {},
+						new Timeout(1, TimeUnit.SECONDS)
+					) {
+						@Override
+						@Nonnull
+						public EntityReferenceContract upsertEntity(@Nonnull EntityMutation mutation) {
+							return embedded.upsertEntity(mutation);
+						}
+					};
+					final int targetId = driver.upsertEntity(target).getPrimaryKeyOrThrowException();
+					final int ownerId = embedded.upsertEntity(owner).getPrimaryKeyOrThrowException();
+					assertTrue(embedded.getEntity(EDITOR_NODE, ownerId, referenceContent(EDITOR_LINK))
+						.orElseThrow().getReference(EDITOR_LINK, targetId).isPresent());
+				}
+			});
+		}
+
+		/** Verifies the driver inserts the group before collecting the owner mutation. */
+		@Test
+		@UseDataSet(EVITA_CLIENT_EMPTY_DATA_SET)
+		@DisplayName("Links a created group while upserting the owner deeply")
+		void shouldLinkCreatedGroupThroughDriver(EvitaClient client) {
+			final String catalog = "editorCreatedGroup";
+			client.defineCatalog(catalog);
+			client.updateCatalog(catalog, session -> {
+				defineEditorSchema(session);
+				final DriverNodeEditor node = session.createNewEntity(DriverNodeEditor.class);
+				node.editParameter(1, ref -> ref.getOrCreateGroup().setCode("group"));
+				final List<EntityReferenceContract> stored = node.upsertDeeplyVia(session);
+				assertEquals(
+					List.of(EDITOR_TARGET, EDITOR_NODE), stored.stream().map(EntityClassifier::getType).toList()
+				);
+				final int id = stored.getLast().getPrimaryKeyOrThrowException();
+				final int groupId = stored.getFirst().getPrimaryKeyOrThrowException();
+				assertEquals(groupId, getStoredGroup(session, id));
+				assertEquals(1, session.getEntityCollectionSize(EDITOR_TARGET));
+			});
+		}
+
+		/** Verifies linking the target, parent, and group when they are stored ahead of the owner. */
+		@Test
+		@UseDataSet(EVITA_CLIENT_EMPTY_DATA_SET)
+		@DisplayName("Links independently stored descendants and leaves their versions unchanged")
+		void shouldLinkDescendantsWhenDriverStoresThemBeforeOwner(EvitaClient client) {
+			final String catalog = "editorIndependentDescendants";
+			client.defineCatalog(catalog);
+			client.updateCatalog(catalog, session -> {
+				defineEditorSchema(session);
+				final DriverNodeEditor node = session.createNewEntity(DriverNodeEditor.class);
+				node.setCode("owner");
+				final DriverTargetEditor target = node.getOrCreateTarget();
+				target.setCode("target");
+				final int targetId = session.upsertEntity(target).getPrimaryKeyOrThrowException();
+				node.withNewParent(parent -> {
+					parent.setCode("parent");
+					session.upsertEntityDeeply(parent);
+				});
+				node.editParameter(1, ref -> {
+					final DriverTargetEditor group = ref.getOrCreateGroup();
+					group.setCode("group");
+					session.upsertEntity(group);
+				});
+				final int id = session.upsertEntity(node).getPrimaryKeyOrThrowException();
+				final SealedEntity stored = session.getEntity(EDITOR_NODE, id, entityFetchAllContent()).orElseThrow();
+				assertEquals(
+					targetId, stored.getReference(EDITOR_LINK, targetId).orElseThrow().getReferencedPrimaryKey()
+				);
+				final int parentId = stored.getParentEntity().orElseThrow().getPrimaryKeyOrThrowException();
+				final int groupId = getStoredGroup(session, id);
+				node.upsertDeeplyVia(session);
+				assertEquals(2, session.getEntityCollectionSize(EDITOR_TARGET));
+				assertEquals(2, session.getEntityCollectionSize(EDITOR_NODE));
+				assertEquals(1, session.getEntity(EDITOR_TARGET, targetId).orElseThrow().version());
+				assertEquals(1, session.getEntity(EDITOR_TARGET, groupId).orElseThrow().version());
+				assertEquals(1, session.getEntity(EDITOR_NODE, parentId).orElseThrow().version());
+			});
+		}
+
+		/** Verifies the original editors can write again after receiving assigned keys. */
+		@Test
+		@UseDataSet(EVITA_CLIENT_EMPTY_DATA_SET)
+		@DisplayName("Stores subsequent changes to the owner and target using their assigned keys")
+		void shouldStoreAnotherChangeThroughDriverWhenKeysWereGenerated(EvitaClient client) {
+			final String catalog = "editorAssignedKeys";
+			client.defineCatalog(catalog);
+			client.updateCatalog(catalog, session -> {
+				defineEditorSchema(session);
+				final DriverNodeEditor node = session.createNewEntity(DriverNodeEditor.class);
+				final DriverTargetEditor target = node.getOrCreateTarget();
+				node.setCode("first owner code");
+				target.setCode("first target code");
+				final List<EntityReferenceContract> inserted = node.upsertDeeplyVia(session);
+				final int targetId = inserted.getFirst().getPrimaryKeyOrThrowException();
+				final int nodeId = inserted.getLast().getPrimaryKeyOrThrowException();
+				assertEquals("first target code", session.getEntity(EDITOR_TARGET, targetId, attributeContentAll())
+					.orElseThrow().getAttribute(ATTRIBUTE_CODE));
+				assertEquals("first owner code", session.getEntity(EDITOR_NODE, nodeId, attributeContentAll())
+					.orElseThrow().getAttribute(ATTRIBUTE_CODE));
+				node.setCode("second owner code");
+				target.setCode("second target code");
+				session.upsertEntity(node);
+				session.upsertEntity(target);
+				assertEquals("second target code", session.getEntity(EDITOR_TARGET, targetId, attributeContentAll())
+					.orElseThrow().getAttribute(ATTRIBUTE_CODE));
+				assertEquals("second owner code", session.getEntity(EDITOR_NODE, nodeId, attributeContentAll())
+					.orElseThrow().getAttribute(ATTRIBUTE_CODE));
+			});
+		}
+	}
+
+	/**
+	 * Creates the entity collections used by the custom editor.
+	 *
+	 * @param session the active driver session
+	 */
+	private static void defineEditorSchema(@Nonnull EvitaSessionContract session) {
+		session.defineEntitySchema(EDITOR_PARAMETER).withoutGeneratedPrimaryKey().updateVia(session);
+		session.createNewEntity(EDITOR_PARAMETER, 1).upsertVia(session);
+		session.defineEntitySchema(EDITOR_TARGET).withGeneratedPrimaryKey()
+			.withAttribute(ATTRIBUTE_CODE, String.class, AttributeSchemaEditor::nullable)
+			.updateVia(session);
+		session.defineEntitySchema(EDITOR_NODE).withGeneratedPrimaryKey().withHierarchy()
+			.withAttribute(ATTRIBUTE_CODE, String.class, AttributeSchemaEditor::nullable)
+			.withReferenceToEntity(EDITOR_LINK, EDITOR_TARGET, Cardinality.ZERO_OR_ONE)
+			.withReferenceToEntity(EDITOR_PARAMETERS, EDITOR_PARAMETER, Cardinality.ZERO_OR_MORE,
+				ref -> ref.withGroupTypeRelatedToEntity(EDITOR_TARGET))
+			.updateVia(session);
+	}
+
+	/**
+	 * Reads the group of the stored parameter reference without using a custom contract.
+	 *
+	 * @param session the active driver session
+	 * @param nodeId the owner key
+	 * @return the stored group key
+	 */
+	private static int getStoredGroup(@Nonnull EvitaSessionContract session, int nodeId) {
+		return session.getEntity(EDITOR_NODE, nodeId, referenceContent(EDITOR_PARAMETERS)).orElseThrow()
+			.getReference(EDITOR_PARAMETERS, 1).orElseThrow().getGroup().orElseThrow().getPrimaryKey();
+	}
+
+	/** The editor for a hierarchical owner with a direct target and a grouped reference. */
+	@EntityRef(EDITOR_NODE)
+	public interface DriverNodeEditor extends Serializable, InstanceEditor<DriverNodeEditor> {
+
+		/**
+		 * Sets the code of the owner.
+		 *
+		 * @param code the new code
+		 */
+		@AttributeRef(ATTRIBUTE_CODE)
+		void setCode(@Nonnull String code);
+
+		/**
+		 * Creates or edits the referenced target.
+		 *
+		 * @return the linked target editor
+		 */
+		@ReferenceRef(EDITOR_LINK)
+		@CreateWhenMissing
+		@Nonnull
+		DriverTargetEditor getOrCreateTarget();
+
+		/**
+		 * Creates a new parent and passes it to the caller.
+		 *
+		 * @param setup prepares the parent
+		 */
+		@ParentEntity
+		void withNewParent(@Nonnull Consumer<DriverNodeEditor> setup);
+
+		/**
+		 * Edits a parameter reference.
+		 *
+		 * @param id the referenced entity key
+		 * @param setup prepares the reference
+		 */
+		@ReferenceRef(EDITOR_PARAMETERS)
+		@CreateWhenMissing
+		void editParameter(int id, @Nonnull Consumer<DriverParameterEditor> setup);
+	}
+
+	/** The editor of an independently created target or group. */
+	@EntityRef(EDITOR_TARGET)
+	public interface DriverTargetEditor extends Serializable {
+
+		/**
+		 * Sets the code of the target or group.
+		 *
+		 * @param code the new code
+		 */
+		@AttributeRef(ATTRIBUTE_CODE)
+		void setCode(@Nonnull String code);
+	}
+
+	/** Owner that creates a target through a contract with two supported upsert interfaces. */
+	@EntityRef(EDITOR_NODE)
+	public interface EntityContractOwner extends Serializable {
+
+		/**
+		 * Creates or edits the referenced target.
+		 *
+		 * @return the target editor
+		 */
+		@ReferenceRef(EDITOR_LINK)
+		@CreateWhenMissing
+		@Nonnull
+		EntityContractTarget getOrCreateTarget();
+	}
+
+	/** Target that matches both custom and raw-mutation upsert branches. */
+	@EntityRef(EDITOR_TARGET)
+	public interface EntityContractTarget
+		extends DriverTargetEditor, EntityContract, InstanceEditor<EntityContractTarget> {
+	}
+
+	/** The reference editor through which the group is created. */
+	public interface DriverParameterEditor extends Serializable {
+
+		/**
+		 * Creates or edits the group associated with the reference.
+		 *
+		 * @return the group editor
+		 */
+		@ReferencedEntityGroup
+		@CreateWhenMissing
+		@Nonnull
+		DriverTargetEditor getOrCreateGroup();
 	}
 
 }

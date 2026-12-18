@@ -34,6 +34,7 @@ import io.evitadb.api.requestResponse.data.annotation.Price;
 import io.evitadb.api.requestResponse.data.annotation.RemoveWhenExists;
 import io.evitadb.api.requestResponse.data.structure.Price.PriceKey;
 import io.evitadb.core.Evita;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
@@ -53,7 +54,8 @@ import java.util.Currency;
 import java.util.List;
 import java.util.function.Consumer;
 
-import static io.evitadb.api.query.QueryConstraints.entityFetchAllContent;
+import static io.evitadb.api.query.Query.query;
+import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.PRICE;
@@ -66,6 +68,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * Verifies what is stored when prices of an entity are written through a custom editor contract: rewriting all the
@@ -166,6 +169,29 @@ class PriceEditorProxyingFunctionalTest {
 				() -> assertTrue(fromArguments.indexed())
 			);
 		}
+		/** Verifies that a setter fixed to a price list validates the supplied price. */
+		@Test
+		@UseDataSet(PRICE_EDITOR_DATA_SET)
+		@DisplayName("Rejects a price belonging to another price list")
+		void shouldRejectPriceWhenItsListDiffers(Evita evita) {
+			final SealedEntity product = editProduct(evita, 12, editor -> assertThrows(
+				EvitaInvalidUsageException.class, () -> editor.setBasicPrice(price(4, VIP, CZK, "40"))
+			));
+			assertEquals(List.of("1:basic:EUR:10", "2:vip:EUR:20", "3:basic:CZK:30"), describePrices(product));
+		}
+
+		/** Verifies that an earlier edit cannot keep a price outside the replacement. */
+		@Test
+		@UseDataSet(PRICE_EDITOR_DATA_SET)
+		@DisplayName("Drops prices set earlier by the same editor when replacing all prices")
+		void shouldDropPendingPriceWhenReplacingAllPrices(Evita evita) {
+			final SealedEntity product = editProduct(evita, 13, editor -> {
+				editor.setPrice(price(4, DISCOUNT, CZK, "40"));
+				editor.setAllPricesAsArray(price(2, VIP, EUR, "20"));
+			});
+			assertEquals(List.of("2:vip:EUR:20"), describePrices(product));
+		}
+
 	}
 
 	@Nested
@@ -237,6 +263,83 @@ class PriceEditorProxyingFunctionalTest {
 
 			assertEquals(List.of("3:basic:CZK:30"), describePrices(product));
 		}
+		/** Verifies a missing price is harmless when the complete price set was fetched. */
+		@Test
+		@UseDataSet(PRICE_EDITOR_DATA_SET)
+		@DisplayName("Ignores missing prices in void and fluent removals")
+		void shouldIgnoreMissingPriceWhenAllPricesWereFetched(Evita evita) {
+			final SealedEntity product = editProduct(evita, 33, editor -> {
+				final PriceKey key = new PriceKey(9, BASIC, EUR);
+				editor.removePriceWithoutResult(key);
+				assertSame(editor, editor.removePriceFluently(key));
+			});
+			assertEquals(List.of("1:basic:EUR:10", "2:vip:EUR:20", "3:basic:CZK:30"), describePrices(product));
+		}
+
+		/** Verifies removal of an absent price in a currency allowed by the schema. */
+		@Test
+		@DisplayName("Ignores missing prices on a new entity")
+		void shouldIgnoreMissingPriceWhenTheEntityIsNew(Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.defineEntitySchema(PRODUCT).withoutGeneratedPrimaryKey().withPriceInCurrency(EUR)
+					.verifySchemaStrictly().updateVia(session);
+				final ProductEditor editor = session.createNewEntity(ProductEditor.class, 38);
+				final PriceKey absent = new PriceKey(9, BASIC, EUR);
+				editor.removePriceWithoutResult(absent);
+				assertSame(editor, editor.removePriceFluently(absent));
+				editor.upsertVia(session);
+				assertEquals(List.of(), describePrices(fetchProduct(session, 38)));
+			});
+		}
+
+		/** Verifies that a partial fetch can still remove a stored price by key. */
+		@Test
+		@UseDataSet(PRICE_EDITOR_DATA_SET)
+		@DisplayName("Removes a known price hidden by a price-list filter")
+		void shouldRemoveStoredPriceWhenHiddenByPriceFilter(Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(PRODUCT, 34)
+					.setPrice(price(1, BASIC, EUR, "10"))
+					.setPrice(price(2, VIP, EUR, "20"))
+					.upsertVia(session);
+				final ProductEditor editor = session.queryOne(
+					query(collection(PRODUCT), filterBy(entityPrimaryKeyInSet(34), priceInPriceLists(BASIC)),
+						require(entityFetch(priceContentRespectingFilter()))),
+					SealedProduct.class
+				).orElseThrow().openForWrite();
+				editor.removePriceWithoutResult(new PriceKey(2, VIP, EUR));
+				editor.upsertVia(session);
+				assertEquals(List.of("1:basic:EUR:10"), describePrices(fetchProduct(session, 34)));
+			});
+		}
+
+		/** Verifies that clearing prices cancels a pending addition as well. */
+		@Test
+		@UseDataSet(PRICE_EDITOR_DATA_SET)
+		@DisplayName("Removes every stored or newly set price")
+		void shouldClearPendingPriceWhenRemovingAllPrices(Evita evita) {
+			final SealedEntity product = editProduct(evita, 35, editor -> {
+				editor.setPrice(price(4, DISCOUNT, CZK, "40"));
+				assertTrue(editor.removeAllPrices());
+			});
+			assertEquals(List.of(), describePrices(product));
+		}
+
+		/** Verifies both exact and filter-based removal can select a currency by code. */
+		@Test
+		@UseDataSet(PRICE_EDITOR_DATA_SET)
+		@DisplayName("Removes prices selected by a currency code")
+		void shouldRemovePricesWhenCurrencyIsSuppliedAsCode(Evita evita) {
+			assertAll(
+				() -> assertEquals(List.of("3:basic:CZK:30"), describePrices(editProduct(
+					evita, 36, editor -> editor.removePricesByCurrencyCode("EUR")
+				))),
+				() -> assertEquals(List.of("2:vip:EUR:20", "3:basic:CZK:30"), describePrices(editProduct(
+					evita, 37, editor -> editor.removePriceByCurrencyCode(1, BASIC, "EUR")
+				)))
+			);
+		}
+
 	}
 
 	/**
@@ -490,5 +593,53 @@ class PriceEditorProxyingFunctionalTest {
 		@RemoveWhenExists
 		@Nullable
 		PriceContract removePriceAndReturnIt(int priceId, @Nonnull String priceList, @Nonnull Currency currency);
+		/**
+		 * Sets a price in the basic price list.
+		 *
+		 * @param price the basic price
+		 */
+		@Price(priceList = BASIC)
+		void setBasicPrice(@Nonnull PriceContract price);
+
+		/**
+		 * Removes a price.
+		 *
+		 * @param key the price key
+		 */
+		@Price
+		@RemoveWhenExists
+		void removePriceWithoutResult(@Nonnull PriceKey key);
+
+		/**
+		 * Removes a price and returns the editor.
+		 *
+		 * @param key the price key
+		 * @return the editor
+		 */
+		@Price
+		@RemoveWhenExists
+		@Nonnull
+		ProductEditor removePriceFluently(@Nonnull PriceKey key);
+
+		/**
+		 * Removes all prices in the given currency.
+		 *
+		 * @param currencyCode the ISO currency code
+		 */
+		@Price
+		@RemoveWhenExists
+		void removePricesByCurrencyCode(@Nonnull String currencyCode);
+
+		/**
+		 * Removes the price matching the key.
+		 *
+		 * @param priceId the price id
+		 * @param priceList the price list
+		 * @param currencyCode the ISO currency code
+		 */
+		@Price
+		@RemoveWhenExists
+		void removePriceByCurrencyCode(int priceId, @Nonnull String priceList, @Nonnull String currencyCode);
+
 	}
 }

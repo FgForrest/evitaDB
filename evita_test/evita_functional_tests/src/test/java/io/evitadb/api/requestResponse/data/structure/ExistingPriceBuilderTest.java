@@ -730,6 +730,18 @@ class ExistingPriceBuilderTest extends AbstractBuilderTest {
 			);
 		}
 
+		/** A partially fetched builder cannot determine whether a pending upsert would insert or update a price. */
+		@Test
+		@DisplayName("Refuses to cancel a pending price when the original price may be hidden")
+		void shouldRefuseToCancelPendingPriceWhenFetchWasPartial() {
+			final ExistingPricesBuilder builder = builderWithFetchedPrices(PriceContentMode.RESPECTING_FILTER);
+			builder.setPrice(
+				1, "basic", CZK, 1, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, wholeYear(2020), true
+			);
+			assertThrows(InvalidMutationException.class, () -> builder.removePrice(1, "basic", CZK));
+			assertEquals(1, builder.buildChangeSet().count());
+		}
+
 		@ParameterizedTest
 		@EnumSource(value = PriceContentMode.class, names = {"ALL", "RESPECTING_FILTER"})
 		@DisplayName("should accept an amount change of a stored price with complete or partial fetched prices")

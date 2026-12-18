@@ -55,6 +55,7 @@ import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.ClassUtils;
+import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.Functions;
 import io.evitadb.utils.NumberUtils;
 import io.evitadb.utils.ReflectionLookup;
@@ -78,6 +79,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.BiPredicate;
@@ -86,6 +88,7 @@ import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import static io.evitadb.api.proxy.impl.entity.GetReferenceMethodClassifier.getReferenceSchema;
+import static io.evitadb.dataType.EvitaDataTypes.toWrappedForm;
 import static java.util.Optional.empty;
 import static java.util.Optional.of;
 import static java.util.Optional.ofNullable;
@@ -379,7 +382,12 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 			))
 			.orElseGet(
 				() -> {
-					theState.entityBuilder().setReference(referenceSchema.getName(), referencedId);
+					final Cardinality cardinality = referenceSchema.getCardinality();
+					if (cardinality.getMax() == 1) {
+						setReferencedEntityPrimaryKey(referenceName, cardinality, referencedId, theState);
+					} else {
+						theState.entityBuilder().setReference(referenceName, referencedId);
+					}
 					//noinspection unchecked
 					return theState.getOrCreateEntityReferenceProxy(
 						referenceSchema,
@@ -544,7 +552,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 				);
 			}
 		}
-		if (!foundMatch) {
+		if (!foundMatch && proxyInput != ProxyInput.READ_ONLY_REFERENCE) {
 			final ReferenceKey referenceKey = theState.entityBuilder().createReference(
 				referenceSchema.getName(), referencedId
 			);
@@ -822,20 +830,30 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		int consumerIndex,
 		int referencedIdIndex
 	) {
-		final EntityBuilder entityBuilder = theState.entityBuilder();
-		final Object referenceProxy = theState.getOrCreateReferencedEntityProxyWithCallback(
-			referenceSchema.getName(),
-			referencedIdIndex >= 0 ?
-				requireReferencedId(args, referencedIdIndex, referenceSchema.getName()) :
-				null,
+		final String referenceName = referenceSchema.getName();
+		final boolean singleTarget = referenceSchema.getCardinality().getMax() == 1;
+		// Check before registering a target that the upsert callback would be unable to link.
+		if (singleTarget && !theState.entityBuilder().referencesAvailable(referenceName)) {
+			throw ContextMissingException.referenceContextMissing(referenceName);
+		}
+		//noinspection unchecked
+		final Consumer<Object> consumer = (Consumer<Object>) args[consumerIndex];
+		theState.getOrCreateReferencedEntityProxyWithCallback(
+			referenceName,
+			referencedIdIndex >= 0 ? requireReferencedId(args, referencedIdIndex, referenceName) : null,
 			referencedEntitySchema,
 			expectedType,
 			ReferencedObjectType.TARGET,
-			entityReference -> entityBuilder.setReference(referenceSchema.getName(), entityReference.getPrimaryKey())
+			entityReference -> {
+				final int key = entityReference.getPrimaryKeyOrThrowException();
+				if (referenceSchema.getCardinality().allowsDuplicates()) {
+					theState.entityBuilder().setReference(referenceName, key);
+				} else {
+					setReferencedEntityPrimaryKey(referenceName, referenceSchema.getCardinality(), key, theState);
+				}
+			},
+			consumer
 		);
-		//noinspection unchecked
-		final Consumer<Object> consumer = (Consumer<Object>) args[consumerIndex];
-		consumer.accept(referenceProxy);
 	}
 
 	/**
@@ -1019,7 +1037,8 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 					null,
 					theState.getEntitySchemaOrThrowException(referencedEntityType), expectedType,
 					ReferencedObjectType.TARGET,
-					entityReference -> entityBuilder.setReference(referenceName, entityReference.getPrimaryKeyOrThrowException())
+					entityReference -> theState.entityBuilder()
+						.setReference(referenceName, entityReference.getPrimaryKeyOrThrowException())
 				);
 			} else {
 				final ReferenceContract firstReference = reference.iterator().next();
@@ -1073,30 +1092,158 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	}
 
 	/**
+	 * Identifies the supported containers for removed references.
+	 *
+	 * @param type the declared result type
+	 * @return whether the result holds multiple values
+	 */
+	private static boolean isRemovalContainer(@Nonnull Class<?> type) {
+		return type.isArray() || type == List.class || type == Collection.class || type == Set.class;
+	}
+
+	/**
+	 * Adapts the removed values to the declared container.
+	 *
+	 * @param values the removed values in reference order
+	 * @param resultType the declared container type
+	 * @param elementType the declared element type
+	 * @return the removed values in the declared shape
+	 */
+	@Nonnull
+	private static Object removalResult(
+		@Nonnull List<?> values, @Nonnull Class<?> resultType, @Nonnull Class<?> elementType
+	) {
+		if (resultType.isArray()) {
+			final Object result = Array.newInstance(elementType, values.size());
+			for (int i = 0; i < values.size(); i++) {
+				Array.set(result, i, values.get(i));
+			}
+			return result;
+		} else if (resultType == Set.class) {
+			final Set<Object> result = CollectionUtils.createLinkedHashSet(values.size());
+			result.addAll(values);
+			return result;
+		}
+		return values;
+	}
+
+	/**
+	 * Resolves the declared method result independently of the supplied targets.
+	 *
+	 * @param method the removal method
+	 * @param state the editor state
+	 * @return the result type and its element type
+	 */
+	@Nonnull
+	private static ResolvedParameter resolveRemovalResult(
+		@Nonnull Method method, @Nonnull SealedEntityProxyState state
+	) {
+		final Class<?> type = method.getReturnType();
+		final Class<?> valueType = type.isArray() ?
+			type.getComponentType() : GenericsUtils.getMethodReturnType(state.getProxyClass(), method);
+		return new ResolvedParameter(type, valueType);
+	}
+
+	/**
 	 * Returns the references of the given name from the builder, optionally narrowed to a single
 	 * referenced primary key read from `args[referencedIdIndex]` when `referencedIdIndex >= 0`.
 	 * Mirrors the id-narrowing performed by the create/update path in
 	 * `getOrCreateReferenceWithPredicateAndId`, so that remove-by-(id + attribute predicate)
 	 * matches on BOTH the id and the predicate instead of the predicate alone.
 	 *
-	 * @param entityBuilder      the entity builder to read references from
+	 * @param theState           the owner of the references
 	 * @param referenceName      the reference schema name
 	 * @param args               the original method arguments (used only when referencedIdIndex >= 0)
 	 * @param referencedIdIndex  position of the referenced primary key in `args`, or `-1` if none
-	 * @return references for the given reference name (optionally narrowed by referenced primary key)
+	 * @param targetArgument schema when the first argument supplies targets outside the single key shape
+	 * @return the candidate references and the draft keys for an unconditional removal
+	 */
+	@Nonnull
+	private static ReferenceRemoval planReferenceRemoval(
+		@Nonnull SealedEntityProxyState theState,
+		@Nonnull String referenceName,
+		@Nonnull Object[] args,
+		int referencedIdIndex,
+		@Nullable ReferenceSchemaContract targetArgument
+	) {
+		final EntityBuilder entityBuilder = theState.entityBuilder();
+		if (referencedIdIndex >= 0) {
+			final int id = requireReferencedId(args, referencedIdIndex, referenceName);
+			return new ReferenceRemoval(entityBuilder.getReferences(referenceName, id), Integer.valueOf(id)::equals);
+		}
+		if (targetArgument == null) {
+			return new ReferenceRemoval(entityBuilder.getReferences(referenceName), key -> true);
+		}
+		final int[] keys = extractReferenceKeys(targetArgument, args[0]);
+		if (keys.length == 0) {
+			return new ReferenceRemoval(List.of(), key -> false);
+		}
+		if (keys.length == 1) {
+			return new ReferenceRemoval(
+				entityBuilder.getReferences(referenceName, keys[0]), Integer.valueOf(keys[0])::equals
+			);
+		}
+		final Set<Integer> targets = CollectionUtils.createHashSet(keys.length);
+		for (int key : keys) {
+			targets.add(key);
+		}
+		final List<ReferenceContract> references = entityBuilder.getReferences(referenceName).stream()
+			.filter(reference -> targets.contains(reference.getReferencedPrimaryKey()))
+			.toList();
+		return new ReferenceRemoval(references, targets::contains);
+	}
+
+	/**
+	 * Links to test for removal and draft keys selected directly by the removal arguments.
+	 *
+	 * @param references candidate links
+	 * @param draftKeys selects keys for unconditional removal
+	 */
+	private record ReferenceRemoval(
+		@Nonnull Collection<ReferenceContract> references,
+		@Nonnull Predicate<Integer> draftKeys
+	) {
+		/**
+		 * Discards drafts when the arguments select keys without testing their link content.
+		 *
+		 * @param state editor owning the drafts
+		 * @param referenceName reference being changed
+		 * @param unconditional whether removal uses no predicate
+		 */
+		private void discardDrafts(
+			@Nonnull SealedEntityProxyState state, @Nonnull String referenceName, boolean unconditional
+		) {
+			if (unconditional) {
+				state.discardPendingReferenceTargets(referenceName, this.draftKeys);
+			}
+		}
+	}
+
+	/**
+	 * Selects links and discards drafts for removals whose result does not require resolving target bodies.
+	 *
+	 * @param state editor owning the links and drafts
+	 * @param referenceName reference being changed
+	 * @param args removal arguments
+	 * @param referencedIdIndex position of the target key, or -1 when there is no separate key argument
+	 * @param targetArgument schema used to interpret a target or list of targets, or null when absent
+	 * @param unconditional whether the removal uses no predicate
+	 * @return the candidate links
 	 */
 	@Nonnull
 	private static Collection<ReferenceContract> getReferencesForRemoval(
-		@Nonnull EntityBuilder entityBuilder,
+		@Nonnull SealedEntityProxyState state,
 		@Nonnull String referenceName,
 		@Nonnull Object[] args,
-		int referencedIdIndex
+		int referencedIdIndex,
+		@Nullable ReferenceSchemaContract targetArgument,
+		boolean unconditional
 	) {
-		if (referencedIdIndex >= 0) {
-			final int referencedId = requireReferencedId(args, referencedIdIndex, referenceName);
-			return entityBuilder.getReferences(referenceName, referencedId);
-		}
-		return entityBuilder.getReferences(referenceName);
+		final ReferenceRemoval removal = planReferenceRemoval(
+			state, referenceName, args, referencedIdIndex, targetArgument
+		);
+		removal.discardDrafts(state, referenceName, unconditional);
+		return removal.references();
 	}
 
 	/**
@@ -1104,6 +1251,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	 *
 	 * @param referenceSchema the reference schema to use
 	 * @param referencedIdIndex index of the referenced primary key in the method args, or -1 if none
+	 * @param targetArgument schema when the first argument supplies targets outside the single key shape
 	 * @return the method implementation
 	 */
 	@Nonnull
@@ -1115,51 +1263,57 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		int referencedIdIndex,
 		int predicateIndex,
 		@Nullable Class<?> predicateType,
-		@Nullable ConstantPredicate constantPredicate
+		@Nullable ConstantPredicate constantPredicate,
+		@Nullable ReferenceSchemaContract targetArgument
 	) {
 		final Class<?> returnType = resolvedParameter.resolvedType();
 		final String referenceName = referenceSchema.getName();
-		if (Collection.class.equals(resolvedParameter.mainType()) || List.class.equals(resolvedParameter.mainType())) {
-			if (Number.class.isAssignableFrom(returnType)) {
+		final Class<?> resultType = resolvedParameter.mainType();
+		if (isRemovalContainer(resultType)) {
+			if (NumberUtils.isIntConvertibleNumber(returnType)) {
+				final Class<? extends Serializable> keyType = toWrappedForm(returnType).asSubclass(Serializable.class);
 				return (proxy, theMethod, args, theState, invokeSuper) -> {
-					final EntityBuilder entityBuilder = theState.entityBuilder();
 					final Collection<ReferenceContract> references = getReferencesForRemoval(
-						entityBuilder, referenceName, args, referencedIdIndex
+						theState, referenceName, args, referencedIdIndex, targetArgument,
+						predicateIndex < 0 && constantPredicate == null
 					);
 					//noinspection unchecked
 					final Predicate<Object> predicate = predicateIndex >= 0 ?
 						(Predicate<Object>) Objects.requireNonNull(args[predicateIndex]) :
 						null;
 					final Predicate<Object> composedPredicate = combinePredicates(predicate, constantPredicate, args);
-					final List<Integer> removedKeys = new ArrayList<>(8);
+					final List<Serializable> removedKeys = new ArrayList<>(8);
 					references
 						.stream()
 						.filter(ref -> applyPredicateOnReadOnlyProxy(theState, referenceSchema, predicateType, ref, composedPredicate))
 						.forEach(it -> {
 							final ReferenceKey referenceKey = it.getReferenceKey();
-							entityBuilder.removeReference(referenceKey);
-							theState.unregisterReferenceObject(referenceKey);
-							theState.unregisterReferencedEntityObject(referenceName, referenceKey.primaryKey(), ReferencedObjectType.TARGET);
-							removedKeys.add(referenceKey.primaryKey());
+							removeReference(theState, referenceKey);
+							removedKeys.add(
+								keyType == Integer.class ? referenceKey.primaryKey() :
+									EvitaDataTypes.toTargetType(referenceKey.primaryKey(), keyType)
+							);
 						});
-					return removedKeys;
+					return removalResult(removedKeys, resultType, returnType);
 				};
 			} else {
 				return removeReferencesAndReturnTheirProxies(
 					referenceSchema,
+					resultType,
 					returnType,
 					entityRecognizedInReturnType,
 					referencedIdIndex,
 					predicateIndex,
 					predicateType,
-					constantPredicate
+					constantPredicate,
+					targetArgument
 				);
 			}
 		} else if (returnType.equals(void.class)) {
 			return (proxy, theMethod, args, theState, invokeSuper) -> {
-				final EntityBuilder entityBuilder = theState.entityBuilder();
 				final Collection<ReferenceContract> references = getReferencesForRemoval(
-					entityBuilder, referenceName, args, referencedIdIndex
+					theState, referenceName, args, referencedIdIndex, targetArgument,
+					predicateIndex < 0 && constantPredicate == null
 				);
 				//noinspection unchecked
 				final Predicate<Object> predicate = predicateIndex >= 0 ? (Predicate<Object>) Objects.requireNonNull(
@@ -1170,17 +1324,15 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 					.filter(ref -> applyPredicateOnReadOnlyProxy(theState, referenceSchema, predicateType, ref, composedPredicate))
 					.forEach(it -> {
 						final ReferenceKey referenceKey = it.getReferenceKey();
-						entityBuilder.removeReference(referenceKey);
-						theState.unregisterReferenceObject(referenceKey);
-						theState.unregisterReferencedEntityObject(referenceName, referenceKey.primaryKey(), ReferencedObjectType.TARGET);
+						removeReference(theState, referenceKey);
 					});
 				return null;
 			};
-		} else if (Boolean.class.isAssignableFrom(returnType)) {
+		} else if (boolean.class.equals(returnType) || Boolean.class.equals(returnType)) {
 			return (proxy, theMethod, args, theState, invokeSuper) -> {
-				final EntityBuilder entityBuilder = theState.entityBuilder();
 				final Collection<ReferenceContract> references = getReferencesForRemoval(
-					entityBuilder, referenceName, args, referencedIdIndex
+					theState, referenceName, args, referencedIdIndex, targetArgument,
+					predicateIndex < 0 && constantPredicate == null
 				);
 				//noinspection unchecked
 				final Predicate<Object> predicate = predicateIndex >= 0 ? (Predicate<Object>) Objects.requireNonNull(
@@ -1192,9 +1344,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 					.filter(ref -> applyPredicateOnReadOnlyProxy(theState, referenceSchema, predicateType, ref, composedPredicate))
 					.forEach(it -> {
 						final ReferenceKey referenceKey = it.getReferenceKey();
-						entityBuilder.removeReference(referenceKey);
-						theState.unregisterReferenceObject(referenceKey);
-						theState.unregisterReferencedEntityObject(referenceName, referenceKey.primaryKey(), ReferencedObjectType.TARGET);
+						removeReference(theState, referenceKey);
 						removedAny.set(true);
 					});
 				return removedAny.get();
@@ -1202,9 +1352,9 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		} else {
 			if (returnType.equals(proxyState.getProxyClass())) {
 				return (proxy, theMethod, args, theState, invokeSuper) -> {
-					final EntityBuilder entityBuilder = theState.entityBuilder();
 					final Collection<ReferenceContract> references = getReferencesForRemoval(
-						entityBuilder, referenceName, args, referencedIdIndex
+						theState, referenceName, args, referencedIdIndex, targetArgument,
+						predicateIndex < 0 && constantPredicate == null
 					);
 					if (references.isEmpty()) {
 						// do nothing
@@ -1218,23 +1368,22 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 						for (ReferenceContract reference : references) {
 							if (applyPredicateOnReadOnlyProxy(theState, referenceSchema, predicateType, reference, composedPredicate)) {
 								final ReferenceKey referenceKey = reference.getReferenceKey();
-								entityBuilder.removeReference(referenceKey);
-								theState.unregisterReferenceObject(referenceKey);
-								theState.unregisterReferencedEntityObject(referenceName, referenceKey.primaryKey(), ReferencedObjectType.TARGET);
+								removeReference(theState, referenceKey);
 							}
 						}
 					}
 					return proxy;
 				};
-			} else if (Number.class.isAssignableFrom(returnType) || (returnType.isPrimitive() && (int.class.equals(returnType) || long.class.equals(returnType)))) {
+			} else if (NumberUtils.isIntConvertibleNumber(returnType)) {
+				@SuppressWarnings("unchecked")
+				final Class<Serializable> countType = (Class<Serializable>) returnType;
 				return (proxy, theMethod, args, theState, invokeSuper) -> {
-					final EntityBuilder entityBuilder = theState.entityBuilder();
 					final Collection<ReferenceContract> references = getReferencesForRemoval(
-						entityBuilder, referenceName, args, referencedIdIndex
+						theState, referenceName, args, referencedIdIndex, targetArgument,
+						predicateIndex < 0 && constantPredicate == null
 					);
 					if (references.isEmpty()) {
-						// do nothing
-						return 0;
+						return EvitaDataTypes.toTargetType(0, countType);
 					} else {
 						//noinspection unchecked
 						final Predicate<Object> predicate = predicateIndex >= 0 ?
@@ -1245,13 +1394,10 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 							if (applyPredicateOnReadOnlyProxy(theState, referenceSchema, predicateType, reference, composedPredicate)) {
 								counter++;
 								final ReferenceKey referenceKey = reference.getReferenceKey();
-								entityBuilder.removeReference(referenceKey);
-								theState.unregisterReferenceObject(referenceKey);
-								theState.unregisterReferencedEntityObject(referenceName, referenceKey.primaryKey(), ReferencedObjectType.TARGET);
+								removeReference(theState, referenceKey);
 							}
 						}
-						//noinspection unchecked
-						return EvitaDataTypes.toTargetType(counter, (Class<Serializable>) returnType);
+						return EvitaDataTypes.toTargetType(counter, countType);
 					}
 				};
 			} else {
@@ -1262,7 +1408,8 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 					referencedIdIndex,
 					predicateIndex,
 					predicateType,
-					constantPredicate
+					constantPredicate,
+					targetArgument
 				);
 			}
 		}
@@ -1314,16 +1461,18 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		int referencedIdIndex,
 		int predicateIndex,
 		@Nullable Class<?> predicateType,
-		@Nullable ConstantPredicate constantPredicate
+		@Nullable ConstantPredicate constantPredicate,
+		@Nullable ReferenceSchemaContract targetArgument
 	) {
 		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			final EntityBuilder entityBuilder = theState.entityBuilder();
 			final String referenceName = referenceSchema.getName();
-			final Collection<ReferenceContract> references = getReferencesForRemoval(
-				entityBuilder, referenceName, args, referencedIdIndex
+			final boolean unconditional = predicateIndex < 0 && constantPredicate == null;
+			final ReferenceRemoval removal = planReferenceRemoval(
+				theState, referenceName, args, referencedIdIndex, targetArgument
 			);
+			final Collection<ReferenceContract> references = removal.references();
 			if (references.isEmpty()) {
-				// do nothing
+				removal.discardDrafts(theState, referenceName, unconditional);
 				return null;
 			} else {
 				//noinspection unchecked
@@ -1344,22 +1493,16 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 							"because there is more than single reference!"
 					);
 				} else if (referencesToRemove.isEmpty()) {
-					// do nothing
+					removal.discardDrafts(theState, referenceName, unconditional);
 					return null;
 				} else {
 					final ReferenceContract reference = referencesToRemove.get(0);
-					final ReferenceKey referenceKey = reference.getReferenceKey();
-					entityBuilder.removeReference(referenceKey);
-					theState.unregisterReferenceObject(referenceKey);
-					theState.unregisterReferencedEntityObject(referenceName, referenceKey.primaryKey(), ReferencedObjectType.TARGET);
+					final Object body = entityRecognizedInReturnType ?
+						getTargetBodyForRemoval(theState, reference, returnType) : null;
+					removal.discardDrafts(theState, referenceName, unconditional);
+					removeReference(theState, reference.getReferenceKey());
 					if (entityRecognizedInReturnType) {
-						if (reference.getReferencedEntity().isPresent()) {
-							final SealedEntity referencedEntity = reference.getReferencedEntity().get();
-							return theState.getOrCreateReferencedEntityProxy(referenceName, returnType, referencedEntity, ReferencedObjectType.TARGET);
-						} else {
-							throw ContextMissingException.referencedEntityContextMissing(
-								theState.getType(), referenceName);
-						}
+						return body;
 					} else {
 						return theState.getOrCreateEntityReferenceProxy(
 							referenceSchema,
@@ -1378,47 +1521,45 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	 * proxies.
 	 *
 	 * @param referenceSchema              the reference schema to use
+	 * @param resultType                    the declared collection, set or array type
 	 * @param returnType                   the return type
 	 * @param entityRecognizedInReturnType true if the entity annotation is recognized in the return type
 	 * @param referencedIdIndex            index of the referenced PK in method args, or -1 if none
+	 * @param targetArgument               schema when the first argument supplies targets
 	 * @return the method implementation
 	 */
 	@Nonnull
 	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removeReferencesAndReturnTheirProxies(
 		@Nonnull ReferenceSchemaContract referenceSchema,
+		@Nonnull Class<?> resultType,
 		@Nonnull Class<?> returnType,
 		boolean entityRecognizedInReturnType,
 		int referencedIdIndex,
 		int predicateIndex,
 		@Nullable Class<?> predicateType,
-		@Nullable ConstantPredicate constantPredicate
+		@Nullable ConstantPredicate constantPredicate,
+		@Nullable ReferenceSchemaContract targetArgument
 	) {
 		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			final EntityBuilder entityBuilder = theState.entityBuilder();
 			final String referenceName = referenceSchema.getName();
-			final Collection<ReferenceContract> references = getReferencesForRemoval(
-				entityBuilder, referenceName, args, referencedIdIndex
+			final boolean unconditional = predicateIndex < 0 && constantPredicate == null;
+			final ReferenceRemoval removal = planReferenceRemoval(
+				theState, referenceName, args, referencedIdIndex, targetArgument
 			);
+			final Collection<ReferenceContract> references = removal.references();
 			if (references.isEmpty()) {
-				// do nothing
-				return Collections.emptyList();
+				removal.discardDrafts(theState, referenceName, unconditional);
+				return removalResult(Collections.emptyList(), resultType, returnType);
 			} else {
 				final List<Object> removedReferences = new ArrayList<>(references.size());
 				//noinspection unchecked
 				final Predicate<Object> predicate = predicateIndex >= 0 ? (Predicate<Object>) Objects.requireNonNull(args[predicateIndex]) : null;
 				final Predicate<Object> composedPredicate = combinePredicates(predicate, constantPredicate, args);
+				final List<ReferenceKey> linksToRemove = new ArrayList<>(references.size());
 				for (ReferenceContract reference : references) {
 					if (applyPredicateOnReadOnlyProxy(theState, referenceSchema, predicateType, reference, composedPredicate)) {
 						if (entityRecognizedInReturnType) {
-							if (reference.getReferencedEntity().isPresent()) {
-								final SealedEntity referencedEntity = reference.getReferencedEntity().get();
-								removedReferences.add(
-									theState.getOrCreateReferencedEntityProxy(referenceName, returnType, referencedEntity, ReferencedObjectType.TARGET)
-								);
-							} else {
-								throw ContextMissingException.referencedEntityContextMissing(
-									theState.getType(), referenceName);
-							}
+							removedReferences.add(getTargetBodyForRemoval(theState, reference, returnType));
 						} else {
 							removedReferences.add(
 								theState.getOrCreateEntityReferenceProxy(
@@ -1429,15 +1570,38 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 								)
 							);
 						}
-						final ReferenceKey referenceKey = reference.getReferenceKey();
-						entityBuilder.removeReference(referenceKey);
-						theState.unregisterReferenceObject(referenceKey);
-						theState.unregisterReferencedEntityObject(referenceName, referenceKey.primaryKey(), ReferencedObjectType.TARGET);
+						linksToRemove.add(reference.getReferenceKey());
 					}
 				}
-				return removedReferences;
+				final Object result = removalResult(removedReferences, resultType, returnType);
+				removal.discardDrafts(theState, referenceName, unconditional);
+				linksToRemove.forEach(key -> removeReference(theState, key));
+				return result;
 			}
 		};
+	}
+
+	/**
+	 * Resolves a target for return without registering it on the owner being edited.
+	 *
+	 * @param state editor owning the link
+	 * @param reference link whose target is requested
+	 * @param contract result contract
+	 * @param <T> type of the result contract
+	 * @return the target proxy
+	 */
+	@Nonnull
+	private static <T> T getTargetBodyForRemoval(
+		@Nonnull SealedEntityProxyState state, @Nonnull ReferenceContract reference, @Nonnull Class<T> contract
+	) {
+		final String name = reference.getReferenceName();
+		return state.getReferencedEntityObjectIfPresent(
+			name, reference.getReferencedPrimaryKey(), contract, ReferencedObjectType.TARGET
+		).orElseGet(() -> state.createReferencedEntityProxy(
+			contract, reference.getReferencedEntity().orElseThrow(
+				() -> ContextMissingException.referencedEntityContextMissing(state.getType(), name)
+			)
+		));
 	}
 
 	/**
@@ -1496,178 +1660,21 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull Object[] args,
 		@Nonnull SealedEntityProxyState theState
 	) {
-		final EntityBuilder entityBuilder = theState.entityBuilder();
 		final EntityClassifier referencedClassifier = (EntityClassifier) args[0];
 		if (referencedClassifier == null && cardinality.getMax() == 1) {
-			final Collection<ReferenceContract> references = entityBuilder.getReferences(referenceName);
-			Assert.isPremiseValid(
-				references.size() < 2, "Cardinality is `" + cardinality + "` but there are more than one reference!");
-			references.forEach(it -> {
-				final ReferenceKey referenceKey = it.getReferenceKey();
-				entityBuilder.removeReference(referenceKey);
-				theState.unregisterReferenceObject(referenceKey);
-				theState.unregisterReferencedEntityObject(referenceName, referenceKey.primaryKey(), ReferencedObjectType.TARGET);
-			});
+			setReferencedEntityPrimaryKey(referenceName, cardinality, null, theState);
 		} else if (referencedClassifier != null) {
 			Assert.isTrue(
 				expectedEntityType.equals(referencedClassifier.getType()),
 				"Entity type `" + referencedClassifier.getType() + "` in passed argument " +
 					"doesn't match the referenced entity type: `" + expectedEntityType + "`!"
 			);
-
-			if (cardinality.getMax() == 1) {
-				final Collection<ReferenceContract> references = entityBuilder.getReferences(referenceName);
-				Assert.isPremiseValid(
-					references.size() < 2,
-					"Cardinality is `" + cardinality + "` but there are more than one reference!"
-				);
-				if (!references.isEmpty()) {
-					final ReferenceContract singleReference = references.iterator().next();
-					if (singleReference.getReferencedPrimaryKey() == referencedClassifier.getPrimaryKeyOrThrowException()) {
-						// do nothing the reference is already set
-						return;
-					} else {
-						// remove existing reference and registered object
-						final ReferenceKey referenceKey = singleReference.getReferenceKey();
-						entityBuilder.removeReference(referenceKey);
-						theState.unregisterReferenceObject(referenceKey);
-						theState.unregisterReferencedEntityObject(referenceName, referenceKey.primaryKey(), ReferencedObjectType.TARGET);
-					}
-				}
+			final int primaryKey = referencedClassifier.getPrimaryKeyOrThrowException();
+			if (cardinality.getMax() > 1 && cardinality.allowsDuplicates()) {
+				theState.entityBuilder().setReference(referenceName, primaryKey);
+			} else {
+				setReferencedEntityPrimaryKey(referenceName, cardinality, primaryKey, theState);
 			}
-
-			entityBuilder.setReference(referenceName, referencedClassifier.getPrimaryKeyOrThrowException());
-		}
-	}
-
-	/**
-	 * Returns method implementation that sets the referenced entity by extracting it from {@link EntityClassifier}
-	 * and return no result.
-	 *
-	 * @param referenceSchema the reference schema
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setReferencedEntityClassifierAsArrayWithBuilderResult(
-		@Nonnull ReferenceSchemaContract referenceSchema
-	) {
-		final String referenceName = referenceSchema.getName();
-		final String expectedEntityType = getReferencedType(referenceSchema, false);
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setReferencedEntityClassifierAsArray(referenceName, expectedEntityType, args, theState);
-			return proxy;
-		};
-	}
-
-	/**
-	 * Returns method implementation that sets the referenced entity by extracting it from {@link EntityClassifier}
-	 * and return the reference to the proxy to allow chaining (builder pattern).
-	 *
-	 * @param referenceSchema the reference schema
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setReferencedEntityClassifierAsArrayWithVoidResult(
-		@Nonnull ReferenceSchemaContract referenceSchema
-	) {
-		final String referenceName = referenceSchema.getName();
-		final String expectedEntityType = getReferencedType(referenceSchema, false);
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setReferencedEntityClassifierAsArray(referenceName, expectedEntityType, args, theState);
-			return proxy;
-		};
-	}
-
-	/**
-	 * Sets the referenced entity classifier as an array of {@link EntityClassifier}.
-	 *
-	 * @param referenceName      the name of the reference
-	 * @param expectedEntityType the expected entity type
-	 * @param args               the array of referenced entity classifiers
-	 * @param theState           the sealed entity proxy state
-	 */
-	private static void setReferencedEntityClassifierAsArray(
-		@Nonnull String referenceName,
-		@Nonnull String expectedEntityType,
-		@Nonnull Object[] args,
-		@Nonnull SealedEntityProxyState theState
-	) {
-		final EntityBuilder entityBuilder = theState.entityBuilder();
-		final Object[] referencedClassifierArray = (Object[]) args[0];
-		for (Object referencedClassifierObject : referencedClassifierArray) {
-			final EntityClassifier referencedClassifier = Objects.requireNonNull(
-				(EntityClassifier) referencedClassifierObject);
-			Assert.isTrue(
-				expectedEntityType.equals(referencedClassifier.getType()),
-				"Entity type `" + referencedClassifier.getType() + "` in passed argument " +
-					"doesn't match the referenced entity type: `" + expectedEntityType + "`!"
-			);
-			entityBuilder.setReference(referenceName, Objects.requireNonNull(referencedClassifier.getPrimaryKey()));
-		}
-	}
-
-	/**
-	 * Returns method implementation that sets the referenced entity by extracting it from {@link EntityClassifier}
-	 * and return no result.
-	 *
-	 * @param referenceSchema the reference schema
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setReferencedEntityClassifierAsCollectionWithBuilderResult(
-		@Nonnull ReferenceSchemaContract referenceSchema
-	) {
-		final String referenceName = referenceSchema.getName();
-		final String expectedEntityType = getReferencedType(referenceSchema, false);
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setReferencedEntityClassifierAsCollection(referenceName, expectedEntityType, args, theState);
-			return proxy;
-		};
-	}
-
-	/**
-	 * Returns method implementation that sets the referenced entity by extracting it from {@link EntityClassifier}
-	 * and return the reference to the proxy to allow chaining (builder pattern).
-	 *
-	 * @param referenceSchema the reference schema
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setReferencedEntityClassifierAsCollectionWithVoidResult(
-		@Nonnull ReferenceSchemaContract referenceSchema
-	) {
-		final String referenceName = referenceSchema.getName();
-		final String expectedEntityType = getReferencedType(referenceSchema, false);
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setReferencedEntityClassifierAsCollection(referenceName, expectedEntityType, args, theState);
-			return proxy;
-		};
-	}
-
-	/**
-	 * Sets the referenced entity classifier as a collection by extracting it from {@link EntityClassifier}.
-	 *
-	 * @param referenceName      the name of the reference
-	 * @param expectedEntityType the expected entity type of the referenced classifier
-	 * @param args               the arguments passed to the method
-	 * @param theState           the state of the sealed entity proxy
-	 */
-	private static void setReferencedEntityClassifierAsCollection(
-		@Nonnull String referenceName,
-		@Nonnull String expectedEntityType,
-		@Nonnull Object[] args,
-		@Nonnull SealedEntityProxyState theState
-	) {
-		final EntityBuilder entityBuilder = theState.entityBuilder();
-		// noinspection unchecked
-		final Collection<EntityClassifier> referencedClassifierArray = (Collection<EntityClassifier>) args[0];
-		for (EntityClassifier referencedClassifier : referencedClassifierArray) {
-			Assert.isTrue(
-				expectedEntityType.equals(referencedClassifier.getType()),
-				"Entity type `" + referencedClassifier.getType() + "` in passed argument " +
-					"doesn't match the referenced entity type: `" + expectedEntityType + "`!"
-			);
-			entityBuilder.setReference(referenceName, Objects.requireNonNull(referencedClassifier.getPrimaryKey()));
 		}
 	}
 
@@ -1684,7 +1691,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		final String referenceName = referenceSchema.getName();
 		final Cardinality cardinality = referenceSchema.getCardinality();
 		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setReferencedEntityPrimaryKey(referenceName, cardinality, args, theState);
+			setReferencedEntityPrimaryKey(referenceName, cardinality, (Serializable) args[0], theState);
 			return null;
 		};
 	}
@@ -1703,7 +1710,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		final String referenceName = referenceSchema.getName();
 		final Cardinality cardinality = referenceSchema.getCardinality();
 		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setReferencedEntityPrimaryKey(referenceName, cardinality, args, theState);
+			setReferencedEntityPrimaryKey(referenceName, cardinality, (Serializable) args[0], theState);
 			return proxy;
 		};
 	}
@@ -1713,35 +1720,33 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	 *
 	 * @param referenceName the name of the reference
 	 * @param cardinality   the cardinality of the reference
-	 * @param args          the arguments passed to the method
+	 * @param targetKey     the requested key, or null to clear a single reference
 	 * @param theState      the state of the sealed entity proxy
 	 */
 	private static void setReferencedEntityPrimaryKey(
 		@Nonnull String referenceName,
 		@Nonnull Cardinality cardinality,
-		@Nonnull Object[] args,
+		@Nullable Serializable targetKey,
 		@Nonnull SealedEntityProxyState theState
 	) {
 		final EntityBuilder entityBuilder = theState.entityBuilder();
-		final Serializable referencedClassifier = (Serializable) args[0];
-		if (referencedClassifier == null && cardinality.getMax() == 1) {
+		if (targetKey == null && cardinality.getMax() == 1) {
 			final Collection<ReferenceContract> references = entityBuilder.getReferences(referenceName);
 			Assert.isPremiseValid(
 				references.size() < 2, "Cardinality is `" + cardinality + "` but there are more than one reference!");
-			references.forEach(it -> {
-				final ReferenceKey referenceKey = it.getReferenceKey();
-				entityBuilder.removeReference(referenceKey);
-				theState.unregisterReferenceObject(referenceKey);
-				theState.unregisterReferencedEntityObject(referenceName, referenceKey.primaryKey(), ReferencedObjectType.TARGET);
-			});
+			theState.discardPendingReferenceTargets(referenceName, key -> true);
+			references.forEach(it -> removeReference(theState, it.getReferenceKey()));
 		} else {
 			final int newReferencedPrimaryKey = Objects.requireNonNull(
-				EvitaDataTypes.toTargetType(referencedClassifier, int.class));
+				EvitaDataTypes.toTargetType(targetKey, int.class));
 			if (cardinality.getMax() == 1) {
 				final Collection<ReferenceContract> references = entityBuilder.getReferences(referenceName);
 				Assert.isPremiseValid(
 					references.size() < 2,
 					"Cardinality is `" + cardinality + "` but there are more than one reference!"
+				);
+				theState.discardPendingReferenceTargets(
+					referenceName, key -> !Integer.valueOf(newReferencedPrimaryKey).equals(key)
 				);
 				if (!references.isEmpty()) {
 					final ReferenceContract singleReference = references.iterator().next();
@@ -1750,10 +1755,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 						return;
 					} else {
 						// remove existing reference and registered object
-						final ReferenceKey referenceKey = singleReference.getReferenceKey();
-						entityBuilder.removeReference(referenceKey);
-						theState.unregisterReferenceObject(referenceKey);
-						theState.unregisterReferencedEntityObject(referenceName, referenceKey.primaryKey(), ReferencedObjectType.TARGET);
+						removeReference(theState, singleReference.getReferenceKey());
 					}
 				}
 			} else if (!entityBuilder.getReferences(referenceName, newReferencedPrimaryKey).isEmpty()) {
@@ -1765,120 +1767,6 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 				referenceName,
 				newReferencedPrimaryKey
 			);
-		}
-	}
-
-	/**
-	 * Returns method implementation that sets the referenced entity primary key and return no result.
-	 *
-	 * @param referenceSchema the reference schema
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setReferencedEntityPrimaryKeyAsArrayWithBuilderResult(
-		@Nonnull ReferenceSchemaContract referenceSchema
-	) {
-		final String referenceName = referenceSchema.getName();
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setReferencedEntityPrimaryKeyAsArray(referenceName, args, theState);
-			return proxy;
-		};
-	}
-
-	/**
-	 * Returns method implementation that sets the referenced entity primary key and return the reference to the proxy
-	 * to allow chaining (builder pattern).
-	 *
-	 * @param referenceSchema the reference schema
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setReferencedEntityPrimaryKeyAsArrayWithVoidResult(
-		@Nonnull ReferenceSchemaContract referenceSchema
-	) {
-		final String referenceName = referenceSchema.getName();
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setReferencedEntityPrimaryKeyAsArray(referenceName, args, theState);
-			return proxy;
-		};
-	}
-
-	/**
-	 * Sets the referenced entity primary key as an array.
-	 *
-	 * @param referenceName the name of the reference
-	 * @param args          an array of objects containing the primary key values
-	 * @param theState      the state of the sealed entity proxy
-	 */
-	private static void setReferencedEntityPrimaryKeyAsArray(
-		@Nonnull String referenceName,
-		@Nonnull Object[] args,
-		@Nonnull SealedEntityProxyState theState
-	) {
-		final EntityBuilder entityBuilder = theState.entityBuilder();
-		final int length = Array.getLength(args[0]);
-		for (int i = 0; i < length; i++) {
-			final Serializable primaryKey = (Serializable) Array.get(args[0], i);
-			entityBuilder.setReference(
-				referenceName, Objects.requireNonNull(EvitaDataTypes.toTargetType(primaryKey, int.class))
-			);
-		}
-	}
-
-	/**
-	 * Returns method implementation that sets the referenced entity by extracting it from {@link EntityClassifier}
-	 * and return no result.
-	 *
-	 * @param referenceSchema the reference schema
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setReferencedEntityPrimaryKeyAsCollectionWithBuilderResult(
-		@Nonnull ReferenceSchemaContract referenceSchema
-	) {
-		final String referenceName = referenceSchema.getName();
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setReferencedEntityPrimaryKeyAsCollection(referenceName, args, theState);
-			return proxy;
-		};
-	}
-
-	/**
-	 * Returns method implementation that sets the referenced entity primary key and return the reference to the proxy
-	 * to allow chaining (builder pattern).
-	 *
-	 * @param referenceSchema the reference schema
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setReferencedEntityPrimaryKeyAsCollectionWithVoidResult(
-		@Nonnull ReferenceSchemaContract referenceSchema
-	) {
-		final String referenceName = referenceSchema.getName();
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setReferencedEntityPrimaryKeyAsCollection(referenceName, args, theState);
-			return proxy;
-		};
-	}
-
-	/**
-	 * Sets the referenced entity primary key as a collection.
-	 *
-	 * @param referenceName the name of the reference schema
-	 * @param args          the arguments passed to the method
-	 * @param theState      the state of the sealed entity proxy
-	 */
-	private static void setReferencedEntityPrimaryKeyAsCollection(
-		@Nonnull String referenceName,
-		@Nonnull Object[] args,
-		@Nonnull SealedEntityProxyState theState
-	) {
-		final EntityBuilder entityBuilder = theState.entityBuilder();
-		// noinspection unchecked
-		final Collection<Serializable> primaryKeys = (Collection<Serializable>) args[0];
-		for (Serializable primaryKey : primaryKeys) {
-			entityBuilder.setReference(
-				referenceName, Objects.requireNonNull(EvitaDataTypes.toTargetType(primaryKey, int.class)));
 		}
 	}
 
@@ -1941,183 +1829,137 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	) {
 		final EntityBuilder entityBuilder = theState.entityBuilder();
 		final SealedEntityProxy referencedEntity = (SealedEntityProxy) args[0];
-		final Collection<ReferenceContract> references = entityBuilder.getReferences(referenceName);
 		if (referencedEntity == null && cardinality.getMax() == 1) {
-			Assert.isPremiseValid(
-				references.size() < 2, "Cardinality is `" + cardinality + "` but there are more than one reference!");
-			references.forEach(it -> {
-				final ReferenceKey referenceKey = it.getReferenceKey();
-				entityBuilder.removeReference(referenceKey);
-				theState.unregisterReferenceObject(referenceKey);
-				theState.unregisterReferencedEntityObject(referenceName, referenceKey.primaryKey(), ReferencedObjectType.TARGET);
-			});
-		} else {
-			if (cardinality.getMax() == 1) {
-				Assert.isPremiseValid(
-					references.size() < 2,
-					"Cardinality is `" + cardinality + "` but there are more than one reference!"
-				);
-				if (!references.isEmpty()) {
-					final ReferenceContract singleReference = references.iterator().next();
-					final ReferenceKey referenceKey = singleReference.getReferenceKey();
-					if (singleReference.getReferencedPrimaryKey() == referencedEntity.getPrimaryKeyOrThrowException()) {
-						// just exchange registered object - the set entity and existing reference share same primary key
-						theState.registerReferencedEntityObject(
-							referenceName, referenceKey.primaryKey(), ReferencedObjectType.TARGET, referencedEntity
-						);
-						return;
-					} else {
-						// remove existing reference and registered object
-						entityBuilder.removeReference(referenceKey);
-						theState.unregisterReferenceObject(referenceKey);
-						theState.unregisterReferencedEntityObject(referenceName, referenceKey.primaryKey(), ReferencedObjectType.TARGET);
-					}
-				}
-			}
-
-			if (referencedEntity != null) {
-				final EntityContract sealedEntity = referencedEntity.entity();
-				Assert.isTrue(
-					expectedEntityType.equals(sealedEntity.getType()),
-					"Entity type `" + sealedEntity.getType() + "` in passed argument " +
-						"doesn't match the referencedEntity entity type: `" + expectedEntityType + "`!"
-				);
-				final int primaryKey = sealedEntity.getPrimaryKeyOrThrowException();
-				entityBuilder.setReference(referenceName, primaryKey);
-				theState.registerReferencedEntityObject(referenceName, primaryKey, ReferencedObjectType.TARGET, referencedEntity);
-			}
-		}
-	}
-
-	/**
-	 * Returns method implementation that sets the referenced entity by extracting it from {@link SealedEntityProxy}
-	 * and return no result.
-	 *
-	 * @param referenceSchema the reference schema
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setReferencedEntityAsArrayWithBuilderResult(
-		@Nonnull ReferenceSchemaContract referenceSchema
-	) {
-		final String referenceName = referenceSchema.getName();
-		final String expectedEntityType = getReferencedType(referenceSchema, true);
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setReferencedEntityAsArray(referenceName, expectedEntityType, args, theState);
-			return proxy;
-		};
-	}
-
-	/**
-	 * Returns method implementation that sets the referenced entity by extracting it from {@link SealedEntityProxy}
-	 * and return the reference to the proxy to allow chaining (builder pattern).
-	 *
-	 * @param referenceSchema the reference schema
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setReferencedEntityAsArrayWithVoidResult(
-		@Nonnull ReferenceSchemaContract referenceSchema
-	) {
-		final String referenceName = referenceSchema.getName();
-		final String expectedEntityType = getReferencedType(referenceSchema, true);
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setReferencedEntityAsArray(referenceName, expectedEntityType, args, theState);
-			return proxy;
-		};
-	}
-
-	/**
-	 * Sets the referenced entity as an array by extracting it from the SealedEntityProxy.
-	 *
-	 * @param referenceName      the name of the reference
-	 * @param expectedEntityType the expected type of the referenced entity
-	 * @param args               the arguments passed to the method
-	 * @param theState           the SealedEntityProxy state
-	 */
-	private static void setReferencedEntityAsArray(
-		@Nonnull String referenceName,
-		@Nonnull String expectedEntityType,
-		@Nonnull Object[] args,
-		@Nonnull SealedEntityProxyState theState
-	) {
-		final EntityBuilder entityBuilder = theState.entityBuilder();
-		final Object[] referencedArray = (Object[]) args[0];
-		for (Object referencedEntity : referencedArray) {
-			final EntityContract sealedEntity = ((SealedEntityProxy) referencedEntity).entity();
-			Assert.isTrue(
-				expectedEntityType.equals(sealedEntity.getType()),
-				"Entity type `" + sealedEntity.getType() + "` in passed argument " +
-					"doesn't match the referenced entity type: `" + expectedEntityType + "`!"
-			);
-			entityBuilder.setReference(referenceName, sealedEntity.getPrimaryKeyOrThrowException());
-		}
-	}
-
-	/**
-	 * Returns method implementation that sets the referenced entity by extracting it from {@link SealedEntityProxy}
-	 * and return no result.
-	 *
-	 * @param referenceSchema the reference schema
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setReferencedEntityAsCollectionWithBuilderResult(
-		@Nonnull ReferenceSchemaContract referenceSchema
-	) {
-		final String referenceName = referenceSchema.getName();
-		final String expectedEntityType = getReferencedType(referenceSchema, true);
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setReferencedEntityAsCollection(referenceName, expectedEntityType, args, theState);
-			return proxy;
-		};
-	}
-
-	/**
-	 * Returns method implementation that sets the referenced entity by extracting it from {@link SealedEntityProxy}
-	 * and return the reference to the proxy to allow chaining (builder pattern).
-	 *
-	 * @param referenceSchema the reference schema
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setReferencedEntityAsCollectionWithVoidResult(
-		@Nonnull ReferenceSchemaContract referenceSchema
-	) {
-		final String referenceName = referenceSchema.getName();
-		final String expectedEntityType = getReferencedType(referenceSchema, true);
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setReferencedEntityAsCollection(referenceName, expectedEntityType, args, theState);
-			return proxy;
-		};
-	}
-
-	/**
-	 * Sets the referenced entity as a collection by extracting it from {@link SealedEntityProxy}.
-	 *
-	 * @param referenceName      the name of the reference
-	 * @param expectedEntityType the expected entity type
-	 * @param args               the arguments passed to the method
-	 * @param theState           the state of the sealed entity proxy
-	 */
-	private static void setReferencedEntityAsCollection(
-		@Nonnull String referenceName,
-		@Nonnull String expectedEntityType,
-		@Nonnull Object[] args,
-		@Nonnull SealedEntityProxyState theState
-	) {
-		final EntityBuilder entityBuilder = theState.entityBuilder();
-		//noinspection unchecked
-		final Collection<SealedEntityProxy> referencedArray = (Collection<SealedEntityProxy>) args[0];
-		for (SealedEntityProxy referencedEntity : referencedArray) {
+			setReferencedEntityPrimaryKey(referenceName, cardinality, null, theState);
+		} else if (referencedEntity != null) {
 			final EntityContract sealedEntity = referencedEntity.entity();
 			Assert.isTrue(
 				expectedEntityType.equals(sealedEntity.getType()),
 				"Entity type `" + sealedEntity.getType() + "` in passed argument " +
 					"doesn't match the referenced entity type: `" + expectedEntityType + "`!"
 			);
-			entityBuilder.setReference(referenceName, sealedEntity.getPrimaryKeyOrThrowException());
+			final int primaryKey = sealedEntity.getPrimaryKeyOrThrowException();
+			if (cardinality.getMax() == 1) {
+				setReferencedEntityPrimaryKey(referenceName, cardinality, primaryKey, theState);
+			} else if (cardinality.allowsDuplicates() ||
+				entityBuilder.getReferences(referenceName, primaryKey).isEmpty()) {
+				entityBuilder.setReference(referenceName, primaryKey);
+			}
+			theState.discardPendingReferenceTargets(referenceName, Integer.valueOf(primaryKey)::equals);
+			theState.registerReferencedEntityObject(
+				referenceName, primaryKey, ReferencedObjectType.TARGET, referencedEntity
+			);
 		}
+	}
+
+	/**
+	 * Replaces the references of one name after validating every input.
+	 *
+	 * @param referenceSchema the reference being set
+	 * @param argument the array or collection of targets
+	 * @param theState the editor state
+	 */
+	private static void replaceReferences(
+		@Nonnull ReferenceSchemaContract referenceSchema,
+		@Nonnull Object argument,
+		@Nonnull SealedEntityProxyState theState
+	) {
+		final String referenceName = referenceSchema.getName();
+		final EntityBuilder builder = theState.entityBuilder();
+		final boolean allowsDuplicates = referenceSchema.getCardinality().allowsDuplicates();
+		if (!allowsDuplicates && !builder.referencesAvailable(referenceName)) {
+			throw ContextMissingException.referenceContextMissing(referenceName);
+		}
+		final Collection<ReferenceContract> existing = allowsDuplicates ?
+			List.of() : builder.getReferences(referenceName);
+		final int[] keys = extractReferenceKeys(referenceSchema, argument);
+		if (allowsDuplicates) {
+			// The unique-reference setter refuses these targets, even when there is only one.
+			for (int key : keys) {
+				builder.setReference(referenceName, key);
+			}
+			return;
+		}
+		final Set<Integer> requested = CollectionUtils.createLinkedHashSet(keys.length);
+		for (int key : keys) {
+			requested.add(key);
+		}
+		theState.discardPendingReferenceTargets(referenceName, key -> !requested.contains(key));
+		final Set<Integer> retained = CollectionUtils.createHashSet(Math.min(existing.size(), requested.size()));
+		for (ReferenceContract reference : existing) {
+			final int key = reference.getReferencedPrimaryKey();
+			if (requested.contains(key)) {
+				retained.add(key);
+			} else {
+				removeReference(theState, reference.getReferenceKey());
+			}
+		}
+		requested.removeAll(retained);
+		for (int key : requested) {
+			builder.setReference(referenceName, key);
+		}
+	}
+
+	/**
+	 * Resolves the target keys before making changes to the editor.
+	 *
+	 * @param referenceSchema the schema defining the expected target type
+	 * @param argument a single target, array or collection
+	 * @return the target keys in input order
+	 */
+	@Nonnull
+	private static int[] extractReferenceKeys(
+		@Nonnull ReferenceSchemaContract referenceSchema, @Nonnull Object argument
+	) {
+		final String entityType = referenceSchema.getReferencedEntityType();
+		if (argument instanceof Collection<?> targets) {
+			final int[] keys = new int[targets.size()];
+			int index = 0;
+			for (Object target : targets) {
+				keys[index++] = extractReferenceKey(entityType, target);
+			}
+			return keys;
+		} else if (argument.getClass().isArray()) {
+			final int[] keys = new int[Array.getLength(argument)];
+			for (int index = 0; index < keys.length; index++) {
+				keys[index] = extractReferenceKey(entityType, Array.get(argument, index));
+			}
+			return keys;
+		}
+		return new int[] {extractReferenceKey(entityType, argument)};
+	}
+
+	/**
+	 * Validates a target and obtains its primary key.
+	 *
+	 * @param entityType the expected target type
+	 * @param target the entity, entity reference or key supplied by the caller
+	 * @return the target primary key
+	 */
+	private static int extractReferenceKey(@Nonnull String entityType, @Nullable Object target) {
+		final Object nonNullTarget = Objects.requireNonNull(target);
+		final Object value = nonNullTarget instanceof SealedEntityProxy proxy ? proxy.entity() : nonNullTarget;
+		if (value instanceof EntityClassifier classifier) {
+			Assert.isTrue(
+				entityType.equals(classifier.getType()),
+				() -> "Entity type `" + classifier.getType() + "` does not match the reference target `" +
+					entityType + "`!"
+			);
+			return classifier.getPrimaryKeyOrThrowException();
+		}
+		return Objects.requireNonNull(EvitaDataTypes.toTargetType((Serializable) value, int.class));
+	}
+
+	/**
+	 * Removes a reference and clears the proxies registered for it.
+	 *
+	 * @param theState the editor state
+	 * @param key the exact reference to remove
+	 */
+	private static void removeReference(@Nonnull SealedEntityProxyState theState, @Nonnull ReferenceKey key) {
+		theState.entityBuilder().removeReference(key);
+		theState.unregisterReferenceObject(key);
+		theState.unregisterReferencedEntityObject(key.referenceName(), key.primaryKey(), ReferencedObjectType.TARGET);
 	}
 
 	/**
@@ -2185,12 +2027,8 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		final EntityBuilder entityBuilder = theState.entityBuilder();
 		final int referenceId = requireReferencedId(args, 0, referenceName);
 		final Optional<ReferenceContract> reference = entityBuilder.getReference(referenceName, referenceId);
-		if (reference.isPresent()) {
-			final ReferenceKey referenceKey = reference.get().getReferenceKey();
-			entityBuilder.removeReference(referenceKey);
-			theState.unregisterReferenceObject(referenceKey);
-			theState.unregisterReferencedEntityObject(referenceName, referenceId, ReferencedObjectType.TARGET);
-		}
+		theState.discardPendingReferenceTargets(referenceName, Integer.valueOf(referenceId)::equals);
+		reference.ifPresent(it -> removeReference(theState, it.getReferenceKey()));
 		return reference.isPresent();
 	}
 
@@ -2211,34 +2049,18 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		return (proxy, theMethod, args, theState, invokeSuper) -> {
 			final EntityBuilder entityBuilder = theState.entityBuilder();
 			final int referencedPrimaryKey = requireReferencedId(args, 0, referenceName);
-			final Optional<ReferenceContract> reference = entityBuilder.getReference(
-				referenceName, referencedPrimaryKey
-			);
-			if (reference.isPresent()) {
-				final ReferenceKey referenceKey = reference.get().getReferenceKey();
-				entityBuilder.removeReference(referenceKey);
-				theState.unregisterReferenceObject(referenceKey);
-				theState.unregisterReferencedEntityObject(referenceName, referencedPrimaryKey, ReferencedObjectType.TARGET);
-				if (entityRecognizedInReturnType) {
-					if (reference.get().getReferencedEntity().isPresent()) {
-						final SealedEntity referencedEntity = reference.get().getReferencedEntity().get();
-						return theState.getOrCreateReferencedEntityProxy(
-							referenceName, expectedType, referencedEntity, ReferencedObjectType.TARGET
-						);
-					} else {
-						throw ContextMissingException.referencedEntityContextMissing(theState.getType(), referenceName);
-					}
-				} else {
-					return theState.getOrCreateEntityReferenceProxy(
-						referenceSchema,
-						expectedType,
-						reference.get(),
-						ProxyInput.READ_ONLY_REFERENCE
-					);
-				}
-			} else {
+			final ReferenceContract reference = entityBuilder.getReference(referenceName, referencedPrimaryKey)
+				.orElse(null);
+			final Object body = reference != null && entityRecognizedInReturnType ?
+				getTargetBodyForRemoval(theState, reference, expectedType) : null;
+			theState.discardPendingReferenceTargets(referenceName, Integer.valueOf(referencedPrimaryKey)::equals);
+			if (reference == null) {
 				return null;
 			}
+			removeReference(theState, reference.getReferenceKey());
+			return entityRecognizedInReturnType ? body : theState.getOrCreateEntityReferenceProxy(
+				referenceSchema, expectedType, reference, ProxyInput.READ_ONLY_REFERENCE
+			);
 		};
 	}
 
@@ -2495,26 +2317,13 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull Class<?> returnType,
 		@Nonnull ReferenceSchemaContract referenceSchema
 	) {
-		final ResolvedParameter referencedParameter = entityRecognizedIn.entityContract();
-		if (referencedParameter.mainType().isArray()) {
-			if (returnType.equals(proxyState.getProxyClass())) {
-				return setReferencedEntityAsArrayWithBuilderResult(referenceSchema);
-			} else {
-				return setReferencedEntityAsArrayWithVoidResult(referenceSchema);
-			}
-		} else if (Collection.class.isAssignableFrom(referencedParameter.mainType())) {
-			if (returnType.equals(proxyState.getProxyClass())) {
-				return setReferencedEntityAsCollectionWithBuilderResult(referenceSchema);
-			} else {
-				return setReferencedEntityAsCollectionWithVoidResult(referenceSchema);
-			}
-		} else {
-			if (returnType.equals(proxyState.getProxyClass())) {
-				return setReferencedEntityWithBuilderResult(referenceSchema);
-			} else {
-				return setReferencedEntityWithVoidResult(referenceSchema);
-			}
+		final ResolvedParameter parameter = entityRecognizedIn.entityContract();
+		if (parameter.mainType().isArray() || Collection.class.isAssignableFrom(parameter.mainType())) {
+			getReferencedType(referenceSchema, true);
+			return replaceReferences(referenceSchema, returnType.equals(proxyState.getProxyClass()));
 		}
+		return returnType.equals(proxyState.getProxyClass()) ?
+			setReferencedEntityWithBuilderResult(referenceSchema) : setReferencedEntityWithVoidResult(referenceSchema);
 	}
 
 	/**
@@ -2534,26 +2343,14 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull Class<?> returnType,
 		@Nonnull ReferenceSchemaContract referenceSchema
 	) {
-		final ResolvedParameter referencedParameter = entityRecognizedIn == null ? null : entityRecognizedIn.entityContract();
-		if (referencedParameter != null && referencedParameter.mainType().isArray()) {
-			if (returnType.equals(proxyState.getProxyClass())) {
-				return setReferencedEntityClassifierAsArrayWithBuilderResult(referenceSchema);
-			} else {
-				return setReferencedEntityClassifierAsArrayWithVoidResult(referenceSchema);
-			}
-		} else if (referencedParameter != null && Collection.class.isAssignableFrom(referencedParameter.mainType())) {
-			if (returnType.equals(proxyState.getProxyClass())) {
-				return setReferencedEntityClassifierAsCollectionWithBuilderResult(referenceSchema);
-			} else {
-				return setReferencedEntityClassifierAsCollectionWithVoidResult(referenceSchema);
-			}
-		} else {
-			if (returnType.equals(proxyState.getProxyClass())) {
-				return setReferencedEntityClassifierWithBuilderResult(referenceSchema);
-			} else {
-				return setReferencedEntityClassifierWithVoidResult(referenceSchema);
-			}
+		final ResolvedParameter parameter = entityRecognizedIn == null ? null : entityRecognizedIn.entityContract();
+		if (parameter != null && (parameter.mainType().isArray() ||
+			Collection.class.isAssignableFrom(parameter.mainType()))) {
+			return replaceReferences(referenceSchema, returnType.equals(proxyState.getProxyClass()));
 		}
+		return returnType.equals(proxyState.getProxyClass()) ?
+			setReferencedEntityClassifierWithBuilderResult(referenceSchema) :
+			setReferencedEntityClassifierWithVoidResult(referenceSchema);
 	}
 
 	/**
@@ -2573,25 +2370,30 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull Class<?> returnType,
 		@Nonnull ReferenceSchemaContract referenceSchema
 	) {
-		if (referencedParameter.mainType().isArray()) {
-			if (returnType.equals(proxyState.getProxyClass())) {
-				return setReferencedEntityPrimaryKeyAsArrayWithBuilderResult(referenceSchema);
-			} else {
-				return setReferencedEntityPrimaryKeyAsArrayWithVoidResult(referenceSchema);
-			}
-		} else if (Collection.class.isAssignableFrom(referencedParameter.mainType)) {
-			if (returnType.equals(proxyState.getProxyClass())) {
-				return setReferencedEntityPrimaryKeyAsCollectionWithBuilderResult(referenceSchema);
-			} else {
-				return setReferencedEntityPrimaryKeyAsCollectionWithVoidResult(referenceSchema);
-			}
-		} else {
-			if (returnType.equals(proxyState.getProxyClass())) {
-				return setReferencedEntityPrimaryKeyWithBuilderResult(referenceSchema);
-			} else {
-				return setReferencedEntityPrimaryKeyWithVoidResult(referenceSchema);
-			}
+		if (referencedParameter.mainType().isArray() ||
+			Collection.class.isAssignableFrom(referencedParameter.mainType())) {
+			return replaceReferences(referenceSchema, returnType.equals(proxyState.getProxyClass()));
 		}
+		return returnType.equals(proxyState.getProxyClass()) ?
+			setReferencedEntityPrimaryKeyWithBuilderResult(referenceSchema) :
+			setReferencedEntityPrimaryKeyWithVoidResult(referenceSchema);
+	}
+
+	/**
+	 * Implements a bulk setter with either a void or fluent result.
+	 *
+	 * @param referenceSchema the reference being set
+	 * @param fluent whether to return the editor
+	 * @return the bulk setter
+	 */
+	@Nonnull
+	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> replaceReferences(
+		@Nonnull ReferenceSchemaContract referenceSchema, boolean fluent
+	) {
+		return (proxy, method, args, state, invokeSuper) -> {
+			replaceReferences(referenceSchema, args[0], state);
+			return fluent ? proxy : null;
+		};
 	}
 
 	/**
@@ -2868,24 +2670,35 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 				final RecognizedContext entityRecognizedIn = parsedArguments.entityRecognizedIn().orElse(null);
 				final Class<?> expectedType = parsedArguments.referencedType().map(ResolvedParameter::resolvedType).orElse(null);
 
+				final boolean predicatePresent = parsedArguments.predicateIndex().isPresent() ||
+					parsedArguments.constantPredicate().isPresent();
+				final boolean singleId = parameterCount == 1 && parsedArguments.referencedIdIndex().isPresent();
+				final boolean targetArgument = parameterCount == 1 && !singleId && !predicatePresent &&
+					(isEntityRecognizedIn(parsedArguments.entityRecognizedIn(), EntityRecognizedIn.PARAMETER) ||
+						EntityClassifier.class.isAssignableFrom(firstParameter.resolvedType()) ||
+						resolvedTypeIsNumber(parsedArguments.referencedType()));
+				final Class<?> resultType = method.getReturnType();
+				final boolean annotatedRemoval = method.isAnnotationPresent(RemoveWhenExists.class) &&
+					(parameterCount == 0 || parameterCount == 2 || targetArgument ||
+						(singleId && (resultType.isArray() || resultType == Set.class)));
+				if (annotatedRemoval || (parameterCount == 1 && predicatePresent)) {
+					final ResolvedParameter result = resolveRemovalResult(method, proxyState);
+					final boolean returnsEntity = result.mainType() != proxyState.getProxyClass() &&
+						recognizeCallContext(
+							reflectionLookup, referenceSchema, result.resolvedType(), null, null
+						).isPresent();
+					return removeReference(
+						proxyState, referenceSchema, result, returnsEntity,
+						parsedArguments.referencedIdIndex().orElse(-1),
+						parsedArguments.predicateIndex().orElse(-1),
+						parsedArguments.predicateType().map(ResolvedParameter::resolvedType).orElse(null),
+						parsedArguments.constantPredicate().orElse(null),
+						targetArgument ? referenceSchema : null
+					);
+				}
+
 				if (parameterCount == 0) {
-					if (method.isAnnotationPresent(RemoveWhenExists.class)) {
-						return removeReference(
-							proxyState, referenceSchema,
-							parsedArguments.entityRecognizedIn()
-							      .map(RecognizedContext::entityContract)
-							      .orElseGet(() -> {
-								      final Class<?> methodReturnType = GenericsUtils.getMethodReturnType(
-									      proxyState.getProxyClass(), method);
-								      return new ResolvedParameter(method.getReturnType(), methodReturnType);
-							      }),
-							isEntityRecognizedIn(parsedArguments.entityRecognizedIn(), EntityRecognizedIn.RETURN_TYPE),
-							-1,
-							-1,
-							null,
-							null
-						);
-					} else if (isEntityRecognizedIn(parsedArguments.entityRecognizedIn(), EntityRecognizedIn.RETURN_TYPE)) {
+					if (isEntityRecognizedIn(parsedArguments.entityRecognizedIn(), EntityRecognizedIn.RETURN_TYPE)) {
 						//noinspection rawtypes
 						return getOrCreateWithReferencedEntityResult(
 							referenceSchema,
@@ -2906,22 +2719,6 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 								referenceSchema,
 								parsedArguments.proxyInput()
 							);
-						} else if (parsedArguments.predicateIndex.isPresent() || parsedArguments.constantPredicate.isPresent()) {
-							return removeReference(
-								proxyState, referenceSchema,
-								parsedArguments.entityRecognizedIn()
-									.map(RecognizedContext::entityContract)
-									.orElseGet(() -> {
-										final Class<?> methodReturnType = GenericsUtils.getMethodReturnType(
-											proxyState.getProxyClass(), method);
-										return new ResolvedParameter(method.getReturnType(), methodReturnType);
-									}),
-								isEntityRecognizedIn(parsedArguments.entityRecognizedIn(), EntityRecognizedIn.RETURN_TYPE),
-								parsedArguments.referencedIdIndex().orElse(-1),
-								parsedArguments.predicateIndex().orElse(-1),
-								parsedArguments.predicateType().map(ResolvedParameter::resolvedType).orElse(null),
-								parsedArguments.constantPredicate().orElse(null)
-							);
 						} else if (
 							noDirectlyReferencedEntityRecognized && ClassUtils.isAbstract(method) &&
 								!method.isAnnotationPresent(RemoveWhenExists.class) &&
@@ -2932,12 +2729,10 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 							return setReferenceByEntityClassifier(
 								proxyState, null, parsedArguments.returnType(), referenceSchema
 							);
-						} else if (resolvedTypeIs(parsedArguments.referencedType(), EntityClassifier.class) && noDirectlyReferencedEntityRecognized) {
-							return setReferenceByEntityClassifier(
-								proxyState,
-								entityRecognizedIn,
-								parsedArguments.returnType(),
-								referenceSchema
+						} else if (resolvedTypeIs(parsedArguments.referencedType(), EntityClassifier.class) &&
+							noDirectlyReferencedEntityRecognized) {
+							return replaceReferences(
+								referenceSchema, parsedArguments.returnType().equals(proxyState.getProxyClass())
 							);
 						} else if (resolvedTypeIsNumber(parsedArguments.referencedType()) && noDirectlyReferencedEntityRecognized) {
 							return setReferenceById(
@@ -2976,24 +2771,8 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 							);
 						}
 					} else if (parameterCount == 2) {
-						if (method.isAnnotationPresent(RemoveWhenExists.class)) {
-							return removeReference(
-								proxyState,
-								referenceSchema,
-								parsedArguments.entityRecognizedIn()
-								      .map(RecognizedContext::entityContract)
-								      .orElseGet(() -> {
-									      final Class<?> methodReturnType = GenericsUtils.getMethodReturnType(
-										      proxyState.getProxyClass(), method);
-									      return new ResolvedParameter(method.getReturnType(), methodReturnType);
-								      }),
-								isEntityRecognizedIn(parsedArguments.entityRecognizedIn(), EntityRecognizedIn.RETURN_TYPE),
-								parsedArguments.referencedIdIndex().orElse(-1),
-								parsedArguments.predicateIndex().orElse(-1),
-								parsedArguments.predicateType().map(ResolvedParameter::resolvedType).orElse(null),
-								parsedArguments.constantPredicate().orElse(null)
-							);
-						} else if (parsedArguments.consumerIndex().isPresent() && parsedArguments.referencedIdIndex().isPresent()) {
+						if (parsedArguments.consumerIndex().isPresent() &&
+							parsedArguments.referencedIdIndex().isPresent()) {
 							if (isEntityRecognizedIn(parsedArguments.entityRecognizedIn(), EntityRecognizedIn.CONSUMER)) {
 								return setReferenceByEntityConsumer(
 									method,

@@ -215,7 +215,8 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 					null,
 					theState.getEntitySchemaOrThrowException(referencedEntityType), expectedType,
 					ReferencedObjectType.GROUP,
-					entityReference -> referenceBuilder.setGroup(entityReference.getPrimaryKeyOrThrowException())
+					entityReference -> theState.getReferenceBuilder()
+						.setGroup(entityReference.getPrimaryKeyOrThrowException())
 				);
 			} else {
 				final Optional<?> referencedInstance = theState.getReferencedEntityObjectIfPresent(
@@ -438,14 +439,14 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 		@Nonnull Object[] args,
 		@Nonnull SealedEntityReferenceProxyState theState
 	) {
-		final ReferenceBuilder referenceBuilder = theState.getReferenceBuilder();
 		final Object referencedEntityInstance = theState.getOrCreateReferencedEntityProxyWithCallback(
 			referenceName,
 			null,
 			theState.getEntitySchemaOrThrowException(referencedEntityType),
 			expectedType,
 			ReferencedObjectType.GROUP,
-			entityReference -> referenceBuilder.setGroup(entityReference.getPrimaryKey())
+			entityReference -> theState.getReferenceBuilder()
+				.setGroup(entityReference.getPrimaryKeyOrThrowException())
 		);
 		//noinspection unchecked
 		final Consumer<Object> consumer = (Consumer<Object>) args[0];
