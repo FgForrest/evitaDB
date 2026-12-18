@@ -32,9 +32,12 @@ import lombok.extern.slf4j.Slf4j;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicLong;
@@ -78,6 +81,12 @@ import java.util.function.LongSupplier;
  * record alone - so the session is terminated exactly once. A successful claim queues the completion of
  * the future on an executor; the sweep and a pipeline failure may still fail a future whose queued
  * completion never ran, without terminating the session again.
+ *
+ * A schema round claims its records before it moves the live view, because it submits its schema notifications
+ * only afterwards ([#claimSchemaPublication]). Until it has submitted them, the round's outcome decides the
+ * records: a pipeline failure meanwhile is deferred, replayed if the submission is refused, and dropped if it
+ * succeeds - a record whose round is visible and whose notifications reached the engine WAL is never reported as
+ * failed by the pipeline stopping.
  *
  * **Thread-safety**
  *
@@ -154,7 +163,8 @@ public final class PendingCommitProgressRegistry {
 		@Nonnull CommitVersions commitVersions
 	) {
 		final PendingEntry entry = new PendingEntry(
-			record, commitVersions, this.nanoClock.getAsLong(), new AtomicReference<>(), new AtomicLong()
+			record, commitVersions, this.nanoClock.getAsLong(), new AtomicReference<>(), new AtomicLong(),
+			new AtomicReference<>()
 		);
 		this.pending.put(catalogVersion, entry);
 		record.onChangesVisible().whenComplete(
@@ -242,6 +252,60 @@ public final class PendingCommitProgressRegistry {
 		for (final Map.Entry<Long, PendingEntry> entry : entries) {
 			completeEntry(entry.getValue(), executor);
 		}
+	}
+
+	/**
+	 * Claims the visibility of every unclaimed record in `(exclusiveFrom, inclusiveTo]` for a schema round that is
+	 * about to move the live view and to submit its schema notifications afterwards, and lets the outcome of that
+	 * submission settle them. Called under the catalog's propagation lock, before the live view moves; the
+	 * submission is completed after the lock is released, which is where the settlement runs, because completing a
+	 * record runs its session termination inline.
+	 *
+	 * - **submitted**: the claim stays a success and the visibility completes on `executor`. Pipeline failures,
+	 *   before or after, leave the record alone - its round is visible and its notifications are in the engine WAL.
+	 * - **refused**: the claim is released before the round's own failure handling runs, so that handling can claim
+	 *   the record; a pipeline failure that was deferred meanwhile is replayed.
+	 *
+	 * @param exclusiveFrom version that preceded the round
+	 * @param inclusiveTo   last version of the round
+	 * @param submission    completes once the round's schema notifications were submitted, or exceptionally once
+	 *                      they were refused
+	 * @param executor      executor that settles the visibility futures of a submitted round
+	 */
+	void claimSchemaPublication(
+		long exclusiveFrom,
+		long inclusiveTo,
+		@Nonnull CompletableFuture<Void> submission,
+		@Nonnull Executor executor
+	) {
+		final List<PendingEntry> claimed = new ArrayList<>();
+		for (final PendingEntry entry : this.pending.subMap(exclusiveFrom, false, inclusiveTo, true).values()) {
+			if (entry.claim().compareAndSet(null, Completion.PUBLISHING)) {
+				claimed.add(entry);
+			}
+		}
+		if (claimed.isEmpty()) {
+			return;
+		}
+		submission.whenComplete((ignored, failure) -> {
+			for (final PendingEntry entry : claimed) {
+				if (failure == null) {
+					// never advanced to SUCCESS_QUEUED: a terminal failure must not fail a submitted round's record
+					entry.claim().set(Completion.SUCCESS);
+					entry.record().complete(
+						CommitBehavior.WAIT_FOR_CHANGES_VISIBLE, entry.commitVersions(), executor
+					);
+				} else {
+					// released before the reason is read: a terminal failure either sees the released claim and fails
+					// the record itself, or has stored its reason before it found the claim taken
+					entry.claim().set(null);
+					final String reason = entry.terminationReason().get();
+					if (reason != null) {
+						failTerminatedEntry(entry.commitVersions().catalogVersion(), entry, reason);
+					}
+				}
+			}
+		});
 	}
 
 	/**
@@ -380,7 +444,8 @@ public final class PendingCommitProgressRegistry {
 	 *
 	 * A record whose successful completion is still running its session termination keeps that claim
 	 * and stays registered until its completion settles it; one whose completion is only queued is
-	 * failed without terminating its session again.
+	 * failed without terminating its session again. A record claimed by a schema round that has not
+	 * submitted its notifications yet is settled by that round ([#claimSchemaPublication]).
 	 *
 	 * @param reason human-readable description included in the exception message (e.g.
 	 *               `"transaction manager is being closed"`)
@@ -414,7 +479,9 @@ public final class PendingCommitProgressRegistry {
 	 * @param reason why the pipeline stopped
 	 */
 	private void failTerminatedEntry(long version, @Nonnull PendingEntry entry, @Nonnull String reason) {
-		if (!entry.record().isDone()) {
+		// stored first, so that a schema round holding the claim replays this failure if its submission is refused
+		entry.terminationReason().set(reason);
+		if (!entry.record().isDone() && entry.claim().get() != Completion.PUBLISHING) {
 			log.warn("Failing dangling CommitProgressRecord for catalog version {} because {}.", version, reason);
 			failStalledEntry(
 				entry,
@@ -474,13 +541,16 @@ public final class PendingCommitProgressRegistry {
 	 * @param claim                holder of the completion that owns session termination; empty until a claim
 	 * @param successQueuedAtNanos the [#nanoClock] reading when a successful claim queued the completion of the
 	 *                             future, which lets the sweep tell a queued completion from a stranded one
+	 * @param terminationReason    why the pipeline stopped, once it did; a schema round that held the claim at
+	 *                             that moment replays the failure if its submission is refused
 	 */
 	private record PendingEntry(
 		@Nonnull CommitProgressRecord record,
 		@Nonnull CommitVersions commitVersions,
 		long registeredAtNanos,
 		@Nonnull AtomicReference<Completion> claim,
-		@Nonnull AtomicLong successQueuedAtNanos
+		@Nonnull AtomicLong successQueuedAtNanos,
+		@Nonnull AtomicReference<String> terminationReason
 	) {
 	}
 
@@ -488,10 +558,15 @@ public final class PendingCommitProgressRegistry {
 	 * The completion that owns the record's session termination callback.
 	 */
 	private enum Completion {
-		/** The successful publisher owns session termination. */
+		/**
+		 * The successful publisher owns session termination. A schema round that submitted its notifications keeps
+		 * this claim until the queued completion settles the record, so a pipeline failure leaves the record alone.
+		 */
 		SUCCESS,
 		/** Termination has returned and only the queued future completion may need recovery. */
 		SUCCESS_QUEUED,
+		/** A schema round decides the outcome once it has submitted or failed to submit its notifications. */
+		PUBLISHING,
 		/** The failing publisher owns session termination and future completion. */
 		FAILURE
 	}

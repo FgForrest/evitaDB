@@ -648,4 +648,118 @@ class PendingCommitProgressRegistryTest {
 			);
 		}
 	}
+
+	@Nested
+	@DisplayName("Claim of a schema round that submits its notifications after the live view moves")
+	class SchemaPublicationClaimTest {
+
+		/**
+		 * The pipeline stops while the round is between its live marker and its notifications: the failure waits for
+		 * the round's outcome, and a submitted round reports the record visible.
+		 */
+		@Test
+		@DisplayName("should defer a pipeline failure until the schema round has submitted its notifications")
+		void shouldDeferAPipelineFailureUntilTheSchemaRoundSubmits() {
+			final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
+			final CommitProgressRecord record = new CommitProgressRecord();
+			final CommitVersions versions = new CommitVersions(5L, 1);
+			registry.register(5L, record, versions);
+			preCompleteUpstreamStages(record, versions);
+			final CompletableFuture<Void> submission = new CompletableFuture<>();
+
+			registry.claimSchemaPublication(4L, 5L, submission, SYNCHRONOUS);
+			registry.failAllPendingAndLaterRegistrations("the transaction manager is being closed");
+			assertFalse(
+				record.onChangesVisible().toCompletableFuture().isDone(),
+				"the pipeline failure took a record its schema round still decides"
+			);
+
+			submission.complete(null);
+			assertTrue(record.isCompletedSuccessfully(), "a submitted schema round must report its record visible");
+			assertEquals(0, registry.size());
+		}
+
+		/**
+		 * The pipeline stops after the round submitted its notifications but before the queued completion of the
+		 * visibility ran: the queued completion still reports the record visible.
+		 */
+		@Test
+		@DisplayName("should not fail a submitted schema round whose visibility completion is still queued")
+		void shouldNotFailASubmittedSchemaRoundWhoseCompletionIsQueued() {
+			final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
+			final CommitProgressRecord record = new CommitProgressRecord();
+			final CommitVersions versions = new CommitVersions(5L, 1);
+			registry.register(5L, record, versions);
+			preCompleteUpstreamStages(record, versions);
+			final CompletableFuture<Void> submission = new CompletableFuture<>();
+			final List<Runnable> queued = new ArrayList<>();
+
+			registry.claimSchemaPublication(4L, 5L, submission, queued::add);
+			submission.complete(null);
+			registry.failAllPendingAndLaterRegistrations("the transaction manager is being closed");
+			assertFalse(
+				record.onChangesVisible().toCompletableFuture().isDone(),
+				"the pipeline failure overtook the queued completion of a submitted schema round"
+			);
+
+			for (int i = 0; i < queued.size(); i++) {
+				queued.get(i).run();
+			}
+			assertTrue(record.isCompletedSuccessfully(), "a submitted schema round must report its record visible");
+		}
+
+		/**
+		 * The pipeline stops while the round holds the claim, and the round's submission is then refused: the
+		 * deferred failure is replayed, so the record does not wait for a pipeline that will never run again.
+		 */
+		@Test
+		@DisplayName("should replay a deferred pipeline failure when the schema round is refused")
+		void shouldReplayADeferredPipelineFailureWhenTheSchemaRoundIsRefused() throws Exception {
+			final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
+			final CommitProgressRecord record = new CommitProgressRecord();
+			final CommitVersions versions = new CommitVersions(5L, 1);
+			registry.register(5L, record, versions);
+			preCompleteUpstreamStages(record, versions);
+			final CompletableFuture<Void> submission = new CompletableFuture<>();
+
+			registry.claimSchemaPublication(4L, 5L, submission, SYNCHRONOUS);
+			registry.failAllPendingAndLaterRegistrations("the transaction manager is being closed");
+			submission.completeExceptionally(new IllegalStateException("notification refused"));
+
+			final ExecutionException ex = assertThrows(
+				ExecutionException.class,
+				() -> record.onChangesVisible().toCompletableFuture().get(1, TimeUnit.SECONDS)
+			);
+			assertInstanceOf(TransactionException.class, ex.getCause());
+			assertTrue(ex.getCause().getMessage().contains("the transaction manager is being closed"));
+			assertEquals(0, registry.size());
+		}
+
+		/**
+		 * The round's submission is refused while the pipeline keeps running: the claim is released, so the failure
+		 * the round's own trunk task reports afterwards settles the record.
+		 */
+		@Test
+		@DisplayName("should release the claim of a refused schema round to the round's own failure handling")
+		void shouldReleaseTheClaimOfARefusedSchemaRound() throws Exception {
+			final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
+			final CommitProgressRecord record = new CommitProgressRecord();
+			final CommitVersions versions = new CommitVersions(5L, 1);
+			registry.register(5L, record, versions);
+			preCompleteUpstreamStages(record, versions);
+			final CompletableFuture<Void> submission = new CompletableFuture<>();
+			final IllegalStateException refusal = new IllegalStateException("notification refused");
+
+			registry.claimSchemaPublication(4L, 5L, submission, SYNCHRONOUS);
+			submission.completeExceptionally(refusal);
+			assertFalse(record.onChangesVisible().toCompletableFuture().isDone());
+			registry.failChangesVisible(5L, record, refusal);
+
+			final ExecutionException ex = assertThrows(
+				ExecutionException.class,
+				() -> record.onChangesVisible().toCompletableFuture().get(1, TimeUnit.SECONDS)
+			);
+			assertEquals(refusal, ex.getCause());
+		}
+	}
 }
