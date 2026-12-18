@@ -130,7 +130,7 @@ public final class MutationSupplier<T extends Mutation> extends AbstractMutation
 	 */
 	@Nullable
 	@Override
-	public T get() {
+	protected T readNext() {
 		final TransactionMutationWithLocation currentTransaction = this.transactionMutation;
 		if (currentTransaction == null) {
 			return null;
@@ -179,7 +179,7 @@ public final class MutationSupplier<T extends Mutation> extends AbstractMutation
 								}
 							}
 							if (mayEndGracefully) {
-								return null;
+								return endOfHistory();
 							}
 							// the current WAL ends without room for another transaction before the caller's
 							// requested version was reached, and there is no next file — the requested
@@ -211,7 +211,7 @@ public final class MutationSupplier<T extends Mutation> extends AbstractMutation
 						if (mayEndGracefully) {
 							// greedy/recovery read, or the caller's requested version has already been
 							// delivered — a truncated or not-yet-durable next record is a legitimate end
-							return null;
+							return endOfHistory();
 						}
 						// the next transaction on the way to the caller's requested version is not (yet)
 						// sufficiently on disk; ending the stream silently here would be indistinguishable
@@ -240,7 +240,7 @@ public final class MutationSupplier<T extends Mutation> extends AbstractMutation
 						//noinspection unchecked
 						return (T) this.transactionMutation;
 					} else {
-						return null;
+						return endOfHistory();
 					}
 				} catch (WriteAheadLogCorruptedException ex) {
 					// a cumulative-checksum mismatch is a hard corruption regardless of position — never swallow it
@@ -254,14 +254,14 @@ public final class MutationSupplier<T extends Mutation> extends AbstractMutation
 					// that named no version those are simply where the data stops making sense. So the graceful
 					// arm still wins wherever it applies, and only a caller still owed a version sees this.
 					if (mayEndGracefully && !missingNextWalFile) {
-						return null;
+						return endOfHistory();
 					}
 					throw ex;
 				} catch (Exception ex) {
 					if (mayEndGracefully) {
 						// everything the caller requested has been delivered (or we are reading greedily): a torn
 						// or not-yet-durable tail is a legitimate graceful end-of-stream
-						return null;
+						return endOfHistory();
 					}
 					// a transaction the caller explicitly requested could not be read — surface it loudly instead
 					// of reporting an exhausted stream that the caller would misread as "nothing left to process"
@@ -275,6 +275,18 @@ public final class MutationSupplier<T extends Mutation> extends AbstractMutation
 				}
 			}
 		}
+	}
+
+	/**
+	 * Ends the forward read for good. The transaction that follows the requested version may be loaded already, and
+	 * another call would take it for the one that has been delivered.
+	 *
+	 * @return `null` to signal exhaustion
+	 */
+	@Nullable
+	private T endOfHistory() {
+		this.transactionMutation = null;
+		return null;
 	}
 
 	/**

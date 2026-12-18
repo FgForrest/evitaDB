@@ -150,7 +150,7 @@ public final class ReverseMutationSupplier<T extends Mutation> extends AbstractM
 	 */
 	@Nullable
 	@Override
-	public T get() {
+	protected T readNext() {
 		final TransactionMutationWithLocation currentTransaction = this.transactionMutation;
 		if (currentTransaction == null) {
 			return null;
@@ -218,7 +218,7 @@ public final class ReverseMutationSupplier<T extends Mutation> extends AbstractM
 				this.mutationIndex = this.transactionMutation == null ?
 					0 : this.transactionMutation.getMutationCount();
 				// recursive tail-call to start delivering mutations from the previous transaction
-				return get();
+				return readNext();
 			}
 		}
 	}
