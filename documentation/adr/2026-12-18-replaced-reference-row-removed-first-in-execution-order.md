@@ -1,11 +1,11 @@
 ---
 title: A replaced reference row is removed before its replacement is inserted, in execution order only
 date: 2026-12-18
-updated: 2026-12-18 00:51
+updated: 2026-12-18 01:10
 status: accepted
 kind: fix
 issues: [2371]
-prs: []
+prs: [2373]
 areas:
   - evita_engine/src/main/java/io/evitadb/core/collection/LocalMutationExecutorCollector.java
   - evita_engine/src/main/java/io/evitadb/core/collection/ReferenceReplacementOrder.java
