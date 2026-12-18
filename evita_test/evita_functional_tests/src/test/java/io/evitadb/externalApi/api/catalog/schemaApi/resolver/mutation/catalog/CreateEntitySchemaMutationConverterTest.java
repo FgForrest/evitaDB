@@ -25,6 +25,7 @@ package io.evitadb.externalApi.api.catalog.schemaApi.resolver.mutation.catalog;
 
 import io.evitadb.api.requestResponse.schema.mutation.catalog.CreateEntitySchemaMutation;
 import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.exception.InvalidClassifierFormatException;
 import io.evitadb.externalApi.api.catalog.mutation.TestMutationResolvingExceptionFactory;
 import io.evitadb.externalApi.api.catalog.schemaApi.model.mutation.catalog.CreateEntitySchemaMutationDescriptor;
 import io.evitadb.externalApi.api.model.mutation.MutationDescriptor;
@@ -75,6 +76,19 @@ class CreateEntitySchemaMutationConverterTest {
 	void shouldNotResolveInputWhenMissingRequiredData() {
 		assertThrows(EvitaInvalidUsageException.class, () -> this.converter.convertFromInput(Map.of()));
 		assertThrows(EvitaInvalidUsageException.class, () -> this.converter.convertFromInput(null));
+	}
+
+	/** The constructor's refusal of a reserved collection name reaches the client as invalid input. */
+	@Test
+	void shouldRejectReservedNameAsInvalidInput() {
+		assertThrows(
+			InvalidClassifierFormatException.class,
+			() -> this.converter.convertFromInput(
+				map()
+					.e(CreateEntitySchemaMutationDescriptor.NAME.name(), "price")
+					.build()
+			)
+		);
 	}
 
 	@Test

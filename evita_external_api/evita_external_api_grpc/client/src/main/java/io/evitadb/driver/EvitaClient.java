@@ -176,7 +176,7 @@ import static java.util.Optional.ofNullable;
 @ThreadSafe
 @Slf4j
 public class EvitaClient implements EvitaContract {
-	static final Pattern ERROR_MESSAGE_PATTERN = Pattern.compile("(\\w+:\\w+:\\w+): (.*)");
+	static final Pattern ERROR_MESSAGE_PATTERN = Pattern.compile("(\\w+:\\w+:\\w+): (.*)", Pattern.DOTALL);
 	/**
 	 * Counter for naming threads created by the client executor.
 	 */

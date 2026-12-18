@@ -27,6 +27,7 @@ import io.evitadb.api.requestResponse.mutation.Mutation;
 import io.evitadb.api.requestResponse.schema.annotation.SerializableCreator;
 import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.dataType.data.ReflectionCachingBehaviour;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.externalApi.api.catalog.dataApi.resolver.mutation.ValueTypeMapper;
 import io.evitadb.externalApi.api.model.mutation.MutationConverterContext;
 import io.evitadb.externalApi.api.model.mutation.MutationDescriptor;
@@ -273,6 +274,11 @@ public abstract class MutationConverter<M extends Mutation> {
 		try {
 			return constructor.newInstance(instantiationArgs);
 		} catch (Exception e) {
+			// the mutation refusing its own arguments is invalid client input, not a failure of the conversion
+			if (e instanceof InvocationTargetException invocation &&
+				invocation.getCause() instanceof EvitaInvalidUsageException invalidUsage) {
+				throw invalidUsage;
+			}
 			throw new ExternalApiInternalError("Could not instantiate mutation `" + getMutationName() +"` with automatic conversion.", e);
 		}
 	}

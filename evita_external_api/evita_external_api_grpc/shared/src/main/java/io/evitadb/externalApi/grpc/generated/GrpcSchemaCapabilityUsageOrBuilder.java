@@ -75,8 +75,7 @@ public interface GrpcSchemaCapabilityUsageOrBuilder extends
 
   /**
    * <pre>
-   * What kind of schema element this row describes - the only thing telling an attribute apart from a sortable
-   * compound carrying the same name in the same container.
+   * Kind of schema element, distinguishing attributes, sortable compounds and associated data that share a name.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcSchemaElementKind elementKind = 2;</code>
@@ -85,8 +84,7 @@ public interface GrpcSchemaCapabilityUsageOrBuilder extends
   int getElementKindValue();
   /**
    * <pre>
-   * What kind of schema element this row describes - the only thing telling an attribute apart from a sortable
-   * compound carrying the same name in the same container.
+   * Kind of schema element, distinguishing attributes, sortable compounds and associated data that share a name.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcSchemaElementKind elementKind = 2;</code>
@@ -132,7 +130,7 @@ public interface GrpcSchemaCapabilityUsageOrBuilder extends
 
   /**
    * <pre>
-   * Name of the attribute or sortable compound itself.
+   * Name of the schema element.
    * </pre>
    *
    * <code>string elementName = 4;</code>
@@ -141,7 +139,7 @@ public interface GrpcSchemaCapabilityUsageOrBuilder extends
   java.lang.String getElementName();
   /**
    * <pre>
-   * Name of the attribute or sortable compound itself.
+   * Name of the schema element.
    * </pre>
    *
    * <code>string elementName = 4;</code>
@@ -210,6 +208,10 @@ public interface GrpcSchemaCapabilityUsageOrBuilder extends
    * "physical maintenance operations" - and `GrpcBrowsedIndex.updateCount` is where it is visible. Like the per-index
    * counters this measures work performed, including work a later rollback undoes, because the maintenance was paid
    * either way.
+   *
+   * For `SCHEMA_CAPABILITY_SEARCHABLE` a mutation counts when it changes the value the fulltext index holds for the
+   * field - its first value, a changed value, its removal, or an entity holding a value entering or leaving the
+   * scope. Writing the very value the entity already holds does not count.
    * </pre>
    *
    * <code>int64 updatedCount = 8;</code>

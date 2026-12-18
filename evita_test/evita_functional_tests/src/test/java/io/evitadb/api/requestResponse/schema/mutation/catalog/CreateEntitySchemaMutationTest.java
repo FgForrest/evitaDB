@@ -125,6 +125,17 @@ class CreateEntitySchemaMutationTest {
 				() -> new CreateEntitySchemaMutation("")
 			);
 		}
+
+		/** A name reserved by the catalog APIs is rejected before the mutation is applied to a schema. */
+		@SuppressWarnings("ResultOfObjectAllocationIgnored")
+		@Test
+		@DisplayName("should reject a collection name reserved by the catalog APIs")
+		void shouldRejectReservedNameInConstructor() {
+			assertThrows(
+				InvalidClassifierFormatException.class,
+				() -> new CreateEntitySchemaMutation("currency")
+			);
+		}
 	}
 
 	@Nested

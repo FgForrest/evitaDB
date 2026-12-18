@@ -32,8 +32,8 @@ package io.evitadb.externalApi.grpc.generated;
  * What kind of schema element one schema-capability usage row describes. Deliberately not split by owner - an entity
  * attribute and a reference attribute are the same kind of thing declared in two places, and
  * `GrpcSchemaCapabilityUsage.containerName` already says which place. What this separates is the things that would
- * otherwise be indistinguishable: an attribute and a sortable compound may carry the same name in the same container,
- * and a reference is both a container of elements and an element in its own right.
+ * otherwise be indistinguishable: an attribute, a sortable compound and associated data may share a name.
+ * A reference is both a container of elements and an element in its own right.
  * </pre>
  *
  * Protobuf enum {@code io.evitadb.externalApi.grpc.generated.GrpcSchemaElementKind}
@@ -84,6 +84,14 @@ public enum GrpcSchemaElementKind
    * <code>SCHEMA_ELEMENT_KIND_ENTITY = 4;</code>
    */
   SCHEMA_ELEMENT_KIND_ENTITY(4),
+  /**
+   * <pre>
+   * An associated data item declared directly on the entity.
+   * </pre>
+   *
+   * <code>SCHEMA_ELEMENT_KIND_ASSOCIATED_DATA = 5;</code>
+   */
+  SCHEMA_ELEMENT_KIND_ASSOCIATED_DATA(5),
   UNRECOGNIZED(-1),
   ;
 
@@ -131,6 +139,14 @@ public enum GrpcSchemaElementKind
    * <code>SCHEMA_ELEMENT_KIND_ENTITY = 4;</code>
    */
   public static final int SCHEMA_ELEMENT_KIND_ENTITY_VALUE = 4;
+  /**
+   * <pre>
+   * An associated data item declared directly on the entity.
+   * </pre>
+   *
+   * <code>SCHEMA_ELEMENT_KIND_ASSOCIATED_DATA = 5;</code>
+   */
+  public static final int SCHEMA_ELEMENT_KIND_ASSOCIATED_DATA_VALUE = 5;
 
 
   public final int getNumber() {
@@ -162,6 +178,7 @@ public enum GrpcSchemaElementKind
       case 2: return SCHEMA_ELEMENT_KIND_SORTABLE_COMPOUND;
       case 3: return SCHEMA_ELEMENT_KIND_REFERENCE;
       case 4: return SCHEMA_ELEMENT_KIND_ENTITY;
+      case 5: return SCHEMA_ELEMENT_KIND_ASSOCIATED_DATA;
       default: return null;
     }
   }

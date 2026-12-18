@@ -154,7 +154,7 @@ public final class GrpcEntitySchemaOuterClass {
       "ableAttributeCompoundsEntry\022\013\n\003key\030\001 \001(\t" +
       "\022Y\n\005value\030\002 \001(\0132J.io.evitadb.externalApi" +
       ".grpc.generated.GrpcSortableAttributeCom" +
-      "poundSchema:\0028\001\"\214\n\n\023GrpcAttributeSchema\022" +
+      "poundSchema:\0028\001\"\217\014\n\023GrpcAttributeSchema\022" +
       "\014\n\004name\030\001 \001(\t\022R\n\nschemaType\030\002 \001(\0162>.io.e" +
       "vitadb.externalApi.grpc.generated.GrpcAt" +
       "tributeSchemaType\0221\n\013description\030\003 \001(\0132\034" +
@@ -185,68 +185,87 @@ public final class GrpcEntitySchemaOuterClass {
       "rated.GrpcScopedAttributeFilterAccelerat" +
       "ors\022K\n\nnormalized\030\027 \003(\01327.io.evitadb.ext" +
       "ernalApi.grpc.generated.GrpcAnalysisStep" +
-      "J\004\010\005\020\006J\004\010\006\020\007J\004\010\007\020\010J\004\010\010\020\tR\006uniqueR\016unique" +
-      "GloballyR\nfilterableR\010sortable\"\331\003\n\030GrpcA" +
-      "ssociatedDataSchema\022\014\n\004name\030\001 \001(\t\0221\n\013des" +
-      "cription\030\002 \001(\0132\034.google.protobuf.StringV" +
-      "alue\0227\n\021deprecationNotice\030\003 \001(\0132\034.google" +
-      ".protobuf.StringValue\022f\n\004type\030\004 \001(\0162X.io" +
-      ".evitadb.externalApi.grpc.generated.Grpc" +
-      "EvitaAssociatedDataDataType.GrpcEvitaDat" +
-      "aType\022\021\n\tlocalized\030\005 \001(\010\022\020\n\010nullable\030\006 \001" +
-      "(\010\022K\n\013nameVariant\030\007 \003(\01326.io.evitadb.ext" +
-      "ernalApi.grpc.generated.GrpcNameVariant\022" +
-      "i\n\032conflictResolutionOverride\030\010 \001(\0162E.io" +
-      ".evitadb.externalApi.grpc.generated.Grpc" +
-      "ConflictResolutionOverride\"\344\021\n\023GrpcRefer" +
-      "enceSchema\022\014\n\004name\030\001 \001(\t\0221\n\013description\030" +
-      "\002 \001(\0132\034.google.protobuf.StringValue\0227\n\021d" +
-      "eprecationNotice\030\003 \001(\0132\034.google.protobuf" +
-      ".StringValue\022K\n\013cardinality\030\004 \001(\01626.io.e" +
-      "vitadb.externalApi.grpc.generated.GrpcCa" +
-      "rdinality\022\022\n\nentityType\030\005 \001(\t\022/\n\tgroupTy" +
-      "pe\030\007 \001(\0132\034.google.protobuf.StringValue\022^" +
-      "\n\nattributes\030\013 \003(\0132J.io.evitadb.external" +
-      "Api.grpc.generated.GrpcReferenceSchema.A" +
-      "ttributesEntry\022~\n\032sortableAttributeCompo" +
-      "unds\030\014 \003(\0132Z.io.evitadb.externalApi.grpc" +
-      ".generated.GrpcReferenceSchema.SortableA" +
-      "ttributeCompoundsEntry\022K\n\013nameVariant\030\r " +
-      "\003(\01326.io.evitadb.externalApi.grpc.genera" +
-      "ted.GrpcNameVariant\022U\n\025entityTypeNameVar" +
-      "iant\030\016 \003(\01326.io.evitadb.externalApi.grpc" +
-      ".generated.GrpcNameVariant\022T\n\024groupTypeN" +
-      "ameVariant\030\017 \003(\01326.io.evitadb.externalAp" +
-      "i.grpc.generated.GrpcNameVariant\022#\n\033refe" +
-      "rencedEntityTypeManaged\030\020 \001(\010\022\"\n\032referen" +
-      "cedGroupTypeManaged\030\021 \001(\010\022<\n\026reflectedRe" +
-      "ferenceName\030\022 \001(\0132\034.google.protobuf.Stri" +
-      "ngValue\022\034\n\024descriptionInherited\030\023 \001(\010\022\"\n" +
-      "\032deprecationNoticeInherited\030\024 \001(\010\022\034\n\024car" +
-      "dinalityInherited\030\025 \001(\010\022\030\n\020facetedInheri" +
-      "ted\030\026 \001(\010\022m\n\034attributeInheritanceBehavio" +
-      "r\030\027 \001(\0162G.io.evitadb.externalApi.grpc.ge" +
-      "nerated.GrpcAttributeInheritanceBehavior" +
-      "\022\"\n\032attributeInheritanceFilter\030\030 \003(\t\022\030\n\020" +
-      "indexedInherited\030\031 \001(\010\022O\n\017facetedInScope" +
-      "s\030\033 \003(\01626.io.evitadb.externalApi.grpc.ge" +
-      "nerated.GrpcEntityScope\022]\n\020scopedIndexTy" +
-      "pes\030\034 \003(\0132C.io.evitadb.externalApi.grpc." +
-      "generated.GrpcScopedReferenceIndexType\022l" +
-      "\n\027scopedIndexedComponents\030\035 \003(\0132K.io.evi" +
-      "tadb.externalApi.grpc.generated.GrpcScop" +
-      "edReferenceIndexedComponents\022\"\n\032indexedC" +
-      "omponentsInherited\030\036 \001(\010\022[\n\020facetedParti" +
-      "ally\030\037 \003(\0132A.io.evitadb.externalApi.grpc" +
-      ".generated.GrpcScopedFacetedPartially\022[\n" +
-      "\010bucketed\030  \003(\0132I.io.evitadb.externalApi" +
-      ".grpc.generated.GrpcScopedHistogramIndex" +
-      "Definition\022]\n\021bucketedPartially\030! \003(\0132B." +
+      "\022R\n\022searchableInScopes\030\030 \003(\01626.io.evitad" +
+      "b.externalApi.grpc.generated.GrpcEntityS" +
+      "cope\022.\n\010analyzer\030\031 \001(\0132\034.google.protobuf" +
+      ".StringValue\0220\n\013lengthPivot\030\032 \001(\0132\033.goog" +
+      "le.protobuf.Int32Value\022K\n\014searchWeight\030\033" +
+      " \001(\01325.io.evitadb.externalApi.grpc.gener" +
+      "ated.GrpcBigDecimalJ\004\010\005\020\006J\004\010\006\020\007J\004\010\007\020\010J\004\010" +
+      "\010\020\tR\006uniqueR\016uniqueGloballyR\nfilterableR" +
+      "\010sortable\"\222\006\n\030GrpcAssociatedDataSchema\022\014" +
+      "\n\004name\030\001 \001(\t\0221\n\013description\030\002 \001(\0132\034.goog" +
+      "le.protobuf.StringValue\0227\n\021deprecationNo" +
+      "tice\030\003 \001(\0132\034.google.protobuf.StringValue" +
+      "\022f\n\004type\030\004 \001(\0162X.io.evitadb.externalApi." +
+      "grpc.generated.GrpcEvitaAssociatedDataDa" +
+      "taType.GrpcEvitaDataType\022\021\n\tlocalized\030\005 " +
+      "\001(\010\022\020\n\010nullable\030\006 \001(\010\022K\n\013nameVariant\030\007 \003" +
+      "(\01326.io.evitadb.externalApi.grpc.generat" +
+      "ed.GrpcNameVariant\022i\n\032conflictResolution" +
+      "Override\030\010 \001(\0162E.io.evitadb.externalApi." +
+      "grpc.generated.GrpcConflictResolutionOve" +
+      "rride\022R\n\022searchableInScopes\030\t \003(\01626.io.e" +
+      "vitadb.externalApi.grpc.generated.GrpcEn" +
+      "tityScope\022.\n\010analyzer\030\n \001(\0132\034.google.pro" +
+      "tobuf.StringValue\0220\n\013lengthPivot\030\013 \001(\0132\033" +
+      ".google.protobuf.Int32Value\022K\n\014searchWei" +
+      "ght\030\014 \001(\01325.io.evitadb.externalApi.grpc." +
+      "generated.GrpcBigDecimal\0224\n\016textExpressi" +
+      "on\030\r \001(\0132\034.google.protobuf.StringValue\"\240" +
+      "\023\n\023GrpcReferenceSchema\022\014\n\004name\030\001 \001(\t\0221\n\013" +
+      "description\030\002 \001(\0132\034.google.protobuf.Stri" +
+      "ngValue\0227\n\021deprecationNotice\030\003 \001(\0132\034.goo" +
+      "gle.protobuf.StringValue\022K\n\013cardinality\030" +
+      "\004 \001(\01626.io.evitadb.externalApi.grpc.gene" +
+      "rated.GrpcCardinality\022\022\n\nentityType\030\005 \001(" +
+      "\t\022/\n\tgroupType\030\007 \001(\0132\034.google.protobuf.S" +
+      "tringValue\022^\n\nattributes\030\013 \003(\0132J.io.evit" +
+      "adb.externalApi.grpc.generated.GrpcRefer" +
+      "enceSchema.AttributesEntry\022~\n\032sortableAt" +
+      "tributeCompounds\030\014 \003(\0132Z.io.evitadb.exte" +
+      "rnalApi.grpc.generated.GrpcReferenceSche" +
+      "ma.SortableAttributeCompoundsEntry\022K\n\013na" +
+      "meVariant\030\r \003(\01326.io.evitadb.externalApi" +
+      ".grpc.generated.GrpcNameVariant\022U\n\025entit" +
+      "yTypeNameVariant\030\016 \003(\01326.io.evitadb.exte" +
+      "rnalApi.grpc.generated.GrpcNameVariant\022T" +
+      "\n\024groupTypeNameVariant\030\017 \003(\01326.io.evitad" +
+      "b.externalApi.grpc.generated.GrpcNameVar" +
+      "iant\022#\n\033referencedEntityTypeManaged\030\020 \001(" +
+      "\010\022\"\n\032referencedGroupTypeManaged\030\021 \001(\010\022<\n" +
+      "\026reflectedReferenceName\030\022 \001(\0132\034.google.p" +
+      "rotobuf.StringValue\022\034\n\024descriptionInheri" +
+      "ted\030\023 \001(\010\022\"\n\032deprecationNoticeInherited\030" +
+      "\024 \001(\010\022\034\n\024cardinalityInherited\030\025 \001(\010\022\030\n\020f" +
+      "acetedInherited\030\026 \001(\010\022m\n\034attributeInheri" +
+      "tanceBehavior\030\027 \001(\0162G.io.evitadb.externa" +
+      "lApi.grpc.generated.GrpcAttributeInherit" +
+      "anceBehavior\022\"\n\032attributeInheritanceFilt" +
+      "er\030\030 \003(\t\022\030\n\020indexedInherited\030\031 \001(\010\022O\n\017fa" +
+      "cetedInScopes\030\033 \003(\01626.io.evitadb.externa" +
+      "lApi.grpc.generated.GrpcEntityScope\022]\n\020s" +
+      "copedIndexTypes\030\034 \003(\0132C.io.evitadb.exter" +
+      "nalApi.grpc.generated.GrpcScopedReferenc" +
+      "eIndexType\022l\n\027scopedIndexedComponents\030\035 " +
+      "\003(\0132K.io.evitadb.externalApi.grpc.genera" +
+      "ted.GrpcScopedReferenceIndexedComponents" +
+      "\022\"\n\032indexedComponentsInherited\030\036 \001(\010\022[\n\020" +
+      "facetedPartially\030\037 \003(\0132A.io.evitadb.exte" +
+      "rnalApi.grpc.generated.GrpcScopedFaceted" +
+      "Partially\022[\n\010bucketed\030  \003(\0132I.io.evitadb" +
+      ".externalApi.grpc.generated.GrpcScopedHi" +
+      "stogramIndexDefinition\022]\n\021bucketedPartia" +
+      "lly\030! \003(\0132B.io.evitadb.externalApi.grpc." +
+      "generated.GrpcScopedBucketedPartially\022i\n" +
+      "\032conflictResolutionOverride\030\" \001(\0162E.io.e" +
+      "vitadb.externalApi.grpc.generated.GrpcCo" +
+      "nflictResolutionOverride\022b\n\031searchableTh" +
+      "roughInScopes\030# \001(\0132?.io.evitadb.externa" +
+      "lApi.grpc.generated.GrpcReferenceSearchM" +
+      "odes\022V\n\027searchableThroughWeight\030$ \001(\01325." +
       "io.evitadb.externalApi.grpc.generated.Gr" +
-      "pcScopedBucketedPartially\022i\n\032conflictRes" +
-      "olutionOverride\030\" \001(\0162E.io.evitadb.exter" +
-      "nalApi.grpc.generated.GrpcConflictResolu" +
-      "tionOverride\032m\n\017AttributesEntry\022\013\n\003key\030\001" +
+      "pcBigDecimal\032m\n\017AttributesEntry\022\013\n\003key\030\001" +
       " \001(\t\022I\n\005value\030\002 \001(\0132:.io.evitadb.externa" +
       "lApi.grpc.generated.GrpcAttributeSchema:" +
       "\0028\001\032\215\001\n\037SortableAttributeCompoundsEntry\022" +
@@ -315,19 +334,19 @@ public final class GrpcEntitySchemaOuterClass {
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcAttributeSchema_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcAttributeSchema_descriptor,
-        new java.lang.String[] { "Name", "SchemaType", "Description", "DeprecationNotice", "Localized", "Nullable", "Representative", "Type", "DefaultValue", "IndexedDecimalPlaces", "NameVariant", "Inherited", "UniqueInScopes", "UniqueGloballyInScopes", "FilterableInScopes", "SortableInScopes", "ConflictResolutionOverride", "Accelerated", "Normalized", });
+        new java.lang.String[] { "Name", "SchemaType", "Description", "DeprecationNotice", "Localized", "Nullable", "Representative", "Type", "DefaultValue", "IndexedDecimalPlaces", "NameVariant", "Inherited", "UniqueInScopes", "UniqueGloballyInScopes", "FilterableInScopes", "SortableInScopes", "ConflictResolutionOverride", "Accelerated", "Normalized", "SearchableInScopes", "Analyzer", "LengthPivot", "SearchWeight", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcAssociatedDataSchema_descriptor =
       getDescriptor().getMessageTypes().get(2);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcAssociatedDataSchema_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcAssociatedDataSchema_descriptor,
-        new java.lang.String[] { "Name", "Description", "DeprecationNotice", "Type", "Localized", "Nullable", "NameVariant", "ConflictResolutionOverride", });
+        new java.lang.String[] { "Name", "Description", "DeprecationNotice", "Type", "Localized", "Nullable", "NameVariant", "ConflictResolutionOverride", "SearchableInScopes", "Analyzer", "LengthPivot", "SearchWeight", "TextExpression", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcReferenceSchema_descriptor =
       getDescriptor().getMessageTypes().get(3);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcReferenceSchema_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcReferenceSchema_descriptor,
-        new java.lang.String[] { "Name", "Description", "DeprecationNotice", "Cardinality", "EntityType", "GroupType", "Attributes", "SortableAttributeCompounds", "NameVariant", "EntityTypeNameVariant", "GroupTypeNameVariant", "ReferencedEntityTypeManaged", "ReferencedGroupTypeManaged", "ReflectedReferenceName", "DescriptionInherited", "DeprecationNoticeInherited", "CardinalityInherited", "FacetedInherited", "AttributeInheritanceBehavior", "AttributeInheritanceFilter", "IndexedInherited", "FacetedInScopes", "ScopedIndexTypes", "ScopedIndexedComponents", "IndexedComponentsInherited", "FacetedPartially", "Bucketed", "BucketedPartially", "ConflictResolutionOverride", });
+        new java.lang.String[] { "Name", "Description", "DeprecationNotice", "Cardinality", "EntityType", "GroupType", "Attributes", "SortableAttributeCompounds", "NameVariant", "EntityTypeNameVariant", "GroupTypeNameVariant", "ReferencedEntityTypeManaged", "ReferencedGroupTypeManaged", "ReflectedReferenceName", "DescriptionInherited", "DeprecationNoticeInherited", "CardinalityInherited", "FacetedInherited", "AttributeInheritanceBehavior", "AttributeInheritanceFilter", "IndexedInherited", "FacetedInScopes", "ScopedIndexTypes", "ScopedIndexedComponents", "IndexedComponentsInherited", "FacetedPartially", "Bucketed", "BucketedPartially", "ConflictResolutionOverride", "SearchableThroughInScopes", "SearchableThroughWeight", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcReferenceSchema_AttributesEntry_descriptor =
       internal_static_io_evitadb_externalApi_grpc_generated_GrpcReferenceSchema_descriptor.getNestedTypes().get(0);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcReferenceSchema_AttributesEntry_fieldAccessorTable = new

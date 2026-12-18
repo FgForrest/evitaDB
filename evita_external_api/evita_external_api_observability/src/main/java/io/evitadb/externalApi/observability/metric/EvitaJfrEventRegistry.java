@@ -33,6 +33,7 @@ import io.evitadb.core.metric.event.cdc.ChangeCatalogCaptureStatisticsPerEntityT
 import io.evitadb.core.metric.event.query.EntityEnrichEvent;
 import io.evitadb.core.metric.event.query.EntityFetchEvent;
 import io.evitadb.core.metric.event.query.FinishedEvent;
+import io.evitadb.core.metric.event.query.TextMatchClassifiedEvent;
 import io.evitadb.core.metric.event.session.ClosedEvent;
 import io.evitadb.core.metric.event.session.KilledEvent;
 import io.evitadb.core.metric.event.session.OpenedEvent;
@@ -133,6 +134,7 @@ public class EvitaJfrEventRegistry {
 
 		// query events
 		FinishedEvent.class,
+		TextMatchClassifiedEvent.class,
 		EntityFetchEvent.class,
 		EntityEnrichEvent.class,
 

@@ -90,8 +90,7 @@ public class RequireConstraintSchemaBuilder extends GraphQLConstraintSchemaBuild
 	protected RequireConstraintSchemaBuilder(@Nonnull GraphQLConstraintSchemaBuildingContext sharedContext,
 	                                         @Nonnull Map<ConstraintType, AtomicReference<? extends ConstraintSchemaBuilder<GraphQLConstraintSchemaBuildingContext, GraphQLInputType, GraphQLInputObjectType, GraphQLInputObjectField>>> additionalBuilders,
 	                                         @Nonnull Set<Class<? extends Constraint<?>>> allowedConstraints) {
-		super(
-			sharedContext, additionalBuilders, allowedConstraints, Set.of());
+		super(sharedContext, additionalBuilders, allowedConstraints, Set.of());
 	}
 
 	/**

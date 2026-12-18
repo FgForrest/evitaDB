@@ -23,11 +23,14 @@
 
 package io.evitadb.index.bitmap;
 
+import net.openhft.hashing.LongHashFunction;
+
 import javax.annotation.Nonnull;
 import java.io.Serializable;
 import java.util.PrimitiveIterator.OfInt;
 import java.util.Spliterator;
 import java.util.Spliterators;
+import java.util.function.IntConsumer;
 import java.util.stream.IntStream;
 import java.util.stream.StreamSupport;
 
@@ -143,6 +146,40 @@ public interface Bitmap extends Iterable<Integer>, Serializable {
 	 * @return the owned heap footprint in bytes, including alignment padding
 	 */
 	long getHeapSizeInBytes();
+
+	/**
+	 * Returns hash of the record ids this bitmap holds, computed with the passed `hashFunction`.
+	 *
+	 * The hash identifies the bitmap by its **contents**: two bitmaps holding the same record ids answer with
+	 * the same value regardless of their identity, class or internal representation. Fulltext lifting uses it
+	 * to describe postings provenance. Formula cache keys use detached identities.
+	 *
+	 * The default implementation materializes the whole record id array and is therefore `O(size)`. An
+	 * implementation that is handed out repeatedly — an index memo answering the same query over and over — should
+	 * memoize the result instead of paying the walk per caller; {@link BaseBitmap} does.
+	 *
+	 * @param hashFunction hash function to compute the value with
+	 * @return hash of the record ids stored in this bitmap
+	 */
+	default long getContentHash(@Nonnull LongHashFunction hashFunction) {
+		return hashFunction.hashInts(getArray());
+	}
+
+	/**
+	 * Hashes the record ids and reports the number of postings read when the hash is computed. Implementations
+	 * that memoize the hash omit the callback on a memo hit.
+	 * @param hashFunction function used to hash the record ids
+	 * @param postingsRead receives the number of ids read for hashing
+	 * @return the same hash as the ordinary content hash
+	 */
+	default long getContentHashWithReadCount(
+		@Nonnull LongHashFunction hashFunction, @Nonnull IntConsumer postingsRead
+	) {
+		final int[] records = getArray();
+		final long hash = hashFunction.hashInts(records);
+		postingsRead.accept(records.length);
+		return hash;
+	}
 
 	/**
 	 * Produces iterator over all record ids.

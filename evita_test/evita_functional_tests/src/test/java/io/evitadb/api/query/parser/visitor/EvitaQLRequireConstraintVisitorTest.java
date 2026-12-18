@@ -61,6 +61,7 @@ import static io.evitadb.api.query.require.FacetStatisticsDepth.COUNTS;
 import static io.evitadb.api.query.require.FacetStatisticsDepth.IMPACT;
 import static io.evitadb.api.query.require.QueryPriceMode.WITH_TAX;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -4948,6 +4949,118 @@ class EvitaQLRequireConstraintVisitorTest {
 	void shouldParseQueryTelemetryPlanConstraint() {
 		assertEquals(plan(), parseRequireConstraint("plan()"));
 		assertEquals(plan(), parseRequireConstraint("plan ( )"));
+	}
+
+	/** Exercises the text-ranking leaf and its use as a telemetry part. */
+	@Nested
+	@DisplayName("Text-ranking telemetry")
+	@Tag(FULLTEXT)
+	class TextRankingTelemetry {
+
+		/** Parses signed keys, duplicates, empty arguments, and scalar or list bindings. */
+		@Test
+		@Tag(FULLTEXT)
+		void shouldParseExplainedPrimaryKeys() {
+			assertEquals(explainMissingPrimaryKeys(), parseRequireConstraint("explainMissingPrimaryKeys()"));
+			assertEquals(explainMissingPrimaryKeys(-5), parseRequireConstraint("explainMissingPrimaryKeys(?)", -5));
+			final RequireConstraint expected = explainMissingPrimaryKeys(2, -5, 0, 2);
+			assertEquals(expected, parseRequireConstraint("explainMissingPrimaryKeys(?)", new int[]{2, -5, 0, 2}));
+			assertEquals(expected, parseRequireConstraintUnsafe("explainMissingPrimaryKeys(2,-5,0,2)"));
+			assertEquals(
+				queryTelemetry(plan(), explainMissingPrimaryKeys(2, -5, 0, 2)),
+				parseRequireConstraintUnsafe("queryTelemetry(plan(),explainMissingPrimaryKeys(2,-5,0,2))")
+			);
+			assertEquals(
+				queryTelemetry(), parseRequireConstraint("queryTelemetry(explainMissingPrimaryKeys(?))", (Object) null)
+			);
+		}
+
+		/** Rejects non-integer keys, overflow and repeated explanation parts. */
+		@ParameterizedTest
+		@ValueSource(strings = {
+			"explainMissingPrimaryKeys('x')",
+			"explainMissingPrimaryKeys(2147483648)",
+			"queryTelemetry(explainMissingPrimaryKeys(1),explainMissingPrimaryKeys(2))"
+		})
+		@Tag(FULLTEXT)
+		void shouldRejectInvalidExplainedPrimaryKeys(@Nonnull String constraint) {
+			assertThrows(EvitaSyntaxException.class, () -> parseRequireConstraintUnsafe(constraint));
+		}
+
+		/** The parser accepts both a standalone leaf and a direct child in a profile. */
+		@Test
+		@DisplayName("Parses ranking alone and alongside other telemetry parts")
+		void shouldParseTextRankingWhenSyntaxIsValid() {
+			assertEquals(textRanking(), parseRequireConstraint("textRanking()"));
+			assertEquals(textRanking(), parseRequireConstraint("textRanking ( )"));
+			assertEquals(queryTelemetry(textRanking()), parseRequireConstraint("queryTelemetry(textRanking())"));
+			assertEquals(
+				Query.query(collection("product"), require(textRanking())),
+				DefaultQueryParser.getInstance().parseQuery("query(collection(?),require(textRanking()))", "product")
+			);
+			assertEquals(
+				queryTelemetry(plan(), textMatching(expandedTerms(5)), textRanking()),
+				parseRequireConstraintUnsafe("queryTelemetry(plan(),textMatching(expandedTerms(5)),textRanking())")
+			);
+		}
+	}
+
+	/** Exercises the text-matching request syntax and child validation. */
+	@Nested
+	@DisplayName("Text-matching telemetry")
+	@Tag(FULLTEXT)
+	class TextMatchingTelemetry {
+
+		/** The EvitaQL spellings work both inside the telemetry and as standalone constraints. */
+		@Test
+		@DisplayName("Parses bare and limited text-matching requests")
+		void shouldParseTextMatchingWhenSyntaxIsValid() {
+			assertEquals(textMatching(), parseRequireConstraint("textMatching()"));
+			assertEquals(textMatching(), parseRequireConstraint("textMatching ( )"));
+			assertEquals(expandedTerms(5), parseRequireConstraintUnsafe("expandedTerms(5)"));
+			assertEquals(
+				textMatching(expandedTerms(5)), parseRequireConstraintUnsafe("textMatching(expandedTerms(5))")
+			);
+			assertEquals(
+				queryTelemetry(plan(), textMatching(expandedTerms(5))),
+				parseRequireConstraintUnsafe("queryTelemetry(plan(),textMatching(expandedTerms(5)))")
+			);
+		}
+
+		/** Safe mode accepts both styles of bound limit parameters. */
+		@Test
+		@DisplayName("Reads positional and named parameters for the limit")
+		void shouldParseExpandedTermsWhenLimitIsBound() {
+			final RequireConstraint expected = textMatching(expandedTerms(5));
+			assertEquals(expected, parseRequireConstraint("textMatching(expandedTerms(?))", 5));
+			assertEquals(expected,
+				parseRequireConstraint("textMatching(expandedTerms(@limit))", Map.of("limit", 5)));
+		}
+
+		/** The nullable factory omits the option when the literal supplies no value. */
+		@Test
+		@DisplayName("Treats a null limit as an omitted listing option")
+		void shouldOmitExpandedTermsWhenLimitIsNull() {
+			assertEquals(textMatching(), parseRequireConstraintUnsafe("textMatching(expandedTerms(null))"));
+		}
+
+		/**
+		 * Placement, multiplicity and integer validation reject malformed requests.
+		 *
+		 * @param input the malformed EvitaQL requirement to parse
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = {
+			"queryTelemetry(expandedTerms(5))", "textMatching(plan())",
+			"textMatching(expandedTerms(1),expandedTerms(2))", "queryTelemetry(textMatching(),textMatching())",
+			"expandedTerms(-1)", "expandedTerms(3000000000)", "expandedTerms('a')", "expandedTerms()", "textMatching",
+			"textRanking(plan())", "textRanking(1)", "textRanking('a')", "textRanking",
+			"queryTelemetry(textRanking(),textRanking())", "textMatching(textRanking())"
+		})
+		@DisplayName("Rejects malformed text-matching and ranking requests")
+		void shouldRejectSyntaxWhenPlacementOrArgumentsAreInvalid(@Nonnull String input) {
+			assertThrows(EvitaSyntaxException.class, () -> parseRequireConstraintUnsafe(input));
+		}
 	}
 
 	@Test

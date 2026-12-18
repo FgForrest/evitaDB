@@ -1385,7 +1385,6 @@ public final class EntityCollection implements
 			if (updatedSchema.version() > originalSchema.version()) {
 				exchangeSchema(originalSchema, updatedSchema, true);
 			} else {
-				this.catalog.getAnalysisStepRegistry().validateNormalizationDescriptions(updatedSchema);
 				final AttributeNormalizationPolicy originalPolicy = getNormalizationPolicy();
 				final AttributeNormalizationPolicy reconciled = reconcileNormalization(originalSchema, updatedSchema);
 				try {
@@ -1746,6 +1745,7 @@ public final class EntityCollection implements
 	 * @param updatedSchema the schema to install and store
 	 */
 	public void exchangeAndStoreSchema(@Nonnull EntitySchema originalSchema, @Nonnull EntitySchema updatedSchema) {
+		this.catalog.getAnalysisStepRegistry().validateNormalizationDescriptions(updatedSchema);
 		exchangeSchema(originalSchema, updatedSchema, true);
 		this.dataStoreBuffer.update(this.catalog.getVersion(), new EntitySchemaStoragePart(updatedSchema));
 	}
@@ -1763,6 +1763,7 @@ public final class EntityCollection implements
 			Map.of()
 		);
 		if (boundSchema != originalSchema) {
+			this.catalog.getAnalysisStepRegistry().validateNormalizationDescriptions(boundSchema);
 			exchangeSchema(originalSchema, boundSchema, false);
 		}
 	}
@@ -3597,12 +3598,15 @@ public final class EntityCollection implements
 	 *
 	 * Schema mutations reconcile the built-with normalization policy against the updated schema and adopt it once
 	 * the exchange has won; startup binding of reflected references restores declarations and keeps the current
-	 * policy. Hierarchy enablement rebuilds the global index's roots after the provider validation, policy
-	 * reconciliation and version check, and before the exchange.
+	 * policy. Hierarchy enablement rebuilds the existing global index's roots after the provider validation, the
+	 * policy reconciliation and the version check, and before the exchange.
 	 *
-	 * If installation fails, the original schema and policy are restored while the candidate is still current.
-	 * An open transaction discards the rebuilt roots on rollback. Outside a transaction this method removes the
-	 * rebuilt roots and marks the catalog unpublishable if cleanup fails.
+	 * A failure from the exchange onward puts back the original schema, and the original policy with it, only while
+	 * the candidate is still the current schema. The rebuilt roots are removed again only when no transaction is
+	 * open, because the rollback of an open transaction discards them; when the roots are removed, any failure while
+	 * cleaning up marks the catalog unpublishable. A failure of the rebuild itself is not undone here: the schema
+	 * stays unchanged, and the index may be left cleared or partly seeded until the next enablement rebuilds it from
+	 * the current keys.
 	 *
 	 * @param originalSchema     the original schema to be exchanged
 	 * @param updatedSchema      the updated schema to replace the original
@@ -3612,7 +3616,6 @@ public final class EntityCollection implements
 	private void exchangeSchema(
 		@Nonnull EntitySchema originalSchema, @Nonnull EntitySchema updatedSchema, boolean adoptNormalization
 	) {
-		this.catalog.getAnalysisStepRegistry().validateNormalizationDescriptions(updatedSchema);
 		final AttributeNormalizationPolicy originalPolicy = getNormalizationPolicy();
 		final AttributeNormalizationPolicy reconciled = adoptNormalization ?
 			reconcileNormalization(originalSchema, updatedSchema) : originalPolicy;
@@ -3624,6 +3627,8 @@ public final class EntityCollection implements
 		final EntitySchemaDecorator candidate = new EntitySchemaDecorator(
 			() -> this.catalog.getSchema(), updatedSchema
 		);
+
+		/* TOBEDONE #409 JNO - this should be diverted to separate class and handle all necessary DDL operations */
 		final GlobalEntityIndex hierarchyIndex = !originalSchema.isWithHierarchy() && updatedSchema.isWithHierarchy() ?
 			getGlobalIndexIfExists().orElse(null) : null;
 		final Bitmap rootNodes = hierarchyIndex == null ? EmptyBitmap.INSTANCE : hierarchyIndex.getAllPrimaryKeys();
@@ -3647,6 +3652,7 @@ public final class EntityCollection implements
 			final boolean undoHierarchy = hierarchyIndex != null && !Transaction.isTransactionAvailable();
 			try {
 				if (undoHierarchy) {
+					// The rebuild may have cleared stale placements. The next enablement rebuilds from current keys.
 					rootNodes.forEach(hierarchyIndex::removeNode);
 				}
 				if (candidateRestored) {
@@ -4532,6 +4538,7 @@ public final class EntityCollection implements
 			// their counters belong to the catalog rather than to whichever collection happened to write one
 			this.catalog.getUsageRegistry(),
 			this.catalog.getFulltextAnalyzerRegistry(),
+			() -> this.catalog.getSchema(),
 			getAttributeNormalizationResolver(),
 			this.catalog.isUsageStatisticsTracked(),
 			localMutationExecutorCollector.getMissingHistogramValueBehavior(),

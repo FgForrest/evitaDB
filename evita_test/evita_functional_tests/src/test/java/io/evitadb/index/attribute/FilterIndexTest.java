@@ -26,6 +26,8 @@ package io.evitadb.index.attribute;
 import io.evitadb.index.analysis.AttributeNormalizationResolver;
 import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;
+import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
+import io.evitadb.api.requestResponse.schema.FulltextAnalyzerSchemaContract;
 import io.evitadb.api.requestResponse.schema.dto.EntityAttributeSchema;
 import io.evitadb.comparator.LocalizedStringComparator;
 import io.evitadb.dataType.Scope;
@@ -760,7 +762,10 @@ class FilterIndexTest {
 			};
 			final EntityAttributeSchema schema = EntityAttributeSchema._internalBuild(
 				"memo", null, null, null, new Scope[]{Scope.LIVE, Scope.ARCHIVED}, null, null, null,
-				false, false, false, String.class, null, 0, ConflictResolutionOverride.INHERITED, null);
+				false, false, false, String.class, null, 0, ConflictResolutionOverride.INHERITED, null,
+				FulltextAnalyzerSchemaContract.TEXT, AttributeSchemaContract.DEFAULT_LENGTH_PIVOT,
+				AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT
+			);
 			final Formula[] formulas = new Formula[indexes.length];
 			for (int i = 0; i < indexes.length; i++) {
 				indexes[i].insertFilterAttribute(null, schema, Set.of(), null, "A", 1, false);

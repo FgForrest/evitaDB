@@ -52,6 +52,7 @@ import java.util.UUID;
 import static graphql.schema.GraphQLList.list;
 import static graphql.schema.GraphQLNonNull.nonNull;
 import static graphql.schema.GraphQLTypeReference.typeRef;
+import static io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.PublishedEnumNames.publishedEnumName;
 import static io.evitadb.externalApi.graphql.api.dataType.GraphQLScalars.*;
 import static io.evitadb.utils.CollectionUtils.createHashMap;
 
@@ -185,7 +186,7 @@ public class DataTypesConverter {
         //noinspection unchecked
         final Class<? extends Enum<?>> componentType = (Class<? extends Enum<?>>) (javaEnumType.isArray() ? javaEnumType.getComponentType() : javaEnumType);
 
-        final String enumName = componentType.getSimpleName();
+		final String enumName = publishedEnumName(componentType);
 
         final GraphQLEnumType graphQLEnumType = buildGraphQLEnumType(enumName, componentType);
 
@@ -212,7 +213,7 @@ public class DataTypesConverter {
         //noinspection unchecked
         final Class<? extends Enum<?>> componentType = (Class<? extends Enum<?>>) replacementComponentType;
 
-        final String enumName = componentType.getSimpleName();
+		final String enumName = publishedEnumName(componentType);
 
         final GraphQLEnumType graphQLEnumType = buildGraphQLEnumType(enumName, componentType);
 

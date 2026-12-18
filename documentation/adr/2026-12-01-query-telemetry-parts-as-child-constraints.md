@@ -1,7 +1,7 @@
 ---
 title: Ask for the parts of a query profile with child constraints of queryTelemetry, not with an enumerated level
 date: 2026-12-01
-updated: 2026-12-14 19:30
+updated: 2026-12-17 12:10
 status: accepted
 kind: feature
 issues: [2135]
@@ -9,7 +9,10 @@ prs: [2136, 2157]
 areas: [evita_query/api/query/require, evita_query/api/query/descriptor, evita_store/evita_store_server/store/query, evita_external_api/evita_external_api_core, evita_external_api/evita_external_api_rest, evita_external_api/evita_external_api_grpc, evita_external_api/evita_external_api_graphql]
 supersedes: [2026-08-04-query-telemetry-actionable-profile]
 superseded-by: []
-relates: [2026-12-14-versioned-traffic-recording-format]
+relates: [
+  2026-12-14-versioned-traffic-recording-format,
+  2026-08-24-fulltext-search-lucene-vs-inhouse,
+]
 ---
 
 # Ask for the parts of a query profile with child constraints of queryTelemetry, not with an enumerated level
@@ -175,6 +178,8 @@ The classes that pin the decision:
 
 ## Related work
 
+- The fulltext decision records the text-matching, ranking and entity telemetry users of this API.
+  [Fulltext search in evitaDB](2026-08-24-fulltext-search-lucene-vs-inhouse/README.md)
 - [`2026-08-04-query-telemetry-actionable-profile`](2026-08-04-query-telemetry-actionable-profile.md) — introduced
   the formula plan and the level this record replaces; everything else in it still stands.
 

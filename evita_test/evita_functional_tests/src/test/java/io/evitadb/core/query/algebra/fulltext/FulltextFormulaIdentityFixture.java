@@ -23,9 +23,11 @@
 
 package io.evitadb.core.query.algebra.fulltext;
 
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
 import io.evitadb.index.bPlusTree.ImpactView;
 import io.evitadb.index.bitmap.ArrayBitmap;
+import io.evitadb.index.fulltext.FulltextScoringPolicy;
 import io.evitadb.test.identity.ClonePath;
 import io.evitadb.test.identity.ConstructionMode;
 import io.evitadb.test.identity.IdentityFixture;
@@ -43,8 +45,9 @@ public class FulltextFormulaIdentityFixture implements IdentityFixture<FulltextF
 	public Map<String, ConstructionMode<FulltextFormula>> modes() {
 		return Map.of("expanded tokens", new ConstructionMode<>(null, Map.of(),
 			Map.of("scoring inputs", () -> new FulltextFormula(new ExpandedTerm[][]{{
-				new ExpandedTerm(1, "term", new ArrayBitmap(2), ImpactView.of(new byte[]{1}), 0)
-			}})), Map.of(),
+				new ExpandedTerm(1, "term", new ArrayBitmap(2), ImpactView.of(new byte[]{1}),
+				0, FulltextTermExactness.EXACT, 0, 1f)
+			}}, null, new FulltextScoringPolicy(Map.of(), Map.of()), Map.of(), null)), Map.of(),
 			Map.of("inner formulas", new ClonePath<>(FulltextFormula::getCloneWithInnerFormulas, REJECTED)),
 			Set.of(), Set.of(), Set.of()));
 	}

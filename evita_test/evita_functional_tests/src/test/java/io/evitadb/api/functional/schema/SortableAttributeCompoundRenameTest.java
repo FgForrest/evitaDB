@@ -68,6 +68,8 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import static io.evitadb.api.functional.schema.AttributeRenameTest.captureWarnings;
+import static io.evitadb.api.functional.schema.CatalogUnpublishableBarrierAssertions.activateWithConflictRetry;
+import static io.evitadb.api.functional.schema.CatalogUnpublishableBarrierAssertions.assertRefusalRaisesTheBarrier;
 import static io.evitadb.api.functional.schema.SortableAttributeCompoundNameClashTest.compoundClash;
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.attributeNatural;
@@ -616,7 +618,8 @@ class SortableAttributeCompoundRenameTest implements EvitaTestSupport {
 
 		/**
 		 * Refuses both raw and variant collisions before exchanging the source or refreshing its reflection.
-		 * In a warming-up catalog batch, the earlier update to the reflection remains applied.
+		 * If the same warm-up batch already exchanged the reflection, the refusal raises the barrier and
+		 * activation reloads the published schemas from before the batch.
 		 *
 		 * @param newName the destination of the source rename
 		 * @param catalogBatch whether to use the catalog-level mutation entry point
@@ -635,22 +638,36 @@ class SortableAttributeCompoundRenameTest implements EvitaTestSupport {
 				Entities.PRODUCT, renameReferenceCompound(REFERENCE_CATEGORIES, "sourceOrder", newName)
 			);
 
-			SortableAttributeCompoundRenameTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+			final Evita engine = SortableAttributeCompoundRenameTest.this.evita;
+			if (catalogBatch) {
+				final InvalidSchemaMutationException exception = assertRefusalRaisesTheBarrier(
+					engine, TEST_CATALOG, InvalidSchemaMutationException.class,
+					() -> engine.updateCatalog(TEST_CATALOG, session -> {
+						session.updateCatalogSchema(
+							new ModifyEntitySchemaMutation(
+								Entities.CATEGORY,
+								renameReferenceCompound(REFERENCE_PRODUCTS, "temporaryLocalOrder", "localOrder")
+							),
+							rename
+						);
+					})
+				);
+				assertTrue(exception.getMessage().contains(REFERENCE_PRODUCTS), exception::getMessage);
+				activateWithConflictRetry(engine, TEST_CATALOG);
+				assertEquals(productBefore, productSchema());
+				final EntitySchemaContract categoryAfter = schemaOf(Entities.CATEGORY);
+				assertEquals(categoryBefore, categoryAfter);
+				assertEquals(
+					categoryBefore.getReferenceOrThrowException(REFERENCE_PRODUCTS).getSortableAttributeCompounds(),
+					categoryAfter.getReferenceOrThrowException(REFERENCE_PRODUCTS).getSortableAttributeCompounds()
+				);
+				return;
+			}
+
+			engine.updateCatalog(TEST_CATALOG, session -> {
 				final InvalidSchemaMutationException exception = assertThrows(
 					InvalidSchemaMutationException.class,
-					() -> {
-						if (catalogBatch) {
-							session.updateCatalogSchema(
-								new ModifyEntitySchemaMutation(
-									Entities.CATEGORY,
-									renameReferenceCompound(REFERENCE_PRODUCTS, "temporaryLocalOrder", "localOrder")
-								),
-								rename
-							);
-						} else {
-							session.updateEntitySchema(rename);
-						}
-					}
+					() -> session.updateEntitySchema(rename)
 				);
 				assertTrue(exception.getMessage().contains(REFERENCE_PRODUCTS), exception::getMessage);
 				assertEquals(productBefore, session.getEntitySchemaOrThrowException(Entities.PRODUCT));
@@ -659,20 +676,11 @@ class SortableAttributeCompoundRenameTest implements EvitaTestSupport {
 					categoryBefore.getReferenceOrThrowException(REFERENCE_PRODUCTS);
 				final ReferenceSchemaContract reflectionAfter =
 					categoryAfter.getReferenceOrThrowException(REFERENCE_PRODUCTS);
-				if (catalogBatch) {
-					assertTrue(reflectionAfter.getSortableAttributeCompound("localOrder").isPresent());
-					assertTrue(reflectionAfter.getSortableAttributeCompound("temporaryLocalOrder").isEmpty());
-					assertEquals(
-						reflectionBefore.getSortableAttributeCompound("sourceOrder"),
-						reflectionAfter.getSortableAttributeCompound("sourceOrder")
-					);
-				} else {
-					assertEquals(categoryBefore, categoryAfter);
-					assertEquals(
-						reflectionBefore.getSortableAttributeCompounds(),
-						reflectionAfter.getSortableAttributeCompounds()
-					);
-				}
+				assertEquals(categoryBefore, categoryAfter);
+				assertEquals(
+					reflectionBefore.getSortableAttributeCompounds(),
+					reflectionAfter.getSortableAttributeCompounds()
+				);
 			});
 		}
 

@@ -24,7 +24,7 @@
 package io.evitadb.index.component.loader;
 
 import io.evitadb.index.analysis.AttributeNormalizationResolver;
-import io.evitadb.index.fulltext.analysis.FulltextAnalyzerRegistry;
+import io.evitadb.index.analysis.AnalysisStepRegistry;
 import io.evitadb.api.APITestConstants;
 import io.evitadb.api.proxy.mock.EmptyEntitySchemaAccessor;
 import io.evitadb.api.query.order.OrderDirection;
@@ -73,6 +73,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -123,6 +125,48 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag(STORAGE)
 @Tag(ATTRIBUTE)
 class AttributeIndexLoaderTest {
+
+	/** An inline duplicate must be reported with its attribute identity instead of being silently unioned. */
+	@Test
+	@DisplayName("refuses equal inline stored keys and names the attribute")
+	void shouldRefuseDuplicateInlineStoredKeys() {
+		final AttributeIndexKey key = new AttributeIndexKey(null, "sku", null);
+		final SeededStorage storage = new SeededStorage();
+		storage.seed(AttributeIndexType.FILTER, key, new FilterIndexStoragePart(
+			INDEX_PK, key, String.class,
+			new ValueToRecordBitmap[]{new ValueToRecordBitmap("same", 1), new ValueToRecordBitmap("same", 2)}, null
+		));
+		final GenericEvitaInternalError error = assertThrows(GenericEvitaInternalError.class, () -> load(storage, key));
+		assertTrue(error.getMessage().contains("sku"));
+		assertTrue(error.getMessage().contains("duplicate stored key 'same'"));
+	}
+
+	/** Both cross-leaf collisions and inversions must remain corruption on the production load path. */
+	@ParameterizedTest(name = "collision={0}")
+	@ValueSource(booleans = {true, false})
+	@DisplayName("refuses colliding or inverted persisted pages and names the attribute")
+	void shouldRefuseCollidingOrInvertedStoredPages(boolean collision) {
+		final AttributeIndexKey key = new AttributeIndexKey(null, "brokenPages", null);
+		final SeededStorage storage = new SeededStorage();
+		final AttributeKeyWithIndexType streamKey = new AttributeKeyWithIndexType(key, AttributeIndexType.FILTER);
+		final int streamId = storage.keyCompressor.getId(new LeafStreamKey(INDEX_PK, streamKey));
+		storage.seed(AttributeIndexType.FILTER, key, new FilterIndexStoragePart(
+			INDEX_PK, key, String.class, new ValueToRecordBitmap[0], null, 0, true, 2, new int[]{1, 2},
+			false, -1, new int[0], null
+		));
+		storage.partsById.put(AbstractLeafPagePart.computeUniquePartId(streamId, 1), new FilterIndexLeafPagePart(
+			streamId, 1, new ValueToRecordBitmap[]{new ValueToRecordBitmap("b", 1)}, null,
+			AbstractLeafPagePart.computeUniquePartId(streamId, 1)
+		));
+		storage.partsById.put(AbstractLeafPagePart.computeUniquePartId(streamId, 2), new FilterIndexLeafPagePart(
+			streamId, 2, new ValueToRecordBitmap[]{new ValueToRecordBitmap(collision ? "b" : "a", 2)}, null,
+			AbstractLeafPagePart.computeUniquePartId(streamId, 2)
+		));
+		final GenericEvitaInternalError error = assertThrows(GenericEvitaInternalError.class, () -> load(storage, key));
+		assertTrue(error.getMessage().contains("brokenPages"));
+		assertTrue(error.getMessage().contains("Corrupted persisted"));
+		assertTrue(error.getMessage().contains("index corruption"));
+	}
 
 	private static final String ENTITY_TYPE = "Product";
 	private static final String ATTRIBUTE_CODE = "code";
@@ -350,7 +394,8 @@ class AttributeIndexLoaderTest {
 			EmptyBitmap.INSTANCE,
 			Map.of(),
 			storage,
-			null, false, new FulltextAnalyzerRegistry(), AttributeNormalizationResolver.LEGACY_NFD
+			null, false,
+			AttributeNormalizationResolver.LEGACY_NFD
 		);
 		final LoadedComponentBundle bundle = new AttributeIndexLoader().load(context);
 		return assertInstanceOf(AttributeIndexes.class, bundle, "Loader must return an AttributeIndexes bundle");
@@ -977,7 +1022,8 @@ class AttributeIndexLoaderTest {
 				storage,
 				// REFERENCED_ENTITY_TYPE indexes carry a String discriminator and a `null` referenceKey, exactly as the
 				// engine's DefaultEntityCollectionPersistenceService builds the context
-				null, false, new FulltextAnalyzerRegistry(), AttributeNormalizationResolver.LEGACY_NFD
+				null, false,
+				AttributeNormalizationResolver.LEGACY_NFD
 			);
 			final LoadedComponentBundle bundle = new AttributeIndexLoader().load(context);
 			return assertInstanceOf(AttributeIndexes.class, bundle, "Loader must return an AttributeIndexes bundle");

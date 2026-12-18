@@ -32,12 +32,17 @@ import io.evitadb.api.requestResponse.schema.GlobalAttributeSchemaContract;
 import io.evitadb.externalApi.api.catalog.model.VersionedDescriptor;
 import io.evitadb.externalApi.api.catalog.schemaApi.model.CatalogSchemaDescriptor;
 import io.evitadb.externalApi.api.catalog.schemaApi.model.NamedSchemaDescriptor;
+import io.evitadb.externalApi.api.catalog.schemaApi.resolver.FulltextSchemaConverter;
 import io.evitadb.externalApi.rest.api.resolver.serializer.ObjectJsonSerializer;
 import io.evitadb.externalApi.rest.io.RestHandlingContext;
+import io.evitadb.utils.CollectionUtils;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.util.Collection;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -83,7 +88,58 @@ public class CatalogSchemaJsonSerializer extends SchemaJsonSerializer {
 		rootNode.set(CatalogSchemaDescriptor.ATTRIBUTES.name(), serializeAttributeSchemas(catalogSchema));
 		rootNode.set(CatalogSchemaDescriptor.ENTITY_SCHEMAS.name(), serializeEntitySchemas(entitySchemaFetcher, entityTypes));
 
+		rootNode.set(
+			CatalogSchemaDescriptor.FULLTEXT_LANGUAGES.name(),
+			serializeFulltextDeclarations(
+				catalogSchema.getFulltextLanguages().values().stream().map(FulltextSchemaConverter::language).toList()
+			)
+		);
+		rootNode.set(
+			CatalogSchemaDescriptor.FULLTEXT_RESOURCES.name(),
+			serializeFulltextDeclarations(
+				catalogSchema.getFulltextResources().values().stream().map(FulltextSchemaConverter::resource).toList()
+			)
+		);
+		rootNode.set(
+			CatalogSchemaDescriptor.FULLTEXT_ANALYZERS.name(),
+			serializeFulltextDeclarations(
+				catalogSchema.getFulltextAnalyzers().values().stream().map(FulltextSchemaConverter::analyzer).toList()
+			)
+		);
 		return rootNode;
+	}
+
+	/**
+	 * Serializes fulltext declarations with DTO ordering and REST's scalar encoding for 64-bit integers.
+	 *
+	 * @param declarations ordered fulltext declarations from the shared converter
+	 * @return the encoded declaration array
+	 */
+	@Nonnull
+	private JsonNode serializeFulltextDeclarations(@Nonnull List<Map<String, Object>> declarations) {
+		return this.objectJsonSerializer.serializeDto(encodeFulltextLongs(declarations));
+	}
+
+	/**
+	 * Sends 64-bit values, including primitive array elements, through the REST scalar serializer.
+	 *
+	 * @param value value in a fulltext declaration, including null for an inherited phase
+	 * @return the declaration value with its 64-bit scalars encoded as JSON strings
+	 */
+	@Nullable
+	private Object encodeFulltextLongs(@Nullable Object value) {
+		if (value instanceof Map<?, ?> map) {
+			final Map<Object, Object> encoded = CollectionUtils.createLinkedHashMap(map.size());
+			map.forEach((key, element) -> encoded.put(key, encodeFulltextLongs(element)));
+			return encoded;
+		}
+		if (value instanceof List<?> list) {
+			return list.stream().map(this::encodeFulltextLongs).toList();
+		}
+		if (value instanceof Long || value instanceof Long[] || value instanceof long[]) {
+			return this.objectJsonSerializer.serializeObject(value);
+		}
+		return value;
 	}
 
 	@Nonnull

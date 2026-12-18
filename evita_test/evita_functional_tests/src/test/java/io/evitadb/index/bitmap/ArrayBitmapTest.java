@@ -24,6 +24,7 @@
 package io.evitadb.index.bitmap;
 
 import io.evitadb.dataType.array.CompositeIntArray;
+import net.openhft.hashing.LongHashFunction;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -262,6 +263,27 @@ class ArrayBitmapTest {
 			final String result = bitmap.toString();
 			assertNotNull(result);
 			assertEquals("[1, 2, 3]", result);
+		}
+	}
+
+	/** The interface default used by every bitmap that keeps no memo of its content hash. */
+	@Nested
+	@DisplayName("Content hash with read count")
+	class ContentHashWithReadCountTest {
+
+		/** Nothing is memoized here, so every call walks and reports all ids, matching the ordinary hash. */
+		@Test
+		@DisplayName("should report every id read on every call and return the ordinary hash")
+		void shouldReportEveryReadOnEveryCall() {
+			final ArrayBitmap bitmap = new ArrayBitmap(1, 2, 3);
+			final List<Integer> reads = new ArrayList<>(2);
+
+			final long first = bitmap.getContentHashWithReadCount(LongHashFunction.xx3(), reads::add);
+			final long second = bitmap.getContentHashWithReadCount(LongHashFunction.xx3(), reads::add);
+
+			assertEquals(bitmap.getContentHash(LongHashFunction.xx3()), first);
+			assertEquals(first, second);
+			assertEquals(List.of(3, 3), reads);
 		}
 	}
 }

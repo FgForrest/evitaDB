@@ -64,6 +64,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.test.TestTags.ORDER;
 
@@ -445,6 +446,33 @@ class EvitaQLOrderConstraintVisitorTest {
         assertThrows(EvitaSyntaxException.class, () -> parseOrderConstraintUnsafe("random('a')"));
         assertThrows(EvitaSyntaxException.class, () -> parseOrderConstraintUnsafe("randomWithSeed()"));
         assertThrows(EvitaSyntaxException.class, () -> parseOrderConstraintUnsafe("randomWithSeed(42, 4)"));
+    }
+
+    @Test
+    @DisplayName("Should parse relevanceText constraint")
+	@Tag(FULLTEXT)
+    void shouldParseRelevanceTextConstraint() {
+        final OrderConstraint constraint1 = parseOrderConstraint("relevanceText()");
+        assertEquals(relevanceText(), constraint1);
+
+        final OrderConstraint constraint2 = parseOrderConstraint("relevanceText (  )");
+        assertEquals(relevanceText(), constraint2);
+
+        final OrderConstraint constraint3 = parseOrderConstraint("orderBy(relevanceText(), random())");
+        assertEquals(orderBy(relevanceText(), random()), constraint3);
+
+        // relevanceText is allowed inside a segment, the filtering formula is available there
+        final OrderConstraint constraint4 = parseOrderConstraint("segments(segment(orderBy(relevanceText())))");
+        assertEquals(segments(segment(orderBy(relevanceText()))), constraint4);
+    }
+
+    @Test
+    @DisplayName("Should not parse invalid relevanceText constraint")
+	@Tag(FULLTEXT)
+    void shouldNotParseRelevanceTextConstraint() {
+        assertThrows(EvitaSyntaxException.class, () -> parseOrderConstraintUnsafe("relevanceText"));
+        assertThrows(EvitaSyntaxException.class, () -> parseOrderConstraintUnsafe("relevanceText('a')"));
+        assertThrows(EvitaSyntaxException.class, () -> parseOrderConstraintUnsafe("relevanceText(random())"));
     }
 
     @Test

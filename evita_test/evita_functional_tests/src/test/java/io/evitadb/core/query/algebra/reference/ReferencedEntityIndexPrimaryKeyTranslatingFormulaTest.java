@@ -657,7 +657,8 @@ class ReferencedEntityIndexPrimaryKeyTranslatingFormulaTest {
 	@Nonnull
 	private static ReferenceSchema createReferenceSchema(boolean managed) {
 		return ReferenceSchema._internalBuild(
-			"testReference", "testTarget", managed, Cardinality.ZERO_OR_MORE, null, false, null, null
+			"testReference", "testTarget", managed, Cardinality.ZERO_OR_MORE, null, false, null, null,
+			null, ReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 		);
 	}
 

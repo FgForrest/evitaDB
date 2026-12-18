@@ -37,6 +37,7 @@ import io.evitadb.api.exception.CatalogNotFoundException;
 import io.evitadb.api.exception.FileForFetchNotFoundException;
 import io.evitadb.api.exception.TemporalDataNotAvailableException;
 import io.evitadb.api.file.FileForFetch;
+import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough;
 import io.evitadb.api.requestResponse.system.EngineSettings;
 import io.evitadb.api.requestResponse.system.SystemStatus;
 import io.evitadb.api.statistics.CatalogStatistics;
@@ -62,6 +63,7 @@ import io.evitadb.externalApi.grpc.generated.*;
 import io.evitadb.externalApi.grpc.generated.GrpcSpecifiedTaskStatusesRequest.Builder;
 import io.evitadb.externalApi.grpc.requestResponse.CatalogStatisticsConverter;
 import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
+import io.evitadb.externalApi.grpc.requestResponse.schema.AnalyzerWalkthroughConverter;
 import io.evitadb.externalApi.grpc.requestResponse.schema.ConflictResolutionConverter;
 import io.evitadb.function.Functions;
 import io.grpc.stub.StreamObserver;
@@ -82,6 +84,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -829,6 +832,40 @@ public class EvitaClientManagement implements EvitaManagementContract, Closeable
 		);
 
 		return CatalogStatisticsConverter.toSchemaCapabilityUsages(response);
+	}
+
+	/** {@inheritDoc} */
+	@Nonnull
+	@Override
+	public AnalyzerWalkthrough traceAnalyzer(
+		@Nonnull String catalogName,
+		@Nonnull String analyzerName,
+		@Nonnull Locale locale,
+		@Nonnull String indexText,
+		@Nullable String searchText
+	) {
+		this.evitaClient.assertActive();
+
+		final String languageTag = locale.toLanguageTag();
+		if (!locale.equals(Locale.forLanguageTag(languageTag))) {
+			throw new EvitaInvalidUsageException(
+				"The locale `" + locale + "` cannot round-trip through its language tag `" + languageTag + "`."
+			);
+		}
+
+		final GrpcTraceAnalyzerRequest.Builder requestBuilder = GrpcTraceAnalyzerRequest.newBuilder()
+			.setCatalogName(catalogName)
+			.setAnalyzerName(analyzerName)
+			.setLocale(EvitaDataTypesConverter.toGrpcLocale(locale))
+			.setIndexText(indexText);
+		if (searchText != null) {
+			requestBuilder.setSearchText(StringValue.of(searchText));
+		}
+		final GrpcTraceAnalyzerRequest request = requestBuilder.build();
+		final GrpcTraceAnalyzerResponse response = executeWithEvitaService(
+			evitaService -> evitaService.traceAnalyzer(request)
+		);
+		return AnalyzerWalkthroughConverter.toAnalyzerWalkthrough(response.getWalkthrough());
 	}
 
 	@Override

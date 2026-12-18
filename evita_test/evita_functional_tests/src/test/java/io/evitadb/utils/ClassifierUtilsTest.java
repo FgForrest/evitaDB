@@ -29,9 +29,15 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import javax.annotation.Nonnull;
 
 import static io.evitadb.utils.ClassifierUtils.validateClassifierFormat;
+import static io.evitadb.utils.ClassifierUtils.validateCollectionName;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.DATA_TYPE;
@@ -101,6 +107,57 @@ class ClassifierUtilsTest {
 	@Nested
 	@DisplayName("Keyword tests")
 	class KeywordTests {
+
+		/** Checks normalization, hash length and collection-only scope of the catalog constraint namespaces. */
+		@Test
+		@DisplayName("Reserves the hash-shaped collection names of catalog constraint types")
+		void shouldReserveOnlyHashedConstraintCollectionNames() {
+			assertThrows(InvalidClassifierFormatException.class, () -> validateCollectionName("headContainer0"));
+			assertThrows(
+				InvalidClassifierFormatException.class, () -> validateCollectionName("WRAPPER-OBJECT-273176DE57A3DC7B")
+			);
+			assertDoesNotThrow(() -> validateCollectionName("wrapperObjectCatalog"));
+			assertDoesNotThrow(() -> validateCollectionName("wrapperObject0123456789abcdef0"));
+			assertDoesNotThrow(() -> validateClassifierFormat(ClassifierType.ENTITY, "wrapperObject273176de57a3dc7b"));
+		}
+
+		/**
+		 * Checks every hashed constraint container and wrapper prefix: bare or followed by up to 16 hex digits it is
+		 * reserved in any spelling, while 17 digits exceed any hash the APIs publish.
+		 *
+		 * @param prefix hashed type prefix in one of the accepted classifier spellings
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = {
+			"headContainer", "FILTER_CONTAINER", "order-container", "RequireContainer", "wrapper_object"
+		})
+		@DisplayName("Reserves every hashed constraint type prefix in any spelling")
+		void shouldReserveEveryHashedConstraintTypePrefix(@Nonnull String prefix) {
+			assertThrows(InvalidClassifierFormatException.class, () -> validateCollectionName(prefix));
+			assertThrows(InvalidClassifierFormatException.class, () -> validateCollectionName(prefix + "7"));
+			assertThrows(
+				InvalidClassifierFormatException.class, () -> validateCollectionName(prefix + "0123456789abcdef")
+			);
+			assertDoesNotThrow(() -> validateCollectionName(prefix + "0123456789abcdef0"));
+		}
+
+		/** The type names reserved for collections stay valid for every other use of an entity type. */
+		@Test
+		@DisplayName("Reserves catalog API type names only where a collection is named")
+		void shouldReserveCatalogApiTypeNamesOnlyForCollections() {
+			assertThrows(InvalidClassifierFormatException.class, () -> validateCollectionName("currency"));
+			assertDoesNotThrow(() -> validateClassifierFormat(ClassifierType.ENTITY, "currency"));
+		}
+
+		/** A separator between every letter of an acronym still publishes the acronym as the collection's type. */
+		@Test
+		@DisplayName("Reserves every spelling that publishes a built-in type name")
+		void shouldReserveEverySpellingThatPublishesABuiltInType() {
+			assertEquals("UUID", StringUtils.toPascalCase("u_u_i_d"));
+			assertThrows(InvalidClassifierFormatException.class, () -> validateCollectionName("u_u_i_d"));
+			assertThrows(InvalidClassifierFormatException.class, () -> validateCollectionName("u-u-i-d"));
+			assertThrows(InvalidClassifierFormatException.class, () -> validateCollectionName("U.U.I.D"));
+		}
 
 		@Test
 		@DisplayName("Should not accept keywords")

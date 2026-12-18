@@ -38,7 +38,7 @@ check entirely (only useful for ad-hoc local iteration on a freshly-stubbed test
 - **Capability (≥1 required)**: `query`, `filter`, `order`, `require`, `attribute`, `hierarchy`,
   `facet`, `price`, `histogram`, `reference`, `schema`, `transaction`, `wal`, `cdc`, `cache`,
   `session`, `proxy`, `export`, `stream`, `serialization`, `expression`, `comparator`,
-  `observability`, `task`, `security`, `data_type`, `traffic_engine`, `management`, `test_harness`
+  `observability`, `task`, `security`, `data_type`, `traffic_engine`, `management`, `fulltext`, `test_harness`
 
 A facet test exercising the GraphQL surface should carry e.g.
 `@Tag(GRAPHQL) @Tag(EXTERNAL_API) @Tag(FACET)`. Tags can be applied at class level (inherited by all

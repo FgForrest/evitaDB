@@ -122,6 +122,7 @@ class LongRunningSavepointCatalogIndexTest extends AbstractSavepointFuzzTest<Cat
 		final GlobalAttributeSchemaContract schema = mock(GlobalAttributeSchemaContract.class);
 		when(schema.getName()).thenReturn(attributeName);
 		doReturn(String.class).when(schema).getType();
+		doReturn(String.class).when(schema).getPlainType();
 		when(schema.isLocalized()).thenReturn(false);
 		when(schema.isUniqueGloballyWithinLocaleInScope(Scope.LIVE)).thenReturn(false);
 		return schema;

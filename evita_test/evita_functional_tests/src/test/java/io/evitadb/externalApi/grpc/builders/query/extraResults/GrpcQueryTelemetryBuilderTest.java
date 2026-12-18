@@ -23,13 +23,24 @@
 
 package io.evitadb.externalApi.grpc.builders.query.extraResults;
 
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.EntityState;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.ExplainedEntity;
 import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.AttributePosition;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.RankingEntity;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.RankingSegment;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanationSamples;
 import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
+import io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.GrpcEntityExplanationEntityState;
 import io.evitadb.externalApi.grpc.generated.GrpcFormulaPlan;
 import io.evitadb.externalApi.grpc.generated.GrpcQueryTelemetry;
 import io.evitadb.externalApi.grpc.testUtils.GrpcAssertions;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
@@ -41,6 +52,7 @@ import java.util.Random;
 import java.util.UUID;
 import org.junit.jupiter.api.Tag;
 
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.GRPC;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.QUERY;
@@ -56,6 +68,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Tag(GRPC)
 @Tag(EXTERNAL_API)
 @Tag(QUERY)
+@Tag(FULLTEXT)
 class GrpcQueryTelemetryBuilderTest {
 	private static final Random random = new Random();
 	private static final int queryPhaseCount = QueryPhase.values().length;
@@ -110,6 +123,25 @@ class GrpcQueryTelemetryBuilderTest {
 	@Test
 	void shouldTolerateMissingStartedAt() {
 		assertFalse(GrpcQueryTelemetryBuilder.buildQueryTelemetry(createDeepQueryTelemetry()).hasStartedAt());
+	}
+
+	/** The server attaches the requested entity record to the root and leaves the remaining tree untouched. */
+	@Test
+	@DisplayName("Adds the entity record only to the telemetry root")
+	void shouldCarryExplainedEntitiesOnTheRoot() {
+		final QueryTelemetry telemetry = createDeepQueryTelemetry();
+		final GrpcQueryTelemetry withoutExplanation = GrpcQueryTelemetryBuilder.buildQueryTelemetry(telemetry);
+		assertFalse(withoutExplanation.hasExplainedEntities());
+		telemetry.recordExplainedEntities(new EntityExplanation(List.of(
+			new ExplainedEntity(23, EntityState.PRIMARY_KEY_ABSENT, null, null, List.of(), null, List.of(), List.of(),
+				List.of())
+		)));
+		final GrpcQueryTelemetry withExplanation = GrpcQueryTelemetryBuilder.buildQueryTelemetry(telemetry);
+		assertTrue(withExplanation.hasExplainedEntities());
+		assertEquals(23, withExplanation.getExplainedEntities().getEntities(0).getPrimaryKey());
+		assertEquals(GrpcEntityExplanationEntityState.GRPC_ENTITY_EXPLANATION_ENTITY_STATE_PRIMARY_KEY_ABSENT,
+			withExplanation.getExplainedEntities().getEntities(0).getState());
+		assertEquals(withoutExplanation, withExplanation.toBuilder().clearExplainedEntities().build());
 	}
 
 	/**
@@ -227,5 +259,60 @@ class GrpcQueryTelemetryBuilderTest {
 	@Nonnull
 	private QueryPhase getRandomQueryPhase() {
 		return QueryPhase.values()[random.nextInt(queryPhaseCount)];
+	}
+
+	/** Keeps an empty record present on the root while leaving each child without a record. */
+	@Test
+	@DisplayName("Carries a present empty text-matching record on the root only")
+	@Tag(FULLTEXT)
+	void shouldKeepTextMatchingOnTheRootWhenNoTextWasSearched() {
+		final QueryTelemetry telemetry = createDeepQueryTelemetry()
+			.recordTextMatching(new TextMatchingExplanation(List.of()));
+		final GrpcQueryTelemetry grpc = GrpcQueryTelemetryBuilder.buildQueryTelemetry(telemetry);
+		assertTrue(grpc.hasTextMatching());
+		assertEquals(0, grpc.getTextMatching().getSearchesCount());
+		GrpcAssertions.assertQueryTelemetry(telemetry, grpc);
+	}
+
+	/** Keeps the field absent when the telemetry root did not receive a record. */
+	@Test
+	@DisplayName("Omits the text-matching field when no record was measured")
+	@Tag(FULLTEXT)
+	void shouldOmitTextMatchingWhenNoRecordWasMeasured() {
+		final QueryTelemetry telemetry = createDeepQueryTelemetry();
+		final GrpcQueryTelemetry grpc = GrpcQueryTelemetryBuilder.buildQueryTelemetry(telemetry);
+		assertFalse(grpc.hasTextMatching());
+		GrpcAssertions.assertQueryTelemetry(telemetry, grpc);
+	}
+
+	/** Verifies the builder sends the complete record through the new field. */
+	@Test
+	@DisplayName("Carries the complete text-matching record on the root")
+	@Tag(FULLTEXT)
+	void shouldCarryAllTextMatchingDetails() {
+		final QueryTelemetry telemetry = createDeepQueryTelemetry()
+			.recordTextMatching(TextMatchingExplanationSamples.complete());
+		final GrpcQueryTelemetry grpc = GrpcQueryTelemetryBuilder.buildQueryTelemetry(telemetry);
+		assertTrue(grpc.hasTextMatching());
+		GrpcAssertions.assertQueryTelemetry(telemetry, grpc);
+	}
+
+	/** Sends a populated ranking record on the nested step that recorded it, and on no other node. */
+	@Test
+	@DisplayName("Carries the ranking record on the recording step only")
+	@Tag(FULLTEXT)
+	void shouldCarryRankingOnTheRecordingStepOnly() {
+		final QueryTelemetry telemetry = createDeepQueryTelemetry();
+		telemetry.getSteps().getFirst().getSteps().getFirst().recordRanking(new RankingExplanation(
+			List.of(new RankingSegment(
+				0, null, "orderBy(attributeNatural('code',ASC))", null, true, 1, 1, true, List.of()
+			)),
+			List.of(),
+			List.of(new RankingEntity(7, 1, 0, null, new AttributePosition("code", 1, 9_007_199_254_740_993L), null))
+		));
+		final GrpcQueryTelemetry grpc = GrpcQueryTelemetryBuilder.buildQueryTelemetry(telemetry);
+		assertFalse(grpc.hasRanking());
+		assertTrue(grpc.getSteps(0).getSteps(0).hasRanking());
+		GrpcAssertions.assertQueryTelemetry(telemetry, grpc);
 	}
 }

@@ -188,14 +188,15 @@ public class OpenApiScalar implements OpenApiSimpleType {
 	}
 
 	/**
-	 * Creates schema for {@link BigDecimal}.<br/>
-	 * <strong>string</strong> type is used for {@link BigDecimal} in order to keep precision of number.
+	 * Creates the schema for a decimal string, which preserves the precision of a {@link BigDecimal}.
+	 *
+	 * @return the OpenAPI schema for decimal strings
 	 */
 	@Nonnull
 	private static Schema<?> createBigDecimalSchema() {
 		final Schema<?> bigDecimalSchema = new StringSchema();
 		bigDecimalSchema
-			.pattern("d+([.]d+)?")
+			.pattern("^[+-]?[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$")
 			.format(FORMAT_DECIMAL)
 			.example("6584.25");
 		return bigDecimalSchema;

@@ -690,6 +690,91 @@ public class QuerySerializationKryoConfigurer implements Consumer<Kryo> {
 			index++
 		);
 
+		// the fulltext constraints are appended at the very tail for the same reason as everything above them
+		kryo.register(
+			TextMatches.class,
+			new SerialVersionBasedSerializer<>(new TextMatchesSerializer(), TextMatches.class),
+			index++
+		);
+		kryo.register(
+			AttributeIn.class,
+			new SerialVersionBasedSerializer<>(new AttributeInSerializer(), AttributeIn.class),
+			index++
+		);
+		kryo.register(
+			RelevanceText.class,
+			new SerialVersionBasedSerializer<>(new RelevanceTextSerializer(), RelevanceText.class),
+			index++
+		);
+
+		kryo.register(
+			AssociatedDataIn.class,
+			new SerialVersionBasedSerializer<>(new AssociatedDataInSerializer(), AssociatedDataIn.class),
+			index++
+		);
+		kryo.register(
+			ReferenceIn.class,
+			new SerialVersionBasedSerializer<>(new ReferenceInSerializer(), ReferenceIn.class),
+			index++
+		);
+		kryo.register(
+			EntityIn.class,
+			new SerialVersionBasedSerializer<>(new EntityInSerializer(), EntityIn.class),
+			index++
+		);
+
+		kryo.register(
+			AttributeWeight.class,
+			new SerialVersionBasedSerializer<>(new AttributeWeightSerializer(), AttributeWeight.class),
+			index++
+		);
+		kryo.register(
+			AssociatedDataWeight.class,
+			new SerialVersionBasedSerializer<>(new AssociatedDataWeightSerializer(), AssociatedDataWeight.class),
+			index++
+		);
+		kryo.register(
+			ReferenceWeight.class,
+			new SerialVersionBasedSerializer<>(new ReferenceWeightSerializer(), ReferenceWeight.class),
+			index++
+		);
+		kryo.register(
+			EntityWeight.class,
+			new SerialVersionBasedSerializer<>(new EntityWeightSerializer(), EntityWeight.class),
+			index++
+		);
+		// textMatching and its expandedTerms listing option
+		kryo.register(
+			QueryTelemetryTextMatching.class,
+			new SerialVersionBasedSerializer<>(
+				new QueryTelemetryTextMatchingSerializer(), QueryTelemetryTextMatching.class
+			),
+			index++
+		);
+		kryo.register(
+			QueryTelemetryExpandedTerms.class,
+			new SerialVersionBasedSerializer<>(
+				new QueryTelemetryExpandedTermsSerializer(), QueryTelemetryExpandedTerms.class
+			),
+			index++
+		);
+		// textRanking is appended so all previous registration ids stay in place
+		kryo.register(
+			QueryTelemetryTextRanking.class,
+			new SerialVersionBasedSerializer<>(
+				new QueryTelemetryTextRankingSerializer(), QueryTelemetryTextRanking.class
+			),
+			index++
+		);
+		// explainMissingPrimaryKeys is appended so all previous registration ids stay in place
+		kryo.register(
+			QueryTelemetryExplainMissingPrimaryKeys.class,
+			new SerialVersionBasedSerializer<>(
+				new QueryTelemetryExplainMissingPrimaryKeysSerializer(), QueryTelemetryExplainMissingPrimaryKeys.class
+			),
+			index++
+		);
+
 		Assert.isPremiseValid(index < 2000, "Index count overflow.");
 	}
 

@@ -30,6 +30,8 @@ import io.evitadb.externalApi.api.catalog.dataApi.constraint.HierarchyDataLocato
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.ManagedEntityTypePointer;
 import io.evitadb.test.Entities;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -43,6 +45,7 @@ import static io.evitadb.utils.MapBuilder.map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.REST;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.QUERY;
@@ -109,6 +112,72 @@ class RequireConstraintResolverTest extends AbstractConstraintResolverTest {
 		);
 		// `false` leaves the constraint out, as it did for the released constraint without parameters
 		assertNull(this.resolver.resolve(Entities.PRODUCT, "queryTelemetry", false));
+	}
+
+	/** Resolves the Boolean and object request forms of the text-matching part. */
+	@Nested
+	@DisplayName("Text-matching telemetry")
+	@Tag(FULLTEXT)
+	class TextMatchingTelemetry {
+
+		/** Boolean true and an empty object use the default limit. A populated object overrides it. */
+		@Test
+		@DisplayName("Resolves true, empty and limited text-matching requests")
+		void shouldResolveTextMatchingWhenEnabled() {
+			assertEquals(queryTelemetry(textMatching()),
+				RequireConstraintResolverTest.this.resolver.resolve(
+					Entities.PRODUCT, "queryTelemetry", map().e("textMatching", true).build()
+				));
+			assertEquals(queryTelemetry(textMatching()),
+				RequireConstraintResolverTest.this.resolver.resolve(
+					Entities.PRODUCT, "queryTelemetry", map().e("textMatching", map().build()).build()
+				));
+			assertEquals(queryTelemetry(textMatching(expandedTerms(5))),
+				RequireConstraintResolverTest.this.resolver.resolve(
+					Entities.PRODUCT, "queryTelemetry", map().e("textMatching", map().e("expandedTerms", 5)).build()
+				));
+		}
+
+		/** Boolean false leaves the text-matching part out of the parent. */
+		@Test
+		@DisplayName("Omits the text-matching part when its value is false")
+		void shouldOmitTextMatchingWhenDisabled() {
+			assertEquals(queryTelemetry(), RequireConstraintResolverTest.this.resolver.resolve(
+				Entities.PRODUCT, "queryTelemetry", map().e("textMatching", false).build()
+			));
+		}
+	}
+
+	/** Checks the REST Boolean form of the ranking telemetry leaf. */
+	@Nested
+	@DisplayName("Text-ranking telemetry")
+	@Tag(FULLTEXT)
+	class TextRankingTelemetry {
+
+		/** A true value adds the part on its own or beside text matching with a limit. */
+		@Test
+		@DisplayName("Resolves ranking alone and alongside limited text matching")
+		void shouldResolveRankingWhenEnabled() {
+			assertEquals(queryTelemetry(textRanking()), RequireConstraintResolverTest.this.resolver.resolve(
+				Entities.PRODUCT, "queryTelemetry", map().e("textRanking", true).build()
+			));
+			assertEquals(queryTelemetry(textMatching(expandedTerms(5)), textRanking()),
+				RequireConstraintResolverTest.this.resolver.resolve(
+					Entities.PRODUCT, "queryTelemetry", map()
+						.e("textMatching", map().e("expandedTerms", 5).build())
+						.e("textRanking", true)
+						.build()
+				));
+		}
+
+		/** A false value leaves the telemetry container in place without the ranking part. */
+		@Test
+		@DisplayName("Omits the ranking part when disabled")
+		void shouldKeepBareTelemetryWhenRankingIsDisabled() {
+			assertEquals(queryTelemetry(), RequireConstraintResolverTest.this.resolver.resolve(
+				Entities.PRODUCT, "queryTelemetry", map().e("textRanking", false).build()
+			));
+		}
 	}
 
 	@Test

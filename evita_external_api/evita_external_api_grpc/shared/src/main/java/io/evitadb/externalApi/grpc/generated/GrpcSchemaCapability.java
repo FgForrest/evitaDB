@@ -40,9 +40,9 @@ package io.evitadb.externalApi.grpc.generated;
  * `GrpcSchemaCapabilityUsage`.
  *
  * The values span every schema flag whose maintenance a physical index pays for, and which of them a row can carry is
- * fixed by its `GrpcSchemaElementKind`: an attribute has three, a sortable compound exactly one, a reference three of
- * its own, and the entity two. Nothing outside that set is reported, because a flag no index maintains costs nothing
- * to keep and is therefore not a thing an operator would act on.
+ * fixed by its `GrpcSchemaElementKind`. An attribute can carry five, a sortable compound carries `SORTABLE`, and
+ * associated data carries `SEARCHABLE`. A reference has three of its own, and the entity has two. A flag no index
+ * maintains costs nothing to keep and is therefore not reported.
  * </pre>
  *
  * Protobuf enum {@code io.evitadb.externalApi.grpc.generated.GrpcSchemaCapability}
@@ -148,6 +148,17 @@ public enum GrpcSchemaCapability
    * <code>SCHEMA_CAPABILITY_SUBSTRING_ACCELERATED = 9;</code>
    */
   SCHEMA_CAPABILITY_SUBSTRING_ACCELERATED(9),
+  /**
+   * <pre>
+   * The field participates in fulltext search - `searchable()` in a scope, and the collection's fulltext index it
+   * costs. Carried by a `SCHEMA_ELEMENT_KIND_ATTRIBUTE` row, of the entity or of one of its references, and by a
+   * `SCHEMA_ELEMENT_KIND_ASSOCIATED_DATA` row. Never carried by a catalog-owned row (unset `entityType`), because
+   * fulltext indexes belong to entity collections.
+   * </pre>
+   *
+   * <code>SCHEMA_CAPABILITY_SEARCHABLE = 10;</code>
+   */
+  SCHEMA_CAPABILITY_SEARCHABLE(10),
   UNRECOGNIZED(-1),
   ;
 
@@ -250,6 +261,17 @@ public enum GrpcSchemaCapability
    * <code>SCHEMA_CAPABILITY_SUBSTRING_ACCELERATED = 9;</code>
    */
   public static final int SCHEMA_CAPABILITY_SUBSTRING_ACCELERATED_VALUE = 9;
+  /**
+   * <pre>
+   * The field participates in fulltext search - `searchable()` in a scope, and the collection's fulltext index it
+   * costs. Carried by a `SCHEMA_ELEMENT_KIND_ATTRIBUTE` row, of the entity or of one of its references, and by a
+   * `SCHEMA_ELEMENT_KIND_ASSOCIATED_DATA` row. Never carried by a catalog-owned row (unset `entityType`), because
+   * fulltext indexes belong to entity collections.
+   * </pre>
+   *
+   * <code>SCHEMA_CAPABILITY_SEARCHABLE = 10;</code>
+   */
+  public static final int SCHEMA_CAPABILITY_SEARCHABLE_VALUE = 10;
 
 
   public final int getNumber() {
@@ -286,6 +308,7 @@ public enum GrpcSchemaCapability
       case 7: return SCHEMA_CAPABILITY_HIERARCHY_INDEXED;
       case 8: return SCHEMA_CAPABILITY_PRICE_INDEXED;
       case 9: return SCHEMA_CAPABILITY_SUBSTRING_ACCELERATED;
+      case 10: return SCHEMA_CAPABILITY_SEARCHABLE;
       default: return null;
     }
   }

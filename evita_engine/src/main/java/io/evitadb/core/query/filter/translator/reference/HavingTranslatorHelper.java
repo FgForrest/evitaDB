@@ -42,16 +42,22 @@ import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
 import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.exception.ReferenceComponentNotIndexedException;
+import io.evitadb.core.query.QueryPlan;
 import io.evitadb.core.exception.ReferenceNotIndexedException;
 import io.evitadb.core.query.QueryPlanner;
 import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.algebra.Formula;
+import io.evitadb.core.query.algebra.fulltext.ReferenceOwnerFulltextScoreAccessor;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.query.algebra.reference.IndexTaggedFormula;
 import io.evitadb.core.query.algebra.reference.ReferencedEntityIndexPrimaryKeyTranslatingFormula;
 import io.evitadb.core.query.algebra.utils.FormulaFactory;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.FilterByVisitor.ProcessingScope;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceBinder;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.NestedBinding;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.ScoringOccurrence;
 import io.evitadb.core.query.filter.VirtualPartitionRows;
 import io.evitadb.core.query.filter.NegationResolution;
 import io.evitadb.dataType.Scope;
@@ -63,11 +69,15 @@ import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.index.GlobalEntityIndex;
 import io.evitadb.index.ReducedEntityIndex;
 import io.evitadb.index.ReducedGroupEntityIndex;
+import io.evitadb.index.ReferencePartition;
 import io.evitadb.index.ReferencedTypeEntityIndex;
 import io.evitadb.core.query.algebra.base.ConstantFormula;
+import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
+import io.evitadb.utils.ArrayUtils;
+import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.roaringbitmap.RoaringBitmapWriter;
@@ -77,6 +87,7 @@ import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.EnumSet;
@@ -166,6 +177,27 @@ public class HavingTranslatorHelper {
 		@Nonnull FilterByVisitor filterByVisitor,
 		@Nonnull Supplier<String> taskDescriptionSupplier
 	) {
+		return planNestedQuery(targetEntityType, filter, filterByVisitor, taskDescriptionSupplier, false);
+	}
+
+	/**
+	 * Plans the target filter, optionally preserving its local scorer positions for a mapped reference slot.
+	 *
+	 * @param targetEntityType collection whose primary keys the nested filter selects
+	 * @param filter filter of the having expression
+	 * @param filterByVisitor enclosing filter visitor
+	 * @param taskDescriptionSupplier description of this nested plan
+	 * @param rankTarget whether the enclosing visitor needs mapped scorer provenance
+	 * @return optimized target formula for each processed index, or the empty fallback
+	 */
+	@Nonnull
+	static List<GlobalIndexAndFormula> planNestedQuery(
+		@Nonnull String targetEntityType,
+		@Nonnull FilterConstraint filter,
+		@Nonnull FilterByVisitor filterByVisitor,
+		@Nonnull Supplier<String> taskDescriptionSupplier,
+		boolean rankTarget
+	) {
 		final ProcessingScope<?> processingScope = filterByVisitor.getProcessingScope();
 		final EntityCollection targetEntityCollection = filterByVisitor.getEntityCollectionOrThrowException(
 			targetEntityType, taskDescriptionSupplier
@@ -217,19 +249,165 @@ public class HavingTranslatorHelper {
 		if (globalIndexes.isEmpty()) {
 			return List.of(new GlobalIndexAndFormula(null, EmptyFormula.INSTANCE));
 		}
+
 		if (nestedScope != null) {
 			return List.of(planNestedFilter(
 				targetEntityCollection, nestedFilterBy, orderedScopes(nestedScope, nestedQueryScopes),
 				requestedScopes, globalIndexes,
-				filterByVisitor, taskDescriptionSupplier
+				filterByVisitor, taskDescriptionSupplier, rankTarget
 			));
 		}
 		return globalIndexes.stream()
 			.map(globalIndex -> planNestedFilter(
 				targetEntityCollection, nestedFilterBy, Set.of(globalIndex.getIndexKey().scope()), requestedScopes,
-				List.of(globalIndex), filterByVisitor, taskDescriptionSupplier
+				List.of(globalIndex), filterByVisitor, taskDescriptionSupplier, rankTarget
 			))
 			.toList();
+	}
+
+	/**
+	 * Gets the live filter from the ordinary nested formula memo and records, beside it in the query context, the
+	 * target-local ids of the scorers surviving in it, for the registration of this target to read back. When this
+	 * call creates the memo entry, the ids come from the plan it has just made; when an earlier visit without
+	 * bindings created it, from binding the nested filter again with {@link QueryPlanner#bindNestedQuery}, which
+	 * builds no plan. Either way only scorers found in the memoized target are credited.
+	 *
+	 * @param globalIndexes target global indexes used as the memo identity
+	 * @param targetedScopes scopes of the nested query in lookup priority order
+	 * @param requestedScopes scopes the nested query may explicitly reference
+	 * @param nestedFilterBy nested filter constraint
+	 * @param targetCollection collection selected by the nested filter
+	 * @param visitor enclosing filter visitor
+	 * @param description nested planning description
+	 * @return the original nested memo entry paired with its index
+	 */
+	@Nonnull
+	private static GlobalIndexAndFormula planRecordedIndexedTarget(
+		@Nonnull List<EntityIndex> globalIndexes, @Nonnull Set<Scope> targetedScopes,
+		@Nonnull Set<Scope> requestedScopes,
+		@Nonnull FilterBy nestedFilterBy, @Nonnull EntityCollection targetCollection,
+		@Nonnull FilterByVisitor visitor, @Nonnull Supplier<String> description
+	) {
+		final QueryPlan[] captured = new QueryPlan[1];
+		final Formula target = visitor.computeOnlyOnce(
+			globalIndexes, nestedFilterBy,
+			() -> {
+				final QueryPlan plan = QueryPlanner.planNestedQuery(
+					createNestedQueryContext(
+						targetCollection, nestedFilterBy, targetedScopes, requestedScopes, visitor
+					),
+					description, true
+				);
+				captured[0] = plan;
+				return plan.getFilter();
+			},
+			ArrayUtils.EMPTY_LONG_ARRAY
+		);
+		if (target != EmptyFormula.INSTANCE) {
+			// the registration of this target reads the ids back under the same key, see `getTargetScorerIds`
+			visitor.getQueryContext().computeOncePerKey(new MappedTargetProvenance(target, nestedFilterBy), () -> {
+				// a visit without bindings planned the memoized target - bind its text again, never plan it twice
+				final TextMatchesOccurrences bindings = captured[0] == null ?
+					QueryPlanner.bindNestedQuery(createNestedQueryContext(
+						targetCollection, nestedFilterBy, targetedScopes, requestedScopes, visitor
+					)) : captured[0].getTextMatchesOccurrences();
+				final BitSet ids = new BitSet();
+				for (final List<ScoringOccurrence> positions : bindings.findScoringOccurrences(target).values()) {
+					Assert.isPremiseValid(!positions.isEmpty(),
+						"A surviving mapped-target scorer must have an occurrence binding.");
+					for (final ScoringOccurrence occurrence : positions) {
+						ids.set(occurrence.id());
+					}
+				}
+				return ids;
+			});
+		}
+		return new GlobalIndexAndFormula((GlobalEntityIndex) globalIndexes.getFirst(), target);
+	}
+
+	/**
+	 * Reads back the target-local ids of the scorers that survive in a nested target planned for ranking. They were
+	 * recorded under the same key when {@link #planRecordedIndexedTarget} planned or bound that target, so a target
+	 * without them has escaped the ranked planning path.
+	 *
+	 * @param queryContext context holding the recorded provenance
+	 * @param target memoized target formula of the registration
+	 * @param filter filter of the having expression the target was planned for
+	 * @return ids of the target's text occurrences whose scorers survive in the target
+	 */
+	@Nonnull
+	private static BitSet getTargetScorerIds(
+		@Nonnull QueryPlanningContext queryContext, @Nonnull Formula target, @Nonnull FilterConstraint filter
+	) {
+		return queryContext.computeOncePerKey(
+			new MappedTargetProvenance(target, filter instanceof FilterBy filterBy ? filterBy : new FilterBy(filter)),
+			() -> {
+				throw new GenericEvitaInternalError("A nested target planned for ranking has no scorer provenance!");
+			}
+		);
+	}
+
+	/**
+	/**
+	 * Names the metadata entry for an already memoized target formula. Different filters can optimize to the
+	 * same prepared scorer, so they keep their separate occurrence enumerations when they share a target instance.
+	 *
+	 * @param filter exact target instance registered for mapping
+	 * @param definition filter whose positions are being bound
+	 */
+	private record MappedTargetProvenance(@Nonnull Formula filter, @Nonnull FilterBy definition) {
+		/**
+		 * Compares the memoized filter by identity.
+		 *
+		 * @param other candidate key
+		 * @return whether the keys point to the same live target and occurrence domain
+		 */
+		@Override
+		public boolean equals(@Nullable Object other) {
+			return other instanceof MappedTargetProvenance key && this.filter == key.filter &&
+				this.definition.equals(key.definition);
+		}
+
+		/**
+		 * Hashes the live target's identity and the occurrence domain.
+		 *
+		 * @return hash for the metadata cache
+		 */
+		@Override
+		public int hashCode() {
+			return 31 * System.identityHashCode(this.filter) + this.definition.hashCode();
+		}
+	}
+
+	/**
+	 * Records the combined membership of the whole having expression outside nested planning's memoization.
+	 *
+	 * @param binder collector for the owner filter
+	 * @param origin original having container
+	 * @param ownerScopes processing scopes of the owner filter
+	 * @param targetEntityType referenced entity or group type
+	 * @param nestedResults combined membership formulas returned by nested planning
+	 */
+	static void bindNestedTextOccurrences(
+		@Nonnull TextMatchesOccurrenceBinder binder,
+		@Nonnull FilterConstraint origin,
+		@Nonnull Set<Scope> ownerScopes,
+		@Nonnull String targetEntityType,
+		@Nonnull List<GlobalIndexAndFormula> nestedResults
+	) {
+		final EntityScope nestedScope = QueryUtils.findConstraint(
+			origin, EntityScope.class, SeparateEntityScopeContainer.class
+		);
+		for (final GlobalIndexAndFormula nestedResult : nestedResults) {
+			final Set<Scope> targetScopes = nestedScope != null || nestedResult.globalIndex() == null ?
+				getNestedQueryScopes(nestedScope, ownerScopes) :
+				Set.of(nestedResult.globalIndex().getIndexKey().scope());
+			for (final Scope ownerScope : ownerScopes) {
+				binder.bindNested(
+					origin, new NestedBinding(ownerScope, targetEntityType, targetScopes, nestedResult.filter())
+				);
+			}
+		}
 	}
 
 	/**
@@ -244,6 +422,7 @@ public class HavingTranslatorHelper {
 	 *                                first one is reported in the result, where it marks the plan as one over data
 	 * @param filterByVisitor         the visitor translating the enclosing filter
 	 * @param taskDescriptionSupplier the description of the nested query for telemetry
+	 * @param rankTarget whether to record scorer provenance
 	 * @return the planned nested filter with the first of `globalIndexes`
 	 */
 	@Nonnull
@@ -254,8 +433,15 @@ public class HavingTranslatorHelper {
 		@Nonnull Set<Scope> requestedScopes,
 		@Nonnull List<EntityIndex> globalIndexes,
 		@Nonnull FilterByVisitor filterByVisitor,
-		@Nonnull Supplier<String> taskDescriptionSupplier
+		@Nonnull Supplier<String> taskDescriptionSupplier,
+		boolean rankTarget
 	) {
+		if (rankTarget) {
+			return planRecordedIndexedTarget(
+				globalIndexes, targetedScopes, requestedScopes, filterBy, targetEntityCollection,
+				filterByVisitor, taskDescriptionSupplier
+			);
+		}
 		return new GlobalIndexAndFormula(
 			(GlobalEntityIndex) globalIndexes.getFirst(),
 			filterByVisitor.computeOnlyOnce(
@@ -813,6 +999,7 @@ public class HavingTranslatorHelper {
 	 * In check mode the type index still validates that the reference is indexed. The discarded formula has no
 	 * need for global primary-key bitmaps from the target collection.
 	 *
+	 * @param origin the original having container, compared by structural equality across per-index translations
 	 * @param filterConstraint          the child filter constraint from the having container
 	 * @param filterByVisitor           the visitor for traversing filter constraints
 	 * @param entitySchema              the schema of the queried entity
@@ -836,6 +1023,7 @@ public class HavingTranslatorHelper {
 	 */
 	@Nonnull
 	static Formula translateHavingConstraint(
+		@Nonnull FilterConstraint origin,
 		@Nonnull FilterConstraint filterConstraint,
 		@Nonnull FilterByVisitor filterByVisitor,
 		@Nonnull EntitySchemaContract entitySchema,
@@ -849,16 +1037,28 @@ public class HavingTranslatorHelper {
 		final ProcessingScope<EntityIndex> processingScope =
 			(ProcessingScope<EntityIndex>) filterByVisitor.getProcessingScope();
 
+		final TextMatchesOccurrenceBinder binder = filterByVisitor.getTextMatchesOccurrenceBinder();
+		final List<GlobalIndexAndFormula> nestedResults = planNestedQuery(
+			targetEntityType, filterConstraint, filterByVisitor, nestedQueryDescription,
+			binder != null && binder.tracksRankingScorers()
+		);
+		if (binder != null) {
+			bindNestedTextOccurrences(binder, origin, processingScope.getScopes(), targetEntityType, nestedResults);
+		}
 		return FormulaFactory.or(
-			planNestedQuery(
-				targetEntityType,
-				filterConstraint,
-				filterByVisitor,
-				nestedQueryDescription
-			)
-				.stream()
+			nestedResults.stream()
 				.map(nestedResult -> {
-					if (ReferencedTypeEntityIndex.class.isAssignableFrom(processingScope.getIndexType())) {
+					final boolean indexDiscovery =
+						ReferencedTypeEntityIndex.class.isAssignableFrom(processingScope.getIndexType());
+					if (!indexDiscovery || processingScope.getVirtualPartitionRows() != null) {
+						// Virtual row evaluation also uses the type index, but answers owners rather than discovering
+						// candidate indexes. Its target scores must reach the owner just like materialized rows.
+						registerReferencedFulltextScores(
+							filterByVisitor, entitySchema, referenceSchema, typeLevelIndexType,
+							origin, filterConstraint, nestedResult
+						);
+					}
+					if (indexDiscovery) {
 						return switch (typeLevelIndexType) {
 							// In the index-discovery phase (scope holds a ReferencedTypeEntityIndex) the type-level
 							// index is keyed by referenced entity PKs, not group PKs, so it cannot be asked about
@@ -964,6 +1164,74 @@ public class HavingTranslatorHelper {
 				})
 				.toArray(Formula[]::new)
 		);
+	}
+
+	/**
+	 * Carries the fulltext scores of a nested query over to the owners, when its filter holds a score source: the
+	 * nested formula never stays visible in the owner's filter tree, so the score source is registered on the owner's
+	 * visitor instead - see {@link ReferenceOwnerFulltextScoreAccessor}.
+	 *
+	 * The owners of a target are the owners of its reference partitions for `entityHaving` - materialized or virtual,
+	 * see {@link ReferencePartition} - and of its group indexes for `groupHaving`, in the scopes being processed now,
+	 * captured here because the lookup runs only when the sorter asks for the scores, long after this processing scope
+	 * is gone.
+	 *
+	 * The score is the best of the targets an owner references through any row; a row condition beside
+	 * `entityHaving` in the same `referenceHaving` narrows which owners match, not which of their targets score.
+	 *
+	 * @param filterByVisitor    the visitor translating the owner's filter
+	 * @param entitySchema       schema of the owner entity
+	 * @param referenceSchema    the reference the owners reach the targets through
+	 * @param typeLevelIndexType whether the targets are referenced entities or groups
+	 * @param origin the originating nested filter constraint, shared across target scopes
+	 * @param filter             the filter of the having expression the nested query was planned for
+	 * @param nestedResult       the planned nested query over one target global index
+	 */
+	static void registerReferencedFulltextScores(
+		@Nonnull FilterByVisitor filterByVisitor,
+		@Nonnull EntitySchemaContract entitySchema,
+		@Nonnull ReferenceSchemaContract referenceSchema,
+		@Nonnull EntityIndexType typeLevelIndexType,
+		@Nonnull FilterConstraint origin,
+		@Nonnull FilterConstraint filter,
+		@Nonnull GlobalIndexAndFormula nestedResult
+	) {
+		if (nestedResult.globalIndex() == null || filterByVisitor.isConstraintCheckOnly()) {
+			return;
+		}
+		final QueryPlanningContext queryContext = filterByVisitor.getQueryContext();
+		final Scope[] ownerScopes = filterByVisitor.getProcessingScope().getScopes().toArray(Scope[]::new);
+		final boolean groups = typeLevelIndexType == EntityIndexType.REFERENCED_GROUP_ENTITY_TYPE;
+		final ReferenceOwnerFulltextScoreAccessor accessor = ReferenceOwnerFulltextScoreAccessor.create(
+			nestedResult.filter(),
+			targetPrimaryKey -> {
+				final PersistentRoaringBitmap[] owners = Arrays.stream(ownerScopes)
+					.flatMap(
+						scope -> groups ?
+							queryContext.getReducedGroupEntityIndexes(
+								scope, targetPrimaryKey, entitySchema, referenceSchema, (schema, key) -> null
+							).map(EntityIndex::getAllPrimaryKeys) :
+							Arrays.stream(
+								queryContext.resolvePartitionsOfTargetForRead(
+									entitySchema, referenceSchema, scope, targetPrimaryKey
+								)
+							).map(ReferencePartition::getAllPrimaryKeys)
+					)
+					.map(RoaringBitmapBackedBitmap::getRoaringBitmap)
+					.toArray(PersistentRoaringBitmap[]::new);
+				final PersistentRoaringBitmap combined = owners.length == 1 ?
+					owners[0] : PersistentRoaringBitmap.or(owners);
+				return combined.isEmpty() ? EmptyBitmap.INSTANCE : new BaseBitmap(combined);
+			}, queryContext::getFulltextScoringPolicy
+		);
+		if (accessor != null) {
+			final TextMatchesOccurrenceBinder binder = filterByVisitor.getTextMatchesOccurrenceBinder();
+			filterByVisitor.registerReferencedFulltextScores(
+				referenceSchema.getName(), typeLevelIndexType, origin, accessor, ownerScopes,
+				binder != null && binder.tracksRankingScorers() ?
+					getTargetScorerIds(queryContext, nestedResult.filter(), filter) : null
+			);
+		}
 	}
 
 	/**

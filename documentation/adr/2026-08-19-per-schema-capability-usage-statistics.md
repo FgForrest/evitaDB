@@ -1,7 +1,7 @@
 ---
 title: Schema-capability usage is counted per schema element in a collection-carried registry, not per physical index
 date: 2026-08-19
-updated: 2026-12-12 09:00
+updated: 2026-12-17 15:04
 status: accepted
 kind: feature
 issues: [1429]
@@ -9,7 +9,7 @@ prs: [1430]
 areas: [evita_api/api/statistics, evita_engine/index/usage, evita_engine/index/mutation, evita_engine/core/query, evita_engine/core/collection, evita_engine/core/catalog, evita_external_api/evita_external_api_grpc, evita_test/evita_performance_tests]
 supersedes: []
 superseded-by: []
-relates: [2026-08-16-per-index-usage-statistics, 2026-08-23-usage-statistics-tracking-switch, 2026-10-08-scope-faithful-planning-and-facet-summary-parity, 2026-12-14-empty-query-check-reads-no-data]
+relates: [2026-08-16-per-index-usage-statistics, 2026-08-23-usage-statistics-tracking-switch, 2026-10-08-scope-faithful-planning-and-facet-summary-parity, 2026-12-14-empty-query-check-reads-no-data, 2026-08-24-fulltext-search-lucene-vs-inhouse]
 ---
 
 # Schema-capability usage is counted per schema element in a collection-carried registry, not per physical index
@@ -328,6 +328,12 @@ the `everRequested` fallback stays unimplemented.**
   attribute does not own: `FACETED`, `INDEXED` and `BUCKETED` on a reference, `HIERARCHICAL` and
   `PRICED` on the entity, with `ElementKind` gaining `REFERENCE` and `ENTITY` to carry them.
   See *Extending to the non-attribute flags* below for the three things that were not obvious.
+- **Fulltext breadth landed on 2026-12-17.** `SEARCHABLE` is counted on searchable attributes, reference
+  attributes and the new `ASSOCIATED_DATA` element kind. Requests are counted at field selection, and updates
+  only when the indexed value changes. gRPC withholds those rows from clients older than 2027.1. The
+  [fulltext record](2026-08-24-fulltext-search-lucene-vs-inhouse/README.md) carries those decisions.
+  Two counting defects found during that review are open on `dev`: an ALIVE commit counts each update twice
+  (#2358), and a rolled-back schema change can prune a still-declared row (#2359).
 - **Per price list × currency granularity is still not started.** `PRICED` reports the *flag*, which
   is what a schema mutation drops; splitting it per price list would report something no single mutation
   can remove, and the counting site does not distinguish them anyway.
@@ -353,6 +359,9 @@ the `everRequested` fallback stays unimplemented.**
   constraint checks, sorter contexts and fetch-time plans (root-context record
   `QueryPlanningContext#countedCapabilities`), attributes requests on another collection's schema to that
   collection, counts queries matching nothing, and records nothing on the write path.
+- [2026-08-24-fulltext-search-lucene-vs-inhouse](2026-08-24-fulltext-search-lucene-vs-inhouse/README.md) — adds
+  `SEARCHABLE` and `ASSOCIATED_DATA` to this registry, with the fulltext request and update rules and the gRPC
+  compatibility filter for 2026.3 clients.
 - [2026-12-14-empty-query-check-reads-no-data](2026-12-14-empty-query-check-reads-no-data.md) — keeps the capability counts of a query matching
   nothing equal to those of the same query over data while its check reads no data; nested checks hand their
   holders over exactly as before.

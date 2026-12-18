@@ -27,6 +27,7 @@ import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.dataType.BigDecimalNumberRange;
 import io.evitadb.dataType.DateTimeRange;
+import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.attribute.ChainIndex;
 import io.evitadb.index.attribute.FilterIndex;
@@ -51,12 +52,17 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 
 import static io.evitadb.utils.Assert.isPremiseValid;
@@ -393,10 +399,17 @@ public final class AttributeIndexLoader implements ComponentLoader {
 
 		// the OWNED shared value→ValueToRecord tree (bucket axis) and the optional shared range companion (range axis)
 		// are reloaded independently of each other, then wrapped together in a FilterIndexView
-		final InvertedIndex shared = loadInvertedIndex(
-			catalogVersion, entityIndexId, service, part, attributeIndexKey, key,
-			plainType, normalizer, comparator, indexedDecimalPlaces
-		);
+		final InvertedIndex shared;
+		try {
+			shared = loadInvertedIndex(
+				catalogVersion, entityIndexId, service, part, attributeIndexKey, key,
+				plainType, normalizer, comparator, indexedDecimalPlaces
+			);
+		} catch (GenericEvitaInternalError ex) {
+			throw new GenericEvitaInternalError(
+				"Cannot load filter index " + key.attribute() + ": " + ex.getMessage(), ex
+			);
+		}
 		sharedValueIndexes.put(attributeIndexKey, shared);
 		final RangeIndex rangeIndex = loadRangeIndex(
 			catalogVersion, entityIndexId, service, part, attributeIndexKey, key, plainType
@@ -448,6 +461,15 @@ public final class AttributeIndexLoader implements ComponentLoader {
 		final Function<Object, Serializable> legacyCanonicalizer =
 			FilterIndex.getNormalizer(plainType, indexedDecimalPlaces);
 		if (!part.isPaged()) {
+			// Some legacy temporal keys have already converged by the time the part is loaded.
+			final Set<Serializable> storedKeys = CollectionUtils.createHashSet(part.getHistogramPoints().length);
+			for (final ValueToRecord bucket : part.getHistogramPoints()) {
+				final Serializable value = bucket.getValue();
+				isPremiseValid(
+					storedKeys.add(value) || canBeLegacyTemporalCollision(value),
+					() -> "Corrupted persisted inverted index: duplicate stored key '" + value + "'."
+				);
+			}
 			final InvertedIndex inlineIndex = new InvertedIndex(
 				plainType, part.getHistogramPoints(), normalizer, legacyCanonicalizer, comparator, indexedDecimalPlaces
 			);
@@ -485,6 +507,7 @@ public final class AttributeIndexLoader implements ComponentLoader {
 		final ValueToRecord[][] perPageBuckets = new ValueToRecord[orderedPageSequences.length][];
 		final int[][] perPageValueIds = new int[orderedPageSequences.length][];
 		int pagesWithValueIds = 0;
+		Serializable previousValue = null;
 		for (int i = 0; i < orderedPageSequences.length; i++) {
 			final int pageSequence = orderedPageSequences[i];
 			final FilterIndexLeafPagePart leafPage = service.getStoragePart(
@@ -496,7 +519,17 @@ public final class AttributeIndexLoader implements ComponentLoader {
 				"Filter index leaf page " + pageSequence + " (stream " + streamId + ") for key " + key.attribute() +
 					" was not found in persistent storage!"
 			);
-			perPageBuckets[i] = leafPage.getBuckets();
+			final ValueToRecord[] buckets = leafPage.getBuckets();
+			for (final ValueToRecord bucket : buckets) {
+				final Serializable value = bucket.getValue();
+				isPremiseValid(
+					!Objects.equals(previousValue, value) || canBeLegacyTemporalCollision(value),
+					() -> "Corrupted persisted inverted index on leaf page " + pageSequence +
+						": duplicate stored key '" + value + "' is index corruption."
+				);
+				previousValue = value;
+			}
+			perPageBuckets[i] = buckets;
 			final int[] pageValueIds = leafPage.getValueIds();
 			perPageValueIds[i] = pageValueIds;
 			if (pageValueIds != null) {
@@ -535,6 +568,28 @@ public final class AttributeIndexLoader implements ComponentLoader {
 			pagedIndex.restoreValueIds(part.getNextValueId());
 		}
 		return pagedIndex;
+	}
+
+	/**
+	 * Identifies identical keys that a released temporal format can produce during upgrade. Legacy open ranges can
+	 * converge when their offset-derived thresholds are recalculated. Values beyond the scalar time window can
+	 * already have been clamped to its edges before the loader sees the buckets.
+	 *
+	 * @param value decoded duplicate key
+	 * @return whether the existing legacy bucket merge can accept the key
+	 */
+	private static boolean canBeLegacyTemporalCollision(@Nonnull Serializable value) {
+		if (value instanceof DateTimeRange range) {
+			return range.getPreciseFrom() == null || range.getPreciseTo() == null;
+		}
+		final Instant instant = switch (value) {
+			case Instant it -> it;
+			case LocalDateTime local -> local.toInstant(ZoneOffset.UTC);
+			case OffsetDateTime offset -> offset.toInstant();
+			default -> null;
+		};
+		return instant != null && (instant.equals(EvitaDataTypes.clampToSupportedWindow(Instant.MIN)) ||
+			instant.equals(EvitaDataTypes.clampToSupportedWindow(Instant.MAX)));
 	}
 
 	/**

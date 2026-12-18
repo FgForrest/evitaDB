@@ -55,7 +55,7 @@ import static io.evitadb.api.query.QueryConstraints.entityPrimaryKeyInSet;
 import static io.evitadb.api.query.QueryConstraints.filterBy;
 import static io.evitadb.api.query.QueryConstraints.hierarchyWithinRootSelf;
 import static io.evitadb.api.query.QueryConstraints.hierarchyWithinSelf;
-import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.step;
+import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.normalizingStep;
 import static io.evitadb.test.Entities.CATEGORY;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.SCHEMA;
@@ -148,7 +148,9 @@ class HierarchyEnablementFunctionalTest implements EvitaTestSupport {
 				final InvalidSchemaMutationException refusal = assertThrows(InvalidSchemaMutationException.class,
 					() -> session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
 						.withHierarchy()
-						.withAttribute("code", String.class, attribute -> attribute.normalized(step("absent")))
+						.withAttribute(
+							"code", String.class, attribute -> attribute.normalized(normalizingStep("absent"))
+						)
 						.updateVia(session));
 				assertTrue(refusal.getMessage().contains("absent"), refusal::getMessage);
 				assertFalse(session.getEntitySchemaOrThrowException(CATEGORY).isWithHierarchy());

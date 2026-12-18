@@ -40,6 +40,8 @@ import java.util.Arrays;
 import java.util.LinkedList;
 import java.util.List;
 
+import static io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.PublishedEnumNames.publishedEnumName;
+
 /**
  * Similarly to {@link OpenApiObject} an enum is a complex type which should be globally registered so that
  * there are no duplicate inline enums. Enum can be created either manually by supplying custom items or can be created
@@ -74,7 +76,7 @@ public class OpenApiEnum implements OpenApiComplexType {
 	public static OpenApiEnum enumFrom(@Nonnull Class<? extends Enum<?>> javaEnum) {
 		return new OpenApiEnum(
 			javaEnum,
-			javaEnum.getSimpleName(),
+			publishedEnumName(javaEnum),
 			null,
 			null,
 			null,

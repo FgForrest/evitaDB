@@ -32,6 +32,9 @@ import io.evitadb.api.proxy.mock.EmptyEntitySchemaAccessor;
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;
 import io.evitadb.api.requestResponse.schema.AttributeFilterAccelerator;
+import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
+import io.evitadb.api.requestResponse.schema.FulltextAnalyzerSchemaContract;
+import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract.AttributeInheritanceBehavior;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedAttributeFilterAccelerators;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
 import io.evitadb.api.requestResponse.schema.Cardinality;
@@ -48,11 +51,13 @@ import io.evitadb.api.requestResponse.schema.dto.EntityAttributeSchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.schema.dto.GlobalAttributeSchema;
 import io.evitadb.api.requestResponse.schema.dto.ReferenceSchema;
+import io.evitadb.api.requestResponse.schema.dto.ReflectedReferenceSchema;
 import io.evitadb.dataType.Scope;
 import io.evitadb.api.requestResponse.schema.mutation.associatedData.CreateAssociatedDataSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.CreateAttributeSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.CreateGlobalAttributeSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReferenceSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReflectedReferenceSchemaMutation;
 import io.evitadb.store.catalog.CatalogHeaderKryoConfigurer;
 import io.evitadb.store.shared.kryo.KryoFactory;
 import io.evitadb.store.shared.kryo.SharedClassesConfigurer;
@@ -61,11 +66,13 @@ import io.evitadb.store.wal.schema.associatedData.CreateAssociatedDataSchemaMuta
 import io.evitadb.store.wal.schema.attribute.CreateAttributeSchemaMutationSerializer;
 import io.evitadb.store.wal.schema.attribute.CreateGlobalAttributeSchemaMutationSerializer;
 import io.evitadb.store.wal.schema.reference.CreateReferenceSchemaMutationSerializer;
+import io.evitadb.store.wal.schema.reference.CreateReflectedReferenceSchemaMutationSerializer;
 import io.evitadb.store.schema.serializer.AssociatedDataSchemaSerializer;
 import io.evitadb.store.schema.serializer.AttributeSchemaSerializer;
 import io.evitadb.store.schema.serializer.EntityAttributeSchemaSerializer;
 import io.evitadb.store.schema.serializer.GlobalAttributeSchemaSerializer;
 import io.evitadb.store.schema.serializer.ReferenceSchemaSerializer;
+import io.evitadb.store.schema.serializer.ReflectedReferenceSchemaSerializer;
 import io.evitadb.store.shared.serializer.dataType.HeterogeneousMapSerializer;
 import io.evitadb.spi.store.catalog.persistence.storageParts.schema.CatalogSchemaStoragePart;
 import io.evitadb.test.Entities;
@@ -79,16 +86,21 @@ import org.mockito.Mockito;
 import javax.annotation.Nonnull;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.TestTags.SERIALIZATION;
 import static io.evitadb.test.TestTags.STORAGE;
 import static io.evitadb.test.TestTags.WAL;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -176,14 +188,23 @@ class ConflictResolutionBackwardCompatibilityTest {
 		final GlobalAttributeSchema global = GlobalAttributeSchema._internalBuild(
 			"url", String.class, false, ConflictResolutionOverride.GRANULAR, null
 		);
-		assertEquals(attribute, readReleasedAttribute(
-			kryo, -4825670975814791472L, new AttributeSchemaSerializer(), AttributeSchema.class, attribute
+		final Consumer<Output> suffix = output -> {
+			output.writeVarInt(0, true); // searchable scopes
+			output.writeVarInt(0, true); // normalization steps
+			output.writeString(FulltextAnalyzerSchemaContract.TEXT);
+			output.writeVarInt(AttributeSchemaContract.DEFAULT_LENGTH_PIVOT, true);
+			kryo.writeObject(output, AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT);
+		};
+		assertEquals(attribute, readReleasedPrefix(
+			kryo, -4825670975814791472L, new AttributeSchemaSerializer(), AttributeSchema.class, attribute, suffix
 		));
-		assertEquals(entity, readReleasedAttribute(
-			kryo, 8168305590483159084L, new EntityAttributeSchemaSerializer(), EntityAttributeSchema.class, entity
+		assertEquals(entity, readReleasedPrefix(
+			kryo, 8168305590483159084L, new EntityAttributeSchemaSerializer(),
+			EntityAttributeSchema.class, entity, suffix
 		));
-		assertEquals(global, readReleasedAttribute(
-			kryo, -6027390261318420824L, new GlobalAttributeSchemaSerializer(), GlobalAttributeSchema.class, global
+		assertEquals(global, readReleasedPrefix(
+			kryo, -6027390261318420824L, new GlobalAttributeSchemaSerializer(),
+			GlobalAttributeSchema.class, global, suffix
 		));
 	}
 
@@ -202,34 +223,85 @@ class ConflictResolutionBackwardCompatibilityTest {
 			"url", null, null, null, null, Scope.DEFAULT_SCOPES, accelerator, null, null,
 			false, false, false, String.class, null, 0, ConflictResolutionOverride.GRANULAR
 		);
-		assertEquals(attribute, readReleasedAttribute(
+		final Consumer<Output> suffix = output -> {
+			output.writeVarInt(0, true); // searchable scopes
+			output.writeBoolean(false); // normalization
+			output.writeString(null); // analyzer
+			output.writeBoolean(false); // length pivot
+			kryo.writeObjectOrNull(output, null, BigDecimal.class); // search weight
+		};
+		assertEquals(attribute, readReleasedPrefix(
 			kryo, -469815390440407268L, new CreateAttributeSchemaMutationSerializer(),
-			CreateAttributeSchemaMutation.class, attribute
+			CreateAttributeSchemaMutation.class, attribute, suffix
 		));
-		assertEquals(global, readReleasedAttribute(
+		assertEquals(global, readReleasedPrefix(
 			kryo, 496202593310308292L, new CreateGlobalAttributeSchemaMutationSerializer(),
-			CreateGlobalAttributeSchemaMutation.class, global
+			CreateGlobalAttributeSchemaMutation.class, global, suffix
+		));
+	}
+
+	@Test
+	@DisplayName("Released 2026.3 reflected reference schemas load through the catalog Kryo")
+	void shouldReadReleasedReflectedReferenceSchema() {
+		final Kryo kryo = KryoFactory.createKryo(
+			SchemaKryoConfigurer.INSTANCE.andThen(CatalogHeaderKryoConfigurer.INSTANCE)
+				.andThen(SharedClassesConfigurer.INSTANCE)
+		);
+		final ReflectedReferenceSchema reference = ReflectedReferenceSchema._internalBuild(
+			"products", "Product", "category", null, ReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
+		);
+		assertEquals(reference, readReleasedPrefix(
+			kryo, -3727686823037358036L, new ReflectedReferenceSchemaSerializer(),
+			ReflectedReferenceSchema.class, reference, output -> {
+				output.writeVarInt(0, true);
+				kryo.writeObject(output, ReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT);
+			}
+		));
+	}
+
+	@Test
+	@DisplayName("Released 2026.3 reflected reference mutations load through the WAL Kryo")
+	void shouldReadReleasedReflectedReferenceMutation() {
+		final Kryo kryo = KryoFactory.createKryo(WalKryoConfigurer.INSTANCE);
+		final CreateReflectedReferenceSchemaMutation mutation = new CreateReflectedReferenceSchemaMutation(
+			"products", null, null, Cardinality.ZERO_OR_MORE, "Product", "category", false,
+			AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED, new String[]{"name"}
+		);
+		assertEquals(mutation, readReleasedPrefix(
+			kryo, 6927605828004667958L, new CreateReflectedReferenceSchemaMutationSerializer(),
+			CreateReflectedReferenceSchemaMutation.class, mutation, output -> {
+				output.writeBoolean(false);
+				kryo.writeObjectOrNull(output, null, BigDecimal.class);
+			}
 		));
 	}
 
 	/**
-	 * Renders the released prefix through the current writer and removes its two appended zero bytes. For a fixture
-	 * with default settings these are the empty searchable scope count and either the empty normalization step count
-	 * or the WAL normalization-absence flag. The bounded input also verifies that the reader consumes the full prefix.
+	 * Removes the appended options from a current record and requires the released reader to consume the full prefix.
+	 *
+	 * @param kryo the production Kryo configuration that routes the released UID
+	 * @param releasedUid the UID written by 2026.3.0
+	 * @param serializer the current writer with the released prefix
+	 * @param type the class registered in Kryo
+	 * @param value the fixture carrying default fulltext settings
+	 * @param suffixWriter encodes the appended settings so the removed bytes can be checked
+	 * @param <T> persisted class
+	 * @return the decoded fixture
 	 */
-	private static <T> T readReleasedAttribute(
+	private static <T> T readReleasedPrefix(
 		@Nonnull Kryo kryo, long releasedUid, @Nonnull Serializer<T> serializer, @Nonnull Class<T> type,
-		@Nonnull T value
+		@Nonnull T value, @Nonnull Consumer<Output> suffixWriter
 	) {
-		try (final Output output = new Output(1024, -1)) {
+		try (final Output output = new Output(1024, -1); final Output suffix = new Output(32, -1)) {
 			output.writeLong(releasedUid);
 			serializer.write(kryo, output, value);
+			suffixWriter.accept(suffix);
 			final byte[] payload = output.toBytes();
-			assertEquals(0, payload[payload.length - 2]);
-			assertEquals(0, payload[payload.length - 1]);
-			try (final Input input = new Input(payload, 0, payload.length - 2)) {
+			final int endOfReleasedPrefix = payload.length - suffix.position();
+			assertArrayEquals(suffix.toBytes(), Arrays.copyOfRange(payload, endOfReleasedPrefix, payload.length));
+			try (final Input input = new Input(payload, 0, endOfReleasedPrefix)) {
 				final T read = kryo.readObject(input, type);
-				assertEquals(payload.length - 2, input.position());
+				assertEquals(endOfReleasedPrefix, input.position());
 				return read;
 			}
 		}
@@ -292,6 +364,7 @@ class ConflictResolutionBackwardCompatibilityTest {
 
 	@Test
 	@DisplayName("pre-conflict AttributeSchema (storage) reads back with INHERITED override")
+	@Tag(FULLTEXT)
 	void shouldReadPreConflictAttributeSchemaAsInheritedOverride() {
 		final Kryo kryo = KryoFactory.createKryo(
 			SchemaKryoConfigurer.INSTANCE.andThen(SharedClassesConfigurer.INSTANCE)
@@ -319,6 +392,7 @@ class ConflictResolutionBackwardCompatibilityTest {
 
 	@Test
 	@DisplayName("pre-conflict GlobalAttributeSchema (storage) reads back with INHERITED override")
+	@Tag(FULLTEXT)
 	void shouldReadPreConflictGlobalAttributeSchemaAsInheritedOverride() {
 		final Kryo kryo = KryoFactory.createKryo(
 			SchemaKryoConfigurer.INSTANCE.andThen(SharedClassesConfigurer.INSTANCE)
@@ -346,6 +420,7 @@ class ConflictResolutionBackwardCompatibilityTest {
 
 	@Test
 	@DisplayName("pre-conflict EntityAttributeSchema (storage) reads back with INHERITED override")
+	@Tag(FULLTEXT)
 	void shouldReadPreConflictEntityAttributeSchemaAsInheritedOverride() {
 		final Kryo kryo = KryoFactory.createKryo(
 			SchemaKryoConfigurer.INSTANCE.andThen(SharedClassesConfigurer.INSTANCE)
@@ -448,6 +523,7 @@ class ConflictResolutionBackwardCompatibilityTest {
 
 	@Test
 	@DisplayName("pre-conflict CreateAttributeSchemaMutation (WAL) reads back with INHERITED override")
+	@Tag(FULLTEXT)
 	void shouldReadPreConflictCreateAttributeSchemaMutationAsInheritedOverride() {
 		final Kryo walKryo = KryoFactory.createKryo(WalKryoConfigurer.INSTANCE);
 		final CreateAttributeSchemaMutation mutation = new CreateAttributeSchemaMutation(
@@ -472,6 +548,7 @@ class ConflictResolutionBackwardCompatibilityTest {
 
 	@Test
 	@DisplayName("pre-conflict CreateGlobalAttributeSchemaMutation (WAL) reads back with INHERITED override")
+	@Tag(FULLTEXT)
 	void shouldReadPreConflictCreateGlobalAttributeSchemaMutationAsInheritedOverride() {
 		final Kryo walKryo = KryoFactory.createKryo(WalKryoConfigurer.INSTANCE);
 		final CreateGlobalAttributeSchemaMutation mutation = new CreateGlobalAttributeSchemaMutation(

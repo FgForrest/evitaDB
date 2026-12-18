@@ -36,6 +36,7 @@ import io.evitadb.api.requestResponse.schema.dto.CatalogSchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.schema.mutation.CatalogSchemaMutation.CatalogSchemaWithImpactOnEntitySchemas;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.exception.InvalidClassifierFormatException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -110,6 +111,14 @@ class ModifyEntitySchemaNameMutationTest {
 	@Nested
 	@DisplayName("Mutate entity schema")
 	class MutateEntitySchema {
+
+		/** A reserved destination is rejected before the mutation is applied to a schema. */
+		@Test
+		@DisplayName("Rejects a reserved destination in the rename constructor")
+		void shouldRejectReservedDestinationInConstructor() {
+			assertThrows(InvalidClassifierFormatException.class,
+				() -> new ModifyEntitySchemaNameMutation("entityName", "schema", false));
+		}
 
 		@Test
 		@DisplayName("should rename entity schema")

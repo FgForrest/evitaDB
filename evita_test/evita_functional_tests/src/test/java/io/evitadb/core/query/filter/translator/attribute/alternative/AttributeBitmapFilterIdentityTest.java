@@ -40,6 +40,7 @@ import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverri
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaDecorator;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
+import io.evitadb.api.requestResponse.schema.FulltextAnalyzerSchemaContract;
 import io.evitadb.api.requestResponse.schema.GlobalAttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.SealedCatalogSchema;
 import io.evitadb.api.requestResponse.schema.dto.AttributeSchema;
@@ -386,12 +387,16 @@ class AttributeBitmapFilterIdentityTest {
 			final AttributeSchemaContract sortable = AttributeSchema._internalBuild(
 				"a", null, null, (ScopedAttributeUniquenessType[]) null, null, null, null,
 				new Scope[]{Scope.LIVE}, false, false, false, Integer.class, null, 0,
-				ConflictResolutionOverride.INHERITED, null
+				ConflictResolutionOverride.INHERITED, null,
+				FulltextAnalyzerSchemaContract.TEXT, AttributeSchemaContract.DEFAULT_LENGTH_PIVOT,
+				AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT
 			);
 			final OffsetDateTime now = OffsetDateTime.parse("2026-01-01T00:00:00Z");
 			final GlobalAttributeSchemaContract sortableOverride = GlobalAttributeSchema._internalBuild(
 				"a", (String) null, null, null, null, null, null, null, new Scope[]{Scope.LIVE}, false, false, false,
-				Integer.class, null, 0, ConflictResolutionOverride.INHERITED, null
+				Integer.class, null, 0, ConflictResolutionOverride.INHERITED, null,
+				FulltextAnalyzerSchemaContract.TEXT, AttributeSchemaContract.DEFAULT_LENGTH_PIVOT,
+				AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT
 			);
 			final TestVisitor plainCatalog = new TestVisitor(schema(Integer.class), now, null, Set.of(Scope.LIVE),
 				catalogSchema(Map.of("a", globalSchema(Integer.class))));
@@ -414,7 +419,9 @@ class AttributeBitmapFilterIdentityTest {
 						constraint, sortableCatalog, AttributeTrait.SORTABLE))),
 				() -> assertEquals(original, comparisonKey(AttributeSchema._internalBuild(
 					"a", null, null, (ScopedAttributeUniquenessType[]) null, new Scope[]{Scope.LIVE}, null, null, null,
-					false, false, false, Integer.class, null, 0, ConflictResolutionOverride.INHERITED, null)))
+					false, false, false, Integer.class, null, 0, ConflictResolutionOverride.INHERITED, null,
+					FulltextAnalyzerSchemaContract.TEXT, AttributeSchemaContract.DEFAULT_LENGTH_PIVOT,
+					AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT)))
 			);
 		}
 
@@ -606,7 +613,9 @@ class AttributeBitmapFilterIdentityTest {
 			final GlobalAttributeSchemaContract schema = GlobalAttributeSchema._internalBuild(
 				"a", NamingConvention.generate("a"), null, null, null, null, Set.of(), null, null, Set.of(),
 				false, false, false,
-				IntegerNumberRange.class, null, precision, ConflictResolutionOverride.INHERITED, null);
+				IntegerNumberRange.class, null, precision, ConflictResolutionOverride.INHERITED, null,
+				FulltextAnalyzerSchemaContract.TEXT, AttributeSchemaContract.DEFAULT_LENGTH_PIVOT,
+				AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT);
 			final TestVisitor visitor = new TestVisitor(
 				schema, now, deferred ? null : "product", Set.of(Scope.LIVE), catalogSchema(Map.of("a", schema)));
 			alternatives[precision] = deferred ?
@@ -697,6 +706,7 @@ class AttributeBitmapFilterIdentityTest {
 	private static SealedCatalogSchema catalogSchema(@Nonnull Map<String, GlobalAttributeSchemaContract> attributes) {
 		return new CatalogSchemaDecorator(CatalogSchema._internalBuild(
 			1, "catalog", NamingConvention.generate("catalog"), null, null, Set.of(), attributes,
+			Map.of(), Map.of(), Map.of(),
 			new EntitySchemaProvider() {
 				/** No collection schemas are needed by this catalog fixture. */
 				@Nonnull
@@ -734,7 +744,9 @@ class AttributeBitmapFilterIdentityTest {
 	) {
 		return AttributeSchema._internalBuild(
 			"a", null, null, (ScopedAttributeUniquenessType[]) null, null, null, null, null,
-			localized, false, false, type, null, precision, ConflictResolutionOverride.INHERITED, null
+			localized, false, false, type, null, precision, ConflictResolutionOverride.INHERITED, null,
+			FulltextAnalyzerSchemaContract.TEXT, AttributeSchemaContract.DEFAULT_LENGTH_PIVOT,
+			AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT
 		);
 	}
 
