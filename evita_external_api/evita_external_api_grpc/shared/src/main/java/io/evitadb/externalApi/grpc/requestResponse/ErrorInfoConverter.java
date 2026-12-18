@@ -28,6 +28,7 @@ import com.google.protobuf.InvalidProtocolBufferException;
 import com.google.rpc.ErrorInfo;
 import io.evitadb.api.exception.ChangeCaptureResumePositionInvalidException;
 import io.evitadb.api.exception.ChangeCaptureResumePositionInvalidException.Reason;
+import io.evitadb.api.exception.RollbackException;
 import io.evitadb.api.exception.TemporalDataNotAvailableException;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.grpc.Status.Code;
@@ -35,11 +36,11 @@ import io.grpc.protobuf.StatusProto;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
-import java.time.DateTimeException;
 import java.time.OffsetDateTime;
 import java.util.Collections;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import static io.evitadb.utils.CollectionUtils.createHashMap;
 
@@ -57,8 +58,8 @@ import static io.evitadb.utils.CollectionUtils.createHashMap;
  * rebuild happens only when the metadata names one of them in {@link #EXCEPTION_CLASS} and every required field
  * is present and well-formed. Everything else - another exception type, a status from a server that predates the
  * encoding, a status raised by the transport itself, metadata that does not parse - yields `null`, and the caller
- * keeps the handling it had before. The rebuilt exception composes its message from the fields alone, exactly
- * like the original did on the server, so the two read the same.
+ * keeps the handling it had before. Rebuilt exceptions compose their message from the fields or, for rollback,
+ * take the message from the status.
  *
  * The metadata keys are part of the wire contract between server and client versions and must not be renamed.
  *
@@ -110,6 +111,11 @@ public class ErrorInfoConverter {
 	 */
 	public static final String OFFSET_DATE_TIME = "offsetDateTime";
 
+	/**
+	 * The evitaDB error code that prefixes the public message in a gRPC status.
+	 */
+	private static final Pattern ERROR_CODE_PREFIX = Pattern.compile("^\\w+:\\w+:\\w+: ");
+
 	private ErrorInfoConverter() {
 		// static helper
 	}
@@ -144,6 +150,8 @@ public class ErrorInfoConverter {
 			putIfPresent(metadata, CATALOG_VERSION, temporalDataNotAvailable.getCatalogVersion());
 			putIfPresent(metadata, OFFSET_DATE_TIME, temporalDataNotAvailable.getOffsetDateTime());
 			return metadata;
+		} else if (exception.getClass() == RollbackException.class) {
+			return Map.of(EXCEPTION_CLASS, RollbackException.class.getName());
 		} else {
 			return Collections.emptyMap();
 		}
@@ -155,24 +163,23 @@ public class ErrorInfoConverter {
 	 *
 	 * @param throwable the failure of a gRPC call, typically a `StatusRuntimeException`
 	 * @return the rebuilt exception, or `null` when the status is absent, is not `INVALID_ARGUMENT`, carries no
-	 *         {@link ErrorInfo}, or its metadata does not describe a recognised exception with well-formed fields
+	 *         readable {@link ErrorInfo}, or does not describe a recognised exception with well-formed fields
 	 */
 	@Nullable
 	public static EvitaInvalidUsageException toTypedException(@Nonnull Throwable throwable) {
-		final com.google.rpc.Status status = StatusProto.fromThrowable(throwable);
-		// every recognised type is a client error - any other code was produced by something else, most likely
-		// the transport, and must keep the handling the caller has for it
-		if (status == null || status.getCode() != Code.INVALID_ARGUMENT.value()) {
-			return null;
-		}
-		for (Any detail : status.getDetailsList()) {
-			if (detail.is(ErrorInfo.class)) {
-				try {
-					return toTypedException(detail.unpack(ErrorInfo.class).getMetadataMap());
-				} catch (InvalidProtocolBufferException ex) {
-					return null;
+		try {
+			final com.google.rpc.Status status = StatusProto.fromThrowable(throwable);
+			// Typed exceptions are client errors. Other status codes keep their existing handling.
+			if (status != null && status.getCode() == Code.INVALID_ARGUMENT.value()) {
+				for (final Any detail : status.getDetailsList()) {
+					if (detail.is(ErrorInfo.class)) {
+						return toTypedException(detail.unpack(ErrorInfo.class).getMetadataMap(), status.getMessage());
+					}
 				}
 			}
+		} catch (RuntimeException | InvalidProtocolBufferException ex) {
+			// Unreadable details must leave the original failure available to the caller.
+			return null;
 		}
 		return null;
 	}
@@ -181,23 +188,22 @@ public class ErrorInfoConverter {
 	 * Rebuilds the exception described by the passed {@link ErrorInfo} metadata.
 	 *
 	 * @param metadata the metadata produced by {@link #toErrorInfoMetadata(EvitaInvalidUsageException)}
+	 * @param statusMessage the status description containing the public message
 	 * @return the rebuilt exception, or `null` when the metadata does not describe a recognised exception with
 	 *         well-formed fields
 	 */
 	@Nullable
-	static EvitaInvalidUsageException toTypedException(@Nonnull Map<String, String> metadata) {
+	private static EvitaInvalidUsageException toTypedException(
+		@Nonnull Map<String, String> metadata, @Nonnull String statusMessage
+	) {
 		final String exceptionClass = metadata.get(EXCEPTION_CLASS);
-		try {
-			if (ChangeCaptureResumePositionInvalidException.class.getName().equals(exceptionClass)) {
-				return toResumePositionInvalidException(metadata);
-			} else if (TemporalDataNotAvailableException.class.getName().equals(exceptionClass)) {
-				return toTemporalDataNotAvailableException(metadata);
-			} else {
-				return null;
-			}
-		} catch (IllegalArgumentException | DateTimeException ex) {
-			// a value that does not parse - `NumberFormatException`, a malformed UUID or an unknown reason constant
-			// are all `IllegalArgumentException`s; a half-rebuilt exception would misinform more than none
+		if (ChangeCaptureResumePositionInvalidException.class.getName().equals(exceptionClass)) {
+			return toResumePositionInvalidException(metadata);
+		} else if (TemporalDataNotAvailableException.class.getName().equals(exceptionClass)) {
+			return toTemporalDataNotAvailableException(metadata);
+		} else if (RollbackException.class.getName().equals(exceptionClass)) {
+			return new RollbackException(ERROR_CODE_PREFIX.matcher(statusMessage).replaceFirst(""));
+		} else {
 			return null;
 		}
 	}

@@ -5068,9 +5068,10 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 						.serializationFormat(GrpcSerializationFormats.PROTO);
 					final EvitaClientSession driver = new EvitaClientSession(
 						client, (EvitaClientManagement) client.management(), ProxyFactory.createInstance(
-							client.getReflectionLookup()), new EvitaEntitySchemaCache(TEST_CATALOG),
+							client.getReflectionLookup()),
+						new EvitaEntitySchemaCache(TEST_CATALOG, embedded.getCatalogId(), null),
 						new EvitaClientChannel.Unary(grpc), new EvitaClientChannel.Streaming(grpc),
-						TEST_CATALOG, CatalogState.WARMING_UP, embedded.getCatalogId(), embedded.getId(),
+						TEST_CATALOG, CatalogState.WARMING_UP, embedded.getCatalogId(), null, embedded.getId(),
 						CommitBehavior.WAIT_FOR_CHANGES_VISIBLE, new SessionTraits(TEST_CATALOG), ignored -> {},
 						new Timeout(1, TimeUnit.SECONDS)
 					) {

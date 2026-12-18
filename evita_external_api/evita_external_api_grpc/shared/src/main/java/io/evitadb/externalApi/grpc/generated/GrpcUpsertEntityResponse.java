@@ -242,6 +242,24 @@ private static final long serialVersionUID = 0L;
     return io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithAssignedPrimaryKeys.getDefaultInstance();
   }
 
+  public static final int SCHEMACHANGED_FIELD_NUMBER = 4;
+  private boolean schemaChanged_ = false;
+  /**
+   * <pre>
+   * True when the upsert changed a schema: the entity brought data its collection did not know yet and the evolution
+   * mode of the schema allows them, or the collection did not exist. Schemas the client fetched in this session before
+   * are outdated then. Other sessions see the change after the commit. A server older than this field always leaves it
+   * `false`.
+   * </pre>
+   *
+   * <code>bool schemaChanged = 4;</code>
+   * @return The schemaChanged.
+   */
+  @java.lang.Override
+  public boolean getSchemaChanged() {
+    return schemaChanged_;
+  }
+
   private byte memoizedIsInitialized = -1;
   @java.lang.Override
   public final boolean isInitialized() {
@@ -265,6 +283,9 @@ private static final long serialVersionUID = 0L;
     if (responseCase_ == 3) {
       output.writeMessage(3, (io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithAssignedPrimaryKeys) response_);
     }
+    if (schemaChanged_ != false) {
+      output.writeBool(4, schemaChanged_);
+    }
     getUnknownFields().writeTo(output);
   }
 
@@ -286,6 +307,10 @@ private static final long serialVersionUID = 0L;
       size += com.google.protobuf.CodedOutputStream
         .computeMessageSize(3, (io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithAssignedPrimaryKeys) response_);
     }
+    if (schemaChanged_ != false) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeBoolSize(4, schemaChanged_);
+    }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
     return size;
@@ -301,6 +326,8 @@ private static final long serialVersionUID = 0L;
     }
     io.evitadb.externalApi.grpc.generated.GrpcUpsertEntityResponse other = (io.evitadb.externalApi.grpc.generated.GrpcUpsertEntityResponse) obj;
 
+    if (getSchemaChanged()
+        != other.getSchemaChanged()) return false;
     if (!getResponseCase().equals(other.getResponseCase())) return false;
     switch (responseCase_) {
       case 1:
@@ -329,6 +356,9 @@ private static final long serialVersionUID = 0L;
     }
     int hash = 41;
     hash = (19 * hash) + getDescriptor().hashCode();
+    hash = (37 * hash) + SCHEMACHANGED_FIELD_NUMBER;
+    hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
+        getSchemaChanged());
     switch (responseCase_) {
       case 1:
         hash = (37 * hash) + ENTITYREFERENCE_FIELD_NUMBER;
@@ -489,6 +519,7 @@ private static final long serialVersionUID = 0L;
       if (entityReferenceWithAssignedPrimaryKeysBuilder_ != null) {
         entityReferenceWithAssignedPrimaryKeysBuilder_.clear();
       }
+      schemaChanged_ = false;
       responseCase_ = 0;
       response_ = null;
       return this;
@@ -525,6 +556,9 @@ private static final long serialVersionUID = 0L;
 
     private void buildPartial0(io.evitadb.externalApi.grpc.generated.GrpcUpsertEntityResponse result) {
       int from_bitField0_ = bitField0_;
+      if (((from_bitField0_ & 0x00000008) != 0)) {
+        result.schemaChanged_ = schemaChanged_;
+      }
     }
 
     private void buildPartialOneofs(io.evitadb.externalApi.grpc.generated.GrpcUpsertEntityResponse result) {
@@ -588,6 +622,9 @@ private static final long serialVersionUID = 0L;
 
     public Builder mergeFrom(io.evitadb.externalApi.grpc.generated.GrpcUpsertEntityResponse other) {
       if (other == io.evitadb.externalApi.grpc.generated.GrpcUpsertEntityResponse.getDefaultInstance()) return this;
+      if (other.getSchemaChanged() != false) {
+        setSchemaChanged(other.getSchemaChanged());
+      }
       switch (other.getResponseCase()) {
         case ENTITYREFERENCE: {
           mergeEntityReference(other.getEntityReference());
@@ -652,6 +689,11 @@ private static final long serialVersionUID = 0L;
               responseCase_ = 3;
               break;
             } // case 26
+            case 32: {
+              schemaChanged_ = input.readBool();
+              bitField0_ |= 0x00000008;
+              break;
+            } // case 32
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -1225,6 +1267,59 @@ private static final long serialVersionUID = 0L;
       responseCase_ = 3;
       onChanged();
       return entityReferenceWithAssignedPrimaryKeysBuilder_;
+    }
+
+    private boolean schemaChanged_ ;
+    /**
+     * <pre>
+     * True when the upsert changed a schema: the entity brought data its collection did not know yet and the evolution
+     * mode of the schema allows them, or the collection did not exist. Schemas the client fetched in this session before
+     * are outdated then. Other sessions see the change after the commit. A server older than this field always leaves it
+     * `false`.
+     * </pre>
+     *
+     * <code>bool schemaChanged = 4;</code>
+     * @return The schemaChanged.
+     */
+    @java.lang.Override
+    public boolean getSchemaChanged() {
+      return schemaChanged_;
+    }
+    /**
+     * <pre>
+     * True when the upsert changed a schema: the entity brought data its collection did not know yet and the evolution
+     * mode of the schema allows them, or the collection did not exist. Schemas the client fetched in this session before
+     * are outdated then. Other sessions see the change after the commit. A server older than this field always leaves it
+     * `false`.
+     * </pre>
+     *
+     * <code>bool schemaChanged = 4;</code>
+     * @param value The schemaChanged to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSchemaChanged(boolean value) {
+
+      schemaChanged_ = value;
+      bitField0_ |= 0x00000008;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * True when the upsert changed a schema: the entity brought data its collection did not know yet and the evolution
+     * mode of the schema allows them, or the collection did not exist. Schemas the client fetched in this session before
+     * are outdated then. Other sessions see the change after the commit. A server older than this field always leaves it
+     * `false`.
+     * </pre>
+     *
+     * <code>bool schemaChanged = 4;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearSchemaChanged() {
+      bitField0_ = (bitField0_ & ~0x00000008);
+      schemaChanged_ = false;
+      onChanged();
+      return this;
     }
     @java.lang.Override
     public final Builder setUnknownFields(
