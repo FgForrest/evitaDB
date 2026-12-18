@@ -1,7 +1,7 @@
 ---
 title: Prototype an in-house fulltext core over evitaDB's bitmap algebra instead of integrating Lucene
 date: 2026-08-24
-updated: 2026-12-18 07:15
+updated: 2026-12-18 07:30
 status: partially-implemented
 kind: feature
 issues: [258, 1454]
@@ -1607,9 +1607,9 @@ rather than a tuning one. Both are open items below.
   (internal, §3–§5, §14).
 - **EvitaEL value failures (#2258).** PR #2263 established the evaluator's concrete exception contract.
   The narrower catch in the fulltext extractor remains a follow-up at this revision.
-- **Final verification.** Exercise the six new 2026.3 readers against released catalog bytes. The last timed
-  query comparison is still pending. The recorded scorer comparison also left long sampled queries and
-  reference fan-out unmeasured.
+- **Final verification.** Exercise the six new 2026.3 readers against released catalog bytes. The final timed
+  run (see *Query-side verification*) did not profile the extra cost of ranked fragment queries, and the timed
+  comparisons left long sampled queries and reference fan-out unmeasured.
 
 ### Open items — the fulltext core
 
