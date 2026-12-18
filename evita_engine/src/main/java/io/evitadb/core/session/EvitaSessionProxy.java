@@ -43,6 +43,7 @@ import io.evitadb.exception.EvitaInternalError;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.CollectionUtils;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 
@@ -55,6 +56,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
 import java.time.OffsetDateTime;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -84,6 +86,12 @@ import java.util.function.Supplier;
  */
 @Slf4j
 final class EvitaSessionProxy implements InvocationHandler {
+	/**
+	 * Observability traits of the session methods, resolved once per {@link Method} the proxy is invoked with.
+	 * See {@link #resolveMethodTraits(Method)} for why they cannot be read from that method directly.
+	 */
+	private static final ConcurrentHashMap<Method, SessionMethodTraits> METHOD_TRAITS =
+		CollectionUtils.createConcurrentHashMap(128);
 	private static final Method IS_ACTIVE = resolveMethod("isActive");
 	private static final Method IS_METHOD_RUNNING = resolveMethod("methodIsRunning");
 	private static final Method WHEN_METHOD_IS_NOT_RUNNING = resolveMethod(
@@ -157,6 +165,52 @@ final class EvitaSessionProxy implements InvocationHandler {
 		} catch (NoSuchMethodException ex) {
 			throw new GenericEvitaInternalError("Method not found: " + name, ex);
 		}
+	}
+
+	/**
+	 * Returns the observability traits of a session method the proxy was invoked with.
+	 *
+	 * The `method` a JDK proxy hands to {@link #invoke(Object, Method, Object[])} is the method of the proxied
+	 * interface ({@link EvitaInternalSessionContract} and its super-interfaces), while {@link RepresentsQuery},
+	 * {@link RepresentsMutation} and {@link Traced} annotate the implementation in {@link EvitaSession}. Reading the
+	 * annotations from the interface method alone never finds them, so the implementation method with the same
+	 * signature is looked up too and the annotations of both are combined. The result is cached, because the proxy
+	 * calls this for every business method invocation.
+	 *
+	 * @param method the method of the proxied interface
+	 * @return the traits telling whether the method is a query, a mutation and whether it is traced
+	 * @throws GenericEvitaInternalError if {@link EvitaSession} has no public method with the same signature, which
+	 *                                   cannot happen for a method of an interface it implements
+	 */
+	@Nonnull
+	static SessionMethodTraits resolveMethodTraits(@Nonnull Method method) {
+		return METHOD_TRAITS.computeIfAbsent(method, EvitaSessionProxy::computeMethodTraits);
+	}
+
+	/**
+	 * Computes the observability traits of a proxied interface method - see {@link #resolveMethodTraits(Method)}.
+	 *
+	 * @param method the method of the proxied interface
+	 * @return the traits combined from the interface method and its {@link EvitaSession} implementation
+	 */
+	@Nonnull
+	private static SessionMethodTraits computeMethodTraits(@Nonnull Method method) {
+		final Method implementation;
+		try {
+			implementation = EvitaSession.class.getMethod(method.getName(), method.getParameterTypes());
+		} catch (NoSuchMethodException ex) {
+			throw new GenericEvitaInternalError(
+				"Session method `" + method + "` has no implementation in `" + EvitaSession.class.getName() + "`!",
+				ex
+			);
+		}
+		return new SessionMethodTraits(
+			method.isAnnotationPresent(RepresentsQuery.class)
+				|| implementation.isAnnotationPresent(RepresentsQuery.class),
+			method.isAnnotationPresent(RepresentsMutation.class)
+				|| implementation.isAnnotationPresent(RepresentsMutation.class),
+			method.isAnnotationPresent(Traced.class) || implementation.isAnnotationPresent(Traced.class)
+		);
 	}
 
 	/**
@@ -339,13 +393,13 @@ final class EvitaSessionProxy implements InvocationHandler {
 	 * Records method execution metrics for the provided method. Specifically, it tracks whether the method
 	 * represents a query or a mutation based on its annotations and updates the session's metrics accordingly.
 	 *
-	 * @param method the {@link Method} whose execution metrics need to be recorded, must not be null
+	 * @param traits the observability traits of the invoked method, see {@link #resolveMethodTraits(Method)}
 	 */
-	private void recordMethodMetrics(@Nonnull Method method) {
-		if (method.isAnnotationPresent(RepresentsQuery.class)) {
+	private void recordMethodMetrics(@Nonnull SessionMethodTraits traits) {
+		if (traits.query()) {
 			this.sessionClosedEvent.recordQuery();
 		}
-		if (method.isAnnotationPresent(RepresentsMutation.class)) {
+		if (traits.mutation()) {
 			this.sessionClosedEvent.recordMutation();
 		}
 	}
@@ -492,11 +546,12 @@ final class EvitaSessionProxy implements InvocationHandler {
 		@Nullable Object[] args,
 		@Nonnull EvitaSession session
 	) {
-		recordMethodMetrics(method);
+		final SessionMethodTraits traits = resolveMethodTraits(method);
+		recordMethodMetrics(traits);
 
 		final Supplier<Object> invocation = () -> invokeMethodSafely(method, args);
 
-		if (method.isAnnotationPresent(Traced.class)) {
+		if (traits.traced()) {
 			return executeWithTracing(method, args, session, invocation);
 		} else {
 			return invocation.get();
@@ -760,4 +815,17 @@ final class EvitaSessionProxy implements InvocationHandler {
 			theSession.decreaseNestLevel();
 		}
 	}
+
+	/**
+	 * Observability traits of a single session method.
+	 *
+	 * @param query    `true` when the method is annotated with {@link RepresentsQuery} and counts as a query
+	 *                 of the session
+	 * @param mutation `true` when the method is annotated with {@link RepresentsMutation} and counts as
+	 *                 a mutation of the session
+	 * @param traced   `true` when the method is annotated with {@link Traced} and runs in a tracing block
+	 */
+	record SessionMethodTraits(boolean query, boolean mutation, boolean traced) {
+	}
+
 }
