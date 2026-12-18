@@ -122,6 +122,7 @@ import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
@@ -272,11 +273,14 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 */
 	private int nestLevel;
 	/**
-	 * Contains a number of streams that were returned by the {@link #getMutationsHistory(ChangeCatalogCaptureRequest)},
-	 * {@link #getRecordings(TrafficRecordingCaptureRequest)}, {@link #getRecordingsReversed(TrafficRecordingCaptureRequest)}
-	 * to check whether they have been closed at the end of the session.
+	 * Streams returned by {@link #getMutationsHistoryForward(ChangeCatalogCaptureRequest)},
+	 * {@link #getMutationsHistoryReversed(ChangeCatalogCaptureRequest)},
+	 * {@link #getRecordings(TrafficRecordingCaptureRequest)} and
+	 * {@link #getRecordingsReversed(TrafficRecordingCaptureRequest)} that are still open.
+	 * {@link #closeInternal(CommitBehavior)} closes them, {@link #goLiveAndCloseWithProgress(IntConsumer)} does not.
+	 * Read-only sessions permit parallel reads, and yet another thread can close the session.
 	 */
-	private Set<WeakReference<Stream<?>>> returnedStreams;
+	private final Set<WeakReference<Stream<?>>> returnedStreams = ConcurrentHashMap.newKeySet();
 
 	/**
 	 * Method creates implicit filtering constraint that contains price filtering constraints for price in case
@@ -1530,6 +1534,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	@Nonnull
 	@Override
 	public Stream<ChangeCatalogCapture> getMutationsHistoryForward(@Nonnull ChangeCatalogCaptureRequest criteria) {
+		assertActive();
 		// only the identity is checked - a forward `sinceVersion` past the newest version is documented to yield
 		// an empty stream, unlike a subscription, which refuses it
 		assertSameCatalogIncarnation(criteria);
@@ -1556,6 +1561,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	@Nonnull
 	@Override
 	public Stream<ChangeCatalogCapture> getMutationsHistoryReversed(@Nonnull ChangeCatalogCaptureRequest criteria) {
+		assertActive();
 		assertSameCatalogIncarnation(criteria);
 		final MutationPredicate mutationPredicate =
 			MutationPredicateFactory.createReversedChangeCatalogCapturePredicate(criteria, this.catalog.getCatalogId());
@@ -2237,13 +2243,10 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 * Closes every returned stream still held by the caller, logging individual failures.
 	 */
 	private void closeReturnedStreams() {
-		if (this.returnedStreams == null) {
-			return;
-		}
 		this.streamCloseOwner = Thread.currentThread();
 		try {
-			// take a snapshot because closing a stream unregisters it
-			for (final WeakReference<Stream<?>> weakReference : new ArrayList<>(this.returnedStreams)) {
+			// Closing a stream unregisters it, which iteration over the concurrent set tolerates.
+			for (final WeakReference<Stream<?>> weakReference : this.returnedStreams) {
 				final Stream<?> stream = weakReference.get();
 				if (stream != null) {
 					try {
@@ -2350,15 +2353,20 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 *
 	 * @param stream the stream to be registered and tracked; must not be null
 	 * @return the same stream passed as input with an added close behavior; never null
+	 * @throws InstanceTerminatedException when the session started closing in the meantime, the stream is closed then
 	 */
 	@Nonnull
 	private <T> Stream<T> registerStreamAndReturnCloseableStream(@Nonnull Stream<T> stream) {
-		if (this.returnedStreams == null) {
-			this.returnedStreams = new HashSet<>(32);
-		}
 		final WeakReference<Stream<?>> theStream = new WeakReference<>(stream);
+		// the handler has to be attached first, a stream already closed by the closing session refuses it
+		final Stream<T> registeredStream = stream.onClose(() -> this.returnedStreams.remove(theStream));
 		this.returnedStreams.add(theStream);
-		return stream.onClose(() -> this.returnedStreams.remove(theStream));
+		if (this.closingSequenceFuture.get() != null) {
+			// the closing thread may have gone through the set before this stream was added
+			registeredStream.close();
+			throw new InstanceTerminatedException("session");
+		}
+		return registeredStream;
 	}
 
 	/**
