@@ -1,7 +1,7 @@
 ---
 title: Prototype an in-house fulltext core over evitaDB's bitmap algebra instead of integrating Lucene
 date: 2026-08-24
-updated: 2026-12-17 15:04
+updated: 2026-12-18 07:15
 status: partially-implemented
 kind: feature
 issues: [258, 1454]
@@ -1525,7 +1525,15 @@ as long on fragments (2.9× with ranking), with the slowest query rising from 0.
 scorer fix returned identical results and nine of ten timing sets were within 2.3% of the previous build.
 The supporting note gives the remaining cells and limits of the measurements.
 
-<!-- TIMED RUN: final numbers are added after the last code change -->
+**Final timed run.** On 17–18 Dec 2026 the final build was timed against the 3 Dec build those costs came from, with the
+same queries, seeds and cells, each build reading a catalog it had built itself. All 80 e-commerce and 24 CMS timed
+forks ran on a quiet machine. Both builds returned identical result counts and first pages in every cell. On the
+e-commerce census cohorts, plain search stayed within 3% of the 3 Dec build in all five cohorts, and name phrases were
+4% faster. Ranked search cost about 2% more, and ranked fragments 7% more (90% interval 1.5–9.3%). Ranking fragment
+queries now adds about 0.32 ms per query instead of 0.21 ms. On the CMS corpus at cap 100, fragment queries stayed
+within 1.3%, plain and ranked; wide queries were 4% slower plain and 5% faster ranked. The extra ranked cost has not
+been profiled. Between the two builds, the ranked path gained ranking-explanation capture, ordering provenance and
+text-matching telemetry, and allocation per query stayed the same or fell.
 
 ## Consequences & open follow-ups
 
