@@ -894,12 +894,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		return executeInTransactionIfPossible(
 			session ->
 				unwrapCompletionException(
-					() -> {
-						final CatalogContract catalog = this.evita.getCatalogInstanceOrThrowException(
-							this.getCatalogName()
-						);
-						return updateSchemaInternal(catalog, session.getId(), schemaMutation).version();
-					}
+					() -> updateSchemaInternal(session.getId(), schemaMutation).version()
 				)
 		);
 	}
@@ -916,12 +911,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		return executeInTransactionIfPossible(
 			session ->
 				unwrapCompletionException(
-					() -> {
-						final CatalogContract catalog = this.evita.getCatalogInstanceOrThrowException(
-							this.getCatalogName()
-						);
-						return updateSchemaInternal(catalog, session.getId(), schemaMutation);
-					}
+					() -> updateSchemaInternal(session.getId(), schemaMutation)
 				)
 		);
 	}
@@ -943,11 +933,8 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			session ->
 				unwrapCompletionException(
 					() -> {
-						final CatalogContract catalog = this.evita.getCatalogInstanceOrThrowException(
-							this.getCatalogName()
-						);
-						updateSchemaInternal(catalog, session.getId(), schemaMutation);
-						return catalog.getEntitySchema(schemaMutation.getName())
+						updateSchemaInternal(session.getId(), schemaMutation);
+						return this.catalog.getEntitySchema(schemaMutation.getName())
 							.orElseThrow(() -> new CollectionNotFoundException(schemaMutation.getName()));
 					}
 				)
@@ -963,7 +950,6 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			session -> {
 				if (this.catalog.getCollectionForEntity(entityType).isPresent()) {
 					updateSchemaInternal(
-						this.catalog,
 						session.getId(),
 						new RemoveEntitySchemaMutation(entityType)
 					);
@@ -994,7 +980,6 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			session -> {
 				if (this.catalog.getCollectionForEntity(entityType).isPresent()) {
 					updateSchemaInternal(
-						this.catalog,
 						session.getId(),
 						new ModifyEntitySchemaNameMutation(entityType, newName, false)
 					);
@@ -1015,7 +1000,6 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			session -> {
 				if (this.catalog.getCollectionForEntity(entityTypeToBeReplacedWith).isPresent()) {
 					updateSchemaInternal(
-						this.catalog,
 						session.getId(),
 						new ModifyEntitySchemaNameMutation(
 							entityTypeToBeReplacedWith,
@@ -2376,28 +2360,27 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	}
 
 	/**
-	 * Updates the schema of a catalog internally by applying the provided schema mutations.
+	 * Updates the schema of the catalog version this session works with by applying the provided schema mutations.
+	 * Looking the catalog up by its name would return a newer version once another session has committed.
 	 * If a transaction is available, the updates are performed directly. Otherwise, the mutations
 	 * are applied and completed asynchronously.
 	 *
-	 * @param catalog The catalog whose schema is to be updated.
 	 * @param sessionId The unique identifier of the session in which this operation is performed.
 	 * @param schemaMutation The array of schema mutations to be applied to the catalog schema.
 	 * @return The updated sealed catalog schema.
 	 */
 	@Nonnull
 	private SealedCatalogSchema updateSchemaInternal(
-		@Nonnull CatalogContract catalog,
 		@Nonnull UUID sessionId,
 		@Nonnull LocalCatalogSchemaMutation... schemaMutation
 	) {
 		if (Transaction.isTransactionAvailable()) {
-			return catalog.updateSchema(this.evita, sessionId, schemaMutation);
+			return this.catalog.updateSchema(this.evita, sessionId, schemaMutation);
 		} else {
 			unwrapCompletionException(
 				() -> this.evita.applyMutation(
 						new ModifyCatalogSchemaMutation(
-							catalog.getName(),
+							this.catalog.getName(),
 							sessionId,
 							schemaMutation
 						)
@@ -2406,7 +2389,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 					.toCompletableFuture()
 					.join()
 			);
-			return catalog.getSchema();
+			return this.catalog.getSchema();
 		}
 	}
 

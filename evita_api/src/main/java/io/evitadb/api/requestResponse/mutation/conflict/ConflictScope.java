@@ -49,7 +49,7 @@ public enum ConflictScope {
 	CATALOG,
 
 	/**
-	 * Whole entity-collection scope — {@link CollectionConflictKey}.
+	 * Collection scope for {@link CollectionConflictKey} and {@link CollectionNameVariantConflictKey}.
 	 */
 	COLLECTION,
 
@@ -97,6 +97,11 @@ public enum ConflictScope {
 	 * Single entity reference attribute — {@link ReferenceAttributeConflictKey} /
 	 * {@link ReferenceAttributeDeltaConflictKey}.
 	 */
-	REFERENCE_ATTRIBUTE
+	REFERENCE_ATTRIBUTE,
+
+	/**
+	 * Upper cardinality limit of a reference with a counterpart — {@link ReferenceCardinalityConflictKey}.
+	 */
+	REFERENCE_CARDINALITY
 
 }

@@ -3987,7 +3987,7 @@ public final class Catalog
 		return this.persistenceService.createIsolatedWalPersistenceService(
 			transactionId,
 			getInternalSchema(),
-			entityType -> getEntitySchema(entityType).orElse(null)
+			this.entitySchemaIndex::get
 		);
 	}
 

@@ -25,6 +25,7 @@ package io.evitadb.api.requestResponse.schema.mutation.catalog;
 
 import io.evitadb.api.requestResponse.cdc.Operation;
 import io.evitadb.api.requestResponse.mutation.conflict.CollectionConflictKey;
+import io.evitadb.api.requestResponse.mutation.conflict.CollectionNameVariantConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContext;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
@@ -50,7 +51,10 @@ import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedAttributeU
 import io.evitadb.api.requestResponse.schema.mutation.attribute.SetAttributeSchemaFilterableMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.SetAttributeSchemaUniqueMutation;
 import io.evitadb.api.requestResponse.schema.mutation.engine.ModifyCatalogSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReferenceSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReflectedReferenceSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSchemaRelatedEntityGroupMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSchemaRelatedEntityMutation;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.NamingConvention;
@@ -343,8 +347,12 @@ class ModifyEntitySchemaMutationTest {
 				"product", null,
 				ctx -> mutation.collectConflictKeys(ctx).toList()
 			);
-			assertEquals(1, keys.size());
-			assertInstanceOf(CollectionConflictKey.class, keys.getFirst());
+			assertEquals(new CollectionConflictKey("product"), keys.getFirst());
+			assertEquals(
+				NamingConvention.generate("product").entrySet().stream()
+					.map(it -> new CollectionNameVariantConflictKey(it.getKey(), it.getValue())).toList(),
+				keys.subList(1, keys.size())
+			);
 		}
 
 		@Test
@@ -394,6 +402,41 @@ class ModifyEntitySchemaMutationTest {
 			);
 		}
 
+		/** A retargeting reserves the new managed target and group schema. */
+		@Test
+		@DisplayName("Changing a managed target or group reserves the new collection schema")
+		void shouldEmitSchemaKeysWhenManagedTargetsChange() {
+			final ModifyEntitySchemaMutation mutation = new ModifyEntitySchemaMutation(
+				"alpha",
+				new ModifyReferenceSchemaRelatedEntityMutation("first", "beta", true),
+				new ModifyReferenceSchemaRelatedEntityGroupMutation("first", "gamma", true)
+			);
+			assertEquals(
+				List.of(
+					new CollectionConflictKey("alpha"),
+					new EntitySchemaConflictKey("beta"),
+					new EntitySchemaConflictKey("gamma")
+				),
+				collectConflictKeys(mutation)
+			);
+		}
+
+		/** Unmanaged and absent destinations, and the edited collection, need no schema dependencies. */
+		@Test
+		@DisplayName("Changes to unmanaged or same-collection targets emit no schema dependency")
+		void shouldSkipSchemaKeysWhenTargetsAreUnmanagedOrOwnCollection() {
+			final ModifyEntitySchemaMutation mutation = new ModifyEntitySchemaMutation(
+				"alpha",
+				new ModifyReferenceSchemaRelatedEntityMutation("first", "beta", false),
+				new ModifyReferenceSchemaRelatedEntityGroupMutation("first", "gamma", false),
+				new ModifyReferenceSchemaRelatedEntityMutation("second", "alpha", true),
+				new ModifyReferenceSchemaRelatedEntityGroupMutation("second", "alpha", true),
+				new ModifyReferenceSchemaRelatedEntityGroupMutation("third", null, false),
+				new CreateReferenceSchemaMutation("fourth", null, null, null, "alpha", true, null, true, false, false)
+			);
+			assertEquals(List.of(new CollectionConflictKey("alpha")), collectConflictKeys(mutation));
+		}
+
 		/**
 		 * Collects the conflict keys of the mutation under the policy the other conflict-key tests use.
 		 *
@@ -404,7 +447,8 @@ class ModifyEntitySchemaMutationTest {
 		private List<ConflictKey> collectConflictKeys(@Nonnull ModifyEntitySchemaMutation mutation) {
 			return new ConflictGenerationContext(new ConflictResolution(ConflictPolicy.NONE)).withEntityType(
 				mutation.getName(), null,
-				ctx -> mutation.collectConflictKeys(ctx).toList()
+				ctx -> mutation.collectConflictKeys(ctx)
+					.filter(key -> !(key instanceof CollectionNameVariantConflictKey)).toList()
 			);
 		}
 
