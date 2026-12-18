@@ -32,10 +32,6 @@ import io.evitadb.api.requestResponse.schema.SealedEntitySchema;
 import io.evitadb.api.requestResponse.schema.dto.CatalogSchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchemaProvider;
-import io.evitadb.api.requestResponse.schema.mutation.CatalogSchemaMutation;
-import io.evitadb.api.requestResponse.schema.mutation.SchemaMutation;
-import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
-import io.evitadb.api.requestResponse.schema.mutation.engine.ModifyCatalogSchemaMutation;
 import io.evitadb.driver.requestResponse.schema.ClientCatalogSchemaDecorator;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
@@ -47,9 +43,8 @@ import java.util.Collection;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -59,20 +54,12 @@ import java.util.function.Supplier;
 import static java.util.Optional.of;
 
 /**
- * This class is a registry for previously fetched entity schemas to avoid excessive schema fetching from the client.
- * The entity schemas are used on the client side a lot, and it would be extremely slow to fetch them each time they
- * are necessary for query processing.
+ * Holds fetched catalog and entity schemas for one catalog schema state. Sessions of the same client
+ * share a cache when they open on the same catalog id and schema version. With an older server that
+ * omits the version, readers share by catalog id and writers start with a private copy.
  *
- * So we cache the previously fetched schemas along with their version. The query results return the information about
- * the entity type and schema version but leave the entity schema out to keep the amount of transferred data low.
- * This cache allows to check whether we already have the entity schema for particular entity and its version present
- * in the client and if so - we just reuse it. If not, the entity schema is freshly checked.
- *
- * When the schema changes the version goes up and a new version is automatically pulled in. When logic on the client
- * stops using the previous schema version (there might be still some threads working with entities fetched with
- * the older schema version) the schema will remain idle consuming the precious memory space. Therefore, we check
- * in regular intervals whether there are unused entity schemas in the cache and if any is found, it is automatically
- * purged.
+ * A session that changes a schema keeps its subsequent reads in a private cache. Each cache also
+ * retains specific entity schema versions for decoding fetched entities and evicts unused entries.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
@@ -83,20 +70,13 @@ class EvitaEntitySchemaCache {
 	@Getter @Nonnull
 	private final String catalogName;
 	/**
-	 * Contains the last known catalog version on the server side.
+	 * Identifies the catalog incarnation that owns these schemas.
 	 */
-	private final AtomicLong lastKnownCatalogVersion = new AtomicLong(0L);
+	private final UUID catalogId;
 	/**
-	 * Contains the last known catalog schema version on the server side.
+	 * Schema version at session creation, if the server provided it and the cache is shared.
 	 */
-	private final AtomicInteger lastKnownCatalogSchemaVersion = new AtomicInteger(0);
-	/**
-	 * Tracks whether the cache has ever been populated with values retrieved from the server.
-	 * Zero is a legitimate catalog version for a catalog in the warming-up state, so the value
-	 * alone cannot distinguish "uninitialized" from "a genuine zero"; callers use this flag to
-	 * force the first server round-trip when no request has updated the cache yet.
-	 */
-	private final AtomicBoolean initialized = new AtomicBoolean(false);
+	@Nullable private final Integer catalogSchemaVersion;
 	/**
 	 * Contains the references to entity schemas indexed by their {@link EntitySchema#getName()}.
 	 */
@@ -110,72 +90,76 @@ class EvitaEntitySchemaCache {
 	 */
 	private final AtomicLong lastObsoleteCheck = new AtomicLong();
 
-	public EvitaEntitySchemaCache(@Nonnull String catalogName) {
+	/**
+	 * Creates an empty cache for the given catalog schema state.
+	 *
+	 * @param catalogName name used to open the catalog
+	 * @param catalogId id of the catalog incarnation
+	 * @param catalogSchemaVersion schema version at session creation, or null if unknown or session-private
+	 */
+	public EvitaEntitySchemaCache(
+		@Nonnull String catalogName, @Nonnull UUID catalogId, @Nullable Integer catalogSchemaVersion
+	) {
 		this.catalogName = catalogName;
+		this.catalogId = catalogId;
+		this.catalogSchemaVersion = catalogSchemaVersion;
 	}
 
 	/**
-	 * Updates the last known catalog version with the specified version.
+	 * Checks whether a new session can share this cache.
 	 *
-	 * @param version the version to set as the last known catalog version
+	 * @param catalogId id reported for the new session
+	 * @param catalogSchemaVersion schema version reported for the new session, or null if unavailable
+	 * @return whether the catalog ids and the versions match
 	 */
-	public void updateLastKnownCatalogVersion(long version) {
-		this.lastKnownCatalogVersion.set(version);
-		this.initialized.set(true);
+	public boolean isOf(@Nonnull UUID catalogId, @Nullable Integer catalogSchemaVersion) {
+		return this.catalogId.equals(catalogId) && Objects.equals(this.catalogSchemaVersion, catalogSchemaVersion);
 	}
 
 	/**
-	 * Updates the last known catalog version with the specified version.
+	 * Tells whether the server reported no schema version for this cache.
 	 *
-	 * @param version the version to set as the last known catalog version
+	 * @return true when the cached schemas can be older or newer than those of another session that shares the cache
 	 */
-	public void updateLastKnownCatalogVersion(long version, int catalogSchemaVersion) {
-		this.lastKnownCatalogVersion.set(version);
-		this.lastKnownCatalogSchemaVersion.set(catalogSchemaVersion);
-		this.initialized.set(true);
+	public boolean isUnversioned() {
+		return this.catalogSchemaVersion == null;
 	}
 
 	/**
-	 * Returns the last known catalog version.
+	 * Copies the cached schemas into a session-private cache.
 	 *
-	 * @return the last known catalog version
+	 * @return an independent cache seeded with the fetched schemas
 	 */
-	public long getLastKnownCatalogVersion() {
-		return this.lastKnownCatalogVersion.get();
+	@Nonnull
+	EvitaEntitySchemaCache copy() {
+		final EvitaEntitySchemaCache copy = new EvitaEntitySchemaCache(this.catalogName, this.catalogId, null);
+		copy.cachedSchemas.putAll(this.cachedSchemas);
+		copy.schemaIndex.set(this.schemaIndex.get());
+		return copy;
 	}
 
 	/**
-	 * Returns the last known catalog schema version.
+	 * Compares a committed schema version with the state represented by this cache.
 	 *
-	 * @return the last known catalog schema version
+	 * @param catalogSchemaVersion committed schema version
+	 * @return whether the known version or cached catalog schema is older than the committed version
 	 */
-	public int getLastKnownCatalogSchemaVersion() {
-		return this.lastKnownCatalogSchemaVersion.get();
-	}
-
-	/**
-	 * Returns TRUE when the cache has ever been populated with values retrieved from the server.
-	 * Used to decide whether `getCatalogVersion` and related accessors need to force a server
-	 * round-trip before returning cached values.
-	 */
-	public boolean isInitialized() {
-		return this.initialized.get();
-	}
-
-	/**
-	 * Invalidates cached schemas when the supplied mutations can alter them.
-	 *
-	 * @param schemaMutation the mutations applied to the catalog
-	 */
-	public void analyzeMutations(@Nonnull SchemaMutation... schemaMutation) {
-		for (SchemaMutation mutation : schemaMutation) {
-			if (mutation instanceof ModifyCatalogSchemaMutation entityRelatedMutation) {
-				analyzeMutations(entityRelatedMutation.getSchemaMutations());
-			} else if (mutation instanceof ModifyEntitySchemaMutation || mutation instanceof CatalogSchemaMutation) {
-				clearSchemaCache();
-				return;
-			}
+	public boolean isOlderThan(int catalogSchemaVersion) {
+		if (this.catalogSchemaVersion != null) {
+			return this.catalogSchemaVersion < catalogSchemaVersion;
 		}
+		final SchemaWrapper schema = this.cachedSchemas.get(LatestCatalogSchema.INSTANCE);
+		return schema != null && schema.getCatalogSchema().version() < catalogSchemaVersion;
+	}
+
+	/**
+	 * Tells whether the latest schema of the collection is cached, without fetching it.
+	 *
+	 * @param entityType name of the collection
+	 * @return whether the cache holds the schema
+	 */
+	public boolean containsEntitySchema(@Nonnull String entityType) {
+		return this.cachedSchemas.containsKey(new LatestEntitySchema(entityType));
 	}
 
 	/**
@@ -192,8 +176,7 @@ class EvitaEntitySchemaCache {
 		executeObsoleteCheck(now);
 		// attempt to retrieve schema from the client side cache
 		final SchemaWrapper schemaWrapper = this.cachedSchemas.get(LatestCatalogSchema.INSTANCE);
-		if (schemaWrapper == null || schemaWrapper.getCatalogSchema().version() < this.lastKnownCatalogSchemaVersion.get()) {
-			// if not found or versions don't match - re-fetch the contents
+		if (schemaWrapper == null) {
 			final CatalogSchema schemaRelevantToSession = schemaAccessor.get();
 			final SchemaWrapper newCachedValue = new SchemaWrapper(schemaRelevantToSession, now);
 			setLatestCatalogSchemaInternal(newCachedValue);
@@ -213,15 +196,6 @@ class EvitaEntitySchemaCache {
 		setLatestCatalogSchemaInternal(
 			new SchemaWrapper(catalogSchema, System.currentTimeMillis())
 		);
-	}
-
-	/**
-	 * Clears the catalog's cached schemas. Global attributes and references can change dependent entity schemas
-	 * without incrementing their versions.
-	 */
-	public void clearSchemaCache() {
-		this.schemaIndex.set(null);
-		this.cachedSchemas.clear();
 	}
 
 	/**

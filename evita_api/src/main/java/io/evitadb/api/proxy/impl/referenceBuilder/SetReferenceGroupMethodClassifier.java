@@ -27,6 +27,7 @@ import io.evitadb.api.exception.ContextMissingException;
 import io.evitadb.api.exception.EntityClassInvalidException;
 import io.evitadb.api.proxy.SealedEntityProxy;
 import io.evitadb.api.proxy.impl.ReferencedObjectType;
+import io.evitadb.api.proxy.impl.SealedEntityProxyState;
 import io.evitadb.api.proxy.impl.SealedEntityReferenceProxyState;
 import io.evitadb.api.proxy.impl.entityBuilder.SetReferenceMethodClassifier.EntityRecognizedIn;
 import io.evitadb.api.proxy.impl.entityBuilder.SetReferenceMethodClassifier.RecognizedContext;
@@ -100,8 +101,12 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 	 * removes a group fails when there is none.
 	 *
 	 * @param referenceBuilder the builder of the reference
+	 * @param theState the editor owning the pending group
 	 */
-	private static void removeGroupIfPresent(@Nonnull ReferenceBuilder referenceBuilder) {
+	private static void removeGroupIfPresent(
+		@Nonnull ReferenceBuilder referenceBuilder, @Nonnull SealedEntityReferenceProxyState theState
+	) {
+		theState.discardPendingReferenceGroup();
 		if (referenceBuilder.getGroup().isPresent()) {
 			referenceBuilder.removeGroup();
 		}
@@ -122,13 +127,14 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 	) {
 		if (returnType.equals(proxyState.getProxyClass())) {
 			return (proxy, theMethod, args, theState, invokeSuper) -> {
-				removeGroupIfPresent(theState.getReferenceBuilder());
+				removeGroupIfPresent(theState.getReferenceBuilder(), theState);
 				return proxy;
 			};
 		} else if (Number.class.isAssignableFrom(returnType)) {
 			return (proxy, theMethod, args, theState, invokeSuper) -> {
 				final ReferenceBuilder referenceBuilder = theState.getReferenceBuilder();
 				final Optional<GroupEntityReference> groupRef = referenceBuilder.getGroup();
+				theState.discardPendingReferenceGroup();
 				if (groupRef.isPresent()) {
 					referenceBuilder.removeGroup();
 					//noinspection unchecked
@@ -143,12 +149,12 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 			return (proxy, theMethod, args, theState, invokeSuper) -> {
 				final ReferenceBuilder referenceBuilder = theState.getReferenceBuilder();
 				final boolean groupPresent = referenceBuilder.getGroup().isPresent();
-				removeGroupIfPresent(referenceBuilder);
+				removeGroupIfPresent(referenceBuilder, theState);
 				return groupPresent;
 			};
 		} else if (returnType.equals(void.class)) {
 			return (proxy, theMethod, args, theState, invokeSuper) -> {
-				removeGroupIfPresent(theState.getReferenceBuilder());
+				removeGroupIfPresent(theState.getReferenceBuilder(), theState);
 				return null;
 			};
 		} else if (entityRecognizedInReturnType) {
@@ -179,10 +185,12 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 				if (referenceBuilder.getGroup().isPresent()) {
 					throw ContextMissingException.referencedEntityContextMissing(theState.getType(), referenceName);
 				} else {
+					theState.discardPendingReferenceGroup();
 					return null;
 				}
 			} else {
 				referenceBuilder.removeGroup();
+				theState.discardPendingReferenceGroup();
 				final SealedEntity referencedEntity = groupEntity.get();
 				return theState.getOrCreateReferencedEntityProxy(referenceName, returnType, referencedEntity, ReferencedObjectType.GROUP);
 			}
@@ -318,7 +326,7 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 		final ReferenceBuilder referenceBuilder = theState.getReferenceBuilder();
 		final SealedEntityProxy referencedEntity = (SealedEntityProxy) args[0];
 		if (referencedEntity == null) {
-			removeGroupIfPresent(referenceBuilder);
+			removeGroupIfPresent(referenceBuilder, theState);
 			return;
 		}
 		final EntityContract sealedEntity = referencedEntity.entity();
@@ -328,6 +336,8 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 				"doesn't match the referencedGroupEntity entity type: `" + expectedEntityType + "`!"
 		);
 		referenceBuilder.setGroup(sealedEntity.getPrimaryKeyOrThrowException());
+		SealedEntityProxyState.lockPrimaryKey(referencedEntity);
+		theState.discardPendingReferenceGroup();
 	}
 
 	/**
@@ -544,6 +554,7 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 				ReferencedObjectType.GROUP
 			);
 			referenceBuilder.setGroup(referencedGroupId);
+			theState.discardPendingReferenceGroup();
 			return referencedEntityInstance;
 		};
 	}
@@ -622,12 +633,13 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 		final ReferenceBuilder referenceBuilder = theState.getReferenceBuilder();
 		final Serializable referencedPrimaryKey = (Serializable) args[0];
 		if (referencedPrimaryKey == null) {
-			removeGroupIfPresent(referenceBuilder);
+			removeGroupIfPresent(referenceBuilder, theState);
 			return;
 		}
 		referenceBuilder.setGroup(
 			Objects.requireNonNull(EvitaDataTypes.toTargetType(referencedPrimaryKey, int.class))
 		);
+		theState.discardPendingReferenceGroup();
 	}
 
 	/**
@@ -645,6 +657,7 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 			final int referencedId = Objects.requireNonNull(EvitaDataTypes.toTargetType((Serializable) args[0], int.class));
 			final ReferenceBuilder referenceBuilder = theState.getReferenceBuilder();
 			referenceBuilder.setGroup(referencedId);
+			theState.discardPendingReferenceGroup();
 			return theState.getOrCreateReferencedEntityProxy(
 				referenceBuilder.getReferenceName(),
 				expectedType,
@@ -727,7 +740,7 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 		final ReferenceBuilder referenceBuilder = theState.getReferenceBuilder();
 		final EntityClassifier referencedClassifier = (EntityClassifier) args[0];
 		if (referencedClassifier == null) {
-			removeGroupIfPresent(referenceBuilder);
+			removeGroupIfPresent(referenceBuilder, theState);
 			return;
 		}
 		Assert.isTrue(
@@ -736,6 +749,8 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 				"doesn't match the referenced entity group type: `" + expectedEntityType + "`!"
 		);
 		referenceBuilder.setGroup(referencedClassifier.getPrimaryKeyOrThrowException());
+		SealedEntityProxyState.lockPrimaryKey(referencedClassifier);
+		theState.discardPendingReferenceGroup();
 	}
 
 	/**

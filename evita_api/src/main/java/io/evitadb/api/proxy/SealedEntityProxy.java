@@ -117,7 +117,8 @@ public interface SealedEntityProxy extends
 	 *
 	 * The `propagation` parameter controls whether to return the builder only if this is the "original" proxy
 	 * that initiated the mutation chain (SHALLOW), or to also consider secondary proxies created from the same
-	 * entity (DEEP).
+	 * entity (DEEP). Changes made through the reference editors that the entity has handed out belong to the entity,
+	 * so both modes include them. A reference editor opened separately is included only by DEEP.
 	 *
 	 * @param propagation determines whether to include builders from derived proxies or only the primary proxy
 	 * @return optional containing the builder and callback if mutations were performed, empty otherwise
@@ -200,6 +201,43 @@ public interface SealedEntityProxy extends
 				this.upsertCallback.accept(entityReference);
 			}
 		}
+
+		/**
+		 * Notifies the editor of the write and of the session that made it.
+		 *
+		 * @param entityReference the stored entity reference
+		 * @param outcome the outcome shared by the writes of the session, or null for a write outside a transaction
+		 */
+		public void entityUpserted(
+			@Nonnull EntityReferenceContract entityReference, @Nullable EditorWriteOutcome outcome
+		) {
+			if (this.upsertCallback instanceof EntityUpsertCallback callback) {
+				callback.accept(entityReference, outcome);
+			} else {
+				entityUpserted(entityReference);
+			}
+		}
+
+	}
+
+	/**
+	 * Post-upsert callback that learns also about the session that stored the entity.
+	 */
+	@FunctionalInterface
+	interface EntityUpsertCallback extends Consumer<EntityReferenceContract> {
+
+		@Override
+		default void accept(@Nonnull EntityReferenceContract entityReference) {
+			accept(entityReference, null);
+		}
+
+		/**
+		 * Moves the editor to the stored state.
+		 *
+		 * @param entityReference the stored entity reference
+		 * @param outcome the outcome shared by the writes of the session, or null for a write outside a transaction
+		 */
+		void accept(@Nonnull EntityReferenceContract entityReference, @Nullable EditorWriteOutcome outcome);
 
 	}
 

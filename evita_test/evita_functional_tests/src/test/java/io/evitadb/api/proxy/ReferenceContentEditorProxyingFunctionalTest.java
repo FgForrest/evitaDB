@@ -44,6 +44,7 @@ import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.core.Evita;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.EvitaParameterResolver;
@@ -79,6 +80,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -235,6 +237,29 @@ class ReferenceContentEditorProxyingFunctionalTest {
 		}
 
 		/**
+		 * A group draft keeps the key captured by the reference.
+		 *
+		 * @param evita the database
+		 */
+		@Test
+		@UseDataSet(REFERENCE_CONTENT_EDITOR_DATA_SET)
+		@DisplayName("Keeps the key of a linked group draft")
+		void shouldKeepKeyWhenDraftIsLinkedAsGroup(@Nonnull Evita evita) {
+			final ReferenceContract reference = editReference(evita, 250, (session, parameter) -> {
+				final ParameterGroupEditor group = session.createNewEntity(ParameterGroupEditor.class, 51);
+				group.setId(52);
+				parameter.setParameterGroupEntity(group);
+				group.setId(52);
+				final EvitaInvalidUsageException error =
+					assertThrows(EvitaInvalidUsageException.class, () -> group.setId(53));
+				assertTrue(error.getMessage().contains(PARAMETER_GROUP));
+				assertTrue(error.getMessage().contains("52"));
+				session.upsertEntity(group);
+			});
+			assertEquals(52, reference.getGroup().orElseThrow().getPrimaryKey());
+		}
+
+		/**
 		 * Verifies that the removal drops the group and nothing else, and that it does nothing to a reference that
 		 * has no group.
 		 *
@@ -352,6 +377,26 @@ class ReferenceContentEditorProxyingFunctionalTest {
 				assertEquals(0, session.getEntityCollectionSize(PARAMETER_GROUP));
 				assertTrue(session.getEntity(PRODUCT, 1, referenceContentAll()).orElseThrow()
 					.getReferences(PARAMETERS).isEmpty());
+			});
+		}
+
+		/**
+		 * Discards a pending group when the caller clears its membership.
+		 *
+		 * @param evita the database
+		 */
+		@Test
+		@DisplayName("Clears a pending group without storing it")
+		void shouldDiscardGroupDraftWhenMembershipIsCleared(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = createProductForGroup(session);
+				product.updateParameter(1, link -> {
+					link.getOrCreateGroup().setCode("discarded");
+					link.removeParameterGroup();
+				});
+				product.upsertDeeplyVia(session);
+				assertEquals(0, session.getEntityCollectionSize(PARAMETER_GROUP));
+				assertTrue(fetchReference(session, 1).getGroup().isEmpty());
 			});
 		}
 
@@ -1109,6 +1154,14 @@ class ReferenceContentEditorProxyingFunctionalTest {
 	}
 	/** Group editor supporting changes before its primary key is assigned. */
 	public interface ParameterGroupEditor extends ParameterGroup {
+		/**
+		 * Assigns the group draft's key before it is linked.
+		 *
+		 * @param id the key to store
+		 */
+		@PrimaryKeyRef
+		void setId(int id);
+
 
 		/**
 		 * Sets the code of the group.

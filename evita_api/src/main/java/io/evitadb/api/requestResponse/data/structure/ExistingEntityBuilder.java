@@ -315,7 +315,9 @@ public class ExistingEntityBuilder implements InternalEntityBuilder {
 
 	@Override
 	public boolean parentAvailable() {
-		return this.hierarchyMutation != null || this.baseEntity.parentAvailable();
+		return this.hierarchyMutation != null ||
+			(this.baseEntityDecorator == null ?
+				this.baseEntity.parentAvailable() : this.baseEntityDecorator.parentAvailable());
 	}
 
 	@Nonnull
@@ -324,7 +326,16 @@ public class ExistingEntityBuilder implements InternalEntityBuilder {
 		if (!parentAvailable()) {
 			throw ContextMissingException.hierarchyContextMissing();
 		}
-		return getParentEntityWithoutSchemaCheck();
+		if (this.hierarchyMutation != null) {
+			return this.hierarchyMutation.mutateLocal(getSchema(), this.baseEntity.getParentWithoutSchemaCheck())
+				.stream()
+				.<EntityClassifierWithParent>mapToObj(
+					parentId -> new EntityReferenceWithParent(getType(), parentId, null)
+				)
+				.findFirst();
+		}
+		return this.baseEntityDecorator == null || !getSchema().isWithHierarchy() ?
+			this.baseEntity.getParentEntityWithoutSchemaCheck() : this.baseEntityDecorator.getParentEntity();
 	}
 
 	/**
@@ -969,18 +980,15 @@ public class ExistingEntityBuilder implements InternalEntityBuilder {
 	@Nonnull
 	@Override
 	public Entity toInstance() {
-		final boolean modified = this.scopeMutation != null ||
-			this.hierarchyMutation != null ||
-			this.attributesBuilder.isThereAnyChangeInMutations() ||
-			this.associatedDataBuilder.isThereAnyChangeInMutations() ||
-			this.pricesBuilder.isThereAnyChangeInMutations() ||
-			this.referencesBuilder.isThereAnyChangeInMutations();
-		if (modified) {
+		if (hasChanges()) {
+			final OptionalInt storedParent = this.baseEntity.getParentWithoutSchemaCheck();
+			final OptionalInt parent = this.hierarchyMutation == null ? storedParent :
+				this.hierarchyMutation.mutateLocal(this.getSchema(), storedParent);
 			return Entity._internalBuild(
 				this.getPrimaryKey(),
 				this.version(),
 				this.getSchema(),
-				this.getParentEntityWithoutSchemaCheck().map(EntityClassifier::getPrimaryKey).orElse(null),
+				parent.isPresent() ? parent.getAsInt() : null,
 				this.referencesBuilder.build(),
 				this.attributesBuilder.build(),
 				this.associatedDataBuilder.build(),
@@ -991,6 +999,68 @@ public class ExistingEntityBuilder implements InternalEntityBuilder {
 		} else {
 			return this.baseEntity;
 		}
+	}
+
+	/**
+	 * Checks whether the builder holds any change of the entity it was opened for.
+	 *
+	 * @return true if there is a change to store
+	 */
+	public boolean hasChanges() {
+		return this.scopeMutation != null ||
+			this.hierarchyMutation != null ||
+			this.attributesBuilder.isThereAnyChangeInMutations() ||
+			this.associatedDataBuilder.isThereAnyChangeInMutations() ||
+			this.pricesBuilder.isThereAnyChangeInMutations() ||
+			this.referencesBuilder.isThereAnyChangeInMutations();
+	}
+
+	/**
+	 * Opens a new builder for the state that this builder has just stored. Data that were not fetched stay
+	 * unavailable in it, so it cannot take them for missing. Of the parent it knows the primary key only, and a parent
+	 * that the fetch left out stays out until the placement changes.
+	 *
+	 * @param snapshot the stored entity including the keys assigned by the engine
+	 * @return a builder without any change
+	 */
+	@Nonnull
+	public ExistingEntityBuilder reopen(@Nonnull Entity snapshot) {
+		if (this.baseEntityDecorator == null) {
+			return new ExistingEntityBuilder(snapshot);
+		}
+		return new ExistingEntityBuilder(preserveFetchContext(snapshot));
+	}
+
+	/**
+	 * Materializes the fetched view of the builder's changes.
+	 *
+	 * @return the snapshot with the same fetch requirements as the editor
+	 */
+	@Nonnull
+	public EntityContract toFetchedInstance() {
+		final Entity snapshot = toInstance();
+		return this.baseEntityDecorator == null ? snapshot : preserveFetchContext(snapshot);
+	}
+
+	/**
+	 * Applies the current fetch context to an updated snapshot.
+	 *
+	 * @param snapshot the materialized entity
+	 * @return the decorated snapshot
+	 */
+	@Nonnull
+	private EntityDecorator preserveFetchContext(@Nonnull Entity snapshot) {
+		// the snapshot knows the key of a parent that the fetch left out, only the end of the fetched chain hides it
+		final EntityClassifierWithParent chainEnd = this.hierarchyMutation == null ?
+			this.baseEntityDecorator.getParentEntityWithoutCheckingPredicate()
+				.filter(ParentChainEnd::isChainEnd).orElse(null) : null;
+		return new EntityDecorator(
+			snapshot, snapshot.getSchema(), chainEnd, this.localePredicate,
+			// a stored change of the placement makes the hierarchy known even if it was not fetched
+			this.hierarchyMutation == null ? this.hierarchyPredicate : HierarchySerializablePredicate.DEFAULT_INSTANCE,
+			this.attributePredicate, this.associatedDataPredicate, this.referencePredicate, this.pricePredicate,
+			this.baseEntityDecorator.getAlignedNow()
+		);
 	}
 
 	/**
@@ -1026,41 +1096,6 @@ public class ExistingEntityBuilder implements InternalEntityBuilder {
 	public boolean isMultipleLocalesRequested() {
 		final Set<Locale> locales = this.localePredicate.getLocales();
 		return locales != null && locales.size() != 1;
-	}
-
-	/**
-	 * Retrieves the parent entity without performing a schema check. This method utilizes the current state of
-	 * the hierarchy mutation, schema, base entity, and optional base entity decorators to compute and return
-	 * the parent entity, if present. If hierarchy-related functionality is not enabled in the schema, the method
-	 * will derive the parent entity from the base entity directly.
-	 *
-	 * @return an Optional containing the parent entity as an {@link EntityClassifierWithParent} if present;
-	 * otherwise, an empty Optional is returned.
-	 */
-	@Nonnull
-	private Optional<EntityClassifierWithParent> getParentEntityWithoutSchemaCheck() {
-		return ofNullable(this.hierarchyMutation)
-			.map(it ->
-			     {
-				     final EntitySchemaContract schema = getSchema();
-				     return it.mutateLocal(
-					              schema,
-					              this.baseEntity.parent == null ?
-						              OptionalInt.empty() : OptionalInt.of(this.baseEntity.parent)
-				              )
-				              .stream()
-				              .mapToObj(
-					              pId -> (EntityClassifierWithParent) new EntityReferenceWithParent(
-						              getType(), pId, null
-					              )
-				              )
-				              .findFirst();
-			     }
-			)
-			.orElseGet(
-				() -> this.baseEntityDecorator == null || !this.getSchema().isWithHierarchy() ?
-					this.baseEntity.getParentEntityWithoutSchemaCheck() : this.baseEntityDecorator.getParentEntity()
-			);
 	}
 
 }

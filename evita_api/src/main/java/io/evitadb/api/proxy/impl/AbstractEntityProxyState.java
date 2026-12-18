@@ -25,6 +25,7 @@ package io.evitadb.api.proxy.impl;
 
 import io.evitadb.api.exception.CollectionNotFoundException;
 import io.evitadb.api.exception.EntityClassInvalidException;
+import io.evitadb.api.proxy.EditorWriteOutcome;
 import io.evitadb.api.proxy.ReferencedEntityBuilderProvider;
 import io.evitadb.api.proxy.SealedEntityProxy;
 import io.evitadb.api.proxy.SealedEntityProxy.EntityBuilderWithCallback;
@@ -36,12 +37,14 @@ import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
+import io.evitadb.api.requestResponse.data.ReferenceEditor.ReferenceBuilder;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.data.structure.InitialEntityBuilder;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.ReflectionLookup;
@@ -59,7 +62,7 @@ import java.io.ObjectInputStream;
 import java.io.Serial;
 import java.io.Serializable;
 import java.util.ArrayList;
-import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -67,6 +70,7 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.IntFunction;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -117,6 +121,11 @@ abstract class AbstractEntityProxyState implements
 	 * Cache for the already generated proxies so that the same method call returns the same instance.
 	 */
 	@Nonnull protected transient Map<ProxyInstanceCacheKey, ProxyWithUpsertCallback> generatedProxyObjects;
+	/**
+	 * Whether {@link #generatedProxyObjects} may contain a draft of a referenced entity. An entity can have thousands
+	 * of links, so adding a link must not search all generated proxies for drafts that most editors never create.
+	 */
+	private transient boolean referenceTargetsDrafted;
 	/**
 	 * The local data store that is used to store the data that are not part of the sealed entity.
 	 */
@@ -411,20 +420,22 @@ abstract class AbstractEntityProxyState implements
 		@Nonnull Class<T> expectedType,
 		@Nonnull Consumer<EntityReferenceContract> callback
 	) throws EntityClassInvalidException {
+		final PendingParentCacheKey pendingKey = PendingParentCacheKey.INSTANCE;
 		final Supplier<ProxyWithUpsertCallback> instanceSupplier = () -> new ProxyWithUpsertCallback(
 			ProxycianFactory.createEntityProxy(
-				expectedType, this.recipes, this.collectedRecipes,
-				new InitialEntityBuilder(entitySchema),
-				this.referencedEntitySchemas,
-				getReflectionLookup(),
-				state -> state.onFirstUpsert(callback)
-			),
-			true
+				expectedType, this.recipes, this.collectedRecipes, new InitialEntityBuilder(entitySchema),
+				this.referencedEntitySchemas, getReflectionLookup()
+			), true
 		);
-		return this.generatedProxyObjects.computeIfAbsent(
-			           new ParentProxyCacheKey(Integer.MIN_VALUE),
-			           key -> instanceSupplier.get()
-		           ).proxy(expectedType, instanceSupplier);
+		final ProxyWithUpsertCallback pending = this.generatedProxyObjects.get(pendingKey);
+		final ProxyWithUpsertCallback holder = pending == null ? instanceSupplier.get() : pending;
+		final T proxy = holder.proxy(expectedType, instanceSupplier);
+		if (pending == null) {
+			discardPendingParent(null);
+			registerPendingDraft(pendingKey, () -> pendingKey, holder, (SealedEntityProxy) proxy, callback,
+				key -> new ParentProxyCacheKey(key));
+		}
+		return proxy;
 	}
 
 	/**
@@ -536,21 +547,42 @@ abstract class AbstractEntityProxyState implements
 			discardPendingReferenceTargets(referenceName, key -> true);
 		}
 		if (registered == null) {
-			this.generatedProxyObjects.put(cacheKey, holder);
-			final SealedEntityProxyState proxyState =
-				(SealedEntityProxyState) ((ProxyStateAccessor) proxy).getProxyState();
-			proxyState.onFirstUpsert(entityReference -> {
-				final ProxyInstanceCacheKey pendingKey = target ? cacheKey : pendingReferenceGroupKey();
-				if (this.generatedProxyObjects.get(pendingKey) == holder) {
-					callback.accept(entityReference);
-					this.generatedProxyObjects.remove(pendingKey);
-					this.generatedProxyObjects.put(new ReferencedEntityProxyCacheKey(
-						referenceName, entityReference.getPrimaryKeyOrThrowException(), type
-					), holder);
-				}
-			});
+			registerPendingDraft(
+				cacheKey, () -> target ? cacheKey : pendingReferenceGroupKey(), holder, (SealedEntityProxy) proxy,
+				callback, key -> new ReferencedEntityProxyCacheKey(referenceName, key, type)
+			);
 		}
 		return proxy;
+	}
+
+	/**
+	 * Publishes a draft's link only while its owner still holds the same registration.
+	 *
+	 * @param cacheKey the initial registration key
+	 * @param currentKey locates the registration after a link key is assigned
+	 * @param holder the registered draft
+	 * @param proxy the draft editor
+	 * @param callback links the stored draft to its owner
+	 * @param storedKey computes the cache key for the stored entity
+	 */
+	private void registerPendingDraft(
+		@Nonnull ProxyInstanceCacheKey cacheKey, @Nonnull Supplier<ProxyInstanceCacheKey> currentKey,
+		@Nonnull ProxyWithUpsertCallback holder, @Nonnull SealedEntityProxy proxy,
+		@Nonnull Consumer<EntityReferenceContract> callback,
+		@Nonnull IntFunction<ProxyInstanceCacheKey> storedKey
+	) {
+		this.generatedProxyObjects.put(cacheKey, holder);
+		this.referenceTargetsDrafted |= cacheKey instanceof PendingReferenceTargetCacheKey;
+		final SealedEntityProxyState state = (SealedEntityProxyState) ((ProxyStateAccessor) proxy).getProxyState();
+		state.onFirstUpsert(entityReference -> {
+			final ProxyInstanceCacheKey key = currentKey.get();
+			if (this.generatedProxyObjects.remove(key, holder)) {
+				callback.accept(entityReference);
+				this.generatedProxyObjects.put(
+					storedKey.apply(entityReference.getPrimaryKeyOrThrowException()), holder
+				);
+			}
+		});
 	}
 
 	/**
@@ -624,7 +656,9 @@ abstract class AbstractEntityProxyState implements
 			ProxycianFactory.createEntityReferenceProxy(
 				this.getProxyClass(), expectedType, this.recipes, this.collectedRecipes,
 				this.entity, this::getPrimaryKey,
-				this.referencedEntitySchemas, reference, attributeTypes, getReflectionLookup(),
+				this.referencedEntitySchemas,
+				SealedEntityReferenceProxyState.copyReference(reference),
+				attributeTypes, getReflectionLookup(),
 				this.generatedProxyObjects
 			)
 		);
@@ -655,7 +689,14 @@ abstract class AbstractEntityProxyState implements
 		// noinspection unchecked
 		return (T) ProxycianFactory.createEntityProxy(
 			getProxyClass(), this.recipes, this.collectedRecipes, entity, this.referencedEntitySchemas, getReflectionLookup(),
-			stateClone -> stateClone.registerReferencedInstancesObjects(this.generatedProxyObjects)
+			stateClone -> {
+				stateClone.registerReferencedInstancesObjects(this.generatedProxyObjects);
+				this.generatedProxyObjects.forEach((key, holder) -> {
+					if (key instanceof ReferenceProxyCacheKey) {
+						stateClone.generatedProxyObjects.put(key, holder.referenceSnapshot());
+					}
+				});
+			}
 		);
 	}
 
@@ -715,6 +756,7 @@ abstract class AbstractEntityProxyState implements
 		@Nonnull ReferencedObjectType type,
 		@Nonnull Object proxy
 	) {
+		SealedEntityProxyState.lockPrimaryKey(proxy);
 		this.generatedProxyObjects.put(
 			new ReferencedEntityProxyCacheKey(referenceName, referencedPrimaryKey, type),
 			new ProxyWithUpsertCallback(proxy)
@@ -732,6 +774,7 @@ abstract class AbstractEntityProxyState implements
 		int primaryKey,
 		@Nonnull Object proxy
 	) {
+		SealedEntityProxyState.lockPrimaryKey(proxy);
 		this.generatedProxyObjects.put(
 			new ParentProxyCacheKey(primaryKey),
 			new ProxyWithUpsertCallback(proxy)
@@ -801,11 +844,64 @@ abstract class AbstractEntityProxyState implements
 	public void discardPendingReferenceTargets(
 		@Nonnull String referenceName, @Nonnull Predicate<Integer> discard
 	) {
-		this.generatedProxyObjects.entrySet().removeIf(
+		if (!this.referenceTargetsDrafted) {
+			return;
+		}
+		discardPendingDrafts(
 			entry -> entry.getKey() instanceof PendingReferenceTargetCacheKey target &&
 				target.referenceName().equals(referenceName) &&
 				discard.test(((SealedEntityProxy) entry.getValue().proxies.get(0)).entity().getPrimaryKey())
 		);
+	}
+
+	/** Cancels the draft of the reference's group. */
+	public void discardPendingReferenceGroup() {
+		this.generatedProxyObjects.remove(pendingReferenceGroupKey());
+	}
+
+	/**
+	 * Detaches unstored parents superseded by the child's choice.
+	 *
+	 * @param retainedKey the chosen key, or null when clearing the parent
+	 */
+	public void discardPendingParent(@Nullable Integer retainedKey) {
+		discardPendingDrafts(entry -> entry.getKey() == PendingParentCacheKey.INSTANCE ||
+			entry.getKey() instanceof ParentProxyCacheKey parent &&
+				!Integer.valueOf(parent.entityPrimaryKey()).equals(retainedKey) &&
+				entry.getValue().proxies.get(0) instanceof SealedEntityProxy proxy &&
+				proxy.entity() instanceof InitialEntityBuilder);
+	}
+
+	/**
+	 * Locks staged targets whose keys have been captured by reference rows.
+	 *
+	 * @param referenceName the owner's reference name
+	 * @param selected matches the newly linked keys
+	 */
+	public void lockPendingReferenceTargets(@Nonnull String referenceName, @Nonnull Predicate<Integer> selected) {
+		if (!this.referenceTargetsDrafted) {
+			return;
+		}
+		this.generatedProxyObjects.forEach((key, holder) -> {
+			if (key instanceof PendingReferenceTargetCacheKey pending &&
+				pending.referenceName().equals(referenceName)) {
+				final SealedEntityProxy proxy = (SealedEntityProxy) holder.proxies.get(0);
+				if (selected.test(proxy.getPrimaryKey())) {
+					SealedEntityProxyState.lockPrimaryKey(proxy);
+				}
+			}
+		});
+	}
+
+	/**
+	 * Removes draft registrations, which also disables their first-upsert callbacks.
+	 *
+	 * @param selection selects registrations to cancel
+	 */
+	private void discardPendingDrafts(
+		@Nonnull Predicate<Map.Entry<ProxyInstanceCacheKey, ProxyWithUpsertCallback>> selection
+	) {
+		this.generatedProxyObjects.entrySet().removeIf(selection);
 	}
 
 	/**
@@ -821,10 +917,37 @@ abstract class AbstractEntityProxyState implements
 	@Override
 	@Nonnull
 	public Stream<EntityBuilderWithCallback> getReferencedEntityBuildersWithCallback(@Nonnull Propagation propagation) {
+		return getReferencedEntityBuildersWithCallback(propagation, null);
+	}
+
+	/**
+	 * Lazily traverses descendants while retaining the ancestors of each branch.
+	 *
+	 * @param propagation the upsert propagation mode
+	 * @param ancestors the active path leading to this state, or null at the root
+	 * @return stream of builders in descendant-first order
+	 */
+	@Nonnull
+	private Stream<EntityBuilderWithCallback> getReferencedEntityBuildersWithCallback(
+		@Nonnull Propagation propagation, @Nullable UpsertPath ancestors
+	) {
+		for (UpsertPath ancestor = ancestors; ancestor != null; ancestor = ancestor.parent()) {
+			if (ancestor.state() == this) {
+				final List<String> entities = new ArrayList<>();
+				entities.add(getType() + "[" + getPrimaryKey() + "]");
+				for (UpsertPath edge = ancestors; edge != ancestor.parent(); edge = edge.parent()) {
+					entities.add(edge.state().getType() + "[" + edge.state().getPrimaryKey() + "]");
+				}
+				Collections.reverse(entities);
+				throw new EvitaInvalidUsageException("Cyclic entity dependency: " + String.join(" -> ", entities));
+			}
+		}
+		final UpsertPath path = new UpsertPath(this, ancestors);
 		// Link pending targets first so replacement can detach the old target before collecting its changes.
 		return this.generatedProxyObjects.entrySet().stream()
 			.filter(
 				it -> it.getKey() instanceof ParentProxyCacheKey ||
+					it.getKey() == PendingParentCacheKey.INSTANCE ||
 					it.getKey() instanceof ReferencedEntityProxyCacheKey ||
 					it.getKey() instanceof PendingReferenceTargetCacheKey ||
 					it.getKey() instanceof PendingReferenceGroupCacheKey
@@ -835,7 +958,13 @@ abstract class AbstractEntityProxyState implements
 				it -> Stream.concat(
 					// we need first store the referenced entities of referenced entity (depth wise)
 					it.getValue().getSealedEntityProxies()
-						.flatMap(proxy -> proxy.getReferencedEntityBuildersWithCallback(propagation)),
+						.flatMap(proxy -> {
+							if (proxy instanceof ProxyStateAccessor accessor &&
+								accessor.getProxyState() instanceof AbstractEntityProxyState state) {
+								return state.getReferencedEntityBuildersWithCallback(propagation, path);
+							}
+							return proxy.getReferencedEntityBuildersWithCallback(propagation);
+						}),
 					// and then the referenced entity itself
 					it.getValue().getSealedEntityProxies()
 						.map(proxy -> proxy.getEntityBuilderWithCallback(propagation))
@@ -846,12 +975,27 @@ abstract class AbstractEntityProxyState implements
 	}
 
 	/**
+	 * One step on the active path through the editor graph.
+	 *
+	 * @param state the actual proxy state at this step
+	 * @param parent the previous step, or null for the starting editor
+	 */
+	private record UpsertPath(@Nonnull AbstractEntityProxyState state, @Nullable UpsertPath parent) {
+	}
+
+	/**
 	 * Method propagates references to the referenced instances to the {@link #generatedProxyObjects} cache of this state.
 	 *
 	 * @param generatedProxyObjects from previous state
 	 */
 	void registerReferencedInstancesObjects(@Nonnull Map<ProxyInstanceCacheKey, ProxyWithUpsertCallback> generatedProxyObjects) {
 		this.generatedProxyObjects.putAll(generatedProxyObjects);
+		for (ProxyInstanceCacheKey key : generatedProxyObjects.keySet()) {
+			if (key instanceof PendingReferenceTargetCacheKey) {
+				this.referenceTargetsDrafted = true;
+				break;
+			}
+		}
 	}
 
 	/**
@@ -919,6 +1063,11 @@ abstract class AbstractEntityProxyState implements
 		}
 	}
 
+	/** Identifies a generated parent before it has a primary key. */
+	private enum PendingParentCacheKey implements ProxyInstanceCacheKey {
+		INSTANCE
+	}
+
 	/**
 	 * Cache key for generated entity proxies of parent entities.
 	 *
@@ -967,6 +1116,7 @@ abstract class AbstractEntityProxyState implements
 	protected static class ProxyWithUpsertCallback {
 		@Nonnull private final List<Object> proxies;
 		private final boolean createsEntity;
+		@Nullable private ReferenceEditingState referenceEditingState;
 
 		/**
 		 * Creates a holder for a proxy instance.
@@ -987,6 +1137,127 @@ abstract class AbstractEntityProxyState implements
 			this.proxies = new ArrayList<>(2);
 			this.proxies.add(proxy);
 			this.createsEntity = createsEntity;
+		}
+
+		/** Creates a reference holder before its first contract is requested. */
+		ProxyWithUpsertCallback() {
+			this.proxies = new ArrayList<>(2);
+			this.createsEntity = false;
+		}
+
+		/**
+		 * Returns the reference that a new contract will share.
+		 *
+		 * @return the shared reference, if a contract has been handed out
+		 */
+		@Nonnull
+		Optional<ReferenceContract> sharedReference() {
+			return ofNullable(this.referenceEditingState).map(ReferenceEditingState::currentReference);
+		}
+
+		/**
+		 * Registers the editor as a contract of the owner.
+		 *
+		 * @param proxy the instance being handed out
+		 * @param reset whether the owner is replacing the reference content
+		 */
+		void handOutReference(@Nonnull Object proxy, boolean reset) {
+			if (proxy instanceof ProxyStateAccessor accessor &&
+				accessor.getProxyState() instanceof SealedEntityReferenceProxyState state) {
+				if (this.referenceEditingState == null) {
+					this.referenceEditingState = state.editingState();
+				} else {
+					state.useEditingState(this.referenceEditingState, reset);
+				}
+			}
+		}
+
+		/**
+		 * Replaces the reference content for all the owner's contracts.
+		 *
+		 * @param reference the empty replacement under the current reference key
+		 */
+		void resetReference(@Nonnull ReferenceContract reference) {
+			if (this.referenceEditingState == null) {
+				this.referenceEditingState = new ReferenceEditingState(reference);
+			} else {
+				this.referenceEditingState.reference = reference;
+				this.referenceEditingState.builder = null;
+			}
+		}
+
+		/**
+		 * Captures the owner's reference in a holder independent of the live contracts.
+		 *
+		 * @return the reference holder for the snapshot
+		 */
+		@Nonnull
+		private ProxyWithUpsertCallback referenceSnapshot() {
+			final ProxyWithUpsertCallback snapshot = new ProxyWithUpsertCallback();
+			sharedReference().map(SealedEntityReferenceProxyState::copyReference).ifPresent(snapshot::resetReference);
+			return snapshot;
+		}
+
+		/**
+		 * Applies separate edits to the shared builder in the order the editors were opened.
+		 */
+		void mergeSeparateReferenceEditors() {
+			final Optional<SealedEntityReferenceProxy> shared =
+				getSealedEntityReferenceProxies(Propagation.SHALLOW).findFirst();
+			separateReferenceProxies()
+				.flatMap(proxy -> proxy.getReferenceBuilderIfPresent().stream())
+				.filter(ReferenceBuilder::hasChanges)
+				.forEach(source -> {
+					// a separate editor is opened from a contract that the entity has handed out
+					final SealedEntityReferenceProxy target = shared.orElseThrow(
+						() -> new GenericEvitaInternalError(
+							"Reference `" + source.getReferenceKey() + "` is edited, but its entity does not know it!"
+						)
+					);
+					SealedEntityReferenceProxyState.applyReferenceChanges(source, target.getReferenceBuilder());
+				});
+		}
+
+		/**
+		 * Settles the shared state and refreshes the separate editors included in the write.
+		 *
+		 * @param propagation whether the separate editors were included
+		 * @param entityReference the written owner with any assigned keys
+		 * @param outcome the outcome of the write
+		 */
+		void referenceUpserted(
+			@Nonnull Propagation propagation,
+			@Nonnull EntityReferenceContract entityReference,
+			@Nullable EditorWriteOutcome outcome
+		) {
+			final ReferenceEditingState shared = this.referenceEditingState;
+			if (shared == null) {
+				return;
+			}
+			final boolean changed = shared.builder != null && shared.builder.hasChanges();
+			getSealedEntityReferenceProxies(Propagation.SHALLOW)
+				.map(ProxyWithUpsertCallback::referenceProxyState)
+				.forEach(state -> state.notifyBuilderUpserted(entityReference, outcome, false));
+			if (propagation == Propagation.DEEP) {
+				separateReferenceProxies().map(proxy -> referenceProxyState(proxy).editingState()).forEach(separate -> {
+					if (changed || separate.builder != null && separate.builder.hasChanges()) {
+						separate.writeOutcome = outcome;
+					}
+					separate.reference = shared.reference;
+					separate.builder = null;
+				});
+			}
+		}
+
+		/**
+		 * Returns the state behind a reference proxy.
+		 *
+		 * @param proxy the reference proxy
+		 * @return the state passed to its methods
+		 */
+		@Nonnull
+		private static SealedEntityReferenceProxyState referenceProxyState(@Nonnull SealedEntityReferenceProxy proxy) {
+			return (SealedEntityReferenceProxyState) ((ProxyStateAccessor) proxy).getProxyState();
 		}
 
 		/**
@@ -1039,24 +1310,6 @@ abstract class AbstractEntityProxyState implements
 		}
 
 		/**
-		 * Returns proxies stored in this holder according to propagation setting.
-		 *
-		 * - SHALLOW: returns only the first stored proxy (if any)
-		 * - DEEP: returns all stored proxies
-		 *
-		 * @param propagation selection of shallow vs. deep proxy set
-		 * @return collection of proxies according to the propagation
-		 */
-		@Nonnull
-		public Collection<Object> proxies(@Nonnull Propagation propagation) {
-			if (propagation == Propagation.SHALLOW) {
-				return this.proxies.isEmpty() ? List.of() : List.of(this.proxies.get(0));
-			} else {
-				return this.proxies;
-			}
-		}
-
-		/**
 		 * Returns a stream of proxies that implement SealedEntityProxy interface.
 		 *
 		 * @return stream of sealed-entity proxies stored in this holder
@@ -1067,20 +1320,49 @@ abstract class AbstractEntityProxyState implements
 		}
 
 		/**
-		 * Returns a stream of proxies that implement SealedEntityReferenceProxy.
+		 * Returns the shared representative for a shallow traversal or all contracts for a deep traversal.
 		 *
-		 * - SHALLOW: returns only the first matching reference proxy
-		 * - DEEP: returns all matching reference proxies
-		 *
-		 * @param propagation selection of shallow vs. deep traversal
-		 * @return stream of sealed-entity reference proxies according to propagation
+		 * @param propagation whether to include every reference proxy
+		 * @return the selected proxies
 		 */
 		@Nonnull
 		public Stream<SealedEntityReferenceProxy> getSealedEntityReferenceProxies(@Nonnull Propagation propagation) {
-			return switch (propagation) {
-				case DEEP -> this.proxies.stream().filter(SealedEntityReferenceProxy.class::isInstance).map(SealedEntityReferenceProxy.class::cast);
-				case SHALLOW -> this.proxies.stream().filter(SealedEntityReferenceProxy.class::isInstance).map(SealedEntityReferenceProxy.class::cast).findFirst().stream();
-			};
+			return propagation == Propagation.DEEP ? referenceProxies() : referenceProxies()
+				.filter(proxy -> referenceProxyState(proxy).editingState() == this.referenceEditingState)
+				.limit(1);
+		}
+
+		/**
+		 * Rekeys editors whose pending changes are outside the shallow write.
+		 *
+		 * @param key the key of the persisted reference
+		 */
+		void rekeySeparateReferenceEditors(@Nonnull ReferenceKey key) {
+			separateReferenceProxies().map(ProxyWithUpsertCallback::referenceProxyState)
+				.forEach(state -> state.rekeyReference(key));
+		}
+
+		/**
+		 * Returns the reference proxies that edit the reference independently.
+		 *
+		 * @return the separate proxies
+		 */
+		@Nonnull
+		private Stream<SealedEntityReferenceProxy> separateReferenceProxies() {
+			return referenceProxies()
+				.filter(proxy -> referenceProxyState(proxy).editingState() != this.referenceEditingState);
+		}
+
+		/**
+		 * Returns the reference proxies in this holder.
+		 *
+		 * @return the reference proxies
+		 */
+		@Nonnull
+		private Stream<SealedEntityReferenceProxy> referenceProxies() {
+			return this.proxies.stream()
+				.filter(SealedEntityReferenceProxy.class::isInstance)
+				.map(SealedEntityReferenceProxy.class::cast);
 		}
 
 	}
