@@ -112,8 +112,19 @@ public final class SpikeIndexes {
 	 */
 	@Nonnull
 	public static HnswGraphBuilder luceneBuilder(@Nonnull MappedVectors base) throws IOException {
+		return luceneBuilder(base, LUCENE_M);
+	}
+
+	/**
+	 * @param base the mapped corpus
+	 * @param m    Lucene's `M`: up to `m` neighbours on the upper levels and `2 × m` on level 0
+	 * @return a Lucene graph builder over the mapped raw block, nothing inserted yet
+	 * @throws IOException when the scorer supplier cannot be created
+	 */
+	@Nonnull
+	public static HnswGraphBuilder luceneBuilder(@Nonnull MappedVectors base, int m) throws IOException {
 		return HnswGraphBuilder.create(
-			flatScorer().getRandomVectorScorerSupplier(VSF, new MappedFloats(base)), LUCENE_M, BEAM, LUCENE_SEED
+			flatScorer().getRandomVectorScorerSupplier(VSF, new MappedFloats(base)), m, BEAM, LUCENE_SEED
 		);
 	}
 
@@ -126,9 +137,22 @@ public final class SpikeIndexes {
 	 */
 	@Nonnull
 	public static OnHeapHnswGraph luceneGraph(@Nonnull MappedVectors base) throws IOException {
+		return luceneGraph(base, LUCENE_M);
+	}
+
+	/**
+	 * Builds the Lucene graph of a given `M` over the whole corpus and prints the build time.
+	 *
+	 * @param base the mapped corpus
+	 * @param m    Lucene's `M`
+	 * @return the graph
+	 * @throws IOException when the graph cannot be built
+	 */
+	@Nonnull
+	public static OnHeapHnswGraph luceneGraph(@Nonnull MappedVectors base, int m) throws IOException {
 		final long start = System.nanoTime();
-		final OnHeapHnswGraph graph = luceneBuilder(base).build(base.count());
-		line("Lucene graph built in " + (System.nanoTime() - start) / 1_000_000 + " ms on one thread");
+		final OnHeapHnswGraph graph = luceneBuilder(base, m).build(base.count());
+		line("Lucene graph M = " + m + " built in " + (System.nanoTime() - start) / 1_000_000 + " ms on one thread");
 		return graph;
 	}
 

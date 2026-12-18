@@ -62,7 +62,8 @@ import java.util.concurrent.TimeUnit;
  * it up and samples every query. Recall is not computed here; it stays with the recall harness.
  *
  * One invocation is one production search query, taken round-robin from the embedded query set: the walk plus the
- * exact rerank of its first `4 × 10` candidates (the oversampling factor parts 5 and 9 report latency at), or the
+ * exact rerank of its first `4 × 10` candidates (the oversampling factor parts 5 and 9 report latency at; the
+ * `factor` parameter changes it), or the
  * exact scan for the `exact` configurations. Graphs, codes and the filter are the ones of the recall harness: the
  * Lucene graph with `M = 16`, beam 100 and seed 42 over the mapped raw block, the OSQ codes from the code files
  * the recall harness wrote into the work directory, and the jVector graph of {@link JVectorFootprintScenarios}
@@ -80,6 +81,19 @@ import java.util.concurrent.TimeUnit;
  * ```
  *
  * The class-name argument is required: without it JMH runs every benchmark of the module.
+ *
+ * Three more parameters reproduce the rows of the `walk-depth` and `lucene-walk-depth` scenarios; their defaults
+ * are the settings every other measurement ran with. `walkDepth` is the beam of the walk and the number of
+ * candidates it returns, `factor` the oversampling factor of the rerank, `luceneM` the `M` of the Lucene graph,
+ * `alpha` the `alpha` of the jVector graph of the `jvgraph-*` configurations.
+ * A walk depth other than the default is accepted by the unfiltered `lucene-*:all` and `jvgraph-*:all`
+ * configurations only, an `M` other than the default by the `lucene-*` ones. JMH crosses the values, so a depth
+ * comparison names its configurations:
+ *
+ * ```
+ * ... -p workDir=<workDir> -p configuration=jvgraph-osq1:all,jvgraph-osq4:all -p walkDepth=100,400,800 \
+ *   -p factor=4,16
+ * ```
  *
  * Every fork refuses to run unless jVector loaded its Panama provider; Lucene's provider is internal and announces
  * itself in the fork's log ("Java vector incubator API enabled"), which has to be checked before a number is used.
@@ -102,9 +116,6 @@ import java.util.concurrent.TimeUnit;
 	}
 )
 public class ClickSearchLatencyBenchmark {
-	/** Oversampling factor the walk's candidates are reranked at. */
-	private static final int FACTOR = 4;
-
 	/**
 	 * Runs the benchmark from the command line.
 	 *
@@ -142,6 +153,22 @@ public class ClickSearchLatencyBenchmark {
 		})
 		public String configuration;
 
+		/** The beam of the walk and the number of candidates it returns. */
+		@Param("100")
+		public int walkDepth;
+
+		/** The oversampling factor: the rerank reads the first `factor × 10` candidates of the walk. */
+		@Param("4")
+		public int factor;
+
+		/** The `M` of the Lucene graph; level 0 keeps twice as many neighbours. */
+		@Param("16")
+		public int luceneM;
+
+		/** The `alpha` of the jVector graph of the `jvgraph-*` configurations. */
+		@Param("1.2")
+		public float alpha;
+
 		/** The embedded production queries. */
 		float[][] queries;
 		/** The search of one query. */
@@ -169,10 +196,14 @@ public class ClickSearchLatencyBenchmark {
 			final Filter filter = dataset.collection() == null ? null : Filter.of(corpus, dataset.collection());
 			final ExactScorer exact = new ExactScorer(base);
 			this.queries = ClickRecallScenario.loadQueries(dir, dimension);
-			this.search = createSearch(this.configuration, dir, base, filter, exact);
+			this.search = createSearch(
+				this.configuration, dir, base, filter, exact, this.walkDepth, this.factor, this.luceneM, this.alpha
+			);
 			System.out.println(
 				"JVM " + Runtime.version() + ", jVector " + provider + ", corpus " + base.count() + " x " + dimension
 					+ ", filter " + (filter == null ? "none" : filter.count()) + ", queries " + this.queries.length
+					+ ", walk depth " + this.walkDepth + ", rerank of " + this.factor * ClickRecallScenario.TOP_K
+					+ ", Lucene M " + this.luceneM + ", jVector alpha " + this.alpha
 			);
 		}
 	}
@@ -199,6 +230,10 @@ public class ClickSearchLatencyBenchmark {
 	 * @param base          the mapped corpus
 	 * @param filter        the collection filter
 	 * @param exact         the exact scorer of the rerank and the exact scan
+	 * @param walkDepth     the beam of the walk and the number of candidates it returns
+	 * @param factor        the oversampling factor of the rerank
+	 * @param luceneM       the `M` of the Lucene graph
+	 * @param alpha         the `alpha` of the jVector graph of the `jvgraph-*` configurations
 	 * @return the search
 	 * @throws IOException when a code file cannot be read or written
 	 */
@@ -208,7 +243,11 @@ public class ClickSearchLatencyBenchmark {
 		@Nonnull Path workDir,
 		@Nonnull MappedVectors base,
 		@Nullable Filter filter,
-		@Nonnull ExactScorer exact
+		@Nonnull ExactScorer exact,
+		int walkDepth,
+		int factor,
+		int luceneM,
+		float alpha
 	) throws IOException {
 		final int separator = configuration.indexOf(':');
 		if (separator < 0) {
@@ -222,6 +261,25 @@ public class ClickSearchLatencyBenchmark {
 					+ "only the `all` configurations with `-p configuration=...`."
 			);
 		}
+		final boolean deepWalk = "all".equals(strategy) && (code.startsWith("lucene-") || code.startsWith("jvgraph-"));
+		if (walkDepth != ClickRecallScenario.CANDIDATES && !deepWalk) {
+			throw new IllegalArgumentException(
+				"Configuration `" + configuration + "` walks at depth " + ClickRecallScenario.CANDIDATES + " only; "
+					+ "another `walkDepth` goes with the `lucene-*:all` and `jvgraph-*:all` configurations."
+			);
+		}
+		if (luceneM != SpikeIndexes.LUCENE_M && !code.startsWith("lucene-")) {
+			throw new IllegalArgumentException(
+				"Configuration `" + configuration + "` has no Lucene graph; another `luceneM` goes with the "
+					+ "`lucene-*` configurations."
+			);
+		}
+		if (alpha != SpikeIndexes.DEFAULT_ALPHA && !code.startsWith("jvgraph-")) {
+			throw new IllegalArgumentException(
+				"Configuration `" + configuration + "` does not take an `alpha`; another one goes with the "
+					+ "`jvgraph-*` configurations."
+			);
+		}
 		if ("exact".equals(code)) {
 			return switch (strategy) {
 				case "all" -> q -> exact.exactScan(q, null, ClickRecallScenario.EXACT_DEPTH);
@@ -229,11 +287,11 @@ public class ClickSearchLatencyBenchmark {
 				default -> throw new IllegalArgumentException("Unknown exact strategy `" + strategy + "`.");
 			};
 		} else if (code.startsWith("lucene-")) {
-			return luceneSearch(code, strategy, workDir, base, filter, exact);
+			return luceneSearch(code, strategy, workDir, base, filter, exact, walkDepth, factor, luceneM);
 		} else if (code.startsWith("jvector-")) {
-			return jvectorSearch(code, strategy, base, filter, exact);
+			return jvectorSearch(code, strategy, base, filter, exact, factor);
 		} else if (code.startsWith("jvgraph-")) {
-			return combinedSearch(code, strategy, workDir, base, filter, exact);
+			return combinedSearch(code, strategy, workDir, base, filter, exact, walkDepth, factor, alpha);
 		} else {
 			throw new IllegalArgumentException("Unknown code `" + code + "`.");
 		}
@@ -248,6 +306,9 @@ public class ClickSearchLatencyBenchmark {
 	 * @param base     the mapped corpus
 	 * @param filter   the collection filter, null when the dataset declares none (`all` only)
 	 * @param exact    the exact scorer
+	 * @param walkDepth the beam of the unfiltered walk and the number of candidates it returns
+	 * @param factor   the oversampling factor of the rerank
+	 * @param m        the `M` of the graph
 	 * @return the search
 	 * @throws IOException when a code file cannot be read or written
 	 */
@@ -258,7 +319,10 @@ public class ClickSearchLatencyBenchmark {
 		@Nonnull Path workDir,
 		@Nonnull MappedVectors base,
 		@Nullable Filter filter,
-		@Nonnull ExactScorer exact
+		@Nonnull ExactScorer exact,
+		int walkDepth,
+		int factor,
+		int m
 	) throws IOException {
 		final IoFunction<float[], RandomVectorScorer> scorers = switch (code) {
 			case "lucene-float32" -> SpikeIndexes.luceneFloat32(base);
@@ -267,13 +331,13 @@ public class ClickSearchLatencyBenchmark {
 			case "lucene-osq7" -> osqScorers(workDir, base, ScalarEncoding.SEVEN_BIT);
 			default -> throw new IllegalArgumentException("Unknown Lucene code `" + code + "`.");
 		};
-		final OnHeapHnswGraph graph = SpikeIndexes.luceneGraph(base);
+		final OnHeapHnswGraph graph = SpikeIndexes.luceneGraph(base, m);
 		final Bits accept = filter == null ? null : ClickRecallScenario.luceneBits(filter);
-		final int depth = FACTOR * ClickRecallScenario.TOP_K;
+		final int depth = factor * ClickRecallScenario.TOP_K;
 		final WalkStats stats = new WalkStats();
 		return switch (strategy) {
 			case "all" -> q -> exact.rerank(q, walked(ClickRecallScenario.luceneWalk(
-				scorers.apply(q), graph, null, 0, Integer.MAX_VALUE, 0, stats)), depth);
+				scorers.apply(q), graph, null, 0, Integer.MAX_VALUE, 0, walkDepth, stats)), depth);
 			case "post-filter" -> q -> exact.rerank(q, ClickRecallScenario.postFilter(ClickRecallScenario.luceneWalk(
 				scorers.apply(q), graph, null, filter.count(), Integer.MAX_VALUE, 0, stats), filter, stats), depth);
 			case "in-walk" -> q -> exact.rerank(q, walked(ClickRecallScenario.luceneWalk(
@@ -311,6 +375,7 @@ public class ClickSearchLatencyBenchmark {
 	 * @param base     the mapped corpus
 	 * @param filter   the collection filter, null when the dataset declares none (`all` only)
 	 * @param exact    the exact scorer
+	 * @param factor   the oversampling factor of the rerank
 	 * @return the search
 	 * @throws IOException when the graph builder cannot be closed
 	 */
@@ -320,7 +385,8 @@ public class ClickSearchLatencyBenchmark {
 		@Nonnull String strategy,
 		@Nonnull MappedVectors base,
 		@Nullable Filter filter,
-		@Nonnull ExactScorer exact
+		@Nonnull ExactScorer exact,
+		int factor
 	) throws IOException {
 		final MappedRavv ravv = new MappedRavv(base);
 		final ImmutableGraphIndex graph = SpikeIndexes.jvectorGraph(ravv, SpikeIndexes.DEFAULT_ALPHA, true);
@@ -331,7 +397,7 @@ public class ClickSearchLatencyBenchmark {
 		};
 		final io.github.jbellis.jvector.util.Bits accept = filter == null ? null : filter::contains;
 		final io.github.jbellis.jvector.util.Bits all = io.github.jbellis.jvector.util.Bits.ALL;
-		final int depth = FACTOR * ClickRecallScenario.TOP_K;
+		final int depth = factor * ClickRecallScenario.TOP_K;
 		final WalkStats stats = new WalkStats();
 		return switch (strategy) {
 			case "all" -> q -> exact.rerank(q, ClickRecallScenario.jvectorWalk(graph, codes, q, all, stats), depth);
@@ -354,6 +420,9 @@ public class ClickSearchLatencyBenchmark {
 	 * @param base     the mapped corpus
 	 * @param filter   the collection filter, null when the dataset declares none (`all` only)
 	 * @param exact    the exact scorer
+	 * @param walkDepth the beam of the unfiltered walk and the number of candidates it returns
+	 * @param factor   the oversampling factor of the rerank
+	 * @param alpha    the `alpha` of the graph
 	 * @return the search
 	 * @throws IOException when a code file cannot be read or the graph builder cannot be closed
 	 */
@@ -364,28 +433,31 @@ public class ClickSearchLatencyBenchmark {
 		@Nonnull Path workDir,
 		@Nonnull MappedVectors base,
 		@Nullable Filter filter,
-		@Nonnull ExactScorer exact
+		@Nonnull ExactScorer exact,
+		int walkDepth,
+		int factor,
+		float alpha
 	) throws IOException {
 		final IoFunction<float[], RandomVectorScorer> scorers = switch (code) {
 			case "jvgraph-osq1" -> osqScorers(workDir, base, ScalarEncoding.SINGLE_BIT_QUERY_NIBBLE);
 			case "jvgraph-osq4" -> osqScorers(workDir, base, ScalarEncoding.PACKED_NIBBLE);
 			default -> throw new IllegalArgumentException("Unknown combined code `" + code + "`.");
 		};
-		final ImmutableGraphIndex graph = SpikeIndexes.jvectorGraph(
-			new MappedRavv(base), SpikeIndexes.DEFAULT_ALPHA, true
-		);
+		final ImmutableGraphIndex graph = SpikeIndexes.jvectorGraph(new MappedRavv(base), alpha, true);
 		// the graph is complete and never changed afterwards, so one view serves every query
 		final GraphView view = GraphView.ofJVector(graph, graph.getView());
 		final EvitaGraphSearcher searcher = new EvitaGraphSearcher();
 		final Acceptor accept = filter == null
 			? null : Acceptor.of(filter, Acceptor.Representation.PRIMARY_KEY_BITMAP);
-		final int depth = FACTOR * ClickRecallScenario.TOP_K;
+		final int depth = factor * ClickRecallScenario.TOP_K;
 		final WalkStats stats = new WalkStats();
 		return switch (strategy) {
-			case "all" -> q -> exact.rerank(q, ownWalk(searcher, view, scorers.apply(q), null), depth);
+			case "all" -> q -> exact.rerank(q, ownWalk(searcher, view, scorers.apply(q), null, walkDepth), depth);
 			case "post-filter" -> q -> exact.rerank(q, ClickRecallScenario.postFilter(
-				ownWalk(searcher, view, scorers.apply(q), null), filter, stats), depth);
-			case "in-walk" -> q -> exact.rerank(q, ownWalk(searcher, view, scorers.apply(q), accept), depth);
+				ownWalk(searcher, view, scorers.apply(q), null, ClickRecallScenario.CANDIDATES), filter, stats), depth);
+			case "in-walk" -> q -> exact.rerank(
+				q, ownWalk(searcher, view, scorers.apply(q), accept, ClickRecallScenario.CANDIDATES), depth
+			);
 			case "planner" -> q -> exact.rerank(q, GraphSeamScenarios.plannedOwnWalk(searcher, view,
 				NodeScorer.ofLucene(scorers.apply(q)), accept, exact, q, filter, stats), depth);
 			default -> throw new IllegalArgumentException("Unknown combined strategy `" + strategy + "`.");
@@ -399,6 +471,7 @@ public class ClickSearchLatencyBenchmark {
 	 * @param view     the graph
 	 * @param scorer   the query's scorer over the codes
 	 * @param accept   the filter, null for none
+	 * @param depth    the beam of the walk and the number of candidates it returns
 	 * @return candidate ordinals, best first
 	 */
 	@Nonnull
@@ -406,9 +479,10 @@ public class ClickSearchLatencyBenchmark {
 		@Nonnull EvitaGraphSearcher searcher,
 		@Nonnull GraphView view,
 		@Nonnull RandomVectorScorer scorer,
-		@Nullable Acceptor accept
+		@Nullable Acceptor accept,
+		int depth
 	) {
-		return walked(searcher.search(view, NodeScorer.ofLucene(scorer), accept, ClickRecallScenario.CANDIDATES,
+		return walked(searcher.search(view, NodeScorer.ofLucene(scorer), accept, depth,
 			false, Integer.MAX_VALUE, EvitaGraphSearcher.NEVER_CANCELLED));
 	}
 
