@@ -201,6 +201,43 @@ public interface SealedEntityProxy extends
 			}
 		}
 
+		/**
+		 * Notifies the editor of the write and of the session that made it.
+		 *
+		 * @param entityReference the stored entity reference
+		 * @param outcome the outcome shared by the writes of the session, or null for a write outside a transaction
+		 */
+		public void entityUpserted(
+			@Nonnull EntityReferenceContract entityReference, @Nullable EditorWriteOutcome outcome
+		) {
+			if (this.upsertCallback instanceof EntityUpsertCallback callback) {
+				callback.accept(entityReference, outcome);
+			} else {
+				entityUpserted(entityReference);
+			}
+		}
+
+	}
+
+	/**
+	 * Post-upsert callback that learns also about the session that stored the entity.
+	 */
+	@FunctionalInterface
+	interface EntityUpsertCallback extends Consumer<EntityReferenceContract> {
+
+		@Override
+		default void accept(@Nonnull EntityReferenceContract entityReference) {
+			accept(entityReference, null);
+		}
+
+		/**
+		 * Moves the editor to the stored state.
+		 *
+		 * @param entityReference the stored entity reference
+		 * @param outcome the outcome shared by the writes of the session, or null for a write outside a transaction
+		 */
+		void accept(@Nonnull EntityReferenceContract entityReference, @Nullable EditorWriteOutcome outcome);
+
 	}
 
 }

@@ -115,5 +115,18 @@ public interface GrpcUpsertEntityResponseOrBuilder extends
    */
   io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithAssignedPrimaryKeysOrBuilder getEntityReferenceWithAssignedPrimaryKeysOrBuilder();
 
+  /**
+   * <pre>
+   * True when the upsert changed a schema: the entity brought data its collection did not know yet and the evolution
+   * mode of the schema allows them, or the collection did not exist. Schemas the client fetched in this session before
+   * are outdated then. Other sessions see the change after the commit. A server older than this field always leaves it
+   * `false`.
+   * </pre>
+   *
+   * <code>bool schemaChanged = 4;</code>
+   * @return The schemaChanged.
+   */
+  boolean getSchemaChanged();
+
   io.evitadb.externalApi.grpc.generated.GrpcUpsertEntityResponse.ResponseCase getResponseCase();
 }

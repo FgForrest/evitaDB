@@ -25,6 +25,7 @@ package io.evitadb.api.proxy.impl;
 
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.exception.EntityClassInvalidException;
+import io.evitadb.api.proxy.EditorWriteOutcome;
 import io.evitadb.api.proxy.SealedEntityProxy;
 import io.evitadb.api.proxy.SealedEntityReferenceProxy;
 import io.evitadb.api.proxy.impl.ProxycianFactory.ProxyEntityCacheKey;
@@ -90,6 +91,9 @@ public class SealedEntityProxyState
 	@Nullable private EntityReferenceContract entityReference;
 	/** Links a newly stored entity to the editor that created it. */
 	@Nullable private transient Consumer<EntityReferenceContract> firstUpsertCallback;
+
+	/** Outcome of the session that made the last write, null when nothing was stored in a transaction. */
+	@Nullable private transient EditorWriteOutcome writeOutcome;
 
 	public SealedEntityProxyState(
 		@Nonnull EntityContract entity,
@@ -158,21 +162,29 @@ public class SealedEntityProxyState
 	@Nonnull
 	@Override
 	public Optional<EntityBuilderWithCallback> getEntityBuilderWithCallback(@Nonnull Propagation propagation) {
+		if (this.writeOutcome != null) {
+			this.writeOutcome.checkReusable();
+		}
 		propagateReferenceMutations(propagation);
 		return Optional
 			.ofNullable(this.entityBuilder)
 			.map(
 				it -> new EntityBuilderWithCallback(
 					it,
-					entityReference -> {
+					(EntityUpsertCallback) (entityReference, outcome) -> {
+						// nothing was written for an editor without a change, so the last write stays the decisive one
+						if (!(it instanceof ExistingEntityBuilder existing) || existing.hasChanges()) {
+							this.writeOutcome = outcome;
+						}
 						this.entityReference = entityReference;
 						final Entity snapshot = it instanceof InitialEntityBuilder initial ?
 							initial.toInstanceWithPrimaryKey(entityReference.getPrimaryKeyOrThrowException()) :
 							(Entity) it.toInstance();
-						this.entityBuilder = new ExistingEntityBuilder(
+						final Entity assignedSnapshot =
 							entityReference instanceof EntityReferenceWithAssignedPrimaryKeys assigned ?
-								withAssignedReferenceKeys(snapshot, assigned) : snapshot
-						);
+								withAssignedReferenceKeys(snapshot, assigned) : snapshot;
+						this.entityBuilder = it instanceof ExistingEntityBuilder existing ?
+							existing.reopen(assignedSnapshot) : new ExistingEntityBuilder(assignedSnapshot);
 						final Consumer<EntityReferenceContract> callback = this.firstUpsertCallback;
 						if (callback != null) {
 							callback.accept(entityReference);
@@ -186,7 +198,7 @@ public class SealedEntityProxyState
 							.flatMap(goEntry -> goEntry.getValue().proxies(propagation).stream())
 							.forEach(
 								refProxy -> ((SealedEntityReferenceProxyState) ((ProxyStateAccessor) refProxy).getProxyState())
-									.notifyBuilderUpserted(entityReference)
+									.notifyBuilderUpserted(entityReference, outcome)
 							);
 					}
 				)

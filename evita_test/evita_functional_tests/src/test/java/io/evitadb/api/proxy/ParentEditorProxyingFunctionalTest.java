@@ -23,6 +23,7 @@
 
 package io.evitadb.api.proxy;
 
+import io.evitadb.api.CatalogState;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.exception.ContextMissingException;
 import io.evitadb.api.exception.EntityClassInvalidException;
@@ -33,10 +34,13 @@ import io.evitadb.api.requestResponse.data.SealedInstance;
 import io.evitadb.api.requestResponse.data.annotation.AttributeRef;
 import io.evitadb.api.requestResponse.data.annotation.EntityRef;
 import io.evitadb.api.requestResponse.data.annotation.ParentEntity;
+import io.evitadb.api.requestResponse.data.annotation.ReferenceRef;
 import io.evitadb.api.requestResponse.data.annotation.RemoveWhenExists;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
+import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.core.Evita;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.EvitaParameterResolver;
@@ -58,6 +62,7 @@ import static io.evitadb.api.query.QueryConstraints.attributeContentAll;
 import static io.evitadb.api.query.QueryConstraints.entityFetchAll;
 import static io.evitadb.api.query.QueryConstraints.entityFetchAllContent;
 import static io.evitadb.api.query.QueryConstraints.hierarchyContent;
+import static io.evitadb.api.query.QueryConstraints.referenceContent;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.HIERARCHY;
@@ -67,6 +72,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Verifies where the entity ends up in the hierarchy when its parent is written through a custom editor contract.
@@ -82,8 +88,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 @Tag(HIERARCHY)
 class ParentEditorProxyingFunctionalTest {
 	private static final String PARENT_EDITOR_DATA_SET = "parentEditorDataSet";
+	private static final String LIVE_PARENT_EDITOR_DATA_SET = "liveParentEditorDataSet";
+	private static final String WARM_PARENT_EDITOR_DATA_SET = "warmParentEditorDataSet";
 	private static final String CATEGORY = "category";
 	private static final String CODE = "code";
+	private static final String RELATED = "related";
 	private static final int FIRST_ROOT = 1;
 	private static final int SECOND_ROOT = 2;
 
@@ -100,12 +109,93 @@ class ParentEditorProxyingFunctionalTest {
 				session.defineEntitySchema(CATEGORY)
 					.withoutGeneratedPrimaryKey()
 					.withHierarchy()
+					.withReferenceToEntity(RELATED, CATEGORY, Cardinality.ZERO_OR_ONE)
 					.withAttribute(CODE, String.class, AttributeSchemaEditor::nullable)
 					.updateVia(session);
 				session.createNewEntity(CATEGORY, FIRST_ROOT).upsertVia(session);
 				session.createNewEntity(CATEGORY, SECOND_ROOT).upsertVia(session);
 			}
 		);
+	}
+
+	/**
+	 * Creates the same catalog in the transactional state.
+	 *
+	 * @param evita the evitaDB instance to fill
+	 */
+	@DataSet(value = LIVE_PARENT_EDITOR_DATA_SET, readOnly = false, expectedCatalogState = CatalogState.ALIVE)
+	void setUpLive(@Nonnull Evita evita) {
+		setUp(evita);
+		evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
+	}
+
+	/**
+	 * Creates the same catalog and leaves it in warm-up.
+	 *
+	 * @param evita the evitaDB instance to fill
+	 */
+	@DataSet(value = WARM_PARENT_EDITOR_DATA_SET, readOnly = false, expectedCatalogState = CatalogState.WARMING_UP)
+	void setUpWarm(@Nonnull Evita evita) {
+		setUp(evita);
+	}
+
+	/** Verifies reuse of an editor across transaction outcomes. */
+	@Nested
+	@DisplayName("Reusing hierarchy editors")
+	class EditorTransactionTest {
+
+		/**
+		 * Verifies that a committed editor accepts further changes.
+		 *
+		 * @param evita the embedded engine
+		 */
+		@Test
+		@UseDataSet(LIVE_PARENT_EDITOR_DATA_SET)
+		@DisplayName("Reuses the same editor twice in one transaction and again after commit")
+		void shouldReuseEditorBeforeAndAfterCommit(@Nonnull Evita evita) {
+			final CategoryEditor editor = evita.updateCatalog(TEST_CATALOG, session -> {
+				final CategoryEditor draft = session.createNewEntity(CategoryEditor.class, 88);
+				draft.setCode("first");
+				draft.upsertVia(session);
+				draft.setCode("second");
+				draft.upsertVia(session);
+				return draft;
+			});
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				editor.setCode("third");
+				editor.upsertVia(session);
+			});
+			assertEquals("third", evita.queryCatalog(TEST_CATALOG, session -> {
+				return session.getEntity(CategoryEditor.class, 88, attributeContentAll()).orElseThrow().getCode();
+			}));
+		}
+
+		/**
+		 * Verifies that a failed update in warm-up, where writes are not rolled back, keeps the editor usable.
+		 *
+		 * @param evita the embedded engine
+		 */
+		@Test
+		@UseDataSet(WARM_PARENT_EDITOR_DATA_SET)
+		@DisplayName("Reuses the editor after a warm-up updater throws")
+		void shouldReuseEditorWhenWarmUpUpdaterThrows(@Nonnull Evita evita) {
+			final AtomicReference<CategoryEditor> saved = new AtomicReference<>();
+			assertThrows(IllegalStateException.class, () -> evita.updateCatalog(
+				TEST_CATALOG, (Consumer<EvitaSessionContract>) session -> {
+					final CategoryEditor draft = session.createNewEntity(CategoryEditor.class, 89);
+					draft.upsertVia(session);
+					saved.set(draft);
+					throw new IllegalStateException();
+				}
+			));
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				saved.get().setCode("reused");
+				saved.get().upsertVia(session);
+			});
+			assertEquals("reused", evita.queryCatalog(TEST_CATALOG, session -> {
+				return session.getEntity(CategoryEditor.class, 89, attributeContentAll()).orElseThrow().getCode();
+			}));
+		}
 	}
 
 	/** Exercises editing the current parent through the child. */
@@ -154,6 +244,121 @@ class ParentEditorProxyingFunctionalTest {
 					assertEquals(code,
 						session.getEntity(CATEGORY, 64, attributeContentAll()).orElseThrow().getAttribute(CODE));
 				}
+			});
+		}
+
+		/**
+		 * Verifies that writing an attribute requires no hierarchy content.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(PARENT_EDITOR_DATA_SET)
+		@DisplayName("Stores a child update with hierarchy unavailable to the editor")
+		void shouldStoreChildWhenHierarchyWasNotFetched(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(CATEGORY, 66).setParent(FIRST_ROOT).upsertVia(session);
+				final CategoryEditor child = session.getEntity(
+					SealedCategory.class, 66, attributeContentAll()
+				).orElseThrow().openForWrite();
+				child.setCode("updated");
+				child.upsertVia(session);
+				assertEquals("updated", child.getCode());
+				assertNull(child.getParentId());
+				assertThrows(ContextMissingException.class, ((SealedEntityProxy) child).entity()::getParentEntity);
+				assertEquals(FIRST_ROOT, fetchParentId(session, 66));
+			});
+		}
+
+		/**
+		 * Verifies that deep upsert reports a back edge between two editors.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(PARENT_EDITOR_DATA_SET)
+		@DisplayName("Rejects a deep upsert of mutually parenting editors")
+		void shouldRejectCyclicParentEditorsWhenUpsertingDeeply(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final CategoryEditor first = session.createNewEntity(CategoryEditor.class, 67);
+				final CategoryEditor second = session.createNewEntity(CategoryEditor.class, 68);
+				first.setParentEntity(second);
+				second.setParentEntity(first);
+				final EvitaInvalidUsageException failure = assertThrows(
+					EvitaInvalidUsageException.class, () -> first.upsertDeeplyVia(session)
+				);
+				assertTrue(failure.getMessage().contains("category[67]"));
+				assertTrue(failure.getMessage().contains("category[68]"));
+				assertTrue(session.getEntity(CATEGORY, 67).isEmpty());
+				assertTrue(session.getEntity(CATEGORY, 68).isEmpty());
+			});
+		}
+
+		/**
+		 * Verifies that two distinct links to one editor do not form a cycle.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(PARENT_EDITOR_DATA_SET)
+		@DisplayName("Accepts a shared descendant reached through hierarchy and a reference")
+		void shouldStoreSharedDescendantWhenUpsertingDeeply(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final CategoryEditor child = session.createNewEntity(CategoryEditor.class, 69);
+				final CategoryEditor parent = session.createNewEntity(CategoryEditor.class, 70);
+				child.setParentEntity(parent);
+				child.setRelated(parent);
+				child.upsertDeeplyVia(session);
+				assertEquals(70, fetchParentId(session, 69));
+				assertEquals(70, session.getEntity(CATEGORY, 69, referenceContent(RELATED)).orElseThrow()
+					.getReferences(RELATED).iterator().next().getReferencedPrimaryKey());
+			});
+		}
+
+		/**
+		 * Ensures the editor drops the old fetched parent after reparenting or removing the parent.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(PARENT_EDITOR_DATA_SET)
+		@DisplayName("Reads the new placement after changing and removing a fetched parent")
+		void shouldRefreshPlacementWhenChangingAndRemovingParent(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(CATEGORY, 71).setParent(FIRST_ROOT).upsertVia(session);
+				final CategoryEditor child = session.getEntity(
+					SealedCategory.class, 71, hierarchyContent(entityFetchAll())
+				).orElseThrow().openForWrite();
+
+				child.setParentId(SECOND_ROOT).upsertVia(session);
+				assertEquals(SECOND_ROOT, child.getParentId());
+				child.removeParent().upsertVia(session);
+				assertNull(child.getParentId());
+				assertNull(fetchParentId(session, 71));
+			});
+		}
+
+		/**
+		 * Verifies that storing a new placement makes it available to the same editor without a fetch.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(PARENT_EDITOR_DATA_SET)
+		@DisplayName("Removes a parent set after fetching the child without hierarchy")
+		void shouldRemoveParentAfterStoringUnfetchedPlacement(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(CATEGORY, 72).upsertVia(session);
+				final CategoryEditor child = session.getEntity(
+					SealedCategory.class, 72, attributeContentAll()
+				).orElseThrow().openForWrite();
+
+				child.setParentId(FIRST_ROOT).upsertVia(session);
+				final Integer parentId = child.getParentId();
+				child.removeParent().upsertVia(session);
+				assertEquals(FIRST_ROOT, parentId);
+				assertNull(fetchParentId(session, 72));
+				assertNull(child.getParentId());
 			});
 		}
 
@@ -422,6 +627,14 @@ class ParentEditorProxyingFunctionalTest {
 		 */
 		@ParentEntity
 		void setParentEntity(@Nullable Category parentEntity);
+
+		/**
+		 * Links another category through a regular reference.
+		 *
+		 * @param category the target editor
+		 */
+		@ReferenceRef(RELATED)
+		void setRelated(@Nonnull Category category);
 
 		/**
 		 * Sets the parent by an entity reference, null removes the parent.
