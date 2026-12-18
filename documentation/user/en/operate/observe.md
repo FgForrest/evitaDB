@@ -12,8 +12,7 @@ preferredLang: 'java'
 
 **Work in progress**
 
-The functionality is not finalized - [see issue #18](https://github.com/FgForrest/evitaDB/issues/18) 
-and [issue #628](https://github.com/FgForrest/evitaDB/issues/628).
+The functionality is not finalized - [see issue #628](https://github.com/FgForrest/evitaDB/issues/628).
 
 ## Logging
 
@@ -356,6 +355,83 @@ Two further notes on exported query labels:
   do.
 - Values are read from a comma/equals-delimited bag, so avoid commas (`,`) or equals signs (`=`) inside the values of
   exported labels; keep them bounded and simple, as their cardinality safety requires anyway.
+
+### Grafana dashboard
+
+evitaDB ships a ready-made [Grafana](https://grafana.com/) dashboard that visualizes all metrics described above. It is
+a single JSON file:
+[`docker/observability/grafana/dashboards/evitadb.json`](https://github.com/FgForrest/evitaDB/blob/dev/docker/observability/grafana/dashboards/evitadb.json).
+Sharing a dashboard as an importable JSON file is the common practice for other databases as well (MySQL, PostgreSQL
+and their exporters), so it fits into the workflow your operations team already uses.
+
+The dashboard follows the drill-down principle. The top rows answer the question "is the instance healthy and how much
+is it loaded?" - health status, version, uptime, errors, query and transaction throughput, latency, memory and disk.
+Collapsed rows below go into detail, ordered from the most to the least important: queries and sessions, transactions,
+JVM resources, thread pools, storage, cache, the HTTP server and the individual APIs (GraphQL, REST, gRPC), change data
+capture, traffic recording and readiness probes. Every panel carries a description (the ⓘ icon next to its title)
+that explains what it shows and how to read it.
+
+The same dashboard works with all supported evitaDB versions. A panel built on a metric that the monitored version
+does not publish yet (or no longer publishes) stays empty and says since (or until) which version the data is
+available.
+
+#### Importing the dashboard
+
+1. download the JSON file mentioned above,
+2. in Grafana, open *Dashboards* → *New* → *Import*, upload the file and confirm,
+3. pick the Prometheus data source that scrapes your evitaDB servers in the *Data source* selector at the top of the
+   dashboard.
+
+If you provision Grafana from files, put the JSON file in a folder read by a
+[dashboard provider](https://grafana.com/docs/grafana/latest/administration/provisioning/#dashboards). The
+[`docker/observability`](https://github.com/FgForrest/evitaDB/tree/dev/docker/observability) folder of the evitaDB
+repository contains a complete local setup - Prometheus scraping an evitaDB server running on `localhost:5555` and
+Grafana with the dashboard already provisioned. Start it with `docker compose up` in that folder and open
+`http://localhost:3000`.
+
+#### Adapting the dashboard to your labels
+
+Every Prometheus installation labels the scraped metrics a little differently, so the dashboard does not hard-code the
+label names. It uses two hidden constants instead:
+
+| Constant         | Default    | Meaning                                                                                                                                                    |
+|------------------|------------|------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `group_label`    | `job`      | Label that identifies one evitaDB deployment, i.e. the same server across restarts (e.g. production vs. test). Its values fill the *Deployment* selector. |
+| `instance_label` | `instance` | Label that identifies one running evitaDB process. Its values fill the *Instance* selector.                                                               |
+
+The defaults match a plain Prometheus scrape configuration, where each deployment gets its own job:
+
+```yaml
+scrape_configs:
+  - job_name: evitadb-production
+    metrics_path: /observability/metrics
+    static_configs:
+      - targets: [ 'evita-prod:5555' ]
+```
+
+If your relabeling uses other labels - in Kubernetes for example `namespace` for the deployment and `pod` for the
+process - change the constants in *Dashboard settings* → *Variables* and save the dashboard. All panels, selectors
+and annotations follow the new labels.
+
+<Note type="info">
+
+<NoteTitle toggles="false">
+
+##### Restarts and multiple instances
+</NoteTitle>
+
+In Kubernetes every restart creates a new pod, and with it a new value of the instance label. Keep *All* selected in
+the *Instance* selector to see the whole history of a deployment across restarts. The dashboard aggregates counters
+with `rate`/`increase` and merges the health timelines across instances, so a restart does not break the graphs. The
+annotations *Instance started* and *Version change* mark restarts and upgrades in all time-based panels.
+
+</Note>
+
+The *Pain index* panels in the queries section show which callers consume most of the query time. They are built on
+[exported query labels](#exporting-query-labels-to-prometheus): one panel is rendered for each label listed in the
+hidden `query_label` variable (by default `job_name` and `rest_method`, the names used in the example above). Change
+the variable to the labels you export, or leave it as it is - the panels then simply report that the label is not
+exported.
 
 ### JFR events
 
