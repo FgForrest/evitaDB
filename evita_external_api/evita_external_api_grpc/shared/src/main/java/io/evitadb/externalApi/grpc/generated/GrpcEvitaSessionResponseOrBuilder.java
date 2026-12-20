@@ -139,10 +139,10 @@ public interface GrpcEvitaSessionResponseOrBuilder extends
    * Version of the catalog the session sees, incremented with each transaction commit. It stays the same until the
    * session ends. Zero for a catalog in the warming-up state.
    *
-   * If it is `null`, the server is older than this field, and the version is available in `GrpcCatalogSchemaResponse`.
+   * If absent, the server predates this field. The version is available in `GrpcCatalogSchemaResponse`.
    * </pre>
    *
-   * <code>.google.protobuf.Int64Value catalogVersion = 6;</code>
+   * <code>optional int64 catalogVersion = 6;</code>
    * @return Whether the catalogVersion field is set.
    */
   boolean hasCatalogVersion();
@@ -151,24 +151,13 @@ public interface GrpcEvitaSessionResponseOrBuilder extends
    * Version of the catalog the session sees, incremented with each transaction commit. It stays the same until the
    * session ends. Zero for a catalog in the warming-up state.
    *
-   * If it is `null`, the server is older than this field, and the version is available in `GrpcCatalogSchemaResponse`.
+   * If absent, the server predates this field. The version is available in `GrpcCatalogSchemaResponse`.
    * </pre>
    *
-   * <code>.google.protobuf.Int64Value catalogVersion = 6;</code>
+   * <code>optional int64 catalogVersion = 6;</code>
    * @return The catalogVersion.
    */
-  com.google.protobuf.Int64Value getCatalogVersion();
-  /**
-   * <pre>
-   * Version of the catalog the session sees, incremented with each transaction commit. It stays the same until the
-   * session ends. Zero for a catalog in the warming-up state.
-   *
-   * If it is `null`, the server is older than this field, and the version is available in `GrpcCatalogSchemaResponse`.
-   * </pre>
-   *
-   * <code>.google.protobuf.Int64Value catalogVersion = 6;</code>
-   */
-  com.google.protobuf.Int64ValueOrBuilder getCatalogVersionOrBuilder();
+  long getCatalogVersion();
 
   /**
    * <pre>
@@ -179,11 +168,10 @@ public interface GrpcEvitaSessionResponseOrBuilder extends
    * schemas from then on. A catalog in the warming-up state has one exception: when a request with several schema
    * changes is refused, the changes applied before the refused one stay, but the version does not move.
    *
-   * If it is `null`, the server is older than this field, and the client cannot tell which sessions see the same
-   * schemas.
+   * If absent, the server predates this field and the client cannot tell which sessions see the same schemas.
    * </pre>
    *
-   * <code>.google.protobuf.Int32Value catalogSchemaVersion = 7;</code>
+   * <code>optional int32 catalogSchemaVersion = 7;</code>
    * @return Whether the catalogSchemaVersion field is set.
    */
   boolean hasCatalogSchemaVersion();
@@ -196,28 +184,11 @@ public interface GrpcEvitaSessionResponseOrBuilder extends
    * schemas from then on. A catalog in the warming-up state has one exception: when a request with several schema
    * changes is refused, the changes applied before the refused one stay, but the version does not move.
    *
-   * If it is `null`, the server is older than this field, and the client cannot tell which sessions see the same
-   * schemas.
+   * If absent, the server predates this field and the client cannot tell which sessions see the same schemas.
    * </pre>
    *
-   * <code>.google.protobuf.Int32Value catalogSchemaVersion = 7;</code>
+   * <code>optional int32 catalogSchemaVersion = 7;</code>
    * @return The catalogSchemaVersion.
    */
-  com.google.protobuf.Int32Value getCatalogSchemaVersion();
-  /**
-   * <pre>
-   * Version of the catalog schema the session sees when it is created. It is incremented with each change of the
-   * catalog schema or of the schema of any collection, but not with changes of data. Two sessions with the same
-   * `catalogId` and the same version therefore see the same schemas, and a client can share the schemas it has fetched
-   * between them. A session that changes a schema itself sees its change before the commit and must not share its
-   * schemas from then on. A catalog in the warming-up state has one exception: when a request with several schema
-   * changes is refused, the changes applied before the refused one stay, but the version does not move.
-   *
-   * If it is `null`, the server is older than this field, and the client cannot tell which sessions see the same
-   * schemas.
-   * </pre>
-   *
-   * <code>.google.protobuf.Int32Value catalogSchemaVersion = 7;</code>
-   */
-  com.google.protobuf.Int32ValueOrBuilder getCatalogSchemaVersionOrBuilder();
+  int getCatalogSchemaVersion();
 }

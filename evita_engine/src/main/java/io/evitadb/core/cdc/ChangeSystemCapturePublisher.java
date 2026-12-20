@@ -33,11 +33,12 @@ import io.evitadb.api.requestResponse.cdc.HostSystemEvent;
 import io.evitadb.api.requestResponse.cdc.SystemCaptureArea;
 import io.evitadb.core.cdc.predicate.MutationPredicateFactory;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.IOUtils;
 
 import javax.annotation.Nonnull;
-import java.util.Set;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentSkipListSet;
+import java.lang.ref.WeakReference;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Flow;
 import java.util.concurrent.Flow.Subscriber;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -85,10 +86,12 @@ public class ChangeSystemCapturePublisher implements ChangeCapturePublisher<Chan
 	private final AtomicBoolean closed = new AtomicBoolean(false);
 
 	/**
-	 * Set of subscriber IDs that are currently subscribed to this publisher. This is used to track
-	 * active subscriptions and to unsubscribe them when the publisher is closed.
+	 * Subscriptions made through this publisher. Each one cancels through the shared publisher that accepted it. That
+	 * publisher holds the subscription strongly as long as it is registered, so this publisher must not keep either of
+	 * them in memory.
 	 */
-	private final Set<UUID> subscribers = new ConcurrentSkipListSet<>();
+	private final List<WeakReference<DefaultChangeCaptureSubscription<ChangeSystemCapture>>> subscriptions =
+		new CopyOnWriteArrayList<>();
 
 	/**
 	 * Creates a new instance of {@link ChangeSystemCapturePublisher}.
@@ -127,17 +130,22 @@ public class ChangeSystemCapturePublisher implements ChangeCapturePublisher<Chan
 		// during mutation→capture conversion, and would advance the predicate context on every
 		// fanout call which is wrong for the dispatch path. A small lambda is sufficient.
 		final Predicate<ChangeSystemCapture> mutationFilter = buildMutationCaptureFilter(this.request);
-		final DefaultChangeCaptureSubscription<ChangeSystemCapture> subscription = this.sharedPublisher.subscribe(
-			subscriber,
-			new WalPointerWithContent(
-				ofNullable(this.request.sinceVersion()).orElse(this.sharedPublisher.getVersion() + 1),
-				ofNullable(this.request.sinceIndex()).orElse(0),
-				this.request.content()
-			),
-			hostEventFilter,
-			mutationFilter
-		);
-		this.subscribers.add(subscription.getSubscriptionId());
+		try {
+			this.sharedPublisher.subscribe(
+				subscriber,
+				new WalPointerWithContent(
+					ofNullable(this.request.sinceVersion()).orElse(this.sharedPublisher.getVersion() + 1),
+					ofNullable(this.request.sinceIndex()).orElse(0),
+					this.request.content()
+				),
+				hostEventFilter,
+				mutationFilter,
+				this::trackSubscription
+			);
+		} catch (Throwable ex) {
+			forgetFinishedSubscriptions();
+			throw ex;
+		}
 	}
 
 	/**
@@ -184,14 +192,40 @@ public class ChangeSystemCapturePublisher implements ChangeCapturePublisher<Chan
 		};
 	}
 
+	/**
+	 * Tracks a published registration before delivery starts.
+	 *
+	 * @param subscription the new registration owned by this facade
+	 */
+	private void trackSubscription(@Nonnull DefaultChangeCaptureSubscription<ChangeSystemCapture> subscription) {
+		forgetFinishedSubscriptions();
+		this.subscriptions.add(new WeakReference<>(subscription));
+		// Either close sees this registration or this registration sees that close has started.
+		if (this.closed.get()) {
+			IOUtils.closeSafely(subscription::cancel);
+		}
+	}
+
+	/**
+	 * Drops the subscriptions that have ended.
+	 */
+	private void forgetFinishedSubscriptions() {
+		this.subscriptions.removeIf(reference -> {
+			final DefaultChangeCaptureSubscription<ChangeSystemCapture> subscription = reference.get();
+			return subscription == null || subscription.isFinished();
+		});
+	}
+
 	@Override
 	public void close() {
 		if (this.closed.compareAndSet(false, true)) {
-			if (!this.subscribers.isEmpty() && !this.sharedPublisher.isClosed()) {
-				for (UUID subscriberId : this.subscribers) {
-					this.sharedPublisher.unsubscribe(subscriberId);
+			this.subscriptions.forEach(reference -> {
+				final DefaultChangeCaptureSubscription<ChangeSystemCapture> subscription = reference.get();
+				if (subscription != null) {
+					IOUtils.closeSafely(subscription::cancel);
 				}
-			}
+			});
+			this.subscriptions.clear();
 		}
 	}
 

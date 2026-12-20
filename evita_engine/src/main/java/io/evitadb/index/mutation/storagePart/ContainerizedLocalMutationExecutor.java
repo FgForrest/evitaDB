@@ -139,6 +139,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import static io.evitadb.api.requestResponse.schema.internal.ReferenceCardinality.hasReferenceUpperLimit;
 import static io.evitadb.index.bitmap.RoaringBitmapBackedBitmap.getRoaringBitmap;
 import static java.util.Optional.of;
 import static java.util.Optional.ofNullable;
@@ -4450,11 +4451,7 @@ public final class ContainerizedLocalMutationExecutor
 					);
 				}
 				// An insert is checked against every surviving row because the builder may see only some of them.
-				// An inherited cap describes the original direction. Many products with one brand each can all
-				// appear in the brand's reflected reference.
-				if (verifyInserts && referenceCount > cardinality.getMax() &&
-					!(referenceSchema instanceof final ReflectedReferenceSchemaContract reflected &&
-						reflected.isCardinalityInherited())) {
+				if (verifyInserts && referenceCount > cardinality.getMax() && hasReferenceUpperLimit(referenceSchema)) {
 					violations = addViolation(
 						violations,
 						new CardinalityViolation(referenceName, cardinality, referenceCount, false)

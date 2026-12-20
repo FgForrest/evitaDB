@@ -771,7 +771,7 @@ public abstract class AbstractTransportWsHandlerTest implements EvitaTestSupport
 		 */
 		@Nonnull
 		public List<Level> levelsFor(@Nonnull Throwable failure) {
-			return this.events.list.stream()
+			return snapshot().stream()
 				.filter(event -> event.getThrowableProxy() instanceof ThrowableProxy proxy &&
 					proxy.getThrowable() == failure)
 				.map(ILoggingEvent::getLevel)
@@ -785,7 +785,7 @@ public abstract class AbstractTransportWsHandlerTest implements EvitaTestSupport
 		 */
 		@Nonnull
 		public List<Throwable> failures() {
-			return this.events.list.stream()
+			return snapshot().stream()
 				.map(ILoggingEvent::getThrowableProxy)
 				.filter(ThrowableProxy.class::isInstance)
 				.map(ThrowableProxy.class::cast)
@@ -800,7 +800,19 @@ public abstract class AbstractTransportWsHandlerTest implements EvitaTestSupport
 		 */
 		@Nonnull
 		public List<ILoggingEvent> warningsAndErrors() {
-			return this.events.list.stream().filter(event -> event.getLevel().isGreaterOrEqual(Level.WARN)).toList();
+			return snapshot().stream().filter(event -> event.getLevel().isGreaterOrEqual(Level.WARN)).toList();
+		}
+
+		/**
+		 * Copies the recorded events. The appender adds events of other threads under its own lock.
+		 *
+		 * @return the events recorded so far
+		 */
+		@Nonnull
+		private List<ILoggingEvent> snapshot() {
+			synchronized (this.events) {
+				return List.copyOf(this.events.list);
+			}
 		}
 
 		/** Restores the logger and detaches the appender. */

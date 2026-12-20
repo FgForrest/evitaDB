@@ -66,6 +66,7 @@ private static final long serialVersionUID = 0L;
             io.evitadb.externalApi.grpc.generated.GrpcUpsertEntityResponse.class, io.evitadb.externalApi.grpc.generated.GrpcUpsertEntityResponse.Builder.class);
   }
 
+  private int bitField0_;
   private int responseCase_ = 0;
   @SuppressWarnings("serial")
   private java.lang.Object response_;
@@ -242,22 +243,35 @@ private static final long serialVersionUID = 0L;
     return io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithAssignedPrimaryKeys.getDefaultInstance();
   }
 
-  public static final int SCHEMACHANGED_FIELD_NUMBER = 4;
-  private boolean schemaChanged_ = false;
+  public static final int CATALOGSCHEMAVERSION_FIELD_NUMBER = 4;
+  private int catalogSchemaVersion_ = 0;
   /**
    * <pre>
-   * True when the upsert changed a schema: the entity brought data its collection did not know yet and the evolution
-   * mode of the schema allows them, or the collection did not exist. Schemas the client fetched in this session before
-   * are outdated then. Other sessions see the change after the commit. A server older than this field always leaves it
-   * `false`.
+   * New catalog schema version when the upsert evolves a collection schema or creates a collection. Previously
+   * fetched schemas in this session may be stale. Other sessions see the change after the commit.
+   * Absent if the upsert left the schema unchanged or the server predates this field.
    * </pre>
    *
-   * <code>bool schemaChanged = 4;</code>
-   * @return The schemaChanged.
+   * <code>optional int32 catalogSchemaVersion = 4;</code>
+   * @return Whether the catalogSchemaVersion field is set.
    */
   @java.lang.Override
-  public boolean getSchemaChanged() {
-    return schemaChanged_;
+  public boolean hasCatalogSchemaVersion() {
+    return ((bitField0_ & 0x00000001) != 0);
+  }
+  /**
+   * <pre>
+   * New catalog schema version when the upsert evolves a collection schema or creates a collection. Previously
+   * fetched schemas in this session may be stale. Other sessions see the change after the commit.
+   * Absent if the upsert left the schema unchanged or the server predates this field.
+   * </pre>
+   *
+   * <code>optional int32 catalogSchemaVersion = 4;</code>
+   * @return The catalogSchemaVersion.
+   */
+  @java.lang.Override
+  public int getCatalogSchemaVersion() {
+    return catalogSchemaVersion_;
   }
 
   private byte memoizedIsInitialized = -1;
@@ -283,8 +297,8 @@ private static final long serialVersionUID = 0L;
     if (responseCase_ == 3) {
       output.writeMessage(3, (io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithAssignedPrimaryKeys) response_);
     }
-    if (schemaChanged_ != false) {
-      output.writeBool(4, schemaChanged_);
+    if (((bitField0_ & 0x00000001) != 0)) {
+      output.writeInt32(4, catalogSchemaVersion_);
     }
     getUnknownFields().writeTo(output);
   }
@@ -307,9 +321,9 @@ private static final long serialVersionUID = 0L;
       size += com.google.protobuf.CodedOutputStream
         .computeMessageSize(3, (io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithAssignedPrimaryKeys) response_);
     }
-    if (schemaChanged_ != false) {
+    if (((bitField0_ & 0x00000001) != 0)) {
       size += com.google.protobuf.CodedOutputStream
-        .computeBoolSize(4, schemaChanged_);
+        .computeInt32Size(4, catalogSchemaVersion_);
     }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
@@ -326,8 +340,11 @@ private static final long serialVersionUID = 0L;
     }
     io.evitadb.externalApi.grpc.generated.GrpcUpsertEntityResponse other = (io.evitadb.externalApi.grpc.generated.GrpcUpsertEntityResponse) obj;
 
-    if (getSchemaChanged()
-        != other.getSchemaChanged()) return false;
+    if (hasCatalogSchemaVersion() != other.hasCatalogSchemaVersion()) return false;
+    if (hasCatalogSchemaVersion()) {
+      if (getCatalogSchemaVersion()
+          != other.getCatalogSchemaVersion()) return false;
+    }
     if (!getResponseCase().equals(other.getResponseCase())) return false;
     switch (responseCase_) {
       case 1:
@@ -356,9 +373,10 @@ private static final long serialVersionUID = 0L;
     }
     int hash = 41;
     hash = (19 * hash) + getDescriptor().hashCode();
-    hash = (37 * hash) + SCHEMACHANGED_FIELD_NUMBER;
-    hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
-        getSchemaChanged());
+    if (hasCatalogSchemaVersion()) {
+      hash = (37 * hash) + CATALOGSCHEMAVERSION_FIELD_NUMBER;
+      hash = (53 * hash) + getCatalogSchemaVersion();
+    }
     switch (responseCase_) {
       case 1:
         hash = (37 * hash) + ENTITYREFERENCE_FIELD_NUMBER;
@@ -519,7 +537,7 @@ private static final long serialVersionUID = 0L;
       if (entityReferenceWithAssignedPrimaryKeysBuilder_ != null) {
         entityReferenceWithAssignedPrimaryKeysBuilder_.clear();
       }
-      schemaChanged_ = false;
+      catalogSchemaVersion_ = 0;
       responseCase_ = 0;
       response_ = null;
       return this;
@@ -556,9 +574,12 @@ private static final long serialVersionUID = 0L;
 
     private void buildPartial0(io.evitadb.externalApi.grpc.generated.GrpcUpsertEntityResponse result) {
       int from_bitField0_ = bitField0_;
+      int to_bitField0_ = 0;
       if (((from_bitField0_ & 0x00000008) != 0)) {
-        result.schemaChanged_ = schemaChanged_;
+        result.catalogSchemaVersion_ = catalogSchemaVersion_;
+        to_bitField0_ |= 0x00000001;
       }
+      result.bitField0_ |= to_bitField0_;
     }
 
     private void buildPartialOneofs(io.evitadb.externalApi.grpc.generated.GrpcUpsertEntityResponse result) {
@@ -622,8 +643,8 @@ private static final long serialVersionUID = 0L;
 
     public Builder mergeFrom(io.evitadb.externalApi.grpc.generated.GrpcUpsertEntityResponse other) {
       if (other == io.evitadb.externalApi.grpc.generated.GrpcUpsertEntityResponse.getDefaultInstance()) return this;
-      if (other.getSchemaChanged() != false) {
-        setSchemaChanged(other.getSchemaChanged());
+      if (other.hasCatalogSchemaVersion()) {
+        setCatalogSchemaVersion(other.getCatalogSchemaVersion());
       }
       switch (other.getResponseCase()) {
         case ENTITYREFERENCE: {
@@ -690,7 +711,7 @@ private static final long serialVersionUID = 0L;
               break;
             } // case 26
             case 32: {
-              schemaChanged_ = input.readBool();
+              catalogSchemaVersion_ = input.readInt32();
               bitField0_ |= 0x00000008;
               break;
             } // case 32
@@ -1269,55 +1290,66 @@ private static final long serialVersionUID = 0L;
       return entityReferenceWithAssignedPrimaryKeysBuilder_;
     }
 
-    private boolean schemaChanged_ ;
+    private int catalogSchemaVersion_ ;
     /**
      * <pre>
-     * True when the upsert changed a schema: the entity brought data its collection did not know yet and the evolution
-     * mode of the schema allows them, or the collection did not exist. Schemas the client fetched in this session before
-     * are outdated then. Other sessions see the change after the commit. A server older than this field always leaves it
-     * `false`.
+     * New catalog schema version when the upsert evolves a collection schema or creates a collection. Previously
+     * fetched schemas in this session may be stale. Other sessions see the change after the commit.
+     * Absent if the upsert left the schema unchanged or the server predates this field.
      * </pre>
      *
-     * <code>bool schemaChanged = 4;</code>
-     * @return The schemaChanged.
+     * <code>optional int32 catalogSchemaVersion = 4;</code>
+     * @return Whether the catalogSchemaVersion field is set.
      */
     @java.lang.Override
-    public boolean getSchemaChanged() {
-      return schemaChanged_;
+    public boolean hasCatalogSchemaVersion() {
+      return ((bitField0_ & 0x00000008) != 0);
     }
     /**
      * <pre>
-     * True when the upsert changed a schema: the entity brought data its collection did not know yet and the evolution
-     * mode of the schema allows them, or the collection did not exist. Schemas the client fetched in this session before
-     * are outdated then. Other sessions see the change after the commit. A server older than this field always leaves it
-     * `false`.
+     * New catalog schema version when the upsert evolves a collection schema or creates a collection. Previously
+     * fetched schemas in this session may be stale. Other sessions see the change after the commit.
+     * Absent if the upsert left the schema unchanged or the server predates this field.
      * </pre>
      *
-     * <code>bool schemaChanged = 4;</code>
-     * @param value The schemaChanged to set.
+     * <code>optional int32 catalogSchemaVersion = 4;</code>
+     * @return The catalogSchemaVersion.
+     */
+    @java.lang.Override
+    public int getCatalogSchemaVersion() {
+      return catalogSchemaVersion_;
+    }
+    /**
+     * <pre>
+     * New catalog schema version when the upsert evolves a collection schema or creates a collection. Previously
+     * fetched schemas in this session may be stale. Other sessions see the change after the commit.
+     * Absent if the upsert left the schema unchanged or the server predates this field.
+     * </pre>
+     *
+     * <code>optional int32 catalogSchemaVersion = 4;</code>
+     * @param value The catalogSchemaVersion to set.
      * @return This builder for chaining.
      */
-    public Builder setSchemaChanged(boolean value) {
+    public Builder setCatalogSchemaVersion(int value) {
 
-      schemaChanged_ = value;
+      catalogSchemaVersion_ = value;
       bitField0_ |= 0x00000008;
       onChanged();
       return this;
     }
     /**
      * <pre>
-     * True when the upsert changed a schema: the entity brought data its collection did not know yet and the evolution
-     * mode of the schema allows them, or the collection did not exist. Schemas the client fetched in this session before
-     * are outdated then. Other sessions see the change after the commit. A server older than this field always leaves it
-     * `false`.
+     * New catalog schema version when the upsert evolves a collection schema or creates a collection. Previously
+     * fetched schemas in this session may be stale. Other sessions see the change after the commit.
+     * Absent if the upsert left the schema unchanged or the server predates this field.
      * </pre>
      *
-     * <code>bool schemaChanged = 4;</code>
+     * <code>optional int32 catalogSchemaVersion = 4;</code>
      * @return This builder for chaining.
      */
-    public Builder clearSchemaChanged() {
+    public Builder clearCatalogSchemaVersion() {
       bitField0_ = (bitField0_ & ~0x00000008);
-      schemaChanged_ = false;
+      catalogSchemaVersion_ = 0;
       onChanged();
       return this;
     }

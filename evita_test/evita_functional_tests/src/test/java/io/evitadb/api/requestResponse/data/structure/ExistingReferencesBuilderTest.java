@@ -23,13 +23,18 @@
 
 package io.evitadb.api.requestResponse.data.structure;
 
+import io.evitadb.api.exception.InvalidDataTypeMutationException;
 import io.evitadb.api.exception.InvalidMutationException;
 import io.evitadb.api.exception.ReferenceAllowsDuplicatesException;
 import io.evitadb.api.exception.ReferenceCardinalityViolatedException;
 import io.evitadb.api.exception.ReferenceNotKnownException;
+import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
+import io.evitadb.api.requestResponse.data.ReferenceEditor.ReferenceBuilder;
 import io.evitadb.api.requestResponse.data.ReferenceContract.GroupEntityReference;
+import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.mutation.attribute.RemoveAttributeMutation;
+import io.evitadb.api.requestResponse.data.mutation.attribute.ApplyDeltaAttributeMutation;
 import io.evitadb.api.requestResponse.data.mutation.attribute.UpsertAttributeMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.InsertReferenceMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceAttributeMutation;
@@ -57,14 +62,23 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
+import static io.evitadb.api.query.Query.query;
+import static io.evitadb.api.query.QueryConstraints.collection;
+import static io.evitadb.api.query.QueryConstraints.entityFetch;
+import static io.evitadb.api.query.QueryConstraints.referenceContentAllWithAttributes;
+import static io.evitadb.api.query.QueryConstraints.require;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.test.TestTags.REFERENCE;
@@ -464,6 +478,468 @@ class ExistingReferencesBuilderTest extends AbstractBuilderTest {
 	@DisplayName("Updating references")
 	class UpdatingReferencesTest {
 
+		/** Creates an editor over a stored row with an ordinary attribute, a localized attribute and a group. */
+		@Nonnull
+		private ExistingReferencesBuilder createEditorWithStoredValues() {
+			final EntitySchemaContract schema = new InternalEntitySchemaBuilder(CATALOG_SCHEMA, PRODUCT_SCHEMA)
+				.withLocale(Locale.ENGLISH)
+				.withReferenceTo(STORE, STORE, Cardinality.ZERO_OR_MORE, ref -> ref
+					.withGroupType(GROUP)
+					.withAttribute("priority", Integer.class)
+					.withAttribute("label", String.class, attr -> attr.localized()))
+				.toInstance();
+			final InitialReferencesBuilder base = new InitialReferencesBuilder(schema);
+			base.setReference(STORE, 1, ref ->
+				ref.setAttribute("priority", 0).setAttribute("label", Locale.ENGLISH, "original").setGroup(10));
+			return createBuilder(schema, base.build());
+		}
+
+		/** Verifies that a second update can restore the stored value. */
+		@Test
+		@DisplayName("Restores the stored attribute value after an earlier update")
+		void shouldRestoreStoredValueWhenUpdatedTwice() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("priority", 1));
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("priority", 0));
+
+			assertEquals(0, builder.getReference(STORE, 1).orElseThrow().getAttribute("priority", Integer.class));
+			assertEquals(0, builder.buildChangeSet().count());
+		}
+
+		/** Verifies that an inserted row is visible to an update in the same edit. */
+		@Test
+		@DisplayName("Updates a row added during the current edit")
+		void shouldUpdateRowWhenAddedInSameEdit() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.setReference(STORE, 2, ref -> ref.setAttribute("priority", 1));
+			builder.updateReference(STORE, 2, ref -> ref.setAttribute("priority", 2));
+
+			assertEquals(2, builder.getReference(STORE, 2).orElseThrow().getAttribute("priority", Integer.class));
+		}
+
+		/** Verifies that update-only ignores a row removed by an earlier call. */
+		@Test
+		@DisplayName("Keeps a removed row absent when asked to update it")
+		void shouldIgnoreUpdateWhenRowWasRemoved() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.removeReference(STORE, 1);
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("priority", 1));
+
+			assertTrue(builder.getReferences(STORE, 1).isEmpty());
+		}
+
+		/** Verifies that a removed row and its replacement do not count as two live rows. */
+		@Test
+		@DisplayName("Updates the sole replacement after a remove and insert")
+		void shouldUpdateReplacementWhenStoredRowWasRemoved() {
+			final ExistingReferencesBuilder builder = createDefaultBuilder();
+			builder.removeReference(STORE, 1);
+			builder.setOrUpdateReference(STORE, 1, Functions.alwaysTrue(), ref -> ref.setAttribute("priority", 1));
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("priority", 2));
+
+			final List<ReferenceContract> references = builder.getReferences(STORE, 1);
+			assertEquals(1, references.size());
+			assertEquals(2, references.get(0).getAttribute("priority", Integer.class));
+		}
+
+		/** Verifies that restoring a value through a filtered update clears its pending mutation. */
+		@Test
+		@DisplayName("Clears the pending attribute change when a filtered update restores the value")
+		void shouldClearPendingChangeWhenFilteredUpdateRestoresStoredValue() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.updateReferences(Functions.alwaysTrue(), ref -> ref.setAttribute("priority", 1));
+			builder.updateReferences(
+				ref -> Integer.valueOf(1).equals(ref.getAttribute("priority", Integer.class)),
+				ref -> ref.setAttribute("priority", 0)
+			);
+
+			assertPriority(0, builder);
+			assertEquals(0, builder.buildChangeSet().count());
+		}
+
+		/** Verifies that assigning the original group cancels the previous group assignment. */
+		@Test
+		@DisplayName("Restores the stored group after an earlier group update")
+		void shouldRestoreStoredGroupWhenUpdatedTwice() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.updateReference(STORE, 1, ref -> ref.setGroup(20));
+			builder.updateReference(STORE, 1, ref -> ref.setGroup(10));
+
+			assertEquals(10, builder.getReference(STORE, 1).orElseThrow().getGroup().orElseThrow().getPrimaryKey());
+			assertEquals(0, builder.buildChangeSet().count());
+		}
+
+		/**
+		 * Removes a stored group that was reassigned earlier in the edit.
+		 *
+		 * @param filtered whether to use the bulk editor
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("Removes the stored group after a pending reassignment")
+		void shouldRemoveStoredGroupAfterReassignment(boolean filtered) {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.updateReference(STORE, 1, ref -> ref.setGroup(20));
+			if (filtered) {
+				builder.updateReferences(Functions.alwaysTrue(), ReferenceBuilder::removeGroup);
+			} else {
+				builder.setOrUpdateReference(STORE, 1, Functions.alwaysTrue(), ReferenceBuilder::removeGroup);
+			}
+
+			assertTrue(builder.getReference(STORE, 1).orElseThrow().getGroup().isEmpty());
+		}
+
+		/** Takes back a group assigned earlier in the edit to a row that is stored without one. */
+		@Test
+		@DisplayName("Keeps a row without a group when a pending assignment is removed")
+		void shouldLeaveNoChangeWhenGroupAssignedInSameEditIsRemoved() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.updateReference(STORE, 1, ReferenceBuilder::removeGroup);
+			final ExistingReferencesBuilder groupless = createBuilder(builder.getSchema(), builder.build());
+			groupless.updateReferences(Functions.alwaysTrue(), ref -> ref.setGroup(20));
+			groupless.updateReferences(Functions.alwaysTrue(), ReferenceBuilder::removeGroup);
+
+			assertTrue(groupless.getReference(STORE, 1).orElseThrow().getGroup().isEmpty());
+			assertEquals(0, groupless.buildChangeSet().count());
+		}
+
+		/**
+		 * Applies a delta to the pending value on a stored row.
+		 *
+		 * @param filtered whether to use the bulk editor
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("Applies a delta to a pending reference attribute")
+		void shouldApplyDeltaToPendingAttribute(boolean filtered) {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("priority", 10));
+			final Consumer<ReferenceBuilder> applyDelta = ref ->
+				ref.mutateAttribute(new ApplyDeltaAttributeMutation<>("priority", 2));
+			if (filtered) {
+				builder.updateReferences(Functions.alwaysTrue(), applyDelta);
+			} else {
+				builder.setOrUpdateReference(STORE, 1, Functions.alwaysTrue(), applyDelta);
+			}
+
+			assertEquals(12, builder.getReference(STORE, 1).orElseThrow().getAttribute("priority", Integer.class));
+		}
+
+		/** A later update can load the pending group removal and edit an unrelated attribute. */
+		@Test
+		@DisplayName("Retains a group removal when a later update sets an attribute")
+		void shouldKeepGroupRemovalWhenLaterUpdateSetsAttribute() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.updateReference(STORE, 1, ReferenceBuilder::removeGroup);
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("priority", 20));
+
+			final ReferenceContract reference = builder.getReference(STORE, 1).orElseThrow();
+			assertTrue(reference.getGroup().isEmpty());
+			assertEquals(20, reference.getAttribute("priority", Integer.class));
+		}
+
+		/** Two editors of one row hand over their changes in turns, and the later write of each value wins. */
+		@Test
+		@DisplayName("Keeps the value written last when two editors of one row hand over in turns")
+		void shouldKeepValueWrittenLastWhenTwoEditorsHandOverInTurns() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			final ReferenceContract stored = builder.getReference(STORE, 1).orElseThrow();
+			final ExistingReferenceBuilder first = new ExistingReferenceBuilder(
+				stored, builder.getSchema(), new HashMap<>()
+			);
+			final ExistingReferenceBuilder second = new ExistingReferenceBuilder(
+				stored, builder.getSchema(), new HashMap<>()
+			);
+			first.setAttribute("priority", 20);
+			builder.addOrReplaceReferenceMutations(first, false);
+			second.setAttribute("priority", 30);
+			builder.addOrReplaceReferenceMutations(second, false);
+			first.setGroup(20);
+			builder.addOrReplaceReferenceMutations(first, false);
+			builder.addOrReplaceReferenceMutations(first, false);
+			assertPriority(30, builder);
+			assertEquals(20, builder.getReference(STORE, 1).orElseThrow().getGroup().orElseThrow().getPrimaryKey());
+
+			first.setAttribute("priority", 40);
+			builder.addOrReplaceReferenceMutations(first, false);
+			assertPriority(40, builder);
+
+			// an equal value of the other editor is not the contribution of the first one
+			first.setAttribute("priority", 0);
+			second.setAttribute("priority", 40);
+			builder.addOrReplaceReferenceMutations(second, false);
+			builder.addOrReplaceReferenceMutations(first, false);
+			assertPriority(40, builder);
+		}
+
+		/** Restoring a value from a distinct copy of the stored row needs no pending mutation. */
+		@Test
+		@DisplayName("Withdraws a change when a different instance has the same stored value")
+		void shouldWithdrawChangeWhenStoredReferenceIsADifferentInstance() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			final ReferenceContract copy = createEditorWithStoredValues().getReference(STORE, 1).orElseThrow();
+			assertNotSame(builder.getReference(STORE, 1).orElseThrow(), copy);
+			final ExistingReferenceBuilder editor = new ExistingReferenceBuilder(
+				copy, builder.getSchema(), new HashMap<>()
+			);
+			editor.setAttribute("priority", 20);
+			builder.addOrReplaceReferenceMutations(editor, false);
+			assertPriority(20, builder);
+
+			editor.setAttribute("priority", 0);
+			builder.addOrReplaceReferenceMutations(editor, false);
+			assertPriority(0, builder);
+			assertEquals(0, builder.buildChangeSet().count());
+		}
+
+		/** An editor opened before the row was removed must not bring the row back. */
+		@Test
+		@DisplayName("Keeps a removed row absent when an older editor hands over its changes again")
+		void shouldKeepRowRemovedWhenOlderEditorHandsOverAgain() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			final ExistingReferenceBuilder editor = new ExistingReferenceBuilder(
+				builder.getReference(STORE, 1).orElseThrow(), builder.getSchema(), new HashMap<>()
+			);
+			editor.setAttribute("priority", 20);
+			builder.addOrReplaceReferenceMutations(editor, false);
+			builder.removeReference(STORE, 1);
+			builder.addOrReplaceReferenceMutations(editor, false);
+
+			assertTrue(builder.getReferences(STORE, 1).isEmpty());
+		}
+
+		/**
+		 * Verifies that the methods for a single row refuse a target with several rows before changing anything.
+		 *
+		 * @param addedRows the number of rows added next to the stored one
+		 */
+		@ParameterizedTest
+		@ValueSource(ints = {1, 2})
+		@DisplayName("Refuses to replace or update one row when the target has several")
+		void shouldRefuseSingleRowEditWhenTargetHasSeveralRows(int addedRows) {
+			final EntitySchemaContract schema = new InternalEntitySchemaBuilder(CATALOG_SCHEMA, PRODUCT_SCHEMA)
+				.withReferenceTo(STORE, STORE, Cardinality.ZERO_OR_MORE, ref -> ref.withAttribute(
+					"priority", Integer.class, AttributeSchemaEditor::representative
+				))
+				.toInstance();
+			final InitialReferencesBuilder base = new InitialReferencesBuilder(schema);
+			base.setReference(STORE, 1, ref -> ref.setAttribute("priority", 0));
+			final ExistingReferencesBuilder builder = createBuilder(schema, base.build());
+			for (int i = 1; i <= addedRows; i++) {
+				final int priority = i;
+				builder.setOrUpdateReference(
+					STORE, 1, Functions.alwaysFalse(), ref -> ref.setAttribute("priority", priority)
+				);
+			}
+			assertThrows(
+				ReferenceAllowsDuplicatesException.class,
+				() -> builder.setReference(STORE, 1, ref -> ref.setAttribute("priority", 40))
+			);
+			assertThrows(
+				ReferenceAllowsDuplicatesException.class,
+				() -> builder.updateReference(STORE, 1, ref -> ref.setAttribute("priority", 40))
+			);
+			assertEquals(addedRows + 1, builder.getReferences(STORE, 1).size());
+		}
+
+		/** Two deltas of one attribute stay relative when a bulk update changes something else. */
+		@Test
+		@DisplayName("Keeps pending deltas when a filtered update changes another attribute")
+		void shouldKeepPendingDeltasWhenFilteredUpdateChangesAnotherAttribute() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			final ReferenceKey key = builder.getReference(STORE, 1).orElseThrow().getReferenceKey();
+			builder.mutateReference(new ReferenceAttributeMutation(
+				key, new ApplyDeltaAttributeMutation<>("priority", 5)
+			));
+			builder.mutateReference(new ReferenceAttributeMutation(
+				key, new ApplyDeltaAttributeMutation<>("priority", 2)
+			));
+			builder.updateReferences(
+				Functions.alwaysTrue(), ref -> ref.setAttribute("label", Locale.ENGLISH, "edited")
+			);
+
+			assertPriority(7, builder);
+			assertEquals(
+				2,
+				builder.buildChangeSet()
+					.filter(it -> it instanceof ReferenceAttributeMutation ram &&
+						ram.getAttributeMutation() instanceof ApplyDeltaAttributeMutation<?>)
+					.count()
+			);
+		}
+
+		/** An editor opened on a pending value writes that value back after it was replaced by its own change. */
+		@Test
+		@DisplayName("Keeps a pending value that an editor changes and sets back")
+		void shouldKeepPendingValueWhenEditorSetsItBack() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			final ExistingReferenceBuilder first = new ExistingReferenceBuilder(
+				builder.getReference(STORE, 1).orElseThrow(), builder.getSchema(), new HashMap<>()
+			);
+			first.setAttribute("priority", 20).setAttribute("label", Locale.ENGLISH, "edited");
+			builder.addOrReplaceReferenceMutations(first, false);
+			final ExistingReferenceBuilder second = new ExistingReferenceBuilder(
+				builder.getReference(STORE, 1).orElseThrow(), builder.getSchema(), new HashMap<>()
+			);
+			second.setAttribute("priority", 30);
+			builder.addOrReplaceReferenceMutations(second, false);
+			second.setAttribute("priority", 20);
+			builder.addOrReplaceReferenceMutations(second, false);
+			builder.addOrReplaceReferenceMutations(first, false);
+
+			assertPriority(20, builder);
+			assertEquals(
+				"edited", builder.getReference(STORE, 1).orElseThrow().getAttribute("label", Locale.ENGLISH)
+			);
+		}
+
+		/** The consumer of a bulk update changes the same row through the builder itself. */
+		@Test
+		@DisplayName("Keeps the change made inside the consumer of a filtered update")
+		void shouldKeepChangeMadeInsideConsumerOfFilteredUpdate() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("priority", 1));
+			builder.updateReferences(Functions.alwaysTrue(), ref -> {
+				builder.updateReference(STORE, 1, nested -> nested.setAttribute("priority", 2));
+				ref.setAttribute("label", Locale.ENGLISH, "edited");
+			});
+
+			assertPriority(2, builder);
+		}
+
+		/** A refused edit must leave a pending mutation without an internal id as it was. */
+		@Test
+		@DisplayName("Keeps a pending mutation without an internal id when the next edit fails")
+		void shouldKeepMutationWithoutInternalIdWhenNextEditFails() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.mutateReference(new ReferenceAttributeMutation(
+				new ReferenceKey(STORE, 1), new UpsertAttributeMutation("priority", 3)
+			));
+			assertThrows(
+				InvalidDataTypeMutationException.class,
+				() -> builder.updateReference(STORE, 1, ref -> ref.setAttribute("priority", "wrong"))
+			);
+
+			assertEquals(1, builder.buildChangeSet().count());
+		}
+
+		/**
+		 * The order of an edit and of a mutation that names only the target is not known, so an update is refused.
+		 * Replacing the row needs neither of them.
+		 */
+		@Test
+		@DisplayName("Refuses to update but replaces a row with pending mutations of both kinds")
+		void shouldReplaceRowWithPendingMutationsOfBothKinds() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("label", Locale.ENGLISH, "edited"));
+			builder.mutateReference(new ReferenceAttributeMutation(
+				new ReferenceKey(STORE, 1), new UpsertAttributeMutation("priority", 3)
+			));
+			assertThrows(
+				ReferenceAllowsDuplicatesException.class,
+				() -> builder.updateReference(STORE, 1, ref -> ref.setGroup(20))
+			);
+			builder.setReference(STORE, 1, ref -> ref.setAttribute("priority", 7));
+
+			assertPriority(7, builder);
+			assertNull(builder.getReference(STORE, 1).orElseThrow().getAttribute("label", Locale.ENGLISH));
+			assertTrue(builder.buildChangeSet().noneMatch(RemoveReferenceMutation.class::isInstance));
+		}
+
+		/** A delta that names only the target must be applied once, however many edits follow. */
+		@Test
+		@DisplayName("Applies a delta without an internal id once")
+		void shouldApplyDeltaWithoutInternalIdOnce() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.mutateReference(new ReferenceAttributeMutation(
+				new ReferenceKey(STORE, 1), new ApplyDeltaAttributeMutation<>("priority", 2)
+			));
+			builder.updateReference(STORE, 1, ref -> ref.setGroup(20));
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("label", Locale.ENGLISH, "edited"));
+
+			assertPriority(2, builder);
+			assertEquals(
+				1,
+				builder.buildChangeSet()
+					.filter(it -> it instanceof ReferenceAttributeMutation ram &&
+						"priority".equals(ram.getAttributeMutation().getAttributeKey().attributeName()))
+					.count()
+			);
+		}
+
+		/**
+		 * Applies a delta to a value of a row that is not stored yet.
+		 *
+		 * @param filtered whether to use the bulk editor
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("Applies a delta to an attribute of a row added in the same edit")
+		void shouldApplyDeltaToAddedRow(boolean filtered) {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.setReference(STORE, 2, ref -> ref.setAttribute("priority", 10));
+			final Consumer<ReferenceBuilder> applyDelta = ref ->
+				ref.mutateAttribute(new ApplyDeltaAttributeMutation<>("priority", 2));
+			if (filtered) {
+				builder.updateReferences(ref -> ref.getReferencedPrimaryKey() == 2, applyDelta);
+			} else {
+				builder.updateReference(STORE, 2, applyDelta);
+			}
+
+			assertEquals(12, builder.getReference(STORE, 2).orElseThrow().getAttribute("priority", Integer.class));
+			assertEquals(2, builder.buildChangeSet().count());
+		}
+
+		/** Updates a row that raw mutations have removed and inserted again under its stored key. */
+		@Test
+		@DisplayName("Updates a stored row that was removed and inserted again")
+		void shouldUpdateRowRemovedAndInsertedAgain() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			final ReferenceKey key = builder.getReference(STORE, 1).orElseThrow().getReferenceKey();
+			builder.mutateReference(new RemoveReferenceMutation(key));
+			builder.mutateReference(new InsertReferenceMutation(key));
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("priority", 5));
+
+			assertPriority(5, builder);
+			assertEquals(3, builder.buildChangeSet().count());
+		}
+
+		/**
+		 * Checks the priority of the first store.
+		 *
+		 * @param expected the expected value
+		 * @param builder the builder to read
+		 */
+		private static void assertPriority(int expected, @Nonnull ExistingReferencesBuilder builder) {
+			assertEquals(
+				expected, builder.getReference(STORE, 1).orElseThrow().getAttribute("priority", Integer.class)
+			);
+		}
+
+		/** Verifies that an attribute removed locally can be restored to its stored value. */
+		@Test
+		@DisplayName("Restores an attribute removed earlier in the edit")
+		void shouldRestoreStoredValueWhenAttributeWasRemoved() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.updateReference(STORE, 1, ref -> ref.removeAttribute("priority"));
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("priority", 0));
+
+			assertEquals(0, builder.getReference(STORE, 1).orElseThrow().getAttribute("priority", Integer.class));
+		}
+
+		/** Verifies that a localized attribute is restored using its complete key. */
+		@Test
+		@DisplayName("Restores the stored localized value after an earlier update")
+		void shouldRestoreStoredLocalizedValueWhenUpdatedTwice() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("label", Locale.ENGLISH, "edited"));
+			builder.updateReference(STORE, 1, ref -> ref.setAttribute("label", Locale.ENGLISH, "original"));
+
+			assertEquals(
+				"original", builder.getReference(STORE, 1).orElseThrow().getAttribute("label", Locale.ENGLISH)
+			);
+		}
+
 		@Test
 		@DisplayName("should update existing reference attributes")
 		void shouldUpdateExistingReferenceAttributes() {
@@ -594,6 +1070,114 @@ class ExistingReferencesBuilderTest extends AbstractBuilderTest {
 	@Nested
 	@DisplayName("Removing references")
 	class RemovingReferencesTest {
+
+		/**
+		 * Bulk removal must visit each row of a target even when their keys compare equal.
+		 *
+		 * @param stored whether the first of the two rows is in the base
+		 * @param byName whether to remove by name or by predicate
+		 */
+		@ParameterizedTest
+		@CsvSource({"false, true", "false, false", "true, true", "true, false"})
+		@DisplayName("Removes both matching duplicates and allows the same values to be added again")
+		void shouldRemoveBothDuplicatesWhenBothRowsMatch(boolean stored, boolean byName) {
+			final ExistingReferencesBuilder builder = createBuilderWithDuplicatePair(stored);
+
+			if (byName) {
+				builder.removeReferences(BRAND);
+			} else {
+				builder.removeReferences(ref -> ref.getReferencedPrimaryKey() == 1);
+			}
+
+			assertTrue(builder.getReferences(BRAND, 1).isEmpty());
+			final List<? extends ReferenceMutation<?>> changes = builder.buildChangeSet().toList();
+			assertEquals(stored ? 1 : 0, changes.size());
+			if (stored) {
+				final RemoveReferenceMutation removal = assertInstanceOf(RemoveReferenceMutation.class, changes.get(0));
+				assertEquals(1, removal.getReferenceKey().internalPrimaryKey());
+			}
+
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "CZ"));
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "DE"));
+			assertEquals(
+				Set.of("CZ", "DE"),
+				builder.getReferences(BRAND, 1).stream()
+					.map(ref -> ref.getAttribute(COUNTRY)).collect(Collectors.toSet())
+			);
+		}
+
+		/**
+		 * A predicate can remove either row without removing its sibling that points to the same target.
+		 *
+		 * @param stored whether the first of the two rows is in the base
+		 * @param removedCountry representative value selected by the predicate
+		 * @param survivingCountry representative value of the row that stays
+		 */
+		@ParameterizedTest
+		@CsvSource({"false, CZ, DE", "true, CZ, DE", "true, DE, CZ"})
+		@DisplayName("Removes only the duplicate selected by the predicate")
+		void shouldKeepSiblingWhenPredicateSelectsOneDuplicate(
+			boolean stored, @Nonnull String removedCountry, @Nonnull String survivingCountry
+		) {
+			final ExistingReferencesBuilder builder = createBuilderWithDuplicatePair(stored);
+
+			builder.removeReferences(ref -> removedCountry.equals(ref.getAttribute(COUNTRY)));
+
+			final List<ReferenceContract> remaining = builder.getReferences(BRAND, 1);
+			assertEquals(1, remaining.size());
+			assertEquals(survivingCountry, remaining.getFirst().getAttribute(COUNTRY));
+			final List<? extends ReferenceMutation<?>> changes = builder.buildChangeSet().toList();
+			final boolean removedStoredRow = stored && "CZ".equals(removedCountry);
+			final boolean keptPendingRow = !stored || removedStoredRow;
+			assertEquals((removedStoredRow ? 1 : 0) + (keptPendingRow ? 2 : 0), changes.size());
+			assertEquals(
+				removedStoredRow ? 1 : 0, changes.stream().filter(RemoveReferenceMutation.class::isInstance).count()
+			);
+			assertEquals(
+				keptPendingRow ? 1 : 0, changes.stream().filter(InsertReferenceMutation.class::isInstance).count()
+			);
+
+			builder.setOrUpdateReference(
+				BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, removedCountry)
+			);
+			assertEquals(
+				Set.of("CZ", "DE"),
+				builder.getReferences(BRAND, 1).stream()
+					.map(ref -> ref.getAttribute(COUNTRY)).collect(Collectors.toSet())
+			);
+		}
+
+		/**
+		 * Creates two references to the same brand with distinct representative values.
+		 *
+		 * @param stored whether to put the first row in the base under a persistent key
+		 * @return the builder with both rows visible
+		 */
+		@Nonnull
+		private ExistingReferencesBuilder createBuilderWithDuplicatePair(boolean stored) {
+			final EntitySchemaContract schema = createSchemaWithReferences();
+			final InitialReferencesBuilder initial = new InitialReferencesBuilder(schema);
+			final References base;
+			if (stored) {
+				initial.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "CZ"));
+				final Reference reference = (Reference) initial.getReferences(BRAND, 1).getFirst();
+				base = new InitialReferencesBuilder(schema, List.of(new Reference(1, reference))).build();
+			} else {
+				base = initial.build();
+			}
+			final EvitaRequest request = new EvitaRequest(
+				query(collection(schema.getName()), require(entityFetch(referenceContentAllWithAttributes()))),
+				OffsetDateTime.now(), SealedEntity.class, null
+			);
+			final ExistingReferencesBuilder builder = new ExistingReferencesBuilder(
+				schema, base, new ReferenceContractSerializablePredicate(request), key -> Optional.empty()
+			);
+			if (!stored) {
+				builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "CZ"));
+			}
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "DE"));
+			return builder;
+		}
 
 		/**
 		 * Removes a raw insert after editing a base row has initialized the reference bundle.
@@ -808,6 +1392,199 @@ class ExistingReferencesBuilderTest extends AbstractBuilderTest {
 				InvalidMutationException.class,
 				() -> builder.removeReference(STORE, 999)
 			);
+		}
+	}
+
+	/**
+	 * Refused removals preserve pending reference edits.
+	 */
+	@Nested
+	@DisplayName("Refused removals")
+	class RefusedRemovalTest {
+
+		/**
+		 * The schema can refuse an incomplete key even when there is only one pending row.
+		 *
+		 * @param target the referenced primary key, with or without matching rows in the base
+		 */
+		@ParameterizedTest
+		@ValueSource(ints = {1, 2})
+		@DisplayName("Keeps a pending reference and its attributes after refusal by cardinality")
+		void shouldKeepPendingReferenceWhenSchemaRefusesRemoval(int target) {
+			final ExistingReferencesBuilder builder = createDefaultBuilder();
+			builder.setOrUpdateReference(
+				BRAND, target, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "AT")
+			);
+			final int expectedCount = target == 1 ? 3 : 1;
+
+			assertThrows(ReferenceAllowsDuplicatesException.class, () -> builder.removeReference(BRAND, target));
+
+			final List<ReferenceContract> references = builder.getReferences(BRAND, target);
+			assertEquals(expectedCount, references.size());
+			assertTrue(references.stream().anyMatch(ref -> "AT".equals(ref.getAttribute(COUNTRY, String.class))));
+		}
+
+		/**
+		 * Two pending row queues make an incomplete key ambiguous even with a non-duplicating schema.
+		 */
+		@Test
+		@DisplayName("Keeps both rows after refusal by pending row count")
+		void shouldKeepBothPendingRowsWhenIncompleteKeyIsAmbiguous() {
+			final ExistingReferencesBuilder builder = createDefaultBuilder();
+			final ReferenceKey first = new ReferenceKey(STORE, 3, -1);
+			final ReferenceKey second = new ReferenceKey(STORE, 3, -2);
+			builder.mutateReference(new InsertReferenceMutation(first));
+			builder.mutateReference(new InsertReferenceMutation(second));
+
+			assertThrows(ReferenceAllowsDuplicatesException.class, () -> builder.removeReference(STORE, 3));
+
+			assertEquals(2, builder.getReferences(STORE, 3).size());
+		}
+
+		/**
+		 * Bulk removal must validate the incomplete key before it removes the complete one.
+		 *
+		 * @param named whether to select the rows by name or by a predicate
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("Keeps all selected rows when bulk removal encounters an incomplete key")
+		void shouldKeepAllRowsWhenBulkRemovalIsRefused(boolean named) {
+			final EntitySchemaContract schema = createSchemaWithReferences();
+			final References base = new InitialReferencesBuilder(schema).build();
+			final ExistingReferencesBuilder builder = createBuilder(schema, base);
+			final ReferenceKey complete = new ReferenceKey(STORE, 5, -1);
+			final ReferenceKey incomplete = new ReferenceKey(STORE, 4);
+			builder.mutateReference(new InsertReferenceMutation(complete));
+			builder.mutateReference(new InsertReferenceMutation(incomplete));
+			builder.mutateReference(new InsertReferenceMutation(new ReferenceKey(STORE, 4, -3)));
+
+			assertThrows(ReferenceAllowsDuplicatesException.class, () -> {
+				if (named) {
+					builder.removeReferences(STORE);
+				} else {
+					builder.removeReferences(ref -> STORE.equals(ref.getReferenceName()));
+				}
+			});
+
+			assertEquals(Set.of(-1), builder.getRawReferenceMutations().get(complete).keySet());
+			assertEquals(Set.of(complete, incomplete), builder.getRawReferenceMutations().keySet());
+			assertEquals(3, builder.getReferences(STORE).size());
+		}
+	}
+
+	/**
+	 * Effective mutations for rows added and removed within the same edit.
+	 */
+	@Nested
+	@DisplayName("Pending reference lifetimes")
+	class PendingReferenceLifetimeTest {
+
+		/**
+		 * Removal cancels the draft insert and any edits made to it.
+		 *
+		 * @param edited whether to attach an attribute before removing the draft
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Drops the draft row and its edits while retaining the raw queue")
+		void shouldDropDraftMutationsWhenRowIsRemoved(boolean edited) {
+			final ExistingReferencesBuilder builder = createDefaultBuilder();
+			final ReferenceKey key = new ReferenceKey(BRAND, 2, -1);
+			builder.mutateReference(new InsertReferenceMutation(key));
+			if (edited) {
+				builder.mutateReference(
+					new ReferenceAttributeMutation(key, new UpsertAttributeMutation(COUNTRY, "AT"))
+				);
+			}
+			builder.mutateReference(new RemoveReferenceMutation(key));
+
+			assertEquals(0, builder.buildChangeSet().count());
+			assertEquals(edited ? 3 : 2, builder.getRawReferenceMutations().get(key).get(-1).size());
+		}
+
+		/**
+		 * Reusing a temporary key starts a fresh row and discards edits from its previous lifetime.
+		 */
+		@Test
+		@DisplayName("Emits one insert when a removed draft is inserted again")
+		void shouldEmitOnlyNewInsertWhenDraftKeyIsReused() {
+			final ExistingReferencesBuilder builder = createDefaultBuilder();
+			final ReferenceKey key = new ReferenceKey(BRAND, 2, -1);
+			builder.mutateReference(new InsertReferenceMutation(key));
+			builder.mutateReference(new ReferenceAttributeMutation(key, new UpsertAttributeMutation(COUNTRY, "AT")));
+			builder.mutateReference(new RemoveReferenceMutation(key));
+			builder.mutateReference(new InsertReferenceMutation(key));
+
+			final List<? extends ReferenceMutation<?>> changes = builder.buildChangeSet().toList();
+			assertEquals(1, changes.size());
+			assertInstanceOf(InsertReferenceMutation.class, changes.get(0));
+		}
+
+		/**
+		 * A row in the base still emits its raw removal and reinsertion.
+		 */
+		@Test
+		@DisplayName("Retains removal and reinsertion of a base row")
+		void shouldKeepBothMutationsWhenBaseRowIsReinserted() {
+			final ExistingReferencesBuilder builder = createDefaultBuilder();
+			final ReferenceKey key = builder.getReference(STORE, 1).orElseThrow().getReferenceKey();
+			final RemoveReferenceMutation removal = new RemoveReferenceMutation(key);
+			builder.mutateReference(removal);
+			builder.mutateReference(new InsertReferenceMutation(key));
+
+			final List<? extends ReferenceMutation<?>> changes = builder.buildChangeSet().toList();
+			assertEquals(2, changes.size());
+			assertSame(removal, changes.get(0));
+			assertInstanceOf(InsertReferenceMutation.class, changes.get(1));
+		}
+
+		/**
+		 * A removed draft consumes no capacity on a bounded reference.
+		 */
+		@Test
+		@DisplayName("Counts only the surviving insert on a bounded reference")
+		void shouldAllowSurvivingInsertWhenCanceledDraftWouldExceedLimit() {
+			final EntitySchemaContract schema = createSchemaWithStrictCardinality();
+			final References base = new InitialReferencesBuilder(schema).build();
+			final ExistingReferencesBuilder builder = createBuilder(schema, base);
+			final ReferenceKey canceled = new ReferenceKey(STORE, 1, -1);
+			final ReferenceKey surviving = new ReferenceKey(STORE, 2, -2);
+			builder.mutateReference(new InsertReferenceMutation(canceled));
+			builder.mutateReference(new RemoveReferenceMutation(canceled));
+			builder.mutateReference(new InsertReferenceMutation(surviving));
+
+			final List<? extends ReferenceMutation<?>> changes = builder.buildChangeSet().toList();
+			assertEquals(1, changes.size());
+			final InsertReferenceMutation insert = assertInstanceOf(InsertReferenceMutation.class, changes.get(0));
+			assertEquals(surviving, insert.getReferenceKey());
+			assertEquals(Cardinality.ZERO_OR_ONE, insert.getReferenceCardinality());
+		}
+
+		/**
+		 * A draft with the same representative value as a surviving row cannot make that row a duplicate.
+		 */
+		@Test
+		@DisplayName("Ignores a removed draft when validating representative values")
+		void shouldKeepSurvivorWhenCanceledDraftSharesRepresentativeValue() {
+			final ExistingReferencesBuilder builder = createDefaultBuilder();
+			final ReferenceKey canceled = new ReferenceKey(BRAND, 2, -1);
+			final ReferenceKey surviving = new ReferenceKey(BRAND, 2, -2);
+			builder.mutateReference(new InsertReferenceMutation(canceled));
+			builder.mutateReference(
+				new ReferenceAttributeMutation(canceled, new UpsertAttributeMutation(COUNTRY, "AT"))
+			);
+			builder.mutateReference(new RemoveReferenceMutation(canceled));
+			builder.mutateReference(new InsertReferenceMutation(surviving));
+			final ReferenceAttributeMutation survivingAttribute =
+				new ReferenceAttributeMutation(surviving, new UpsertAttributeMutation(COUNTRY, "AT"));
+			builder.mutateReference(survivingAttribute);
+
+			final List<? extends ReferenceMutation<?>> changes = builder.buildChangeSet().toList();
+			assertEquals(2, changes.size());
+			assertEquals(surviving.internalPrimaryKey(), changes.get(0).getReferenceKey().internalPrimaryKey());
+			assertInstanceOf(InsertReferenceMutation.class, changes.get(0));
+			assertSame(survivingAttribute, changes.get(1));
 		}
 	}
 
@@ -1746,12 +2523,12 @@ class ExistingReferencesBuilderTest extends AbstractBuilderTest {
 		}
 
 		/**
-		 * The very same range set again in the same session is the value the working layer already holds, so its
-		 * upsert is redundant and leaves the queue.
+		 * The second setting of the reference replaces what the first one queued. The same range has to stay queued,
+		 * otherwise the stored one would win.
 		 */
 		@Test
-		@DisplayName("should drop a range that is the very same value as the one set earlier in the session")
-		void shouldDropRangeThatIsVerySameValueAsOneSetEarlierInSession() {
+		@DisplayName("should keep a range that is set again to the value queued earlier in the session")
+		void shouldKeepRangeThatIsSetAgainToValueQueuedEarlierInSession() {
 			final ExistingReferencesBuilder builder = createBuilderWithDecimalRange(
 				BigDecimalNumberRange.between(new BigDecimal("3"), new BigDecimal("4"))
 			);
@@ -1769,7 +2546,9 @@ class ExistingReferencesBuilderTest extends AbstractBuilderTest {
 				)
 			);
 
-			assertEquals(List.of(), queuedDecimalRanges(builder));
+			assertEquals(List.of("[10,20]"), queuedDecimalRanges(builder));
+			final ReferenceContract reference = builder.getReference(BRAND, 1).orElseThrow();
+			assertEquals("[10,20]", String.valueOf((Object) reference.getAttribute("decimalRange")));
 		}
 
 		/**

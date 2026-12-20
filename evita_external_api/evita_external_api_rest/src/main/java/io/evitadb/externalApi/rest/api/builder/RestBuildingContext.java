@@ -23,6 +23,7 @@
 
 package io.evitadb.externalApi.rest.api.builder;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
@@ -112,7 +113,9 @@ public abstract class RestBuildingContext {
 
 	@Nonnull
 	protected ObjectMapper setupObjectMapper() {
-		final ObjectMapper objectMapper = new ObjectMapper();
+		// Keep input numbers exact until the mutation resolver knows the target type.
+		final ObjectMapper objectMapper = new ObjectMapper()
+			.enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
 
 		final SimpleModule module = new SimpleModule();
 		module.addSerializer(new BigDecimalSerializer());

@@ -1141,7 +1141,7 @@ class EvitaClientSchemaVisibilityTest {
 								super.onMessage((RespT) response.toBuilder()
 									.clearCatalogVersion().clearCatalogSchemaVersion().build());
 							} else if (message instanceof GrpcUpsertEntityResponse response) {
-								super.onMessage((RespT) response.toBuilder().clearSchemaChanged().build());
+								super.onMessage((RespT) response.toBuilder().clearCatalogSchemaVersion().build());
 							} else {
 								super.onMessage(message);
 							}
