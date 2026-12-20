@@ -65,6 +65,7 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
+import static io.evitadb.api.requestResponse.schema.internal.ReferenceCardinality.hasReferenceUpperLimit;
 import static java.util.Optional.empty;
 import static java.util.Optional.of;
 import static java.util.Optional.ofNullable;
@@ -156,19 +157,6 @@ public class InitialReferencesBuilder implements ReferencesBuilder {
 	) {
 		return !(referenceSchema instanceof ReflectedReferenceSchemaContract) &&
 			entitySchema.allows(EvolutionMode.UPDATING_REFERENCE_CARDINALITY);
-	}
-
-	/**
-	 * Tests whether the schema limits the total number of rows for the reference name.
-	 * An inherited upper limit describes the original direction.
-	 *
-	 * @param referenceSchema the reference being checked
-	 * @return whether the upper limit applies to this reference
-	 */
-	static boolean hasReferenceUpperLimit(@Nonnull ReferenceSchemaContract referenceSchema) {
-		return referenceSchema.getCardinality().getMax() != Integer.MAX_VALUE &&
-			!(referenceSchema instanceof ReflectedReferenceSchemaContract reflected &&
-				reflected.isCardinalityInherited());
 	}
 
 	/**

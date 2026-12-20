@@ -78,6 +78,10 @@ class ConflictScopeTest {
 			new ReferenceConflictKey("Product", 1, "category", 100).conflictScope()
 		);
 		assertEquals(
+			ConflictScope.REFERENCE,
+			new ReferenceCardinalityConflictKey("Product", 1, "category").conflictScope()
+		);
+		assertEquals(
 			ConflictScope.REFERENCE_ATTRIBUTE,
 			new ReferenceAttributeConflictKey("Product", 1, "category", 100, "priority").conflictScope()
 		);
@@ -111,6 +115,7 @@ class ConflictScopeTest {
 			new PriceInnerRecordHandlingStrategyConflictKey("Product", 1).conflictScope(),
 			new HierarchyConflictKey("Category", 1).conflictScope(),
 			new ReferenceConflictKey("Product", 1, "category", 100).conflictScope(),
+			new ReferenceCardinalityConflictKey("Product", 1, "category").conflictScope(),
 			new ReferenceAttributeConflictKey("Product", 1, "category", 100, "priority").conflictScope()
 		);
 		assertEquals(EnumSet.allOf(ConflictScope.class), produced);

@@ -389,6 +389,45 @@ class ConflictKeyTest implements EvitaTestSupport {
 		}
 	}
 
+	/**
+	 * Verifies the identity and diagnostics of the upper-cardinality claim.
+	 */
+	@Nested
+	@DisplayName("Reference cardinality conflict keys")
+	class ReferenceCardinalityKeys {
+
+		/**
+		 * Checks the coordinates used to identify a limited reference.
+		 */
+		@Test
+		@DisplayName("Uses the collection, entity ID and reference name for equality")
+		void shouldMatchWhenAllCoordinatesAreEqual() {
+			final ReferenceCardinalityConflictKey key = new ReferenceCardinalityConflictKey("brand", 42, "products");
+			final ReferenceCardinalityConflictKey equal = new ReferenceCardinalityConflictKey("brand", 42, "products");
+			assertEquals(key, equal);
+			assertEquals(key.hashCode(), equal.hashCode());
+			assertNotEquals(key, new ReferenceCardinalityConflictKey("category", 42, "products"));
+			assertNotEquals(key, new ReferenceCardinalityConflictKey("brand", 43, "products"));
+			assertNotEquals(key, new ReferenceCardinalityConflictKey("brand", 42, "suppliers"));
+		}
+
+		/**
+		 * Checks that the conflict describes the limited reference and its owner.
+		 */
+		@Test
+		@DisplayName("Identifies the limited reference in conflict diagnostics")
+		void shouldDescribeReferenceWhenReportingConflict() {
+			final ReferenceCardinalityConflictKey key = new ReferenceCardinalityConflictKey("brand", 42, "products");
+			final String description = key.toString();
+			assertAll(
+				() -> assertTrue(description.contains("brand")),
+				() -> assertTrue(description.contains("42")),
+				() -> assertTrue(description.contains("products")),
+				() -> assertNull(key.parentConflictKey())
+			);
+		}
+	}
+
 	@Nested
 	@DisplayName("ReferenceAttributeConflictKey")
 	class ReferenceAttributeConflictKeyTest {
