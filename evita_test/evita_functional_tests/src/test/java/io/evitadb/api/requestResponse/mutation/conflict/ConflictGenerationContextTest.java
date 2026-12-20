@@ -23,9 +23,11 @@
 
 package io.evitadb.api.requestResponse.mutation.conflict;
 
+import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntityAttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
+import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.test.EvitaTestSupport;
 import org.junit.jupiter.api.DisplayName;
@@ -36,6 +38,7 @@ import org.junit.jupiter.api.Tag;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.EnumSet;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -289,6 +292,39 @@ class ConflictGenerationContextTest implements EvitaTestSupport {
 
 		private static final String ATTR = "code";
 		private static final String REF = "brand";
+
+		@Test
+		@DisplayName("Skips a managed target that is absent from the current catalog")
+		void shouldSkipMissingManagedTarget() {
+			assertNoCardinalityClaims(null);
+		}
+
+		@Test
+		@DisplayName("Skips a target without the internal reflected reference index")
+		void shouldSkipUnindexedTarget() {
+			assertNoCardinalityClaims(mock(EntitySchemaContract.class));
+		}
+
+		/**
+		 * Exercises the lookup from a managed reference to its possible reflection.
+		 *
+		 * @param target schema supplied for the target, or null if the type is absent
+		 */
+		private static void assertNoCardinalityClaims(@Nullable EntitySchemaContract target) {
+			final ReferenceSchemaContract reference = mock(ReferenceSchemaContract.class);
+			when(reference.isReferencedEntityTypeManaged()).thenReturn(true);
+			when(reference.getReferencedEntityType()).thenReturn("Brand");
+			final EntitySchemaContract source = mock(EntitySchemaContract.class);
+			when(source.getReferences()).thenReturn(Map.of(REF, reference));
+			final ConflictGenerationContext context = new ConflictGenerationContext(
+				new ConflictResolution(ConflictPolicy.NONE), mock(CatalogSchemaContract.class),
+				type -> "Product".equals(type) ? source : target
+			);
+			context.withEntityType("Product", 1, ctx -> {
+				ctx.collectReferenceCardinalityKeys(new ReferenceKey(REF, 2), key -> fail("Unexpected key " + key));
+				return null;
+			});
+		}
 
 		/**
 		 * Builds a schema-aware context whose catalog resolves to {@code catalogResolution} (nullable) and

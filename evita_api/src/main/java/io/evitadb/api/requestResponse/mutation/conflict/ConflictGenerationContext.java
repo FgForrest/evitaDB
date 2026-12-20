@@ -206,6 +206,8 @@ public class ConflictGenerationContext {
 		final String targetType = reference.getReferencedEntityType();
 		final EntitySchemaContract target = this.schemaScope.entitySchemaAccessor().apply(targetType);
 		if (target == null) {
+			// WAL replay resolves old writes against the current catalog. A formerly managed type can be
+			// absent there, so we cannot reconstruct a claim for its old relation.
 			return;
 		}
 		final ReferenceSchemaContract counterpart;
@@ -214,6 +216,7 @@ public class ConflictGenerationContext {
 		} else {
 			counterpart = getReflectedReference(target, getEntityType(), referenceName);
 		}
+		// A managed reference need not have a reflection. A later schema can also have removed it.
 		if (counterpart != null) {
 			if (hasReferenceUpperLimit(counterpart)) {
 				keys.accept(
@@ -263,6 +266,8 @@ public class ConflictGenerationContext {
 
 	/**
 	 * Accesses the internal schema indexes used to resolve reflected references.
+	 * The catalog supplies an EntitySchema or its decorator. Other contract implementations do not
+	 * expose these indexes, so lookups that depend on them produce no cardinality claims.
 	 *
 	 * @param schema the scoped schema, or null when none is available
 	 * @return the indexed schema, or null when unavailable
