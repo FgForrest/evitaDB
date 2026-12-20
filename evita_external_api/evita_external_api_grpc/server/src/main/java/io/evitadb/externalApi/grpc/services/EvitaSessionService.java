@@ -25,7 +25,6 @@ package io.evitadb.externalApi.grpc.services;
 
 import com.google.protobuf.Empty;
 import com.google.protobuf.GeneratedMessageV3;
-import com.google.protobuf.Int32Value;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import io.evitadb.api.CatalogState;
 import io.evitadb.api.CommitProgress;
@@ -1842,7 +1841,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 				}
 				final int updatedSchemaVersion = session.getCatalogSchema().version();
 				if (updatedSchemaVersion != schemaVersion) {
-					builder.setCatalogSchemaVersion(Int32Value.of(updatedSchemaVersion));
+					builder.setCatalogSchemaVersion(updatedSchemaVersion);
 				}
 				responseObserver.onNext(builder.build());
 				responseObserver.onCompleted();

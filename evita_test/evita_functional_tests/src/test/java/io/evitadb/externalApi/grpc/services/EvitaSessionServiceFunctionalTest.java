@@ -1901,7 +1901,7 @@ class EvitaSessionServiceFunctionalTest {
 		assertTrue(response.hasCatalogSchemaVersion());
 		assertEquals(
 			service.getCatalogSchema(GrpcGetCatalogSchemaRequest.getDefaultInstance()).getCatalogSchemaVersion(),
-			response.getCatalogSchemaVersion().getValue()
+			response.getCatalogSchemaVersion()
 		);
 
 		upsert.setEntityPrimaryKey(Int32Value.of(3));

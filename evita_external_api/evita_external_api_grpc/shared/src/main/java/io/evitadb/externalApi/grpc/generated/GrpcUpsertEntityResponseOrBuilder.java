@@ -122,7 +122,7 @@ public interface GrpcUpsertEntityResponseOrBuilder extends
    * Absent if the upsert left the schema unchanged or the server predates this field.
    * </pre>
    *
-   * <code>.google.protobuf.Int32Value catalogSchemaVersion = 4;</code>
+   * <code>optional int32 catalogSchemaVersion = 4;</code>
    * @return Whether the catalogSchemaVersion field is set.
    */
   boolean hasCatalogSchemaVersion();
@@ -133,20 +133,10 @@ public interface GrpcUpsertEntityResponseOrBuilder extends
    * Absent if the upsert left the schema unchanged or the server predates this field.
    * </pre>
    *
-   * <code>.google.protobuf.Int32Value catalogSchemaVersion = 4;</code>
+   * <code>optional int32 catalogSchemaVersion = 4;</code>
    * @return The catalogSchemaVersion.
    */
-  com.google.protobuf.Int32Value getCatalogSchemaVersion();
-  /**
-   * <pre>
-   * New catalog schema version when the upsert evolves a collection schema or creates a collection. Previously
-   * fetched schemas in this session may be stale. Other sessions see the change after the commit.
-   * Absent if the upsert left the schema unchanged or the server predates this field.
-   * </pre>
-   *
-   * <code>.google.protobuf.Int32Value catalogSchemaVersion = 4;</code>
-   */
-  com.google.protobuf.Int32ValueOrBuilder getCatalogSchemaVersionOrBuilder();
+  int getCatalogSchemaVersion();
 
   io.evitadb.externalApi.grpc.generated.GrpcUpsertEntityResponse.ResponseCase getResponseCase();
 }

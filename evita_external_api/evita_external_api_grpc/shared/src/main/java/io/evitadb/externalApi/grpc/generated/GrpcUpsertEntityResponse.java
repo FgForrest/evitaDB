@@ -244,7 +244,7 @@ private static final long serialVersionUID = 0L;
   }
 
   public static final int CATALOGSCHEMAVERSION_FIELD_NUMBER = 4;
-  private com.google.protobuf.Int32Value catalogSchemaVersion_;
+  private int catalogSchemaVersion_ = 0;
   /**
    * <pre>
    * New catalog schema version when the upsert evolves a collection schema or creates a collection. Previously
@@ -252,7 +252,7 @@ private static final long serialVersionUID = 0L;
    * Absent if the upsert left the schema unchanged or the server predates this field.
    * </pre>
    *
-   * <code>.google.protobuf.Int32Value catalogSchemaVersion = 4;</code>
+   * <code>optional int32 catalogSchemaVersion = 4;</code>
    * @return Whether the catalogSchemaVersion field is set.
    */
   @java.lang.Override
@@ -266,25 +266,12 @@ private static final long serialVersionUID = 0L;
    * Absent if the upsert left the schema unchanged or the server predates this field.
    * </pre>
    *
-   * <code>.google.protobuf.Int32Value catalogSchemaVersion = 4;</code>
+   * <code>optional int32 catalogSchemaVersion = 4;</code>
    * @return The catalogSchemaVersion.
    */
   @java.lang.Override
-  public com.google.protobuf.Int32Value getCatalogSchemaVersion() {
-    return catalogSchemaVersion_ == null ? com.google.protobuf.Int32Value.getDefaultInstance() : catalogSchemaVersion_;
-  }
-  /**
-   * <pre>
-   * New catalog schema version when the upsert evolves a collection schema or creates a collection. Previously
-   * fetched schemas in this session may be stale. Other sessions see the change after the commit.
-   * Absent if the upsert left the schema unchanged or the server predates this field.
-   * </pre>
-   *
-   * <code>.google.protobuf.Int32Value catalogSchemaVersion = 4;</code>
-   */
-  @java.lang.Override
-  public com.google.protobuf.Int32ValueOrBuilder getCatalogSchemaVersionOrBuilder() {
-    return catalogSchemaVersion_ == null ? com.google.protobuf.Int32Value.getDefaultInstance() : catalogSchemaVersion_;
+  public int getCatalogSchemaVersion() {
+    return catalogSchemaVersion_;
   }
 
   private byte memoizedIsInitialized = -1;
@@ -311,7 +298,7 @@ private static final long serialVersionUID = 0L;
       output.writeMessage(3, (io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithAssignedPrimaryKeys) response_);
     }
     if (((bitField0_ & 0x00000001) != 0)) {
-      output.writeMessage(4, getCatalogSchemaVersion());
+      output.writeInt32(4, catalogSchemaVersion_);
     }
     getUnknownFields().writeTo(output);
   }
@@ -336,7 +323,7 @@ private static final long serialVersionUID = 0L;
     }
     if (((bitField0_ & 0x00000001) != 0)) {
       size += com.google.protobuf.CodedOutputStream
-        .computeMessageSize(4, getCatalogSchemaVersion());
+        .computeInt32Size(4, catalogSchemaVersion_);
     }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
@@ -355,8 +342,8 @@ private static final long serialVersionUID = 0L;
 
     if (hasCatalogSchemaVersion() != other.hasCatalogSchemaVersion()) return false;
     if (hasCatalogSchemaVersion()) {
-      if (!getCatalogSchemaVersion()
-          .equals(other.getCatalogSchemaVersion())) return false;
+      if (getCatalogSchemaVersion()
+          != other.getCatalogSchemaVersion()) return false;
     }
     if (!getResponseCase().equals(other.getResponseCase())) return false;
     switch (responseCase_) {
@@ -388,7 +375,7 @@ private static final long serialVersionUID = 0L;
     hash = (19 * hash) + getDescriptor().hashCode();
     if (hasCatalogSchemaVersion()) {
       hash = (37 * hash) + CATALOGSCHEMAVERSION_FIELD_NUMBER;
-      hash = (53 * hash) + getCatalogSchemaVersion().hashCode();
+      hash = (53 * hash) + getCatalogSchemaVersion();
     }
     switch (responseCase_) {
       case 1:
@@ -529,19 +516,13 @@ private static final long serialVersionUID = 0L;
 
     // Construct using io.evitadb.externalApi.grpc.generated.GrpcUpsertEntityResponse.newBuilder()
     private Builder() {
-      maybeForceBuilderInitialization();
+
     }
 
     private Builder(
         com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
       super(parent);
-      maybeForceBuilderInitialization();
-    }
-    private void maybeForceBuilderInitialization() {
-      if (com.google.protobuf.GeneratedMessageV3
-              .alwaysUseFieldBuilders) {
-        getCatalogSchemaVersionFieldBuilder();
-      }
+
     }
     @java.lang.Override
     public Builder clear() {
@@ -556,11 +537,7 @@ private static final long serialVersionUID = 0L;
       if (entityReferenceWithAssignedPrimaryKeysBuilder_ != null) {
         entityReferenceWithAssignedPrimaryKeysBuilder_.clear();
       }
-      catalogSchemaVersion_ = null;
-      if (catalogSchemaVersionBuilder_ != null) {
-        catalogSchemaVersionBuilder_.dispose();
-        catalogSchemaVersionBuilder_ = null;
-      }
+      catalogSchemaVersion_ = 0;
       responseCase_ = 0;
       response_ = null;
       return this;
@@ -599,9 +576,7 @@ private static final long serialVersionUID = 0L;
       int from_bitField0_ = bitField0_;
       int to_bitField0_ = 0;
       if (((from_bitField0_ & 0x00000008) != 0)) {
-        result.catalogSchemaVersion_ = catalogSchemaVersionBuilder_ == null
-            ? catalogSchemaVersion_
-            : catalogSchemaVersionBuilder_.build();
+        result.catalogSchemaVersion_ = catalogSchemaVersion_;
         to_bitField0_ |= 0x00000001;
       }
       result.bitField0_ |= to_bitField0_;
@@ -669,7 +644,7 @@ private static final long serialVersionUID = 0L;
     public Builder mergeFrom(io.evitadb.externalApi.grpc.generated.GrpcUpsertEntityResponse other) {
       if (other == io.evitadb.externalApi.grpc.generated.GrpcUpsertEntityResponse.getDefaultInstance()) return this;
       if (other.hasCatalogSchemaVersion()) {
-        mergeCatalogSchemaVersion(other.getCatalogSchemaVersion());
+        setCatalogSchemaVersion(other.getCatalogSchemaVersion());
       }
       switch (other.getResponseCase()) {
         case ENTITYREFERENCE: {
@@ -735,13 +710,11 @@ private static final long serialVersionUID = 0L;
               responseCase_ = 3;
               break;
             } // case 26
-            case 34: {
-              input.readMessage(
-                  getCatalogSchemaVersionFieldBuilder().getBuilder(),
-                  extensionRegistry);
+            case 32: {
+              catalogSchemaVersion_ = input.readInt32();
               bitField0_ |= 0x00000008;
               break;
-            } // case 34
+            } // case 32
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -1317,9 +1290,7 @@ private static final long serialVersionUID = 0L;
       return entityReferenceWithAssignedPrimaryKeysBuilder_;
     }
 
-    private com.google.protobuf.Int32Value catalogSchemaVersion_;
-    private com.google.protobuf.SingleFieldBuilderV3<
-        com.google.protobuf.Int32Value, com.google.protobuf.Int32Value.Builder, com.google.protobuf.Int32ValueOrBuilder> catalogSchemaVersionBuilder_;
+    private int catalogSchemaVersion_ ;
     /**
      * <pre>
      * New catalog schema version when the upsert evolves a collection schema or creates a collection. Previously
@@ -1327,9 +1298,10 @@ private static final long serialVersionUID = 0L;
      * Absent if the upsert left the schema unchanged or the server predates this field.
      * </pre>
      *
-     * <code>.google.protobuf.Int32Value catalogSchemaVersion = 4;</code>
+     * <code>optional int32 catalogSchemaVersion = 4;</code>
      * @return Whether the catalogSchemaVersion field is set.
      */
+    @java.lang.Override
     public boolean hasCatalogSchemaVersion() {
       return ((bitField0_ & 0x00000008) != 0);
     }
@@ -1340,15 +1312,12 @@ private static final long serialVersionUID = 0L;
      * Absent if the upsert left the schema unchanged or the server predates this field.
      * </pre>
      *
-     * <code>.google.protobuf.Int32Value catalogSchemaVersion = 4;</code>
+     * <code>optional int32 catalogSchemaVersion = 4;</code>
      * @return The catalogSchemaVersion.
      */
-    public com.google.protobuf.Int32Value getCatalogSchemaVersion() {
-      if (catalogSchemaVersionBuilder_ == null) {
-        return catalogSchemaVersion_ == null ? com.google.protobuf.Int32Value.getDefaultInstance() : catalogSchemaVersion_;
-      } else {
-        return catalogSchemaVersionBuilder_.getMessage();
-      }
+    @java.lang.Override
+    public int getCatalogSchemaVersion() {
+      return catalogSchemaVersion_;
     }
     /**
      * <pre>
@@ -1357,17 +1326,13 @@ private static final long serialVersionUID = 0L;
      * Absent if the upsert left the schema unchanged or the server predates this field.
      * </pre>
      *
-     * <code>.google.protobuf.Int32Value catalogSchemaVersion = 4;</code>
+     * <code>optional int32 catalogSchemaVersion = 4;</code>
+     * @param value The catalogSchemaVersion to set.
+     * @return This builder for chaining.
      */
-    public Builder setCatalogSchemaVersion(com.google.protobuf.Int32Value value) {
-      if (catalogSchemaVersionBuilder_ == null) {
-        if (value == null) {
-          throw new NullPointerException();
-        }
-        catalogSchemaVersion_ = value;
-      } else {
-        catalogSchemaVersionBuilder_.setMessage(value);
-      }
+    public Builder setCatalogSchemaVersion(int value) {
+
+      catalogSchemaVersion_ = value;
       bitField0_ |= 0x00000008;
       onChanged();
       return this;
@@ -1379,117 +1344,14 @@ private static final long serialVersionUID = 0L;
      * Absent if the upsert left the schema unchanged or the server predates this field.
      * </pre>
      *
-     * <code>.google.protobuf.Int32Value catalogSchemaVersion = 4;</code>
-     */
-    public Builder setCatalogSchemaVersion(
-        com.google.protobuf.Int32Value.Builder builderForValue) {
-      if (catalogSchemaVersionBuilder_ == null) {
-        catalogSchemaVersion_ = builderForValue.build();
-      } else {
-        catalogSchemaVersionBuilder_.setMessage(builderForValue.build());
-      }
-      bitField0_ |= 0x00000008;
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * New catalog schema version when the upsert evolves a collection schema or creates a collection. Previously
-     * fetched schemas in this session may be stale. Other sessions see the change after the commit.
-     * Absent if the upsert left the schema unchanged or the server predates this field.
-     * </pre>
-     *
-     * <code>.google.protobuf.Int32Value catalogSchemaVersion = 4;</code>
-     */
-    public Builder mergeCatalogSchemaVersion(com.google.protobuf.Int32Value value) {
-      if (catalogSchemaVersionBuilder_ == null) {
-        if (((bitField0_ & 0x00000008) != 0) &&
-          catalogSchemaVersion_ != null &&
-          catalogSchemaVersion_ != com.google.protobuf.Int32Value.getDefaultInstance()) {
-          getCatalogSchemaVersionBuilder().mergeFrom(value);
-        } else {
-          catalogSchemaVersion_ = value;
-        }
-      } else {
-        catalogSchemaVersionBuilder_.mergeFrom(value);
-      }
-      if (catalogSchemaVersion_ != null) {
-        bitField0_ |= 0x00000008;
-        onChanged();
-      }
-      return this;
-    }
-    /**
-     * <pre>
-     * New catalog schema version when the upsert evolves a collection schema or creates a collection. Previously
-     * fetched schemas in this session may be stale. Other sessions see the change after the commit.
-     * Absent if the upsert left the schema unchanged or the server predates this field.
-     * </pre>
-     *
-     * <code>.google.protobuf.Int32Value catalogSchemaVersion = 4;</code>
+     * <code>optional int32 catalogSchemaVersion = 4;</code>
+     * @return This builder for chaining.
      */
     public Builder clearCatalogSchemaVersion() {
       bitField0_ = (bitField0_ & ~0x00000008);
-      catalogSchemaVersion_ = null;
-      if (catalogSchemaVersionBuilder_ != null) {
-        catalogSchemaVersionBuilder_.dispose();
-        catalogSchemaVersionBuilder_ = null;
-      }
+      catalogSchemaVersion_ = 0;
       onChanged();
       return this;
-    }
-    /**
-     * <pre>
-     * New catalog schema version when the upsert evolves a collection schema or creates a collection. Previously
-     * fetched schemas in this session may be stale. Other sessions see the change after the commit.
-     * Absent if the upsert left the schema unchanged or the server predates this field.
-     * </pre>
-     *
-     * <code>.google.protobuf.Int32Value catalogSchemaVersion = 4;</code>
-     */
-    public com.google.protobuf.Int32Value.Builder getCatalogSchemaVersionBuilder() {
-      bitField0_ |= 0x00000008;
-      onChanged();
-      return getCatalogSchemaVersionFieldBuilder().getBuilder();
-    }
-    /**
-     * <pre>
-     * New catalog schema version when the upsert evolves a collection schema or creates a collection. Previously
-     * fetched schemas in this session may be stale. Other sessions see the change after the commit.
-     * Absent if the upsert left the schema unchanged or the server predates this field.
-     * </pre>
-     *
-     * <code>.google.protobuf.Int32Value catalogSchemaVersion = 4;</code>
-     */
-    public com.google.protobuf.Int32ValueOrBuilder getCatalogSchemaVersionOrBuilder() {
-      if (catalogSchemaVersionBuilder_ != null) {
-        return catalogSchemaVersionBuilder_.getMessageOrBuilder();
-      } else {
-        return catalogSchemaVersion_ == null ?
-            com.google.protobuf.Int32Value.getDefaultInstance() : catalogSchemaVersion_;
-      }
-    }
-    /**
-     * <pre>
-     * New catalog schema version when the upsert evolves a collection schema or creates a collection. Previously
-     * fetched schemas in this session may be stale. Other sessions see the change after the commit.
-     * Absent if the upsert left the schema unchanged or the server predates this field.
-     * </pre>
-     *
-     * <code>.google.protobuf.Int32Value catalogSchemaVersion = 4;</code>
-     */
-    private com.google.protobuf.SingleFieldBuilderV3<
-        com.google.protobuf.Int32Value, com.google.protobuf.Int32Value.Builder, com.google.protobuf.Int32ValueOrBuilder>
-        getCatalogSchemaVersionFieldBuilder() {
-      if (catalogSchemaVersionBuilder_ == null) {
-        catalogSchemaVersionBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
-            com.google.protobuf.Int32Value, com.google.protobuf.Int32Value.Builder, com.google.protobuf.Int32ValueOrBuilder>(
-                getCatalogSchemaVersion(),
-                getParentForChildren(),
-                isClean());
-        catalogSchemaVersion_ = null;
-      }
-      return catalogSchemaVersionBuilder_;
     }
     @java.lang.Override
     public final Builder setUnknownFields(
