@@ -359,6 +359,7 @@ class ReferenceReadContractFunctionalTest {
 			assertArrayEquals(new String[]{"in", "ft"}, parameter.getHints());
 			assertEquals(List.of("in", "ft"), parameter.getHintsAsList());
 			assertEquals(Set.of("in", "ft"), parameter.getHintsAsSet());
+			assertEquals(Optional.empty(), parameter.getHintsAsSetIfPresent(Locale.GERMAN));
 		}
 
 		/**
@@ -379,6 +380,7 @@ class ReferenceReadContractFunctionalTest {
 			assertArrayEquals(new String[]{"mm", "cm"}, parameter.getHints(Locale.GERMAN));
 			assertEquals(List.of("mm", "cm"), parameter.getHintsAsList(Locale.GERMAN));
 			assertEquals(Set.of("mm", "cm"), parameter.getHintsAsSet(Locale.GERMAN));
+			assertEquals(Optional.of(Set.of("mm", "cm")), parameter.getHintsAsSetIfPresent(Locale.GERMAN));
 		}
 
 		/**
@@ -601,6 +603,7 @@ class ReferenceReadContractFunctionalTest {
 			assertEquals(10L, parameter.priority());
 			assertEquals(State.APPROVED, parameter.state());
 			assertArrayEquals(new String[]{"w", "wide"}, parameter.aliases());
+			assertEquals(List.of("w", "wide"), parameter.aliasesAsList());
 			assertEquals(Set.of("w", "wide"), parameter.aliasesAsSet());
 			assertEquals("Breite", parameter.label());
 			assertArrayEquals(new String[]{"mm", "cm"}, parameter.hints());
@@ -628,6 +631,7 @@ class ReferenceReadContractFunctionalTest {
 			assertNull(parameter.priority());
 			assertNull(parameter.state());
 			assertNull(parameter.aliases());
+			assertEquals(List.of(), parameter.aliasesAsList());
 			assertEquals(Set.of(), parameter.aliasesAsSet());
 			assertNull(parameter.label());
 			assertNull(parameter.hints());
@@ -1293,6 +1297,13 @@ class ReferenceReadContractFunctionalTest {
 		@Nonnull
 		Set<String> getHintsAsSet(@Nonnull Locale locale);
 
+		/**
+		 * @param locale requested translation
+		 * @return the distinct values if this translation is available
+		 */
+		@AttributeRef(HINTS)
+		@Nonnull Optional<Set<String>> getHintsAsSetIfPresent(@Nonnull Locale locale);
+
 	}
 
 	/**
@@ -1388,6 +1399,7 @@ class ReferenceReadContractFunctionalTest {
 	 * @param priority        single number
 	 * @param state           enum stored as a string
 	 * @param aliases         array attribute as an array
+	 * @param aliasesAsList   array attribute in stored order
 	 * @param aliasesAsSet    array attribute as a set
 	 * @param label           localized string
 	 * @param hints           localized array attribute as an array
@@ -1402,6 +1414,7 @@ class ReferenceReadContractFunctionalTest {
 		@AttributeRef(PRIORITY) @Nullable Long priority,
 		@AttributeRef(STATE) @Nullable State state,
 		@AttributeRef(ALIASES) @Nullable String[] aliases,
+		@AttributeRef(ALIASES) @Nonnull List<String> aliasesAsList,
 		@AttributeRef(ALIASES) @Nonnull Set<String> aliasesAsSet,
 		@AttributeRef(LABEL) @Nullable String label,
 		@AttributeRef(HINTS) @Nullable String[] hints,

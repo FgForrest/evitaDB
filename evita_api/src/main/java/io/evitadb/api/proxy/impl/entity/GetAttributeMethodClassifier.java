@@ -35,8 +35,6 @@ import io.evitadb.api.requestResponse.data.Droppable;
 import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.annotation.Attribute;
 import io.evitadb.api.requestResponse.data.annotation.AttributeRef;
-import io.evitadb.api.requestResponse.data.annotation.CreateWhenMissing;
-import io.evitadb.api.requestResponse.data.annotation.RemoveWhenExists;
 import io.evitadb.api.requestResponse.data.structure.EntityDecorator;
 import io.evitadb.api.requestResponse.data.structure.ExistingEntityBuilder;
 import io.evitadb.api.requestResponse.data.structure.predicate.AttributeValueSerializablePredicate;
@@ -47,10 +45,8 @@ import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.function.ExceptionRethrowingFunction;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.ClassUtils;
-import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.NamingConvention;
 import io.evitadb.utils.ReflectionLookup;
-import one.edee.oss.proxycian.CurriedMethodContextInvocationHandler;
 import one.edee.oss.proxycian.DirectMethodClassification;
 
 import javax.annotation.Nonnull;
@@ -61,17 +57,14 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
-import java.util.OptionalInt;
-import java.util.OptionalLong;
 import java.util.Set;
-import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static io.evitadb.api.proxy.impl.ProxyUtils.getResolvedTypes;
 import static io.evitadb.dataType.EvitaDataTypes.toTargetType;
@@ -93,17 +86,9 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 	 */
 	@Nonnull
 	public static UnaryOperator<Serializable> createDefaultValueProvider(@Nonnull AttributeSchemaContract attributeSchema, @Nonnull Class<?> returnType) {
-		final UnaryOperator<Serializable> defaultValueProvider;
-		if (boolean.class.equals(returnType)) {
-			defaultValueProvider = attributeSchema.getDefaultValue() == null ?
-				o -> o == null ? false : o :
-				o -> o == null ? attributeSchema.getDefaultValue() : o;
-		} else if (attributeSchema.getDefaultValue() != null) {
-			defaultValueProvider = o -> o == null ? attributeSchema.getDefaultValue() : o;
-		} else {
-			defaultValueProvider = UnaryOperator.identity();
-		}
-		return defaultValueProvider;
+		final Serializable defaultValue = attributeSchema.getDefaultValue() == null && returnType == boolean.class ?
+			Boolean.FALSE : attributeSchema.getDefaultValue();
+		return defaultValue == null ? UnaryOperator.identity() : value -> value == null ? defaultValue : value;
 	}
 
 	/**
@@ -125,7 +110,9 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 		final Class<?>[] resolvedTypes = getResolvedTypes(parameter, expectedType);
 		final Class<?> parameterType = resolvedTypes[0];
 
-		final Class<?> itemType = resolvedTypes.length > 1 ? resolvedTypes[1] : resolvedTypes[0];
+		@SuppressWarnings("unchecked")
+		final Class<? extends Serializable> itemType =
+			(Class<? extends Serializable>) (resolvedTypes.length > 1 ? resolvedTypes[1] : resolvedTypes[0]);
 		final AttributeSchemaContract attributeSchema = getAttributeSchema(
 			expectedType, parameter,
 			itemType,
@@ -133,101 +120,62 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 			schema
 		);
 
-		if (attributeSchema != null) {
-			final String attributeName = attributeSchema.getName();
-			final UnaryOperator<Serializable> defaultValueProvider = createDefaultValueProvider(attributeSchema, itemType);
-			if (attributeSchema.isLocalized()) {
-				if (attributeSchema.getType().isArray()) {
-					if (parameterType.isArray()) {
-						return entity -> {
-							requireLocaleForLocalizedArray(entity, attributeName);
-							return getLocalizedAttributeAsSingleValue(
-								entity, attributeName, parameterType,
-								attributeSchema.getIndexedDecimalPlaces(), defaultValueProvider
-							);
-						};
-					} else if (Set.class.equals(parameterType)) {
-						Assert.isTrue(resolvedTypes.length == 2, "Parameter `" + parameterName + "` in constructor class `" + expectedType + "` is expected to have a generic type!");
-						final Class<?> specificType = resolvedTypes[1];
-						return entity -> getLocalizedAttributeAsSet(
-							entity, attributeName, specificType,
-							attributeSchema.getIndexedDecimalPlaces(),
-							defaultValueProvider
-						);
-					} else if (List.class.equals(parameterType) || Collection.class.equals(parameterType)) {
-						Assert.isTrue(resolvedTypes.length == 2, "Parameter `" + parameterName + "` in constructor class `" + expectedType + "` is expected to have a generic type!");
-						final Class<?> specificType = resolvedTypes[1];
-						return entity -> getLocalizedAttributeAsList(
-							entity, attributeName, specificType,
-							attributeSchema.getIndexedDecimalPlaces(),
-							defaultValueProvider
-						);
-					} else {
-						throw new EntityClassInvalidException(
-							expectedType,
-							"Unsupported data type `" + parameterType + "` for attribute `" + attributeName + "` in entity `" + schema.getName() +
-								"` related to constructor parameter `" + parameterName + "`!"
-						);
-					}
-				} else {
-					if (parameterType.isEnum()) {
-						return entity -> getLocalizedAttributeAsAnEnum(
-							entity, attributeName, parameterType, defaultValueProvider
-						);
-					} else {
-						return entity -> getLocalizedAttributeAsSingleValue(
-							entity, attributeName, parameterType, attributeSchema.getIndexedDecimalPlaces(),
-							defaultValueProvider
-						);
-					}
-				}
-			} else {
-				if (attributeSchema.getType().isArray()) {
-					if (parameterType.isArray()) {
-						return entity -> getAttributeAsSingleValue(
-							entity, attributeName, parameterType,
-							attributeSchema.getIndexedDecimalPlaces(),
-							defaultValueProvider
-						);
-					} else if (Set.class.equals(parameterType)) {
-						Assert.isTrue(resolvedTypes.length == 2, "Parameter `" + parameterName + "` in constructor class `" + expectedType + "` is expected to have a generic type!");
-						final Class<?> specificType = resolvedTypes[1];
-						return entity -> getAttributeAsSet(
-							entity, attributeName, specificType,
-							attributeSchema.getIndexedDecimalPlaces(),
-							defaultValueProvider
-						);
-					} else if (List.class.equals(parameterType) || Collection.class.equals(parameterType)) {
-						Assert.isTrue(resolvedTypes.length == 2, "Parameter `" + parameterName + "` in constructor class `" + expectedType + "` is expected to have a generic type!");
-						final Class<?> specificType = resolvedTypes[1];
-						return entity -> getAttributeAsList(
-							entity, attributeName, specificType,
-							attributeSchema.getIndexedDecimalPlaces(),
-							defaultValueProvider
-						);
-					} else {
-						throw new EntityClassInvalidException(
-							expectedType,
-							"Unsupported data type `" + parameterType + "` for attribute `" + attributeName + "` in entity `" + schema.getName() +
-								"` related to constructor parameter `" + parameterName + "`!"
-						);
-					}
-				} else {
-					if (parameterType.isEnum()) {
-						return entity -> getAttributeAsAnEnum(
-							entity, attributeName, parameterType, defaultValueProvider
-						);
-					} else {
-						return entity -> getAttributeAsSingleValue(
-							entity, attributeName, parameterType, attributeSchema.getIndexedDecimalPlaces(),
-							defaultValueProvider
-						);
-					}
-				}
-			}
+		if (attributeSchema == null) {
+			return null;
 		}
-
-		return null;
+		final String name = attributeSchema.getName();
+		final int decimalPlaces = attributeSchema.getIndexedDecimalPlaces();
+		final UnaryOperator<Serializable> defaults = createDefaultValueProvider(attributeSchema, itemType);
+		final boolean localized = attributeSchema.isLocalized();
+		final boolean array = attributeSchema.getType().isArray();
+		if (array && !parameterType.isArray()) {
+			if (parameterType != Set.class && parameterType != List.class && parameterType != Collection.class) {
+				throw new EntityClassInvalidException(
+					expectedType, "Unsupported type `" + parameterType + "` for array attribute `" + name +
+						"` in entity `" + schema.getName() + "` for parameter `" + parameterName + "`!"
+				);
+			}
+			Assert.isTrue(
+				resolvedTypes.length == 2,
+				"Parameter `" + parameterName + "` in constructor class `" + expectedType + "` requires a generic type!"
+			);
+			return entity -> {
+				if (localized) {
+					requireLocaleForLocalizedArray(entity, name);
+				}
+				final Locale locale = localized ? getRequestedLocale(entity) : null;
+				final boolean available = localized ?
+					locale != null && entity.attributeAvailable(name, locale) : entity.attributeAvailable(name);
+				if (!available) {
+					return GetterResult.asCollection(parameterType, null);
+				}
+				final Optional<AttributeValue> attribute = localized ?
+					entity.getAttributeValue(name, locale) : entity.getAttributeValue(name);
+				final Serializable[] values = (Serializable[]) defaults.apply(
+					attribute.filter(Droppable::exists).map(AttributeValue::value).orElse(null)
+				);
+				if (values == null) {
+					return GetterResult.asCollection(parameterType, null);
+				}
+				final Stream<? extends Serializable> converted = Arrays.stream(values)
+					.map(it -> toTargetType(it, itemType, decimalPlaces));
+				return parameterType == Set.class ? converted.collect(Collectors.toSet()) : converted.toList();
+			};
+		}
+		if (parameterType.isEnum()) {
+			return localized ?
+				entity -> getLocalizedAttributeAsAnEnum(entity, name, parameterType, defaults) :
+				entity -> getAttributeAsAnEnum(entity, name, parameterType, defaults);
+		}
+		if (!localized) {
+			return entity -> getAttributeAsSingleValue(entity, name, parameterType, decimalPlaces, defaults);
+		}
+		return entity -> {
+			if (array) {
+				requireLocaleForLocalizedArray(entity, name);
+			}
+			return getLocalizedAttributeAsSingleValue(entity, name, parameterType, decimalPlaces, defaults);
+		};
 	}
 
 	/**
@@ -295,127 +243,6 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 		} else {
 			return null;
 		}
-	}
-
-	/**
-	 * Creates an implementation of the method returning an attribute as a requested type.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> singleResult(
-		@Nonnull String cleanAttributeName,
-		@Nonnull Method method,
-		@Nonnull Class<? extends Serializable> itemType,
-		int indexedDecimalPlaces,
-		@Nonnull BiFunction<EntityContract, Locale, Serializable> attributeExtractor,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		Assert.isTrue(
-			method.getParameterCount() == 0,
-			"Non-localized attribute `" + cleanAttributeName + "` must not have a locale parameter!"
-		);
-		return (entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
-			() -> toTargetType(
-				attributeExtractor.apply(theState.entity(), null),
-				itemType, indexedDecimalPlaces
-			)
-		);
-	}
-
-	/**
-	 * Creates an implementation of the method returning an attribute of an array type wrapped into a set.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setOfResults(
-		@Nonnull String cleanAttributeName,
-		@Nonnull Method method,
-		@Nonnull Class<? extends Serializable> itemType,
-		int indexedDecimalPlaces,
-		@Nonnull BiFunction<EntityContract, Locale, Serializable> attributeExtractor,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		Assert.isTrue(
-			method.getParameterCount() == 0,
-			"Non-localized attribute `" + cleanAttributeName + "` must not have a locale parameter!"
-		);
-		return (entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
-			() -> ofNullable(
-				toTargetType(
-					attributeExtractor.apply(theState.entity(), null),
-					itemType, indexedDecimalPlaces
-				)
-			)
-				.map(Object[].class::cast)
-				.map(it -> {
-					final Set<Object> result = CollectionUtils.createHashSet(it.length);
-					result.addAll(Arrays.asList(it));
-					return result;
-				})
-				.orElse(Collections.emptySet())
-		);
-	}
-
-	/**
-	 * Creates an implementation of the method returning an attribute of an array type wrapped into a list.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> listOfResults(
-		@Nonnull String cleanAttributeName,
-		@Nonnull Method method,
-		@Nonnull Class<? extends Serializable> itemType,
-		int indexedDecimalPlaces,
-		@Nonnull BiFunction<EntityContract, Locale, Serializable> attributeExtractor,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		Assert.isTrue(
-			method.getParameterCount() == 0,
-			"Non-localized attribute `" + cleanAttributeName + "` must not have a locale parameter!"
-		);
-		return (entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
-			() -> ofNullable(
-				toTargetType(
-					attributeExtractor.apply(theState.entity(), null),
-					itemType, indexedDecimalPlaces
-				)
-			)
-				.map(it -> List.of((Object[]) it))
-				.orElse(Collections.emptyList())
-		);
-	}
-
-	/**
-	 * Creates an implementation of the method returning an attribute as a requested type.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> singleLocalizedResult(
-		@Nonnull String cleanAttributeName,
-		@Nonnull Method method,
-		@Nonnull Class<? extends Serializable> itemType,
-		int indexedDecimalPlaces,
-		@Nonnull BiFunction<EntityContract, Locale, Serializable> attributeExtractor,
-		boolean declaresMissingContext,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		return method.getParameterCount() == 0 ?
-			(entityClassifier, theMethod, args, theState, invokeSuper) -> {
-				final EntityContract sealedEntity = theState.entity();
-				final Locale locale = getRequestedLocale(sealedEntity);
-				if (locale != null) {
-					return resultWrapper.wrap(
-						() -> toTargetType(
-							attributeExtractor.apply(sealedEntity, locale),
-							itemType, indexedDecimalPlaces
-						)
-					);
-				} else {
-					return readWithoutLocale(sealedEntity, cleanAttributeName, declaresMissingContext, resultWrapper);
-				}
-			} :
-			(entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
-				() -> toTargetType(
-					attributeExtractor.apply(theState.entity(), (Locale) args[0]),
-					itemType, indexedDecimalPlaces
-				)
-			);
 	}
 
 	/**
@@ -499,107 +326,6 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 			return entityBuilder.isMultipleLocalesRequested();
 		}
 		return false;
-	}
-
-	/**
-	 * Creates an implementation of the method returning an attribute of an array type wrapped into a set.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setOfLocalizedResults(
-		@Nonnull String cleanAttributeName,
-		@Nonnull Method method,
-		@Nonnull Class<? extends Serializable> itemType,
-		int indexedDecimalPlaces,
-		@Nonnull BiFunction<EntityContract, Locale, Serializable> attributeExtractor,
-		boolean declaresMissingContext,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		return method.getParameterCount() == 0 ?
-			(entityClassifier, theMethod, args, theState, invokeSuper) -> {
-				final EntityContract sealedEntity = theState.entity();
-				final Locale locale = getRequestedLocale(sealedEntity);
-				if (locale != null) {
-					return resultWrapper.wrap(
-						() -> ofNullable(
-							toTargetType(
-								attributeExtractor.apply(sealedEntity, locale),
-								itemType, indexedDecimalPlaces
-							)
-						)
-							.map(it -> arrayToSet((Object[]) it))
-							.orElse(Collections.emptySet())
-					);
-				} else {
-					return readWithoutLocale(sealedEntity, cleanAttributeName, declaresMissingContext, resultWrapper);
-				}
-			} :
-			(entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
-				() -> ofNullable(
-					toTargetType(
-						attributeExtractor.apply(theState.entity(), (Locale) args[0]),
-						itemType, indexedDecimalPlaces
-					)
-				)
-					.map(it -> arrayToSet((Object[]) it))
-					.orElse(Collections.emptySet())
-			);
-	}
-
-	/**
-	 * Method converts the input array into an output set
-	 *
-	 * @param value input array
-	 * @return output set
-	 */
-	@Nonnull
-	private static Set<Object> arrayToSet(Object[] value) {
-		final Set<Object> result = CollectionUtils.createHashSet(value.length);
-		Collections.addAll(result, value);
-		return result;
-	}
-
-	/**
-	 * Creates an implementation of the method returning an attribute of an array type wrapped into a list.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> listOfLocalizedResults(
-		@Nonnull String cleanAttributeName,
-		@Nonnull Method method,
-		@Nonnull Class<? extends Serializable> itemType,
-		int indexedDecimalPlaces,
-		@Nonnull BiFunction<EntityContract, Locale, Serializable> attributeExtractor,
-		boolean declaresMissingContext,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		return method.getParameterCount() == 0 ?
-			(entityClassifier, theMethod, args, theState, invokeSuper) -> {
-				final EntityContract sealedEntity = theState.entity();
-				final Locale locale = getRequestedLocale(sealedEntity);
-				if (locale != null) {
-					return resultWrapper.wrap(
-						() -> ofNullable(
-							toTargetType(
-								attributeExtractor.apply(sealedEntity, locale),
-								itemType, indexedDecimalPlaces
-							)
-						)
-							.map(it -> List.of((Object[]) it))
-							.orElse(Collections.emptyList())
-					);
-				} else {
-					return readWithoutLocale(sealedEntity, cleanAttributeName, declaresMissingContext, resultWrapper);
-				}
-			} :
-			(entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
-				() -> ofNullable(
-					toTargetType(
-						attributeExtractor.apply(theState.entity(), (Locale) args[0]),
-						itemType, indexedDecimalPlaces
-					)
-				)
-					.map(it -> List.of((Object[]) it))
-					.orElse(Collections.emptyList())
-			);
 	}
 
 	/**
@@ -724,180 +450,6 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 	}
 
 	/**
-	 * Returns an attribute value array converted to a set of requestedType elements.
-	 *
-	 * @param entity               entity
-	 * @param attributeName        attribute name
-	 * @param requestedType        requested type
-	 * @param indexedDecimalPlaces indexed decimal places
-	 * @param defaultValueProvider default value provider
-	 * @return attribute value converted to a requestedType
-	 */
-	@SuppressWarnings({"rawtypes", "unchecked"})
-	@Nullable
-	private static Set<?> getAttributeAsSet(
-		@Nonnull EntityContract entity,
-		@Nonnull String attributeName,
-		@Nonnull Class requestedType,
-		int indexedDecimalPlaces,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider
-	) {
-		if (entity.attributeAvailable(attributeName)) {
-			final Serializable[] value = (Serializable[]) defaultValueProvider.apply(
-				entity.getAttributeValue(attributeName)
-					.filter(Droppable::exists)
-					.map(AttributeValue::value)
-					.orElse(null)
-			);
-			return value == null ? Collections.emptySet() : Arrays.stream(value)
-				.map(
-					theValue -> EvitaDataTypes.toTargetType(
-						theValue,
-						requestedType,
-						indexedDecimalPlaces
-					)
-				)
-				.collect(Collectors.toSet());
-		} else {
-			return Collections.emptySet();
-		}
-	}
-
-	/**
-	 * Returns a localized attribute value array converted to a set of requestedType elements.
-	 *
-	 * @param entity               entity
-	 * @param attributeName        attribute name
-	 * @param requestedType        requested type
-	 * @param indexedDecimalPlaces indexed decimal places
-	 * @param defaultValueProvider default value provider
-	 * @return attribute value converted to a requestedType
-	 */
-	@SuppressWarnings({"rawtypes", "unchecked"})
-	@Nullable
-	private static Set<?> getLocalizedAttributeAsSet(
-		@Nonnull EntityContract entity,
-		@Nonnull String attributeName,
-		@Nonnull Class requestedType,
-		int indexedDecimalPlaces,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider
-	) {
-		final Locale locale = getRequestedLocale(entity);
-		final Serializable[] value;
-		requireLocaleForLocalizedArray(entity, attributeName);
-		if (locale != null && entity.attributeAvailable(attributeName, locale)) {
-			value = (Serializable[]) defaultValueProvider.apply(
-				entity.getAttributeValue(
-						attributeName,
-						locale
-					)
-					.filter(Droppable::exists)
-					.map(AttributeValue::value)
-					.orElse(null)
-			);
-		} else {
-			return Collections.emptySet();
-		}
-
-		return value == null ? Collections.emptySet() : Arrays.stream(value)
-			.map(
-				theValue -> EvitaDataTypes.toTargetType(
-					theValue,
-					requestedType,
-					indexedDecimalPlaces
-				)
-			)
-			.collect(Collectors.toSet());
-	}
-
-	/**
-	 * Returns an attribute value array converted to a list of requestedType elements.
-	 *
-	 * @param entity               entity
-	 * @param attributeName        attribute name
-	 * @param requestedType        requested type
-	 * @param indexedDecimalPlaces indexed decimal places
-	 * @param defaultValueProvider default value provider
-	 * @return attribute value converted to a requestedType
-	 */
-	@SuppressWarnings({"rawtypes", "unchecked"})
-	@Nullable
-	private static List<?> getAttributeAsList(
-		@Nonnull EntityContract entity,
-		@Nonnull String attributeName,
-		@Nonnull Class requestedType,
-		int indexedDecimalPlaces,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider
-	) {
-		if (entity.attributeAvailable(attributeName)) {
-			final Serializable[] value = (Serializable[]) defaultValueProvider.apply(
-				entity.getAttributeValue(attributeName)
-					.filter(Droppable::exists)
-					.map(AttributeValue::value)
-					.orElse(null)
-			);
-			return value == null ? Collections.emptyList() : Arrays.stream(value)
-				.map(
-					theValue -> EvitaDataTypes.toTargetType(
-						theValue,
-						requestedType,
-						indexedDecimalPlaces
-					)
-				)
-				.toList();
-		} else {
-			return Collections.emptyList();
-		}
-	}
-
-	/**
-	 * Returns a localized attribute value array converted to a list of requestedType elements.
-	 *
-	 * @param entity               entity
-	 * @param attributeName        attribute name
-	 * @param requestedType        requested type
-	 * @param indexedDecimalPlaces indexed decimal places
-	 * @param defaultValueProvider default value provider
-	 * @return attribute value converted to a requestedType
-	 */
-	@SuppressWarnings({"rawtypes", "unchecked"})
-	@Nullable
-	private static List<?> getLocalizedAttributeAsList(
-		@Nonnull EntityContract entity,
-		@Nonnull String attributeName,
-		@Nonnull Class requestedType,
-		int indexedDecimalPlaces,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider
-	) {
-		final Locale locale = getRequestedLocale(entity);
-		final Serializable[] value;
-		requireLocaleForLocalizedArray(entity, attributeName);
-		if (locale != null && entity.attributeAvailable(attributeName, locale)) {
-			value = (Serializable[]) defaultValueProvider.apply(
-				entity.getAttributeValue(
-						attributeName,
-						locale
-					)
-					.filter(Droppable::exists)
-					.map(AttributeValue::value)
-					.orElse(null)
-			);
-		} else {
-			return Collections.emptyList();
-		}
-
-		return value == null ? Collections.emptyList() : Arrays.stream(value)
-			.map(
-				theValue -> EvitaDataTypes.toTargetType(
-					theValue,
-					requestedType,
-					indexedDecimalPlaces
-				)
-			)
-			.toList();
-	}
-
-	/**
 	 * Returns an attribute value converted to a requested enum.
 	 *
 	 * @param entity               entity
@@ -970,18 +522,9 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 		super(
 			"getAttribute",
 			(method, proxyState) -> {
-				// We only want to handle methods with no parameters or a single Locale parameter
-				if (
-					method.getParameterCount() > 1 ||
-						(method.getParameterCount() == 1 && !method.getParameterTypes()[0].equals(Locale.class)) ||
-						method.isAnnotationPresent(CreateWhenMissing.class) ||
-						Arrays.stream(method.getParameterAnnotations()).flatMap(Arrays::stream).anyMatch(CreateWhenMissing.class::isInstance) ||
-						method.isAnnotationPresent(RemoveWhenExists.class) ||
-						Arrays.stream(method.getParameterAnnotations()).flatMap(Arrays::stream).anyMatch(RemoveWhenExists.class::isInstance)
-				) {
+				if (!GetterResult.accepts(method)) {
 					return null;
 				}
-				// now we need to identify attribute schema that is being requested
 				final AttributeSchemaContract attributeSchema = getAttributeSchema(
 					method, proxyState.getReflectionLookup(),
 					proxyState.getEntitySchema()
@@ -989,113 +532,38 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 				// if not found, this method is not classified by this implementation
 				if (attributeSchema == null) {
 					return null;
-				} else {
-					// finally provide implementation that will retrieve the attribute from the entity
-					final String cleanAttributeName = attributeSchema.getName();
-					final int indexedDecimalPlaces = attributeSchema.getIndexedDecimalPlaces();
-
-					// now we need to identify the return type
-					@SuppressWarnings("rawtypes") final Class returnType = method.getReturnType();
-					final Class<?>[] resolvedTypes = getResolvedTypes(method, proxyState.getProxyClass());
-					final UnaryOperator<Serializable> defaultValueProvider =
-						createDefaultValueProvider(attributeSchema, returnType);
-					final ResultWrapper resultWrapper;
-					final int index = Optional.class.isAssignableFrom(resolvedTypes[0]) ? 1 : 0;
-
-					@SuppressWarnings("rawtypes") final Class collectionType;
-					@SuppressWarnings("rawtypes") final Class itemType;
-					if (Collection.class.equals(resolvedTypes[index]) || List.class.isAssignableFrom(resolvedTypes[index]) || Set.class.isAssignableFrom(resolvedTypes[index])) {
-						collectionType = resolvedTypes[index];
-						itemType = Array.newInstance(resolvedTypes.length > index + 1 ? resolvedTypes[index + 1] : Object.class, 0).getClass();
-						resultWrapper = ProxyUtils.createCollectionWrapper(method, resolvedTypes);
-					} else if (resolvedTypes[index].isArray()) {
-						collectionType = null;
-						itemType = resolvedTypes[index];
-						resultWrapper = ProxyUtils.createOptionalWrapper(method, Optional.class.isAssignableFrom(resolvedTypes[0]) ? Optional.class : null);
-					} else {
-						collectionType = null;
-						if (OptionalInt.class.isAssignableFrom(resolvedTypes[0])) {
-							itemType = int.class;
-							resultWrapper = ProxyUtils.createOptionalWrapper(method, itemType);
-						} else if (OptionalLong.class.isAssignableFrom(resolvedTypes[0])) {
-							itemType = long.class;
-							resultWrapper = ProxyUtils.createOptionalWrapper(method, itemType);
-						} else if (Optional.class.isAssignableFrom(resolvedTypes[0])) {
-							itemType = resolvedTypes[index];
-							resultWrapper = ProxyUtils.createOptionalWrapper(method, itemType);
-						} else {
-							itemType = resolvedTypes[index];
-							resultWrapper = ProxyUtils.createOptionalWrapper(method, null);
-						}
-					}
-
-					final boolean localized = attributeSchema.isLocalized();
-					final BiFunction<EntityContract, Locale, Serializable> readAttribute = localized ?
-						(entity, locale) ->
-							defaultValueProvider.apply(entity.getAttribute(cleanAttributeName, locale)) :
-						(entity, locale) -> defaultValueProvider.apply(
-							entity.getAttributeValue(cleanAttributeName)
-								.filter(Droppable::exists)
-								.map(AttributeValue::value)
-								.orElse(null)
-						);
-					final BiFunction<EntityContract, Locale, Serializable> attributeExtractor =
-						resultWrapper instanceof OptionalProducingOperator ?
-							(entity, locale) -> attributeAvailable(entity, cleanAttributeName, locale) ?
-								readAttribute.apply(entity, locale) : null :
-							readAttribute;
-
-					if (localized) {
-						final boolean declaresMissingContext = ProxyUtils.declaresMissingContext(method);
-
-						if (collectionType != null && Set.class.isAssignableFrom(collectionType)) {
-							//noinspection unchecked
-							return setOfLocalizedResults(
-								cleanAttributeName, method, itemType, indexedDecimalPlaces,
-								attributeExtractor, declaresMissingContext, resultWrapper
-							);
-						} else if (collectionType != null) {
-							//noinspection unchecked
-							return listOfLocalizedResults(
-								cleanAttributeName, method, itemType, indexedDecimalPlaces,
-								attributeExtractor, declaresMissingContext, resultWrapper
-							);
-						} else {
-							//noinspection unchecked
-							return singleLocalizedResult(
-								cleanAttributeName, method, itemType, indexedDecimalPlaces,
-								attributeExtractor, declaresMissingContext, resultWrapper
-							);
-						}
-					} else {
-						Assert.isTrue(
-							method.getParameterCount() == 0,
-							"Non-localized attribute `" + attributeSchema.getName() + "` must not have a locale parameter!"
-						);
-
-						if (collectionType != null && Set.class.isAssignableFrom(collectionType)) {
-							//noinspection unchecked
-							return setOfResults(
-								cleanAttributeName, method, itemType, indexedDecimalPlaces,
-								attributeExtractor, resultWrapper
-							);
-						} else if (collectionType != null) {
-							//noinspection unchecked
-							return listOfResults(
-								cleanAttributeName, method, itemType, indexedDecimalPlaces,
-								attributeExtractor, resultWrapper
-							);
-						} else {
-							//noinspection unchecked
-							return singleResult(
-								cleanAttributeName, method, itemType, indexedDecimalPlaces,
-								attributeExtractor, resultWrapper
-							);
-						}
-					}
 				}
+				final GetterResult result = GetterResult.resolve(method, proxyState.getProxyClass());
+				final boolean takesLocale = method.getParameterCount() == 1;
+				final boolean optional = result.wrapper() instanceof OptionalProducingOperator;
+				final String name = attributeSchema.getName();
+				final int decimalPlaces = attributeSchema.getIndexedDecimalPlaces();
+				final UnaryOperator<Serializable> defaults =
+					createDefaultValueProvider(attributeSchema, method.getReturnType());
+				final boolean localized = attributeSchema.isLocalized();
+				Assert.isTrue(
+					localized || !takesLocale,
+					"Non-localized attribute `" + name + "` must not have a locale parameter!"
+				);
+				final boolean declaresMissingContext = ProxyUtils.declaresMissingContext(method);
+				return (proxy, invokedMethod, args, state, invokeSuper) -> {
+					final EntityContract entity = state.entity();
+					final Locale locale = takesLocale ? (Locale) args[0] :
+						localized ? getRequestedLocale(entity) : null;
+					if (localized && !takesLocale && locale == null) {
+						return readWithoutLocale(entity, name, declaresMissingContext, result.wrapper());
+					}
+					return result.wrapper().wrap(() -> {
+						if (optional && !attributeAvailable(entity, name, locale)) {
+							return null;
+						}
+						final Serializable value = localized ? entity.getAttribute(name, locale) :
+							entity.getAttributeValue(name).filter(Droppable::exists)
+									.map(AttributeValue::value).orElse(null);
+						return result.adapt(toTargetType(defaults.apply(value), result.valueType(), decimalPlaces));
+					});
+				};
 			}
 		);
 	}
-
 }

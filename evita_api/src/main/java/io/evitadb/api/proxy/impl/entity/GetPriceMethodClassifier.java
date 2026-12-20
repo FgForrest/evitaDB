@@ -64,14 +64,13 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Currency;
-import java.util.LinkedList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
-import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import static io.evitadb.api.proxy.impl.ProxyUtils.getResolvedTypes;
@@ -113,80 +112,93 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 			return null;
 		}
 
-		final boolean sellingPrice;
-		final PriceForSale priceForSaleInstance = reflectionLookup.getAnnotationInstanceForProperty(expectedType, parameterName, PriceForSale.class);
-		if (priceForSaleInstance != null) {
-			sellingPrice = true;
-		} else {
-			final PriceForSaleRef priceForSaleRefInstance = reflectionLookup.getAnnotationInstanceForProperty(expectedType, parameterName, PriceForSaleRef.class);
-			sellingPrice = priceForSaleRefInstance != null;
+		final PriceForSale selling =
+			reflectionLookup.getAnnotationInstanceForProperty(expectedType, parameterName, PriceForSale.class);
+		final PriceForSaleRef sellingRef =
+			reflectionLookup.getAnnotationInstanceForProperty(expectedType, parameterName, PriceForSaleRef.class);
+		final boolean sellingPrice = selling != null || sellingRef != null;
+		final Price price = reflectionLookup.getAnnotationInstanceForProperty(expectedType, parameterName, Price.class);
+		if (!sellingPrice && price == null) {
+			return null;
 		}
-		final Price priceInstance = reflectionLookup.getAnnotationInstanceForProperty(expectedType, parameterName, Price.class);
-		final String priceList = priceInstance == null ? null : of(priceInstance.priceList()).filter(it -> !it.isBlank()).orElse(null);
-
-		if (sellingPrice) {
-			if (PriceContract.class.equals(parameterType)) {
-				return entity -> entity.isPriceForSaleContextAvailable() ? entity.getPriceForSale().orElse(null) : null;
-			} else if (parameterType.isArray()) {
-				return entity -> entity.isPriceForSaleContextAvailable() ? entity.getAllPricesForSale().toArray(PriceContract[]::new) : null;
-			} else if (Set.class.equals(parameterType)) {
-				return entity -> entity.isPriceForSaleContextAvailable() ? entity.getAllPricesForSale().stream().collect(CollectorUtils.toUnmodifiableLinkedHashSet()) : Collections.emptySet();
-			} else if (List.class.equals(parameterType) || Collection.class.equals(parameterType)) {
-				return entity -> entity.isPriceForSaleContextAvailable() ? entity.getAllPricesForSale() : Collections.emptyList();
-			} else {
-				throw new EntityClassInvalidException(
-					expectedType,
-					"Unsupported data type `" + parameterType + "` for price for sale in entity `" + schema.getName() +
-						"` related to constructor parameter `" + parameterName + "`!"
-				);
-			}
-		} else if (priceInstance != null) {
-			if (priceList == null) {
-				if (PriceContract.class.equals(parameterType)) {
-					return entity -> entity.pricesAvailable() ? entity.getPrices().stream().filter(Droppable::exists).findFirst().orElse(null) : null;
-				} else if (parameterType.isArray()) {
-					return entity -> entity.pricesAvailable() ? entity.getPrices().stream().filter(Droppable::exists).toArray(PriceContract[]::new) : null;
-				} else if (Set.class.equals(parameterType)) {
-					return entity -> entity.pricesAvailable() ? entity.getPrices().stream().filter(Droppable::exists).collect(CollectorUtils.toUnmodifiableLinkedHashSet()) : Collections.emptySet();
-				} else if (List.class.equals(parameterType) || Collection.class.equals(parameterType)) {
-					return entity -> entity.pricesAvailable() ? entity.getPrices().stream().filter(Droppable::exists).toList() : Collections.emptyList();
-				} else {
-					throw new EntityClassInvalidException(
-						expectedType,
-						"Unsupported data type `" + parameterType + "` for price in entity `" + schema.getName() +
-							"` related to constructor parameter `" + parameterName + "`!"
-					);
-				}
-			} else {
-				if (PriceContract.class.equals(parameterType)) {
-					return entity -> entity.pricesAvailable() ? entity.getPrices(priceList).stream().filter(Droppable::exists).findFirst().orElse(null) : null;
-				} else if (parameterType.isArray()) {
-					return entity -> entity.pricesAvailable() ? entity.getPrices(priceList).stream().filter(Droppable::exists).toArray(PriceContract[]::new) : null;
-				} else if (Set.class.equals(parameterType)) {
-					return entity -> entity.pricesAvailable() ? entity.getPrices(priceList).stream().filter(Droppable::exists).collect(CollectorUtils.toUnmodifiableLinkedHashSet()) : Collections.emptySet();
-				} else if (List.class.equals(parameterType) || Collection.class.equals(parameterType)) {
-					return entity -> entity.pricesAvailable() ? entity.getPrices(priceList).stream().filter(Droppable::exists).toList() : Collections.emptyList();
-				} else {
-					throw new EntityClassInvalidException(
-						expectedType,
-						"Unsupported data type `" + parameterType + "` for price in entity `" + schema.getName() +
-							"` related to constructor parameter `" + parameterName + "`!"
-					);
-				}
-			}
+		final String priceList = price == null || price.priceList().isBlank() ? null : price.priceList();
+		if (parameterType == PriceContract.class) {
+			return sellingPrice ?
+				entity -> entity.isPriceForSaleContextAvailable() ? entity.getPriceForSale().orElse(null) : null :
+				entity -> entity.pricesAvailable() ? prices(entity, priceList).findFirst().orElse(null) : null;
 		}
-
-		return null;
+		if (!parameterType.isArray() && parameterType != Set.class &&
+			parameterType != List.class && parameterType != Collection.class) {
+			throw new EntityClassInvalidException(
+				expectedType,
+				"Unsupported data type `" + parameterType + "` for price in entity `" + schema.getName() +
+					"` related to constructor parameter `" + parameterName + "`!"
+			);
+		}
+		return entity -> {
+			final boolean available = sellingPrice ? entity.isPriceForSaleContextAvailable() : entity.pricesAvailable();
+			if (!available && parameterType.isArray()) {
+				return null;
+			}
+			final Stream<PriceContract> values = !available ? Stream.empty() :
+				sellingPrice ? entity.getAllPricesForSale().stream() : prices(entity, priceList);
+			return collectPrices(values, parameterType);
+		};
 	}
 
 	/**
-	 * Method collects and returns an index allowing to get a lambda that takes array of method call argument and
-	 * returns an argument of particular type which matches the key in the index.
-	 *
-	 * @param proxyClass is used only for exception messages
-	 * @param method     the analyzed method
-	 * @return index allowing to get a lambda that takes array of method call argument and returns an argument of
-	 * particular type which matches the key in the index
+	 * @param entity source of fetched prices
+	 * @param priceList optional restriction from the annotation
+	 * @return existing prices matching the restriction
+	 */
+	@Nonnull
+	private static Stream<PriceContract> prices(@Nonnull EntityContract entity, @Nullable String priceList) {
+		final Stream<PriceContract> prices = entity.getPrices().stream().filter(Droppable::exists);
+		return priceList == null ? prices : prices.filter(it -> priceList.equals(it.priceList()));
+	}
+
+	/**
+	 * @param prices prices matching all restrictions
+	 * @param type array or collection declared by the contract
+	 * @return prices in encounter order
+	 */
+	@Nonnull
+	private static Object collectPrices(@Nonnull Stream<PriceContract> prices, @Nonnull Class<?> type) {
+		if (type.isArray()) {
+			return prices.toArray(PriceContract[]::new);
+		}
+		return Set.class.isAssignableFrom(type) ?
+			prices.collect(CollectorUtils.toUnmodifiableLinkedHashSet()) : prices.toList();
+	}
+
+	/**
+	 * @param prices prices matching all restrictions
+	 * @return the only matching price or null
+	 * @throws UnexpectedResultCountException if several prices match
+	 */
+	@Nullable
+	private static PriceContract singlePrice(@Nonnull Stream<PriceContract> prices) {
+		final Iterator<PriceContract> iterator = prices.iterator();
+		if (!iterator.hasNext()) {
+			return null;
+		}
+		final PriceContract first = iterator.next();
+		int count = 1;
+		while (iterator.hasNext()) {
+			iterator.next();
+			count++;
+		}
+		if (count > 1) {
+			throw new UnexpectedResultCountException(count);
+		}
+		return first;
+	}
+
+	/**
+	 * @param proxyClass contract declaring the getter
+	 * @param method getter to analyze
+	 * @param annotation price annotation for diagnostics
+	 * @return argument readers keyed by normalized filter type
 	 */
 	@Nonnull
 	private static Map<Class<?>, Function<Object[], Object>> collectPriceArgumentFetchers(
@@ -194,144 +206,70 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 		@Nonnull Method method,
 		@Nonnull Class<? extends Annotation> annotation
 	) {
-		final Class<?>[] parameterTypes = method.getParameterTypes();
-		final Map<Class<?>, Function<Object[], Object>> argumentFetchers = CollectionUtils.createHashMap(parameterTypes.length);
-		for (int i = 0; i < parameterTypes.length; i++) {
-			final Class<?> parameterType = parameterTypes[i];
-			final int argumentIndex = i;
-			if (String.class.isAssignableFrom(parameterType)) {
-				argumentFetchers.compute(
-					String[].class,
-					(theType, existingSupplier) -> {
-						if (existingSupplier == null) {
-							return args -> new String[]{(String) args[argumentIndex]};
-						} else {
-							throw new EntityClassInvalidException(
-								proxyClass,
-								"Entity class type `" + proxyClass + "` method `" + method + "` is annotated " +
-									"with @" + annotation.getSimpleName() + " annotation, and contains multiple price lists (String) arguments! " +
-									"You need to provide either a String array argument or a single String " +
-									"argument representing price list! "
-							);
-						}
-					}
-				);
-			} else if (String[].class.isAssignableFrom(parameterType)) {
-				argumentFetchers.compute(
-					String[].class,
-					(theType, existingSupplier) -> {
-						if (existingSupplier == null) {
-							return args -> (String[]) args[argumentIndex];
-						} else {
-							throw new EntityClassInvalidException(
-								proxyClass,
-								"Entity class type `" + proxyClass + "` method `" + method + "` is annotated " +
-									"with @" + annotation.getSimpleName() + " annotation, and contains multiple price lists (String[]) arguments! " +
-									"You need to provide only a single String array argument representing price list " +
-									"in a prioritized order!"
-							);
-						}
-					}
-				);
-			} else if (OffsetDateTime.class.isAssignableFrom(parameterType)) {
-				argumentFetchers.compute(
-					OffsetDateTime.class,
-					(theType, existingSupplier) -> {
-						if (existingSupplier == null) {
-							return args -> (OffsetDateTime) args[argumentIndex];
-						} else {
-							throw new EntityClassInvalidException(
-								proxyClass,
-								"Entity class type `" + proxyClass + "` method `" + method + "` is annotated " +
-									"with @" + annotation.getSimpleName() + " annotation, and contains multiple date and time " +
-									"(OffsetDateTime) arguments! You need to provide only a single temporal " +
-									" argument representing a date and time the price for sale must be valid for!"
-							);
-						}
-					}
-				);
-			} else if (Currency.class.isAssignableFrom(parameterType)) {
-				argumentFetchers.compute(
-					Currency.class,
-					(theType, existingSupplier) -> {
-						if (existingSupplier == null) {
-							return args -> (Currency) args[argumentIndex];
-						} else {
-							throw new EntityClassInvalidException(
-								proxyClass,
-								"Entity class type `" + proxyClass + "` method `" + method + "` is annotated " +
-									"with @" + annotation.getSimpleName() + " annotation, and contains multiple currency " +
-									"(Currency) arguments! You need to provide only a single currency you require " +
-									"price for sale to be in!"
-							);
-						}
-					}
-				);
-			} else if (NumberUtils.isIntConvertibleNumber(parameterType)) {
-				argumentFetchers.compute(
-					int.class,
-					(theType, existingSupplier) -> {
-						if (existingSupplier == null) {
-							return args -> EvitaDataTypes.toTargetType((Serializable) args[argumentIndex], int.class);
-						} else {
-							throw new EntityClassInvalidException(
-								proxyClass,
-								"Entity class type `" + proxyClass + "` method `" + method + "` is annotated " +
-									"with @" + annotation.getSimpleName() + " annotation, and contains multiple currency " +
-									"(Currency) arguments! You need to provide only a single currency you require " +
-									"price for sale to be in!"
-							);
-						}
-					}
-				);
+		final Class<?>[] types = method.getParameterTypes();
+		final Map<Class<?>, Function<Object[], Object>> readers = CollectionUtils.createHashMap(types.length);
+		for (int i = 0; i < types.length; i++) {
+			final int index = i;
+			final Class<?> type = types[i];
+			final Class<?> key;
+			final Function<Object[], Object> reader;
+			if (type == String.class || type == String[].class) {
+				key = String[].class;
+				reader = type == String.class ? args -> new String[]{(String) args[index]} : args -> args[index];
+			} else if (type == OffsetDateTime.class || type == Currency.class) {
+				key = type;
+				reader = args -> args[index];
+			} else if (NumberUtils.isIntConvertibleNumber(type)) {
+				key = int.class;
+				reader = args -> EvitaDataTypes.toTargetType((Serializable) args[index], int.class);
 			} else {
 				throw new EntityClassInvalidException(
-					proxyClass,
-					"Entity class type `" + proxyClass + "` method `" + method + "` is annotated " +
-						"with @" + annotation.getSimpleName() + " annotation, and contains unsupported argument type `" + parameterType +
-						"`!"
+					proxyClass, "Method `" + method + "` annotated with @" + annotation.getSimpleName() +
+						" contains unsupported argument type `" + type + "`!"
+				);
+			}
+			if (readers.putIfAbsent(key, reader) != null) {
+				throw new EntityClassInvalidException(
+					proxyClass, "Method `" + method + "` annotated with @" + annotation.getSimpleName() +
+						" contains multiple arguments for the same price filter `" + key.getSimpleName() + "`!"
 				);
 			}
 		}
-		return argumentFetchers;
+		return readers;
 	}
 
 	/**
-	 * Creates a {@link Predicate} implementation that allows to filter a stream of {@link PriceContract} to match
-	 * the arguments extracted from the current method call.
+	 * @param prices prices selected by the annotation
+	 * @param readers normalized argument readers
+	 * @param args actual getter arguments
+	 * @return prices satisfying all supplied filters
 	 */
-	@Nullable
-	private static Predicate<PriceContract> getPriceContractPredicate(
-		@Nonnull Map<Class<?>, Function<Object[], Object>> argumentFetchers,
+	@Nonnull
+	private static Stream<PriceContract> filterPrices(
+		@Nonnull Stream<PriceContract> prices,
+		@Nonnull Map<Class<?>, Function<Object[], Object>> readers,
 		@Nonnull Object[] args
 	) {
-		final List<Predicate<PriceContract>> pricePredicates = new LinkedList<>();
-		ofNullable(argumentFetchers.get(int.class))
-			.map(it -> (int) it.apply(args))
-			.map(it -> (Predicate<PriceContract>) priceContract -> it.equals(priceContract.priceId()))
-			.ifPresent(pricePredicates::add);
-		ofNullable(argumentFetchers.get(String[].class))
-			.map(it -> (String[]) it.apply(args))
-			.filter(it -> !ArrayUtils.isEmpty(it))
-			.map(it -> {
-				final Set<String> allowedPriceLists = CollectionUtils.createHashSet(it.length);
-				Collections.addAll(allowedPriceLists, it);
-				return (Predicate<PriceContract>) priceContract -> allowedPriceLists.contains(priceContract.priceList());
-			})
-			.ifPresent(pricePredicates::add);
-		ofNullable(argumentFetchers.get(Currency.class))
-			.map(it -> (Currency) it.apply(args))
-			.map(it -> (Predicate<PriceContract>) priceContract -> it.equals(priceContract.currency()))
-			.ifPresent(pricePredicates::add);
-		ofNullable(argumentFetchers.get(OffsetDateTime.class))
-			.map(it -> (OffsetDateTime) it.apply(args))
-			.map(it -> (Predicate<PriceContract>) priceContract -> priceContract.validAt(it))
-			.ifPresent(pricePredicates::add);
-
-		return pricePredicates
-			.stream()
-			.reduce(Predicate::and)
-			.orElse(null);
+		if (readers.isEmpty()) {
+			return prices;
+		}
+		final Integer id = (Integer) ofNullable(readers.get(int.class)).map(it -> it.apply(args)).orElse(null);
+		final Currency currency = (Currency) ofNullable(readers.get(Currency.class))
+			.map(it -> it.apply(args)).orElse(null);
+		final OffsetDateTime moment = (OffsetDateTime) ofNullable(readers.get(OffsetDateTime.class))
+			.map(it -> it.apply(args)).orElse(null);
+		final String[] lists = (String[]) ofNullable(readers.get(String[].class))
+			.map(it -> it.apply(args)).orElse(null);
+		final Set<String> allowed = ArrayUtils.isEmpty(lists) ? null : CollectionUtils.createHashSet(lists.length);
+		if (allowed != null) {
+			Collections.addAll(allowed, lists);
+		}
+		return prices.filter(price ->
+			(id == null || id.equals(price.priceId())) &&
+			(currency == null || currency.equals(price.currency())) &&
+			(moment == null || price.validAt(moment)) &&
+			(allowed == null || allowed.contains(price.priceList()))
+		);
 	}
 
 	/**
@@ -350,7 +288,8 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 				() -> priceForSaleSupplier.apply(theState.entity())
 			);
 		} else {
-			final Map<Class<?>, Function<Object[], Object>> argumentFetchers = collectPriceArgumentFetchers(proxyClass, method, PriceForSale.class);
+			final Map<Class<?>, Function<Object[], Object>> argumentFetchers =
+				collectPriceArgumentFetchers(proxyClass, method, PriceForSale.class);
 			final boolean singlePriceList = Arrays.asList(method.getParameterTypes()).contains(String.class);
 			return (entityClassifier, theMethod, args, theState, invokeSuper) -> {
 				final String[] priceLists = ofNullable(argumentFetchers.get(String[].class))
@@ -381,323 +320,10 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 		}
 	}
 
-	/**
-	 * Creates an implementation of the method returning a list of prices for sale that match the context passed in
-	 * the method call arguments.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> listOfPriceForSaleResult(
-		@Nonnull Class<?> proxyClass,
-		@Nonnull Method method,
-		@Nonnull Function<EntityContract, Collection<PriceContract>> priceForSaleSupplier,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		if (method.getParameterCount() == 0) {
-			return (entityClassifier, theMethod, args, theState, invokeSuper) ->
-				resultWrapper.wrap(() -> theState.entity().getAllPricesForSale());
-		} else {
-			final Map<Class<?>, Function<Object[], Object>> argumentFetchers = collectPriceArgumentFetchers(proxyClass, method, PriceForSale.class);
-			return (entityClassifier, theMethod, args, theState, invokeSuper) -> {
-				final Predicate<PriceContract> pricePredicate = getPriceContractPredicate(argumentFetchers, args);
-
-				return resultWrapper.wrap(
-					() -> {
-						final Collection<PriceContract> allPricesForSale =
-							priceForSaleSupplier.apply(theState.entity());
-						return pricePredicate == null ?
-							allPricesForSale :
-							allPricesForSale.stream().filter(pricePredicate).toList();
-					}
-				);
-			};
-		}
-	}
-
-	/**
-	 * Creates an implementation of the method returning a set of prices for sale that match the context passed in
-	 * the method call arguments.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setOfPriceForSaleResult(
-		@Nonnull Class<?> proxyClass,
-		@Nonnull Method method,
-		@Nonnull Function<EntityContract, Collection<PriceContract>> priceForSaleSupplier,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		if (method.getParameterCount() == 0) {
-			return (entityClassifier, theMethod, args, theState, invokeSuper) ->
-				resultWrapper.wrap(
-					() -> theState.entity()
-						.getAllPricesForSale()
-						.stream()
-						.collect(CollectorUtils.toUnmodifiableLinkedHashSet())
-				);
-		} else {
-			final Map<Class<?>, Function<Object[], Object>> argumentFetchers = collectPriceArgumentFetchers(proxyClass, method, PriceForSale.class);
-			return (entityClassifier, theMethod, args, theState, invokeSuper) -> {
-				final Predicate<PriceContract> pricePredicate = getPriceContractPredicate(argumentFetchers, args);
-
-				return resultWrapper.wrap(
-					() -> {
-						final Stream<PriceContract> allPricesForSale =
-							priceForSaleSupplier.apply(theState.entity()).stream();
-						return (pricePredicate == null ? allPricesForSale : allPricesForSale.filter(pricePredicate))
-							.collect(CollectorUtils.toUnmodifiableLinkedHashSet());
-					}
-				);
-			};
-		}
-	}
-
-	/**
-	 * Creates an implementation of the method returning a array of prices for sale that match the context passed in
-	 * the method call arguments.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> arrayOfPriceForSaleResult(
-		@Nonnull Class<?> proxyClass,
-		@Nonnull Method method,
-		@Nonnull Function<EntityContract, Collection<PriceContract>> priceForSaleSupplier,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		if (method.getParameterCount() == 0) {
-			return (entityClassifier, theMethod, args, theState, invokeSuper) ->
-				resultWrapper.wrap(
-					() -> theState.entity()
-						.getAllPricesForSale()
-						.toArray(PriceContract[]::new)
-				);
-		} else {
-			final Map<Class<?>, Function<Object[], Object>> argumentFetchers = collectPriceArgumentFetchers(proxyClass, method, PriceForSale.class);
-			return (entityClassifier, theMethod, args, theState, invokeSuper) -> {
-				final Predicate<PriceContract> pricePredicate = getPriceContractPredicate(argumentFetchers, args);
-
-				return resultWrapper.wrap(
-					() -> {
-						final Stream<PriceContract> allPricesForSale =
-							priceForSaleSupplier.apply(theState.entity()).stream();
-						return (pricePredicate == null ? allPricesForSale : allPricesForSale.filter(pricePredicate))
-							.toArray(PriceContract[]::new);
-					}
-				);
-			};
-		}
-	}
-
-	/**
-	 * Creates an implementation of the method returning a single of price that match the context passed in
-	 * the method call arguments.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> singlePriceResult(
-		@Nonnull Class<?> proxyClass,
-		@Nonnull Method method,
-		@Nullable String priceList,
-		@Nonnull Function<EntityContract, Stream<PriceContract>> priceSupplier,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		if (method.getParameterCount() == 0) {
-			return (entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
-				() -> {
-					final List<PriceContract> prices = priceSupplier.apply(theState.entity())
-						.filter(it -> priceList == null || priceList.equals(it.priceList()))
-						.limit(2)
-						.toList();
-					if (prices.isEmpty()) {
-						return null;
-					} else if (prices.size() == 1) {
-						return prices.get(0);
-					} else {
-						throw new UnexpectedResultCountException(
-							(int) theState.entity()
-								.getPrices()
-								.stream()
-								.filter(it -> priceList == null || priceList.equals(it.priceList()))
-								.count()
-						);
-					}
-				}
-			);
-		} else {
-			final Map<Class<?>, Function<Object[], Object>> argumentFetchers = collectPriceArgumentFetchers(proxyClass, method, Price.class);
-			return (entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
-				() -> {
-					final Predicate<PriceContract> argumentPredicate = getPriceContractPredicate(argumentFetchers, args);
-					final Predicate<PriceContract> pricePredicate = ofNullable(priceList)
-						.map(it -> {
-							final Predicate<PriceContract> basePredicate = price -> priceList.equals(price.priceList());
-							return argumentPredicate == null ? basePredicate : basePredicate.and(argumentPredicate);
-						})
-						.orElse(argumentPredicate);
-					final Stream<PriceContract> allPrices = priceSupplier.apply(theState.entity());
-
-					final List<PriceContract> matchingPrices = pricePredicate == null ?
-						allPrices.toList() : allPrices.filter(pricePredicate).limit(2).toList();
-
-					if (matchingPrices.isEmpty()) {
-						return null;
-					} else if (matchingPrices.size() == 1) {
-						return matchingPrices.get(0);
-					} else {
-						throw new UnexpectedResultCountException(
-							matchingPrices.size() +
-								(pricePredicate == null ?
-									(int) priceSupplier.apply(theState.entity()).count() :
-									(int) priceSupplier.apply(theState.entity()).filter(pricePredicate).count()
-								)
-						);
-					}
-				}
-			);
-		}
-	}
-
-	/**
-	 * Creates an implementation of the method returning a list of prices that match the context passed in
-	 * the method call arguments.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> listOfPriceResult(
-		@Nonnull Class<?> proxyClass,
-		@Nonnull Method method,
-		@Nullable String priceList,
-		@Nonnull Function<EntityContract, Stream<PriceContract>> priceSupplier,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		if (method.getParameterCount() == 0) {
-			if (priceList == null) {
-				return (entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
-					() -> priceSupplier.apply(theState.entity()).toList()
-				);
-			} else {
-				return (entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
-					() -> priceSupplier.apply(theState.entity())
-						.filter(it -> priceList.equals(it.priceList()))
-						.toList()
-				);
-			}
-		} else {
-			final Map<Class<?>, Function<Object[], Object>> argumentFetchers = collectPriceArgumentFetchers(proxyClass, method, Price.class);
-			return (entityClassifier, theMethod, args, theState, invokeSuper) -> {
-				final Predicate<PriceContract> argumentPredicate = getPriceContractPredicate(argumentFetchers, args);
-				final Predicate<PriceContract> pricePredicate = ofNullable(priceList)
-					.map(it -> {
-						final Predicate<PriceContract> basePredicate = price -> priceList.equals(price.priceList());
-						return argumentPredicate == null ? basePredicate : basePredicate.and(argumentPredicate);
-					})
-					.orElse(argumentPredicate);
-
-				return resultWrapper.wrap(
-					() -> {
-						final Stream<PriceContract> allPrices = priceSupplier.apply(theState.entity());
-						return (pricePredicate == null ? allPrices : allPrices.filter(pricePredicate)).toList();
-					}
-				);
-			};
-		}
-	}
-
-	/**
-	 * Creates an implementation of the method returning a set of prices that match the context passed in
-	 * the method call arguments.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setOfPriceResult(
-		@Nonnull Class<?> proxyClass,
-		@Nonnull Method method,
-		@Nullable String priceList,
-		@Nonnull Function<EntityContract, Stream<PriceContract>> priceSupplier,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		if (method.getParameterCount() == 0) {
-			if (priceList == null) {
-				return (entityClassifier, theMethod, args, theState, invokeSuper) ->
-					resultWrapper.wrap(
-						() -> priceSupplier.apply(theState.entity())
-							.collect(CollectorUtils.toUnmodifiableLinkedHashSet())
-					);
-			} else {
-				return (entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
-					() -> priceSupplier.apply(theState.entity())
-						.filter(it -> priceList.equals(it.priceList()))
-						.collect(CollectorUtils.toUnmodifiableLinkedHashSet())
-				);
-			}
-		} else {
-			final Map<Class<?>, Function<Object[], Object>> argumentFetchers = collectPriceArgumentFetchers(proxyClass, method, Price.class);
-			return (entityClassifier, theMethod, args, theState, invokeSuper) -> {
-				final Predicate<PriceContract> argumentPredicate = getPriceContractPredicate(argumentFetchers, args);
-				final Predicate<PriceContract> pricePredicate = ofNullable(priceList)
-					.map(it -> {
-						final Predicate<PriceContract> basePredicate = price -> priceList.equals(price.priceList());
-						return argumentPredicate == null ? basePredicate : basePredicate.and(argumentPredicate);
-					})
-					.orElse(argumentPredicate);
-
-				return resultWrapper.wrap(
-					() -> {
-						final Stream<PriceContract> allPrices = theState.entity().getPrices().stream();
-						return (pricePredicate == null ? allPrices : allPrices.filter(pricePredicate))
-							.collect(CollectorUtils.toUnmodifiableLinkedHashSet());
-					}
-				);
-			};
-		}
-	}
-
-	/**
-	 * Creates an implementation of the method returning a array of prices that match the context passed in
-	 * the method call arguments.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> arrayOfPriceResult(
-		@Nonnull Class<?> proxyClass,
-		@Nonnull Method method,
-		@Nullable String priceList,
-		@Nonnull Function<EntityContract, Stream<PriceContract>> priceSupplier,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		if (method.getParameterCount() == 0) {
-			if (priceList == null) {
-				return (entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
-					() -> priceSupplier.apply(theState.entity())
-						.toArray(PriceContract[]::new)
-				);
-			} else {
-				return (entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
-					() -> priceSupplier.apply(theState.entity())
-						.filter(it -> priceList.equals(it.priceList()))
-						.toArray(PriceContract[]::new)
-				);
-			}
-		} else {
-			final Map<Class<?>, Function<Object[], Object>> argumentFetchers = collectPriceArgumentFetchers(proxyClass, method, Price.class);
-			return (entityClassifier, theMethod, args, theState, invokeSuper) -> {
-				final Predicate<PriceContract> argumentPredicate = getPriceContractPredicate(argumentFetchers, args);
-				final Predicate<PriceContract> pricePredicate = ofNullable(priceList)
-					.map(it -> {
-						final Predicate<PriceContract> basePredicate = price -> priceList.equals(price.priceList());
-						return argumentPredicate == null ? basePredicate : basePredicate.and(argumentPredicate);
-					})
-					.orElse(argumentPredicate);
-
-				return resultWrapper.wrap(
-					() -> {
-						final Stream<PriceContract> allPrices = priceSupplier.apply(theState.entity());
-						return (pricePredicate == null ? allPrices : allPrices.filter(pricePredicate))
-							.toArray(PriceContract[]::new);
-					}
-				);
-			};
-		}
-	}
-
 	public GetPriceMethodClassifier() {
 		super(
 			"getPrices",
 			(method, proxyState) -> {
-				// now we need to identify whether the method should be implemeted by this classifier
-				// it must be annotated appropriately
 				final ReflectionLookup reflectionLookup = proxyState.getReflectionLookup();
 				final PriceForSale priceForSale = reflectionLookup.getAnnotationInstanceForProperty(method, PriceForSale.class);
 				final PriceForSaleRef priceForSaleRef = reflectionLookup.getAnnotationInstanceForProperty(method, PriceForSaleRef.class);
@@ -713,14 +339,15 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 				}
 
 				// now we need to identify the return type
-				@SuppressWarnings("rawtypes") final Class returnType = method.getReturnType();
+				final Class<?> returnType = method.getReturnType();
 				final Class<?>[] resolvedTypes = getResolvedTypes(method, proxyState.getProxyClass());
 				final ResultWrapper resultWrapper = ProxyUtils.createMultiValueWrapper(method, resolvedTypes);
 				final int index = Optional.class.isAssignableFrom(resolvedTypes[0]) ? 1 : 0;
 
-				@SuppressWarnings("rawtypes") final Class collectionType;
-				@SuppressWarnings("rawtypes") final Class itemType;
-				if (Collection.class.equals(resolvedTypes[index]) || List.class.isAssignableFrom(resolvedTypes[index]) || Set.class.isAssignableFrom(resolvedTypes[index])) {
+				final Class<?> collectionType;
+				final Class<?> itemType;
+				if (resolvedTypes[index] == Collection.class || List.class.isAssignableFrom(resolvedTypes[index]) ||
+					Set.class.isAssignableFrom(resolvedTypes[index])) {
 					collectionType = resolvedTypes[index];
 					itemType = resolvedTypes.length > index + 1 ? resolvedTypes[index + 1] : PriceContract.class;
 				} else if (resolvedTypes[index].isArray()) {
@@ -759,21 +386,19 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 								sealedEntity.getPriceForSale().orElse(null),
 							resultWrapper
 						);
-					} else {
-						final Function<EntityContract, Collection<PriceContract>> priceForSaleSupplier =
-							resultWrapper instanceof OptionalProducingOperator ?
-								sealedEntity -> sealedEntity.pricesAvailable() && sealedEntity.isPriceForSaleContextAvailable() ?
-									sealedEntity.getAllPricesForSale() : Collections.emptyList() :
-								PricesContract::getAllPricesForSale;
-
-						if (collectionType.isArray()) {
-							return arrayOfPriceForSaleResult(proxyState.getProxyClass(), method, priceForSaleSupplier, resultWrapper);
-						} else if (Set.class.isAssignableFrom(collectionType)) {
-							return setOfPriceForSaleResult(proxyState.getProxyClass(), method, priceForSaleSupplier, resultWrapper);
-						} else {
-							return listOfPriceForSaleResult(proxyState.getProxyClass(), method, priceForSaleSupplier, resultWrapper);
-						}
 					}
+					final Map<Class<?>, Function<Object[], Object>> readers =
+						collectPriceArgumentFetchers(proxyState.getProxyClass(), method, PriceForSale.class);
+					return (proxy, invokedMethod, args, state, invokeSuper) -> resultWrapper.wrap(() -> {
+						final EntityContract entity = state.entity();
+						if (resultWrapper instanceof OptionalProducingOperator &&
+							(!entity.pricesAvailable() || !entity.isPriceForSaleContextAvailable())) {
+							return null;
+						}
+						return collectPrices(
+							filterPrices(entity.getAllPricesForSale().stream(), readers, args), collectionType
+						);
+					});
 				} else if (accompanyingPrice != null) {
 					// we need to provide access to the price that is marked as accompanying price
 					final String accompanyingPriceName = accompanyingPrice.name().isBlank() ?
@@ -790,24 +415,18 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 					final String priceList = price.priceList().isBlank() ?
 						null : price.priceList();
 
-					final Function<EntityContract, Stream<PriceContract>> priceSupplier =
-						resultWrapper instanceof OptionalProducingOperator ?
-							sealedEntity -> sealedEntity.pricesAvailable() ?
-								sealedEntity.getPrices().stream().filter(Droppable::exists) : Stream.empty() :
-							theEntity -> theEntity.getPrices().stream().filter(Droppable::exists);
-
-					if (collectionType == null) {
-						return singlePriceResult(proxyState.getProxyClass(), method, priceList, priceSupplier, resultWrapper);
-					} else if (collectionType.isArray()) {
-						return arrayOfPriceResult(proxyState.getProxyClass(), method, priceList, priceSupplier, resultWrapper);
-					} else if (Set.class.isAssignableFrom(collectionType)) {
-						return setOfPriceResult(proxyState.getProxyClass(), method, priceList, priceSupplier, resultWrapper);
-					} else {
-						return listOfPriceResult(proxyState.getProxyClass(), method, priceList, priceSupplier, resultWrapper);
-					}
+					final Map<Class<?>, Function<Object[], Object>> readers =
+						collectPriceArgumentFetchers(proxyState.getProxyClass(), method, Price.class);
+					return (proxy, invokedMethod, args, state, invokeSuper) -> resultWrapper.wrap(() -> {
+						final EntityContract entity = state.entity();
+						if (resultWrapper instanceof OptionalProducingOperator && !entity.pricesAvailable()) {
+							return null;
+						}
+						final Stream<PriceContract> matches = filterPrices(prices(entity, priceList), readers, args);
+						return collectionType == null ? singlePrice(matches) : collectPrices(matches, collectionType);
+					});
 				}
 			}
 		);
 	}
-
 }

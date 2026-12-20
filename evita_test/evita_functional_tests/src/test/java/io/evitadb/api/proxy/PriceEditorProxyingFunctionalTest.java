@@ -53,6 +53,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Currency;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import static io.evitadb.api.query.Query.query;
@@ -287,9 +288,12 @@ class PriceEditorProxyingFunctionalTest {
 					assertFalse(editor.removePrice(price(1, VIP, EUR, "10")));
 					assertNull(editor.removePriceAndReturnIt(1, VIP, EUR));
 
+					assertEquals(2, editor.getPrices(EUR).size());
 					assertTrue(editor.removePrice(price(1, BASIC, EUR, "10")));
+					assertEquals(2, editor.getPrices(EUR).iterator().next().priceId());
 					final PriceContract removedPrice = editor.removePriceAndReturnIt(2, VIP, EUR);
 					assertNotNull(removedPrice);
+					assertEquals(Set.of(), editor.getPrices(EUR));
 					assertEquals(new BigDecimal("20"), removedPrice.priceWithoutTax());
 				}
 			);
@@ -486,6 +490,14 @@ class PriceEditorProxyingFunctionalTest {
 	 */
 	@EntityRef(PRODUCT)
 	public interface Product extends EntityClassifier {
+
+		/**
+		 * @param currency requested currency
+		 * @return current prices including pending edits
+		 */
+		@Price
+		@Nonnull Set<PriceContract> getPrices(@Nonnull Currency currency);
+
 	}
 
 	/**
