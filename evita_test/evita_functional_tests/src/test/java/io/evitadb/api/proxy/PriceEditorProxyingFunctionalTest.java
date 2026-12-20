@@ -24,6 +24,7 @@
 package io.evitadb.api.proxy;
 
 import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.exception.ContextMissingException;
 import io.evitadb.api.requestResponse.data.EntityClassifier;
 import io.evitadb.api.requestResponse.data.InstanceEditor;
 import io.evitadb.api.requestResponse.data.PriceContract;
@@ -134,6 +135,38 @@ class PriceEditorProxyingFunctionalTest {
 				() -> assertEquals(List.of("1:basic:EUR:10", "9:vip:EUR:90"), describePrices(byArray)),
 				() -> assertEquals(List.of(), describePrices(byEmptyList))
 			);
+		}
+
+		/**
+		 * Verifies that storing one change does not turn a partial price fetch into a full one.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(PRICE_EDITOR_DATA_SET)
+		@DisplayName("Keeps the price replacement guard after successive upserts")
+		void shouldKeepPriceReplacementGuardAfterUpsert(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(PRODUCT, 39)
+					.setPrice(price(1, BASIC, EUR, "10"))
+					.setPrice(price(2, VIP, EUR, "20"))
+					.upsertVia(session);
+				final ProductEditor editor = session.queryOne(
+					query(collection(PRODUCT), filterBy(entityPrimaryKeyInSet(39), priceInPriceLists(BASIC)),
+						require(entityFetch(priceContentRespectingFilter()))),
+					SealedProduct.class
+				).orElseThrow().openForWrite();
+				for (String amount : List.of("15", "16", "17")) {
+					assertThrows(ContextMissingException.class, () -> editor.setAllPricesAsList(List.of()));
+					editor.setPrice(price(1, BASIC, EUR, amount));
+					editor.upsertVia(session);
+					assertEquals(
+						List.of("1:basic:EUR:" + amount, "2:vip:EUR:20"),
+						describePrices(fetchProduct(session, 39))
+					);
+				}
+				assertThrows(ContextMissingException.class, () -> editor.setAllPricesAsList(List.of()));
+			});
 		}
 
 		@Test

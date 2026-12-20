@@ -29,6 +29,7 @@ import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.ReferenceEditor.ReferenceBuilder;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.util.Optional;
 
 /**
@@ -152,6 +153,25 @@ public interface SealedEntityReferenceProxy extends EvitaProxy, ReferencedEntity
 	 * @param entityReference the entity reference returned from the database after upserting the owner entity;
 	 *                        contains the owner entity's primary key, version, and type
 	 */
-	void notifyBuilderUpserted(@Nonnull EntityReferenceContract entityReference);
+	default void notifyBuilderUpserted(@Nonnull EntityReferenceContract entityReference) {
+		notifyBuilderUpserted(entityReference, null);
+	}
+
+	/**
+	 * Notifies the reference editor of the write and of the session that made it.
+	 *
+	 * @param entityReference the reference of the stored owner entity
+	 * @param outcome the outcome shared by the writes of the session, or null for a write outside a transaction
+	 */
+	void notifyBuilderUpserted(@Nonnull EntityReferenceContract entityReference, @Nullable EditorWriteOutcome outcome);
+
+	/**
+	 * Returns the reference builder whose changes are about to be stored. Unlike
+	 * {@link #getReferenceBuilderIfPresent()}, it refuses an editor whose last write was not committed.
+	 *
+	 * @return the reference builder, or empty when nothing has been edited
+	 */
+	@Nonnull
+	Optional<ReferenceBuilder> getReferenceBuilderForUpsert();
 
 }

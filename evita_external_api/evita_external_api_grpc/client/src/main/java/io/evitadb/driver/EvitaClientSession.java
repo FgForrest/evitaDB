@@ -41,6 +41,7 @@ import io.evitadb.api.TransactionContract.CommitBehavior;
 import io.evitadb.api.exception.*;
 import io.evitadb.api.exception.ChangeCaptureResumePositionInvalidException.Reason;
 import io.evitadb.api.file.FileForFetch;
+import io.evitadb.api.proxy.EditorWriteOutcome;
 import io.evitadb.api.proxy.ProxyFactory;
 import io.evitadb.api.proxy.SealedEntityProxy;
 import io.evitadb.api.proxy.SealedEntityProxy.Propagation;
@@ -267,6 +268,11 @@ public class EvitaClientSession implements EvitaSessionContract {
 	 * progress updates.
 	 */
 	private CommitProgressRecord commitProgress;
+
+	/**
+	 * Outcome shared with the custom contract editors that this session stored, null until the first one is stored.
+	 */
+	@Nullable private volatile EditorWriteOutcome editorWriteOutcome;
 	/**
 	 * Callback that will be called when session is closed.
 	 */
@@ -899,6 +905,10 @@ public class EvitaClientSession implements EvitaSessionContract {
 
 							@Override
 							public void onError(Throwable throwable) {
+								// an error that follows the confirmation of the commit changes nothing
+								if (!EvitaClientSession.this.commitProgress.isDone()) {
+									discardEditorWrites();
+								}
 								EvitaClientSession.this.commitProgress.completeExceptionally(
 									mapCloseFailure(throwable)
 								);
@@ -907,6 +917,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 							@Override
 							public void onCompleted() {
 								if (!EvitaClientSession.this.commitProgress.isDone()) {
+									discardEditorWrites();
 									EvitaClientSession.this.commitProgress.completeExceptionally(
 										new GenericEvitaInternalError(
 											"Server completed the commit progress stream without sending final commit versions! This should never happen and indicates a bug in the server implementation.",
@@ -932,6 +943,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 				// never be attached, the three stages would stay pending and any caller awaiting
 				// this record would sit in `CompletableFuture.join()` forever
 				if (!this.commitProgress.isDone()) {
+					discardEditorWrites();
 					this.commitProgress.completeExceptionally(ex);
 				}
 				throw ex;
@@ -953,6 +965,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 				.orTimeout(this.streamingTimeout.toMillis(), TimeUnit.MILLISECONDS)
 				.whenComplete((commitVersions, throwable) -> {
 					if (throwable != null) {
+						discardEditorWrites();
 						synthetic.completeExceptionally(throwable);
 					} else {
 						synthetic.complete(commitVersions);
@@ -1533,7 +1546,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 			return sealedEntityProxy.getEntityBuilderWithCallback(Propagation.SHALLOW)
 				.map(entityMutation -> {
 					final EntityReferenceContract entityReference = upsertEntity(entityMutation.builder());
-					entityMutation.entityUpserted(entityReference);
+					entityMutation.entityUpserted(entityReference, getEditorWriteOutcome());
 					return entityReference;
 				})
 				.orElseGet(() -> {
@@ -1562,6 +1575,28 @@ public class EvitaClientSession implements EvitaSessionContract {
 		}
 	}
 
+	/**
+	 * Returns the outcome to hand over to a custom contract editor that this session has just stored.
+	 *
+	 * @return the outcome shared by all writes of this session, or null in warm-up, where writes are never rolled back
+	 */
+	@Nullable
+	private EditorWriteOutcome getEditorWriteOutcome() {
+		if (this.editorWriteOutcome == null && this.catalogState == CatalogState.ALIVE) {
+			this.editorWriteOutcome = new EditorWriteOutcome();
+		}
+		return this.editorWriteOutcome;
+	}
+
+	/**
+	 * Tells the custom contract editors stored by this session that their changes were not confirmed as committed.
+	 */
+	private void discardEditorWrites() {
+		if (this.editorWriteOutcome != null) {
+			this.editorWriteOutcome.discard();
+		}
+	}
+
 	@Nonnull
 	@Override
 	public <S extends Serializable> List<EntityReferenceContract> upsertEntityDeeply(@Nonnull S customEntity) {
@@ -1571,12 +1606,12 @@ public class EvitaClientSession implements EvitaSessionContract {
 					sealedEntityReferenceProxy.getReferencedEntityBuildersWithCallback(Propagation.DEEP)
 						.map(entityBuilderWithCallback -> {
 							final EntityReferenceContract entityReference = upsertEntity(entityBuilderWithCallback.builder());
-							entityBuilderWithCallback.entityUpserted(entityReference);
+							entityBuilderWithCallback.entityUpserted(entityReference, getEditorWriteOutcome());
 							return entityReference;
 						}),
 					// The group upsert can initialize the reference builder and set the group on it.
 					Stream.of(sealedEntityReferenceProxy)
-						.flatMap(proxy -> proxy.getReferenceBuilderIfPresent().stream())
+						.flatMap(proxy -> proxy.getReferenceBuilderForUpsert().stream())
 						.map(it -> {
 								final EntityClassifier entityClassifier = sealedEntityReferenceProxy.getEntityClassifier();
 								final EntityUpsertMutation entityUpsertMutation = new EntityUpsertMutation(
@@ -1586,7 +1621,9 @@ public class EvitaClientSession implements EvitaSessionContract {
 									it.buildChangeSet().collect(Collectors.toList())
 								);
 								final EntityReferenceContract entityReference = this.upsertEntity(entityUpsertMutation);
-								sealedEntityReferenceProxy.notifyBuilderUpserted(entityReference);
+								sealedEntityReferenceProxy.notifyBuilderUpserted(
+									entityReference, getEditorWriteOutcome()
+								);
 								return entityReference;
 							}
 						)
@@ -1602,7 +1639,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 				)
 				.map(entityBuilderWithCallback -> {
 					final EntityReferenceContract entityReference = upsertEntity(entityBuilderWithCallback.builder());
-					entityBuilderWithCallback.entityUpserted(entityReference);
+					entityBuilderWithCallback.entityUpserted(entityReference, getEditorWriteOutcome());
 					return entityReference;
 				})
 				.toList();
@@ -2328,9 +2365,16 @@ public class EvitaClientSession implements EvitaSessionContract {
 	@Nonnull
 	public CompletableFuture<CommitVersions> closeInternally() {
 		if (isActive()) {
+			if (isDryRun() || isLocallyRollbackOnly()) {
+				// the failure may reach the client before the response of the server does
+				discardEditorWrites();
+			}
 			final CompletableFuture<CommitVersions> closeFuture = new CompletableFuture<>();
 			// join both futures together and apply termination callback
 			this.closedFuture = closeFuture.whenComplete((versions, throwable) -> {
+				if (versions == null) {
+					discardEditorWrites();
+				}
 				// Older servers need eviction for later sessions to see our changes. In warm-up, a refused
 				// change can also leave partial schemas behind even when the schema version is restored.
 				final boolean outdated = versions == null ?

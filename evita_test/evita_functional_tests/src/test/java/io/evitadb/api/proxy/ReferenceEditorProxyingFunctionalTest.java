@@ -26,6 +26,7 @@ package io.evitadb.api.proxy;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.exception.ContextMissingException;
 import io.evitadb.api.exception.ReferenceAllowsDuplicatesException;
+import io.evitadb.api.exception.RollbackException;
 import io.evitadb.api.requestResponse.data.EntityClassifier;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.api.requestResponse.data.InstanceEditor;
@@ -61,6 +62,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -833,6 +835,99 @@ class ReferenceEditorProxyingFunctionalTest {
 	@Nested
 	@DisplayName("References to multiple entities")
 	class MultipleReferencesTest {
+
+		/**
+		 * Verifies that the owner passes the failure of its transaction on to the editors of its references.
+		 *
+		 * @param evita the embedded engine
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Refuses a held reference editor after a deep owner write rolled back")
+		void shouldRefuseReferenceEditorWhenOwnerWriteRolledBack(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(PRODUCT, 901)
+					.setReference(PARAMETERS, 1, ref -> ref.setAttribute(PRIORITY, 10L)).upsertVia(session);
+			});
+			final AtomicReference<ProductParameterEditor> held = new AtomicReference<>();
+			assertThrows(RollbackException.class, () -> evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor product = openProduct(session, 901);
+				product.editParameter(1, ref -> true, link -> {
+					link.setPriority(15L);
+					held.set(link);
+				});
+				product.upsertDeeplyVia(session);
+				session.setRollbackOnly();
+			}));
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductParameterEditor link = held.get();
+				link.setPriority(20L);
+				assertEquals(20L, link.getPriority());
+				assertAll(
+					() -> assertThrows(EvitaInvalidUsageException.class, () -> session.upsertEntityDeeply(link)),
+					() -> assertThrows(EvitaInvalidUsageException.class, () -> link.upsertVia(session)),
+					() -> assertThrows(EvitaInvalidUsageException.class, link::toMutation)
+				);
+				assertEquals(10L, getReference(fetchProduct(session, 901), PARAMETERS, 1).<Long>getAttribute(PRIORITY));
+			});
+		}
+
+		/**
+		 * Verifies that an editor stored on its own keeps its changes pending, so a retry stores them.
+		 *
+		 * @param evita the embedded engine
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Replays a standalone reference editor's pending changes after rollback")
+		void shouldReplayStandaloneReferenceEditorWhenWriteRollsBack(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(PRODUCT, 902)
+					.setReference(PARAMETERS, 1, ref -> ref.setAttribute(PRIORITY, 10L)).upsertVia(session);
+			});
+			final AtomicReference<ProductParameterEditor> held = new AtomicReference<>();
+			assertThrows(RollbackException.class, () -> evita.updateCatalog(TEST_CATALOG, session -> {
+				openProduct(session, 902).editParameter(1, ref -> true, link -> {
+					link.setPriority(15L);
+					link.upsertVia(session);
+					held.set(link);
+				});
+				assertEquals(15L, getReference(fetchProduct(session, 902), PARAMETERS, 1).<Long>getAttribute(PRIORITY));
+				session.setRollbackOnly();
+			}));
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				assertEquals(10L, getReference(fetchProduct(session, 902), PARAMETERS, 1).<Long>getAttribute(PRIORITY));
+				held.get().upsertVia(session);
+				assertEquals(15L, getReference(fetchProduct(session, 902), PARAMETERS, 1).<Long>getAttribute(PRIORITY));
+			});
+		}
+
+		/**
+		 * Verifies that the builder exposes the same reference rows on both sides of the write.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Keeps the builder reference rows across an upsert with a filtered and paged fetch")
+		void shouldKeepBuilderReferencesAcrossUpsertWithFilteredPage(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(PRODUCT, 229)
+					.setReference(PARAMETERS, 1)
+					.setReference(PARAMETERS, 2)
+					.setReference(PARAMETERS, 3)
+					.upsertVia(session);
+				final ProductEditor editor = session.getEntity(
+					SealedProduct.class, 229, attributeContentAll(),
+					referenceContentWithAttributes(PARAMETERS, filterBy(entityPrimaryKeyInSet(1, 2)), page(1, 1))
+				).orElseThrow().openForWrite();
+				final SealedEntityProxy proxy = (SealedEntityProxy) editor;
+				editor.removeParameterByKey(1);
+				final Collection<ReferenceContract> before = List.copyOf(proxy.entity().getReferences(PARAMETERS));
+				editor.upsertVia(session);
+				assertEquals(before, List.copyOf(proxy.entity().getReferences(PARAMETERS)));
+			});
+		}
 
 		@Test
 		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
@@ -1712,7 +1807,7 @@ class ReferenceEditorProxyingFunctionalTest {
 	}
 
 	/** Editable reference content used by the parameter update tests. */
-	public interface ProductParameterEditor extends ProductParameter {
+	public interface ProductParameterEditor extends ProductParameter, InstanceEditor<ProductParameter> {
 
 		/**
 		 * Updates the priority on the reference.

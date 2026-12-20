@@ -115,7 +115,8 @@ are reverted and the rest of the transaction stays valid, so the client may catc
 committing. An entity write may also create a collection automatically or evolve its schema implicitly. If that schema
 change fails, the whole transaction may become rollback-only: when `isRollbackOnly()` returns `true`, closing the
 session rolls back all its changes and throws a `RollbackException` with the failure as its cause, and the client must
-retry the whole transaction in a new session. See
+retry the whole transaction in a new session.
+An editor stored in a transaction that did not commit cannot be stored again. See
 [Atomicity of individual entity mutations](../../deep-dive/transactions.md#atomicity-of-individual-entity-mutations).
 
 ## Model characteristics
@@ -789,7 +790,7 @@ in the correct order (`C`, `B`, `A`). If you call the `upsertDeeply` method on e
 the sub-entities in the correct order (`C`, `B`). You can also manually call the `upsert` method on entity `C`, then `B`
 and finally `A`. However, if you persist entity `A` without first persisting entities `B` and `C`, the reference between
 `A` and `B` will be dropped. You can still call `upsertDeeply` on entity `B`, which will keep the reference between `B`
-and `C`.
+and `C`. Deep upserts refuse cycles.
 
 </Note>
 

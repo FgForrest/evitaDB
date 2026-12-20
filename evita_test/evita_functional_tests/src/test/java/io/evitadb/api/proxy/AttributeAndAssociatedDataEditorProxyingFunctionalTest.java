@@ -25,6 +25,7 @@ package io.evitadb.api.proxy;
 
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.requestResponse.data.EntityClassifier;
+import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.InstanceEditor;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.SealedInstance;
@@ -64,6 +65,9 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.function.Consumer;
 
+import static io.evitadb.api.query.QueryConstraints.associatedDataContent;
+import static io.evitadb.api.query.QueryConstraints.attributeContent;
+import static io.evitadb.api.query.QueryConstraints.dataInLocales;
 import static io.evitadb.api.query.QueryConstraints.entityFetchAllContent;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static io.evitadb.test.TestTags.ATTRIBUTE;
@@ -72,6 +76,7 @@ import static io.evitadb.test.TestTags.PROXY;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -129,6 +134,47 @@ class AttributeAndAssociatedDataEditorProxyingFunctionalTest {
 	@Nested
 	@DisplayName("Attributes")
 	class AttributesTest {
+
+		/**
+		 * Verifies that changing a fetched attribute keeps the editor's original data and locale coverage.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(ATTRIBUTE_EDITOR_DATA_SET)
+		@DisplayName("Retains attribute, associated data, locale and reference availability after upsert")
+		void shouldKeepDataAndLocaleCoverageWhenUpserting(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(PRODUCT, 403)
+					.setAttribute(CODE, "before")
+					.setAttribute(MARKETS, new String[]{"de"})
+					.setAttribute(NAME, Locale.ENGLISH, "Name")
+					.setAttribute(NAME, Locale.GERMAN, "Titel")
+					.setAssociatedData(NOTE, "note")
+					.setAssociatedData(WARRANTY, Locale.ENGLISH, "warranty")
+					.setReference(BRAND, 1)
+					.upsertVia(session);
+				final ProductEditor editor = session.getEntity(
+					SealedProduct.class, 403, attributeContent(CODE, NAME),
+					associatedDataContent(NOTE), dataInLocales(Locale.ENGLISH)
+				).orElseThrow().openForWrite();
+
+				editor.setCode("after");
+				editor.upsertVia(session);
+
+				final EntityContract view = ((SealedEntityProxy) editor).entity();
+				assertEquals("after", view.getAttribute(CODE));
+				assertEquals("note", view.getAssociatedData(NOTE));
+				assertEquals(Set.of(Locale.ENGLISH), view.getLocales());
+				assertFalse(view.attributeAvailable(MARKETS));
+				assertFalse(view.attributeAvailable(NAME, Locale.GERMAN));
+				assertFalse(view.associatedDataAvailable(WARRANTY, Locale.ENGLISH));
+				assertFalse(view.referencesAvailable(BRAND));
+				final SealedEntity stored = session.getEntity(PRODUCT, 403, entityFetchAllContent()).orElseThrow();
+				assertEquals("Titel", stored.getAttribute(NAME, Locale.GERMAN));
+				assertEquals("warranty", stored.getAssociatedData(WARRANTY, Locale.ENGLISH));
+			});
+		}
 
 		@Test
 		@UseDataSet(ATTRIBUTE_EDITOR_DATA_SET)
