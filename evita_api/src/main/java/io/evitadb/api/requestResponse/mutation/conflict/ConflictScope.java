@@ -49,7 +49,7 @@ public enum ConflictScope {
 	CATALOG,
 
 	/**
-	 * Whole entity-collection scope — {@link CollectionConflictKey}.
+	 * Collection scope for {@link CollectionConflictKey} and {@link CollectionNameVariantConflictKey}.
 	 */
 	COLLECTION,
 

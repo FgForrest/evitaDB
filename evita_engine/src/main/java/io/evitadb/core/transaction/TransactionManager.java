@@ -1320,7 +1320,7 @@ public class TransactionManager implements Closeable {
 						processedCatalogVersion, livingCatalogVersion
 					);
 				}
-				// The isolated WAL supplies the catalog policy when a mutation emits only schema claims or no key.
+				// Under CATALOG, add a fallback only for a mutation with no keys or just cardinality claims.
 				if (!policyKeyCollected && catalogFallback != null) {
 					examineConflictKey(
 						catalogFallback, incomingScope, theLivingCatalog, aggregates,

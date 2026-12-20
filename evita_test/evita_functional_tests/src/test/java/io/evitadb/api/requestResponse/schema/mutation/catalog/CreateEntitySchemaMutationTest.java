@@ -25,6 +25,7 @@ package io.evitadb.api.requestResponse.schema.mutation.catalog;
 
 import io.evitadb.api.requestResponse.cdc.Operation;
 import io.evitadb.api.requestResponse.mutation.conflict.CollectionConflictKey;
+import io.evitadb.api.requestResponse.mutation.conflict.CollectionNameVariantConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContext;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
@@ -34,6 +35,7 @@ import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchemaProvider;
 import io.evitadb.api.requestResponse.schema.mutation.CatalogSchemaMutation.CatalogSchemaWithImpactOnEntitySchemas;
 import io.evitadb.exception.InvalidClassifierFormatException;
+import io.evitadb.utils.NamingConvention;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -153,15 +155,24 @@ class CreateEntitySchemaMutationTest {
 		}
 
 		@Test
-		@DisplayName("should return collection conflict key")
-		void shouldReturnCollectionConflictKey() {
+		@DisplayName("A creation reserves its collection and naming variants")
+		void shouldReserveCollectionAndNamingVariants() {
 			final CreateEntitySchemaMutation mutation = new CreateEntitySchemaMutation("product");
 			final List<ConflictKey> keys = new ConflictGenerationContext(new ConflictResolution(ConflictPolicy.NONE)).withEntityType(
 				"product", null,
 				ctx -> mutation.collectConflictKeys(ctx).toList()
 			);
-			assertEquals(1, keys.size());
-			assertInstanceOf(CollectionConflictKey.class, keys.getFirst());
+			assertEquals(
+				List.of(
+					new CollectionConflictKey("product"),
+					new CollectionNameVariantConflictKey(NamingConvention.CAMEL_CASE, "product"),
+					new CollectionNameVariantConflictKey(NamingConvention.PASCAL_CASE, "Product"),
+					new CollectionNameVariantConflictKey(NamingConvention.SNAKE_CASE, "product"),
+					new CollectionNameVariantConflictKey(NamingConvention.UPPER_SNAKE_CASE, "PRODUCT"),
+					new CollectionNameVariantConflictKey(NamingConvention.KEBAB_CASE, "product")
+				),
+				keys
+			);
 		}
 
 		@Test

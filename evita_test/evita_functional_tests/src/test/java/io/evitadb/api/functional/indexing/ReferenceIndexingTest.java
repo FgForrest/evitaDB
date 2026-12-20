@@ -1424,11 +1424,14 @@ class ReferenceIndexingTest implements EvitaTestSupport, IndexingTestSupport {
 				int primaryKey,
 				@Nonnull LocalMutation<?, ?> mutation
 			) {
-				return new EntityUpsertMutation(type, primaryKey, EntityExistence.MUST_EXIST, mutation)
-					.collectConflictKeys(context)
-					.filter(ReferenceCardinalityConflictKey.class::isInstance)
-					.map(ReferenceCardinalityConflictKey.class::cast)
-					.collect(Collectors.toSet());
+				return context.withCatalogName(
+					TEST_CATALOG,
+					catalogContext -> new EntityUpsertMutation(type, primaryKey, EntityExistence.MUST_EXIST, mutation)
+						.collectConflictKeys(catalogContext)
+						.filter(ReferenceCardinalityConflictKey.class::isInstance)
+						.map(ReferenceCardinalityConflictKey.class::cast)
+						.collect(Collectors.toSet())
+				);
 			}
 
 			/**

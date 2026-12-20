@@ -201,7 +201,7 @@ public class DefaultIsolatedWalService implements IsolatedWalPersistenceService 
 					this.conflictKeys.add(key);
 					policyKeyCollected |= !(key instanceof ReferenceCardinalityConflictKey);
 				}
-				// Schema constraint keys are independent of the catalog policy fallback.
+				// Under CATALOG, add a fallback only for a mutation with no keys or just cardinality claims.
 				if (!policyKeyCollected && effectiveCatalogPolicy() == ConflictPolicy.CATALOG) {
 					this.conflictKeys.add(new CatalogConflictKey(this.catalogName));
 				}
