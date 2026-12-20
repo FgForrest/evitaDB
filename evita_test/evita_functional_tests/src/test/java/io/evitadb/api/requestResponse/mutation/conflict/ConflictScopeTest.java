@@ -78,7 +78,7 @@ class ConflictScopeTest {
 			new ReferenceConflictKey("Product", 1, "category", 100).conflictScope()
 		);
 		assertEquals(
-			ConflictScope.REFERENCE_CARDINALITY,
+			ConflictScope.REFERENCE,
 			new ReferenceCardinalityConflictKey("Product", 1, "category").conflictScope()
 		);
 		assertEquals(

@@ -45,7 +45,7 @@ public record ReferenceCardinalityConflictKey(
 	@Override
 	@Nonnull
 	public ConflictScope conflictScope() {
-		return ConflictScope.REFERENCE_CARDINALITY;
+		return ConflictScope.REFERENCE;
 	}
 
 	/**

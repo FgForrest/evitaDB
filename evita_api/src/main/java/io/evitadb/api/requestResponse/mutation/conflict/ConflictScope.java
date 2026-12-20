@@ -89,7 +89,8 @@ public enum ConflictScope {
 	HIERARCHY,
 
 	/**
-	 * Single entity reference — {@link ReferenceConflictKey}.
+	 * A single link ({@link ReferenceConflictKey}) or the upper limit on the number of links
+	 * for a named reference ({@link ReferenceCardinalityConflictKey}).
 	 */
 	REFERENCE,
 
@@ -97,11 +98,6 @@ public enum ConflictScope {
 	 * Single entity reference attribute — {@link ReferenceAttributeConflictKey} /
 	 * {@link ReferenceAttributeDeltaConflictKey}.
 	 */
-	REFERENCE_ATTRIBUTE,
-
-	/**
-	 * Upper cardinality limit of a reference with a counterpart — {@link ReferenceCardinalityConflictKey}.
-	 */
-	REFERENCE_CARDINALITY
+	REFERENCE_ATTRIBUTE
 
 }

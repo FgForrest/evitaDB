@@ -115,8 +115,8 @@ class TransactionConflictEventTest {
 	 * Checks the scope label emitted even when the policy disables ordinary conflict detection.
 	 */
 	@Test
-	@DisplayName("Exports reference cardinality conflicts under the NONE policy")
-	void shouldExportReferenceCardinalityScopeWhenPolicyIsNone() {
+	@DisplayName("Reports cardinality conflicts as REFERENCE even under the NONE policy")
+	void shouldReportCardinalityConflictAsReferenceWhenPolicyIsNone() {
 		final ConflictingCatalogMutationException conflict = new ConflictingCatalogMutationException(
 			"testCatalog",
 			new ReferenceCardinalityConflictKey("Product", 42, "brand"),
@@ -126,7 +126,7 @@ class TransactionConflictEventTest {
 		);
 
 		final TransactionConflictEvent event = new TransactionConflictEvent("testCatalog", conflict);
-		assertEquals("REFERENCE_CARDINALITY", event.getConflictScope());
+		assertEquals("REFERENCE", event.getConflictScope());
 		assertEquals("NONE", event.getConflictPolicy());
 	}
 
