@@ -33,12 +33,11 @@ import io.evitadb.api.proxy.SealedEntityReferenceProxy;
 import io.evitadb.api.proxy.impl.ReferencedObjectType;
 import io.evitadb.api.proxy.impl.SealedEntityProxyState;
 import io.evitadb.api.proxy.impl.SealedEntityProxyState.ProxyInput;
-import io.evitadb.api.proxy.impl.SealedEntityReferenceProxyState;
+import io.evitadb.api.proxy.impl.reference.ReferenceAttributePredicate;
 import io.evitadb.api.requestResponse.data.EntityClassifier;
 import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
-import io.evitadb.api.requestResponse.data.ReferenceEditor;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.annotation.AttributeRef;
 import io.evitadb.api.requestResponse.data.annotation.CreateWhenMissing;
@@ -57,12 +56,10 @@ import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.ClassUtils;
 import io.evitadb.utils.CollectionUtils;
-import io.evitadb.utils.Functions;
 import io.evitadb.utils.NumberUtils;
 import io.evitadb.utils.ReflectionLookup;
 import one.edee.oss.proxycian.CurriedMethodContextInvocationHandler;
 import one.edee.oss.proxycian.DirectMethodClassification;
-import one.edee.oss.proxycian.trait.ProxyStateAccessor;
 import one.edee.oss.proxycian.utils.GenericsUtils;
 import one.edee.oss.proxycian.utils.GenericsUtils.GenericBundle;
 
@@ -73,7 +70,6 @@ import java.lang.reflect.Array;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
@@ -82,12 +78,11 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.BiConsumer;
-import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
+import static io.evitadb.api.proxy.impl.reference.ReferenceAttributePredicate.combinePredicates;
 import static io.evitadb.api.proxy.impl.entityBuilder.EntityBuilderAdvice.editorMutation;
 import static io.evitadb.api.proxy.impl.entity.GetReferenceMethodClassifier.getReferenceSchema;
 import static io.evitadb.dataType.EvitaDataTypes.toWrappedForm;
@@ -260,10 +255,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		final ResolvedParameter firstParameter;
 		if (method.getParameterCount() > 0) {
 			if (Collection.class.isAssignableFrom(method.getParameterTypes()[0])) {
-				final List<GenericBundle> genericType = GenericsUtils.getGenericType(
-					proxyClass, method.getGenericParameterTypes()[0]);
-				firstParameter = new ResolvedParameter(
-					method.getParameterTypes()[0], genericType.get(0).getResolvedType());
+				firstParameter = ResolvedParameter.generic(method.getParameters()[0], proxyClass);
 			} else if (method.getParameterTypes()[0].isArray()) {
 				firstParameter = new ResolvedParameter(
 					method.getParameterTypes()[0], method.getParameterTypes()[0].getComponentType());
@@ -463,7 +455,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull ProxyInput proxyInput,
 		@Nonnull Object[] args,
 		@Nonnull SealedEntityProxyState theState,
-		@Nullable ConstantPredicate constantPredicate
+		@Nullable ReferenceAttributePredicate constantPredicate
 	) {
 		final String referenceName = referenceSchema.getName();
 		final int referencedId = requireReferencedId(args, referenceIdLocation, referenceName);
@@ -521,36 +513,6 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	}
 
 	/**
-	 * Combines a given constant bi-predicate and a predicate into a single predicate.
-	 * The combined predicate is constructed based on the provided inputs.
-	 *
-	 * @param predicate         an additional predicate to be combined with the constant bi-predicate; can be null
-	 * @param constantPredicate a bi-predicate that performs a comparison between a constant argument and an input value; can be null
-	 * @param args              an array of arguments, one of which is used by the constant bi-predicate
-	 * @return a combined predicate that applies the logic of the constant bi-predicate and the input predicate
-	 */
-	@Nonnull
-	private static Predicate<Object> combinePredicates(
-		@Nullable Predicate<Object> predicate,
-		@Nullable ConstantPredicate constantPredicate,
-		@Nonnull Object[] args
-	) {
-		if (predicate == null) {
-			if (constantPredicate == null) {
-				return Functions.alwaysTrue();
-			} else {
-				return ref -> constantPredicate.test(args, ref);
-			}
-		} else {
-			if (constantPredicate == null) {
-				return predicate;
-			} else {
-				return ref -> constantPredicate.test(args, ref) && predicate.test(ref);
-			}
-		}
-	}
-
-	/**
 	 * Create a new proxy object representing a referenced external entity, using the provided reference schema,
 	 * expected type, reference ID location, consumer location, method arguments, and proxy state.
 	 *
@@ -568,7 +530,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		@Nullable Class<?> predicateType,
 		int consumerLocation,
 		@Nullable Class<?> expectedType,
-		@Nullable ConstantPredicate constantPredicate,
+		@Nullable ReferenceAttributePredicate constantPredicate,
 		@Nonnull ProxyInput proxyInput,
 		@Nonnull Object[] args,
 		@Nonnull SealedEntityProxyState theState
@@ -1063,7 +1025,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		int referencedIdIndex,
 		int predicateIndex,
 		@Nullable Class<?> predicateType,
-		@Nullable ConstantPredicate constantPredicate,
+		@Nullable ReferenceAttributePredicate constantPredicate,
 		@Nullable RemovalTarget targetArgument
 	) {
 		final Class<?> returnType = resolvedParameter.resolvedType();
@@ -1261,7 +1223,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		int referencedIdIndex,
 		int predicateIndex,
 		@Nullable Class<?> predicateType,
-		@Nullable ConstantPredicate constantPredicate,
+		@Nullable ReferenceAttributePredicate constantPredicate,
 		@Nullable RemovalTarget targetArgument
 	) {
 		return (proxy, theMethod, args, theState, invokeSuper) -> {
@@ -1337,7 +1299,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		int referencedIdIndex,
 		int predicateIndex,
 		@Nullable Class<?> predicateType,
-		@Nullable ConstantPredicate constantPredicate,
+		@Nullable ReferenceAttributePredicate constantPredicate,
 		@Nullable RemovalTarget targetArgument
 	) {
 		return (proxy, theMethod, args, theState, invokeSuper) -> {
@@ -1782,7 +1744,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		@Nullable Class<?> predicateType,
 		int consumerIndex,
 		@Nonnull Class<?> expectedType,
-		@Nullable ConstantPredicate constantPredicate,
+		@Nullable ReferenceAttributePredicate constantPredicate,
 		@Nonnull ProxyInput proxyInput
 	) {
 		return editorMutation(returnType.equals(proxyState.getProxyClass()), (args, state) ->
@@ -1816,7 +1778,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		@Nullable Class<?> predicateType,
 		int consumerIndex,
 		@Nullable Class<?> expectedType,
-		@Nullable ConstantPredicate constantPredicate,
+		@Nullable ReferenceAttributePredicate constantPredicate,
 		@Nonnull ProxyInput proxyInput
 	) {
 		return editorMutation(returnType.equals(proxyState.getProxyClass()), (args, state) ->
@@ -2058,7 +2020,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		Optional<ResolvedParameter> referencedType = empty();
 		OptionalInt predicateIndex = OptionalInt.empty();
 		Optional<ResolvedParameter> predicate = empty();
-		Optional<ConstantPredicate> constantPredicate = empty();
+		ReferenceAttributePredicate constantPredicate = null;
 		ProxyInput proxyInput;
 		if (method.getAnnotation(CreateWhenMissing.class) != null) {
 			proxyInput = ProxyInput.EXISTING_REFERENCE_BUILDER;
@@ -2067,34 +2029,17 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		} else {
 			proxyInput = ProxyInput.READ_ONLY_REFERENCE;
 		}
-		for (int i = 0; i < method.getParameterCount(); i++) {
-			final int parameterIndex = i;
-			final Class<?> parameterType = method.getParameterTypes()[i];
-			final Optional<AttributeRef> attributeRef = Arrays
-				.stream(method.getParameterAnnotations()[i])
-				.filter(AttributeRef.class::isInstance)
-				.map(AttributeRef.class::cast)
-				.findFirst();
-			final Parameter parameter = method.getParameters()[i];
-			final String argumentName = attributeRef
-				.map(AttributeRef::value)
-				.orElseGet(parameter::getName);
-
-			// `@AttributeRef` takes precedence over the int-convertible referenced-id classification:
-			// an `@AttributeRef` parameter of an int-convertible type is a representative/filter
-			// attribute predicate, not the referenced primary key (see #1241).
-			if (NumberUtils.isIntConvertibleNumber(parameterType) && attributeRef.isEmpty()) {
+		final Parameter[] parameters = method.getParameters();
+		for (int i = 0; i < parameters.length; i++) {
+			final Parameter parameter = parameters[i];
+			final Class<?> parameterType = parameter.getType();
+			final AttributeRef attributeRef = parameter.getAnnotation(AttributeRef.class);
+			// A numeric attribute selector is not a target primary key.
+			if (NumberUtils.isIntConvertibleNumber(parameterType) && attributeRef == null) {
 				referencedIdIndex = OptionalInt.of(i);
 			} else if (Consumer.class.isAssignableFrom(parameterType)) {
 				consumerIndex = OptionalInt.of(i);
-				final List<GenericBundle> genericType = GenericsUtils.getGenericType(
-					proxyState.getProxyClass(), method.getGenericParameterTypes()[i]);
-				referencedType = of(
-					new ResolvedParameter(
-						method.getParameterTypes()[i],
-						genericType.get(0).getResolvedType()
-					)
-				);
+				referencedType = of(ResolvedParameter.generic(parameter, proxyState.getProxyClass()));
 				if (parameter.getAnnotation(CreateWhenMissing.class) != null) {
 					Assert.isTrue(
 						proxyInput == ProxyInput.READ_ONLY_REFERENCE || proxyInput == ProxyInput.EXISTING_REFERENCE_BUILDER,
@@ -2109,110 +2054,18 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 					proxyInput = ProxyInput.INITIAL_REFERENCE_BUILDER;
 				}
 			} else if (Predicate.class.isAssignableFrom(parameterType)) {
-				final List<GenericBundle> genericType = GenericsUtils.getGenericType(
-					proxyState.getProxyClass(), method.getGenericParameterTypes()[i]);
 				predicateIndex = OptionalInt.of(i);
-				predicate = of(
-					new ResolvedParameter(
-						method.getParameterTypes()[i],
-						genericType.get(0).getResolvedType()
-					)
+				predicate = of(ResolvedParameter.generic(parameter, proxyState.getProxyClass()));
+			} else if (attributeRef != null) {
+				constantPredicate = ReferenceAttributePredicate.append(
+					method, i, attributeRef.value(), parameterType, false, constantPredicate
 				);
-			} else if (attributeRef.isPresent()) {
-				final ConstantPredicate argumentPredicate;
-				if (EvitaDataTypes.isSupportedType(parameterType)) {
-					argumentPredicate = new ConstantPredicate(
-						(args, reference) -> {
-							if (reference instanceof ProxyStateAccessor psa && psa.getProxyState() instanceof SealedEntityReferenceProxyState serps) {
-								return Objects.equals(
-									args[parameterIndex], serps.getReference().getAttribute(argumentName));
-							} else if (reference instanceof ReferenceContract rc) {
-								return Objects.equals(args[parameterIndex], rc.getAttribute(argumentName));
-							} else {
-								throw new EvitaInvalidUsageException(
-									"Unsupported argument type in automatic reference attribute predicate implementation! " +
-										"Supported are only `SealedEntityReferenceProxy` and `ReferenceContract`. " +
-										"Offending method: " + method
-								);
-							}
-						},
-						(args, reference) -> {
-							if (reference instanceof ProxyStateAccessor psa && psa.getProxyState() instanceof SealedEntityReferenceProxyState serps) {
-								serps.getReferenceBuilder().setAttribute(
-									argumentName, (Serializable) args[parameterIndex]);
-							} else if (reference instanceof ReferenceEditor rc) {
-								//noinspection unchecked
-								rc.setAttribute(argumentName, (Serializable) args[parameterIndex]);
-							} else {
-								throw new EvitaInvalidUsageException(
-									"Unsupported argument type in automatic reference attribute predicate implementation! " +
-										"Supported are only `SealedEntityReferenceProxy` and `ReferenceContract`. " +
-										"Offending method: " + method
-								);
-							}
-						}
-					);
-				} else if (parameterType.isEnum()) {
-					argumentPredicate = new ConstantPredicate(
-						(args, reference) -> {
-							if (reference instanceof ProxyStateAccessor psa && psa.getProxyState() instanceof SealedEntityReferenceProxyState serps) {
-								return Objects.equals(
-									((Enum<?>) args[parameterIndex]).name(),
-									serps.getReference().getAttribute(argumentName)
-								);
-							} else if (reference instanceof ReferenceContract rc) {
-								return Objects.equals(
-									((Enum<?>) args[parameterIndex]).name(), rc.getAttribute(argumentName));
-							} else {
-								throw new EvitaInvalidUsageException(
-									"Unsupported argument type in automatic reference attribute predicate implementation! " +
-										"Supported are only `SealedEntityReferenceProxy` and `ReferenceContract`. " +
-										"Offending method: " + method
-								);
-							}
-						},
-						(args, reference) -> {
-							if (reference instanceof ProxyStateAccessor psa && psa.getProxyState() instanceof SealedEntityReferenceProxyState serps) {
-								serps.getReferenceBuilder().setAttribute(
-									argumentName, ((Enum<?>) args[parameterIndex]).name());
-							} else if (reference instanceof ReferenceEditor rc) {
-								//noinspection unchecked
-								rc.setAttribute(argumentName, ((Enum<?>) args[parameterIndex]).name());
-							} else {
-								throw new EvitaInvalidUsageException(
-									"Unsupported argument type in automatic reference attribute predicate implementation! " +
-										"Supported are only `SealedEntityReferenceProxy` and `ReferenceContract`. " +
-										"Offending method: " + method
-								);
-							}
-						}
-					);
-				} else {
-					throw new EvitaInvalidUsageException(
-						"Attribute reference can only be of supported attribute types! " +
-							"Supported are primitive types, their arrays and enums. " +
-							"Offending method: " + method
-					);
-				}
-				//noinspection OptionalIsPresent
-				if (constantPredicate.isEmpty()) {
-					constantPredicate = of(argumentPredicate);
-				} else {
-					constantPredicate = of(constantPredicate.get().and(argumentPredicate));
-				}
 			} else if (Collection.class.isAssignableFrom(parameterType)) {
-				final List<GenericBundle> genericType = GenericsUtils.getGenericType(
-					proxyState.getProxyClass(), method.getGenericParameterTypes()[i]);
-				referencedType = of(
-					new ResolvedParameter(
-						method.getParameterTypes()[i],
-						genericType.get(0).getResolvedType()
-					)
-				);
+				referencedType = of(ResolvedParameter.generic(parameter, proxyState.getProxyClass()));
 			} else if (parameterType.isArray()) {
 				referencedType = of(
 					new ResolvedParameter(
-						method.getParameterTypes()[i],
+						parameterType,
 						parameterType.getComponentType()
 					)
 				);
@@ -2234,7 +2087,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 			referencedType,
 			predicateIndex,
 			predicate,
-			constantPredicate,
+			ofNullable(constantPredicate),
 			returnType,
 			entityRecognizedIn,
 			proxyInput
@@ -2503,7 +2356,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull Optional<ResolvedParameter> referencedType,
 		@Nonnull OptionalInt predicateIndex,
 		@Nonnull Optional<ResolvedParameter> predicateType,
-		@Nonnull Optional<ConstantPredicate> constantPredicate,
+		@Nonnull Optional<ReferenceAttributePredicate> constantPredicate,
 		@Nonnull Class<?> returnType,
 		@Nonnull Optional<RecognizedContext> entityRecognizedIn,
 		@Nonnull ProxyInput proxyInput
@@ -2521,6 +2374,18 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull Class<?> mainType,
 		@Nonnull Class<?> resolvedType
 	) {
+		/**
+		 * @param parameter consumer, predicate or collection parameter
+		 * @param proxyClass contract resolving type variables inherited from a parent
+		 * @return the declared container and its first type argument
+		 */
+		@Nonnull
+		public static ResolvedParameter generic(@Nonnull Parameter parameter, @Nonnull Class<?> proxyClass) {
+			final List<GenericBundle> types = GenericsUtils.getGenericType(
+				proxyClass, parameter.getParameterizedType()
+			);
+			return new ResolvedParameter(parameter.getType(), types.get(0).getResolvedType());
+		}
 	}
 
 	/**
@@ -2539,110 +2404,4 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	) {
 
 	}
-
-	/**
-	 * Composite predicate with an optional side-effect for reference creation.
-	 *
-	 * This helper is used while classifying and executing reference-setting methods. It evaluates a
-	 * predicate against the original method arguments and a tested object (for example a
-	 * ReferenceEditor or an EntityBuilder). It can be chained with another ConstantPredicate and also
-	 * carries a side-effect that is executed when a new object is created as a result of the method
-	 * call. The evaluation short-circuits: if the first predicate fails, the rest of the chain is not
-	 * evaluated.
-	 */
-	private static class ConstantPredicate implements BiPredicate<Object[], Object> {
-		/**
-		 * Head predicate evaluated first against the provided arguments and tested object.
-		 */
-		private final BiPredicate<Object[], Object> first;
-		/**
-		 * Optional chained predicate evaluated only when {@link #first} succeeds. May be {@code null}.
-		 */
-		private final ConstantPredicate other;
-		/**
-		 * Side-effect executed when a new object is created; invoked for each predicate in the chain.
-		 */
-		private final BiConsumer<Object[], Object> onCreate;
-
-		/**
-		 * Creates a ConstantPredicate with a single predicate and a creation side-effect.
-		 *
-		 * @param first predicate evaluated against the original method arguments and the tested object
-		 * @param onCreate side-effect invoked when a new object is created
-		 */
-		public ConstantPredicate(@Nonnull BiPredicate<Object[], Object> first, @Nonnull BiConsumer<Object[], Object> onCreate) {
-			this.first = first;
-			this.other = null;
-			this.onCreate = onCreate;
-		}
-
-		/**
-		 * Creates a ConstantPredicate that chains another ConstantPredicate to be evaluated afterwards.
-		 *
-		 * @param first predicate evaluated against the original method arguments and the tested object
-		 * @param onCreate side-effect invoked when a new object is created
-		 * @param other the next predicate to be evaluated if {@code first} succeeds
-		 */
-		public ConstantPredicate(
-			@Nonnull BiPredicate<Object[], Object> first,
-			@Nonnull BiConsumer<Object[], Object> onCreate,
-			@Nonnull ConstantPredicate other
-		) {
-			this.first = first;
-			this.other = other;
-			this.onCreate = onCreate;
-		}
-
-		/**
-		 * Evaluates this predicate chain.
-		 *
-		 * First evaluates {@link #first}. If it is {@code true} and a chained predicate exists, the
-		 * evaluation continues with the chained predicate; otherwise the result of {@code first} is
-		 * returned.
-		 *
-		 * @param args original method arguments used to compute the predicate
-		 * @param tested object being tested (e.g., a ReferenceEditor or EntityBuilder)
-		 * @return {@code true} if all predicates in the chain pass, otherwise {@code false}
-		 */
-		@Override
-		public boolean test(Object[] args, Object tested) {
-			if (this.first.test(args, tested)) {
-				if (this.other != null) {
-					return this.other.test(args, tested);
-				} else {
-					return true;
-				}
-			} else {
-				return false;
-			}
-		}
-
-		/**
-		 * Executes the creation side-effect for this predicate and any chained predicates.
-		 *
-		 * @param args original method arguments available during creation
-		 * @param created the object that has been created
-		 */
-		public void onCreate(@Nonnull Object[] args, @Nonnull Object created) {
-			this.onCreate.accept(args, created);
-			if (this.other != null) {
-				this.other.onCreate(args, created);
-			}
-		}
-
-		/**
-		 * Returns a new ConstantPredicate that represents logical AND with the provided predicate.
-		 *
-		 * The current instance remains unchanged; the returned instance evaluates {@link #first}, and if
-		 * it succeeds, delegates to the provided {@code other} predicate.
-		 *
-		 * @param other the predicate to chain after this one
-		 * @return new combined ConstantPredicate
-		 */
-		@Nonnull
-		public ConstantPredicate and(@Nonnull ConstantPredicate other) {
-			return new ConstantPredicate(this.first, this.onCreate, other);
-		}
-	}
-
 }

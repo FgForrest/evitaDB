@@ -837,6 +837,21 @@ class ReferenceEditorProxyingFunctionalTest {
 	@Nested
 	@DisplayName("References to multiple entities")
 	class MultipleReferencesTest {
+		/**
+		 * @param evita embedded engine with the reference editor dataset
+		 */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("A numeric attribute selector filters links independently of their target keys")
+		void shouldFilterByNumericReferenceAttribute(@Nonnull Evita evita) {
+			editProductWithParameters(evita, 930, (session, product) -> {
+				assertEquals(List.of(2), product.getParameterIdsByPriority(20L));
+				assertTrue(product.getParameterIdsByPriority(2L).isEmpty());
+				assertEquals(1, product.getParameterByPriority(10L).getParameter());
+				assertNull(product.getParameterByPriority(1L));
+			});
+		}
+
 
 		/**
 		 * Verifies that the owner passes the failure of its transaction on to the editors of its references.
@@ -2105,6 +2120,22 @@ class ReferenceEditorProxyingFunctionalTest {
 	 */
 	@EntityRef(PRODUCT)
 	public interface Product extends EntityClassifier {
+		/**
+		 * @param priority priority on the link
+		 * @return matching target keys in reference order
+		 */
+		@ReferenceRef(PARAMETERS)
+		@Nonnull
+		List<Integer> getParameterIdsByPriority(@AttributeRef(PRIORITY) long priority);
+
+		/**
+		 * @param priority priority on the link
+		 * @return the matching link or null when absent
+		 */
+		@ReferenceRef(PARAMETERS)
+		@Nullable
+		ProductParameter getParameterByPriority(@AttributeRef(PRIORITY) long priority);
+
 
 		/**
 		 * Returns the brand of the product.
