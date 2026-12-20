@@ -130,6 +130,40 @@ class FailedRequestRollbackTest {
 	@DisplayName("REST catalog requests")
 	class RestRequests {
 		/**
+		 * Verifies that a rejected commit reaches the client before a success response is sent.
+		 *
+		 * @param evita engine used to verify the stored schema
+		 * @param tester HTTP client for the REST schema endpoint
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("Rejects a REST schema update when the commit fails")
+		void shouldRejectSchemaUpdateWhenCommitFails(@Nonnull Evita evita, @Nonnull RestTester tester) {
+			// An existing type can be serialized. Commit validation rejects declaring it as unmanaged.
+			tester.test(TEST_CATALOG)
+				.urlPathSuffix("/trademark/schema")
+				.httpMethod(Request.METHOD_PUT)
+				.requestBody("""
+					{"mutations": [{
+						"createReferenceSchemaMutation": {
+							"name": "externalProduct",
+							"referencedEntityType": "product",
+							"referencedEntityTypeManaged": false,
+							"referencedGroupTypeManaged": false,
+							"indexedInScopes": [{"scope": "LIVE", "indexType": "FOR_FILTERING"}]
+						}
+					}]}
+					""")
+				.executeAndThen(400)
+				.body("message", containsString("Transaction changes have been rolled back"));
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				assertTrue(
+					session.getEntitySchemaOrThrowException(ENTITY_TRADEMARK).getReference("externalProduct").isEmpty()
+				);
+			});
+		}
+
+		/**
 		 * Verifies that an upsert is rolled back when serializing its updated entity fails.
 		 *
 		 * @param evita engine used to read the committed label
