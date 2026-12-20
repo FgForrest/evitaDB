@@ -23,11 +23,14 @@
 
 package io.evitadb.driver;
 
+import io.evitadb.api.CommitProgress;
 import io.evitadb.api.EvitaContract;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.SessionTraits;
 import io.evitadb.api.SessionTraits.SessionFlags;
 import io.evitadb.api.TransactionContract.CommitBehavior;
+import io.evitadb.api.exception.ReadOnlyException;
+import io.evitadb.api.exception.RollbackException;
 import io.evitadb.api.exception.TemporalDataNotAvailableException;
 import io.evitadb.api.query.require.EntityContentRequire;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCapture;
@@ -52,11 +55,14 @@ import io.evitadb.api.requestResponse.data.mutation.EntityUpsertMutation;
 import io.evitadb.api.requestResponse.data.mutation.attribute.UpsertAttributeMutation;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
 import io.evitadb.api.requestResponse.schema.Cardinality;
+import io.evitadb.api.requestResponse.schema.CatalogSchemaEditor.CatalogSchemaBuilder;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaEditor;
 import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaEditor;
 import io.evitadb.api.requestResponse.schema.SealedCatalogSchema;
 import io.evitadb.api.requestResponse.schema.SealedEntitySchema;
+import io.evitadb.api.requestResponse.schema.mutation.attribute.ModifyAttributeSchemaNameMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyCatalogSchemaDescriptionMutation;
+import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
 import io.evitadb.api.requestResponse.system.MaterializedVersionBlock;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.externalApi.grpc.GrpcProvider;
@@ -82,11 +88,14 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import static io.evitadb.api.query.QueryConstraints.attributeContentAll;
@@ -102,10 +111,14 @@ import static io.evitadb.test.TestTags.PROXY;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.TestTags.SESSION;
 import static io.evitadb.test.TestTags.TRANSACTION;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -548,6 +561,7 @@ class EvitaClientEmbeddedParityTest implements EvitaTestSupport {
 						session -> {
 							session.applyMutation(creation);
 							assertThrows(EvitaInvalidUsageException.class, () -> session.applyMutation(creation));
+							assertFalse(session.isRollbackOnly());
 							session.applyMutation(new EntityRemoveMutation(ENTITY_PARAMETER, 1));
 						}
 					);
@@ -630,6 +644,130 @@ class EvitaClientEmbeddedParityTest implements EvitaTestSupport {
 		}
 
 		/**
+		 * A failed close awaited by the updater remains the failure of the update.
+		 *
+		 * @param returnsValue whether the updater has a result
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to it
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(DATA_SET)
+		@DisplayName("An update reports the rollback when the updater awaits its own close")
+		void shouldReportRollbackWhenUpdaterAwaitsOwnClose(
+			boolean returnsValue, @Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient
+		) {
+			assertSameBehaviour(evitaServer, evitaClient, (evita, catalogName) -> {
+				final Function<EvitaSessionContract, Void> updater = session -> {
+					session.createNewEntity(ENTITY_PARAMETER, 2).upsertVia(session);
+					session.setRollbackOnly();
+					session.closeNow(CommitBehavior.WAIT_FOR_CHANGES_VISIBLE).toCompletableFuture().join();
+					return null;
+				};
+				assertThrows(RollbackException.class, () -> {
+					if (returnsValue) {
+						evita.updateCatalog(catalogName, updater);
+					} else {
+						evita.updateCatalog(catalogName, (Consumer<EvitaSessionContract>) updater::apply);
+					}
+				});
+				assertFalse(isStored(evita, catalogName, ENTITY_PARAMETER, 2));
+			});
+		}
+
+		/**
+		 * Implicit close is quiet for a dry run even after a successful write.
+		 *
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to it
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("Closing a dry-run session quietly discards its changes")
+		void shouldQuietlyCloseWhenSessionIsDryRun(@Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient) {
+			assertSameBehaviour(evitaServer, evitaClient, (evita, catalogName) -> {
+				assertDoesNotThrow(() -> {
+					try (final EvitaSessionContract session = evita.createSession(
+						new SessionTraits(catalogName, SessionFlags.READ_WRITE, SessionFlags.DRY_RUN)
+					)) {
+						session.createNewEntity(ENTITY_PARAMETER, 2).upsertVia(session);
+					}
+				});
+				assertFalse(isStored(evita, catalogName, ENTITY_PARAMETER, 2));
+			});
+		}
+
+		/**
+		 * Both synchronous update forms report the rollback of a dry run.
+		 *
+		 * @param returnsValue whether the updater has a result
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to it
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(DATA_SET)
+		@DisplayName("A dry-run update reports that it rolled back")
+		void shouldReportRollbackWhenUpdateIsDryRun(
+			boolean returnsValue, @Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient
+		) {
+			assertSameBehaviour(evitaServer, evitaClient, (evita, catalogName) -> {
+				assertThrows(RollbackException.class, () -> {
+					if (returnsValue) {
+						evita.updateCatalog(catalogName, session -> {
+							return session.createNewEntity(ENTITY_PARAMETER, 2).upsertVia(session);
+						}, SessionFlags.DRY_RUN);
+					} else {
+						evita.updateCatalog(catalogName, session -> {
+							session.createNewEntity(ENTITY_PARAMETER, 2).upsertVia(session);
+						}, SessionFlags.DRY_RUN);
+					}
+				});
+				assertFalse(isStored(evita, catalogName, ENTITY_PARAMETER, 2));
+			});
+		}
+
+		/**
+		 * A refused schema mutation reports rollback-only according to its transaction nesting.
+		 *
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to it
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("A refused write marks a direct transaction for rollback")
+		void shouldReportRollbackOnlyWhenDirectWriteIsRefused(
+			@Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient
+		) {
+			assertSameBehaviour(evitaServer, evitaClient, (evita, catalogName) -> {
+				final EvitaSessionContract session = evita.createReadWriteSession(catalogName);
+				try {
+					assertFalse(session.isRollbackOnly());
+					assertThrows(EvitaInvalidUsageException.class, () -> session.updateEntitySchema(
+						new ModifyEntitySchemaMutation(
+							ENTITY_PARAMETER, new ModifyAttributeSchemaNameMutation("missing", "renamed")
+						)
+					));
+					assertTrue(session.isRollbackOnly());
+				} finally {
+					session.closeNow(CommitBehavior.WAIT_FOR_CHANGES_VISIBLE).toCompletableFuture()
+						.handle((versions, failure) -> null).get(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+				}
+
+				assertThrows(RollbackException.class, () -> evita.updateCatalog(catalogName, updateSession -> {
+					updateSession.createNewEntity(ENTITY_PARAMETER, 2).upsertVia(updateSession);
+					assertThrows(EvitaInvalidUsageException.class, () -> updateSession.updateEntitySchema(
+						new ModifyEntitySchemaMutation(
+							ENTITY_PARAMETER, new ModifyAttributeSchemaNameMutation("missing", "renamed")
+						)
+					));
+					assertTrue(updateSession.isRollbackOnly());
+				}));
+				assertFalse(isStored(evita, catalogName, ENTITY_PARAMETER, 2));
+			});
+		}
+
+		/**
 		 * The transaction of a session opened directly spans the whole session, so it can be marked at any time.
 		 *
 		 * @param evitaServer the running server
@@ -688,12 +826,215 @@ class EvitaClientEmbeddedParityTest implements EvitaTestSupport {
 	}
 
 	/**
+	 * Access and update outcomes shared by the embedded and remote APIs.
+	 */
+	@Nested
+	@DisplayName("Session access and updates")
+	class SessionUpdates {
+
+		/**
+		 * Reads and empty schema updates can run in a warm-up session without opening a transaction.
+		 *
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to the server
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("Warm-up readers can use schema operations that make no changes")
+		void shouldAllowSchemaNoOpsWhenReadOnlyCatalogIsWarmingUp(
+			@Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient
+		) {
+			for (final EvitaContract evita : List.of(evitaServer.getEvita(), evitaClient)) {
+				final String catalog = "readOnlyWarmUp" + CATALOG_SEQUENCE.incrementAndGet();
+				evita.defineCatalog(catalog);
+				evita.updateCatalog(catalog, session -> {
+					session.defineEntitySchema(ENTITY_PRODUCT).updateVia(session);
+				});
+				try (final EvitaSessionContract reader = evita.createReadOnlySession(catalog)) {
+					final SealedCatalogSchema schema = reader.getCatalogSchema();
+					assertAll(
+						() -> assertEquals(ENTITY_PRODUCT, reader.defineEntitySchema(ENTITY_PRODUCT).getName()),
+						() -> assertFalse(reader.deleteCollection("Missing")),
+						() -> assertEquals(0, reader.updateCatalogSchema()),
+						() -> assertEquals(schema.version(), reader.updateAndFetchCatalogSchema().version())
+					);
+				}
+			}
+		}
+
+		/**
+		 * Writes require a read-write session.
+		 *
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to it
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("A write in a read-only session reports that the session is read-only")
+		void shouldReportReadOnlyWhenWriteIsAttempted(
+			@Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient
+		) {
+			assertSameBehaviour(evitaServer, evitaClient, (evita, catalogName) -> {
+				try (final EvitaSessionContract reader = evita.createReadOnlySession(catalogName)) {
+					assertThrows(ReadOnlyException.class, () -> reader.updateCatalogSchema(
+						new ModifyCatalogSchemaDescriptionMutation("Description")
+					));
+				}
+			});
+		}
+
+		/**
+		 * A schema refusal at commit is surfaced as a rollback.
+		 *
+		 * @param returnsValue whether the updater has a result
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to it
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(DATA_SET)
+		@DisplayName("An update whose commit is refused reports a rollback")
+		void shouldReportRollbackWhenCommitIsRefused(
+			boolean returnsValue, @Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient
+		) {
+			assertSameBehaviour(evitaServer, evitaClient, (evita, catalogName) -> {
+				final Function<EvitaSessionContract, Integer> updater = session -> {
+					return session.defineEntitySchema(ENTITY_PARAMETER)
+						.withReferenceToEntity("missing", "Missing", Cardinality.ZERO_OR_MORE)
+						.updateVia(session);
+				};
+				assertThrows(RollbackException.class, () -> {
+					if (returnsValue) {
+						evita.updateCatalog(catalogName, updater);
+					} else {
+						evita.updateCatalog(catalogName, (Consumer<EvitaSessionContract>) updater::apply);
+					}
+				});
+			});
+		}
+
+		/**
+		 * A failing asynchronous consumer leaves its exception on the returned progress.
+		 *
+		 * @param warmingUp whether the catalog has yet to go live
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to it
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(DATA_SET)
+		@DisplayName("An asynchronous consumer returns failed progress when the updater throws")
+		void shouldReturnFailedProgressWhenConsumerThrows(
+			boolean warmingUp, @Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient
+		) {
+			assertSameBehaviour(evitaServer, evitaClient, (evita, liveCatalog) -> {
+				final String catalogName = warmingUp ? liveCatalog + "WarmUp" : liveCatalog;
+				if (warmingUp) {
+					evita.defineCatalog(catalogName);
+				}
+				final EvitaInvalidUsageException expected = new EvitaInvalidUsageException("Update refused.");
+				final CommitProgress progress = evita.updateCatalogAsync(
+					catalogName,
+					(Consumer<EvitaSessionContract>) session -> {
+						session.defineEntitySchema("NewCollection").updateVia(session);
+						throw expected;
+					}
+				);
+				for (final CommitBehavior behavior : CommitBehavior.values()) {
+					final ExecutionException failure = assertThrows(ExecutionException.class, () ->
+						progress.on(behavior).toCompletableFuture().get(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+					);
+					assertSame(expected, failure.getCause());
+				}
+				assertEquals(warmingUp, evita.queryCatalog(catalogName, session -> {
+					return session.getEntitySchema("NewCollection").isPresent();
+				}));
+			});
+		}
+
+		/**
+		 * A failed function throws immediately in a live catalog and fails its stage after a warm-up flush.
+		 *
+		 * @param warmingUp whether the catalog has yet to go live
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to it
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(DATA_SET)
+		@DisplayName("An asynchronous function reports failure after the warm-up flush or throws in a live catalog")
+		void shouldReportFunctionFailureAccordingToCatalogState(
+			boolean warmingUp, @Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient
+		) {
+			assertSameBehaviour(evitaServer, evitaClient, (evita, liveCatalog) -> {
+				final String catalogName = warmingUp ? liveCatalog + "WarmUp" : liveCatalog;
+				if (warmingUp) {
+					evita.defineCatalog(catalogName);
+				}
+				final EvitaInvalidUsageException expected = new EvitaInvalidUsageException("Update refused.");
+				final Function<EvitaSessionContract, Void> updater = session -> {
+					if (warmingUp) {
+						session.defineEntitySchema("NewCollection").updateVia(session);
+					}
+					throw expected;
+				};
+				if (warmingUp) {
+					final CompletionStage<Void> result = evita.updateCatalogAsync(
+						catalogName, updater, CommitBehavior.WAIT_FOR_CHANGES_VISIBLE
+					);
+					final ExecutionException failure = assertThrows(ExecutionException.class, () ->
+						result.toCompletableFuture().get(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+					);
+					assertSame(expected, failure.getCause());
+					assertTrue(evita.<Boolean>queryCatalog(catalogName, session -> {
+						return session.getEntitySchema("NewCollection").isPresent();
+					}));
+				} else {
+					assertSame(expected, assertThrows(EvitaInvalidUsageException.class, () ->
+						evita.updateCatalogAsync(catalogName, updater, CommitBehavior.WAIT_FOR_CHANGES_VISIBLE)
+					));
+				}
+			});
+		}
+	}
+
+	/**
 	 * Changing and reading the schema within one session.
 	 */
 	@Nested
 	@DisplayName("Schema changes")
 	@Tag(SCHEMA)
 	class SchemaChanges {
+
+		/**
+		 * Catalog builders must target the catalog they came from.
+		 *
+		 * @param fetch whether the update fetches the schema
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to it
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(DATA_SET)
+		@DisplayName("Both catalog schema update forms refuse a builder from another catalog")
+		void shouldRefuseUpdateWhenBuilderTargetsAnotherCatalog(
+			boolean fetch, @Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient
+		) {
+			assertSameBehaviour(evitaServer, evitaClient, (evita, catalogName) -> {
+				final CatalogSchemaBuilder foreign = evita.defineCatalog(catalogName + "Other")
+					.withAttribute("address", String.class, AttributeSchemaEditor::nullable);
+				evita.updateCatalog(catalogName, session -> {
+					assertThrows(EvitaInvalidUsageException.class, () -> {
+						if (fetch) {
+							session.updateAndFetchCatalogSchema(foreign);
+						} else {
+							session.updateCatalogSchema(foreign);
+						}
+					});
+					assertTrue(session.getCatalogSchema().getAttribute("address").isEmpty());
+				});
+			});
+		}
 
 		/**
 		 * The returned version is the version of the altered schema, or the current one when nothing changed.
