@@ -271,9 +271,9 @@ public class EvitaClientSession implements EvitaSessionContract {
 	private CommitProgressRecord commitProgress;
 
 	/**
-	 * Outcome shared with the custom contract editors that this session stored, null until the first one is stored.
+	 * Shared by all editors in a write transaction. Warm-up writes cannot roll back.
 	 */
-	@Nullable private EditorWriteOutcome editorWriteOutcome;
+	@Nullable private final EditorWriteOutcome editorWriteOutcome;
 	/**
 	 * Callback that will be called when session is closed.
 	 */
@@ -505,6 +505,8 @@ public class EvitaClientSession implements EvitaSessionContract {
 		this.catalogId = catalogId;
 		this.sessionId = sessionId;
 		this.sessionTraits = sessionTraits;
+		this.editorWriteOutcome = sessionTraits.isReadWrite() && catalogState == CatalogState.ALIVE ?
+			new EditorWriteOutcome() : null;
 		this.schemaCache = sessionTraits.isReadWrite() && schemaCache.isUnversioned() ?
 			schemaCache.copy() : schemaCache;
 		this.onTerminationCallback = onTerminationCallback;
@@ -1561,7 +1563,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 			return sealedEntityProxy.getEntityBuilderWithCallback(Propagation.SHALLOW)
 				.map(entityMutation -> {
 					final EntityReferenceContract entityReference = upsertEntity(entityMutation.builder());
-					entityMutation.entityUpserted(entityReference, getEditorWriteOutcome());
+					entityMutation.entityUpserted(entityReference, this.editorWriteOutcome);
 					return entityReference;
 				})
 				.orElseGet(() -> {
@@ -1591,19 +1593,6 @@ public class EvitaClientSession implements EvitaSessionContract {
 	}
 
 	/**
-	 * Returns the outcome to hand over to a custom contract editor that this session has just stored.
-	 *
-	 * @return the outcome shared by all writes of this session, or null in warm-up, where writes are never rolled back
-	 */
-	@Nullable
-	private EditorWriteOutcome getEditorWriteOutcome() {
-		if (this.editorWriteOutcome == null && this.catalogState == CatalogState.ALIVE) {
-			this.editorWriteOutcome = new EditorWriteOutcome();
-		}
-		return this.editorWriteOutcome;
-	}
-
-	/**
 	 * Tells the custom contract editors stored by this session that their changes were not confirmed as committed.
 	 */
 	private void discardEditorWrites() {
@@ -1621,7 +1610,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 					sealedEntityReferenceProxy.getReferencedEntityBuildersWithCallback(Propagation.DEEP)
 						.map(entityBuilderWithCallback -> {
 							final EntityReferenceContract entityReference = upsertEntity(entityBuilderWithCallback.builder());
-							entityBuilderWithCallback.entityUpserted(entityReference, getEditorWriteOutcome());
+							entityBuilderWithCallback.entityUpserted(entityReference, this.editorWriteOutcome);
 							return entityReference;
 						}),
 					// The group upsert can initialize the reference builder and set the group on it.
@@ -1637,7 +1626,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 								);
 								final EntityReferenceContract entityReference = this.upsertEntity(entityUpsertMutation);
 								sealedEntityReferenceProxy.notifyBuilderUpserted(
-									entityReference, getEditorWriteOutcome()
+									entityReference, this.editorWriteOutcome
 								);
 								return entityReference;
 							}
@@ -1654,7 +1643,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 				)
 				.map(entityBuilderWithCallback -> {
 					final EntityReferenceContract entityReference = upsertEntity(entityBuilderWithCallback.builder());
-					entityBuilderWithCallback.entityUpserted(entityReference, getEditorWriteOutcome());
+					entityBuilderWithCallback.entityUpserted(entityReference, this.editorWriteOutcome);
 					return entityReference;
 				})
 				.toList();
