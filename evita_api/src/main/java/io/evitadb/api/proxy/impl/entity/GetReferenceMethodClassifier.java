@@ -33,8 +33,8 @@ import io.evitadb.api.proxy.impl.ProxyUtils.ResultWrapper;
 import io.evitadb.api.proxy.impl.ReferencedObjectType;
 import io.evitadb.api.proxy.impl.SealedEntityProxyState;
 import io.evitadb.api.proxy.impl.SealedEntityProxyState.ProxyInput;
-import io.evitadb.api.proxy.impl.SealedEntityReferenceProxyState;
 import io.evitadb.api.proxy.impl.entityBuilder.SetReferenceMethodClassifier.ResolvedParameter;
+import io.evitadb.api.proxy.impl.reference.ReferenceAttributePredicate;
 import io.evitadb.api.requestResponse.data.Droppable;
 import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
@@ -55,21 +55,16 @@ import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.dataType.map.LazyHashMap;
-import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.function.ExceptionRethrowingFunction;
 import io.evitadb.function.TriFunction;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.ClassUtils;
 import io.evitadb.utils.CollectorUtils;
-import io.evitadb.utils.Functions;
 import io.evitadb.utils.NamingConvention;
 import io.evitadb.utils.NumberUtils;
 import io.evitadb.utils.ReflectionLookup;
 import one.edee.oss.proxycian.CurriedMethodContextInvocationHandler;
 import one.edee.oss.proxycian.DirectMethodClassification;
-import one.edee.oss.proxycian.trait.ProxyStateAccessor;
-import one.edee.oss.proxycian.utils.GenericsUtils;
-import one.edee.oss.proxycian.utils.GenericsUtils.GenericBundle;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -88,11 +83,11 @@ import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.BiFunction;
-import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
+import static io.evitadb.api.proxy.impl.reference.ReferenceAttributePredicate.combinePredicates;
 import static io.evitadb.api.proxy.impl.ProxyUtils.getResolvedTypes;
 import static java.util.Optional.empty;
 import static java.util.Optional.of;
@@ -178,11 +173,12 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 			// return the appropriate result
 			final Entity entityInstance = reflectionLookup.getClassAnnotation(itemType, Entity.class);
 			final EntityRef entityRefInstance = reflectionLookup.getClassAnnotation(itemType, EntityRef.class);
-			if (EntityReferenceContract.class.isAssignableFrom(itemType)) {
-				return getEntityReference(referenceSchema, collectionType);
-			} else if (Number.class.isAssignableFrom(EvitaDataTypes.toWrappedForm(itemType))) {
-				//noinspection unchecked
-				return getEntityId(referenceSchema, collectionType, itemType);
+			final boolean pointer = EntityReferenceContract.class.isAssignableFrom(itemType);
+			if (pointer || Number.class.isAssignableFrom(EvitaDataTypes.toWrappedForm(itemType))) {
+				final Function<Stream<ReferenceContract>, Object> project = pointerProjection(
+					referenceSchema, true, collectionType, pointer ? EntityReference.class : itemType
+				);
+				return entity -> project.apply(references(entity, referenceName));
 			} else if (entityInstance != null) {
 				return getReferencedEntity(schema, referenceSchema, entityInstance.name(), collectionType, itemType, proxyFactory);
 			} else if (entityRefInstance != null) {
@@ -267,11 +263,11 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	 * Method wraps passed {@link ReferenceContract} into a custom proxy instance of particular type.
 	 */
 	@Nullable
-	private static <T> T createProxy(
+	private static Object createProxy(
 		@Nonnull String entityName,
 		@Nonnull String referenceName,
-		@Nonnull Class<T> itemType,
-		@Nonnull BiFunction<Class<T>, EntityContract, T> proxyFactory,
+		@Nonnull Class<?> itemType,
+		@Nonnull BiFunction<Class<?>, EntityContract, Object> proxyFactory,
 		@Nonnull ReferenceContract reference,
 		@Nonnull Function<ReferenceDecorator, Optional<SealedEntity>> entityExtractor
 	) {
@@ -286,377 +282,79 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	}
 
 	/**
-	 * Creates an implementation of the method returning a single referenced entity wrapped into {@link EntityReference} object.
+	 * Selects the projection once for both proxy methods and constructor parameters. ID collections
+	 * contain integer keys, while scalar and array results use the declared numeric type.
+	 *
+	 * @param schema reference whose cardinality constrains scalar results
+	 * @param unfiltered whether the caller supplied no arguments
+	 * @param container array or collection class, null for a scalar
+	 * @param item numeric type or EntityReference
+	 * @return projection accepting a null stream when the reference was not fetched
 	 */
+	@SuppressWarnings("unchecked")
 	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> singleEntityReferenceResult(
-		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> referenceExtractor,
-		@Nonnull ResultWrapper resultWrapper
+	private static Function<Stream<ReferenceContract>, Object> pointerProjection(
+		@Nonnull ReferenceSchemaContract schema, boolean unfiltered,
+		@Nullable Class<?> container, @Nonnull Class<?> item
 	) {
-		return (entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
-			() -> {
-				final Stream<ReferenceContract> references = referenceExtractor.apply(theState.entity(), theState, args);
-				if (references == null) {
-					return null;
-				} else {
-					final Optional<ReferenceContract> firstReference = references.findFirst();
-					if (firstReference.isEmpty()) {
-						return null;
-					} else {
-						final ReferenceContract theReference = firstReference.get();
-						return new EntityReference(theReference.getReferencedEntityType(), theReference.getReferencedPrimaryKey());
-					}
-				}
-			}
-		);
-	}
-
-	/**
-	 * Creates an implementation of the method returning a single referenced entity wrapped into {@link EntityReference} object.
-	 */
-	@Nonnull
-	private static ExceptionRethrowingFunction<EntityContract, Object> singleEntityReferenceResult(
-		@Nonnull String referenceName
-	) {
-		return sealedEntity -> {
-			if (!sealedEntity.referencesAvailable(referenceName)) {
-				return null;
-			}
-			final Optional<ReferenceContract> firstReference = sealedEntity.getReferences(referenceName)
-				.stream()
-				.filter(Droppable::exists)
-				.findFirst();
-			if (firstReference.isEmpty()) {
-				return null;
-			} else {
-				final ReferenceContract theReference = firstReference.get();
-				return new EntityReference(theReference.getReferencedEntityType(), theReference.getReferencedPrimaryKey());
-			}
-		};
-	}
-
-	/**
-	 * Creates an implementation of the method returning a list of referenced entities wrapped into {@link EntityReference} object.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> listOfEntityReferencesResult(
-		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> referenceExtractor,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		return (entityClassifier, theMethod, args, theState, invokeSuper) ->
-			resultWrapper.wrap(
-				() -> ofNullable(referenceExtractor.apply(theState.entity(), theState, args))
-					.map(refs -> refs
-						.map(it -> new EntityReference(it.getReferencedEntityType(), it.getReferencedPrimaryKey()))
-						.toList()
-					).orElse(Collections.emptyList())
-			);
-	}
-
-	/**
-	 * Creates an implementation of the method returning a list of referenced entities wrapped into {@link EntityReference} object.
-	 */
-	@Nonnull
-	private static ExceptionRethrowingFunction<EntityContract, Object> listOfEntityReferencesResult(
-		@Nonnull String referenceName
-	) {
-		return sealedEntity -> {
-			if (sealedEntity.referencesAvailable(referenceName)) {
-				return sealedEntity.getReferences(referenceName)
-					.stream()
-					.filter(Droppable::exists)
-					.map(it -> new EntityReference(it.getReferencedEntityType(), it.getReferencedPrimaryKey()))
-					.toList();
-			} else {
-				return Collections.emptyList();
-			}
-		};
-	}
-
-	/**
-	 * Creates an implementation of the method returning a set of referenced entities wrapped into {@link EntityReference} object.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setOfEntityReferencesResult(
-		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> referenceExtractor,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		return (entityClassifier, theMethod, args, theState, invokeSuper) ->
-			resultWrapper.wrap(
-				() -> ofNullable(referenceExtractor.apply(theState.entity(), theState, args))
-					.map(
-						refs -> refs
-							.map(it -> new EntityReference(it.getReferencedEntityType(), it.getReferencedPrimaryKey()))
-							.collect(CollectorUtils.toUnmodifiableLinkedHashSet())
-					).orElse(Collections.emptySet())
-			);
-	}
-
-	/**
-	 * Creates an implementation of the method returning a set of referenced entities wrapped into {@link EntityReference} object.
-	 */
-	@Nonnull
-	private static ExceptionRethrowingFunction<EntityContract, Object> setOfEntityReferencesResult(
-		@Nonnull String referenceName
-	) {
-		return sealedEntity -> {
-			if (sealedEntity.referencesAvailable(referenceName)) {
-				return sealedEntity.getReferences(referenceName)
-					.stream()
-					.filter(Droppable::exists)
-					.map(it -> new EntityReference(it.getReferencedEntityType(), it.getReferencedPrimaryKey()))
-					.collect(CollectorUtils.toUnmodifiableLinkedHashSet());
-			} else {
-				return Collections.emptySet();
-			}
-		};
-	}
-
-	/**
-	 * Creates an implementation of the method returning an array of referenced entities wrapped into {@link EntityReference} object.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> arrayOfEntityReferencesResult(
-		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> referenceExtractor,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		return (entityClassifier, theMethod, args, theState, invokeSuper) ->
-			resultWrapper.wrap(
-				() -> ofNullable(referenceExtractor.apply(theState.entity(), theState, args))
-					.map(refs -> refs
-						.map(it -> new EntityReference(it.getReferencedEntityType(), it.getReferencedPrimaryKey()))
-						.toArray(EntityReference[]::new)
-					).orElse(null)
-			);
-	}
-
-	/**
-	 * Creates an implementation of the method returning an array of referenced entities wrapped into {@link EntityReference} object.
-	 */
-	@Nonnull
-	private static ExceptionRethrowingFunction<EntityContract, Object> arrayOfEntityReferencesResult(
-		@Nonnull String referenceName
-	) {
-		return sealedEntity -> {
-			if (sealedEntity.referencesAvailable(referenceName)) {
-				return sealedEntity.getReferences(referenceName)
-					.stream()
-					.filter(Droppable::exists)
-					.map(it -> new EntityReference(it.getReferencedEntityType(), it.getReferencedPrimaryKey()))
-					.toArray(EntityReference[]::new);
-			} else {
-				return null;
-			}
-		};
-	}
-
-	/**
-	 * Creates an implementation of the method returning an integer representing a primary key of referenced entity.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> singleEntityIdResult(
-		@Nonnull Class<? extends Serializable> itemType,
-		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> referenceExtractor,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		return (entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
-			() -> {
-				final Stream<ReferenceContract> references = referenceExtractor.apply(theState.entity(), theState, args);
-				if (references == null) {
-					return null;
-				} else {
-					final Optional<ReferenceContract> firstReference = references.findFirst();
-					if (firstReference.isEmpty()) {
-						return null;
-					} else {
-						final ReferenceContract theReference = firstReference.get();
-						return EvitaDataTypes.toTargetType(theReference.getReferencedPrimaryKey(), itemType);
-					}
-				}
-			}
-		);
-	}
-
-	/**
-	 * Creates an implementation of the method returning an integer representing a primary key of referenced entity.
-	 */
-	@Nonnull
-	private static ExceptionRethrowingFunction<EntityContract, Object> singleEntityIdResult(
-		@Nonnull String referenceName,
-		@Nonnull Class<? extends Serializable> itemType
-	) {
-		return sealedEntity -> {
-			if (sealedEntity.referencesAvailable(referenceName)) {
-				final Optional<ReferenceContract> firstReference = sealedEntity.getReferences(referenceName)
-					.stream()
-					.filter(Droppable::exists)
-					.findFirst();
-				if (firstReference.isEmpty()) {
-					return null;
-				} else {
-					final ReferenceContract theReference = firstReference.get();
-					return EvitaDataTypes.toTargetType(theReference.getReferencedPrimaryKey(), itemType);
-				}
-			} else {
-				return null;
-			}
-		};
-	}
-
-	/**
-	 * Creates an implementation of the method returning a list of integers representing a primary keys of referenced entities.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> listOfEntityIdsResult(
-		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> referenceExtractor,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		return (entityClassifier, theMethod, args, theState, invokeSuper) ->
-			resultWrapper.wrap(
-				() -> ofNullable(referenceExtractor.apply(theState.entity(), theState, args))
-					.map(refs -> refs
-						.map(ReferenceContract::getReferencedPrimaryKey)
-						.toList()
-					).orElse(Collections.emptyList())
-			);
-	}
-
-	/**
-	 * Creates an implementation of the method returning a list of integers representing a primary keys of referenced entities.
-	 */
-	@Nonnull
-	private static ExceptionRethrowingFunction<EntityContract, Object> listOfEntityIdsResult(
-		@Nonnull String referenceName
-	) {
-		return sealedEntity -> {
-			if (sealedEntity.referencesAvailable(referenceName)) {
-				return sealedEntity.getReferences(referenceName)
-					.stream()
-					.filter(Droppable::exists)
-					.map(ReferenceContract::getReferencedPrimaryKey)
-					.toList();
-			} else {
-				return Collections.emptyList();
-			}
-		};
-	}
-
-	/**
-	 * Creates an implementation of the method returning a set of integers representing a primary keys of referenced entities.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setOfEntityIdsResult(
-		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> referenceExtractor,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		return (entityClassifier, theMethod, args, theState, invokeSuper) ->
-			resultWrapper.wrap(
-				() -> ofNullable(referenceExtractor.apply(theState.entity(), theState, args))
-					.map(refs -> refs
-						.map(ReferenceContract::getReferencedPrimaryKey)
-						.collect(CollectorUtils.toUnmodifiableLinkedHashSet())
-					).orElse(Collections.emptySet())
-			);
-	}
-
-	/**
-	 * Creates an implementation of the method returning a set of integers representing a primary keys of referenced entities.
-	 */
-	@Nonnull
-	private static ExceptionRethrowingFunction<EntityContract, Object> setOfEntityIdsResult(
-		@Nonnull String referenceName
-	) {
-		return sealedEntity -> {
-			if (sealedEntity.referencesAvailable(referenceName)) {
-				return sealedEntity.getReferences(referenceName)
-					.stream()
-					.filter(Droppable::exists)
-					.map(ReferenceContract::getReferencedPrimaryKey)
-					.collect(CollectorUtils.toUnmodifiableLinkedHashSet());
-			} else {
-				return Collections.emptySet();
-			}
-		};
-	}
-
-	/**
-	 * Creates an implementation of the method returning an array of integers representing a primary keys of referenced entities.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> arrayOfEntityIdsResult(
-		@Nonnull Class<?> itemType,
-		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> referenceExtractor,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		if (itemType.isPrimitive()) {
+		if (container == null) {
+			assertSingleResultPossible(schema, unfiltered);
+		} else if (container.isArray() && item.isPrimitive()) {
 			Assert.isTrue(
-				int.class.equals(itemType),
-				() -> "Only array of integers (`int[]`) is supported, but method returns `" + itemType + "[]`!"
+				item == int.class,
+				() -> "Only array of integers (`int[]`) is supported, but method returns `" + item + "[]`!"
 			);
-			return (entityClassifier, theMethod, args, theState, invokeSuper) ->
-				resultWrapper.wrap(
-					() -> ofNullable(referenceExtractor.apply(theState.entity(), theState, args))
-						.map(
-							refs -> refs
-								.filter(Objects::nonNull)
-								.mapToInt(ReferenceContract::getReferencedPrimaryKey)
-								.toArray()
-						).orElse(null)
-				);
-		} else {
-			//noinspection unchecked
-			return (entityClassifier, theMethod, args, theState, invokeSuper) ->
-				resultWrapper.wrap(
-					() -> ofNullable(referenceExtractor.apply(theState.entity(), theState, args))
-						.map(
-							refs -> refs
-								.filter(Objects::nonNull)
-								.map(ReferenceContract::getReferencedPrimaryKey)
-								.map(it -> EvitaDataTypes.toTargetType(it, (Class<? extends Serializable>) itemType))
-								.toArray(count -> (Object[]) Array.newInstance(itemType, count))
-						).orElse(null)
-				);
+			return refs -> refs == null ? null :
+				refs.filter(Objects::nonNull).mapToInt(ReferenceContract::getReferencedPrimaryKey).toArray();
 		}
+		final Function<ReferenceContract, Object> project;
+		if (item == EntityReference.class) {
+			project = ref -> new EntityReference(ref.getReferencedEntityType(), ref.getReferencedPrimaryKey());
+		} else if (container != null && !container.isArray()) {
+			project = ReferenceContract::getReferencedPrimaryKey;
+		} else {
+			project = ref -> EvitaDataTypes.toTargetType(
+				ref.getReferencedPrimaryKey(), (Class<? extends Serializable>) item
+			);
+		}
+		if (container == null) {
+			return refs -> refs == null ? null : refs.findFirst().map(project).orElse(null);
+		}
+		if (container.isArray() && item != EntityReference.class) {
+			return refs -> collect(refs == null ? null : refs.filter(Objects::nonNull).map(project), container, item);
+		}
+		return refs -> collect(refs == null ? null : refs.map(project), container, item);
 	}
 
 	/**
-	 * Creates an implementation of the method returning an array of integers representing a primary keys of referenced entities.
+	 * @param values projected results, null when the reference was not fetched
+	 * @param container declared result container
+	 * @param item array component type
+	 * @return an ordered result, with null for an unavailable array and empty collections otherwise
 	 */
-	@Nonnull
-	private static ExceptionRethrowingFunction<EntityContract, Object> arrayOfEntityIdsResult(
-		@Nonnull String referenceName,
-		@Nonnull Class<? extends Serializable> itemType
+	@Nullable
+	private static Object collect(
+		@Nullable Stream<?> values, @Nonnull Class<?> container, @Nonnull Class<?> item
 	) {
-		if (itemType.isPrimitive()) {
-			Assert.isTrue(
-				int.class.equals(itemType),
-				() -> "Only array of integers (`int[]`) is supported, but method returns `" + itemType + "[]`!"
-			);
-			return sealedEntity -> {
-				if (sealedEntity.referencesAvailable(referenceName)) {
-					return sealedEntity.getReferences(referenceName)
-						.stream()
-						.filter(Droppable::exists)
-						.mapToInt(ReferenceContract::getReferencedPrimaryKey)
-						.toArray();
-				} else {
-					return null;
-				}
-			};
-		} else {
-			return sealedEntity -> {
-				if (sealedEntity.referencesAvailable(referenceName)) {
-					return sealedEntity.getReferences(referenceName)
-						.stream()
-						.filter(Droppable::exists)
-						.map(ReferenceContract::getReferencedPrimaryKey)
-						.map(it -> EvitaDataTypes.toTargetType(it, itemType))
-						.toArray(count -> (Object[]) Array.newInstance(itemType, count));
-				} else {
-					return null;
-				}
-			};
+		if (container.isArray()) {
+			return values == null ? null : values.toArray(size -> (Object[]) Array.newInstance(item, size));
 		}
+		if (Set.class.isAssignableFrom(container)) {
+			return values == null ? Collections.emptySet() :
+				values.collect(CollectorUtils.toUnmodifiableLinkedHashSet());
+		}
+		return values == null ? Collections.emptyList() : values.toList();
+	}
+
+	/**
+	 * @param entity source of a constructor argument
+	 * @param name reference name
+	 * @return surviving references in encounter order, or null for unfetched references
+	 */
+	@Nullable
+	private static Stream<ReferenceContract> references(@Nonnull EntityContract entity, @Nonnull String name) {
+		return entity.referencesAvailable(name) ?
+			entity.getReferences(name).stream().filter(Droppable::exists) : null;
 	}
 
 	/**
@@ -741,199 +439,10 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 				return firstReference
 					.map(
 						referenceContract -> createProxy(
-							entityName, referenceName, (Class)itemType, (BiFunction)proxyFactory, referenceContract, entityExtractor
+							entityName, referenceName, itemType, proxyFactory, referenceContract, entityExtractor
 						)
 					)
 					.orElse(null);
-			} else {
-				return null;
-			}
-		};
-	}
-
-	/**
-	 * Creates an implementation of the method returning a list of referenced entities wrapped into a custom proxy instances.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> listOfEntityResult(
-		@Nonnull String entityName,
-		@Nonnull String referenceName,
-		@Nonnull Class<?> itemType,
-		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> referenceExtractor,
-		@Nonnull Function<ReferenceDecorator, Optional<SealedEntity>> entityExtractor,
-		@Nonnull ResultWrapper resultWrapper,
-		@Nonnull ReferencedObjectType referencedObjectType
-	) {
-		return (entityClassifier, theMethod, args, theState, invokeSuper) ->
-			resultWrapper.wrap(
-				() -> ofNullable(referenceExtractor.apply(theState.entity(), theState, args))
-					.map(
-						refs -> refs
-							.map(
-								it -> createProxy(
-									entityName, referenceName, itemType,
-									(type, entity) -> theState.getOrCreateReferencedEntityProxy(
-										referenceName, type, entity, referencedObjectType
-									),
-									it, entityExtractor
-								)
-							)
-							.filter(Objects::nonNull)
-							.toList()
-					).orElse(Collections.emptyList())
-			);
-	}
-
-	/**
-	 * Creates an implementation of the method returning a list of referenced entities wrapped into a custom proxy instances.
-	 */
-	@Nonnull
-	private static ExceptionRethrowingFunction<EntityContract, Object> listOfEntityResult(
-		@Nonnull String entityName,
-		@Nonnull String referenceName,
-		@Nonnull Class<?> itemType,
-		@Nonnull Function<ReferenceDecorator, Optional<SealedEntity>> entityExtractor,
-		@Nonnull BiFunction<Class<?>, EntityContract, Object> proxyFactory
-	) {
-		return sealedEntity -> {
-			if (sealedEntity.referencesAvailable(referenceName)) {
-				final Collection<ReferenceContract> references = sealedEntity.getReferences(referenceName);
-				if (references.isEmpty()) {
-					return Collections.emptyList();
-				} else {
-					//noinspection rawtypes,unchecked
-					return references.stream()
-						.filter(Droppable::exists)
-						.map(it -> createProxy(entityName, referenceName, (Class)itemType, (BiFunction)proxyFactory, it, entityExtractor))
-						.filter(Objects::nonNull)
-						.toList();
-				}
-			} else {
-				return Collections.emptyList();
-			}
-		};
-	}
-
-	/**
-	 * Creates an implementation of the method returning a set of referenced entities wrapped into a custom proxy instances.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setOfEntityResult(
-		@Nonnull String entityName,
-		@Nonnull String referenceName,
-		@Nonnull Class<?> itemType,
-		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> referenceExtractor,
-		@Nonnull Function<ReferenceDecorator, Optional<SealedEntity>> entityExtractor,
-		@Nonnull ResultWrapper resultWrapper,
-		@Nonnull ReferencedObjectType referencedObjectType
-	) {
-		return (entityClassifier, theMethod, args, theState, invokeSuper) ->
-			resultWrapper.wrap(
-				() -> ofNullable(referenceExtractor.apply(theState.entity(), theState, args))
-					.map(
-						refs -> refs
-							.map(
-								it -> createProxy(
-									entityName, referenceName, itemType,
-									(type, entity) -> theState.getOrCreateReferencedEntityProxy(
-										referenceName, type, entity, referencedObjectType
-									),
-									it, entityExtractor
-								)
-							)
-							.filter(Objects::nonNull)
-							.collect(CollectorUtils.toUnmodifiableLinkedHashSet())
-					).orElse(Collections.emptySet())
-			);
-	}
-
-	/**
-	 * Creates an implementation of the method returning a set of referenced entities wrapped into a custom proxy instances.
-	 */
-	@Nonnull
-	private static ExceptionRethrowingFunction<EntityContract, Object> setOfEntityResult(
-		@Nonnull String entityName,
-		@Nonnull String referenceName,
-		@Nonnull Class<?> itemType,
-		@Nonnull Function<ReferenceDecorator, Optional<SealedEntity>> entityExtractor,
-		@Nonnull BiFunction<Class<?>, EntityContract, Object> proxyFactory
-	) {
-		return sealedEntity -> {
-			if (sealedEntity.referencesAvailable(referenceName)) {
-				final Collection<ReferenceContract> references = sealedEntity.getReferences(referenceName);
-				if (references.isEmpty()) {
-					return Collections.emptySet();
-				} else {
-					//noinspection rawtypes,unchecked
-					return references.stream()
-						.filter(Droppable::exists)
-						.map(it -> createProxy(entityName, referenceName, (Class)itemType, (BiFunction)proxyFactory, it, entityExtractor))
-						.filter(Objects::nonNull)
-						.collect(CollectorUtils.toUnmodifiableLinkedHashSet());
-				}
-			} else {
-				return Collections.emptySet();
-			}
-		};
-	}
-
-	/**
-	 * Creates an implementation of the method returning an array of referenced entities wrapped into a custom proxy instances.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> arrayOfEntityResult(
-		@Nonnull String entityName,
-		@Nonnull String referenceName,
-		@Nonnull Class<?> itemType,
-		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> referenceExtractor,
-		@Nonnull Function<ReferenceDecorator, Optional<SealedEntity>> entityExtractor,
-		@Nonnull ResultWrapper resultWrapper,
-		@Nonnull ReferencedObjectType referencedObjectType
-	) {
-		return (entityClassifier, theMethod, args, theState, invokeSuper) ->
-			resultWrapper.wrap(
-				() -> ofNullable(referenceExtractor.apply(theState.entity(), theState, args))
-					.map(
-						refs -> refs
-							.map(
-								it -> createProxy(
-									entityName, referenceName, itemType,
-									(type, entity) -> theState.getOrCreateReferencedEntityProxy(
-										referenceName, type, entity, referencedObjectType
-									),
-									it, entityExtractor
-								)
-							)
-							.filter(Objects::nonNull)
-							.toArray(count -> (Object[]) Array.newInstance(itemType, count))
-					).orElse(null)
-			);
-	}
-
-	/**
-	 * Creates an implementation of the method returning an array of referenced entities wrapped into a custom proxy instances.
-	 */
-	@Nonnull
-	private static ExceptionRethrowingFunction<EntityContract, Object> arrayOfEntityResult(
-		@Nonnull String entityName,
-		@Nonnull String referenceName,
-		@Nonnull Class<?> itemType,
-		@Nonnull Function<ReferenceDecorator, Optional<SealedEntity>> entityExtractor,
-		@Nonnull BiFunction<Class<?>, EntityContract, Object> proxyFactory
-	) {
-		return sealedEntity -> {
-			if (sealedEntity.referencesAvailable(referenceName)) {
-				final Collection<ReferenceContract> references = sealedEntity.getReferences(referenceName);
-				if (references.isEmpty()) {
-					return null;
-				} else {
-					//noinspection rawtypes,unchecked
-					return references.stream()
-						.filter(Droppable::exists)
-						.map(it -> createProxy(entityName, referenceName, (Class)itemType, (BiFunction)proxyFactory, it, entityExtractor))
-						.filter(Objects::nonNull)
-						.toArray(count -> (Object[]) Array.newInstance(itemType, count));
-				}
 			} else {
 				return null;
 			}
@@ -1086,159 +595,48 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	}
 
 	/**
-	 * Creates an implementation of the method returning a list of references wrapped into a custom proxy instances.
+	 * @param referenceSchema reference declaring the target and optional group
+	 * @param targetEntityType entity requested by the contract
+	 * @param itemType contract type used in error messages
+	 * @return the managed side of the reference represented by the contract
 	 */
 	@Nonnull
-	private static ExceptionRethrowingFunction<EntityContract, Object> listOfReferenceResult(
-		@Nonnull String referenceName,
-		@Nonnull Class<?> mainType,
-		@Nonnull Class<?> itemType,
-		@Nonnull ProxyReferenceFactory proxyReferenceFactory,
-		@Nonnull Map<String, EntitySchemaContract> referencedEntitySchemas
+	private static ReferencedObjectType resolveSide(
+		@Nonnull ReferenceSchemaContract referenceSchema, @Nonnull String targetEntityType, @Nonnull Class<?> itemType
 	) {
-		return sealedEntity -> {
-			if (sealedEntity.referencesAvailable(referenceName)) {
-				return sealedEntity.getReferences(referenceName)
-					.stream()
-					.filter(Droppable::exists)
-					.map(
-						it -> toReferenceType(
-							it, mainType, itemType, sealedEntity, referencedEntitySchemas, proxyReferenceFactory
-						)
-					)
-					.toList();
-			} else {
-				return Collections.emptyList();
-			}
-		};
-	}
+		final String referencedEntityType = referenceSchema.getReferencedEntityType();
+		final String referencedGroupType = referenceSchema.getReferencedGroupType();
 
-	/**
-	 * Creates an implementation of the method returning a list of references wrapped into a custom proxy instances.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> listOfReferenceResult(
-		@Nonnull Class<?> itemType,
-		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> referenceExtractor,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		return (entityClassifier, theMethod, args, theState, invokeSuper) -> {
-			final EntityContract entity = theState.entity();
-			return resultWrapper.wrap(
-				() -> ofNullable(referenceExtractor.apply(entity, theState, args))
-					.map(
-						refs -> refs
-							.map(
-								it -> toReferenceType(it, itemType, theState)
-							)
-							.toList()
-					).orElse(Collections.emptyList())
+		if (targetEntityType.equals(referencedEntityType)) {
+			Assert.isTrue(
+				referenceSchema.isReferencedEntityTypeManaged(),
+				() -> new EntityClassInvalidException(
+					itemType,
+					"Entity class type `" + itemType + "` reference `" +
+						referenceSchema.getName() + "` relates to the entity type `" + referencedEntityType +
+						"` which is not managed by evitaDB and cannot be wrapped into a proxy class!"
+				)
 			);
-		};
-	}
-
-	/**
-	 * Creates an implementation of the method returning a set of references wrapped into a custom proxy instances.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setOfReferenceResult(
-		@Nonnull Class<?> itemType,
-		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> referenceExtractor,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		return (entityClassifier, theMethod, args, theState, invokeSuper) -> {
-			final EntityContract entity = theState.entity();
-			return resultWrapper.wrap(
-				() -> ofNullable(referenceExtractor.apply(entity, theState, args))
-					.map(
-						refs -> refs
-							.map(
-								it -> toReferenceType(it, itemType, theState)
-							)
-							.collect(CollectorUtils.toUnmodifiableLinkedHashSet())
-					).orElse(Collections.emptySet())
+			return ReferencedObjectType.TARGET;
+		} else if (targetEntityType.equals(referencedGroupType)) {
+			Assert.isTrue(
+				referenceSchema.isReferencedGroupTypeManaged(),
+				() -> new EntityClassInvalidException(
+					itemType,
+					"Entity class type `" + itemType + "` reference `" +
+						referenceSchema.getName() + "` relates to the group type `" + referencedGroupType +
+						"` which is not managed by evitaDB and cannot be wrapped into a proxy class!"
+				)
 			);
-		};
-	}
-
-	/**
-	 * Creates an implementation of the method returning a set of references wrapped into a custom proxy instances.
-	 */
-	@Nonnull
-	private static ExceptionRethrowingFunction<EntityContract, Object> setOfReferenceResult(
-		@Nonnull String referenceName,
-		@Nonnull Class<?> mainType,
-		@Nonnull Class<?> itemType,
-		@Nonnull ProxyReferenceFactory proxyReferenceFactory,
-		@Nonnull Map<String, EntitySchemaContract> referencedEntitySchemas
-	) {
-		return sealedEntity -> {
-			if (sealedEntity.referencesAvailable(referenceName)) {
-				return sealedEntity.getReferences(referenceName)
-					.stream()
-					.filter(Droppable::exists)
-					.map(
-						it -> toReferenceType(
-							it, mainType, itemType, sealedEntity, referencedEntitySchemas, proxyReferenceFactory
-						)
-					)
-					.collect(CollectorUtils.toUnmodifiableLinkedHashSet());
-			} else {
-				return Collections.emptySet();
-			}
-		};
-	}
-
-	/**
-	 * Creates an implementation of the method returning an array of references wrapped into a custom proxy instances.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> arrayOfReferenceResult(
-		@Nonnull Class<?> itemType,
-		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> referenceExtractor,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		return (entityClassifier, theMethod, args, theState, invokeSuper) -> {
-			final EntityContract entity = theState.entity();
-			return resultWrapper.wrap(
-				() -> ofNullable(referenceExtractor.apply(entity, theState, args))
-					.map(
-						refs -> refs
-							.map(
-								it -> toReferenceType(it, itemType, theState)
-							)
-							.toArray(count -> (Object[]) Array.newInstance(itemType, count))
-					).orElse(null)
+			return ReferencedObjectType.GROUP;
+		} else {
+			throw new EntityClassInvalidException(
+				itemType,
+				"Entity class type `" + itemType + "` is not compatible with reference `" +
+					referenceSchema.getName() + "` of entity type `" + referencedEntityType +
+					"` or group type `" + referencedGroupType + "`!"
 			);
-		};
-	}
-
-	/**
-	 * Creates an implementation of the method returning an array of references wrapped into a custom proxy instances.
-	 */
-	@Nonnull
-	private static ExceptionRethrowingFunction<EntityContract, Object> arrayOfReferenceResult(
-		@Nonnull String referenceName,
-		@Nonnull Class<?> mainType,
-		@Nonnull Class<?> itemType,
-		@Nonnull ProxyReferenceFactory proxyReferenceFactory,
-		@Nonnull Map<String, EntitySchemaContract> referencedEntitySchemas
-	) {
-		return sealedEntity -> {
-			if (sealedEntity.referencesAvailable(referenceName)) {
-				return sealedEntity.getReferences(referenceName)
-					.stream()
-					.filter(Droppable::exists)
-					.map(
-						it -> toReferenceType(
-							it, mainType, itemType, sealedEntity, referencedEntitySchemas, proxyReferenceFactory
-						)
-					)
-					.toArray(count -> (Object[]) Array.newInstance(itemType, count));
-			} else {
-				return null;
-			}
-		};
+		}
 	}
 
 	/**
@@ -1256,83 +654,30 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> referenceExtractor,
 		@Nonnull ResultWrapper resultWrapper
 	) {
-		// we return directly the referenced entity - either it or its group by matching the entity referenced name
 		final String entityName = entitySchema.getName();
 		final String referenceName = referenceSchema.getName();
-		final String referencedEntityType = referenceSchema.getReferencedEntityType();
-		final String referencedGroupType = referenceSchema.getReferencedGroupType();
-
-		if (targetEntityType.equals(referencedEntityType)) {
-			Assert.isTrue(
-				referenceSchema.isReferencedEntityTypeManaged(),
-				() -> new EntityClassInvalidException(
-					itemType,
-					"Entity class type `" + itemType + "` reference `" +
-						referenceSchema.getName() + "` relates to the entity type `" + referencedEntityType +
-						"` which is not managed by evitaDB and cannot be wrapped into a proxy class!"
-				)
-			);
-			if (collectionType == null) {
+		final ReferencedObjectType side = resolveSide(referenceSchema, targetEntityType, itemType);
+		final Function<ReferenceDecorator, Optional<SealedEntity>> extract = side == ReferencedObjectType.TARGET ?
+			ReferenceDecorator::getReferencedEntity : ReferenceDecorator::getGroupEntity;
+		if (collectionType == null) {
+			if (side == ReferencedObjectType.TARGET) {
 				assertSingleResultPossible(referenceSchema, noFurtherContextAvailable);
-				return singleEntityResult(
-					entityName, referenceName, itemType, referenceExtractor,
-					ReferenceDecorator::getReferencedEntity, resultWrapper, ReferencedObjectType.TARGET
-				);
-			} else if (collectionType.isArray()) {
-				return arrayOfEntityResult(
-					entityName, referenceName, itemType, referenceExtractor,
-					ReferenceDecorator::getReferencedEntity, resultWrapper, ReferencedObjectType.TARGET
-				);
-			} else if (Set.class.isAssignableFrom(collectionType)) {
-				return setOfEntityResult(
-					entityName, referenceName, itemType, referenceExtractor,
-					ReferenceDecorator::getReferencedEntity, resultWrapper, ReferencedObjectType.TARGET
-				);
-			} else {
-				return listOfEntityResult(
-					entityName, referenceName, itemType, referenceExtractor,
-					ReferenceDecorator::getReferencedEntity, resultWrapper, ReferencedObjectType.TARGET
-				);
 			}
-		} else if (targetEntityType.equals(referencedGroupType)) {
-			Assert.isTrue(
-				referenceSchema.isReferencedGroupTypeManaged(),
-				() -> new EntityClassInvalidException(
-					itemType,
-					"Entity class type `" + itemType + "` reference `" +
-						referenceSchema.getName() + "` relates to the group type `" + referencedGroupType +
-						"` which is not managed by evitaDB and cannot be wrapped into a proxy class!"
-				)
-			);
-			if (collectionType == null) {
-				return singleEntityResult(
-					entityName, referenceName, itemType, referenceExtractor,
-					ReferenceDecorator::getGroupEntity, resultWrapper, ReferencedObjectType.GROUP
-				);
-			} else if (collectionType.isArray()) {
-				return arrayOfEntityResult(
-					entityName, referenceName, itemType, referenceExtractor,
-					ReferenceDecorator::getGroupEntity, resultWrapper, ReferencedObjectType.GROUP
-				);
-			} else if (Set.class.isAssignableFrom(collectionType)) {
-				return setOfEntityResult(
-					entityName, referenceName, itemType, referenceExtractor,
-					ReferenceDecorator::getGroupEntity, resultWrapper, ReferencedObjectType.GROUP
-				);
-			} else {
-				return listOfEntityResult(
-					entityName, referenceName, itemType, referenceExtractor,
-					ReferenceDecorator::getGroupEntity, resultWrapper, ReferencedObjectType.GROUP
-				);
-			}
-		} else {
-			throw new EntityClassInvalidException(
-				itemType,
-				"Entity class type `" + itemType + "` is not compatible with reference `" +
-					referenceSchema.getName() + "` of entity type `" + referencedEntityType +
-					"` or group type `" + referencedGroupType + "`!"
+			return singleEntityResult(
+				entityName, referenceName, itemType, referenceExtractor, extract, resultWrapper, side
 			);
 		}
+		return (proxy, method, args, state, invokeSuper) -> resultWrapper.wrap(() -> {
+			final Stream<ReferenceContract> refs = referenceExtractor.apply(state.entity(), state, args);
+			final BiFunction<Class<?>, EntityContract, Object> factory =
+				(type, entity) -> state.getOrCreateReferencedEntityProxy(referenceName, type, entity, side);
+			return collect(
+				refs == null ? null : refs.map(ref ->
+					createProxy(entityName, referenceName, itemType, factory, ref, extract)
+				).filter(Objects::nonNull),
+				collectionType, itemType
+			);
+		});
 	}
 
 	/**
@@ -1352,150 +697,24 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		final String entityName = entitySchema.getName();
 		final String referenceName = referenceSchema.getName();
 
-		final String referencedEntityType = referenceSchema.getReferencedEntityType();
-		final String referencedGroupType = referenceSchema.getReferencedGroupType();
-		if (targetEntityName.equals(referencedEntityType)) {
-			Assert.isTrue(
-				referenceSchema.isReferencedEntityTypeManaged(),
-				() -> new EntityClassInvalidException(
-					itemType,
-					"Entity class type `" + itemType + "` reference `" +
-						referenceSchema.getName() + "` relates to the entity type `" + referencedEntityType +
-						"` which is not managed by evitaDB and cannot be wrapped into a proxy class!"
-				)
-			);
-
-			if (collectionType == null) {
-				assertSingleResultPossible(referenceSchema, true);
-				return singleEntityResult(entityName, referenceName, itemType, ReferenceDecorator::getReferencedEntity, proxyFactory);
-			} else if (collectionType.isArray()) {
-				return arrayOfEntityResult(entityName, referenceName, itemType, ReferenceDecorator::getReferencedEntity, proxyFactory);
-			} else if (Set.class.isAssignableFrom(collectionType)) {
-				return setOfEntityResult(entityName, referenceName, itemType, ReferenceDecorator::getReferencedEntity, proxyFactory);
-			} else {
-				return listOfEntityResult(entityName, referenceName, itemType, ReferenceDecorator::getReferencedEntity, proxyFactory);
-			}
-		} else if (targetEntityName.equals(referencedGroupType)) {
-			Assert.isTrue(
-				referenceSchema.isReferencedGroupTypeManaged(),
-				() -> new EntityClassInvalidException(
-					itemType,
-					"Entity class type `" + itemType + "` reference `" +
-						referenceSchema.getName() + "` relates to the group type `" + referencedGroupType +
-						"` which is not managed by evitaDB and cannot be wrapped into a proxy class!"
-				)
-			);
-			if (collectionType == null) {
-				assertSingleResultPossible(referenceSchema, true);
-				return singleEntityResult(entityName, referenceName, itemType, ReferenceDecorator::getGroupEntity, proxyFactory);
-			} else if (collectionType.isArray()) {
-				return arrayOfEntityResult(entityName, referenceName, itemType, ReferenceDecorator::getGroupEntity, proxyFactory);
-			} else if (Set.class.isAssignableFrom(collectionType)) {
-				return setOfEntityResult(entityName, referenceName, itemType, ReferenceDecorator::getGroupEntity, proxyFactory);
-			} else {
-				return listOfEntityResult(entityName, referenceName, itemType, ReferenceDecorator::getGroupEntity, proxyFactory);
-			}
-		} else {
-			throw new EntityClassInvalidException(
-				itemType,
-				"Entity class type `" + itemType + "` is not compatible with reference `" +
-					referenceSchema.getName() + "` of entity type `" + referencedEntityType +
-					"` or group type `" + referencedGroupType + "`!"
-			);
-		}
-	}
-
-	/**
-	 * Method returns implementation of the method returning referenced entities in the form of {@link EntityReference}.
-	 */
-	@Nonnull
-	private static ExceptionRethrowingFunction<EntityContract, Object> getEntityReference(
-		@Nonnull ReferenceSchemaContract referenceSchema,
-		@Nullable Class<?> collectionType
-	) {
-		final String referenceName = referenceSchema.getName();
+		final ReferencedObjectType side = resolveSide(referenceSchema, targetEntityName, itemType);
+		final Function<ReferenceDecorator, Optional<SealedEntity>> extract = side == ReferencedObjectType.TARGET ?
+			ReferenceDecorator::getReferencedEntity : ReferenceDecorator::getGroupEntity;
 		if (collectionType == null) {
 			assertSingleResultPossible(referenceSchema, true);
-			return singleEntityReferenceResult(referenceName);
-		} else if (collectionType.isArray()) {
-			return arrayOfEntityReferencesResult(referenceName);
-		} else if (Set.class.isAssignableFrom(collectionType)) {
-			return setOfEntityReferencesResult(referenceName);
-		} else {
-			return listOfEntityReferencesResult(referenceName);
+			return singleEntityResult(entityName, referenceName, itemType, extract, proxyFactory);
 		}
-	}
-
-	/**
-	 * Method returns implementation of the method returning referenced entities in the form of {@link EntityReference}.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> getEntityReference(
-		@Nonnull ReferenceSchemaContract referenceSchema,
-		boolean noFurtherContextAvailable,
-		@Nullable Class<?> collectionType,
-		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> referenceExtractor,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		if (collectionType == null) {
-			assertSingleResultPossible(referenceSchema, noFurtherContextAvailable);
-			return singleEntityReferenceResult(referenceExtractor, resultWrapper);
-		} else if (collectionType.isArray()) {
-			return arrayOfEntityReferencesResult(referenceExtractor, resultWrapper);
-		} else if (Set.class.isAssignableFrom(collectionType)) {
-			return setOfEntityReferencesResult(referenceExtractor, resultWrapper);
-		} else {
-			return listOfEntityReferencesResult(referenceExtractor, resultWrapper);
-		}
-	}
-
-	/**
-	 * Method returns implementation of the method returning referenced entities in the form of integer primary key.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> getEntityId(
-		@Nonnull ReferenceSchemaContract referenceSchema,
-		boolean noFurtherContextAvailable,
-		@Nullable Class<?> collectionType,
-		@Nonnull Class<?> itemType,
-		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> referenceExtractor,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		if (collectionType == null) {
-			assertSingleResultPossible(referenceSchema, noFurtherContextAvailable);
-			//noinspection unchecked
-			return singleEntityIdResult(
-				(Class<? extends Serializable>) itemType, referenceExtractor, resultWrapper
+		return entity -> {
+			// A record with no links has a null entity array, even when the reference was fetched.
+			final Collection<ReferenceContract> links = entity.referencesAvailable(referenceName) ?
+				entity.getReferences(referenceName) : Collections.emptyList();
+			return collect(
+				links.isEmpty() ? null : links.stream().filter(Droppable::exists)
+					.map(ref -> createProxy(entityName, referenceName, itemType, proxyFactory, ref, extract))
+					.filter(Objects::nonNull),
+				collectionType, itemType
 			);
-		} else if (collectionType.isArray()) {
-			return arrayOfEntityIdsResult(itemType, referenceExtractor, resultWrapper);
-		} else if (Set.class.isAssignableFrom(collectionType)) {
-			return setOfEntityIdsResult(referenceExtractor, resultWrapper);
-		} else {
-			return listOfEntityIdsResult(referenceExtractor, resultWrapper);
-		}
-	}
-
-	/**
-	 * Method returns implementation of the method returning referenced entities in the form of integer primary key.
-	 */
-	@Nonnull
-	private static ExceptionRethrowingFunction<EntityContract, Object> getEntityId(
-		@Nonnull ReferenceSchemaContract referenceSchema,
-		@Nullable Class<?> collectionType,
-		@Nonnull Class<? extends Serializable> itemType
-	) {
-		final String referenceName = referenceSchema.getName();
-		if (collectionType == null) {
-			assertSingleResultPossible(referenceSchema, true);
-			return singleEntityIdResult(referenceName, itemType);
-		} else if (collectionType.isArray()) {
-			return arrayOfEntityIdsResult(referenceName, itemType);
-		} else if (Set.class.isAssignableFrom(collectionType)) {
-			return setOfEntityIdsResult(referenceName);
-		} else {
-			return listOfEntityIdsResult(referenceName);
-		}
+		};
 	}
 
 	/**
@@ -1513,13 +732,13 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		if (collectionType == null) {
 			assertSingleResultPossible(referenceSchema, noFurtherContextAvailable);
 			return singleReferenceResult(itemType, referenceExtractor, resultWrapper);
-		} else if (collectionType.isArray()) {
-			return arrayOfReferenceResult(itemType, referenceExtractor, resultWrapper);
-		} else if (Set.class.isAssignableFrom(collectionType)) {
-			return setOfReferenceResult(itemType, referenceExtractor, resultWrapper);
-		} else {
-			return listOfReferenceResult(itemType, referenceExtractor, resultWrapper);
 		}
+		return (proxy, method, args, state, invokeSuper) -> resultWrapper.wrap(() -> {
+			final Stream<ReferenceContract> refs = referenceExtractor.apply(state.entity(), state, args);
+			return collect(
+				refs == null ? null : refs.map(ref -> toReferenceType(ref, itemType, state)), collectionType, itemType
+			);
+		});
 	}
 
 	/**
@@ -1538,13 +757,16 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		if (collectionType == null) {
 			assertSingleResultPossible(referenceSchema, true);
 			return singleReferenceResult(referenceName, mainType, itemType, proxyReferenceFactory, referencedEntitySchemas);
-		} else if (collectionType.isArray()) {
-			return arrayOfReferenceResult(referenceName, mainType, itemType, proxyReferenceFactory, referencedEntitySchemas);
-		} else if (Set.class.isAssignableFrom(collectionType)) {
-			return setOfReferenceResult(referenceName, mainType, itemType, proxyReferenceFactory, referencedEntitySchemas);
-		} else {
-			return listOfReferenceResult(referenceName, mainType, itemType, proxyReferenceFactory, referencedEntitySchemas);
 		}
+		return entity -> {
+			final Stream<ReferenceContract> refs = references(entity, referenceName);
+			return collect(
+				refs == null ? null : refs.map(ref -> toReferenceType(
+					ref, mainType, itemType, entity, referencedEntitySchemas, proxyReferenceFactory
+				)),
+				collectionType, itemType
+			);
+		};
 	}
 
 	public GetReferenceMethodClassifier() {
@@ -1612,10 +834,15 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 					// return the appropriate result
 					final Entity entityInstance = reflectionLookup.getClassAnnotation(itemType, Entity.class);
 					final EntityRef entityRefInstance = reflectionLookup.getClassAnnotation(itemType, EntityRef.class);
-					if (EntityReferenceContract.class.isAssignableFrom(itemType)) {
-						return getEntityReference(referenceSchema, noFurtherContextAvailable, collectionType, referenceExtractor, resultWrapper);
-					} else if (Number.class.isAssignableFrom(EvitaDataTypes.toWrappedForm(itemType))) {
-						return getEntityId(referenceSchema, noFurtherContextAvailable, collectionType, itemType, referenceExtractor, resultWrapper);
+					final boolean pointer = EntityReferenceContract.class.isAssignableFrom(itemType);
+					if (pointer || Number.class.isAssignableFrom(EvitaDataTypes.toWrappedForm(itemType))) {
+						final Function<Stream<ReferenceContract>, Object> project = pointerProjection(
+							referenceSchema, noFurtherContextAvailable, collectionType,
+							pointer ? EntityReference.class : itemType
+						);
+						return (proxy, invoked, args, state, invokeSuper) -> resultWrapper.wrap(
+							() -> project.apply(referenceExtractor.apply(state.entity(), state, args))
+						);
 					} else if (entityInstance != null) {
 						return getReferencedEntity(
 							entitySchema, referenceSchema, noFurtherContextAvailable,
@@ -1626,7 +853,8 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 							entitySchema, referenceSchema, noFurtherContextAvailable,
 							entityRefInstance.value(), collectionType, itemType, referenceExtractor, resultWrapper
 						);
-					} else if (method.getParameterCount() == 1 && NumberUtils.isIntConvertibleNumber(method.getParameterTypes()[0]) && collectionType == null) {
+					} else if (method.getParameterCount() == 1 &&
+						parsedArguments.referencedIdIndex().isPresent() && collectionType == null) {
 						@Nonnull final TriFunction<EntityContract, String, Integer, Optional<ReferenceContract>> referenceByIdExtractor =
 							resultWrapper instanceof OptionalProducingOperator ?
 								(entity, theReferenceName, referencedEPK) -> entity.referencesAvailable(theReferenceName) ?
@@ -1663,100 +891,28 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		OptionalInt referencedIdIndex = OptionalInt.empty();
 		OptionalInt predicateIndex = OptionalInt.empty();
 		Optional<ResolvedParameter> predicate = empty();
-		Optional<BiPredicate<Object[], Object>> constantPredicate = empty();
+		ReferenceAttributePredicate constantPredicate = null;
 
-		for (int i = 0; i < method.getParameterCount(); i++) {
-			final int parameterIndex = i;
-			final Class<?> parameterType = method.getParameterTypes()[i];
-			final Optional<AttributeRef> attributeRef = Arrays.stream(method.getParameterAnnotations()[i])
-			                                                  .filter(AttributeRef.class::isInstance)
-			                                                  .map(AttributeRef.class::cast)
-			                                                  .findFirst();
-			final Parameter parameter = method.getParameters()[i];
-			final String argumentName = attributeRef.map(AttributeRef::value)
-			                                        .orElseGet(parameter::getName);
-
-			if (NumberUtils.isIntConvertibleNumber(parameterType)) {
+		final Parameter[] parameters = method.getParameters();
+		for (int i = 0; i < parameters.length; i++) {
+			final Parameter parameter = parameters[i];
+			final Class<?> parameterType = parameter.getType();
+			final AttributeRef attributeRef = parameter.getAnnotation(AttributeRef.class);
+			// A numeric attribute selector is not a target primary key.
+			if (NumberUtils.isIntConvertibleNumber(parameterType) && attributeRef == null) {
 				referencedIdIndex = OptionalInt.of(i);
 			} else if (Predicate.class.isAssignableFrom(parameterType)) {
-				final List<GenericBundle> genericType = GenericsUtils.getGenericType(
-					proxyState.getProxyClass(), method.getGenericParameterTypes()[i]);
 				predicateIndex = OptionalInt.of(i);
-				predicate = of(
-					new ResolvedParameter(
-						method.getParameterTypes()[i],
-						genericType.get(0).getResolvedType()
-					)
+				predicate = of(ResolvedParameter.generic(parameter, proxyState.getProxyClass()));
+			} else if (attributeRef != null) {
+				constantPredicate = ReferenceAttributePredicate.append(
+					method, i, attributeRef.value(), parameterType, true, constantPredicate
 				);
-			} else if (attributeRef.isPresent()) {
-				final BiPredicate<Object[], Object> argumentPredicate;
-				if (EvitaDataTypes.isSupportedType(parameterType)) {
-					argumentPredicate = (args, reference) -> {
-						if (reference instanceof ProxyStateAccessor psa && psa.getProxyState() instanceof SealedEntityReferenceProxyState serps) {
-							return Objects.equals(
-								args[parameterIndex], serps.getReference().getAttribute(argumentName));
-						} else if (reference instanceof ReferenceContract rc) {
-							return Objects.equals(args[parameterIndex], rc.getAttribute(argumentName));
-						} else {
-							throw new EvitaInvalidUsageException(
-								"Unsupported argument type in automatic reference attribute predicate implementation! " +
-									"Supported are only `SealedEntityReferenceProxy` and `ReferenceContract`. " +
-									"Offending method: " + method
-							);
-						}
-					};
-				} else if (EvitaDataTypes.isSupportedTypeOrItsArray(parameterType)) {
-					argumentPredicate = (args, reference) -> {
-						final Serializable attributeValue;
-						if (reference instanceof ProxyStateAccessor psa && psa.getProxyState() instanceof SealedEntityReferenceProxyState serps) {
-							attributeValue = serps.getReference().getAttribute(argumentName);
-						} else if (reference instanceof ReferenceContract rc) {
-							attributeValue = rc.getAttribute(argumentName);
-						} else {
-							throw new EvitaInvalidUsageException(
-								"Unsupported argument type in automatic reference attribute predicate implementation! " +
-									"Supported are only `SealedEntityReferenceProxy` and `ReferenceContract`. " +
-									"Offending method: " + method
-							);
-						}
-						return Arrays.asList((Object[]) args[parameterIndex]).contains(attributeValue);
-					};
-				} else if (parameterType.isEnum()) {
-					argumentPredicate = (args, reference) -> {
-						if (reference instanceof ProxyStateAccessor psa && psa.getProxyState() instanceof SealedEntityReferenceProxyState serps) {
-							return Objects.equals(
-								((Enum<?>) args[parameterIndex]).name(),
-								serps.getReference().getAttribute(argumentName)
-							);
-						} else if (reference instanceof ReferenceContract rc) {
-							return Objects.equals(
-								((Enum<?>) args[parameterIndex]).name(), rc.getAttribute(argumentName));
-						} else {
-							throw new EvitaInvalidUsageException(
-								"Unsupported argument type in automatic reference attribute predicate implementation! " +
-									"Supported are only `SealedEntityReferenceProxy` and `ReferenceContract`. " +
-									"Offending method: " + method
-							);
-						}
-					};
-				} else {
-					throw new EvitaInvalidUsageException(
-						"Attribute reference can only be of supported attribute types! " +
-							"Supported are primitive types, their arrays and enums. " +
-							"Offending method: " + method
-					);
-				}
-				//noinspection OptionalIsPresent
-				if (constantPredicate.isEmpty()) {
-					constantPredicate = of(argumentPredicate);
-				} else {
-					constantPredicate = of(constantPredicate.get().and(argumentPredicate));
-				}
 			}
 		}
 
 		return new ParsedArguments(
-			referencedIdIndex, predicateIndex, predicate, constantPredicate
+			referencedIdIndex, predicateIndex, predicate, ofNullable(constantPredicate)
 		);
 	}
 
@@ -1774,7 +930,7 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull OptionalInt referencedIdIndex,
 		@Nonnull OptionalInt predicateIndex,
 		@Nonnull Optional<ResolvedParameter> predicateType,
-		@Nonnull Optional<BiPredicate<Object[], Object>> constantPredicate
+		@Nonnull Optional<ReferenceAttributePredicate> constantPredicate
 	) {
 
 		@SuppressWarnings("unchecked")
@@ -1833,38 +989,5 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 				return finalRetrievalFct;
 			}
 		}
-
-		/**
-		 * Combines a given constant bi-predicate and a predicate into a single predicate.
-		 * The combined predicate is constructed based on the provided inputs.
-		 *
-		 *
-		 * @param predicate         an additional predicate to be combined with the constant bi-predicate; can be null
-		 * @param constantPredicate a bi-predicate that performs a comparison between a constant argument and an input value; can be null
-		 * @param args              an array of arguments, one of which is used by the constant bi-predicate
-		 * @return a combined predicate that applies the logic of the constant bi-predicate and the input predicate
-		 */
-		@Nonnull
-		private static Predicate<Object> combinePredicates(
-			@Nullable Predicate<Object> predicate,
-			@Nullable BiPredicate<Object[], Object> constantPredicate,
-			@Nonnull Object[] args
-		) {
-			if (predicate == null) {
-				if (constantPredicate == null) {
-					return Functions.alwaysTrue();
-				} else {
-					return ref -> constantPredicate.test(args, ref);
-				}
-			} else {
-				if (constantPredicate == null) {
-					return predicate;
-				} else {
-					return ref -> constantPredicate.test(args, ref) && predicate.test(ref);
-				}
-			}
-		}
-
 	}
-
 }
