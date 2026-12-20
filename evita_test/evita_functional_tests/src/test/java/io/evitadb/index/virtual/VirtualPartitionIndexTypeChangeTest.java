@@ -63,10 +63,12 @@ import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.query.indexSelection.TargetIndexes.EligibilityObstacle;
 import io.evitadb.dataType.Scope;
+import io.evitadb.dataType.expression.Expression;
 import io.evitadb.index.EntityIndex;
 import io.evitadb.index.EntityIndexKey;
 import io.evitadb.index.ReferencePartitions;
 import io.evitadb.index.ReferencedTypeEntityIndex;
+import io.evitadb.index.facet.FacetReferenceIndex;
 import io.evitadb.test.EvitaTestSupport.TestPaths;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.utils.ExceptionUtils;
@@ -797,7 +799,164 @@ class VirtualPartitionIndexTypeChangeTest implements EvitaTestSupport {
 		Scope changedScope
 	) {
 		final int owner = ownerIn(changedScope);
+		final Evita theEvita = startWithDuplicatePlacement(state, changedScope);
+		final RepresentativeReferenceKey placement = new RepresentativeReferenceKey(
+			new ReferenceKey(REFERENCE_PLACEMENTS, owner), new Serializable[]{"A"}
+		);
+		final int partition = assertRow(theEvita, ENTITY_PRODUCT, changedScope, placement, owner);
+		assertHierarchyQueryAnswersAsTheBodies(
+			theEvita, changedScope, REFERENCE_PLACEMENTS, owner, "before the change"
+		);
+
+		changeIndexType(theEvita, ENTITY_PRODUCT, REFERENCE_PLACEMENTS, changedScope, true);
+		assertEquals(partition, assertRow(theEvita, ENTITY_PRODUCT, changedScope, placement, owner));
+		assertHierarchyQueryAnswersAsTheBodies(theEvita, changedScope, REFERENCE_PLACEMENTS, owner, "after the change");
+	}
+
+	@ParameterizedTest(name = "{0}, {1}")
+	@MethodSource("statesAndScopes")
+	@DisplayName("Inserts a nonfaceted sibling beside a row of the former indexing")
+	void shouldInsertNonfacetedSiblingBesideRowOfFormerIndexing(CatalogState state, Scope changedScope) {
+		final int owner = ownerIn(changedScope);
+		final Evita theEvita = startWithDuplicatePlacement(state, changedScope);
+		final RepresentativeReferenceKey placement = new RepresentativeReferenceKey(
+			new ReferenceKey(REFERENCE_PLACEMENTS, owner), new Serializable[]{"A"}
+		);
+		final int partition = assertRow(theEvita, ENTITY_PRODUCT, changedScope, placement, owner);
+		changeIndexType(theEvita, ENTITY_PRODUCT, REFERENCE_PLACEMENTS, changedScope, true);
+		update(theEvita, updateProduct(owner, it -> it.setOrUpdateReference(
+			REFERENCE_PLACEMENTS, owner, Functions.alwaysFalse(), ref -> ref.setAttribute(ATTRIBUTE_SLOT, "B")
+		)));
+
+		assertEquals(partition, assertRow(theEvita, ENTITY_PRODUCT, changedScope, placement, owner));
+		final EntityCollection collection = SingleOwnerPartitionFixture.findCollectionOf(theEvita, ENTITY_PRODUCT);
+		assertNotNull(collection);
+		final EntityIndex sibling = collection.getIndexByKeyIfExists(new EntityIndexKey(
+			EntityIndexType.REFERENCED_ENTITY, changedScope,
+			new RepresentativeReferenceKey(placement.referenceKey(), new Serializable[]{"B"})
+		));
+		assertNotNull(sibling);
+		assertTrue(sibling.contains(owner));
+		theEvita.queryCatalog(CATALOG, session -> {
+			final SealedEntity product = session.getEntity(
+				ENTITY_PRODUCT, owner, new Scope[]{changedScope}, entityFetchAllContent()
+			).orElseThrow();
+			assertEquals(List.of("A", "B"), product.getReferences(REFERENCE_PLACEMENTS).stream()
+				.map(ref -> ref.<String>getAttribute(ATTRIBUTE_SLOT)).sorted().toList());
+		});
+	}
+
+	/**
+	 * @return all catalog states and scopes for each duplicate row change
+	 */
+	@Nonnull
+	static Stream<Arguments> duplicateRowChanges() {
+		return statesAndScopes().flatMap(args -> Stream.of("remove", "move", "enable")
+			.map(change -> Arguments.of(args.get()[0], args.get()[1], change)));
+	}
+
+	/**
+	 * @param state catalog state during the write
+	 * @param changedScope scope whose category index type changes
+	 * @param change edit to apply to the duplicate reference
+	 */
+	@ParameterizedTest(name = "{0}, {1}, {2}")
+	@MethodSource("duplicateRowChanges")
+	@DisplayName("Reconciles conditional duplicate facets beside a row of the former indexing")
+	void shouldRemoveConditionalDuplicateRowBesideRowOfFormerIndexing(
+		@Nonnull CatalogState state,
+		@Nonnull Scope changedScope,
+		@Nonnull String change
+	) {
+		final int owner = ownerIn(changedScope);
+		final boolean enable = "enable".equals(change);
+		final boolean move = "move".equals(change);
 		final Evita theEvita = start(
+			"conditionalDuplicateRow", state, false,
+			session -> {
+				final Expression condition = ExpressionFactory.parse("$reference.attributes['enabled'] ?? false");
+				session.defineEntitySchema(ENTITY_PRODUCT)
+					.withReferenceToEntity(
+						REFERENCE_PLACEMENTS, ENTITY_CATEGORY, Cardinality.ZERO_OR_MORE_WITH_DUPLICATES,
+						ref -> ref.indexedForFilteringInScope(Scope.LIVE, Scope.ARCHIVED)
+							.facetedInScope(Scope.LIVE, Scope.ARCHIVED)
+							.facetedPartiallyInScope(Scope.LIVE, condition)
+							.facetedPartiallyInScope(Scope.ARCHIVED, condition)
+							.withGroupType(GROUP_TYPE)
+							.withAttribute("enabled", Boolean.class, attr -> attr.nullable())
+							.withAttribute(
+								ATTRIBUTE_SLOT, String.class,
+								attr -> attr.filterableInScope(Scope.LIVE, Scope.ARCHIVED).representative()
+							)
+					)
+					.updateVia(session);
+				updateProduct(owner, it -> it.setOrUpdateReference(
+					REFERENCE_PLACEMENTS, owner, Functions.alwaysFalse(),
+					ref -> ref.setAttribute(ATTRIBUTE_SLOT, "A").setAttribute("enabled", true).setGroup(1)
+				)).accept(session);
+				updateProduct(owner, it -> it.setOrUpdateReference(
+					REFERENCE_PLACEMENTS, owner, Functions.alwaysFalse(),
+					ref -> ref.setAttribute(ATTRIBUTE_SLOT, "B").setAttribute("enabled", !enable).setGroup(2)
+				)).accept(session);
+			}
+		);
+		final int partition = assertRow(theEvita, ENTITY_PRODUCT, changedScope, category(owner), owner);
+		changeIndexType(theEvita, ENTITY_PRODUCT, REFERENCE_CATEGORIES, changedScope, true);
+
+		final Consumer<EvitaSessionContract> edit = updateProduct(owner, it -> {
+			if (move) {
+				it.updateReferences(
+					ref -> REFERENCE_PLACEMENTS.equals(ref.getReferenceName()) &&
+						"A".equals(ref.getAttribute(ATTRIBUTE_SLOT)),
+					ref -> ref.setAttribute(ATTRIBUTE_SLOT, "C")
+				);
+			} else {
+				it.removeReferences(REFERENCE_PLACEMENTS, ref -> "A".equals(ref.getAttribute(ATTRIBUTE_SLOT)));
+				if (enable) {
+					it.updateReferences(
+						ref -> REFERENCE_PLACEMENTS.equals(ref.getReferenceName()) &&
+							"B".equals(ref.getAttribute(ATTRIBUTE_SLOT)),
+						ref -> ref.setAttribute("enabled", true)
+					);
+				}
+			}
+		});
+		if (enable) {
+			assertRefused(
+				theEvita, ENTITY_PRODUCT, REFERENCE_CATEGORIES, changedScope, "a sibling starts qualifying", edit
+			);
+		} else {
+			update(theEvita, edit);
+		}
+		assertEquals(partition, assertRow(theEvita, ENTITY_PRODUCT, changedScope, category(owner), owner));
+
+		final EntityCollection collection = SingleOwnerPartitionFixture.findCollectionOf(theEvita, ENTITY_PRODUCT);
+		assertNotNull(collection);
+		final EntityIndex global = collection.getIndexByKeyIfExists(
+			new EntityIndexKey(EntityIndexType.GLOBAL, changedScope)
+		);
+		assertNotNull(global);
+		final FacetReferenceIndex facets = global.getFacetingEntities().get(REFERENCE_PLACEMENTS);
+		assertNotNull(facets);
+		final Set<Integer> expectedGroups = switch (change) {
+			case "enable" -> Set.of(1);
+			case "move" -> Set.of(1, 2);
+			default -> Set.of(2);
+		};
+		assertEquals(expectedGroups, Set.copyOf(facets.getGroupsOfFacet(owner)));
+	}
+
+	/**
+	 * Seeds a representative placement and puts its category in the scope under test.
+	 *
+	 * @param state catalog state for subsequent writes
+	 * @param changedScope scope of the product and category
+	 * @return engine with the placement fixture
+	 */
+	@Nonnull
+	private Evita startWithDuplicatePlacement(@Nonnull CatalogState state, @Nonnull Scope changedScope) {
+		final int owner = ownerIn(changedScope);
+		return start(
 			"hierarchyOverDuplicateRow", state, false,
 			session -> {
 				session.defineEntitySchema(ENTITY_PRODUCT)
@@ -822,17 +981,6 @@ class VirtualPartitionIndexTypeChangeTest implements EvitaTestSupport {
 				placeCategoryIn(session, owner, changedScope);
 			}
 		);
-		final RepresentativeReferenceKey placement = new RepresentativeReferenceKey(
-			new ReferenceKey(REFERENCE_PLACEMENTS, owner), new Serializable[]{"A"}
-		);
-		final int partition = assertRow(theEvita, ENTITY_PRODUCT, changedScope, placement, owner);
-		assertHierarchyQueryAnswersAsTheBodies(
-			theEvita, changedScope, REFERENCE_PLACEMENTS, owner, "before the change"
-		);
-
-		changeIndexType(theEvita, ENTITY_PRODUCT, REFERENCE_PLACEMENTS, changedScope, true);
-		assertEquals(partition, assertRow(theEvita, ENTITY_PRODUCT, changedScope, placement, owner));
-		assertHierarchyQueryAnswersAsTheBodies(theEvita, changedScope, REFERENCE_PLACEMENTS, owner, "after the change");
 	}
 
 	/**
