@@ -113,9 +113,10 @@ public class ExistingReferenceBuilder implements ReferenceBuilder, Serializable 
 	 */
 	@Nonnull private List<? extends LocalMutation<?, ?>> contributedMutations;
 	/**
-	 * The builder that received {@link #contributedMutations}, or `null` before the first hand-over.
+	 * The recipient is compared by identity only within the current edit. Serializing this editor must not
+	 * pull in the recipient and its other references.
 	 */
-	@Nullable private ReferencesBuilder contributedTo;
+	@Nullable private transient ReferencesBuilder contributedTo;
 
 	/**
 	 * Creates a builder for an existing reference without any pre-applied mutations.
