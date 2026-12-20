@@ -1839,9 +1839,11 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						entityMutation, entityContentRequires);
 					builder.setEntity(EntityConverter.toGrpcSealedEntity(updatedEntity));
 				}
-				responseObserver.onNext(
-					builder.setSchemaChanged(session.getCatalogSchema().version() != schemaVersion).build()
-				);
+				final int updatedSchemaVersion = session.getCatalogSchema().version();
+				if (updatedSchemaVersion != schemaVersion) {
+					builder.setCatalogSchemaVersion(updatedSchemaVersion);
+				}
+				responseObserver.onNext(builder.build());
 				responseObserver.onCompleted();
 			},
 			this.evita.getRequestExecutor(),
