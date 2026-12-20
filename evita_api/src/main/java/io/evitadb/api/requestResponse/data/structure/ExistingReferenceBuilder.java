@@ -447,8 +447,7 @@ public class ExistingReferenceBuilder implements ReferenceBuilder, Serializable 
 			takenBack.removeIf(it -> writesSameValue(it, mutation));
 			if (replaced == null) {
 				final ReferenceMutation<?> newMutation =
-					addedReference || pendingMutations.stream().anyMatch(it -> writesSameValue(it, mutation)) ?
-						toAbsoluteMutation(mutation) : mutation;
+					resolveDelta(mutation, addedReference, pendingMutations);
 				newMutations.add(newMutation);
 				contribution.add(newMutation);
 			} else {
@@ -547,15 +546,34 @@ public class ExistingReferenceBuilder implements ReferenceBuilder, Serializable 
 	}
 
 	/**
-	 * Replaces a delta by the resulting value. A reference that is not stored yet has no value to apply the delta to.
+	 * Keeps a delta relative to the stored value unless the reference is new or the attribute already has a
+	 * pending change. In those cases the stored value cannot serve as the base for the delta.
 	 *
 	 * @param mutation the mutation of this builder
+	 * @param addedReference whether this edit inserts the reference
+	 * @param pendingMutations changes still pending after the previous contribution was withdrawn
 	 * @return the same mutation, or an upsert of the resulting value for a delta
 	 */
 	@Nonnull
-	private ReferenceMutation<?> toAbsoluteMutation(@Nonnull ReferenceMutation<?> mutation) {
+	private ReferenceMutation<?> resolveDelta(
+		@Nonnull ReferenceMutation<?> mutation,
+		boolean addedReference,
+		@Nonnull List<ReferenceMutation<?>> pendingMutations
+	) {
 		if (mutation instanceof ReferenceAttributeMutation attributeMutation &&
 			attributeMutation.getAttributeMutation() instanceof ApplyDeltaAttributeMutation<?> delta) {
+			if (!addedReference) {
+				boolean pendingValue = false;
+				for (final ReferenceMutation<?> pending : pendingMutations) {
+					if (writesSameValue(pending, mutation)) {
+						pendingValue = true;
+						break;
+					}
+				}
+				if (!pendingValue) {
+					return mutation;
+				}
+			}
 			final AttributeKey attributeKey = delta.getAttributeKey();
 			return new ReferenceAttributeMutation(
 				getReferenceKey(),
