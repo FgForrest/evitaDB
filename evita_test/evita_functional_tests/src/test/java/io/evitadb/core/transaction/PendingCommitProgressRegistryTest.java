@@ -571,6 +571,40 @@ class PendingCommitProgressRegistryTest {
 		}
 
 		/**
+		 * Publication confirms the commit even when neither the WAL notification nor the queued visibility
+		 * notification reaches the client. A late executor task must leave the watchdog's result intact.
+		 */
+		@Test
+		@DisplayName("should terminate a published session successfully before failing its queued visibility")
+		void shouldTerminatePublishedSessionWhenWalAndVisibilityNotificationsAreLost() {
+			final CommitVersions versions = new CommitVersions(5L, 1);
+			final List<Runnable> queued = new ArrayList<>(1);
+			final List<String> events = new ArrayList<>(3);
+			final CommitProgressRecord record = new CommitProgressRecord((committed, failure) ->
+				events.add(committed == versions && failure == null ? "committed" : "unexpected outcome")
+			);
+			record.setTerminationStage(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE);
+			record.complete(CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION, versions);
+			record.onWalAppended().whenComplete((result, failure) -> events.add("wal"));
+			record.onChangesVisible().whenComplete((result, failure) -> events.add("visibility"));
+
+			at(0);
+			this.registry.register(5L, record, versions);
+			this.registry.completeChangesVisibleInRange(4L, 5L, queued::add);
+			assertTrue(events.isEmpty());
+			assertEquals(1, queued.size());
+
+			at(101);
+			assertEquals(1, this.registry.sweepStalledRecords(MAX_STALL, 5L));
+			assertEquals(List.of("wal", "committed", "visibility"), events);
+			queued.getFirst().run();
+			assertEquals(3, events.size());
+			assertTrue(record.onWalAppended().toCompletableFuture().isCompletedExceptionally());
+			assertTrue(record.onChangesVisible().toCompletableFuture().isCompletedExceptionally());
+			assertEquals(0, this.registry.size());
+		}
+
+		/**
 		 * A queued completion the request executor never runs - one a shut-down executor dropped, or one stuck behind
 		 * a blocked client callback - leaves the client waiting, so the sweep still fails it once it has not run for
 		 * the whole bound.
