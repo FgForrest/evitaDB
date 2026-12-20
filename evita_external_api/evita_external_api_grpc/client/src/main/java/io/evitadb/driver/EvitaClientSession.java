@@ -272,7 +272,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 	/**
 	 * Outcome shared with the custom contract editors that this session stored, null until the first one is stored.
 	 */
-	@Nullable private EditorWriteOutcome editorWriteOutcome;
+	@Nullable private volatile EditorWriteOutcome editorWriteOutcome;
 	/**
 	 * Callback that will be called when session is closed.
 	 */
