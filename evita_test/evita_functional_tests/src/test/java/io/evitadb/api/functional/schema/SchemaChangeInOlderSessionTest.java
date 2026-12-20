@@ -23,6 +23,7 @@
 
 package io.evitadb.api.functional.schema;
 
+import io.evitadb.api.CatalogContract;
 import io.evitadb.api.CatalogState;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.EvitaConfiguration;
@@ -75,6 +76,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -330,13 +332,22 @@ class SchemaChangeInOlderSessionTest implements EvitaTestSupport {
 	@DisplayName("A session of a warming-up catalog sees all forms of its schema changes")
 	void shouldSeeOwnChangesWhenCatalogIsWarmingUp() {
 		this.evita.defineCatalog("warmingUp");
+		final CatalogContract catalog = this.evita.getCatalogInstanceOrThrowException("warmingUp");
 		this.evita.updateCatalog("warmingUp", session -> {
 			assertEquals(CatalogState.WARMING_UP, session.getCatalogState());
 			session.defineEntitySchema(BRAND).updateVia(session);
 			addAttribute(session, BRAND, ATTRIBUTE_OWN);
 			assertTrue(hasAttribute(session, BRAND, ATTRIBUTE_OWN));
-			session.updateCatalogSchema(new ModifyCatalogSchemaDescriptionMutation(DESCRIPTION));
-			assertEquals(DESCRIPTION, session.getCatalogSchema().getDescription());
+			final int version = session.updateCatalogSchema(new ModifyCatalogSchemaDescriptionMutation("first"));
+			assertEquals(version, session.getCatalogSchema().version());
+			assertEquals("first", session.getCatalogSchema().getDescription());
+			assertEquals(
+				DESCRIPTION,
+				session.updateAndFetchCatalogSchema(new ModifyCatalogSchemaDescriptionMutation(DESCRIPTION))
+					.getDescription()
+			);
+			assertSame(catalog, this.evita.getCatalogInstanceOrThrowException("warmingUp"));
+			assertEquals(DESCRIPTION, catalog.getSchema().getDescription());
 			session.goLiveAndClose();
 		});
 		this.evita.queryCatalog("warmingUp", session -> {
