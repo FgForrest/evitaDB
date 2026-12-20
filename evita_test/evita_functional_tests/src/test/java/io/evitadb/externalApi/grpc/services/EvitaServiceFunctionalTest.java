@@ -247,13 +247,32 @@ class EvitaServiceFunctionalTest {
 		try (final EvitaSessionContract embedded = evita.createReadOnlySession(TEST_CATALOG)) {
 			assertTrue(response.hasCatalogVersion());
 			assertTrue(response.hasCatalogSchemaVersion());
-			assertEquals(embedded.getCatalogVersion(), response.getCatalogVersion().getValue());
-			assertEquals(embedded.getCatalogSchema().version(), response.getCatalogSchemaVersion().getValue());
+			assertEquals(embedded.getCatalogVersion(), response.getCatalogVersion());
+			assertEquals(embedded.getCatalogSchema().version(), response.getCatalogSchemaVersion());
 		} finally {
 			service.terminateSession(GrpcEvitaSessionTerminationRequest.newBuilder()
 				.setSessionId(response.getSessionId())
 				.build());
 		}
+	}
+
+	@Test
+	@DisplayName("Opening version fields distinguish explicit zero from legacy absence")
+	void shouldDistinguishZeroOpeningVersionsFromMissingVersions() throws Exception {
+		final GrpcEvitaSessionResponse legacy = GrpcEvitaSessionResponse.newBuilder()
+			.setSessionId("legacy-session")
+			.build();
+		final GrpcEvitaSessionResponse absent = GrpcEvitaSessionResponse.parseFrom(legacy.toByteArray());
+		assertFalse(absent.hasCatalogVersion());
+		assertFalse(absent.hasCatalogSchemaVersion());
+
+		final GrpcEvitaSessionResponse zero = GrpcEvitaSessionResponse.parseFrom(
+			legacy.toBuilder().setCatalogVersion(0L).setCatalogSchemaVersion(0).build().toByteArray()
+		);
+		assertTrue(zero.hasCatalogVersion());
+		assertTrue(zero.hasCatalogSchemaVersion());
+		assertEquals(0L, zero.getCatalogVersion());
+		assertEquals(0, zero.getCatalogSchemaVersion());
 	}
 
 	@Test

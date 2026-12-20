@@ -117,16 +117,36 @@ public interface GrpcUpsertEntityResponseOrBuilder extends
 
   /**
    * <pre>
-   * True when the upsert changed a schema: the entity brought data its collection did not know yet and the evolution
-   * mode of the schema allows them, or the collection did not exist. Schemas the client fetched in this session before
-   * are outdated then. Other sessions see the change after the commit. A server older than this field always leaves it
-   * `false`.
+   * New catalog schema version when the upsert evolves a collection schema or creates a collection. Previously
+   * fetched schemas in this session may be stale. Other sessions see the change after the commit.
+   * Absent if the upsert left the schema unchanged or the server predates this field.
    * </pre>
    *
-   * <code>bool schemaChanged = 4;</code>
-   * @return The schemaChanged.
+   * <code>.google.protobuf.Int32Value catalogSchemaVersion = 4;</code>
+   * @return Whether the catalogSchemaVersion field is set.
    */
-  boolean getSchemaChanged();
+  boolean hasCatalogSchemaVersion();
+  /**
+   * <pre>
+   * New catalog schema version when the upsert evolves a collection schema or creates a collection. Previously
+   * fetched schemas in this session may be stale. Other sessions see the change after the commit.
+   * Absent if the upsert left the schema unchanged or the server predates this field.
+   * </pre>
+   *
+   * <code>.google.protobuf.Int32Value catalogSchemaVersion = 4;</code>
+   * @return The catalogSchemaVersion.
+   */
+  com.google.protobuf.Int32Value getCatalogSchemaVersion();
+  /**
+   * <pre>
+   * New catalog schema version when the upsert evolves a collection schema or creates a collection. Previously
+   * fetched schemas in this session may be stale. Other sessions see the change after the commit.
+   * Absent if the upsert left the schema unchanged or the server predates this field.
+   * </pre>
+   *
+   * <code>.google.protobuf.Int32Value catalogSchemaVersion = 4;</code>
+   */
+  com.google.protobuf.Int32ValueOrBuilder getCatalogSchemaVersionOrBuilder();
 
   io.evitadb.externalApi.grpc.generated.GrpcUpsertEntityResponse.ResponseCase getResponseCase();
 }

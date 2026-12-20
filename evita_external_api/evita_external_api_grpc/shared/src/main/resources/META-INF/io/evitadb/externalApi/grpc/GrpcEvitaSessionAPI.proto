@@ -864,11 +864,10 @@ message GrpcUpsertEntityResponse {
     // side effect of the upsert.
     GrpcEntityReferenceWithAssignedPrimaryKeys entityReferenceWithAssignedPrimaryKeys = 3;
   }
-  // True when the upsert changed a schema: the entity brought data its collection did not know yet and the evolution
-  // mode of the schema allows them, or the collection did not exist. Schemas the client fetched in this session before
-  // are outdated then. Other sessions see the change after the commit. A server older than this field always leaves it
-  // `false`.
-  bool schemaChanged = 4;
+  // New catalog schema version when the upsert evolves a collection schema or creates a collection. Previously
+  // fetched schemas in this session may be stale. Other sessions see the change after the commit.
+  // Absent if the upsert left the schema unchanged or the server predates this field.
+  google.protobuf.Int32Value catalogSchemaVersion = 4;
 }
 
 // Response to DeleteEntity request.
