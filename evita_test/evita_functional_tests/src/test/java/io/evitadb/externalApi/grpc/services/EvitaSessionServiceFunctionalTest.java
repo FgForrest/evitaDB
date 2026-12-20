@@ -1859,7 +1859,7 @@ class EvitaSessionServiceFunctionalTest {
 	}
 
 	/**
-	 * Exercises the schema change flag with and without a fetched entity body.
+	 * Checks the new schema version with and without a fetched entity body.
 	 *
 	 * @param fetch whether the response should contain the entity body
 	 * @param clientBuilder builder for stubs connected to the service
@@ -1874,7 +1874,7 @@ class EvitaSessionServiceFunctionalTest {
 		final EvitaSessionServiceGrpc.EvitaSessionServiceBlockingStub service =
 			clientBuilder.build(EvitaSessionServiceGrpc.EvitaSessionServiceBlockingStub.class);
 		SessionInitializer.setSession(clientBuilder, GrpcSessionType.READ_WRITE);
-		final String entityType = "SchemaFlag";
+		final String entityType = "SchemaVersion";
 		service.defineEntitySchema(GrpcDefineEntitySchemaRequest.newBuilder().setEntityType(entityType).build());
 
 		final GrpcEntityUpsertMutation.Builder upsert = GrpcEntityUpsertMutation.newBuilder()
@@ -1886,7 +1886,7 @@ class EvitaSessionServiceFunctionalTest {
 		}
 		assertFalse(service.upsertEntity(
 			request.setEntityMutation(GrpcEntityMutation.newBuilder().setEntityUpsertMutation(upsert)).build()
-		).getSchemaChanged());
+		).hasCatalogSchemaVersion());
 
 		upsert.setEntityPrimaryKey(Int32Value.of(2)).addMutations(
 			GrpcLocalMutation.newBuilder().setUpsertAttributeMutation(
@@ -1895,14 +1895,19 @@ class EvitaSessionServiceFunctionalTest {
 					.setAttributeValue(EvitaDataTypesConverter.toGrpcEvitaValue("sample"))
 			)
 		);
-		assertTrue(service.upsertEntity(
+		final GrpcUpsertEntityResponse response = service.upsertEntity(
 			request.setEntityMutation(GrpcEntityMutation.newBuilder().setEntityUpsertMutation(upsert)).build()
-		).getSchemaChanged());
+		);
+		assertTrue(response.hasCatalogSchemaVersion());
+		assertEquals(
+			service.getCatalogSchema(GrpcGetCatalogSchemaRequest.getDefaultInstance()).getCatalogSchemaVersion(),
+			response.getCatalogSchemaVersion()
+		);
 
 		upsert.setEntityPrimaryKey(Int32Value.of(3));
 		assertFalse(service.upsertEntity(
 			request.setEntityMutation(GrpcEntityMutation.newBuilder().setEntityUpsertMutation(upsert)).build()
-		).getSchemaChanged());
+		).hasCatalogSchemaVersion());
 	}
 
 	@Test

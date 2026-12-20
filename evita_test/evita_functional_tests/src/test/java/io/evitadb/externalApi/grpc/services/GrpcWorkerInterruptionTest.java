@@ -470,17 +470,17 @@ class GrpcWorkerInterruptionTest implements EvitaTestSupport {
 	 * @param <T> the response message type
 	 * @author Jan Novotný, FG Forrest a.s. (c) 2026
 	 */
-	private static class RecordingServerCall<R, T> extends ServerCall<R, T> {
+	static class RecordingServerCall<R, T> extends ServerCall<R, T> {
 		private final MethodDescriptor<R, T> methodDescriptor;
 		private final CompletableFuture<T> message = new CompletableFuture<>();
-		private final CompletableFuture<Status> status = new CompletableFuture<>();
+		final CompletableFuture<Status> status = new CompletableFuture<>();
 
 		/**
 		 * Creates a recording call for the supplied generated descriptor.
 		 *
 		 * @param methodDescriptor the gRPC method descriptor
 		 */
-		private RecordingServerCall(@Nonnull MethodDescriptor<R, T> methodDescriptor) {
+		RecordingServerCall(@Nonnull MethodDescriptor<R, T> methodDescriptor) {
 			this.methodDescriptor = methodDescriptor;
 		}
 

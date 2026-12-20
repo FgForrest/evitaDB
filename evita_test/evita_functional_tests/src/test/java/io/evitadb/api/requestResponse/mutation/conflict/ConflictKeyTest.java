@@ -192,6 +192,25 @@ class ConflictKeyTest implements EvitaTestSupport {
 		}
 	}
 
+	/** Verifies that a naming reservation has no collection identity. */
+	@Nested
+	@DisplayName("Collection name variant key")
+	class CollectionNameVariantConflictKeyTest {
+
+		/** A naming reservation has an independent identity within its convention. */
+		@Test
+		@DisplayName("The collection scope reports the variant without identifying a collection")
+		void shouldReportVariantWhenCollectionIdentityIsAbsent() {
+			final ConflictKey key = new CollectionNameVariantConflictKey(NamingConvention.CAMEL_CASE, "product");
+			assertNull(key.entityType());
+			assertNull(key.parentConflictKey());
+			assertEquals(ConflictScope.COLLECTION, key.conflictScope());
+			assertTrue(key.toString().contains("product"));
+			assertNotEquals(new CollectionNameVariantConflictKey(NamingConvention.SNAKE_CASE, "product"), key);
+			assertNotEquals(new CollectionConflictKey("product"), key);
+		}
+	}
+
 	@Nested
 	@DisplayName("EntitySchemaConflictKey")
 	class EntitySchemaConflictKeyTest {
@@ -386,6 +405,45 @@ class ConflictKeyTest implements EvitaTestSupport {
 			assertTrue(str.contains("brand"));
 			assertTrue(str.contains("10"));
 			assertTrue(str.contains("Product"));
+		}
+	}
+
+	/**
+	 * Verifies the identity and diagnostics of the upper-cardinality claim.
+	 */
+	@Nested
+	@DisplayName("Reference cardinality conflict keys")
+	class ReferenceCardinalityKeys {
+
+		/**
+		 * Checks the coordinates used to identify a limited reference.
+		 */
+		@Test
+		@DisplayName("Uses the collection, entity ID and reference name for equality")
+		void shouldMatchWhenAllCoordinatesAreEqual() {
+			final ReferenceCardinalityConflictKey key = new ReferenceCardinalityConflictKey("brand", 42, "products");
+			final ReferenceCardinalityConflictKey equal = new ReferenceCardinalityConflictKey("brand", 42, "products");
+			assertEquals(key, equal);
+			assertEquals(key.hashCode(), equal.hashCode());
+			assertNotEquals(key, new ReferenceCardinalityConflictKey("category", 42, "products"));
+			assertNotEquals(key, new ReferenceCardinalityConflictKey("brand", 43, "products"));
+			assertNotEquals(key, new ReferenceCardinalityConflictKey("brand", 42, "suppliers"));
+		}
+
+		/**
+		 * Checks that the conflict describes the limited reference and its owner.
+		 */
+		@Test
+		@DisplayName("Identifies the limited reference in conflict diagnostics")
+		void shouldDescribeReferenceWhenReportingConflict() {
+			final ReferenceCardinalityConflictKey key = new ReferenceCardinalityConflictKey("brand", 42, "products");
+			final String description = key.toString();
+			assertAll(
+				() -> assertTrue(description.contains("brand")),
+				() -> assertTrue(description.contains("42")),
+				() -> assertTrue(description.contains("products")),
+				() -> assertNull(key.parentConflictKey())
+			);
 		}
 	}
 

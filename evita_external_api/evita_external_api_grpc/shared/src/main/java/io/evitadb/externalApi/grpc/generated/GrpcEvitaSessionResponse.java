@@ -251,16 +251,16 @@ private static final long serialVersionUID = 0L;
   }
 
   public static final int CATALOGVERSION_FIELD_NUMBER = 6;
-  private com.google.protobuf.Int64Value catalogVersion_;
+  private long catalogVersion_ = 0L;
   /**
    * <pre>
    * Version of the catalog the session sees, incremented with each transaction commit. It stays the same until the
    * session ends. Zero for a catalog in the warming-up state.
    *
-   * If it is `null`, the server is older than this field, and the version is available in `GrpcCatalogSchemaResponse`.
+   * If absent, the server predates this field. The version is available in `GrpcCatalogSchemaResponse`.
    * </pre>
    *
-   * <code>.google.protobuf.Int64Value catalogVersion = 6;</code>
+   * <code>optional int64 catalogVersion = 6;</code>
    * @return Whether the catalogVersion field is set.
    */
   @java.lang.Override
@@ -272,33 +272,19 @@ private static final long serialVersionUID = 0L;
    * Version of the catalog the session sees, incremented with each transaction commit. It stays the same until the
    * session ends. Zero for a catalog in the warming-up state.
    *
-   * If it is `null`, the server is older than this field, and the version is available in `GrpcCatalogSchemaResponse`.
+   * If absent, the server predates this field. The version is available in `GrpcCatalogSchemaResponse`.
    * </pre>
    *
-   * <code>.google.protobuf.Int64Value catalogVersion = 6;</code>
+   * <code>optional int64 catalogVersion = 6;</code>
    * @return The catalogVersion.
    */
   @java.lang.Override
-  public com.google.protobuf.Int64Value getCatalogVersion() {
-    return catalogVersion_ == null ? com.google.protobuf.Int64Value.getDefaultInstance() : catalogVersion_;
-  }
-  /**
-   * <pre>
-   * Version of the catalog the session sees, incremented with each transaction commit. It stays the same until the
-   * session ends. Zero for a catalog in the warming-up state.
-   *
-   * If it is `null`, the server is older than this field, and the version is available in `GrpcCatalogSchemaResponse`.
-   * </pre>
-   *
-   * <code>.google.protobuf.Int64Value catalogVersion = 6;</code>
-   */
-  @java.lang.Override
-  public com.google.protobuf.Int64ValueOrBuilder getCatalogVersionOrBuilder() {
-    return catalogVersion_ == null ? com.google.protobuf.Int64Value.getDefaultInstance() : catalogVersion_;
+  public long getCatalogVersion() {
+    return catalogVersion_;
   }
 
   public static final int CATALOGSCHEMAVERSION_FIELD_NUMBER = 7;
-  private com.google.protobuf.Int32Value catalogSchemaVersion_;
+  private int catalogSchemaVersion_ = 0;
   /**
    * <pre>
    * Version of the catalog schema the session sees when it is created. It is incremented with each change of the
@@ -308,11 +294,10 @@ private static final long serialVersionUID = 0L;
    * schemas from then on. A catalog in the warming-up state has one exception: when a request with several schema
    * changes is refused, the changes applied before the refused one stay, but the version does not move.
    *
-   * If it is `null`, the server is older than this field, and the client cannot tell which sessions see the same
-   * schemas.
+   * If absent, the server predates this field and the client cannot tell which sessions see the same schemas.
    * </pre>
    *
-   * <code>.google.protobuf.Int32Value catalogSchemaVersion = 7;</code>
+   * <code>optional int32 catalogSchemaVersion = 7;</code>
    * @return Whether the catalogSchemaVersion field is set.
    */
   @java.lang.Override
@@ -328,35 +313,15 @@ private static final long serialVersionUID = 0L;
    * schemas from then on. A catalog in the warming-up state has one exception: when a request with several schema
    * changes is refused, the changes applied before the refused one stay, but the version does not move.
    *
-   * If it is `null`, the server is older than this field, and the client cannot tell which sessions see the same
-   * schemas.
+   * If absent, the server predates this field and the client cannot tell which sessions see the same schemas.
    * </pre>
    *
-   * <code>.google.protobuf.Int32Value catalogSchemaVersion = 7;</code>
+   * <code>optional int32 catalogSchemaVersion = 7;</code>
    * @return The catalogSchemaVersion.
    */
   @java.lang.Override
-  public com.google.protobuf.Int32Value getCatalogSchemaVersion() {
-    return catalogSchemaVersion_ == null ? com.google.protobuf.Int32Value.getDefaultInstance() : catalogSchemaVersion_;
-  }
-  /**
-   * <pre>
-   * Version of the catalog schema the session sees when it is created. It is incremented with each change of the
-   * catalog schema or of the schema of any collection, but not with changes of data. Two sessions with the same
-   * `catalogId` and the same version therefore see the same schemas, and a client can share the schemas it has fetched
-   * between them. A session that changes a schema itself sees its change before the commit and must not share its
-   * schemas from then on. A catalog in the warming-up state has one exception: when a request with several schema
-   * changes is refused, the changes applied before the refused one stay, but the version does not move.
-   *
-   * If it is `null`, the server is older than this field, and the client cannot tell which sessions see the same
-   * schemas.
-   * </pre>
-   *
-   * <code>.google.protobuf.Int32Value catalogSchemaVersion = 7;</code>
-   */
-  @java.lang.Override
-  public com.google.protobuf.Int32ValueOrBuilder getCatalogSchemaVersionOrBuilder() {
-    return catalogSchemaVersion_ == null ? com.google.protobuf.Int32Value.getDefaultInstance() : catalogSchemaVersion_;
+  public int getCatalogSchemaVersion() {
+    return catalogSchemaVersion_;
   }
 
   private byte memoizedIsInitialized = -1;
@@ -389,10 +354,10 @@ private static final long serialVersionUID = 0L;
       com.google.protobuf.GeneratedMessageV3.writeString(output, 5, catalogId_);
     }
     if (((bitField0_ & 0x00000001) != 0)) {
-      output.writeMessage(6, getCatalogVersion());
+      output.writeInt64(6, catalogVersion_);
     }
     if (((bitField0_ & 0x00000002) != 0)) {
-      output.writeMessage(7, getCatalogSchemaVersion());
+      output.writeInt32(7, catalogSchemaVersion_);
     }
     getUnknownFields().writeTo(output);
   }
@@ -423,11 +388,11 @@ private static final long serialVersionUID = 0L;
     }
     if (((bitField0_ & 0x00000001) != 0)) {
       size += com.google.protobuf.CodedOutputStream
-        .computeMessageSize(6, getCatalogVersion());
+        .computeInt64Size(6, catalogVersion_);
     }
     if (((bitField0_ & 0x00000002) != 0)) {
       size += com.google.protobuf.CodedOutputStream
-        .computeMessageSize(7, getCatalogSchemaVersion());
+        .computeInt32Size(7, catalogSchemaVersion_);
     }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
@@ -453,13 +418,13 @@ private static final long serialVersionUID = 0L;
         .equals(other.getCatalogId())) return false;
     if (hasCatalogVersion() != other.hasCatalogVersion()) return false;
     if (hasCatalogVersion()) {
-      if (!getCatalogVersion()
-          .equals(other.getCatalogVersion())) return false;
+      if (getCatalogVersion()
+          != other.getCatalogVersion()) return false;
     }
     if (hasCatalogSchemaVersion() != other.hasCatalogSchemaVersion()) return false;
     if (hasCatalogSchemaVersion()) {
-      if (!getCatalogSchemaVersion()
-          .equals(other.getCatalogSchemaVersion())) return false;
+      if (getCatalogSchemaVersion()
+          != other.getCatalogSchemaVersion()) return false;
     }
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
@@ -484,11 +449,12 @@ private static final long serialVersionUID = 0L;
     hash = (53 * hash) + getCatalogId().hashCode();
     if (hasCatalogVersion()) {
       hash = (37 * hash) + CATALOGVERSION_FIELD_NUMBER;
-      hash = (53 * hash) + getCatalogVersion().hashCode();
+      hash = (53 * hash) + com.google.protobuf.Internal.hashLong(
+          getCatalogVersion());
     }
     if (hasCatalogSchemaVersion()) {
       hash = (37 * hash) + CATALOGSCHEMAVERSION_FIELD_NUMBER;
-      hash = (53 * hash) + getCatalogSchemaVersion().hashCode();
+      hash = (53 * hash) + getCatalogSchemaVersion();
     }
     hash = (29 * hash) + getUnknownFields().hashCode();
     memoizedHashCode = hash;
@@ -613,20 +579,13 @@ private static final long serialVersionUID = 0L;
 
     // Construct using io.evitadb.externalApi.grpc.generated.GrpcEvitaSessionResponse.newBuilder()
     private Builder() {
-      maybeForceBuilderInitialization();
+
     }
 
     private Builder(
         com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
       super(parent);
-      maybeForceBuilderInitialization();
-    }
-    private void maybeForceBuilderInitialization() {
-      if (com.google.protobuf.GeneratedMessageV3
-              .alwaysUseFieldBuilders) {
-        getCatalogVersionFieldBuilder();
-        getCatalogSchemaVersionFieldBuilder();
-      }
+
     }
     @java.lang.Override
     public Builder clear() {
@@ -637,16 +596,8 @@ private static final long serialVersionUID = 0L;
       commitBehaviour_ = 0;
       catalogState_ = 0;
       catalogId_ = "";
-      catalogVersion_ = null;
-      if (catalogVersionBuilder_ != null) {
-        catalogVersionBuilder_.dispose();
-        catalogVersionBuilder_ = null;
-      }
-      catalogSchemaVersion_ = null;
-      if (catalogSchemaVersionBuilder_ != null) {
-        catalogSchemaVersionBuilder_.dispose();
-        catalogSchemaVersionBuilder_ = null;
-      }
+      catalogVersion_ = 0L;
+      catalogSchemaVersion_ = 0;
       return this;
     }
 
@@ -697,15 +648,11 @@ private static final long serialVersionUID = 0L;
       }
       int to_bitField0_ = 0;
       if (((from_bitField0_ & 0x00000020) != 0)) {
-        result.catalogVersion_ = catalogVersionBuilder_ == null
-            ? catalogVersion_
-            : catalogVersionBuilder_.build();
+        result.catalogVersion_ = catalogVersion_;
         to_bitField0_ |= 0x00000001;
       }
       if (((from_bitField0_ & 0x00000040) != 0)) {
-        result.catalogSchemaVersion_ = catalogSchemaVersionBuilder_ == null
-            ? catalogSchemaVersion_
-            : catalogSchemaVersionBuilder_.build();
+        result.catalogSchemaVersion_ = catalogSchemaVersion_;
         to_bitField0_ |= 0x00000002;
       }
       result.bitField0_ |= to_bitField0_;
@@ -775,10 +722,10 @@ private static final long serialVersionUID = 0L;
         onChanged();
       }
       if (other.hasCatalogVersion()) {
-        mergeCatalogVersion(other.getCatalogVersion());
+        setCatalogVersion(other.getCatalogVersion());
       }
       if (other.hasCatalogSchemaVersion()) {
-        mergeCatalogSchemaVersion(other.getCatalogSchemaVersion());
+        setCatalogSchemaVersion(other.getCatalogSchemaVersion());
       }
       this.mergeUnknownFields(other.getUnknownFields());
       onChanged();
@@ -831,20 +778,16 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00000010;
               break;
             } // case 42
-            case 50: {
-              input.readMessage(
-                  getCatalogVersionFieldBuilder().getBuilder(),
-                  extensionRegistry);
+            case 48: {
+              catalogVersion_ = input.readInt64();
               bitField0_ |= 0x00000020;
               break;
-            } // case 50
-            case 58: {
-              input.readMessage(
-                  getCatalogSchemaVersionFieldBuilder().getBuilder(),
-                  extensionRegistry);
+            } // case 48
+            case 56: {
+              catalogSchemaVersion_ = input.readInt32();
               bitField0_ |= 0x00000040;
               break;
-            } // case 58
+            } // case 56
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -1280,20 +1223,19 @@ private static final long serialVersionUID = 0L;
       return this;
     }
 
-    private com.google.protobuf.Int64Value catalogVersion_;
-    private com.google.protobuf.SingleFieldBuilderV3<
-        com.google.protobuf.Int64Value, com.google.protobuf.Int64Value.Builder, com.google.protobuf.Int64ValueOrBuilder> catalogVersionBuilder_;
+    private long catalogVersion_ ;
     /**
      * <pre>
      * Version of the catalog the session sees, incremented with each transaction commit. It stays the same until the
      * session ends. Zero for a catalog in the warming-up state.
      *
-     * If it is `null`, the server is older than this field, and the version is available in `GrpcCatalogSchemaResponse`.
+     * If absent, the server predates this field. The version is available in `GrpcCatalogSchemaResponse`.
      * </pre>
      *
-     * <code>.google.protobuf.Int64Value catalogVersion = 6;</code>
+     * <code>optional int64 catalogVersion = 6;</code>
      * @return Whether the catalogVersion field is set.
      */
+    @java.lang.Override
     public boolean hasCatalogVersion() {
       return ((bitField0_ & 0x00000020) != 0);
     }
@@ -1302,38 +1244,31 @@ private static final long serialVersionUID = 0L;
      * Version of the catalog the session sees, incremented with each transaction commit. It stays the same until the
      * session ends. Zero for a catalog in the warming-up state.
      *
-     * If it is `null`, the server is older than this field, and the version is available in `GrpcCatalogSchemaResponse`.
+     * If absent, the server predates this field. The version is available in `GrpcCatalogSchemaResponse`.
      * </pre>
      *
-     * <code>.google.protobuf.Int64Value catalogVersion = 6;</code>
+     * <code>optional int64 catalogVersion = 6;</code>
      * @return The catalogVersion.
      */
-    public com.google.protobuf.Int64Value getCatalogVersion() {
-      if (catalogVersionBuilder_ == null) {
-        return catalogVersion_ == null ? com.google.protobuf.Int64Value.getDefaultInstance() : catalogVersion_;
-      } else {
-        return catalogVersionBuilder_.getMessage();
-      }
+    @java.lang.Override
+    public long getCatalogVersion() {
+      return catalogVersion_;
     }
     /**
      * <pre>
      * Version of the catalog the session sees, incremented with each transaction commit. It stays the same until the
      * session ends. Zero for a catalog in the warming-up state.
      *
-     * If it is `null`, the server is older than this field, and the version is available in `GrpcCatalogSchemaResponse`.
+     * If absent, the server predates this field. The version is available in `GrpcCatalogSchemaResponse`.
      * </pre>
      *
-     * <code>.google.protobuf.Int64Value catalogVersion = 6;</code>
+     * <code>optional int64 catalogVersion = 6;</code>
+     * @param value The catalogVersion to set.
+     * @return This builder for chaining.
      */
-    public Builder setCatalogVersion(com.google.protobuf.Int64Value value) {
-      if (catalogVersionBuilder_ == null) {
-        if (value == null) {
-          throw new NullPointerException();
-        }
-        catalogVersion_ = value;
-      } else {
-        catalogVersionBuilder_.setMessage(value);
-      }
+    public Builder setCatalogVersion(long value) {
+
+      catalogVersion_ = value;
       bitField0_ |= 0x00000020;
       onChanged();
       return this;
@@ -1343,130 +1278,20 @@ private static final long serialVersionUID = 0L;
      * Version of the catalog the session sees, incremented with each transaction commit. It stays the same until the
      * session ends. Zero for a catalog in the warming-up state.
      *
-     * If it is `null`, the server is older than this field, and the version is available in `GrpcCatalogSchemaResponse`.
+     * If absent, the server predates this field. The version is available in `GrpcCatalogSchemaResponse`.
      * </pre>
      *
-     * <code>.google.protobuf.Int64Value catalogVersion = 6;</code>
-     */
-    public Builder setCatalogVersion(
-        com.google.protobuf.Int64Value.Builder builderForValue) {
-      if (catalogVersionBuilder_ == null) {
-        catalogVersion_ = builderForValue.build();
-      } else {
-        catalogVersionBuilder_.setMessage(builderForValue.build());
-      }
-      bitField0_ |= 0x00000020;
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * Version of the catalog the session sees, incremented with each transaction commit. It stays the same until the
-     * session ends. Zero for a catalog in the warming-up state.
-     *
-     * If it is `null`, the server is older than this field, and the version is available in `GrpcCatalogSchemaResponse`.
-     * </pre>
-     *
-     * <code>.google.protobuf.Int64Value catalogVersion = 6;</code>
-     */
-    public Builder mergeCatalogVersion(com.google.protobuf.Int64Value value) {
-      if (catalogVersionBuilder_ == null) {
-        if (((bitField0_ & 0x00000020) != 0) &&
-          catalogVersion_ != null &&
-          catalogVersion_ != com.google.protobuf.Int64Value.getDefaultInstance()) {
-          getCatalogVersionBuilder().mergeFrom(value);
-        } else {
-          catalogVersion_ = value;
-        }
-      } else {
-        catalogVersionBuilder_.mergeFrom(value);
-      }
-      if (catalogVersion_ != null) {
-        bitField0_ |= 0x00000020;
-        onChanged();
-      }
-      return this;
-    }
-    /**
-     * <pre>
-     * Version of the catalog the session sees, incremented with each transaction commit. It stays the same until the
-     * session ends. Zero for a catalog in the warming-up state.
-     *
-     * If it is `null`, the server is older than this field, and the version is available in `GrpcCatalogSchemaResponse`.
-     * </pre>
-     *
-     * <code>.google.protobuf.Int64Value catalogVersion = 6;</code>
+     * <code>optional int64 catalogVersion = 6;</code>
+     * @return This builder for chaining.
      */
     public Builder clearCatalogVersion() {
       bitField0_ = (bitField0_ & ~0x00000020);
-      catalogVersion_ = null;
-      if (catalogVersionBuilder_ != null) {
-        catalogVersionBuilder_.dispose();
-        catalogVersionBuilder_ = null;
-      }
+      catalogVersion_ = 0L;
       onChanged();
       return this;
     }
-    /**
-     * <pre>
-     * Version of the catalog the session sees, incremented with each transaction commit. It stays the same until the
-     * session ends. Zero for a catalog in the warming-up state.
-     *
-     * If it is `null`, the server is older than this field, and the version is available in `GrpcCatalogSchemaResponse`.
-     * </pre>
-     *
-     * <code>.google.protobuf.Int64Value catalogVersion = 6;</code>
-     */
-    public com.google.protobuf.Int64Value.Builder getCatalogVersionBuilder() {
-      bitField0_ |= 0x00000020;
-      onChanged();
-      return getCatalogVersionFieldBuilder().getBuilder();
-    }
-    /**
-     * <pre>
-     * Version of the catalog the session sees, incremented with each transaction commit. It stays the same until the
-     * session ends. Zero for a catalog in the warming-up state.
-     *
-     * If it is `null`, the server is older than this field, and the version is available in `GrpcCatalogSchemaResponse`.
-     * </pre>
-     *
-     * <code>.google.protobuf.Int64Value catalogVersion = 6;</code>
-     */
-    public com.google.protobuf.Int64ValueOrBuilder getCatalogVersionOrBuilder() {
-      if (catalogVersionBuilder_ != null) {
-        return catalogVersionBuilder_.getMessageOrBuilder();
-      } else {
-        return catalogVersion_ == null ?
-            com.google.protobuf.Int64Value.getDefaultInstance() : catalogVersion_;
-      }
-    }
-    /**
-     * <pre>
-     * Version of the catalog the session sees, incremented with each transaction commit. It stays the same until the
-     * session ends. Zero for a catalog in the warming-up state.
-     *
-     * If it is `null`, the server is older than this field, and the version is available in `GrpcCatalogSchemaResponse`.
-     * </pre>
-     *
-     * <code>.google.protobuf.Int64Value catalogVersion = 6;</code>
-     */
-    private com.google.protobuf.SingleFieldBuilderV3<
-        com.google.protobuf.Int64Value, com.google.protobuf.Int64Value.Builder, com.google.protobuf.Int64ValueOrBuilder> 
-        getCatalogVersionFieldBuilder() {
-      if (catalogVersionBuilder_ == null) {
-        catalogVersionBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
-            com.google.protobuf.Int64Value, com.google.protobuf.Int64Value.Builder, com.google.protobuf.Int64ValueOrBuilder>(
-                getCatalogVersion(),
-                getParentForChildren(),
-                isClean());
-        catalogVersion_ = null;
-      }
-      return catalogVersionBuilder_;
-    }
 
-    private com.google.protobuf.Int32Value catalogSchemaVersion_;
-    private com.google.protobuf.SingleFieldBuilderV3<
-        com.google.protobuf.Int32Value, com.google.protobuf.Int32Value.Builder, com.google.protobuf.Int32ValueOrBuilder> catalogSchemaVersionBuilder_;
+    private int catalogSchemaVersion_ ;
     /**
      * <pre>
      * Version of the catalog schema the session sees when it is created. It is incremented with each change of the
@@ -1476,13 +1301,13 @@ private static final long serialVersionUID = 0L;
      * schemas from then on. A catalog in the warming-up state has one exception: when a request with several schema
      * changes is refused, the changes applied before the refused one stay, but the version does not move.
      *
-     * If it is `null`, the server is older than this field, and the client cannot tell which sessions see the same
-     * schemas.
+     * If absent, the server predates this field and the client cannot tell which sessions see the same schemas.
      * </pre>
      *
-     * <code>.google.protobuf.Int32Value catalogSchemaVersion = 7;</code>
+     * <code>optional int32 catalogSchemaVersion = 7;</code>
      * @return Whether the catalogSchemaVersion field is set.
      */
+    @java.lang.Override
     public boolean hasCatalogSchemaVersion() {
       return ((bitField0_ & 0x00000040) != 0);
     }
@@ -1495,19 +1320,15 @@ private static final long serialVersionUID = 0L;
      * schemas from then on. A catalog in the warming-up state has one exception: when a request with several schema
      * changes is refused, the changes applied before the refused one stay, but the version does not move.
      *
-     * If it is `null`, the server is older than this field, and the client cannot tell which sessions see the same
-     * schemas.
+     * If absent, the server predates this field and the client cannot tell which sessions see the same schemas.
      * </pre>
      *
-     * <code>.google.protobuf.Int32Value catalogSchemaVersion = 7;</code>
+     * <code>optional int32 catalogSchemaVersion = 7;</code>
      * @return The catalogSchemaVersion.
      */
-    public com.google.protobuf.Int32Value getCatalogSchemaVersion() {
-      if (catalogSchemaVersionBuilder_ == null) {
-        return catalogSchemaVersion_ == null ? com.google.protobuf.Int32Value.getDefaultInstance() : catalogSchemaVersion_;
-      } else {
-        return catalogSchemaVersionBuilder_.getMessage();
-      }
+    @java.lang.Override
+    public int getCatalogSchemaVersion() {
+      return catalogSchemaVersion_;
     }
     /**
      * <pre>
@@ -1518,21 +1339,16 @@ private static final long serialVersionUID = 0L;
      * schemas from then on. A catalog in the warming-up state has one exception: when a request with several schema
      * changes is refused, the changes applied before the refused one stay, but the version does not move.
      *
-     * If it is `null`, the server is older than this field, and the client cannot tell which sessions see the same
-     * schemas.
+     * If absent, the server predates this field and the client cannot tell which sessions see the same schemas.
      * </pre>
      *
-     * <code>.google.protobuf.Int32Value catalogSchemaVersion = 7;</code>
+     * <code>optional int32 catalogSchemaVersion = 7;</code>
+     * @param value The catalogSchemaVersion to set.
+     * @return This builder for chaining.
      */
-    public Builder setCatalogSchemaVersion(com.google.protobuf.Int32Value value) {
-      if (catalogSchemaVersionBuilder_ == null) {
-        if (value == null) {
-          throw new NullPointerException();
-        }
-        catalogSchemaVersion_ = value;
-      } else {
-        catalogSchemaVersionBuilder_.setMessage(value);
-      }
+    public Builder setCatalogSchemaVersion(int value) {
+
+      catalogSchemaVersion_ = value;
       bitField0_ |= 0x00000040;
       onChanged();
       return this;
@@ -1546,151 +1362,17 @@ private static final long serialVersionUID = 0L;
      * schemas from then on. A catalog in the warming-up state has one exception: when a request with several schema
      * changes is refused, the changes applied before the refused one stay, but the version does not move.
      *
-     * If it is `null`, the server is older than this field, and the client cannot tell which sessions see the same
-     * schemas.
+     * If absent, the server predates this field and the client cannot tell which sessions see the same schemas.
      * </pre>
      *
-     * <code>.google.protobuf.Int32Value catalogSchemaVersion = 7;</code>
-     */
-    public Builder setCatalogSchemaVersion(
-        com.google.protobuf.Int32Value.Builder builderForValue) {
-      if (catalogSchemaVersionBuilder_ == null) {
-        catalogSchemaVersion_ = builderForValue.build();
-      } else {
-        catalogSchemaVersionBuilder_.setMessage(builderForValue.build());
-      }
-      bitField0_ |= 0x00000040;
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * Version of the catalog schema the session sees when it is created. It is incremented with each change of the
-     * catalog schema or of the schema of any collection, but not with changes of data. Two sessions with the same
-     * `catalogId` and the same version therefore see the same schemas, and a client can share the schemas it has fetched
-     * between them. A session that changes a schema itself sees its change before the commit and must not share its
-     * schemas from then on. A catalog in the warming-up state has one exception: when a request with several schema
-     * changes is refused, the changes applied before the refused one stay, but the version does not move.
-     *
-     * If it is `null`, the server is older than this field, and the client cannot tell which sessions see the same
-     * schemas.
-     * </pre>
-     *
-     * <code>.google.protobuf.Int32Value catalogSchemaVersion = 7;</code>
-     */
-    public Builder mergeCatalogSchemaVersion(com.google.protobuf.Int32Value value) {
-      if (catalogSchemaVersionBuilder_ == null) {
-        if (((bitField0_ & 0x00000040) != 0) &&
-          catalogSchemaVersion_ != null &&
-          catalogSchemaVersion_ != com.google.protobuf.Int32Value.getDefaultInstance()) {
-          getCatalogSchemaVersionBuilder().mergeFrom(value);
-        } else {
-          catalogSchemaVersion_ = value;
-        }
-      } else {
-        catalogSchemaVersionBuilder_.mergeFrom(value);
-      }
-      if (catalogSchemaVersion_ != null) {
-        bitField0_ |= 0x00000040;
-        onChanged();
-      }
-      return this;
-    }
-    /**
-     * <pre>
-     * Version of the catalog schema the session sees when it is created. It is incremented with each change of the
-     * catalog schema or of the schema of any collection, but not with changes of data. Two sessions with the same
-     * `catalogId` and the same version therefore see the same schemas, and a client can share the schemas it has fetched
-     * between them. A session that changes a schema itself sees its change before the commit and must not share its
-     * schemas from then on. A catalog in the warming-up state has one exception: when a request with several schema
-     * changes is refused, the changes applied before the refused one stay, but the version does not move.
-     *
-     * If it is `null`, the server is older than this field, and the client cannot tell which sessions see the same
-     * schemas.
-     * </pre>
-     *
-     * <code>.google.protobuf.Int32Value catalogSchemaVersion = 7;</code>
+     * <code>optional int32 catalogSchemaVersion = 7;</code>
+     * @return This builder for chaining.
      */
     public Builder clearCatalogSchemaVersion() {
       bitField0_ = (bitField0_ & ~0x00000040);
-      catalogSchemaVersion_ = null;
-      if (catalogSchemaVersionBuilder_ != null) {
-        catalogSchemaVersionBuilder_.dispose();
-        catalogSchemaVersionBuilder_ = null;
-      }
+      catalogSchemaVersion_ = 0;
       onChanged();
       return this;
-    }
-    /**
-     * <pre>
-     * Version of the catalog schema the session sees when it is created. It is incremented with each change of the
-     * catalog schema or of the schema of any collection, but not with changes of data. Two sessions with the same
-     * `catalogId` and the same version therefore see the same schemas, and a client can share the schemas it has fetched
-     * between them. A session that changes a schema itself sees its change before the commit and must not share its
-     * schemas from then on. A catalog in the warming-up state has one exception: when a request with several schema
-     * changes is refused, the changes applied before the refused one stay, but the version does not move.
-     *
-     * If it is `null`, the server is older than this field, and the client cannot tell which sessions see the same
-     * schemas.
-     * </pre>
-     *
-     * <code>.google.protobuf.Int32Value catalogSchemaVersion = 7;</code>
-     */
-    public com.google.protobuf.Int32Value.Builder getCatalogSchemaVersionBuilder() {
-      bitField0_ |= 0x00000040;
-      onChanged();
-      return getCatalogSchemaVersionFieldBuilder().getBuilder();
-    }
-    /**
-     * <pre>
-     * Version of the catalog schema the session sees when it is created. It is incremented with each change of the
-     * catalog schema or of the schema of any collection, but not with changes of data. Two sessions with the same
-     * `catalogId` and the same version therefore see the same schemas, and a client can share the schemas it has fetched
-     * between them. A session that changes a schema itself sees its change before the commit and must not share its
-     * schemas from then on. A catalog in the warming-up state has one exception: when a request with several schema
-     * changes is refused, the changes applied before the refused one stay, but the version does not move.
-     *
-     * If it is `null`, the server is older than this field, and the client cannot tell which sessions see the same
-     * schemas.
-     * </pre>
-     *
-     * <code>.google.protobuf.Int32Value catalogSchemaVersion = 7;</code>
-     */
-    public com.google.protobuf.Int32ValueOrBuilder getCatalogSchemaVersionOrBuilder() {
-      if (catalogSchemaVersionBuilder_ != null) {
-        return catalogSchemaVersionBuilder_.getMessageOrBuilder();
-      } else {
-        return catalogSchemaVersion_ == null ?
-            com.google.protobuf.Int32Value.getDefaultInstance() : catalogSchemaVersion_;
-      }
-    }
-    /**
-     * <pre>
-     * Version of the catalog schema the session sees when it is created. It is incremented with each change of the
-     * catalog schema or of the schema of any collection, but not with changes of data. Two sessions with the same
-     * `catalogId` and the same version therefore see the same schemas, and a client can share the schemas it has fetched
-     * between them. A session that changes a schema itself sees its change before the commit and must not share its
-     * schemas from then on. A catalog in the warming-up state has one exception: when a request with several schema
-     * changes is refused, the changes applied before the refused one stay, but the version does not move.
-     *
-     * If it is `null`, the server is older than this field, and the client cannot tell which sessions see the same
-     * schemas.
-     * </pre>
-     *
-     * <code>.google.protobuf.Int32Value catalogSchemaVersion = 7;</code>
-     */
-    private com.google.protobuf.SingleFieldBuilderV3<
-        com.google.protobuf.Int32Value, com.google.protobuf.Int32Value.Builder, com.google.protobuf.Int32ValueOrBuilder> 
-        getCatalogSchemaVersionFieldBuilder() {
-      if (catalogSchemaVersionBuilder_ == null) {
-        catalogSchemaVersionBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
-            com.google.protobuf.Int32Value, com.google.protobuf.Int32Value.Builder, com.google.protobuf.Int32ValueOrBuilder>(
-                getCatalogSchemaVersion(),
-                getParentForChildren(),
-                isClean());
-        catalogSchemaVersion_ = null;
-      }
-      return catalogSchemaVersionBuilder_;
     }
     @java.lang.Override
     public final Builder setUnknownFields(

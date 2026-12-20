@@ -33,14 +33,22 @@ import io.evitadb.api.requestResponse.data.AttributesContract.AttributeKey;
 import io.evitadb.api.requestResponse.data.mutation.EntityRemoveMutation;
 import io.evitadb.api.requestResponse.data.mutation.EntityUpsertMutation;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation.EntityExistence;
+import io.evitadb.api.requestResponse.data.mutation.attribute.ApplyDeltaAttributeMutation;
 import io.evitadb.api.requestResponse.data.mutation.attribute.UpsertAttributeMutation;
+import io.evitadb.api.requestResponse.data.mutation.reference.InsertReferenceMutation;
+import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.mutation.CatalogBoundMutation;
 import io.evitadb.api.requestResponse.mutation.conflict.AssociatedDataConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.AttributeDeltaConflictKey;
+import io.evitadb.api.requestResponse.mutation.conflict.CatalogConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
+import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
 import io.evitadb.api.requestResponse.mutation.conflict.EntityConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.GranularConflictPolicy;
+import io.evitadb.api.requestResponse.mutation.conflict.ReferenceCardinalityConflictKey;
+import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
+import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.SealedCatalogSchema;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
@@ -48,7 +56,9 @@ import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.executor.ObservableExecutorService;
 import io.evitadb.core.executor.Scheduler;
 import io.evitadb.dataType.IntegerNumberRange;
+import io.evitadb.spi.store.catalog.wal.IsolatedWalPersistenceService;
 import io.evitadb.spi.store.catalog.wal.VersionSource;
+import io.evitadb.test.EvitaTestSupport;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -56,11 +66,14 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import static io.evitadb.test.TestTags.ENGINE;
@@ -94,7 +107,7 @@ import static org.mockito.Mockito.when;
 @DisplayName("MVCC conflict window mathematics in TransactionManager")
 @Tag(ENGINE)
 @Tag(TRANSACTION)
-class TransactionManagerConflictWindowTest {
+class TransactionManagerConflictWindowTest implements EvitaTestSupport {
 	private static final String CATALOG_NAME = "conflictWindowCatalog";
 	private static final String ENTITY_TYPE = "Product";
 	private static final long INITIAL_VERSION = 10L;
@@ -528,6 +541,208 @@ class TransactionManagerConflictWindowTest {
 					AGED_OUT_SESSION_VERSION, RECOMPUTE_LIVING_VERSION + 1, OffsetDateTime.now(),
 					keys(new AssociatedDataConflictKey(ENTITY_TYPE, 1, "feed-heureka"))
 				)
+			);
+		}
+	}
+
+	/** Exercises eviction against the actual isolated and catalog write-ahead logs. */
+	@Nested
+	@DisplayName("Evicted conflict keys")
+	class EvictedConflictKeys {
+		private static final String FILLER = "filler";
+
+		/** A later transaction can fill the ring with ordinary entity keys under a catalog-wide default. */
+		@Test
+		@DisplayName("Recovers a catalog conflict after ordinary entity keys evict it")
+		void shouldRecoverCatalogConflictWhenOrdinaryKeysEvictIt() {
+			withSmallRing(2, ConflictPolicy.CATALOG, catalog -> {
+				final long snapshot = catalog.getVersion();
+				writeTransaction(catalog, snapshot, name(ENTITY_TYPE, 1, "first"));
+				writeTransaction(catalog, snapshot + 1, name(FILLER, 1, "one"), name(FILLER, 2, "two"));
+				final ConflictingCatalogMutationException conflict = assertThrows(
+					ConflictingCatalogMutationException.class,
+					() -> writeTransaction(catalog, snapshot, name(FILLER, 3, "second"))
+				);
+				assertEquals(snapshot + 1, conflict.getCatalogVersion());
+			});
+		}
+
+		/** A marker has no policy of its own, even when it opens the first transaction scanned in the WAL. */
+		@Test
+		@DisplayName("Does not infer a catalog conflict from the boundary transaction marker")
+		void shouldSkipMarkerWhenBoundaryContainsOnlyEntityKeys() {
+			withSmallRing(2, ConflictPolicy.CATALOG, catalog -> {
+				final long snapshot = catalog.getVersion();
+				writeTransaction(
+					catalog, snapshot, name(FILLER, 1, "one"), name(FILLER, 2, "two"), name(FILLER, 3, "three")
+				);
+				assertDoesNotThrow(() -> writeTransaction(catalog, snapshot, name(FILLER, 4, "four")));
+			});
+		}
+
+		/** Only the two cardinality keys survive in the ring. The first WAL record is the boundary marker. */
+		@Test
+		@DisplayName("Recovers the catalog fallback from the first partially retained transaction")
+		void shouldRecoverCatalogFallbackWhenOnlyCardinalityKeysRemain() {
+			withSmallRing(2, ConflictPolicy.CATALOG, catalog -> {
+				final long snapshot = catalog.getVersion();
+				writeTransactionInOrder(
+					catalog, snapshot,
+					keys(
+						new CatalogConflictKey(CATALOG_NAME),
+						new ReferenceCardinalityConflictKey(ENTITY_TYPE, 1, "supplier"),
+						new ReferenceCardinalityConflictKey(FILLER, 1, "products")
+					),
+					new EntityUpsertMutation(
+						ENTITY_TYPE, 1, EntityExistence.MUST_EXIST,
+						new InsertReferenceMutation(new ReferenceKey("supplier", 1, -1))
+					)
+				);
+				// This entity key matches neither retained claim. Only the reconstructed catalog key conflicts.
+				final ConflictingCatalogMutationException conflict = assertThrows(
+					ConflictingCatalogMutationException.class,
+					() -> writeTransaction(catalog, snapshot, name(FILLER, 3, "second"))
+				);
+				assertEquals(snapshot + 1, conflict.getCatalogVersion());
+			});
+		}
+
+		/** A transaction split between the ring and WAL must contribute each delta once. */
+		@Test
+		@DisplayName("Counts deltas once when a transaction is only partially retained")
+		void shouldRefuseRangeViolationWhenRingRetainsOnlyPartOfTransaction() {
+			withSmallRing(3, ConflictPolicy.NONE, catalog -> {
+				final long snapshot = catalog.getVersion();
+				writeTransaction(catalog, snapshot, delta(1), delta(2), delta(3));
+				writeTransaction(catalog, snapshot, delta(-8));
+				assertEquals(snapshot, catalog.getVersion());
+				assertThrows(
+					ConflictingCatalogCommutativeMutationException.class,
+					() -> writeTransaction(catalog, snapshot, delta(-4))
+				);
+			});
+		}
+
+		/**
+		 * Opens an isolated catalog with a small ring and a live quantity of five.
+		 *
+		 * @param capacity conflict ring capacity
+		 * @param policy effective catalog policy
+		 * @param action scenario using the catalog's transaction manager
+		 */
+		private void withSmallRing(
+			int capacity, @Nonnull ConflictPolicy policy, @Nonnull Consumer<Catalog> action
+		) {
+			final TestPaths paths = createTestPaths("EvictedConflictKeys");
+			final EvitaConfiguration.Builder builder = newTestEvitaConfigurationBuilder(paths);
+			final TransactionOptions options = TransactionOptions.builder(builder.build().transaction())
+				.conflictResolution(policy).conflictRingBufferSize(capacity).build();
+			try (final Evita evita = new Evita(builder.transaction(options).build())) {
+				evita.defineCatalog(CATALOG_NAME);
+				evita.updateCatalog(CATALOG_NAME, session -> {
+					session.defineEntitySchema(ENTITY_TYPE).withoutGeneratedPrimaryKey()
+						.withAttribute(QUANTITY.attributeName(), Integer.class, attr -> attr.nullable())
+						.withAttribute("name", String.class, attr -> attr.nullable()).updateVia(session);
+					session.defineEntitySchema(FILLER).withoutGeneratedPrimaryKey()
+						.withConflictResolution(new ConflictResolution(ConflictPolicy.ENTITY))
+						.withAttribute("name", String.class, attr -> attr.nullable()).updateVia(session);
+					session.defineEntitySchema(ENTITY_TYPE)
+						.withReferenceToEntity(
+							"supplier", FILLER, Cardinality.ZERO_OR_ONE, ref -> ref.indexedForFilteringAndPartitioning()
+						).updateVia(session);
+					session.defineEntitySchema(FILLER)
+						.withReflectedReferenceToEntity(
+							"products", ENTITY_TYPE, "supplier", ref -> ref.withCardinality(Cardinality.ZERO_OR_ONE)
+						).updateVia(session);
+					session.createNewEntity(ENTITY_TYPE, 1)
+						.setAttribute(QUANTITY.attributeName(), 5).upsertVia(session);
+					session.createNewEntity(FILLER, 1).upsertVia(session);
+					session.createNewEntity(FILLER, 2).upsertVia(session);
+					session.createNewEntity(FILLER, 3).upsertVia(session);
+					session.createNewEntity(FILLER, 4).upsertVia(session);
+					session.goLiveAndClose();
+				});
+				action.accept((Catalog) evita.getCatalogInstance(CATALOG_NAME).orElseThrow());
+			} finally {
+				cleanupTestPaths(paths);
+			}
+		}
+
+		/**
+		 * Admits and appends the transaction without advancing durability, keeping the live snapshot pinned.
+		 *
+		 * @param catalog catalog supplying the WAL and conflict window
+		 * @param snapshot version the writer started from
+		 * @param mutations records in this transaction
+		 */
+		private void writeTransaction(
+			@Nonnull Catalog catalog, long snapshot, @Nonnull EntityUpsertMutation... mutations
+		) {
+			writeTransactionInOrder(catalog, snapshot, null, mutations);
+		}
+
+		/**
+		 * Verifies the WAL key set before controlling which keys are evicted first.
+		 *
+		 * @param catalog catalog supplying the WAL and conflict window
+		 * @param snapshot version the writer started from
+		 * @param orderedKeys expected keys in eviction order, or null to keep the WAL iteration order
+		 * @param mutations records in this transaction
+		 */
+		private void writeTransactionInOrder(
+			@Nonnull Catalog catalog, long snapshot, @Nullable Set<ConflictKey> orderedKeys,
+			@Nonnull EntityUpsertMutation... mutations
+		) {
+			final TransactionManager manager = catalog.getTransactionManager();
+			final long version = manager.getLastAssignedCatalogVersion() + 1;
+			final UUID id = UUID.randomUUID();
+			final OffsetDateTime timestamp = OffsetDateTime.now();
+			try (final IsolatedWalPersistenceService wal = catalog.createIsolatedWalService(id)) {
+				for (final EntityUpsertMutation mutation : mutations) {
+					wal.write(snapshot, mutation);
+				}
+				final Set<ConflictKey> actualKeys = wal.getConflictKeys();
+				if (orderedKeys != null) {
+					assertEquals(orderedKeys, actualKeys);
+				}
+				manager.identifyConflicts(snapshot, version, timestamp, orderedKeys == null ? actualKeys : orderedKeys);
+				assertEquals(version, manager.getNextCatalogVersionToAssign());
+				catalog.appendWalAndDiscardDeferringSync(
+					new TransactionMutation(
+						id, version, wal.getMutationCount(), wal.getMutationSizeInBytes(), timestamp
+					),
+					wal.getWalReference()
+				);
+				manager.updateLastWrittenCatalogVersion(version);
+			}
+		}
+
+		/**
+		 * Creates an ordinary attribute write.
+		 *
+		 * @param type type of the entity
+		 * @param primaryKey identifier of the entity
+		 * @param value new name
+		 * @return the attribute write
+		 */
+		@Nonnull
+		private EntityUpsertMutation name(@Nonnull String type, int primaryKey, @Nonnull String value) {
+			return new EntityUpsertMutation(
+				type, primaryKey, EntityExistence.MUST_EXIST, new UpsertAttributeMutation("name", value)
+			);
+		}
+
+		/**
+		 * Creates a range-constrained delta for the first product.
+		 *
+		 * @param value change to the quantity
+		 * @return the delta write
+		 */
+		@Nonnull
+		private EntityUpsertMutation delta(int value) {
+			return new EntityUpsertMutation(
+				ENTITY_TYPE, 1, EntityExistence.MUST_EXIST,
+				new ApplyDeltaAttributeMutation<>(QUANTITY, value, ALLOWED_RANGE)
 			);
 		}
 	}

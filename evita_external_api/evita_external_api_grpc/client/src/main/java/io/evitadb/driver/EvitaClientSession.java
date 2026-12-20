@@ -1674,7 +1674,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 							.setEntityMutation(grpcEntityMutation)
 							.build()
 					),
-				GrpcUpsertEntityResponse::getSchemaChanged
+				GrpcUpsertEntityResponse::hasCatalogSchemaVersion
 			);
 			if (grpcResult.hasEntityReferenceWithAssignedPrimaryKeys()) {
 				final GrpcEntityReferenceWithAssignedPrimaryKeys grpcReference = grpcResult.getEntityReferenceWithAssignedPrimaryKeys();
@@ -1743,7 +1743,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 							)
 							.build()
 					),
-				GrpcUpsertEntityResponse::getSchemaChanged
+				GrpcUpsertEntityResponse::hasCatalogSchemaVersion
 			);
 			return EntityConverter.toEntity(
 				entity -> this.schemaCache.getEntitySchemaOrThrowException(
@@ -2008,7 +2008,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 		executeInTransactionIfPossible(session -> {
 			final GrpcEntityMutation grpcEntityMutation = DelegatingEntityMutationConverter.INSTANCE.convert(mutation);
 			if (mutation instanceof EntityUpsertMutation) {
-				// This RPC returns no schema change flag, and any upsert can evolve the schema.
+				// This RPC returns no catalog schema version, and any upsert can evolve the schema.
 				executeSchemaChange(evitaSessionService -> evitaSessionService.applyMutation(grpcEntityMutation));
 			} else {
 				executeWithBlockingEvitaSessionService(

@@ -26,6 +26,7 @@ package io.evitadb.api.requestResponse.schema.mutation.catalog;
 import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.requestResponse.cdc.Operation;
 import io.evitadb.api.requestResponse.mutation.conflict.CollectionConflictKey;
+import io.evitadb.api.requestResponse.mutation.conflict.CollectionNameVariantConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContext;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
@@ -36,9 +37,12 @@ import io.evitadb.api.requestResponse.schema.dto.CatalogSchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.schema.mutation.CatalogSchemaMutation.CatalogSchemaWithImpactOnEntitySchemas;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.utils.NamingConvention;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
 import java.util.List;
@@ -189,19 +193,34 @@ class ModifyEntitySchemaNameMutationTest {
 			assertEquals("entityName", mutation.getName());
 		}
 
-		@Test
-		@DisplayName("should return conflict keys for both old and new names")
-		void shouldReturnConflictKeysForBothNames() {
+		/**
+		 * Reserves the destination variants even when the mutation allows overwriting an existing collection.
+		 *
+		 * @param overwriteTarget whether to allow overwriting an existing collection
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("A rename reserves both collections and the destination variants")
+		void shouldReserveCollectionsAndDestinationVariants(boolean overwriteTarget) {
 			final ModifyEntitySchemaNameMutation mutation = new ModifyEntitySchemaNameMutation(
-				"oldName", "newName", false
+				"oldName", "newName", overwriteTarget
 			);
 			final List<ConflictKey> keys = new ConflictGenerationContext(new ConflictResolution(ConflictPolicy.NONE)).withEntityType(
 				"oldName", null,
 				ctx -> mutation.collectConflictKeys(ctx).toList()
 			);
-			assertEquals(2, keys.size());
-			assertInstanceOf(CollectionConflictKey.class, keys.get(0));
-			assertInstanceOf(CollectionConflictKey.class, keys.get(1));
+			assertEquals(
+				List.of(
+					new CollectionConflictKey("oldName"),
+					new CollectionConflictKey("newName"),
+					new CollectionNameVariantConflictKey(NamingConvention.CAMEL_CASE, "newName"),
+					new CollectionNameVariantConflictKey(NamingConvention.PASCAL_CASE, "NewName"),
+					new CollectionNameVariantConflictKey(NamingConvention.SNAKE_CASE, "new_name"),
+					new CollectionNameVariantConflictKey(NamingConvention.UPPER_SNAKE_CASE, "NEW_NAME"),
+					new CollectionNameVariantConflictKey(NamingConvention.KEBAB_CASE, "new-name")
+				),
+				keys
+			);
 		}
 
 		@Test

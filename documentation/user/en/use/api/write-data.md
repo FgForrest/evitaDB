@@ -303,6 +303,7 @@ a transaction are always isolated from other transactions and become visible onl
 committed, i.e. the request to the <LS to="g">GraphQL</LS><LS to="r">REST</LS>
 API has been processed and was successful. If a <LS to="g">GraphQL</LS><LS to="r">REST</LS>
 API request results in any kind of error, the transaction is automatically rolled back.
+<LS to="g">This rolls back every mutation in the request, including mutations that succeeded before the error.</LS>
 
 </LS>
 

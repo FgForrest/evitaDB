@@ -89,17 +89,12 @@ public interface ChangeObserverContract<R extends ChangeCaptureRequest, S extend
 	ChangeCapturePublisher<S> registerObserver(@Nonnull R request);
 
 	/**
-	 * Unregisters an observer associated with the specified UUID from the list of catalog observers.
-	 * If the observer is successfully removed, any associated resources are released and any publishers
-	 * tied to the observer are closed. If the catalog observer list becomes empty after the removal,
-	 * the mutation reader publisher is also removed.
+	 * Unregisters the subscription with the given ID and releases its resources. If a terminal callback is
+	 * pending, the registration is released after that callback. Subscribers usually unregister by cancelling
+	 * their own Flow subscription.
 	 *
-	 * This method may not be called at all - the standard way to stop and unregister an observer in reactive
-	 * Java Flow is to cancel the subscription from the subscriber side.
-	 *
-	 * @param uuid the unique identifier of the observer to be unregistered
-	 * @return {@code true} if the observer was successfully unregistered, {@code false} if no observer
-	 * with the specified UUID was found
+	 * @param uuid the unique identifier of the subscription to unregister
+	 * @return whether the subscription was found
 	 */
 	boolean unregisterObserver(@Nonnull UUID uuid);
 

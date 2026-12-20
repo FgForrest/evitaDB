@@ -470,6 +470,38 @@ class EvitaClientEmbeddedParityTest implements EvitaTestSupport {
 		}
 
 		/**
+		 * A delete finds no entity in a collection that does not exist, and it must not create the collection.
+		 *
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to it
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("Finds no entity and creates no collection when deleting from an unknown collection")
+		void shouldDeleteNothingWhenCollectionDoesNotExist(
+			@Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient
+		) {
+			assertSameBehaviour(
+				evitaServer, evitaClient,
+				(evita, catalogName) -> {
+					evita.updateCatalog(catalogName, session -> {
+						assertFalse(session.deleteEntity(ENTITY_CATEGORY, 1));
+						assertTrue(session.deleteEntity(ENTITY_CATEGORY, 1, attributeContentAll()).isEmpty());
+						assertEquals(0, session.deleteEntityAndItsHierarchy(ENTITY_CATEGORY, 1));
+						final DeletedHierarchy<SealedEntity> deleted = session.deleteEntityAndItsHierarchy(
+							ENTITY_CATEGORY, 1, attributeContentAll()
+						);
+						assertEquals(0, deleted.deletedEntities());
+						assertEquals(null, deleted.deletedRootEntity());
+					});
+					evita.queryCatalog(catalogName, session -> {
+						assertFalse(session.getAllEntityTypes().contains(ENTITY_CATEGORY));
+					});
+				}
+			);
+		}
+
+		/**
 		 * A caller that works with custom contracts gets the last content of the entity in the same form.
 		 *
 		 * @param evitaServer the running server
@@ -1427,6 +1459,70 @@ class EvitaClientEmbeddedParityTest implements EvitaTestSupport {
 					}
 				)
 			);
+		}
+
+		/**
+		 * The session was opened before the other one stored its entity, and the two changes do not conflict.
+		 *
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to it
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("should define a collection after another session has stored an entity")
+		void shouldDefineCollectionWhenAnotherSessionHasStoredEntity(
+			@Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient
+		) {
+			assertSameBehaviour(evitaServer, evitaClient, (evita, catalogName) -> {
+				final EvitaSessionContract older = evita.createReadWriteSession(catalogName);
+				evita.updateCatalog(catalogName, session -> {
+					session.createNewEntity(ENTITY_PARAMETER, 2).upsertVia(session);
+				});
+
+				older.defineEntitySchema("Store")
+					.withoutGeneratedPrimaryKey()
+					.withAttribute(ATTRIBUTE_CODE, String.class, AttributeSchemaEditor::nullable)
+					.updateVia(older);
+				assertTrue(
+					older.getEntitySchemaOrThrowException("Store").getAttribute(ATTRIBUTE_CODE).isPresent()
+				);
+				older.createNewEntity("Store", 1).setAttribute(ATTRIBUTE_CODE, "prague").upsertVia(older);
+				older.close();
+
+				assertTrue(isStored(evita, catalogName, "Store", 1));
+				assertTrue(isStored(evita, catalogName, ENTITY_PARAMETER, 2));
+			});
+		}
+
+		/**
+		 * Both sessions change the schema of the same collection, so only the first commit may succeed.
+		 *
+		 * @param evitaServer the running server
+		 * @param evitaClient the driver connected to it
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("should refuse the later commit of two sessions that changed the same collection schema")
+		void shouldRefuseLaterCommitWhenTwoSessionsChangedSameCollectionSchema(
+			@Nonnull EvitaServer evitaServer, @Nonnull EvitaClient evitaClient
+		) {
+			assertSameBehaviour(evitaServer, evitaClient, (evita, catalogName) -> {
+				final EvitaSessionContract older = evita.createReadWriteSession(catalogName);
+				evita.updateCatalog(catalogName, session -> {
+					session.getEntitySchemaOrThrowException(ENTITY_PARAMETER).openForWrite()
+						.withAttribute("first", String.class, AttributeSchemaEditor::nullable).updateVia(session);
+				});
+
+				older.getEntitySchemaOrThrowException(ENTITY_PARAMETER).openForWrite()
+					.withAttribute("second", String.class, AttributeSchemaEditor::nullable).updateVia(older);
+				assertThrows(RuntimeException.class, older::close);
+
+				evita.queryCatalog(catalogName, session -> {
+					final SealedEntitySchema schema = session.getEntitySchemaOrThrowException(ENTITY_PARAMETER);
+					assertTrue(schema.getAttribute("first").isPresent());
+					assertTrue(schema.getAttribute("second").isEmpty());
+				});
+			});
 		}
 
 		/**
