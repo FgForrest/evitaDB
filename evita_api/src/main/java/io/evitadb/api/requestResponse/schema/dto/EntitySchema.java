@@ -195,8 +195,7 @@ public final class EntitySchema implements EntitySchemaContract {
 	private final Map<String, Map<String, ReflectedReferenceSchema>> reflectedReferences;
 	/**
 	 * Names of reflected references whose own limits may be reached when this entity is created.
-	 *
-	 * @return the cached names, empty when creation needs no cardinality claims
+	 * The list is empty when creation needs no cardinality claims.
 	 */
 	@Getter private final List<String> limitedReflectedReferenceNames;
 	/**
