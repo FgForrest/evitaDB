@@ -1135,7 +1135,7 @@ public class TransactionManager implements Closeable {
 				final CatalogVersionIndex ringStart =
 					aggregates == null ? null : this.conflictRingBuffer.getEffectiveStart();
 				final long walDeltaVersion =
-					ringStart != null && ringStart.index() > 0 ? ringStart.catalogVersion() : -1;
+					startsInsideTransaction(ringStart) ? ringStart.catalogVersion() : -1;
 
 				try {
 					// keys registered at exactly `sessionCatalogVersion` belong to a predecessor whose
@@ -1201,6 +1201,17 @@ public class TransactionManager implements Closeable {
                 this.conflictResolutionLock.unlock();
             }
 		}
+	}
+
+	/**
+	 * The ring numbers conflict keys from zero within each transaction. One WAL mutation may emit several
+	 * keys, so a retained suffix requires scanning the entire transaction in the WAL.
+	 *
+	 * @param start first retained conflict key, or null when no boundary is available
+	 * @return whether the ring has lost the first keys of this transaction
+	 */
+	private static boolean startsInsideTransaction(@Nullable CatalogVersionIndex start) {
+		return start != null && start.index() > 0;
 	}
 
     /**
@@ -1291,9 +1302,10 @@ public class TransactionManager implements Closeable {
 					// two index domains cannot be matched exactly and the conservative overlap is preferred.
 					// Absolute keys in the retained suffix can be compared again. Its deltas are accumulated here.
 					if (processedCatalogVersion > until.catalogVersion() ||
-						(processedCatalogVersion == until.catalogVersion() && until.index() == 0)) {
+						(processedCatalogVersion == until.catalogVersion() && !startsInsideTransaction(until))) {
 						break;
 					}
+					// The marker sets the version. Only its following mutations can require a policy fallback.
 					continue;
 				}
 
