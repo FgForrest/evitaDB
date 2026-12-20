@@ -23,6 +23,7 @@
 
 package io.evitadb.api.requestResponse.data.structure;
 
+import io.evitadb.api.exception.InvalidMutationException;
 import io.evitadb.api.exception.ReferenceAllowsDuplicatesException;
 import io.evitadb.api.exception.ReferenceCardinalityViolatedException;
 import io.evitadb.api.exception.ReferenceNotKnownException;
@@ -536,6 +537,92 @@ class InitialReferencesBuilderTest extends AbstractBuilderTest {
 	@DisplayName("Updating references")
 	class UpdatingReferencesTest {
 
+		/** Verifies that a bulk update keeps the rows of one target registered under their current values. */
+		@Test
+		@DisplayName("Swaps the representative values of two duplicates by a bulk update")
+		void shouldKeepDuplicatesApartWhenBulkUpdateSwapsTheirValues() {
+			final InitialReferencesBuilder builder = new InitialReferencesBuilder(createSchemaWithReferences());
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "CZ"));
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "DE"));
+
+			builder.updateReferences(Functions.alwaysTrue(), ref -> ref.setAttribute(
+				COUNTRY, "CZ".equals(ref.getAttribute(COUNTRY, String.class)) ? "DE" : "CZ"
+			));
+
+			assertEquals(List.of("DE", "CZ"), builder.getReferences(BRAND, 1).stream()
+				.map(ref -> ref.getAttribute(COUNTRY, String.class)).toList());
+			assertThrows(InvalidMutationException.class, () -> builder.setOrUpdateReference(
+				BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "CZ")
+			));
+			builder.removeReferences(BRAND, 1);
+			assertTrue(builder.getReferences(BRAND, 1).isEmpty());
+		}
+
+		/** Two rows share a representative value for a moment, then a mutation gives one of them another value. */
+		@Test
+		@DisplayName("Keeps both duplicates when a temporary collision is resolved by a mutation")
+		void shouldKeepBothDuplicatesWhenMutationResolvesTemporaryCollision() {
+			final InitialReferencesBuilder builder = new InitialReferencesBuilder(createSchemaWithReferences());
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "CZ"));
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "DE"));
+			final ReferenceKey firstKey = builder.getReferences(BRAND, 1).iterator().next().getReferenceKey();
+
+			builder.updateReferences(
+				ref -> "CZ".equals(ref.getAttribute(COUNTRY, String.class)), ref -> ref.setAttribute(COUNTRY, "DE")
+			);
+			builder.mutateReference(new ReferenceAttributeMutation(
+				firstKey, new UpsertAttributeMutation(COUNTRY, "AT")
+			));
+
+			assertEquals(List.of("AT", "DE"), builder.getReferences(BRAND, 1).stream()
+				.map(ref -> ref.getAttribute(COUNTRY, String.class)).sorted().toList());
+			builder.removeReferences(BRAND, 1);
+			assertTrue(builder.getReferences(BRAND, 1).isEmpty());
+		}
+
+		/** A key of a row that is already gone must not address the row that is left for the same target. */
+		@Test
+		@DisplayName("Refuses the key of a removed duplicate and keeps the remaining one")
+		void shouldKeepRemainingRowWhenKeyOfRemovedDuplicateIsUsedAgain() {
+			final InitialReferencesBuilder builder = new InitialReferencesBuilder(createSchemaWithReferences());
+			for (final String country : List.of("CZ", "DE", "AT")) {
+				builder.setOrUpdateReference(
+					BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, country)
+				);
+			}
+			final ReferenceKey removedKey = builder.getReferences(BRAND, 1).stream()
+				.filter(ref -> "CZ".equals(ref.getAttribute(COUNTRY, String.class)))
+				.findFirst().orElseThrow().getReferenceKey();
+			builder.removeReferences(ref -> !"DE".equals(ref.getAttribute(COUNTRY, String.class)));
+
+			assertThrows(InvalidMutationException.class, () -> builder.removeReference(removedKey));
+			assertEquals(List.of("DE"), builder.getReferences(BRAND, 1).stream()
+				.map(ref -> ref.getAttribute(COUNTRY, String.class)).toList());
+		}
+
+		/** Verifies that rejecting a conflicting batch leaves both original representative keys registered. */
+		@Test
+		@DisplayName("Keeps all original rows when a batch update would give them the same representative value")
+		void shouldKeepRowsWhenBatchWouldCreateRepresentativeCollision() {
+			final InitialReferencesBuilder builder = new InitialReferencesBuilder(createSchemaWithReferences());
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "CZ"));
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "DE"));
+
+			assertThrows(InvalidMutationException.class, () -> builder.setOrUpdateReference(
+				BRAND, 1, Functions.alwaysTrue(), ref -> ref.setAttribute(COUNTRY, "AT")
+			));
+			assertThrows(InvalidMutationException.class, () -> builder.setOrUpdateReference(
+				BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "CZ")
+			));
+
+			builder.setOrUpdateReference(
+				BRAND, 1, Functions.alwaysTrue(), ref -> ref.setAttribute("priority", 7)
+			);
+			builder.removeReferences(ref -> "CZ".equals(ref.getAttribute(COUNTRY, String.class)));
+			assertEquals(List.of("DE"), builder.getReferences(BRAND, 1).stream()
+				.map(ref -> ref.getAttribute(COUNTRY, String.class)).toList());
+		}
+
 		@Test
 		@DisplayName(
 			"should update existing reference via updateReference"
@@ -678,6 +765,38 @@ class InitialReferencesBuilderTest extends AbstractBuilderTest {
 	@DisplayName("Removing references")
 	class RemovingReferencesTest {
 
+		/**
+		 * Every removed row frees its representative value, including siblings of the first matching row.
+		 *
+		 * @param allRows whether the predicate selects both duplicates
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("Removes matching duplicates and allows their representative values to be reused")
+		void shouldReleaseRepresentativeValuesWhenPredicateRemovesDuplicates(boolean allRows) {
+			final InitialReferencesBuilder builder = new InitialReferencesBuilder(createSchemaWithReferences());
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "CZ"));
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "DE"));
+
+			builder.removeReferences(ref -> allRows || "CZ".equals(ref.getAttribute(COUNTRY)));
+
+			assertEquals(
+				allRows ? List.of() : List.of("DE"),
+				builder.getReferences(BRAND, 1).stream().map(ref -> ref.getAttribute(COUNTRY)).toList()
+			);
+			assertEquals(allRows ? 0 : 2, builder.buildChangeSet().count());
+
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "CZ"));
+			if (allRows) {
+				builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "DE"));
+			}
+			assertEquals(
+				Set.of("CZ", "DE"),
+				builder.getReferences(BRAND, 1).stream()
+					.map(ref -> ref.getAttribute(COUNTRY)).collect(Collectors.toSet())
+			);
+		}
+
 		@Test
 		@DisplayName(
 			"should remove reference by name and id"
@@ -725,6 +844,26 @@ class InitialReferencesBuilderTest extends AbstractBuilderTest {
 				ReferenceAllowsDuplicatesException.class,
 				() -> builder.removeReference(BRAND, 1)
 			);
+		}
+
+		/**
+		 * A refused key lookup must retain the index entry for all duplicates.
+		 */
+		@Test
+		@DisplayName("Keeps duplicate lookups after refusing a missing internal key")
+		void shouldKeepDuplicateRowsWhenRemovalKeyDoesNotExist() {
+			final InitialReferencesBuilder builder = new InitialReferencesBuilder(createSchemaWithReferences());
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "AT"));
+			builder.setOrUpdateReference(BRAND, 1, Functions.alwaysFalse(), ref -> ref.setAttribute(COUNTRY, "DE"));
+			final List<ReferenceContract> references = List.copyOf(builder.getReferences(BRAND));
+			final ReferenceKey absent = new ReferenceKey(BRAND, 1, -100);
+
+			assertThrows(InvalidMutationException.class, () -> builder.removeReference(absent));
+
+			for (final ReferenceContract reference : references) {
+				assertSame(reference, builder.getReference(reference.getReferenceKey()).orElseThrow());
+			}
+			assertEquals(2, builder.getReferences(BRAND).size());
 		}
 
 		@Test
