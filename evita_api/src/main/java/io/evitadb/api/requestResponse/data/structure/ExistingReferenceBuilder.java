@@ -172,8 +172,8 @@ public class ExistingReferenceBuilder implements ReferenceBuilder, Serializable 
 	 * Creates a builder initialized with an existing set of local mutations.
 	 *
 	 * Supported mutation types are:
-	 * - {@link AttributeMutation} for attribute changes on the reference
-	 * - {@link SetReferenceGroupMutation} and {@link RemoveReferenceMutation} for group changes
+	 * - {@link ReferenceAttributeMutation} for attribute changes on the reference
+	 * - {@link SetReferenceGroupMutation} and {@link RemoveReferenceGroupMutation} for group changes
 	 *
 	 * Any other mutation type will cause an {@link EvitaInvalidUsageException}.
 	 *
@@ -201,8 +201,8 @@ public class ExistingReferenceBuilder implements ReferenceBuilder, Serializable 
 	 * Creates a builder initialized with an existing set of local mutations.
 	 *
 	 * Supported mutation types are:
-	 * - {@link AttributeMutation} for attribute changes on the reference
-	 * - {@link SetReferenceGroupMutation} and {@link RemoveReferenceMutation} for group changes
+	 * - {@link ReferenceAttributeMutation} for attribute changes on the reference
+	 * - {@link SetReferenceGroupMutation} and {@link RemoveReferenceGroupMutation} for group changes
 	 *
 	 * Any other mutation type will cause an {@link EvitaInvalidUsageException}.
 	 *
