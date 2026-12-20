@@ -23,6 +23,7 @@
 
 package io.evitadb.externalApi.graphql;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.linecorp.armeria.server.HttpService;
 import graphql.GraphQL;
@@ -79,9 +80,10 @@ import static io.evitadb.utils.CollectionUtils.createConcurrentHashMap;
 public class GraphQLManager {
 
 	/**
-	 * Common object mapper for endpoints
+	 * Common object mapper for endpoints. Untyped numbers in variables must retain their precision until validation.
 	 */
-	@Nonnull private final ObjectMapper objectMapper = new ObjectMapper();
+	@Nonnull private final ObjectMapper objectMapper = new ObjectMapper()
+		.enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
 
 	/**
 	 * Provides access to Evita private API
