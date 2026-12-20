@@ -26,10 +26,13 @@ package io.evitadb.api.proxy;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.exception.ContextMissingException;
 import io.evitadb.api.exception.EntityClassInvalidException;
+import io.evitadb.api.proxy.impl.ProxycianFactory;
 import io.evitadb.api.query.require.EntityContentRequire;
+import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.annotation.AttributeRef;
 import io.evitadb.api.requestResponse.data.annotation.EntityRef;
 import io.evitadb.api.requestResponse.data.annotation.PrimaryKeyRef;
+import io.evitadb.api.requestResponse.data.structure.EntityDecorator;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
 import io.evitadb.core.Evita;
 import io.evitadb.exception.EvitaInvalidUsageException;
@@ -38,6 +41,7 @@ import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.DataCarrier;
 import io.evitadb.test.extension.EvitaParameterResolver;
+import io.evitadb.utils.ReflectionLookup;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
@@ -50,6 +54,7 @@ import java.io.Serializable;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
@@ -410,6 +415,51 @@ class AttributeReadContractFunctionalTest {
 	@DisplayName("Localized value")
 	class LocalizedValueTest {
 
+		/** @param session session with the product fixtures */
+		@Test
+		@DisplayName("Should use the builder locale and reflect pending attribute updates")
+		@UseDataSet(DATA_SET)
+		void shouldReadUpdatedTranslationFromBuilder(@Nonnull EvitaSessionContract session) {
+			final SealedEntity entity = session.getEntity(
+				Entities.PRODUCT, FILLED_PRODUCT, attributeContentAll(), dataInLocales(Locale.GERMAN)
+			).orElseThrow();
+			final ProxyFactory factory = new ProxycianFactory(ReflectionLookup.NO_CACHE_INSTANCE);
+			final AttributeContract updated = factory.createEntityProxy(
+				AttributeContract.class, entity.openForWrite().setAttribute(NAME, Locale.GERMAN, "Sitz"), Map.of()
+			);
+			assertEquals("Sitz", updated.getName());
+			assertEquals(Optional.of(List.of("sitzen", "Holz")), updated.getKeywordsIfPresent());
+			assertEquals(Optional.empty(), updated.getNameIfPresent(Locale.ENGLISH));
+			final AttributeContract plain = factory.createEntityProxy(
+				AttributeContract.class, ((EntityDecorator) entity).getDelegate(), Map.of()
+			);
+			assertNull(plain.getName());
+			assertEquals("Stuhl", plain.getName(Locale.GERMAN));
+		}
+
+		/** @param session session with the product fixtures */
+		@Test
+		@DisplayName("Should reject a scalar record field for an array attribute")
+		@UseDataSet(DATA_SET)
+		void shouldRejectScalarArrayTarget(@Nonnull EvitaSessionContract session) {
+			assertThrows(EntityClassInvalidException.class, () -> fetch(
+				session, InvalidMarketsRecord.class, FILLED_PRODUCT, attributeContentAll()
+			));
+		}
+
+		/** @param session session with the product fixtures */
+		@Test
+		@DisplayName("Should reject a single name or enum when translations are ambiguous")
+		@UseDataSet(DATA_SET)
+		void shouldRejectAmbiguousScalars(@Nonnull EvitaSessionContract session) {
+			for (final Class<? extends Serializable> type : List.of(NameRecord.class, ConditionRecord.class)) {
+				final EntityClassInvalidException error = assertThrows(EntityClassInvalidException.class, () -> fetch(
+					session, type, FILLED_PRODUCT, attributeContentAll(), dataInLocalesAll()
+				));
+				assertInstanceOf(EvitaInvalidUsageException.class, error.getCause());
+			}
+		}
+
 		/**
 		 * The only fetched locale is the one to read when the method has no argument.
 		 *
@@ -453,6 +503,7 @@ class AttributeReadContractFunctionalTest {
 			assertArrayEquals(new String[]{"sit", "wood"}, product.getKeywords(Locale.ENGLISH));
 			assertEquals(List.of("sitzen", "Holz"), product.getKeywordsAsList(Locale.GERMAN));
 			assertEquals(Set.of("sitzen", "Holz"), product.getKeywordsAsSet(Locale.GERMAN));
+			assertEquals(Optional.of(Set.of("sitzen", "Holz")), product.getKeywordsAsSetIfPresent(Locale.GERMAN));
 		}
 
 		/**
@@ -470,6 +521,7 @@ class AttributeReadContractFunctionalTest {
 
 			assertThrows(ContextMissingException.class, () -> product.getNameOrThrow(Locale.GERMAN));
 			assertNull(product.getName(Locale.GERMAN));
+			assertEquals(Optional.empty(), product.getKeywordsAsSetIfPresent(Locale.GERMAN));
 			assertEquals(Optional.empty(), product.getNameIfPresent(Locale.GERMAN));
 		}
 
@@ -932,6 +984,13 @@ class AttributeReadContractFunctionalTest {
 		Set<String> getKeywordsAsSet(@Nonnull Locale locale);
 
 		/**
+		 * @param locale requested translation
+		 * @return the distinct values if this translation is available
+		 */
+		@AttributeRef(KEYWORDS)
+		@Nonnull Optional<Set<String>> getKeywordsAsSetIfPresent(@Nonnull Locale locale);
+
+		/**
 		 * Reads the keywords.
 		 *
 		 * @return the keywords, or an empty optional when there is none
@@ -1018,4 +1077,19 @@ class AttributeReadContractFunctionalTest {
 	) implements Serializable {
 	}
 
+
+	/** @param markets invalid scalar target for an array */
+	@EntityRef(Entities.PRODUCT)
+	public record InvalidMarketsRecord(@AttributeRef(MARKETS) @Nullable String markets) implements Serializable {
+	}
+
+	/** @param name single localized name inferred from the component name */
+	@EntityRef(Entities.PRODUCT)
+	public record NameRecord(@Nullable String name) implements Serializable {
+	}
+
+	/** @param condition enum inferred from the component name */
+	@EntityRef(Entities.PRODUCT)
+	public record ConditionRecord(@Nullable Status condition) implements Serializable {
+	}
 }

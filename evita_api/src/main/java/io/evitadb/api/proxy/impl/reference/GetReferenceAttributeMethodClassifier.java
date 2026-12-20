@@ -24,17 +24,14 @@
 package io.evitadb.api.proxy.impl.reference;
 
 import io.evitadb.api.exception.AttributeNotFoundException;
-import io.evitadb.api.proxy.impl.ProxyUtils;
 import io.evitadb.api.proxy.impl.ProxyUtils.OptionalProducingOperator;
-import io.evitadb.api.proxy.impl.ProxyUtils.ResultWrapper;
 import io.evitadb.api.proxy.impl.SealedEntityReferenceProxyState;
+import io.evitadb.api.proxy.impl.entity.GetterResult;
 import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.annotation.Attribute;
 import io.evitadb.api.requestResponse.data.annotation.AttributeRef;
-import io.evitadb.api.requestResponse.data.annotation.CreateWhenMissing;
-import io.evitadb.api.requestResponse.data.annotation.RemoveWhenExists;
 import io.evitadb.api.requestResponse.data.structure.EntityDecorator;
 import io.evitadb.api.requestResponse.data.structure.ReferenceDecorator;
 import io.evitadb.api.requestResponse.data.structure.predicate.LocaleSerializablePredicate;
@@ -43,13 +40,10 @@ import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.function.ExceptionRethrowingBiFunction;
-import io.evitadb.function.TriFunction;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.ClassUtils;
-import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.NamingConvention;
 import io.evitadb.utils.ReflectionLookup;
-import one.edee.oss.proxycian.CurriedMethodContextInvocationHandler;
 import one.edee.oss.proxycian.DirectMethodClassification;
 
 import javax.annotation.Nonnull;
@@ -58,16 +52,11 @@ import java.io.Serializable;
 import java.lang.reflect.Array;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
-import java.util.Arrays;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
-import java.util.OptionalInt;
-import java.util.OptionalLong;
 import java.util.Set;
-import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 
@@ -112,79 +101,35 @@ public class GetReferenceAttributeMethodClassifier extends DirectMethodClassific
 		// if not found, this method is not classified by this implementation
 		if (attributeSchema == null) {
 			return null;
-		} else {
-			// finally provide implementation that will retrieve the attribute from the entity
-			final String cleanAttributeName = attributeSchema.getName();
-			final int indexedDecimalPlaces = attributeSchema.getIndexedDecimalPlaces();
-
-			// now we need to identify the return type
-			@SuppressWarnings("rawtypes") final Class parameterType = parameter.getType();
-			final Class<?>[] resolvedTypes = getResolvedTypes(parameter, expectedType);
-			final UnaryOperator<Serializable> defaultValueProvider = createDefaultValueProvider(attributeSchema, parameterType);
-
-			@SuppressWarnings("rawtypes") final Class collectionType;
-			@SuppressWarnings("rawtypes") final Class itemType;
-			if (Collection.class.equals(resolvedTypes[0]) || List.class.isAssignableFrom(resolvedTypes[0]) || Set.class.isAssignableFrom(resolvedTypes[0])) {
-				collectionType = resolvedTypes[0];
-				itemType = Array.newInstance(resolvedTypes.length > 1 ? resolvedTypes[1] : Object.class, 0).getClass();
-			} else if (resolvedTypes[0].isArray()) {
-				collectionType = null;
-				itemType = resolvedTypes[0];
-			} else {
-				collectionType = null;
-				itemType = resolvedTypes[0];
-			}
-
-			final ExceptionRethrowingBiFunction<SealedEntity, ReferenceContract, Object> extractor;
-			if (attributeSchema.isLocalized()) {
-				if (collectionType != null && Set.class.isAssignableFrom(collectionType)) {
-					//noinspection unchecked
-					extractor = setOfLocalizedResults(
-						cleanAttributeName, itemType, indexedDecimalPlaces, defaultValueProvider
-					);
-				} else if (collectionType != null) {
-					//noinspection unchecked
-					extractor = listOfLocalizedResults(
-						cleanAttributeName, itemType, indexedDecimalPlaces, defaultValueProvider
-					);
-				} else {
-					//noinspection unchecked
-					extractor = singleLocalizedResult(
-						cleanAttributeName, itemType, indexedDecimalPlaces, defaultValueProvider
-					);
-				}
-			} else {
-				if (collectionType != null && Set.class.isAssignableFrom(collectionType)) {
-					//noinspection unchecked
-					extractor = setOfResults(
-						cleanAttributeName, itemType, indexedDecimalPlaces, defaultValueProvider
-					);
-				} else if (collectionType != null) {
-					//noinspection unchecked
-					extractor = listOfResults(
-						cleanAttributeName, itemType, indexedDecimalPlaces, defaultValueProvider
-					);
-				} else {
-					//noinspection unchecked
-					extractor = singleResult(
-						cleanAttributeName, itemType, indexedDecimalPlaces, defaultValueProvider
-					);
-				}
-			}
-
-			// a constructor argument cannot tell that the attribute was not fetched, it looks the same as one not set
-			final Object valueWhenNotFetched;
-			if (collectionType == null) {
-				valueWhenNotFetched = itemType == boolean.class ? Boolean.FALSE : null;
-			} else if (Set.class.isAssignableFrom(collectionType)) {
-				valueWhenNotFetched = Collections.emptySet();
-			} else {
-				valueWhenNotFetched = Collections.emptyList();
-			}
-			return (entity, reference) ->
-				reference instanceof ReferenceDecorator && !reference.attributeAvailable(cleanAttributeName) ?
-					valueWhenNotFetched : extractor.apply((SealedEntity) entity, reference);
 		}
+		final String name = attributeSchema.getName();
+		final int decimalPlaces = attributeSchema.getIndexedDecimalPlaces();
+		final Class<?>[] types = getResolvedTypes(parameter, expectedType);
+		final Class<?> type = types[0];
+		final UnaryOperator<Serializable> defaults = createDefaultValueProvider(attributeSchema, parameter.getType());
+		final boolean collection = type == Collection.class || List.class.isAssignableFrom(type) ||
+			Set.class.isAssignableFrom(type);
+		final Class<?> element = types.length > 1 ? types[1] : Object.class;
+		@SuppressWarnings("unchecked")
+		final Class<? extends Serializable> valueType =
+			(Class<? extends Serializable>) (collection ? element.arrayType() : type);
+		final ExceptionRethrowingBiFunction<SealedEntity, ReferenceContract, Object> extractor;
+		if (!attributeSchema.isLocalized()) {
+			extractor = (entity, reference) ->
+				toTargetType(defaults.apply(reference.getAttribute(name)), valueType, decimalPlaces);
+		} else if (collection) {
+			extractor = (entity, reference) -> getLocalizedAttributeAsObjectArray(
+				name, valueType, decimalPlaces, defaults, entity, reference
+			).orElse(null);
+		} else {
+			extractor = singleLocalizedResult(name, valueType, decimalPlaces, defaults);
+		}
+		return (entity, reference) -> {
+			final boolean unavailable = reference instanceof ReferenceDecorator && !reference.attributeAvailable(name);
+			final Object value = unavailable ?
+				(type == boolean.class ? Boolean.FALSE : null) : extractor.apply((SealedEntity) entity, reference);
+			return collection ? GetterResult.asCollection(type, (Object[]) value) : value;
+		};
 	}
 
 	/**
@@ -272,216 +217,6 @@ public class GetReferenceAttributeMethodClassifier extends DirectMethodClassific
 	 * Creates an implementation of the method returning an attribute as a requested type.
 	 */
 	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityReferenceProxyState> singleResult(
-		@Nonnull String attributeName,
-		@Nonnull Method method,
-		@Nonnull Class<? extends Serializable> itemType,
-		int indexedDecimalPlaces,
-		@Nonnull BiFunction<ReferenceContract, String, Serializable> attributeExtractor,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		Assert.isTrue(
-			method.getParameterCount() == 0,
-			"Non-localized attribute `" + attributeName + "` must not have a locale parameter!"
-		);
-		return (entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
-			() -> toTargetType(
-				defaultValueProvider.apply(attributeExtractor.apply(theState.getReference(), attributeName)),
-				itemType, indexedDecimalPlaces
-			)
-		);
-	}
-
-	/**
-	 * Creates an implementation of the method returning an attribute as a requested type.
-	 */
-	@Nonnull
-	private static ExceptionRethrowingBiFunction<SealedEntity, ReferenceContract, Object> singleResult(
-		@Nonnull String attributeName,
-		@Nonnull Class<? extends Serializable> itemType,
-		int indexedDecimalPlaces,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider
-	) {
-		return (sealedEntity, reference) -> toTargetType(
-			defaultValueProvider.apply(reference.getAttribute(attributeName)),
-			itemType, indexedDecimalPlaces
-		);
-	}
-
-	/**
-	 * Creates an implementation of the method returning an attribute of an array type wrapped into a set.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityReferenceProxyState> setOfResults(
-		@Nonnull String attributeName,
-		@Nonnull Method method,
-		@Nonnull Class<? extends Serializable> itemType,
-		int indexedDecimalPlaces,
-		@Nonnull BiFunction<ReferenceContract, String, Serializable> attributeExtractor,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		Assert.isTrue(
-			method.getParameterCount() == 0,
-			"Non-localized attribute `" + attributeName + "` must not have a locale parameter!"
-		);
-		return (entityClassifier, theMethod, args, theState, invokeSuper) ->
-			extractAndWrapAttributes(attributeName, attributeExtractor, itemType, indexedDecimalPlaces, defaultValueProvider, resultWrapper, theState);
-	}
-
-	/**
-	 * Extracts attributes using the provided attribute extractor function and wraps them with the result wrapper.
-	 * If the attributes are multi-valued, they are converted into a set. If no value is found, it defaults to an empty set.
-	 *
-	 * @param attributeName        the name of the attribute to extract
-	 * @param attributeExtractor   a bi-function to extract the attribute value based on the entity reference and attribute name
-	 * @param itemType             the expected type of the extracted attribute
-	 * @param indexedDecimalPlaces the number of decimal places for indexing numeric values if applicable
-	 * @param defaultValueProvider a function to provide a default value when the attribute extraction returns null
-	 * @param resultWrapper        the wrapper to process and wrap the result
-	 * @param theState             the state containing the reference entity to extract attributes from
-	 * @return a wrapped set of extracted attribute values or an empty set if no values are found
-	 */
-	@Nullable
-	private static Object extractAndWrapAttributes(
-		@Nonnull String attributeName,
-		@Nonnull BiFunction<ReferenceContract, String, Serializable> attributeExtractor,
-		@Nonnull Class<? extends Serializable> itemType,
-		int indexedDecimalPlaces,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider,
-		@Nonnull ResultWrapper resultWrapper,
-		@Nonnull SealedEntityReferenceProxyState theState
-	) {
-		return resultWrapper.wrap(
-			() -> ofNullable(
-				toTargetType(
-					defaultValueProvider.apply(attributeExtractor.apply(theState.getReference(), attributeName)),
-					itemType, indexedDecimalPlaces
-				)
-			)
-				.map(Object[].class::cast)
-				.map(it -> {
-					final Set<Object> result = CollectionUtils.createHashSet(it.length);
-					result.addAll(Arrays.asList(it));
-					return result;
-				})
-				.orElse(Collections.emptySet())
-		);
-	}
-
-	/**
-	 * Creates an implementation of the method returning an attribute of an array type wrapped into a set.
-	 */
-	@Nonnull
-	private static ExceptionRethrowingBiFunction<SealedEntity, ReferenceContract, Object> setOfResults(
-		@Nonnull String attributeName,
-		@Nonnull Class<? extends Serializable> itemType,
-		int indexedDecimalPlaces,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider
-	) {
-		return (sealedEntity, reference) ->
-			ofNullable(
-				toTargetType(
-					defaultValueProvider.apply(reference.getAttribute(attributeName)),
-					itemType, indexedDecimalPlaces
-				)
-			)
-				.map(Object[].class::cast)
-				.map(it -> {
-					final Set<Object> result = CollectionUtils.createHashSet(it.length);
-					result.addAll(Arrays.asList(it));
-					return result;
-				})
-				.orElse(Collections.emptySet());
-	}
-
-	/**
-	 * Creates an implementation of the method returning an attribute of an array type wrapped into a list.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityReferenceProxyState> listOfResults(
-		@Nonnull String attributeName,
-		@Nonnull Method method,
-		@Nonnull Class<? extends Serializable> itemType,
-		int indexedDecimalPlaces,
-		@Nonnull BiFunction<ReferenceContract, String, Serializable> attributeExtractor,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		Assert.isTrue(
-			method.getParameterCount() == 0,
-			"Non-localized attribute `" + attributeName + "` must not have a locale parameter!"
-		);
-		return (entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
-			() -> ofNullable(
-				toTargetType(
-					defaultValueProvider.apply(attributeExtractor.apply(theState.getReference(), attributeName)),
-					itemType, indexedDecimalPlaces
-				)
-			)
-				.map(it -> List.of((Object[]) it))
-				.orElse(Collections.emptyList())
-		);
-	}
-
-	/**
-	 * Creates an implementation of the method returning an attribute of an array type wrapped into a list.
-	 */
-	@Nonnull
-	private static ExceptionRethrowingBiFunction<SealedEntity, ReferenceContract, Object> listOfResults(
-		@Nonnull String attributeName,
-		@Nonnull Class<? extends Serializable> itemType,
-		int indexedDecimalPlaces,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider
-	) {
-		return (sealedEntity, reference) ->
-			ofNullable(
-				toTargetType(
-					defaultValueProvider.apply(reference.getAttribute(attributeName)),
-					itemType, indexedDecimalPlaces
-				)
-			)
-				.map(Object[].class::cast)
-				.map(List::of)
-				.orElse(Collections.emptyList());
-	}
-
-	/**
-	 * Creates an implementation of the method returning an attribute as a requested type.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityReferenceProxyState> singleLocalizedResult(
-		@Nonnull String attributeName,
-		@Nonnull Method method,
-		@Nonnull Class<? extends Serializable> itemType,
-		int indexedDecimalPlaces,
-		@Nonnull BiFunction<ReferenceContract, String, Serializable> attributeExtractor,
-		@Nonnull TriFunction<ReferenceContract, String, Locale, Serializable> localizedAttributeExtractor,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		return method.getParameterCount() == 0 ?
-			(entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
-				() -> toTargetType(
-					defaultValueProvider.apply(attributeExtractor.apply(theState.getReference(), attributeName)),
-					itemType, indexedDecimalPlaces
-				)
-			) :
-			(entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
-				() -> toTargetType(
-					defaultValueProvider.apply(
-						localizedAttributeExtractor.apply(theState.getReference(), attributeName, (Locale) args[0])
-					),
-					itemType, indexedDecimalPlaces
-				)
-			);
-	}
-
-	/**
-	 * Creates an implementation of the method returning an attribute as a requested type.
-	 */
-	@Nonnull
 	private static ExceptionRethrowingBiFunction<SealedEntity, ReferenceContract, Object> singleLocalizedResult(
 		@Nonnull String attributeName,
 		@Nonnull Class<? extends Serializable> itemType,
@@ -536,123 +271,6 @@ public class GetReferenceAttributeMethodClassifier extends DirectMethodClassific
 				return itemType == boolean.class ? Boolean.FALSE : null;
 			}
 		};
-	}
-
-	/**
-	 * Creates an implementation of the method returning an attribute of an array type wrapped into a set.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityReferenceProxyState> setOfLocalizedResults(
-		@Nonnull String cleanAttributeName,
-		@Nonnull Method method,
-		@Nonnull Class<? extends Serializable> itemType,
-		int indexedDecimalPlaces,
-		@Nonnull BiFunction<ReferenceContract, String, Serializable> attributeExtractor,
-		@Nonnull TriFunction<ReferenceContract, String, Locale, Serializable> localizedAttributeExtractor,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		return method.getParameterCount() == 0 ?
-			(entityClassifier, theMethod, args, theState, invokeSuper) -> extractAndWrapAttributes(cleanAttributeName, attributeExtractor, itemType, indexedDecimalPlaces, defaultValueProvider, resultWrapper, theState) :
-			(entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
-				() -> ofNullable(
-					toTargetType(
-						defaultValueProvider.apply(
-							localizedAttributeExtractor.apply(
-								theState.getReference(), cleanAttributeName, (Locale) args[0]
-							)
-						),
-						itemType, indexedDecimalPlaces
-					)
-				)
-					.map(Object[].class::cast)
-					.map(it -> {
-						final Set<Object> result = CollectionUtils.createHashSet(it.length);
-						result.addAll(Arrays.asList(it));
-						return result;
-					})
-					.orElse(Collections.emptySet())
-			);
-	}
-
-	/**
-	 * Creates an implementation of the method returning an attribute of an array type wrapped into a set.
-	 */
-	@Nonnull
-	private static ExceptionRethrowingBiFunction<SealedEntity, ReferenceContract, Object> setOfLocalizedResults(
-		@Nonnull String attributeName,
-		@Nonnull Class<? extends Serializable> itemType,
-		int indexedDecimalPlaces,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider
-	) {
-		return (sealedEntity, reference) -> getLocalizedAttributeAsObjectArray(
-			attributeName, itemType, indexedDecimalPlaces, defaultValueProvider, sealedEntity, reference
-		).map(
-			it -> {
-				final Set<Object> result = CollectionUtils.createHashSet(it.length);
-				result.addAll(Arrays.asList(it));
-				return result;
-			}
-		).orElseGet(Collections::emptySet);
-	}
-
-	/**
-	 * Creates an implementation of the method returning an attribute of an array type wrapped into a list.
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityReferenceProxyState> listOfLocalizedResults(
-		@Nonnull String attributeName,
-		@Nonnull Method method,
-		@Nonnull Class<? extends Serializable> itemType,
-		int indexedDecimalPlaces,
-		@Nonnull BiFunction<ReferenceContract, String, Serializable> attributeExtractor,
-		@Nonnull TriFunction<ReferenceContract, String, Locale, Serializable> localizedAttributeExtractor,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider,
-		@Nonnull ResultWrapper resultWrapper
-	) {
-		return method.getParameterCount() == 0 ?
-			(entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
-				() -> ofNullable(
-					toTargetType(
-						defaultValueProvider.apply(attributeExtractor.apply(theState.getReference(), attributeName)),
-						itemType, indexedDecimalPlaces
-					)
-				)
-					.map(it -> List.of((Object[]) it))
-					.orElse(Collections.emptyList())
-			) :
-			(entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
-				() -> ofNullable(
-					toTargetType(
-						defaultValueProvider.apply(
-							localizedAttributeExtractor.apply(
-								theState.getReference(), attributeName, (Locale) args[0]
-							)
-						),
-						itemType, indexedDecimalPlaces
-					)
-				)
-					.map(it -> List.of((Object[]) it))
-					.orElse(Collections.emptyList())
-			);
-	}
-
-	/**
-	 * Creates an implementation of the method returning an attribute of an array type wrapped into a set.
-	 */
-	@Nonnull
-	private static ExceptionRethrowingBiFunction<SealedEntity, ReferenceContract, Object> listOfLocalizedResults(
-		@Nonnull String attributeName,
-		@Nonnull Class<? extends Serializable> itemType,
-		int indexedDecimalPlaces,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider
-	) {
-		return (sealedEntity, reference) ->
-			getLocalizedAttributeAsObjectArray(
-				attributeName, itemType, indexedDecimalPlaces, defaultValueProvider, sealedEntity, reference
-			)
-				.map(List::of)
-				.orElseGet(Collections::emptyList);
 	}
 
 	/**
@@ -746,18 +364,9 @@ public class GetReferenceAttributeMethodClassifier extends DirectMethodClassific
 		super(
 			"getReferencedAttribute",
 			(method, proxyState) -> {
-				// We only want to handle non-abstract methods with no parameters or a single Locale parameter
-				if (
-					method.getParameterCount() > 1 ||
-						method.isAnnotationPresent(CreateWhenMissing.class) ||
-						Arrays.stream(method.getParameterAnnotations()).flatMap(Arrays::stream).anyMatch(CreateWhenMissing.class::isInstance) ||
-						method.isAnnotationPresent(RemoveWhenExists.class) ||
-						Arrays.stream(method.getParameterAnnotations()).flatMap(Arrays::stream).anyMatch(RemoveWhenExists.class::isInstance) ||
-						(method.getParameterCount() == 1 && !method.getParameterTypes()[0].equals(Locale.class))
-				) {
+				if (!GetterResult.accepts(method)) {
 					return null;
 				}
-				// now we need to identify attribute schema that is being requested
 				final ReferenceSchemaContract referenceSchema = proxyState.getReferenceSchema();
 				final AttributeSchemaContract attributeSchema = getAttributeSchema(
 					method, proxyState.getReflectionLookup(),
@@ -767,116 +376,32 @@ public class GetReferenceAttributeMethodClassifier extends DirectMethodClassific
 				// if not found, this method is not classified by this implementation
 				if (attributeSchema == null) {
 					return null;
-				} else {
-					// finally provide implementation that will retrieve the attribute from the entity
-					final String cleanAttributeName = attributeSchema.getName();
-					final int indexedDecimalPlaces = attributeSchema.getIndexedDecimalPlaces();
-
-					// now we need to identify the return type
-					@SuppressWarnings("rawtypes") final Class returnType = method.getReturnType();
-					final Class<?>[] resolvedTypes = getResolvedTypes(method, proxyState.getProxyClass());
-					final UnaryOperator<Serializable> defaultValueProvider =
-						createDefaultValueProvider(attributeSchema, returnType);
-					final ResultWrapper resultWrapper;
-					final int index = Optional.class.isAssignableFrom(resolvedTypes[0]) ? 1 : 0;
-
-					@SuppressWarnings("rawtypes") final Class collectionType;
-					@SuppressWarnings("rawtypes") final Class itemType;
-					if (Collection.class.equals(resolvedTypes[index]) || List.class.isAssignableFrom(resolvedTypes[index]) || Set.class.isAssignableFrom(resolvedTypes[index])) {
-						collectionType = resolvedTypes[index];
-						itemType = Array.newInstance(resolvedTypes.length > index + 1 ? resolvedTypes[index + 1] : Object.class, 0).getClass();
-						resultWrapper = ProxyUtils.createCollectionWrapper(method, resolvedTypes);
-					} else if (resolvedTypes[index].isArray()) {
-						collectionType = null;
-						itemType = resolvedTypes[index];
-						resultWrapper = ProxyUtils.createOptionalWrapper(method, Optional.class.isAssignableFrom(resolvedTypes[0]) ? Optional.class : null);
-					} else {
-						collectionType = null;
-						if (OptionalInt.class.isAssignableFrom(resolvedTypes[0])) {
-							itemType = int.class;
-							resultWrapper = ProxyUtils.createOptionalWrapper(method, itemType);
-						} else if (OptionalLong.class.isAssignableFrom(resolvedTypes[0])) {
-							itemType = long.class;
-							resultWrapper = ProxyUtils.createOptionalWrapper(method, itemType);
-						} else if (Optional.class.isAssignableFrom(resolvedTypes[0])) {
-							itemType = resolvedTypes[index];
-							resultWrapper = ProxyUtils.createOptionalWrapper(method, itemType);
-						} else {
-							itemType = resolvedTypes[index];
-							resultWrapper = ProxyUtils.createOptionalWrapper(method, null);
-						}
-					}
-
-					final BiFunction<ReferenceContract, String, Serializable> attributeExtractor =
-						ReferenceContract::getAttribute;
-
-					final CurriedMethodContextInvocationHandler<Object, SealedEntityReferenceProxyState> getter;
-					if (attributeSchema.isLocalized()) {
-
-						final TriFunction<ReferenceContract, String, Locale, Serializable> localizedAttributeExtractor =
-							ReferenceContract::getAttribute;
-
-						if (collectionType != null && Set.class.isAssignableFrom(collectionType)) {
-							//noinspection unchecked
-							getter = setOfLocalizedResults(
-								cleanAttributeName, method, itemType, indexedDecimalPlaces,
-								attributeExtractor, localizedAttributeExtractor, defaultValueProvider, resultWrapper
-							);
-						} else if (collectionType != null) {
-							//noinspection unchecked
-							getter = listOfLocalizedResults(
-								cleanAttributeName, method, itemType, indexedDecimalPlaces,
-								attributeExtractor, localizedAttributeExtractor, defaultValueProvider, resultWrapper
-							);
-						} else {
-							//noinspection unchecked
-							getter = singleLocalizedResult(
-								cleanAttributeName, method, itemType, indexedDecimalPlaces,
-								attributeExtractor, localizedAttributeExtractor, defaultValueProvider, resultWrapper
-							);
-						}
-					} else {
-						Assert.isTrue(
-							method.getParameterCount() == 0,
-							"Non-localized attribute `" + attributeSchema.getName() + "`" +
-								(referenceSchema == null ? "" : " of reference `" + referenceSchema.getName() + "`") +
-								" must not have a locale parameter!"
-						);
-						if (collectionType != null && Set.class.isAssignableFrom(collectionType)) {
-							//noinspection unchecked
-							getter = setOfResults(
-								cleanAttributeName, method, itemType, indexedDecimalPlaces,
-								attributeExtractor, defaultValueProvider, resultWrapper
-							);
-						} else if (collectionType != null) {
-							//noinspection unchecked
-							getter = listOfResults(
-								cleanAttributeName, method, itemType, indexedDecimalPlaces,
-								attributeExtractor, defaultValueProvider, resultWrapper
-							);
-						} else {
-							//noinspection unchecked
-							getter = singleResult(
-								cleanAttributeName, method, itemType, indexedDecimalPlaces,
-								attributeExtractor, defaultValueProvider, resultWrapper
-							);
-						}
-					}
-
-					if (!(resultWrapper instanceof OptionalProducingOperator)) {
-						return getter;
-					}
-					final boolean takesLocale = method.getParameterCount() == 1;
-					return (entityClassifier, theMethod, args, theState, invokeSuper) -> {
-						final ReferenceContract reference = theState.getReference();
-						final Locale locale = takesLocale ? (Locale) args[0] : null;
-						return attributeAvailable(reference, cleanAttributeName, locale) ?
-							getter.invoke(entityClassifier, theMethod, args, theState, invokeSuper) :
-							resultWrapper.wrap(() -> null);
-					};
 				}
+				final GetterResult result = GetterResult.resolve(method, proxyState.getProxyClass());
+				final boolean takesLocale = method.getParameterCount() == 1;
+				final boolean optional = result.wrapper() instanceof OptionalProducingOperator;
+				final String name = attributeSchema.getName();
+				final int decimalPlaces = attributeSchema.getIndexedDecimalPlaces();
+				final UnaryOperator<Serializable> defaults =
+					createDefaultValueProvider(attributeSchema, method.getReturnType());
+				final boolean localized = attributeSchema.isLocalized();
+				Assert.isTrue(
+					localized || !takesLocale,
+					"Non-localized attribute `" + name + "`" +
+						(referenceSchema == null ? "" : " of reference `" + referenceSchema.getName() + "`") +
+						" must not have a locale parameter!"
+				);
+				return (proxy, invokedMethod, args, state, invokeSuper) -> result.wrapper().wrap(() -> {
+					final ReferenceContract reference = state.getReference();
+					final Locale locale = takesLocale ? (Locale) args[0] : null;
+					if (optional && !attributeAvailable(reference, name, locale)) {
+						return null;
+					}
+					final Serializable value = takesLocale ?
+						reference.getAttribute(name, locale) : reference.getAttribute(name);
+					return result.adapt(toTargetType(defaults.apply(value), result.valueType(), decimalPlaces));
+				});
 			}
 		);
 	}
-
 }
