@@ -75,6 +75,11 @@ import static java.util.Optional.ofNullable;
  * produce a new immutable {@link Reference} instance reflecting those changes. If no change is
  * staged, {@code build()} returns the original reference instance.
  *
+ * Several editors can change the same reference. Each editor remembers the mutation instances it last handed
+ * to the receiving builder. On the next hand-over it withdraws only those instances that are still pending.
+ * If another editor replaced a mutation, its replacement survives until this editor explicitly writes that
+ * value again. The editor records its new contribution only after the receiving builder accepts the changes.
+ *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
 public class ExistingReferenceBuilder implements ReferenceBuilder, Serializable {
