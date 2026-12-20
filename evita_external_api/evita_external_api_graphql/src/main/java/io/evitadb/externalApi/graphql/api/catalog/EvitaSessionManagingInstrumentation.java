@@ -32,7 +32,6 @@ import graphql.execution.instrumentation.InstrumentationState;
 import graphql.execution.instrumentation.SimplePerformantInstrumentation;
 import graphql.execution.instrumentation.parameters.InstrumentationExecuteOperationParameters;
 import graphql.execution.instrumentation.parameters.InstrumentationExecutionParameters;
-import graphql.language.OperationDefinition;
 import graphql.language.OperationDefinition.Operation;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.exception.RollbackException;
@@ -65,10 +64,10 @@ import static graphql.execution.instrumentation.SimpleInstrumentationContext.whe
 @RequiredArgsConstructor
 public class EvitaSessionManagingInstrumentation extends SimplePerformantInstrumentation {
 
-    @Nonnull
-    private final Evita evita;
-    @Nonnull
-    private final String catalogName;
+	@Nonnull
+	private final Evita evita;
+	@Nonnull
+	private final String catalogName;
 
 	@Override
 	@Nonnull
@@ -83,31 +82,34 @@ public class EvitaSessionManagingInstrumentation extends SimplePerformantInstrum
 		});
 	}
 
-    @Override
-    @Nullable
-    public InstrumentationContext<ExecutionResult> beginExecuteOperation(InstrumentationExecuteOperationParameters parameters,
-                                                                         InstrumentationState state) {
-        final ExecutionContext executionContext = parameters.getExecutionContext();
-        final Operation operation = executionContext.getOperationDefinition().getOperation();
+	@Override
+	@Nullable
+	public InstrumentationContext<ExecutionResult> beginExecuteOperation(
+		InstrumentationExecuteOperationParameters parameters, InstrumentationState state
+	) {
+		final ExecutionContext executionContext = parameters.getExecutionContext();
+		final Operation operation = executionContext.getOperationDefinition().getOperation();
 
-        final EvitaSessionContract evitaSession;
-        if (operation == OperationDefinition.Operation.QUERY || operation == OperationDefinition.Operation.SUBSCRIPTION) {
-            evitaSession = this.evita.createReadOnlySession(this.catalogName);
-        } else if (operation == OperationDefinition.Operation.MUTATION) {
-            evitaSession = this.evita.createReadWriteSession(this.catalogName);
-        } else {
-            throw new GraphQLInternalError("Operation `" + operation + "` is currently not supported by evitaDB GraphQL API.");
-        }
-        executionContext.getGraphQLContext().put(GraphQLContextKey.EVITA_SESSION, evitaSession);
+		final EvitaSessionContract evitaSession;
+		if (operation == Operation.QUERY || operation == Operation.SUBSCRIPTION) {
+			evitaSession = this.evita.createReadOnlySession(this.catalogName);
+		} else if (operation == Operation.MUTATION) {
+			evitaSession = this.evita.createReadWriteSession(this.catalogName);
+		} else {
+			throw new GraphQLInternalError(
+				"Operation `" + operation + "` is currently not supported by evitaDB GraphQL API."
+			);
+		}
+		executionContext.getGraphQLContext().put(GraphQLContextKey.EVITA_SESSION, evitaSession);
 
-        return noOp();
-    }
+		return noOp();
+	}
 
-    @Nonnull
-    @Override
-    public CompletableFuture<ExecutionResult> instrumentExecutionResult(ExecutionResult executionResult,
-                                                                        InstrumentationExecutionParameters parameters,
-                                                                        InstrumentationState state) {
+	@Nonnull
+	@Override
+	public CompletableFuture<ExecutionResult> instrumentExecutionResult(
+		ExecutionResult executionResult, InstrumentationExecutionParameters parameters, InstrumentationState state
+	) {
 		final GraphQLContext context = parameters.getGraphQLContext();
 		if (!executionResult.getErrors().isEmpty()) {
 			rollBackAndCloseSession(context);
@@ -117,7 +119,7 @@ public class EvitaSessionManagingInstrumentation extends SimplePerformantInstrum
 				try {
 					evitaSession.close();
 				} catch (RuntimeException ex) {
-					// the client got no error, so it must learn that its changes were not stored, and the reason for it
+					// Expose the validation reason so the HTTP handler can report it as a 400 response.
 					throw ex.getCause() instanceof EvitaInvalidUsageException reason ? reason : ex;
 				} finally {
 					context.delete(GraphQLContextKey.EVITA_SESSION);
@@ -130,7 +132,8 @@ public class EvitaSessionManagingInstrumentation extends SimplePerformantInstrum
 
 	/**
 	 * Closes the session of a failed request without storing its changes. The client gets the error the request ended
-	 * with, so a failure of the close is only logged.
+	 * with, so a failure of the close is only logged. Removing the session in `finally` makes a subsequent
+	 * cleanup by the other execution hook a no-op.
 	 *
 	 * @param context context of the request, it holds no session when the request failed before its operation started
 	 */
