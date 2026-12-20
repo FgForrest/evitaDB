@@ -36,6 +36,8 @@ import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaEditor.CatalogSchemaBuilder;
 import io.evitadb.api.requestResponse.schema.EntityAttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
+import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
+import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract.AttributeInheritanceBehavior;
 import io.evitadb.api.requestResponse.schema.builder.InternalCatalogSchemaBuilder;
 import io.evitadb.api.requestResponse.schema.builder.InternalSchemaBuilderHelper.MutationCombinationResult;
@@ -53,17 +55,22 @@ import io.evitadb.api.requestResponse.schema.mutation.attribute.SetAttributeSche
 import io.evitadb.api.requestResponse.schema.mutation.engine.ModifyCatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReferenceSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReflectedReferenceSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSchemaDescriptionMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSchemaRelatedEntityGroupMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSchemaRelatedEntityMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.SetReferenceSchemaBucketedMutation;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.NamingConvention;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.util.Collection;
 import java.util.EnumSet;
 import java.util.List;
@@ -399,6 +406,69 @@ class ModifyEntitySchemaMutationTest {
 					new EntitySchemaConflictKey("gamma")
 				),
 				keys
+			);
+		}
+
+		@Test
+		@DisplayName("A histogram on an existing reference depends on its managed target and group")
+		void shouldCollectTargetAndGroupWhenChangingHistogram() {
+			final ReferenceSchemaContract reference = Mockito.mock(ReferenceSchemaContract.class);
+			Mockito.when(reference.isReferencedEntityTypeManaged()).thenReturn(true);
+			Mockito.when(reference.getReferencedEntityType()).thenReturn("beta");
+			Mockito.when(reference.isReferencedGroupTypeManaged()).thenReturn(true);
+			Mockito.when(reference.getReferencedGroupType()).thenReturn("gamma");
+			assertManagedDependencies(
+				new ModifyEntitySchemaMutation("alpha", new SetReferenceSchemaBucketedMutation("first", null)),
+				reference, null
+			);
+		}
+
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("A reflection depends on its managed group before and after binding")
+		void shouldCollectGroupWhenChangingReflection(boolean bound) {
+			final ReflectedReferenceSchemaContract reflection = Mockito.mock(ReflectedReferenceSchemaContract.class);
+			Mockito.when(reflection.isReferencedEntityTypeManaged()).thenReturn(true);
+			Mockito.when(reflection.getReferencedEntityType()).thenReturn("beta");
+			Mockito.when(reflection.getReflectedReferenceName()).thenReturn("middle");
+			Mockito.when(reflection.isReflectedReferenceAvailable()).thenReturn(bound);
+			final ReferenceSchemaContract source = Mockito.mock(ReferenceSchemaContract.class);
+			final ReferenceSchemaContract groupOwner = bound ? reflection : source;
+			Mockito.when(groupOwner.isReferencedGroupTypeManaged()).thenReturn(true);
+			Mockito.when(groupOwner.getReferencedGroupType()).thenReturn("gamma");
+			assertManagedDependencies(
+				new ModifyEntitySchemaMutation("alpha", new ModifyReferenceSchemaDescriptionMutation("first", "new")),
+				reflection, source
+			);
+		}
+
+		/**
+		 * Checks the exact schema dependencies of a change to an existing reference.
+		 *
+		 * @param mutation change to the reference
+		 * @param reference current declaration on the edited collection
+		 * @param source original reference on the other collection, or null for a regular reference
+		 */
+		private static void assertManagedDependencies(
+			@Nonnull ModifyEntitySchemaMutation mutation,
+			@Nonnull ReferenceSchemaContract reference,
+			@Nullable ReferenceSchemaContract source
+		) {
+			final EntitySchemaContract owner = Mockito.mock(EntitySchemaContract.class);
+			final EntitySchemaContract target = Mockito.mock(EntitySchemaContract.class);
+			Mockito.when(owner.getReference("first")).thenReturn(of(reference));
+			Mockito.when(target.getReference("middle")).thenReturn(Optional.ofNullable(source));
+			final ConflictGenerationContext context = new ConflictGenerationContext(
+				new ConflictResolution(ConflictPolicy.NONE), Mockito.mock(CatalogSchemaContract.class),
+				type -> switch (type) {
+					case "alpha" -> owner;
+					case "beta" -> target;
+					default -> null;
+				}
+			);
+			assertEquals(
+				List.of(new EntitySchemaConflictKey("beta"), new EntitySchemaConflictKey("gamma")),
+				mutation.collectConflictKeys(context).filter(EntitySchemaConflictKey.class::isInstance).toList()
 			);
 		}
 
