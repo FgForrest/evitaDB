@@ -117,6 +117,15 @@ class NumberUtilsTest {
 			assertThrows(ArithmeticException.class, () -> NumberUtils.convertToLong(Math.nextDown(-0x1p63)));
 			assertEquals(Long.MIN_VALUE, NumberUtils.convertToLong(-0x1p63));
 			assertEquals(Long.MAX_VALUE - 1023, NumberUtils.convertToLong(Math.nextDown(0x1p63)));
+		}
+
+		/** The int conversion requires callers to opt in to decimal input explicitly. */
+		@Test
+		@DisplayName("Should preserve the floating-point input policy of each integral conversion")
+		void shouldKeepIntConversionStrictForWholeFloatingPointValues() {
+			assertThrows(ArithmeticException.class, () -> NumberUtils.convertToInt(5.0d));
+			assertThrows(ArithmeticException.class, () -> NumberUtils.convertToInt(5.0f));
+			assertEquals(5, NumberUtils.convertToInt(BigDecimal.valueOf(5.0d)));
 			assertEquals(5L, NumberUtils.convertToLong(5.0d));
 			assertEquals((short) 5, NumberUtils.convertToShort(5.0f));
 			assertEquals((byte) 5, NumberUtils.convertToByte(5.0d));
