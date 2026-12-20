@@ -69,6 +69,7 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.IntFunction;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -119,6 +120,11 @@ abstract class AbstractEntityProxyState implements
 	 * Cache for the already generated proxies so that the same method call returns the same instance.
 	 */
 	@Nonnull protected transient Map<ProxyInstanceCacheKey, ProxyWithUpsertCallback> generatedProxyObjects;
+	/**
+	 * Whether {@link #generatedProxyObjects} may contain a draft of a referenced entity. An entity can have thousands
+	 * of links, so adding a link must not search all generated proxies for drafts that most editors never create.
+	 */
+	private transient boolean referenceTargetsDrafted;
 	/**
 	 * The local data store that is used to store the data that are not part of the sealed entity.
 	 */
@@ -413,20 +419,22 @@ abstract class AbstractEntityProxyState implements
 		@Nonnull Class<T> expectedType,
 		@Nonnull Consumer<EntityReferenceContract> callback
 	) throws EntityClassInvalidException {
+		final PendingParentCacheKey pendingKey = PendingParentCacheKey.INSTANCE;
 		final Supplier<ProxyWithUpsertCallback> instanceSupplier = () -> new ProxyWithUpsertCallback(
 			ProxycianFactory.createEntityProxy(
-				expectedType, this.recipes, this.collectedRecipes,
-				new InitialEntityBuilder(entitySchema),
-				this.referencedEntitySchemas,
-				getReflectionLookup(),
-				state -> state.onFirstUpsert(callback)
-			),
-			true
+				expectedType, this.recipes, this.collectedRecipes, new InitialEntityBuilder(entitySchema),
+				this.referencedEntitySchemas, getReflectionLookup()
+			), true
 		);
-		return this.generatedProxyObjects.computeIfAbsent(
-			           new ParentProxyCacheKey(Integer.MIN_VALUE),
-			           key -> instanceSupplier.get()
-		           ).proxy(expectedType, instanceSupplier);
+		final ProxyWithUpsertCallback pending = this.generatedProxyObjects.get(pendingKey);
+		final ProxyWithUpsertCallback holder = pending == null ? instanceSupplier.get() : pending;
+		final T proxy = holder.proxy(expectedType, instanceSupplier);
+		if (pending == null) {
+			discardPendingParent(null);
+			registerPendingDraft(pendingKey, () -> pendingKey, holder, (SealedEntityProxy) proxy, callback,
+				key -> new ParentProxyCacheKey(key));
+		}
+		return proxy;
 	}
 
 	/**
@@ -538,21 +546,42 @@ abstract class AbstractEntityProxyState implements
 			discardPendingReferenceTargets(referenceName, key -> true);
 		}
 		if (registered == null) {
-			this.generatedProxyObjects.put(cacheKey, holder);
-			final SealedEntityProxyState proxyState =
-				(SealedEntityProxyState) ((ProxyStateAccessor) proxy).getProxyState();
-			proxyState.onFirstUpsert(entityReference -> {
-				final ProxyInstanceCacheKey pendingKey = target ? cacheKey : pendingReferenceGroupKey();
-				if (this.generatedProxyObjects.get(pendingKey) == holder) {
-					callback.accept(entityReference);
-					this.generatedProxyObjects.remove(pendingKey);
-					this.generatedProxyObjects.put(new ReferencedEntityProxyCacheKey(
-						referenceName, entityReference.getPrimaryKeyOrThrowException(), type
-					), holder);
-				}
-			});
+			registerPendingDraft(
+				cacheKey, () -> target ? cacheKey : pendingReferenceGroupKey(), holder, (SealedEntityProxy) proxy,
+				callback, key -> new ReferencedEntityProxyCacheKey(referenceName, key, type)
+			);
 		}
 		return proxy;
+	}
+
+	/**
+	 * Publishes a draft's link only while its owner still holds the same registration.
+	 *
+	 * @param cacheKey the initial registration key
+	 * @param currentKey locates the registration after a link key is assigned
+	 * @param holder the registered draft
+	 * @param proxy the draft editor
+	 * @param callback links the stored draft to its owner
+	 * @param storedKey computes the cache key for the stored entity
+	 */
+	private void registerPendingDraft(
+		@Nonnull ProxyInstanceCacheKey cacheKey, @Nonnull Supplier<ProxyInstanceCacheKey> currentKey,
+		@Nonnull ProxyWithUpsertCallback holder, @Nonnull SealedEntityProxy proxy,
+		@Nonnull Consumer<EntityReferenceContract> callback,
+		@Nonnull IntFunction<ProxyInstanceCacheKey> storedKey
+	) {
+		this.generatedProxyObjects.put(cacheKey, holder);
+		this.referenceTargetsDrafted |= cacheKey instanceof PendingReferenceTargetCacheKey;
+		final SealedEntityProxyState state = (SealedEntityProxyState) ((ProxyStateAccessor) proxy).getProxyState();
+		state.onFirstUpsert(entityReference -> {
+			final ProxyInstanceCacheKey key = currentKey.get();
+			if (this.generatedProxyObjects.remove(key, holder)) {
+				callback.accept(entityReference);
+				this.generatedProxyObjects.put(
+					storedKey.apply(entityReference.getPrimaryKeyOrThrowException()), holder
+				);
+			}
+		});
 	}
 
 	/**
@@ -717,6 +746,7 @@ abstract class AbstractEntityProxyState implements
 		@Nonnull ReferencedObjectType type,
 		@Nonnull Object proxy
 	) {
+		SealedEntityProxyState.lockPrimaryKey(proxy);
 		this.generatedProxyObjects.put(
 			new ReferencedEntityProxyCacheKey(referenceName, referencedPrimaryKey, type),
 			new ProxyWithUpsertCallback(proxy)
@@ -734,6 +764,7 @@ abstract class AbstractEntityProxyState implements
 		int primaryKey,
 		@Nonnull Object proxy
 	) {
+		SealedEntityProxyState.lockPrimaryKey(proxy);
 		this.generatedProxyObjects.put(
 			new ParentProxyCacheKey(primaryKey),
 			new ProxyWithUpsertCallback(proxy)
@@ -803,11 +834,64 @@ abstract class AbstractEntityProxyState implements
 	public void discardPendingReferenceTargets(
 		@Nonnull String referenceName, @Nonnull Predicate<Integer> discard
 	) {
-		this.generatedProxyObjects.entrySet().removeIf(
+		if (!this.referenceTargetsDrafted) {
+			return;
+		}
+		discardPendingDrafts(
 			entry -> entry.getKey() instanceof PendingReferenceTargetCacheKey target &&
 				target.referenceName().equals(referenceName) &&
 				discard.test(((SealedEntityProxy) entry.getValue().proxies.get(0)).entity().getPrimaryKey())
 		);
+	}
+
+	/** Cancels the draft of the reference's group. */
+	public void discardPendingReferenceGroup() {
+		this.generatedProxyObjects.remove(pendingReferenceGroupKey());
+	}
+
+	/**
+	 * Detaches unstored parents superseded by the child's choice.
+	 *
+	 * @param retainedKey the chosen key, or null when clearing the parent
+	 */
+	public void discardPendingParent(@Nullable Integer retainedKey) {
+		discardPendingDrafts(entry -> entry.getKey() == PendingParentCacheKey.INSTANCE ||
+			entry.getKey() instanceof ParentProxyCacheKey parent &&
+				!Integer.valueOf(parent.entityPrimaryKey()).equals(retainedKey) &&
+				entry.getValue().proxies.get(0) instanceof SealedEntityProxy proxy &&
+				proxy.entity() instanceof InitialEntityBuilder);
+	}
+
+	/**
+	 * Locks staged targets whose keys have been captured by reference rows.
+	 *
+	 * @param referenceName the owner's reference name
+	 * @param selected matches the newly linked keys
+	 */
+	public void lockPendingReferenceTargets(@Nonnull String referenceName, @Nonnull Predicate<Integer> selected) {
+		if (!this.referenceTargetsDrafted) {
+			return;
+		}
+		this.generatedProxyObjects.forEach((key, holder) -> {
+			if (key instanceof PendingReferenceTargetCacheKey pending &&
+				pending.referenceName().equals(referenceName)) {
+				final SealedEntityProxy proxy = (SealedEntityProxy) holder.proxies.get(0);
+				if (selected.test(proxy.getPrimaryKey())) {
+					SealedEntityProxyState.lockPrimaryKey(proxy);
+				}
+			}
+		});
+	}
+
+	/**
+	 * Removes draft registrations, which also disables their first-upsert callbacks.
+	 *
+	 * @param selection selects registrations to cancel
+	 */
+	private void discardPendingDrafts(
+		@Nonnull Predicate<Map.Entry<ProxyInstanceCacheKey, ProxyWithUpsertCallback>> selection
+	) {
+		this.generatedProxyObjects.entrySet().removeIf(selection);
 	}
 
 	/**
@@ -853,6 +937,7 @@ abstract class AbstractEntityProxyState implements
 		return this.generatedProxyObjects.entrySet().stream()
 			.filter(
 				it -> it.getKey() instanceof ParentProxyCacheKey ||
+					it.getKey() == PendingParentCacheKey.INSTANCE ||
 					it.getKey() instanceof ReferencedEntityProxyCacheKey ||
 					it.getKey() instanceof PendingReferenceTargetCacheKey ||
 					it.getKey() instanceof PendingReferenceGroupCacheKey
@@ -895,6 +980,12 @@ abstract class AbstractEntityProxyState implements
 	 */
 	void registerReferencedInstancesObjects(@Nonnull Map<ProxyInstanceCacheKey, ProxyWithUpsertCallback> generatedProxyObjects) {
 		this.generatedProxyObjects.putAll(generatedProxyObjects);
+		for (ProxyInstanceCacheKey key : generatedProxyObjects.keySet()) {
+			if (key instanceof PendingReferenceTargetCacheKey) {
+				this.referenceTargetsDrafted = true;
+				break;
+			}
+		}
 	}
 
 	/**
@@ -960,6 +1051,11 @@ abstract class AbstractEntityProxyState implements
 		private PendingReferenceGroupCacheKey(@Nonnull ReferenceKey referenceKey) {
 			this(new ReferenceProxyCacheKey(referenceKey));
 		}
+	}
+
+	/** Identifies a generated parent before it has a primary key. */
+	private enum PendingParentCacheKey implements ProxyInstanceCacheKey {
+		INSTANCE
 	}
 
 	/**

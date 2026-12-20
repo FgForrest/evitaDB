@@ -39,6 +39,7 @@ import io.evitadb.api.requestResponse.data.Droppable;
 import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
+import io.evitadb.api.requestResponse.data.ReferenceContract.GroupEntityReference;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.annotation.AttributeRef;
 import io.evitadb.api.requestResponse.data.annotation.CreateWhenMissing;
@@ -684,16 +685,23 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 						).orElse(null);
 					} else {
 						final ReferenceContract theReference = firstReference.get();
+						final boolean group = referencedObjectType == ReferencedObjectType.GROUP;
+						final int key;
+						if (group) {
+							final Optional<GroupEntityReference> membership = theReference.getGroup();
+							if (membership.isEmpty()) {
+								return null;
+							}
+							key = membership.get().getPrimaryKey();
+						} else {
+							key = theReference.getReferencedPrimaryKey();
+						}
 						final Optional<?> referencedInstance = theState.getReferencedEntityObjectIfPresent(
-							referenceName, theReference.getReferencedPrimaryKey(), itemType, referencedObjectType
+							referenceName, key, itemType, referencedObjectType
 						);
 						if (referencedInstance.isPresent()) {
 							return referencedInstance.get();
 						} else {
-							final boolean group = referencedObjectType == ReferencedObjectType.GROUP;
-							if (group && theReference.getGroup().isEmpty()) {
-								return null;
-							}
 							final SealedEntity body = (theReference instanceof ReferenceDecorator decorator ?
 								entityExtractor.apply(decorator) : Optional.<SealedEntity>empty())
 								.orElseThrow(() -> group ?

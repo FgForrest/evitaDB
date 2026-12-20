@@ -51,6 +51,7 @@ import io.evitadb.api.requestResponse.data.structure.References;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
@@ -89,6 +90,8 @@ public class SealedEntityProxyState
 	 * it may contain newly assigned {@link EntityContract#getPrimaryKey()} that is not available in the wrapped entity.
 	 */
 	@Nullable private EntityReferenceContract entityReference;
+	/** A link has already captured this editor's primary key. */
+	private boolean primaryKeyLocked;
 	/** Links a newly stored entity to the editor that created it. */
 	@Nullable private transient Consumer<EntityReferenceContract> firstUpsertCallback;
 
@@ -122,12 +125,18 @@ public class SealedEntityProxyState
 	}
 
 	/**
-	 * Sets the key of a new entity or checks the key of a stored entity.
+	 * Sets the key of an unlinked draft or checks that a linked or stored entity keeps its key.
 	 *
 	 * @param primaryKey the key requested by the caller
 	 */
 	public void setPrimaryKey(int primaryKey) {
 		if (this.entityReference == null && this.entity instanceof InitialEntityBuilder initial) {
+			final Integer current = initial.getPrimaryKey();
+			Assert.isTrue(
+				!this.primaryKeyLocked || Integer.valueOf(primaryKey).equals(current),
+				() -> "Cannot change the primary key of linked entity `" + getType() + "` with key `" + current +
+					"`. Set the primary key before linking the entity."
+			);
 			initial.setPrimaryKey(primaryKey);
 			this.entityBuilder = initial;
 		} else {
@@ -135,6 +144,18 @@ public class SealedEntityProxyState
 				Integer.valueOf(primaryKey).equals(getPrimaryKey()),
 				"Cannot change the primary key of an existing entity!"
 			);
+		}
+	}
+
+	/**
+	 * Protects the key captured by a link when the supplied object is an entity editor.
+	 *
+	 * @param entity the entity supplied to the link setter
+	 */
+	public static void lockPrimaryKey(@Nonnull Object entity) {
+		if (entity instanceof ProxyStateAccessor accessor &&
+			accessor.getProxyState() instanceof SealedEntityProxyState state) {
+			state.primaryKeyLocked = true;
 		}
 	}
 
@@ -162,10 +183,7 @@ public class SealedEntityProxyState
 	@Nonnull
 	@Override
 	public Optional<EntityBuilderWithCallback> getEntityBuilderWithCallback(@Nonnull Propagation propagation) {
-		if (this.writeOutcome != null) {
-			this.writeOutcome.checkReusable();
-		}
-		propagateReferenceMutations(propagation);
+		propagateReferenceMutationsForUpsert(propagation);
 		return Optional
 			.ofNullable(this.entityBuilder)
 			.map(
@@ -488,6 +506,8 @@ public class SealedEntityProxyState
 
 	/**
 	 * Method propagates all mutations in reference proxies to the {@link #entityBuilder()}.
+	 *
+	 * @param propagation selects the proxies of each reference
 	 */
 	public void propagateReferenceMutations(@Nonnull Propagation propagation) {
 		final InternalEntityBuilder theEntityBuilder = entityBuilder();
@@ -503,6 +523,28 @@ public class SealedEntityProxyState
 				        .map(Optional::get)
 			)
 			.forEach(refBuilder -> theEntityBuilder.addOrReplaceReferenceMutations(refBuilder, false));
+	}
+
+	/**
+	 * Propagates the mutations in reference proxies to the {@link #entityBuilder()} before it is written. An entity is
+	 * refused when its own last write, or the last write of one of its references, was not committed, because the
+	 * changes of that write would be missing in the new one.
+	 *
+	 * @param propagation selects the proxies of each reference
+	 * @throws EvitaInvalidUsageException when one of the writes did not commit
+	 */
+	public void propagateReferenceMutationsForUpsert(@Nonnull Propagation propagation) {
+		if (this.writeOutcome != null) {
+			this.writeOutcome.checkReusable();
+		}
+		// a reference may be edited through more contracts, and a shallow propagation merges only the first one
+		this.generatedProxyObjects
+			.entrySet()
+			.stream()
+			.filter(it -> it.getKey() instanceof ReferenceProxyCacheKey)
+			.flatMap(it -> it.getValue().getSealedEntityReferenceProxies(Propagation.DEEP))
+			.forEach(SealedEntityReferenceProxy::getReferenceBuilderForUpsert);
+		propagateReferenceMutations(propagation);
 	}
 
 	@Override

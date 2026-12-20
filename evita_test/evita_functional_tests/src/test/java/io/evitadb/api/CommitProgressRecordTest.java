@@ -29,23 +29,37 @@ import io.evitadb.test.EvitaTestSupport;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Deque;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Tag;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -60,6 +74,7 @@ import static io.evitadb.test.TestTags.QUERY;
  * - Exception propagation across chained stages
  * - Defensive handling of a throwing `terminationSequence` callback
  * - Idempotency of completion methods
+ * - Termination when a caller has completed a stage itself, or when success and failure arrive together
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025
  */
@@ -84,6 +99,161 @@ class CommitProgressRecordTest implements EvitaTestSupport {
 			while (!this.pending.isEmpty()) {
 				this.pending.removeFirst().run();
 			}
+		}
+	}
+
+	/**
+	 * Versions and failure the pipeline reports in these tests.
+	 */
+	private static final CommitVersions VERSIONS = new CommitVersions(5L, 2);
+	private static final IllegalStateException FAILURE = new IllegalStateException("The commit failed.");
+	/**
+	 * Versions the caller completes a stage with.
+	 */
+	private static final CommitVersions CALLER_VERSIONS = new CommitVersions(99L, 99);
+	private static final long AWAIT_TIMEOUT_SECONDS = 30;
+
+	/**
+	 * What a caller can do with the future of a stage it has received.
+	 */
+	private enum CallerAction {
+		OR_TIMEOUT {
+			@Override
+			void apply(@Nonnull CompletableFuture<CommitVersions> stage) {
+				assertThrows(CompletionException.class, () -> stage.orTimeout(1, TimeUnit.MILLISECONDS).join());
+			}
+
+			@Override
+			void assertResultKept(@Nonnull CompletableFuture<CommitVersions> stage) {
+				final CompletionException failure = assertThrows(CompletionException.class, stage::join);
+				assertInstanceOf(TimeoutException.class, failure.getCause());
+			}
+		},
+		COMPLETE {
+			@Override
+			void apply(@Nonnull CompletableFuture<CommitVersions> stage) {
+				assertTrue(stage.complete(CALLER_VERSIONS));
+			}
+
+			@Override
+			void assertResultKept(@Nonnull CompletableFuture<CommitVersions> stage) {
+				assertSame(CALLER_VERSIONS, stage.join());
+			}
+		},
+		CANCEL {
+			@Override
+			void apply(@Nonnull CompletableFuture<CommitVersions> stage) {
+				assertTrue(stage.cancel(false));
+			}
+
+			@Override
+			void assertResultKept(@Nonnull CompletableFuture<CommitVersions> stage) {
+				assertThrows(CancellationException.class, stage::join);
+			}
+		};
+
+		/**
+		 * Completes the stage on behalf of the caller.
+		 *
+		 * @param stage the stage received from the record
+		 */
+		abstract void apply(@Nonnull CompletableFuture<CommitVersions> stage);
+
+		/**
+		 * Verifies that the stage still has the result the caller gave it.
+		 *
+		 * @param stage the stage the caller has completed
+		 */
+		abstract void assertResultKept(@Nonnull CompletableFuture<CommitVersions> stage);
+	}
+
+	/**
+	 * How the pipeline reports the outcome of the commit to the record.
+	 */
+	private enum PipelineOutcome {
+		ALL_STAGES_AT_ONCE(true) {
+			@Override
+			void report(@Nonnull CommitProgressRecord record) {
+				record.complete(VERSIONS);
+			}
+		},
+		STAGE_BY_STAGE(true) {
+			@Override
+			void report(@Nonnull CommitProgressRecord record) {
+				for (final CommitBehavior stage : CommitBehavior.values()) {
+					record.complete(stage, VERSIONS);
+				}
+			}
+		},
+		STAGE_BY_STAGE_IN_EXECUTOR(true) {
+			@Override
+			void report(@Nonnull CommitProgressRecord record) {
+				for (final CommitBehavior stage : CommitBehavior.values()) {
+					record.complete(stage, VERSIONS, Runnable::run);
+				}
+			}
+		},
+		FAILURE_OF_ALL_STAGES(false) {
+			@Override
+			void report(@Nonnull CommitProgressRecord record) {
+				record.completeExceptionally(FAILURE);
+			}
+		};
+
+		private final boolean success;
+
+		PipelineOutcome(boolean success) {
+			this.success = success;
+		}
+
+		/**
+		 * Reports the outcome the way the pipeline does.
+		 *
+		 * @param record the record of the finished commit
+		 */
+		abstract void report(@Nonnull CommitProgressRecord record);
+
+		/**
+		 * Verifies that the stage ended with this outcome.
+		 *
+		 * @param stage the stage to verify
+		 */
+		void assertReportedBy(@Nonnull CompletableFuture<CommitVersions> stage) {
+			assertTrue(stage.isDone(), "The stage must not stay pending.");
+			if (this.success) {
+				assertSame(VERSIONS, stage.join());
+			} else {
+				assertSame(FAILURE, assertThrows(CompletionException.class, stage::join).getCause());
+			}
+		}
+	}
+
+	/**
+	 * Records the calls of the termination callback.
+	 */
+	private static final class RecordedTermination implements BiConsumer<CommitVersions, Throwable> {
+		private final List<PipelineOutcome> outcomes = new CopyOnWriteArrayList<>();
+
+		@Override
+		public void accept(@Nullable CommitVersions versions, @Nullable Throwable failure) {
+			if (versions == null) {
+				assertSame(FAILURE, failure);
+				this.outcomes.add(PipelineOutcome.FAILURE_OF_ALL_STAGES);
+			} else {
+				assertSame(VERSIONS, versions);
+				assertNull(failure);
+				this.outcomes.add(PipelineOutcome.ALL_STAGES_AT_ONCE);
+			}
+		}
+
+		/**
+		 * Verifies that the callback was called once, with the outcome the pipeline reported.
+		 *
+		 * @param outcome the reported outcome
+		 */
+		void assertCalledOnceWith(@Nonnull PipelineOutcome outcome) {
+			assertEquals(1, this.outcomes.size(), "calls of the termination");
+			assertEquals(outcome.success, this.outcomes.get(0).success, "The termination received another outcome.");
 		}
 	}
 
@@ -309,6 +479,27 @@ class CommitProgressRecordTest implements EvitaTestSupport {
 			);
 		}
 
+		/** A failing dependent stage must not interrupt the ordered completion of later stages. */
+		@Test
+		@DisplayName("Should complete all stages when a listener and the termination callback throw")
+		void shouldCompleteAllStagesWhenListenerAndTerminationThrow() {
+			final CommitProgressRecord record = new CommitProgressRecord((versions, failure) -> {
+				throw FAILURE;
+			});
+			record.setTerminationStage(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE);
+			final CompletableFuture<Void> listener = record.onConflictResolved().thenRun(() -> {
+				throw new IllegalStateException("Listener failed");
+			}).toCompletableFuture();
+
+			record.complete(VERSIONS);
+
+			assertTrue(listener.isCompletedExceptionally());
+			assertTrue(record.isCompletedSuccessfully());
+			assertSame(VERSIONS, record.onConflictResolved().toCompletableFuture().getNow(null));
+			assertSame(VERSIONS, record.onWalAppended().toCompletableFuture().getNow(null));
+			assertSame(VERSIONS, record.onChangesVisible().toCompletableFuture().getNow(null));
+		}
+
 		/**
 		 * Ensures that `completeExceptionally` similarly survives a throwing callback and
 		 * still propagates the exception to every pending stage.
@@ -330,6 +521,239 @@ class CommitProgressRecordTest implements EvitaTestSupport {
 			assertTrue(record.onChangesVisible().toCompletableFuture().isCompletedExceptionally());
 			assertFalse(record.isCompletedSuccessfully());
 			assertTrue(record.isCompletedExceptionally());
+		}
+
+		/**
+		 * Combines every stage with everything the caller can do with it and every way the pipeline reports.
+		 *
+		 * @return the stage, the action of the caller and the outcome reported by the pipeline
+		 */
+		@Nonnull
+		static Stream<Arguments> stagesCompletedByCaller() {
+			return Arrays.stream(CommitBehavior.values()).flatMap(
+				stage -> Arrays.stream(CallerAction.values()).flatMap(
+					action -> Arrays.stream(PipelineOutcome.values()).map(
+						outcome -> Arguments.of(stage, action, outcome)
+					)
+				)
+			);
+		}
+
+		/**
+		 * A caller owns the future it received and may complete it, for example when it stops waiting. The session
+		 * still has to be terminated, and the result of the caller must not spread to the other stages.
+		 *
+		 * @param stage   the stage the termination is bound to, completed by the caller first
+		 * @param action  what the caller does with the stage
+		 * @param outcome how the commit ends afterwards
+		 */
+		@ParameterizedTest(name = "{0}, {1}, {2}")
+		@MethodSource("stagesCompletedByCaller")
+		@DisplayName("Should terminate once when the caller has completed the termination stage itself")
+		void shouldTerminateOnceWhenCallerCompletedTerminationStage(
+			@Nonnull CommitBehavior stage, @Nonnull CallerAction action, @Nonnull PipelineOutcome outcome
+		) {
+			final RecordedTermination termination = new RecordedTermination();
+			final CommitProgressRecord record = new CommitProgressRecord(termination);
+			record.setTerminationStage(stage);
+			final CompletableFuture<CommitVersions> callerStage = record.on(stage).toCompletableFuture();
+
+			action.apply(callerStage);
+			assertTrue(termination.outcomes.isEmpty(), "The commit has not finished yet.");
+			outcome.report(record);
+			outcome.report(record);
+
+			termination.assertCalledOnceWith(outcome);
+			action.assertResultKept(callerStage);
+			for (final CommitBehavior other : CommitBehavior.values()) {
+				if (other != stage) {
+					outcome.assertReportedBy(record.on(other).toCompletableFuture());
+				}
+			}
+		}
+
+		/**
+		 * Completing all the stages makes the record look finished although the commit still runs.
+		 *
+		 * @param outcome how the commit ends afterwards
+		 */
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(PipelineOutcome.class)
+		@DisplayName("Should terminate once when the caller has completed all the stages itself")
+		void shouldTerminateOnceWhenCallerCompletedAllStages(@Nonnull PipelineOutcome outcome) {
+			final RecordedTermination termination = new RecordedTermination();
+			final CommitProgressRecord record = new CommitProgressRecord(termination);
+			for (final CommitBehavior stage : CommitBehavior.values()) {
+				CallerAction.COMPLETE.apply(record.on(stage).toCompletableFuture());
+			}
+
+			outcome.report(record);
+
+			termination.assertCalledOnceWith(outcome);
+			for (final CommitBehavior stage : CommitBehavior.values()) {
+				CallerAction.COMPLETE.assertResultKept(record.on(stage).toCompletableFuture());
+			}
+		}
+
+		/**
+		 * The session is terminated before the executor gets to the stage. When the executor never does, the failure
+		 * still has to reach the waiting client, but without a second termination.
+		 */
+		@Test
+		@DisplayName("Should fail a stage waiting for the executor without terminating again")
+		void shouldFailStageWaitingForExecutorWithoutTerminatingAgain() {
+			final DeferredExecutor executor = new DeferredExecutor();
+			final RecordedTermination termination = new RecordedTermination();
+			final CommitProgressRecord record = new CommitProgressRecord(termination);
+
+			record.complete(CommitBehavior.WAIT_FOR_CHANGES_VISIBLE, VERSIONS, executor);
+			record.completeExceptionally(FAILURE);
+			executor.runAll();
+
+			termination.assertCalledOnceWith(PipelineOutcome.ALL_STAGES_AT_ONCE);
+			for (final CommitBehavior stage : CommitBehavior.values()) {
+				PipelineOutcome.FAILURE_OF_ALL_STAGES.assertReportedBy(record.on(stage).toCompletableFuture());
+			}
+		}
+
+		/**
+		 * Combines the termination stages with the two orders in which success and failure can meet.
+		 *
+		 * @return the termination stage, the outcome that arrives first and the one that arrives during termination
+		 */
+		@Nonnull
+		static Stream<Arguments> outcomesThatMeet() {
+			return Arrays.stream(CommitBehavior.values()).flatMap(
+				stage -> Stream.of(
+					Arguments.of(stage, PipelineOutcome.ALL_STAGES_AT_ONCE, PipelineOutcome.FAILURE_OF_ALL_STAGES),
+					Arguments.of(stage, PipelineOutcome.FAILURE_OF_ALL_STAGES, PipelineOutcome.ALL_STAGES_AT_ONCE)
+				)
+			);
+		}
+
+		/**
+		 * The second thread brings the opposite outcome while the first one still terminates the session. It must
+		 * neither terminate again, nor announce the stage before the termination has finished, nor wait for it: the
+		 * termination may need something that this thread holds.
+		 *
+		 * @param stage  the stage the termination is bound to
+		 * @param first  the outcome that starts the termination
+		 * @param second the outcome that arrives while the termination runs
+		 */
+		@ParameterizedTest(name = "{0}, {1}, {2}")
+		@MethodSource("outcomesThatMeet")
+		@DisplayName("Should keep the first outcome when the opposite one arrives during the termination")
+		void shouldKeepFirstOutcomeWhenOppositeArrivesDuringTermination(
+			@Nonnull CommitBehavior stage, @Nonnull PipelineOutcome first, @Nonnull PipelineOutcome second
+		) throws Exception {
+			final RecordedTermination termination = new RecordedTermination();
+			final CountDownLatch terminationEntered = new CountDownLatch(1);
+			final CountDownLatch terminationReleased = new CountDownLatch(1);
+			final List<String> worklog = new CopyOnWriteArrayList<>();
+			final CommitProgressRecord record = new CommitProgressRecord((versions, failure) -> {
+				termination.accept(versions, failure);
+				// a second call must not wait for itself, it only has to be counted
+				if (terminationEntered.getCount() > 0) {
+					terminationEntered.countDown();
+					awaitLatch(terminationReleased);
+				}
+				worklog.add("terminated");
+			});
+			record.setTerminationStage(stage);
+			for (final CommitBehavior observed : CommitBehavior.values()) {
+				record.on(observed).whenComplete((versions, failure) -> worklog.add(observed.name()));
+			}
+
+			final CompletableFuture<Void> firstReport = CompletableFuture.runAsync(() -> first.report(record));
+			try {
+				awaitLatch(terminationEntered);
+				CompletableFuture.runAsync(() -> second.report(record)).get(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+				assertFalse(
+					record.on(stage).toCompletableFuture().isDone(),
+					"The stage must not complete before the termination has finished."
+				);
+			} finally {
+				terminationReleased.countDown();
+				firstReport.get(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+			}
+
+			termination.assertCalledOnceWith(first);
+			for (final CommitBehavior observed : CommitBehavior.values()) {
+				first.assertReportedBy(record.on(observed).toCompletableFuture());
+			}
+			final List<String> expected = new ArrayList<>(
+				Arrays.stream(CommitBehavior.values()).map(Enum::name).toList()
+			);
+			expected.add(stage.ordinal(), "terminated");
+			assertEquals(expected, worklog, "order of the termination and of the listeners");
+		}
+
+		/**
+		 * Both threads can find the termination not started yet, so finding that out and starting it must be one step.
+		 * The threads spin before each record, because a barrier wakes them too far apart for them to meet.
+		 */
+		@Test
+		@DisplayName("Should terminate once when success and failure arrive at the same time")
+		void shouldTerminateOnceWhenSuccessAndFailureArriveTogether() throws Exception {
+			final int rounds = 2_000;
+			final List<AtomicInteger> terminations = new ArrayList<>(rounds);
+			final List<CommitProgressRecord> records = new ArrayList<>(rounds);
+			for (int i = 0; i < rounds; i++) {
+				final AtomicInteger calls = new AtomicInteger();
+				terminations.add(calls);
+				records.add(new CommitProgressRecord((versions, failure) -> calls.incrementAndGet()));
+			}
+			final AtomicInteger arrivals = new AtomicInteger();
+			final CompletableFuture<Void> failing = CompletableFuture.runAsync(() -> {
+				for (int i = 0; i < rounds; i++) {
+					awaitBothThreads(arrivals, i);
+					records.get(i).completeExceptionally(FAILURE);
+				}
+			});
+			for (int i = 0; i < rounds; i++) {
+				awaitBothThreads(arrivals, i);
+				records.get(i).complete(VERSIONS);
+			}
+			failing.get(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+
+			assertEquals(
+				rounds,
+				terminations.stream().filter(calls -> calls.get() == 1).count(),
+				"records terminated exactly once"
+			);
+			assertTrue(records.stream().allMatch(CommitProgressRecord::isDone));
+		}
+
+		/**
+		 * Waits for the latch with a limit.
+		 *
+		 * @param latch the latch to wait for
+		 */
+		private static void awaitLatch(@Nonnull CountDownLatch latch) {
+			try {
+				assertTrue(latch.await(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+			} catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+				throw new AssertionError(ex);
+			}
+		}
+
+		/**
+		 * Spins with a limit until both threads have arrived at the round.
+		 *
+		 * @param arrivals number of arrivals of both threads in all the rounds
+		 * @param round    index of the round
+		 */
+		private static void awaitBothThreads(@Nonnull AtomicInteger arrivals, int round) {
+			final long start = System.nanoTime();
+			arrivals.incrementAndGet();
+			while (arrivals.get() < 2 * (round + 1)) {
+				assertTrue(
+					System.nanoTime() - start < TimeUnit.SECONDS.toNanos(AWAIT_TIMEOUT_SECONDS),
+					"The other thread did not arrive."
+				);
+				Thread.onSpinWait();
+			}
 		}
 	}
 }

@@ -25,17 +25,26 @@ package io.evitadb.driver;
 
 import com.google.protobuf.Empty;
 import com.linecorp.armeria.client.ClientFactory;
+import com.linecorp.armeria.client.ClientRequestContext;
 import com.linecorp.armeria.client.grpc.GrpcClients;
+import com.linecorp.armeria.common.util.SafeCloseable;
 import com.linecorp.armeria.server.Server;
 import com.linecorp.armeria.server.grpc.GrpcService;
 import io.evitadb.api.CommitProgress;
+import io.evitadb.api.CommitProgress.CommitVersions;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.SessionTraits;
+import io.evitadb.api.SessionTraits.SessionFlags;
 import io.evitadb.api.TransactionContract.CommitBehavior;
 import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.exception.RollbackException;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCapture;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCaptureRequest;
+import io.evitadb.api.requestResponse.data.InstanceEditor;
+import io.evitadb.api.requestResponse.data.SealedInstance;
+import io.evitadb.api.requestResponse.data.annotation.Attribute;
+import io.evitadb.api.requestResponse.data.annotation.Entity;
+import io.evitadb.api.requestResponse.data.annotation.PrimaryKey;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation.EntityExistence;
 import io.evitadb.api.requestResponse.data.mutation.EntityUpsertMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.InsertReferenceMutation;
@@ -49,6 +58,7 @@ import io.evitadb.driver.config.ClientTimeoutOptions;
 import io.evitadb.driver.config.ClientTlsOptions;
 import io.evitadb.driver.config.EvitaClientConfiguration;
 import io.evitadb.driver.exception.EvitaClientServerCallException;
+import io.evitadb.driver.exception.TransportException;
 import io.evitadb.driver.interceptor.ClientSessionInterceptor;
 import io.evitadb.driver.interceptor.ClientSessionInterceptor.SessionIdHolder;
 import io.evitadb.exception.EvitaInternalError;
@@ -95,6 +105,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.IOException;
+import java.io.Serializable;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -104,15 +115,19 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
+import static io.evitadb.api.query.QueryConstraints.attributeContentAll;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static io.evitadb.test.TestTags.CDC;
 import static io.evitadb.test.TestTags.DRIVER;
@@ -475,6 +490,193 @@ class EvitaClientSessionFailureTest implements EvitaTestSupport {
 	class SessionClose {
 
 		/**
+		 * @param configuration connection to the test server
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("An unsent upsert fails every commit milestone")
+		void shouldFailAllMilestonesWhenUpsertCannotReachServer(@Nonnull EvitaClientConfiguration configuration) {
+			final FaultInjector interceptor = new FaultInjector();
+			try (final EvitaClient client = createClient(configuration, interceptor)) {
+				interceptor.inject("UpsertEntity", Fault.CONNECTION_REFUSED);
+				final CommitProgress progress = client.updateCatalogAsync(
+					TEST_CATALOG, (Consumer<EvitaSessionContract>) session -> {
+						session.upsertEntity(new EntityUpsertMutation(
+							Entities.PRODUCT, 101, EntityExistence.MUST_NOT_EXIST, List.of()
+						));
+					}
+				);
+				for (final CommitBehavior behavior : CommitBehavior.values()) {
+					assertInstanceOf(TransportException.class, assertThrows(ExecutionException.class,
+						() -> progress.on(behavior).toCompletableFuture().get(30, TimeUnit.SECONDS)).getCause());
+				}
+				assertFalse(interceptor.timeouts.containsKey("Close"));
+				assertFalse(interceptor.timeouts.containsKey("CloseWithProgress"));
+				client.queryCatalog(TEST_CATALOG, session -> {
+					assertTrue(session.getEntity(Entities.PRODUCT, 101).isEmpty());
+				});
+			}
+		}
+
+		/**
+		 * @param configuration connection to the test server
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("An early close confirms only conflict resolution")
+		void shouldKeepOnlyConfirmedMilestoneWhenConsumerClosesEarly(
+			@Nonnull EvitaClientConfiguration configuration
+		) throws Exception {
+			final IllegalStateException failure = new IllegalStateException();
+			final AtomicReference<CommitVersions> confirmed = new AtomicReference<>();
+			try (final EvitaClient client = createClient(configuration, new FaultInjector())) {
+				final CommitProgress progress = client.updateCatalogAsync(
+					TEST_CATALOG, (Consumer<EvitaSessionContract>) session -> {
+						session.upsertEntity(new EntityUpsertMutation(
+							Entities.PRODUCT, 102, EntityExistence.MUST_NOT_EXIST, List.of()
+						));
+						confirmed.set(session.closeNow(CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION)
+							.toCompletableFuture().orTimeout(30, TimeUnit.SECONDS).join());
+						throw failure;
+					}
+				);
+				assertEquals(confirmed.get(), progress.onConflictResolved().toCompletableFuture()
+					.get(30, TimeUnit.SECONDS));
+				assertSame(failure, assertThrows(ExecutionException.class,
+					() -> progress.onWalAppended().toCompletableFuture().get(30, TimeUnit.SECONDS)).getCause());
+				assertSame(failure, assertThrows(ExecutionException.class,
+					() -> progress.onChangesVisible().toCompletableFuture().get(30, TimeUnit.SECONDS)).getCause());
+			}
+		}
+
+		/**
+		 * @param rollback whether the server refuses the close
+		 * @param configuration connection to the test server
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@UseDataSet(DATA_SET)
+		@DisplayName("The server determines commit progress after the caller completes its WAL stage")
+		void shouldUseServerMilestonesWhenConsumerCompletesWalStage(
+			boolean rollback, @Nonnull EvitaClientConfiguration configuration
+		) throws Exception {
+			final FaultInjector interceptor = new FaultInjector();
+			final IllegalStateException failure = new IllegalStateException();
+			final CommitVersions fallback = new CommitVersions(9999L, 9999);
+			final AtomicReference<CommitProgress> ownClose = new AtomicReference<>();
+			try (final EvitaClient client = createClient(configuration, interceptor)) {
+				interceptor.inject("CloseWithProgress", Fault.ANSWER_HELD);
+				final CommitProgress progress = client.updateCatalogAsync(
+					TEST_CATALOG, (Consumer<EvitaSessionContract>) session -> {
+						session.upsertEntity(new EntityUpsertMutation(
+							Entities.PRODUCT, 103, EntityExistence.MAY_EXIST, List.of()
+						));
+						if (rollback) {
+							session.setRollbackOnly();
+						}
+						final CommitProgress close = session.closeNowWithProgress();
+						ownClose.set(close);
+						final CompletableFuture<CommitVersions> wal = close.onWalAppended().toCompletableFuture();
+						if (rollback) {
+							wal.complete(fallback);
+						} else {
+							assertInstanceOf(TimeoutException.class, assertThrows(CompletionException.class,
+								() -> wal.orTimeout(1, TimeUnit.MILLISECONDS).join()).getCause());
+						}
+						interceptor.deliverHeldAnswer();
+						throw failure;
+					}
+				);
+				final CommitProgress close = ownClose.get();
+				if (rollback) {
+					assertSame(fallback, close.onWalAppended().toCompletableFuture().get(30, TimeUnit.SECONDS));
+					assertThrows(ExecutionException.class,
+						() -> close.onChangesVisible().toCompletableFuture().get(30, TimeUnit.SECONDS));
+					for (final CommitBehavior behavior : CommitBehavior.values()) {
+						assertSame(failure, assertThrows(ExecutionException.class,
+							() -> progress.on(behavior).toCompletableFuture().get(30, TimeUnit.SECONDS)).getCause());
+					}
+				} else {
+					final CommitVersions visible = close.onChangesVisible().toCompletableFuture()
+						.get(30, TimeUnit.SECONDS);
+					assertTrue(close.onWalAppended().toCompletableFuture().isCompletedExceptionally());
+					for (final CommitBehavior behavior : CommitBehavior.values()) {
+						assertEquals(visible, progress.on(behavior).toCompletableFuture().get(30, TimeUnit.SECONDS));
+					}
+				}
+			}
+		}
+
+		/**
+		 * @param configuration connection to the test server
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("Close listeners can await another caller's close stage")
+		void shouldCompleteBothListenersWhenTheyAwaitEachOthersClose(
+			@Nonnull EvitaClientConfiguration configuration
+		) throws Exception {
+			final FaultInjector interceptor = new FaultInjector();
+			try (final EvitaClient client = createClient(configuration, interceptor)) {
+				final AtomicInteger terminations = new AtomicInteger();
+				final EvitaClientSession session = client.createSession(new SessionTraits(
+					TEST_CATALOG, closed -> terminations.incrementAndGet(), SessionFlags.READ_WRITE
+				));
+				session.upsertEntity(new EntityUpsertMutation(
+					Entities.PRODUCT, 104, EntityExistence.MUST_NOT_EXIST, List.of()
+				));
+				interceptor.inject("Close", Fault.ANSWER_HELD);
+				final CompletableFuture<CommitVersions> first =
+					session.closeNow(CommitBehavior.WAIT_FOR_CHANGES_VISIBLE).toCompletableFuture();
+				final CompletableFuture<CommitVersions> second =
+					session.closeNow(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE).toCompletableFuture();
+				final CompletableFuture<CommitVersions> firstListener = first.thenApply(versions -> second.join());
+				final CompletableFuture<CommitVersions> secondListener = second.thenApply(versions -> first.join());
+				interceptor.awaitHeldAnswer();
+				final CompletableFuture<Void> delivery = CompletableFuture.runAsync(interceptor::deliverHeldAnswer);
+				try {
+					delivery.get(30, TimeUnit.SECONDS);
+					assertEquals(firstListener.get(30, TimeUnit.SECONDS), secondListener.get(30, TimeUnit.SECONDS));
+					assertSame(first, second);
+					assertEquals(1, terminations.get());
+				} finally {
+					first.cancel(false);
+					second.cancel(false);
+				}
+			}
+		}
+
+		/**
+		 * @param configuration connection to the test server
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("A close listener can await the progress of the same close")
+		void shouldCompleteProgressWhenCloseListenerAwaitsIt(
+			@Nonnull EvitaClientConfiguration configuration
+		) throws Exception {
+			final FaultInjector interceptor = new FaultInjector();
+			try (final EvitaClient client = createClient(configuration, interceptor)) {
+				final EvitaClientSession session = client.createSession(new SessionTraits(
+					TEST_CATALOG, SessionFlags.READ_WRITE
+				));
+				interceptor.inject("Close", Fault.ANSWER_HELD);
+				final CompletableFuture<CommitVersions> close =
+					session.closeNow(CommitBehavior.WAIT_FOR_CHANGES_VISIBLE).toCompletableFuture();
+				final CompletableFuture<CommitVersions> visible =
+					session.closeNowWithProgress().onChangesVisible().toCompletableFuture();
+				final CompletableFuture<CommitVersions> listener = close.thenApply(versions -> visible.join());
+				final CompletableFuture<Void> delivery = CompletableFuture.runAsync(interceptor::deliverHeldAnswer);
+				try {
+					delivery.get(30, TimeUnit.SECONDS);
+					assertEquals(close.join(), listener.get(30, TimeUnit.SECONDS));
+				} finally {
+					visible.cancel(false);
+				}
+			}
+		}
+
+		/**
 		 * Even a checked updater exception releases both session registrations.
 		 *
 		 * @param warmingUp whether to update a catalog that has yet to go live
@@ -730,6 +932,122 @@ class EvitaClientSessionFailureTest implements EvitaTestSupport {
 		}
 
 		/**
+		 * The application learns about its failure at once, before the server confirms the rollback.
+		 *
+		 * @param configuration the configuration of a client connecting to the running server
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("should hide the schema of a failed update before the server answers the close")
+		void shouldHideSchemaOfFailedUpdateWhenCloseIsNotAnswered(@Nonnull EvitaClientConfiguration configuration) {
+			final FaultInjector interceptor = new FaultInjector();
+			try (final EvitaClient client = createClient(configuration, interceptor)) {
+				interceptor.inject("Close", Fault.ANSWER_HELD);
+				final CommitProgress progress = client.updateCatalogAsync(
+					TEST_CATALOG,
+					(Consumer<EvitaSessionContract>) session -> {
+						session.defineEntitySchema(Entities.BRAND);
+						throw new IllegalStateException("The application failed.");
+					}
+				);
+				try {
+					assertThrows(ExecutionException.class, () -> progress.onChangesVisible().toCompletableFuture()
+						.get(AWAIT_TIMEOUT.toSeconds(), TimeUnit.SECONDS));
+					client.queryCatalog(TEST_CATALOG, session -> {
+						assertTrue(session.getEntitySchema(Entities.BRAND).isEmpty());
+					});
+				} finally {
+					interceptor.deliverHeldAnswer();
+				}
+			}
+		}
+
+		/**
+		 * The limit set by the caller must not stop the driver from finishing the close. The editor takes its change
+		 * for stored, so it has to be refused once the server reports the conflict.
+		 *
+		 * @param withProgress  whether the caller asks for the progress of the close or only for its end
+		 * @param configuration the configuration of a client connecting to the running server
+		 */
+		@ParameterizedTest(name = "with progress: {0}")
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(DATA_SET)
+		@DisplayName("should finish a close whose caller stopped waiting before the server refused it")
+		void shouldFinishCloseWhenCallerStoppedWaiting(
+			boolean withProgress, @Nonnull EvitaClientConfiguration configuration
+		) {
+			final String catalogName = withProgress ? "callerTimeoutOfProgress" : "callerTimeout";
+			final FaultInjector interceptor = new FaultInjector();
+			try (final EvitaClient client = createClient(configuration, interceptor)) {
+				client.defineCatalog(catalogName);
+				client.updateCatalog(catalogName, session -> {
+					session.defineEntitySchemaFromModelClass(Brand.class);
+					session.createNewEntity(Entities.BRAND, 1).upsertVia(session);
+					session.goLiveAndClose();
+				});
+				final AtomicInteger terminations = new AtomicInteger();
+				final EvitaClientSession session = client.createSession(new SessionTraits(
+					catalogName, closed -> terminations.incrementAndGet(), SessionFlags.READ_WRITE
+				));
+				final BrandEditor editor = session.getEntity(Brand.class, 1, attributeContentAll()).orElseThrow()
+					.openForWrite().setCode("refused");
+				editor.upsertVia(session);
+				client.updateCatalog(catalogName, other -> {
+					other.getEntity(Entities.BRAND, 1, attributeContentAll()).orElseThrow()
+						.openForWrite().setAttribute("code", "stored").upsertVia(other);
+				});
+
+				interceptor.inject(withProgress ? "CloseWithProgress" : "Close", Fault.ANSWER_HELD);
+				final CompletionStage<CommitVersions> visible = withProgress ?
+					session.closeNowWithProgress().onChangesVisible() :
+					session.closeNow(CommitBehavior.WAIT_FOR_CHANGES_VISIBLE);
+				final CompletableFuture<CommitVersions> close = visible.toCompletableFuture();
+				assertThrows(CompletionException.class, () -> close.orTimeout(1, TimeUnit.MILLISECONDS).join());
+				interceptor.deliverHeldAnswer();
+
+				assertEquals(1, terminations.get(), "The application is told once that the session ended.");
+				assertTrue(client.getSessionById(session.getId()).isEmpty());
+				client.updateCatalog(catalogName, retry -> {
+					assertThrows(EvitaInvalidUsageException.class, () -> editor.upsertVia(retry));
+				});
+			}
+		}
+
+		/**
+		 * The stages look complete to the driver, but only because the caller has completed them itself. The session
+		 * still has to end when the server finishes the call without telling how the commit ended.
+		 *
+		 * @param configuration the configuration of a client connecting to the running server
+		 */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("should end the session when the caller completed all the stages and the answer never came")
+		void shouldEndSessionWhenCallerCompletedAllStagesAndAnswerIsMissing(
+			@Nonnull EvitaClientConfiguration configuration
+		) {
+			final FaultInjector interceptor = new FaultInjector();
+			try (final EvitaClient client = createClient(configuration, interceptor)) {
+				final AtomicInteger terminations = new AtomicInteger();
+				final EvitaClientSession session = client.createSession(new SessionTraits(
+					TEST_CATALOG, closed -> terminations.incrementAndGet(), SessionFlags.READ_WRITE
+				));
+				interceptor.inject("CloseWithProgress", Fault.ANSWER_HELD);
+				final CommitProgress progress = session.closeNowWithProgress();
+				final CommitVersions callerVersions = new CommitVersions(99L, 99);
+				for (final CommitBehavior stage : CommitBehavior.values()) {
+					assertTrue(progress.on(stage).toCompletableFuture().complete(callerVersions));
+				}
+				interceptor.deliverEndOfHeldAnswer();
+
+				assertEquals(1, terminations.get(), "The application is told once that the session ended.");
+				assertTrue(client.getSessionById(session.getId()).isEmpty());
+				for (final CommitBehavior stage : CommitBehavior.values()) {
+					assertSame(callerVersions, progress.on(stage).toCompletableFuture().join());
+				}
+			}
+		}
+
+		/**
 		 * The session is closed along with the request, so a lost connection leaves only the progress to ask.
 		 *
 		 * @param configuration the configuration of a client connecting to the running server
@@ -975,7 +1293,7 @@ class EvitaClientSessionFailureTest implements EvitaTestSupport {
 	/**
 	 * What the interceptor does to a call.
 	 */
-	private enum Fault {
+	enum Fault {
 
 		/**
 		 * The call fails before it reaches the server.
@@ -1000,14 +1318,18 @@ class EvitaClientSessionFailureTest implements EvitaTestSupport {
 		/**
 		 * All the messages arrive, but the end of the call does not, as if the server had more to send.
 		 */
-		END_WITHHELD
+		END_WITHHELD,
+		/**
+		 * The answer to the next call waits in the interceptor until the test delivers it.
+		 */
+		ANSWER_HELD
 
 	}
 
 	/**
 	 * Interceptor that injects faults into chosen calls and records call deadlines, cancellations, and statuses.
 	 */
-	private static final class FaultInjector implements ClientInterceptor {
+	static final class FaultInjector implements ClientInterceptor {
 		/**
 		 * Faults to inject, by the name of the called method.
 		 */
@@ -1028,6 +1350,14 @@ class EvitaClientSessionFailureTest implements EvitaTestSupport {
 		 * Number of transaction lookups sent by this client.
 		 */
 		private final AtomicInteger transactionLookups = new AtomicInteger();
+		/**
+		 * Events of the held answer in the order of their arrival.
+		 */
+		private final List<Runnable> heldEvents = new CopyOnWriteArrayList<>();
+		/**
+		 * Completes when the server has finished the call whose answer is held.
+		 */
+		private final CompletableFuture<Void> heldAnswerComplete = new CompletableFuture<>();
 
 		/**
 		 * Injects the fault into every following call of the method.
@@ -1062,6 +1392,44 @@ class EvitaClientSessionFailureTest implements EvitaTestSupport {
 			return this.cancelledCalls;
 		}
 
+		/**
+		 * Waits until the held answer is complete and passes it to the driver on this thread.
+		 */
+		void deliverHeldAnswer() {
+			awaitHeldAnswer();
+			this.heldEvents.forEach(Runnable::run);
+		}
+
+		/**
+		 * Waits until the server has finished the call without delivering the held response.
+		 */
+		void awaitHeldAnswer() {
+			this.heldAnswerComplete.orTimeout(AWAIT_TIMEOUT.toSeconds(), TimeUnit.SECONDS).join();
+		}
+
+		/**
+		 * Waits until the held answer is complete and passes only its end to the driver, as if the server had finished
+		 * the call without any message.
+		 */
+		void deliverEndOfHeldAnswer() {
+			this.heldAnswerComplete.orTimeout(AWAIT_TIMEOUT.toSeconds(), TimeUnit.SECONDS).join();
+			this.heldEvents.get(this.heldEvents.size() - 1).run();
+		}
+
+		/**
+		 * Remembers an event together with the request context that the driver reads when it handles the event.
+		 *
+		 * @param event delivery of the event to the driver
+		 */
+		private void hold(@Nonnull Runnable event) {
+			final ClientRequestContext context = ClientRequestContext.current();
+			this.heldEvents.add(() -> {
+				try (final SafeCloseable ignored = context.push()) {
+					event.run();
+				}
+			});
+		}
+
 		@Override
 		public <ReqT, RespT> ClientCall<ReqT, RespT> interceptCall(
 			MethodDescriptor<ReqT, RespT> method, CallOptions callOptions, Channel next
@@ -1075,6 +1443,9 @@ class EvitaClientSessionFailureTest implements EvitaTestSupport {
 				this.timeouts.put(methodName, Duration.ofMillis(deadline.timeRemaining(TimeUnit.MILLISECONDS)));
 			}
 			final Fault fault = this.faults.get(methodName);
+			if (fault == Fault.ANSWER_HELD) {
+				this.faults.remove(methodName);
+			}
 			if (fault == Fault.CONNECTION_REFUSED) {
 				return new FinishedCall<>(Status.UNAVAILABLE.withDescription("The connection was refused."));
 			} else if (fault == Fault.UNTYPED_INVALID_ARGUMENT) {
@@ -1088,9 +1459,23 @@ class EvitaClientSessionFailureTest implements EvitaTestSupport {
 					super.start(
 						new SimpleForwardingClientCallListener<>(responseListener) {
 							@Override
+							public void onMessage(RespT message) {
+								if (fault == Fault.ANSWER_HELD) {
+									hold(() -> delegate().onMessage(message));
+									// the driver asks for the next message only after it has received this one
+									request(1);
+								} else {
+									super.onMessage(message);
+								}
+							}
+
+							@Override
 							public void onClose(Status status, Metadata trailers) {
 								FaultInjector.this.statuses.put(methodName, status.getCode());
-								if (fault == Fault.CONNECTION_LOST_AT_THE_END) {
+								if (fault == Fault.ANSWER_HELD) {
+									hold(() -> delegate().onClose(status, trailers));
+									FaultInjector.this.heldAnswerComplete.complete(null);
+								} else if (fault == Fault.CONNECTION_LOST_AT_THE_END) {
 									super.onClose(
 										Status.UNAVAILABLE.withDescription("The connection was lost."), trailers
 									);
@@ -1163,6 +1548,31 @@ class EvitaClientSessionFailureTest implements EvitaTestSupport {
 		public void sendMessage(ReqT message) {
 			// there is nobody to send to
 		}
+	}
+
+	/**
+	 * Read contract of a brand.
+	 */
+	@Entity(name = Entities.BRAND)
+	public interface Brand extends SealedInstance<Brand, BrandEditor>, Serializable {
+
+		@PrimaryKey(autoGenerate = false)
+		int getId();
+
+		@Attribute(name = "code", nullable = true)
+		@Nullable
+		String getCode();
+
+	}
+
+	/**
+	 * Write contract of a brand.
+	 */
+	public interface BrandEditor extends Brand, InstanceEditor<Brand> {
+
+		@Nonnull
+		BrandEditor setCode(@Nonnull String code);
+
 	}
 
 }

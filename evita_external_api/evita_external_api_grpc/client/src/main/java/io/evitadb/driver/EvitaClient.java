@@ -1060,12 +1060,16 @@ public class EvitaClient implements EvitaContract {
 	}
 
 	/**
-	 * Removes the cache from new session lookup if it is still the catalog's current entry.
+	 * Removes the cache from new session lookup if it is still the catalog's current entry. Without a schema version
+	 * a cache that has replaced it is removed as well, because it may hold the same outdated schemas.
 	 *
 	 * @param schemaCache cache whose schemas are still held by sessions that already use it
 	 */
 	void removeSchemaCache(@Nonnull EvitaEntitySchemaCache schemaCache) {
-		this.entitySchemaCache.remove(schemaCache.getCatalogName(), schemaCache);
+		this.entitySchemaCache.computeIfPresent(
+			schemaCache.getCatalogName(),
+			(name, current) -> current == schemaCache || current.isUnversioned() ? null : current
+		);
 	}
 
 	@Nonnull
@@ -1434,7 +1438,10 @@ public class EvitaClient implements EvitaContract {
 		} catch (Throwable failure) {
 			final CommitProgress progress = closeAfterFailedUpdate(session, commitBehaviour, warmingUp, failure);
 			if (warmingUp && failure instanceof RuntimeException) {
-				return progress.on(commitBehaviour).thenApply(versions -> null);
+				// the updater's failure reaches the caller even when the updater has closed the session successfully
+				return progress.on(commitBehaviour).handle((versions, closeFailure) -> {
+					throw new CompletionException(failure);
+				});
 			}
 			throw failure;
 		}
@@ -1521,12 +1528,14 @@ public class EvitaClient implements EvitaContract {
 
 	/**
 	 * Closes an asynchronous update while preserving the application's failure. Warm-up changes flush on close.
+	 * When the updater has closed the session itself, the milestones that close has already reached stay reached.
+	 * Only those still open fail, because a stored change must not be reported as lost.
 	 *
 	 * @param session the session created for the update
 	 * @param commitBehavior the close milestone requested by the caller
 	 * @param warmingUp whether the session was opened in warm-up mode
 	 * @param failure the failure thrown by the updater
-	 * @return progress that fails with the updater's exception
+	 * @return progress whose unreached milestones fail with the updater's exception
 	 */
 	@Nonnull
 	private static CommitProgress closeAfterFailedUpdate(
@@ -1534,6 +1543,7 @@ public class EvitaClient implements EvitaContract {
 		boolean warmingUp, @Nonnull Throwable failure
 	) {
 		final CommitProgressRecord failed = new CommitProgressRecord();
+		session.copyConfirmedCommitMilestonesTo(failed);
 		try {
 			final CompletionStage<CommitVersions> close = session.closeNow(commitBehavior);
 			if (warmingUp) {

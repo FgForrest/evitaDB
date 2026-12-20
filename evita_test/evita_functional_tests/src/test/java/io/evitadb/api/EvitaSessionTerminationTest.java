@@ -27,8 +27,10 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.AppenderBase;
+import io.evitadb.api.CommitProgress.CommitVersions;
 import io.evitadb.api.TransactionContract.CommitBehavior;
 import io.evitadb.api.exception.InstanceTerminatedException;
+import io.evitadb.api.exception.RollbackException;
 import io.evitadb.api.exception.TransactionException;
 import io.evitadb.api.requestResponse.cdc.ChangeCaptureContent;
 import io.evitadb.api.requestResponse.cdc.ChangeCapturePublisher;
@@ -38,6 +40,7 @@ import io.evitadb.api.requestResponse.cdc.HostSystemEvent;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyCatalogSchemaDescriptionMutation;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
+import io.evitadb.core.session.EvitaInternalSessionContract;
 import io.evitadb.core.session.SuspendOperation;
 import io.evitadb.core.traffic.TrafficRecordingEngine;
 import io.evitadb.exception.EvitaInvalidUsageException;
@@ -54,6 +57,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.Timeout.ThreadMode;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.slf4j.LoggerFactory;
 
@@ -84,6 +88,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -189,6 +194,58 @@ class EvitaSessionTerminationTest implements EvitaTestSupport {
 			assertEquals(1, this.terminationCounts.getOrDefault(sessionId, 0));
 		}
 		assertEquals(1, this.terminationCounts.getOrDefault(sessionId, 0));
+	}
+
+	/**
+	 * A client that stops waiting completes the stage it received, for example by `orTimeout`. The close goes on, and
+	 * the session must leave the engine once the close ends, or it would hold its catalog version forever. The client
+	 * gives up before the close here, so that the close cannot finish first.
+	 *
+	 * @param catalogState state of the catalog the session writes to
+	 * @param rollback whether the close ends with a rollback
+	 */
+	@ParameterizedTest(name = "{0}, rollback: {1}")
+	@CsvSource({"WARMING_UP, false", "ALIVE, false", "ALIVE, true"})
+	@DisplayName("Ends the session once although the client completed the awaited stage itself")
+	void shouldTerminateSessionWhenClientCompletedStageItself(
+		@Nonnull CatalogState catalogState, boolean rollback
+	) throws Exception {
+		if (catalogState == CatalogState.ALIVE) {
+			this.evita.makeCatalogAlive(TEST_CATALOG);
+		}
+		final EvitaInternalSessionContract session =
+			(EvitaInternalSessionContract) this.evita.createReadWriteSession(TEST_CATALOG);
+		final UUID sessionId = session.getId();
+		final CountDownLatch terminated = new CountDownLatch(1);
+		this.terminationObserver = terminatedId -> {
+			if (sessionId.equals(terminatedId)) {
+				terminated.countDown();
+			}
+		};
+		session.updateCatalogSchema(new ModifyCatalogSchemaDescriptionMutation("Updated before close."));
+		if (rollback) {
+			session.setRollbackOnly();
+		}
+		final CommitVersions clientVersions = new CommitVersions(99L, 99);
+		final CommitProgressRecord progress = session.getCommitProgress();
+		assertTrue(progress.on(session.getCommitBehavior()).toCompletableFuture().complete(clientVersions));
+
+		session.closeNowWithProgress();
+
+		// a transactional commit becomes visible after the call above has returned
+		assertTrue(terminated.await(10, SECONDS), "The session was not terminated.");
+		assertEquals(1, this.terminationCounts.getOrDefault(sessionId, 0), "termination callback count");
+		assertTrue(this.evita.getSessionById(sessionId).isEmpty());
+		assertSame(clientVersions, progress.on(session.getCommitBehavior()).toCompletableFuture().join());
+		final CompletableFuture<CommitVersions> otherStage = progress.onWalAppended().toCompletableFuture();
+		if (rollback) {
+			final ExecutionException failure = assertThrows(
+				ExecutionException.class, () -> otherStage.get(10, SECONDS)
+			);
+			assertInstanceOf(RollbackException.class, failure.getCause());
+		} else {
+			assertNotSame(clientVersions, otherStage.get(10, SECONDS));
+		}
 	}
 
 	/**

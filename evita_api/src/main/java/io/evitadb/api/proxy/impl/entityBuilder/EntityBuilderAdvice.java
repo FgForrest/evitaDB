@@ -32,7 +32,9 @@ import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.InstanceEditor;
 import io.evitadb.api.requestResponse.data.SealedInstance;
 import io.evitadb.api.requestResponse.data.mutation.LocalMutation;
+import io.evitadb.api.requestResponse.data.structure.ExistingEntityBuilder;
 import io.evitadb.dataType.Scope;
+import one.edee.oss.proxycian.CurriedMethodContextInvocationHandler;
 import one.edee.oss.proxycian.MethodClassification;
 import one.edee.oss.proxycian.PredicateMethodClassification;
 import one.edee.oss.proxycian.recipe.Advice;
@@ -48,6 +50,7 @@ import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.function.BiConsumer;
 
 /**
  * Advice allowing to implement all supported abstract methods on proxy wrapping {@link InstanceEditor}.
@@ -83,6 +86,24 @@ public class EntityBuilderAdvice implements Advice<SealedEntityProxy> {
 			SetReferenceMethodClassifier.INSTANCE
 		}
 	);
+
+	/**
+	 * Adapts the same mutation to both fluent and void editor methods. Only capture schema metadata
+	 * and argument positions in the mutation because the handler is shared across editor instances.
+	 *
+	 * @param fluent whether the method returns the editor for chaining
+	 * @param mutation operation on the current invocation's arguments and editor state
+	 * @return the handler cached for the method
+	 */
+	@Nonnull
+	static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> editorMutation(
+		boolean fluent, @Nonnull BiConsumer<Object[], SealedEntityProxyState> mutation
+	) {
+		return (proxy, method, args, state, invokeSuper) -> {
+			mutation.accept(args, state);
+			return fluent ? proxy : null;
+		};
+	}
 
 	@Nonnull
 	private static PredicateMethodClassification<Object, Class<?>, SealedEntityProxyState> openForWriteMethodClassification() {
@@ -194,7 +215,8 @@ public class EntityBuilderAdvice implements Advice<SealedEntityProxy> {
 			(proxy, method, args, methodContext, proxyState, invokeSuper) -> {
 				proxyState.propagateReferenceMutations(Propagation.SHALLOW);
 				return proxyState.entityBuilderIfPresent()
-					.map(InstanceEditor::toInstance)
+					.map(builder -> builder instanceof ExistingEntityBuilder existing ?
+						existing.toFetchedInstance() : builder.toInstance())
 					.map(EntityContract.class::cast)
 					.map(proxyState::cloneProxy)
 					.orElse(proxy);
@@ -209,7 +231,7 @@ public class EntityBuilderAdvice implements Advice<SealedEntityProxy> {
 			(method, proxyState) -> ReflectionUtils.isMatchingMethodPresentOn(method, InstanceEditor.class) && "toMutation".equals(method.getName()),
 			(method, proxyState) -> method,
 			(proxy, method, args, methodContext, proxyState, invokeSuper) -> {
-				proxyState.propagateReferenceMutations(Propagation.SHALLOW);
+				proxyState.propagateReferenceMutationsForUpsert(Propagation.SHALLOW);
 				return proxyState.entityBuilderIfPresent()
 					.flatMap(InstanceEditor::toMutation);
 			}

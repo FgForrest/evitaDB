@@ -373,6 +373,27 @@ class PriceEditorProxyingFunctionalTest {
 			);
 		}
 
+		/**
+		 * Preserves stored and pending prices when the removal method belongs to another list.
+		 *
+		 * @param evita the database
+		 */
+		@Test
+		@UseDataSet(PRICE_EDITOR_DATA_SET)
+		@DisplayName("Rejects price and key removals outside the method's list")
+		void shouldRejectRemovalWhenPriceBelongsToAnotherList(@Nonnull Evita evita) {
+			final SealedEntity product = editProduct(evita, 250, editor -> {
+				final PriceContract vip = price(2, VIP, EUR, "20");
+				final PriceContract pending = price(4, VIP, CZK, "40");
+				editor.setPrice(pending);
+				assertThrows(EvitaInvalidUsageException.class, () -> editor.removeBasicPrice(vip));
+				assertThrows(EvitaInvalidUsageException.class, () -> editor.removeBasicPrice(vip.priceKey()));
+				assertThrows(EvitaInvalidUsageException.class, () -> editor.removeBasicPrice(pending.priceKey()));
+			});
+			assertTrue(product.getPrice(2, VIP, EUR).isPresent());
+			assertTrue(product.getPrice(4, VIP, CZK).isPresent());
+		}
+
 	}
 
 	/**
@@ -633,6 +654,24 @@ class PriceEditorProxyingFunctionalTest {
 		 */
 		@Price(priceList = BASIC)
 		void setBasicPrice(@Nonnull PriceContract price);
+
+		/**
+		 * Removes a price in the basic list.
+		 *
+		 * @param price the price to remove
+		 */
+		@Price(priceList = BASIC)
+		@RemoveWhenExists
+		void removeBasicPrice(@Nonnull PriceContract price);
+
+		/**
+		 * Removes a price by its key in the basic list.
+		 *
+		 * @param key the key to remove
+		 */
+		@Price(priceList = BASIC)
+		@RemoveWhenExists
+		void removeBasicPrice(@Nonnull PriceKey key);
 
 		/**
 		 * Removes a price.

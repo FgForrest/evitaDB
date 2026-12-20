@@ -51,6 +51,8 @@ import io.evitadb.api.query.Query;
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.query.require.HierarchyContent;
 import io.evitadb.api.query.require.HierarchyParentsBehaviour;
+import io.evitadb.api.query.require.ManagedReferencesBehaviour;
+import io.evitadb.api.query.require.ReferenceContent;
 import io.evitadb.api.requestResponse.cdc.CaptureArea;
 import io.evitadb.api.requestResponse.cdc.ChangeCaptureContent;
 import io.evitadb.api.requestResponse.cdc.ChangeCapturePublisher;
@@ -5427,6 +5429,7 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 					.getPrimaryKeyOrThrowException();
 				final int childId = session.createNewEntity(EDITOR_NODE)
 					.setParent(parentId)
+					.setReference(EDITOR_PARAMETERS, 1)
 					.setPrice(1, "basic", CURRENCY_EUR, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ONE, true)
 					.setPrice(2, "vip", CURRENCY_EUR, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ONE, true)
 					.upsertVia(session).getPrimaryKeyOrThrowException();
@@ -5442,6 +5445,7 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 					editor.upsertVia(session);
 					assertThrows(ContextMissingException.class, () -> editor.setPrices(new PriceContract[0]));
 					assertThrows(ContextMissingException.class, proxy.entity()::getParentEntity);
+					assertThrows(ContextMissingException.class, editor::setParameterKeys);
 				}
 
 				final SealedEntity stored = session.getEntity(
@@ -5458,6 +5462,112 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 				completePrices.upsertVia(session);
 				assertTrue(session.getEntity(EDITOR_NODE, childId, priceContentAll()).orElseThrow()
 					.getPrices().isEmpty());
+			});
+		}
+
+		/**
+		 * Requires all rows for reference replacement through either session implementation.
+		 *
+		 * @param embedded whether to use the embedded session
+		 * @param server the server hosting the fixture
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(EVITA_CLIENT_EMPTY_DATA_SET)
+		@DisplayName("Rejects reference replacement from a filtered or paged fetch")
+		void shouldRequireAllReferenceRowsWhenReplacingReferences(boolean embedded, @Nonnull EvitaServer server) {
+			try (final EvitaClient client = new EvitaClient(clientConfiguration(server))) {
+				final EvitaContract database = embedded ? server.getEvita() : client;
+				final String catalog = embedded ? "embeddedReferenceReplacement" : "driverReferenceReplacement";
+				database.defineCatalog(catalog);
+				database.updateCatalog(catalog, session -> {
+					defineEditorSchema(session);
+					session.createNewEntity(EDITOR_PARAMETER, 2).upsertVia(session);
+					final int id = session.createNewEntity(EDITOR_NODE)
+						.setReference(EDITOR_PARAMETERS, 1)
+						.setReference(EDITOR_PARAMETERS, 2)
+						.upsertVia(session).getPrimaryKeyOrThrowException();
+					for (final ReferenceContent content : List.of(
+						referenceContent(EDITOR_PARAMETERS, filterBy(entityPrimaryKeyInSet(1))),
+						referenceContent(EDITOR_PARAMETERS, page(1, 1))
+					)) {
+						final DriverNodeEditor partial = session.getEntity(DriverNodeEditor.class, id, content)
+							.orElseThrow();
+						assertThrows(ContextMissingException.class, partial::setParameterKeys);
+						assertEquals(2, session.getEntity(EDITOR_NODE, id, referenceContentAll())
+							.orElseThrow().getReferences(EDITOR_PARAMETERS).size());
+					}
+					final DriverNodeEditor complete = session.getEntity(
+						DriverNodeEditor.class, id, referenceContentAll()
+					).orElseThrow();
+					complete.setParameterKeys();
+					complete.upsertVia(session);
+					assertTrue(session.getEntity(EDITOR_NODE, id, referenceContentAll())
+						.orElseThrow().getReferences(EDITOR_PARAMETERS).isEmpty());
+				});
+			}
+		}
+
+		/**
+		 * A fetch restricted to existing targets can omit stored links.
+		 *
+		 * @param embedded whether to use the embedded session
+		 * @param server the server hosting the fixture
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(EVITA_CLIENT_EMPTY_DATA_SET)
+		@DisplayName("Rejects reference replacement when the fetch omitted missing managed targets")
+		void shouldRejectReplacementWhenFetchRequiresExistingTargets(boolean embedded, @Nonnull EvitaServer server) {
+			try (final EvitaClient client = new EvitaClient(clientConfiguration(server))) {
+				final EvitaContract database = embedded ? server.getEvita() : client;
+				final String catalog = embedded ? "embeddedExistingTargets" : "driverExistingTargets";
+				database.defineCatalog(catalog);
+				database.updateCatalog(catalog, session -> {
+					defineEditorSchema(session);
+					final int id = session.createNewEntity(EDITOR_NODE)
+						.setReference(EDITOR_PARAMETERS, 1)
+						.setReference(EDITOR_PARAMETERS, 2)
+						.upsertVia(session).getPrimaryKeyOrThrowException();
+					for (final ReferenceContent content : List.of(
+						new ReferenceContent(ManagedReferencesBehaviour.EXISTING),
+						new ReferenceContent(ManagedReferencesBehaviour.EXISTING, EDITOR_PARAMETERS)
+					)) {
+						final DriverNodeEditor partial = session.getEntity(DriverNodeEditor.class, id, content)
+							.orElseThrow();
+						assertThrows(ContextMissingException.class, partial::setParameterKeys);
+					}
+					assertEquals(2, session.getEntity(EDITOR_NODE, id, referenceContentAll()).orElseThrow()
+						.getReferences(EDITOR_PARAMETERS).size());
+				});
+			}
+		}
+
+		/**
+		 * A snapshot of a writable proxy retains the reference page requirements.
+		 *
+		 * @param client the connected driver
+		 */
+		@Test
+		@UseDataSet(EVITA_CLIENT_EMPTY_DATA_SET)
+		@DisplayName("Keeps reference page restrictions in an editor snapshot")
+		void shouldRejectReplacementWhenEditorSnapshotWasPaged(@Nonnull EvitaClient client) {
+			final String catalog = "editorPagedSnapshot";
+			client.defineCatalog(catalog);
+			client.updateCatalog(catalog, session -> {
+				defineEditorSchema(session);
+				session.createNewEntity(EDITOR_PARAMETER, 2).upsertVia(session);
+				final int id = session.createNewEntity(EDITOR_NODE)
+					.setReference(EDITOR_PARAMETERS, 1).setReference(EDITOR_PARAMETERS, 2)
+					.upsertVia(session).getPrimaryKeyOrThrowException();
+				final DriverNodeEditor partial = session.getEntity(
+					DriverNodeEditor.class, id, attributeContentAll(), referenceContent(EDITOR_PARAMETERS, page(1, 1))
+				).orElseThrow();
+				partial.setCode("changed");
+				final DriverNodeEditor snapshot = partial.toInstance();
+				assertThrows(ContextMissingException.class, snapshot::setParameterKeys);
+				assertEquals(2, session.getEntity(EDITOR_NODE, id, referenceContentAll()).orElseThrow()
+					.getReferences(EDITOR_PARAMETERS).size());
 			});
 		}
 
@@ -5659,6 +5769,14 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 		 */
 		@Price
 		void setPrices(@Nonnull PriceContract[] prices);
+
+		/**
+		 * Replaces the parameter links of the node.
+		 *
+		 * @param keys the target keys to keep
+		 */
+		@ReferenceRef(EDITOR_PARAMETERS)
+		void setParameterKeys(int... keys);
 
 		/**
 		 * Assigns a parent editor.
