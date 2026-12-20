@@ -225,7 +225,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	/**
 	 * Outcome shared with the custom contract editors that this session stored, null until the first one is stored.
 	 */
-	@Nullable private EditorWriteOutcome editorWriteOutcome;
+	@Nullable private volatile EditorWriteOutcome editorWriteOutcome;
 	/**
 	 * This future is created when closing sequence is initiated and is completed when the {@link #closedFuture} is
 	 * finally created.
