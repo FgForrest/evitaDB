@@ -30,13 +30,12 @@ import io.evitadb.api.requestResponse.cdc.ChangeCatalogCapture;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCaptureCriteria;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCaptureRequest;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.IOUtils;
 
 import javax.annotation.Nonnull;
 import java.lang.ref.WeakReference;
-import java.util.Optional;
-import java.util.Set;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentSkipListSet;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Flow;
 import java.util.concurrent.Flow.Subscriber;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -82,10 +81,12 @@ public class ChangeCatalogCapturePublisher implements ChangeCapturePublisher<Cha
 	private final AtomicBoolean closed = new AtomicBoolean(false);
 
 	/**
-	 * Set of subscriber IDs that are currently subscribed to this publisher. This is used to track
-	 * active subscriptions and to unsubscribe them when the publisher is closed.
+	 * Subscriptions made through this publisher. Each one cancels through the shared publisher that accepted it. That
+	 * publisher holds the subscription strongly as long as it is registered, so this publisher must not keep either of
+	 * them in memory.
 	 */
-	private final Set<UUID> subscribers = new ConcurrentSkipListSet<>();
+	private final List<WeakReference<DefaultChangeCaptureSubscription<ChangeCatalogCapture>>> subscriptions =
+		new CopyOnWriteArrayList<>();
 	/**
 	 * The shared publisher that this publisher delegates to. It handles the actual publishing of events
 	 * to multiple subscribers and manages the underlying change capture mechanism.
@@ -142,20 +143,20 @@ public class ChangeCatalogCapturePublisher implements ChangeCapturePublisher<Cha
 		@Nonnull ChangeCatalogCaptureSharedPublisher theSharedPublisher,
 		@Nonnull Subscriber<? super ChangeCatalogCapture> subscriber
 	) {
-		final Optional<DefaultChangeCaptureSubscription<ChangeCatalogCapture>> subscription =
-			theSharedPublisher.trySubscribe(
+		try {
+			return theSharedPublisher.trySubscribe(
 				subscriber,
 				new WalPointerWithContent(
 					ofNullable(this.request.sinceVersion()).orElse(theSharedPublisher.getCatalog().getVersion() + 1),
 					ofNullable(this.request.sinceIndex()).orElse(0),
 					this.request.content()
-				)
-			);
-		if (subscription.isEmpty()) {
-			return false;
+				),
+				this::trackSubscription
+			).isPresent();
+		} catch (Throwable ex) {
+			forgetFinishedSubscriptions();
+			throw ex;
 		}
-		this.subscribers.add(subscription.get().getSubscriptionId());
-		return true;
 	}
 
 	/**
@@ -181,17 +182,40 @@ public class ChangeCatalogCapturePublisher implements ChangeCapturePublisher<Cha
 		return theSharedPublisher;
 	}
 
+	/**
+	 * Tracks a published registration before delivery starts.
+	 *
+	 * @param subscription the new registration owned by this facade
+	 */
+	private void trackSubscription(@Nonnull DefaultChangeCaptureSubscription<ChangeCatalogCapture> subscription) {
+		forgetFinishedSubscriptions();
+		this.subscriptions.add(new WeakReference<>(subscription));
+		// Either close sees this registration or this registration sees that close has started.
+		if (this.closed.get()) {
+			IOUtils.closeSafely(subscription::cancel);
+		}
+	}
+
+	/**
+	 * Drops the subscriptions that have ended.
+	 */
+	private void forgetFinishedSubscriptions() {
+		this.subscriptions.removeIf(reference -> {
+			final DefaultChangeCaptureSubscription<ChangeCatalogCapture> subscription = reference.get();
+			return subscription == null || subscription.isFinished();
+		});
+	}
+
 	@Override
 	public void close() {
 		if (this.closed.compareAndSet(false, true)) {
-			if (!this.subscribers.isEmpty()) {
-				final ChangeCatalogCaptureSharedPublisher theSharedPublisher = this.sharedPublisher.get();
-				if (theSharedPublisher != null && !theSharedPublisher.isClosed()) {
-					for (UUID subscriberId : this.subscribers) {
-						theSharedPublisher.unsubscribe(subscriberId);
-					}
+			this.subscriptions.forEach(reference -> {
+				final DefaultChangeCaptureSubscription<ChangeCatalogCapture> subscription = reference.get();
+				if (subscription != null) {
+					IOUtils.closeSafely(subscription::cancel);
 				}
-			}
+			});
+			this.subscriptions.clear();
 		}
 	}
 
