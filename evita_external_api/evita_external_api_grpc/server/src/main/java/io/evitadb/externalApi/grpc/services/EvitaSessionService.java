@@ -1799,6 +1799,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						responseObserver
 					);
 
+				final int schemaVersion = session.getCatalogSchema().version();
 				if (ArrayUtils.isEmpty(entityContentRequires)) {
 					final EntityReferenceContract entityReference = session.upsertEntity(entityMutation);
 					if (entityReference instanceof EntityReferenceWithAssignedPrimaryKeys erwapk) {
@@ -1837,6 +1838,10 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 					final SealedEntity updatedEntity = session.upsertAndFetchEntity(
 						entityMutation, entityContentRequires);
 					builder.setEntity(EntityConverter.toGrpcSealedEntity(updatedEntity));
+				}
+				final int updatedSchemaVersion = session.getCatalogSchema().version();
+				if (updatedSchemaVersion != schemaVersion) {
+					builder.setCatalogSchemaVersion(updatedSchemaVersion);
 				}
 				responseObserver.onNext(builder.build());
 				responseObserver.onCompleted();
