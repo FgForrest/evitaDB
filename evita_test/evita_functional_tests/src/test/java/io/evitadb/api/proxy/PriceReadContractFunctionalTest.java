@@ -25,6 +25,8 @@ package io.evitadb.api.proxy;
 
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.exception.ContextMissingException;
+import io.evitadb.api.exception.EntityClassInvalidException;
+import io.evitadb.api.exception.UnexpectedResultCountException;
 import io.evitadb.api.proxy.impl.ProxycianFactory;
 import io.evitadb.api.query.require.EntityContentRequire;
 import io.evitadb.api.query.require.QueryPriceMode;
@@ -249,6 +251,105 @@ class PriceReadContractFunctionalTest {
 	@Nested
 	@DisplayName("All fetched prices")
 	class AllPricesTest {
+
+		/** @param session session with the product fixtures */
+		@Test
+		@DisplayName("Should reject duplicate filters and unsupported price signatures on first invocation")
+		@UseDataSet(DATA_SET)
+		void shouldRejectInvalidSignature(@Nonnull EvitaSessionContract session) {
+			final InvalidPrices invalid = fetch(session, InvalidPrices.class, PRICED_PRODUCT, priceContentAll());
+			assertAll(
+				() -> assertThrows(EntityClassInvalidException.class, () -> invalid.getPrice(BASIC, VIP)),
+				() -> assertThrows(EntityClassInvalidException.class, () -> invalid.getPrice(1, 2L)),
+				() -> assertThrows(EntityClassInvalidException.class, () -> invalid.getPrice(CZK, EUR)),
+				() -> assertThrows(
+					EntityClassInvalidException.class, () -> invalid.getPrice(DURING_SALE, DURING_SALE.plusDays(1))
+				),
+				() -> assertThrows(EntityClassInvalidException.class, () -> invalid.getPrice(true)),
+				() -> assertThrows(EntityClassInvalidException.class, invalid::getPrice)
+			);
+		}
+
+		/** @param session session with the product fixtures */
+		@Test
+		@DisplayName("Should return empty optional price sets without a price context")
+		@UseDataSet(DATA_SET)
+		void shouldReadOptionalPriceSets(@Nonnull EvitaSessionContract session) {
+			final PriceContractView missing = fetch(session, PriceContractView.class, PRICED_PRODUCT);
+			assertEquals(Optional.empty(), missing.getPricesIfPresent(EUR));
+			assertEquals(Optional.empty(), missing.getSalePricesIfPresent());
+			final PriceContractView priced = queryForSale(session, PriceContractView.class, PRODUCT_WITH_VARIANTS);
+			assertEquals(Set.of(12, 13), ids(priced.getSalePricesIfPresent().orElseThrow()));
+			assertEquals(Set.of(11, 12, 13), ids(priced.getPricesIfPresent(CZK).orElseThrow()));
+		}
+
+		/** @param session session with the product fixtures */
+		@Test
+		@DisplayName("Should intersect the annotated price list with the currency for every return type")
+		@UseDataSet(DATA_SET)
+		void shouldCombinePriceFilters(@Nonnull EvitaSessionContract session) {
+			final PriceContractView product = fetch(
+				session, PriceContractView.class, PRICED_PRODUCT, priceContentAll()
+			);
+			assertEquals(Set.of(1), ids(product.getBasicPrices(CZK)));
+			assertEquals(Set.of(3), ids(product.getBasicPricesAsSet(EUR)));
+			assertEquals(Set.of(1), ids(product.getBasicPricesAsArray(CZK)));
+			assertEquals(3, product.getBasicPrice(EUR).priceId());
+			assertNull(product.getBasicPrice(Currency.getInstance("USD")));
+		}
+
+		/** @param session session with the product fixtures */
+		@Test
+		@DisplayName("Should match price ID, validity and any requested list independently of argument order")
+		@UseDataSet(DATA_SET)
+		void shouldFilterByIdAndValidity(@Nonnull EvitaSessionContract session) {
+			final PriceContractView product = fetch(
+				session, PriceContractView.class, PRICED_PRODUCT, priceContentAll()
+			);
+			assertEquals(6, product.getPrice(DURING_SALE, 6L, BASIC, "sale").priceId());
+			assertNull(product.getPrice(DURING_SALE.plusYears(1), 6L, "sale"));
+			assertNull(product.getPrice(DURING_SALE, 6L, BASIC));
+			assertNull(product.getPrice(DURING_SALE, 1L, "sale"));
+			assertEquals(1, product.getPrice(DURING_SALE, 1L).priceId());
+		}
+
+		/** @param session session with the product fixtures */
+		@Test
+		@DisplayName("Should report the actual number of matches for ambiguous scalar prices")
+		@UseDataSet(DATA_SET)
+		void shouldCountAmbiguousPrices(@Nonnull EvitaSessionContract session) {
+			final PriceContractView product = fetch(
+				session, PriceContractView.class, PRICED_PRODUCT, priceContentAll()
+			);
+			assertEquals(6, assertThrows(UnexpectedResultCountException.class, product::getPrice).getMatchedCount());
+			assertEquals(5, assertThrows(
+				UnexpectedResultCountException.class, () -> product.getPrice(CZK)
+			).getMatchedCount());
+		}
+
+		/** @param session session with the product fixtures */
+		@Test
+		@DisplayName("Should distinguish unfetched and empty price arrays in records")
+		@UseDataSet(DATA_SET)
+		void shouldReadPriceRecordCollections(@Nonnull EvitaSessionContract session) {
+			final AllPrices record = fetch(session, AllPrices.class, PRICED_PRODUCT, priceContentAll());
+			assertEquals(Set.of(1, 2, 3, 4, 5, 6), ids(record.prices()));
+			assertEquals(ids(record.prices()), ids(record.asSet()));
+			assertEquals(List.of(record.prices()), record.asList());
+			assertEquals(Set.of(1, 3), ids(record.basic()));
+			assertEquals(ids(record.basic()), ids(record.basicSet()));
+			assertEquals(2, record.vip().priceId());
+			final AllPrices empty = fetch(session, AllPrices.class, UNPRICED_PRODUCT, priceContentAll());
+			assertEquals(0, empty.prices().length);
+			assertEquals(0, empty.basic().length);
+			final AllPrices missing = fetch(session, AllPrices.class, PRICED_PRODUCT);
+			assertNull(missing.prices());
+			assertNull(missing.basic());
+			assertNull(missing.vip());
+			assertEquals(Set.of(), missing.basicSet());
+			assertEquals(Set.of(), missing.asSet());
+			assertEquals(List.of(), missing.asList());
+		}
 
 		/**
 		 * The price list in the annotation or an argument narrows the prices, the return type must not change which
@@ -475,6 +576,8 @@ class PriceReadContractFunctionalTest {
 			assertNull(product.getPriceForSale(REFERENCE, CZK), "A price that is not indexed is never for sale.");
 			assertEquals(6, product.getPriceForSale("sale", CZK, DURING_SALE).priceId());
 			assertNull(product.getPriceForSale("sale", CZK, AFTER_SALE));
+			assertEquals(2, product.getPriceForSale(CZK, VIP, BASIC).priceId());
+			assertEquals(1, product.getPriceForSale(CZK, BASIC, VIP).priceId());
 		}
 
 		/**
@@ -568,6 +671,77 @@ class PriceReadContractFunctionalTest {
 	 */
 	@EntityRef(Entities.PRODUCT)
 	public interface PriceContractView extends Serializable {
+
+		/**
+		 * @param currency required currency
+		 * @param lists price lists in priority order
+		 * @return selling price from the first matching list, or null
+		 */
+		@PriceForSale
+		@Nullable PriceContract getPriceForSale(@Nonnull Currency currency, @Nonnull String... lists);
+
+		/**
+		 * @param currency required currency
+		 * @return prices in the currency, empty when unavailable
+		 */
+		@Price
+		@Nonnull Optional<Set<PriceContract>> getPricesIfPresent(@Nonnull Currency currency);
+
+		/**
+		 * @return prices eligible for sale, empty without a query context
+		 */
+		@PriceForSaleRef
+		@Nonnull Optional<Set<PriceContract>> getSalePricesIfPresent();
+
+		/**
+		 * @param currency required currency
+		 * @return basic prices in entity order
+		 */
+		@Price(priceList = BASIC)
+		@Nonnull List<PriceContract> getBasicPrices(@Nonnull Currency currency);
+
+		/**
+		 * @param currency required currency
+		 * @return distinct basic prices
+		 */
+		@Price(priceList = BASIC)
+		@Nonnull Set<PriceContract> getBasicPricesAsSet(@Nonnull Currency currency);
+
+		/**
+		 * @param currency required currency
+		 * @return basic prices in entity order
+		 */
+		@Price(priceList = BASIC)
+		@Nonnull PriceContract[] getBasicPricesAsArray(@Nonnull Currency currency);
+
+		/**
+		 * @param currency required currency
+		 * @return unique basic price or null
+		 */
+		@Price(priceList = BASIC)
+		@Nullable PriceContract getBasicPrice(@Nonnull Currency currency);
+
+		/**
+		 * @param moment instant of validity
+		 * @param id price identifier
+		 * @param lists allowed price lists
+		 * @return price matching all filters, or null
+		 */
+		@Price
+		@Nullable PriceContract getPrice(@Nonnull OffsetDateTime moment, long id, @Nonnull String... lists);
+
+		/**
+		 * @return only price or null when absent
+		 */
+		@Price
+		@Nullable PriceContract getPrice();
+
+		/**
+		 * @param currency required currency
+		 * @return only price in the currency or null when absent
+		 */
+		@Price
+		@Nullable PriceContract getPrice(@Nonnull Currency currency);
 		/**
 		 * @return the selling price, if the entity has one
 		 * @throws ContextMissingException when the query omitted the selling-price context
@@ -891,5 +1065,73 @@ class PriceReadContractFunctionalTest {
 		@PriceForSaleRef @Nonnull Set<PriceContract> allPricesForSaleAsSet,
 		@Price(priceList = BASIC) @Nonnull List<PriceContract> basicPrices
 	) implements Serializable {
+	}
+
+	/**
+	 * @param prices all prices in entity order
+	 * @param asList all prices as a list
+	 * @param asSet all prices as a set
+	 * @param basic prices on the basic list
+	 * @param basicSet basic prices as a set
+	 * @param vip single VIP price
+	 */
+	@EntityRef(Entities.PRODUCT)
+	public record AllPrices(
+		@Price @Nullable PriceContract[] prices,
+		@Price @Nonnull List<PriceContract> asList,
+		@Price @Nonnull Set<PriceContract> asSet,
+		@Price(priceList = BASIC) @Nullable PriceContract[] basic,
+		@Price(priceList = BASIC) @Nonnull Set<PriceContract> basicSet,
+		@Price(priceList = VIP) @Nullable PriceContract vip
+	) implements Serializable {
+	}
+
+	/** Methods rejected on first invocation by the price classifier. */
+	@EntityRef(Entities.PRODUCT)
+	public interface InvalidPrices extends Serializable {
+		/**
+		 * @param list single price list
+		 * @param lists price lists in priority order
+		 * @return no result because the signature is invalid
+		 */
+		@Price
+		@Nullable PriceContract getPrice(@Nonnull String list, @Nonnull String... lists);
+
+		/**
+		 * @param id price identifier
+		 * @param other conflicting second identifier
+		 * @return no result because the signature is invalid
+		 */
+		@Price
+		@Nullable PriceContract getPrice(int id, long other);
+
+		/**
+		 * @param first first filter value
+		 * @param second conflicting second filter value
+		 * @return no result because the signature is invalid
+		 */
+		@Price
+		@Nullable PriceContract getPrice(@Nonnull Currency first, @Nonnull Currency second);
+
+		/**
+		 * @param first first filter value
+		 * @param second conflicting second filter value
+		 * @return no result because the signature is invalid
+		 */
+		@Price
+		@Nullable PriceContract getPrice(@Nonnull OffsetDateTime first, @Nonnull OffsetDateTime second);
+
+		/**
+		 * @param valid unsupported validity flag
+		 * @return no result because the signature is invalid
+		 */
+		@Price
+		@Nullable PriceContract getPrice(boolean valid);
+
+		/**
+		 * @return no result because the signature is invalid
+		 */
+		@Price
+		@Nullable String getPrice();
 	}
 }
