@@ -25,9 +25,11 @@ package io.evitadb.store.wal;
 
 import com.carrotsearch.hppc.LongHashSet;
 import com.esotericsoftware.kryo.Kryo;
+import com.esotericsoftware.kryo.io.Input;
 import com.esotericsoftware.kryo.util.Pool;
 import io.evitadb.api.configuration.StorageOptions;
 import io.evitadb.api.configuration.TransactionOptions;
+import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.proxy.mock.EmptyEntitySchemaAccessor;
 import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation.EntityExistence;
@@ -57,6 +59,7 @@ import io.evitadb.store.catalog.DefaultIsolatedWalService;
 import io.evitadb.store.checksum.Crc32CChecksumFactory;
 import io.evitadb.store.compression.CompressionFactory;
 import io.evitadb.store.compression.ZipCompressionFactory;
+import io.evitadb.store.entity.serializer.SerialVersionBasedSerializer;
 import io.evitadb.store.kryo.ObservableOutputKeeper;
 import io.evitadb.store.model.reference.LogFileRecordReference;
 import io.evitadb.store.model.reference.TransactionMutationWithWalFileReference;
@@ -68,7 +71,9 @@ import io.evitadb.store.shared.kryo.KryoFactory;
 import io.evitadb.store.shared.model.FileLocation;
 import io.evitadb.store.wal.AbstractMutationLog.FirstAndLastVersionsInWalFile;
 import io.evitadb.store.wal.WalRotationCrashTestSupport.RotationCrash;
+import io.evitadb.store.wal.data.EntityUpsertMutationSerializer;
 import io.evitadb.store.wal.supplier.MutationSupplier;
+import io.evitadb.store.wal.supplier.ReverseMutationSupplier;
 import io.evitadb.store.wal.supplier.TransactionMutationWithLocation;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.test.generator.DataGenerator;
@@ -91,6 +96,7 @@ import org.mockito.Mockito;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.File;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
@@ -112,8 +118,17 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Random;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.IntSupplier;
 import java.util.function.LongConsumer;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -122,6 +137,8 @@ import static io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService
 
 import static io.evitadb.store.wal.CatalogWriteAheadLog.getFirstAndLastVersionsFromWalFile;
 import static io.evitadb.store.wal.CatalogWriteAheadLog.getIndexFromWalFileName;
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.*;
 import static io.evitadb.test.TestTags.STORAGE;
 import static io.evitadb.test.TestTags.WAL;
@@ -550,6 +567,283 @@ public class CatalogWriteAheadLogIntegrationTest implements EvitaTestSupport {
 					iterator.next();
 				}
 				versions.add(transaction.getVersion());
+			}
+		}
+	}
+
+	/**
+	 * Exercises the supplier lifecycle using a real transaction in both read directions.
+	 */
+	@Nested
+	@DisplayName("Mutation supplier lifecycle")
+	class MutationSupplierLifecycleTests {
+		private final StorageSettings settings = new StorageSettings(
+			StorageOptions.builder().compress(false).build(), TransactionOptions.builder().build()
+		);
+		private final AtomicInteger callbackCalls = new AtomicInteger();
+
+		/** Writes a transaction with an entity mutation so the second supplier call deserializes a payload. */
+		@BeforeEach
+		void writeTransaction() {
+			writeWal(bigOffHeapMemoryManager, new int[]{1});
+		}
+
+		/**
+		 * Stops the read inside the serializer and checks Kryo ownership until it can finish.
+		 *
+		 * @param reverse whether to read the transaction in reverse order
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("should retain the Kryo while stream close waits for deserialization")
+		void shouldRetainKryoWhenStreamClosesDuringDeserialization(boolean reverse) throws Exception {
+			final CountDownLatch reading = new CountDownLatch(1);
+			final CountDownLatch resume = new CountDownLatch(1);
+			final CountDownLatch closeStarted = new CountDownLatch(1);
+			final CountDownLatch closeFinished = new CountDownLatch(1);
+			final Pool<Kryo> pool = createReaderPool(input -> {
+				reading.countDown();
+				await(resume);
+			});
+			final Kryo readerKryo = pool.obtain();
+			pool.free(readerKryo);
+			final Supplier<CatalogBoundMutation> supplier =
+				openSupplier(reverse, pool, this.callbackCalls::incrementAndGet);
+			try (
+				final ExecutorService workers = Executors.newFixedThreadPool(2, Thread.ofPlatform().daemon().factory());
+				final Stream<CatalogBoundMutation> stream = Stream.generate(supplier).onClose(() -> close(supplier))
+			) {
+				final Iterator<CatalogBoundMutation> iterator = stream.iterator();
+				assertInstanceOf(TransactionMutation.class, iterator.next());
+				final Future<CatalogBoundMutation> read = workers.submit(iterator::next);
+				final boolean closedDuringRead;
+				final Kryo borrowedDuringRead;
+				final Future<?> close;
+				try {
+					await(reading);
+					close = workers.submit(() -> {
+						closeStarted.countDown();
+						stream.close();
+						closeFinished.countDown();
+					});
+					await(closeStarted);
+					closedDuringRead = closeFinished.await(250, MILLISECONDS);
+					borrowedDuringRead = pool.obtain();
+				} finally {
+					resume.countDown();
+				}
+				assertAll(
+					() -> assertFalse(closedDuringRead, "Close finished before deserialization"),
+					() -> assertNotSame(readerKryo, borrowedDuringRead, "The active reader still owns its Kryo"),
+					() -> assertInstanceOf(EntityUpsertMutation.class, read.get(30, SECONDS))
+				);
+				close.get(30, SECONDS);
+				assertEquals(1, this.callbackCalls.get());
+				assertEquals(1, pool.getFree());
+				assertSame(readerKryo, pool.obtain());
+			}
+		}
+
+		/** Checks that sequential closes return the same borrowed instance only once. */
+		@Test
+		@DisplayName("should release the Kryo and run the callback once when closed twice")
+		void shouldReleaseResourcesOnceWhenClosedTwice() {
+			final Pool<Kryo> pool = createReaderPool(input -> {});
+			final Supplier<CatalogBoundMutation> supplier =
+				openSupplier(false, pool, this.callbackCalls::incrementAndGet);
+			close(supplier);
+			close(supplier);
+			assertAll(() -> assertEquals(1, pool.getFree()), () -> assertEquals(1, this.callbackCalls.get()));
+		}
+
+		/** A second closer can finish while the first is running the callback. */
+		@Test
+		@DisplayName("should close once when two close calls overlap")
+		void shouldReleaseResourcesOnceWhenClosersOverlap() throws Exception {
+			final Pool<Kryo> pool = createReaderPool(input -> {});
+			final CountDownLatch callbackStarted = new CountDownLatch(1);
+			final CountDownLatch resume = new CountDownLatch(1);
+			final Supplier<CatalogBoundMutation> supplier = openSupplier(false, pool, () -> {
+				if (this.callbackCalls.incrementAndGet() == 1) {
+					callbackStarted.countDown();
+					await(resume);
+				}
+			});
+			try (
+				final ExecutorService workers = Executors.newFixedThreadPool(2, Thread.ofPlatform().daemon().factory())
+			) {
+				final Future<?> firstClose = workers.submit(() -> close(supplier));
+				try {
+					await(callbackStarted);
+					workers.submit(() -> close(supplier)).get(30, SECONDS);
+					assertAll(() -> assertEquals(1, pool.getFree()), () -> assertEquals(1, this.callbackCalls.get()));
+				} finally {
+					resume.countDown();
+					firstClose.get(30, SECONDS);
+				}
+			}
+		}
+
+		/**
+		 * The first mutation is the transaction header loaded by the constructor.
+		 *
+		 * @param reverse whether to create a reverse supplier
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("should reject reads after close even with a transaction header loaded")
+		void shouldThrowWhenReadAfterClose(boolean reverse) {
+			final Supplier<CatalogBoundMutation> supplier =
+				openSupplier(reverse, createReaderPool(input -> {}), this.callbackCalls::incrementAndGet);
+			close(supplier);
+			assertThrows(InstanceTerminatedException.class, supplier::get);
+		}
+
+		/**
+		 * Reads past the last mutation twice while the supplier is open.
+		 *
+		 * @param reverse whether to exhaust the transaction in reverse order
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("should return null repeatedly when the open supplier is exhausted")
+		void shouldReturnNullWhenOpenSupplierIsExhausted(boolean reverse) {
+			final Supplier<CatalogBoundMutation> supplier =
+				openSupplier(reverse, createReaderPool(input -> {}), this.callbackCalls::incrementAndGet);
+			try {
+				assertInstanceOf(TransactionMutation.class, supplier.get());
+				assertInstanceOf(EntityUpsertMutation.class, supplier.get());
+				assertNull(supplier.get());
+				assertNull(supplier.get());
+			} finally {
+				close(supplier);
+			}
+		}
+
+		/** A bounded supplier stays exhausted when the log contains newer transactions. */
+		@Test
+		@DisplayName("should stay exhausted at a forward version bound with newer transactions")
+		void shouldStayExhaustedWhenNewerTransactionsExist() {
+			writeWal(bigOffHeapMemoryManager, new int[]{1});
+			try (
+				final MutationSupplier<CatalogBoundMutation> supplier =
+					wal.createSupplier(1L, 1L, VersionSource.INTERNAL)
+			) {
+				assertInstanceOf(TransactionMutation.class, supplier.get());
+				assertInstanceOf(EntityUpsertMutation.class, supplier.get());
+				assertNull(supplier.get());
+				assertNull(supplier.get());
+			}
+		}
+
+		/** Forces the real input to close, then signals failure at the stream boundary. */
+		@Test
+		@DisplayName("should finish resource cleanup when closing the input fails")
+		void shouldReleaseKryoAndRunCallbackWhenInputCloseFails() {
+			final AtomicReference<Input> capturedInput = new AtomicReference<>();
+			final Pool<Kryo> pool = createReaderPool(capturedInput::set);
+			final Supplier<CatalogBoundMutation> supplier =
+				openSupplier(false, pool, this.callbackCalls::incrementAndGet);
+			supplier.get();
+			supplier.get();
+			final Input input = capturedInput.get();
+			final AtomicInteger inputCloses = new AtomicInteger();
+			final IllegalStateException failure = new IllegalStateException();
+			input.setInputStream(new FilterInputStream(input.getInputStream()) {
+				@Override
+				public void close() throws IOException {
+					inputCloses.incrementAndGet();
+					super.close();
+					throw failure;
+				}
+			});
+			assertSame(failure, assertThrows(IllegalStateException.class, () -> close(supplier)));
+			assertAll(
+				() -> assertEquals(1, pool.getFree()),
+				() -> assertEquals(1, this.callbackCalls.get()),
+				() -> assertDoesNotThrow(() -> close(supplier)),
+				() -> assertEquals(1, inputCloses.get())
+			);
+		}
+
+		/**
+		 * Opens a supplier directly to install a close callback and test repeated calls to the same instance.
+		 *
+		 * @param reverse whether to open the reverse supplier
+		 * @param pool pool that supplies Kryo instances for reading
+		 * @param onClose callback to invoke when the supplier closes
+		 * @return the open supplier for the transaction at version 1
+		 */
+		@Nonnull
+		private Supplier<CatalogBoundMutation> openSupplier(
+			boolean reverse, @Nonnull Pool<Kryo> pool, @Nonnull Runnable onClose
+		) {
+			return reverse ?
+				new ReverseMutationSupplier<>(
+					1L, index -> getWalFileName(TEST_CATALOG, index), walDirectory, this.settings,
+					0, pool, new ConcurrentHashMap<>(), onClose, WalKind.CATALOG
+				) :
+				new MutationSupplier<>(
+					1L, null, index -> getWalFileName(TEST_CATALOG, index), walDirectory, this.settings,
+					0, pool, new ConcurrentHashMap<>(), VersionSource.INTERNAL, onClose, WalKind.CATALOG
+				);
+		}
+
+		/**
+		 * Builds a thread-safe pool that observes entity deserialization before reading its fields.
+		 *
+		 * @param beforeRead action to run with the input on each entity read
+		 * @return the pool used only by the test readers
+		 */
+		@Nonnull
+		private Pool<Kryo> createReaderPool(@Nonnull Consumer<Input> beforeRead) {
+			return new Pool<>(true, false, 4) {
+				@Override
+				protected Kryo create() {
+					final Kryo kryo = KryoFactory.createKryo(WalKryoConfigurer.INSTANCE);
+					final EntityUpsertMutationSerializer serializer = new EntityUpsertMutationSerializer() {
+						@Override
+						public EntityUpsertMutation read(
+							@Nonnull Kryo reader,
+							@Nonnull Input input,
+							@Nonnull Class<? extends EntityUpsertMutation> type
+						) {
+							beforeRead.accept(input);
+							return super.read(reader, input, type);
+						}
+					};
+					kryo.getRegistration(EntityUpsertMutation.class).setSerializer(
+						new SerialVersionBasedSerializer<>(serializer, EntityUpsertMutation.class)
+					);
+					return kryo;
+				}
+			};
+		}
+
+		/**
+		 * Closes the supplier created in either direction.
+		 *
+		 * @param supplier the supplier to close
+		 */
+		private void close(@Nonnull Supplier<CatalogBoundMutation> supplier) {
+			switch (supplier) {
+				case MutationSupplier<?> forward -> forward.close();
+				case ReverseMutationSupplier<?> reverse -> reverse.close();
+				default -> throw new AssertionError("Unexpected supplier");
+			}
+		}
+
+		/**
+		 * Fails the test if a worker does not reach the expected point.
+		 *
+		 * @param latch signal from the worker or test thread
+		 */
+		private void await(@Nonnull CountDownLatch latch) {
+			try {
+				assertTrue(latch.await(30, SECONDS));
+			} catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+				throw new AssertionError(ex);
 			}
 		}
 	}
