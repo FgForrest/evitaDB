@@ -357,6 +357,11 @@ Two further notes on exported query labels:
 - Values are read from a comma/equals-delimited bag, so avoid commas (`,`) or equals signs (`=`) inside the values of
   exported labels; keep them bounded and simple, as their cardinality safety requires anyway.
 
+The configured labels are also published by the `io_evitadb_query_exported_label_info` metric - one data point per
+label, carrying its configured name (`query_label`) and the dimension it is exported under (`dimension`). Dashboards
+and alerting rules can read it to find the exported dimensions without knowing the server configuration. The metric
+is available since evitaDB 2026.3.1.
+
 ### JFR events
 
 The [JFR events](https://docs.oracle.com/javacomponents/jmc-5-4/jfr-runtime-guide/about.htm#JFRUH170) can also be

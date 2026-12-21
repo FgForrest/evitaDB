@@ -388,7 +388,17 @@ public class JfrDocumentation implements EvitaTestSupport {
 		new MetricLabel("java_version", "<strong>JVM version</strong>: The <code>java.version</code> system property of the JVM running evitaDB."),
 		new MetricLabel("problem_type", "<strong>Health problem type</strong>: Identifier of the active health problem."),
 		new MetricLabel("api_type", "<strong>API type</strong>: External API whose readiness is being reported (REST, GraphQL, gRPC, ...)."),
-		new MetricLabel("error_type", "<strong>Error type</strong>: Class of the error being counted.")
+		new MetricLabel("error_type", "<strong>Error type</strong>: Class of the error being counted."),
+		new MetricLabel(
+			"query_label",
+			"<strong>Query label</strong>: Name of a query label listed in <code>exportedQueryLabels</code>, " +
+				"as configured."
+		),
+		new MetricLabel(
+			"dimension",
+			"<strong>Prometheus dimension</strong>: Name of the dimension under which an exported query label " +
+				"appears on the query metrics (the sanitized configured name)."
+		)
 	);
 
 	/**
@@ -405,6 +415,15 @@ public class JfrDocumentation implements EvitaTestSupport {
 			"INFO",
 			"<strong>evitaDB build information</strong>: a constant <code>info</code> metric exposing the running server's version, abbreviated git commit hash and JVM version. Useful for tracking deployments without consulting logs.",
 			new String[]{"version", "commit", "java_version"}
+		),
+		new Metric(
+			"io_evitadb_query_exported_label_info",
+			"INFO",
+			"<strong>Exported query labels</strong>: a constant <code>info</code> metric with one data point per " +
+				"query label listed in <code>exportedQueryLabels</code>, carrying its configured name and the " +
+				"Prometheus dimension it is exported under. Dashboards use it to discover the exported dimensions " +
+				"without knowing the server configuration; it has no data points when no query label is exported.",
+			new String[]{"query_label", "dimension"}
 		),
 		new Metric(
 			"io_evitadb_probe_health_problem",
