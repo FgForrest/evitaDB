@@ -4159,6 +4159,30 @@
       },
       "overrides": []
      },
+     "transformations": [
+      {
+       "id": "reduce",
+       "options": {
+        "mode": "seriesToRows",
+        "reducers": [
+         "lastNotNull"
+        ],
+        "includeTimeField": false
+       }
+      },
+      {
+       "id": "sortBy",
+       "options": {
+        "fields": {},
+        "sort": [
+         {
+          "field": "Last *",
+          "desc": true
+         }
+        ]
+       }
+      }
+     ],
      "options": {
       "displayMode": "gradient",
       "orientation": "horizontal",
@@ -4179,8 +4203,8 @@
        "calcs": [
         "lastNotNull"
        ],
-       "fields": "",
-       "values": false
+       "fields": "/^Last \\*$/",
+       "values": true
       }
      },
      "repeat": "query_label",
@@ -4237,6 +4261,30 @@
       },
       "overrides": []
      },
+     "transformations": [
+      {
+       "id": "reduce",
+       "options": {
+        "mode": "seriesToRows",
+        "reducers": [
+         "lastNotNull"
+        ],
+        "includeTimeField": false
+       }
+      },
+      {
+       "id": "sortBy",
+       "options": {
+        "fields": {},
+        "sort": [
+         {
+          "field": "Last *",
+          "desc": true
+         }
+        ]
+       }
+      }
+     ],
      "options": {
       "displayMode": "gradient",
       "orientation": "horizontal",
@@ -4257,8 +4305,8 @@
        "calcs": [
         "lastNotNull"
        ],
-       "fields": "",
-       "values": false
+       "fields": "/^Last \\*$/",
+       "values": true
       }
      },
      "id": 51,
@@ -10264,6 +10312,30 @@
       },
       "overrides": []
      },
+     "transformations": [
+      {
+       "id": "reduce",
+       "options": {
+        "mode": "seriesToRows",
+        "reducers": [
+         "lastNotNull"
+        ],
+        "includeTimeField": false
+       }
+      },
+      {
+       "id": "sortBy",
+       "options": {
+        "fields": {},
+        "sort": [
+         {
+          "field": "Last *",
+          "desc": true
+         }
+        ]
+       }
+      }
+     ],
      "options": {
       "displayMode": "gradient",
       "orientation": "horizontal",
@@ -10284,8 +10356,8 @@
        "calcs": [
         "lastNotNull"
        ],
-       "fields": "",
-       "values": false
+       "fields": "/^Last \\*$/",
+       "values": true
       }
      },
      "id": 110,
@@ -14973,6 +15045,30 @@
       },
       "overrides": []
      },
+     "transformations": [
+      {
+       "id": "reduce",
+       "options": {
+        "mode": "seriesToRows",
+        "reducers": [
+         "lastNotNull"
+        ],
+        "includeTimeField": false
+       }
+      },
+      {
+       "id": "sortBy",
+       "options": {
+        "fields": {},
+        "sort": [
+         {
+          "field": "Last *",
+          "desc": true
+         }
+        ]
+       }
+      }
+     ],
      "options": {
       "displayMode": "gradient",
       "orientation": "horizontal",
@@ -14993,8 +15089,8 @@
        "calcs": [
         "lastNotNull"
        ],
-       "fields": "",
-       "values": false
+       "fields": "/^Last \\*$/",
+       "values": true
       }
      },
      "id": 160,
@@ -15048,6 +15144,30 @@
       },
       "overrides": []
      },
+     "transformations": [
+      {
+       "id": "reduce",
+       "options": {
+        "mode": "seriesToRows",
+        "reducers": [
+         "lastNotNull"
+        ],
+        "includeTimeField": false
+       }
+      },
+      {
+       "id": "sortBy",
+       "options": {
+        "fields": {},
+        "sort": [
+         {
+          "field": "Last *",
+          "desc": true
+         }
+        ]
+       }
+      }
+     ],
      "options": {
       "displayMode": "gradient",
       "orientation": "horizontal",
@@ -15068,8 +15188,8 @@
        "calcs": [
         "lastNotNull"
        ],
-       "fields": "",
-       "values": false
+       "fields": "/^Last \\*$/",
+       "values": true
       }
      },
      "id": 161,
@@ -15594,6 +15714,30 @@
       },
       "overrides": []
      },
+     "transformations": [
+      {
+       "id": "reduce",
+       "options": {
+        "mode": "seriesToRows",
+        "reducers": [
+         "lastNotNull"
+        ],
+        "includeTimeField": false
+       }
+      },
+      {
+       "id": "sortBy",
+       "options": {
+        "fields": {},
+        "sort": [
+         {
+          "field": "Last *",
+          "desc": true
+         }
+        ]
+       }
+      }
+     ],
      "options": {
       "displayMode": "gradient",
       "orientation": "horizontal",
@@ -15614,8 +15758,8 @@
        "calcs": [
         "lastNotNull"
        ],
-       "fields": "",
-       "values": false
+       "fields": "/^Last \\*$/",
+       "values": true
       }
      },
      "id": 167,
@@ -16663,6 +16807,30 @@
       },
       "overrides": []
      },
+     "transformations": [
+      {
+       "id": "reduce",
+       "options": {
+        "mode": "seriesToRows",
+        "reducers": [
+         "lastNotNull"
+        ],
+        "includeTimeField": false
+       }
+      },
+      {
+       "id": "sortBy",
+       "options": {
+        "fields": {},
+        "sort": [
+         {
+          "field": "Last *",
+          "desc": true
+         }
+        ]
+       }
+      }
+     ],
      "options": {
       "displayMode": "gradient",
       "orientation": "horizontal",
@@ -16683,8 +16851,8 @@
        "calcs": [
         "lastNotNull"
        ],
-       "fields": "",
-       "values": false
+       "fields": "/^Last \\*$/",
+       "values": true
       }
      },
      "id": 180,
@@ -17173,6 +17341,30 @@
       },
       "overrides": []
      },
+     "transformations": [
+      {
+       "id": "reduce",
+       "options": {
+        "mode": "seriesToRows",
+        "reducers": [
+         "lastNotNull"
+        ],
+        "includeTimeField": false
+       }
+      },
+      {
+       "id": "sortBy",
+       "options": {
+        "fields": {},
+        "sort": [
+         {
+          "field": "Last *",
+          "desc": true
+         }
+        ]
+       }
+      }
+     ],
      "options": {
       "displayMode": "gradient",
       "orientation": "horizontal",
@@ -17193,8 +17385,8 @@
        "calcs": [
         "lastNotNull"
        ],
-       "fields": "",
-       "values": false
+       "fields": "/^Last \\*$/",
+       "values": true
       }
      },
      "id": 186,
@@ -17248,6 +17440,30 @@
       },
       "overrides": []
      },
+     "transformations": [
+      {
+       "id": "reduce",
+       "options": {
+        "mode": "seriesToRows",
+        "reducers": [
+         "lastNotNull"
+        ],
+        "includeTimeField": false
+       }
+      },
+      {
+       "id": "sortBy",
+       "options": {
+        "fields": {},
+        "sort": [
+         {
+          "field": "Last *",
+          "desc": true
+         }
+        ]
+       }
+      }
+     ],
      "options": {
       "displayMode": "gradient",
       "orientation": "horizontal",
@@ -17268,8 +17484,8 @@
        "calcs": [
         "lastNotNull"
        ],
-       "fields": "",
-       "values": false
+       "fields": "/^Last \\*$/",
+       "values": true
       }
      },
      "id": 187,
@@ -18302,6 +18518,30 @@
       },
       "overrides": []
      },
+     "transformations": [
+      {
+       "id": "reduce",
+       "options": {
+        "mode": "seriesToRows",
+        "reducers": [
+         "lastNotNull"
+        ],
+        "includeTimeField": false
+       }
+      },
+      {
+       "id": "sortBy",
+       "options": {
+        "fields": {},
+        "sort": [
+         {
+          "field": "Last *",
+          "desc": true
+         }
+        ]
+       }
+      }
+     ],
      "options": {
       "displayMode": "gradient",
       "orientation": "horizontal",
@@ -18322,8 +18562,8 @@
        "calcs": [
         "lastNotNull"
        ],
-       "fields": "",
-       "values": false
+       "fields": "/^Last \\*$/",
+       "values": true
       }
      },
      "id": 200,

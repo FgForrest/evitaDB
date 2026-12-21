@@ -191,7 +191,13 @@ def bars(**o):
     p['fieldConfig'] = {'defaults': {'color': color_mode,
         'unit': o.get('unit', 'short'), 'min': 0, 'noValue': o.get('noValue', 'No data in range'),
         'thresholds': thr((color or 'dark-blue',)), 'mappings': []}, 'overrides': []}
-    p['options'] = BARGAUGE_OPTIONS
+    # every series is its own frame in the order the data source returns it; turning the frames into rows lets the
+    # rankings (pain index, slowest operations, ...) show the biggest value at the top
+    p['transformations'] = [
+        {'id': 'reduce', 'options': {'mode': 'seriesToRows', 'reducers': ['lastNotNull'], 'includeTimeField': False}},
+        {'id': 'sortBy', 'options': {'fields': {}, 'sort': [{'field': 'Last *', 'desc': True}]}}]
+    p['options'] = dict(BARGAUGE_OPTIONS,
+        reduceOptions={'calcs': ['lastNotNull'], 'fields': '/^Last \\*$/', 'values': True})
     return p
 
 
