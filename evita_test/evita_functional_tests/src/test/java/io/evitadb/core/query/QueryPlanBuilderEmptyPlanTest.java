@@ -39,6 +39,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.OffsetDateTime;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
 import static io.evitadb.api.query.QueryConstraints.collection;
 import static io.evitadb.api.query.QueryConstraints.entityPrimaryKeyInSet;
@@ -80,11 +81,11 @@ class QueryPlanBuilderEmptyPlanTest implements EvitaTestSupport {
 					.getCollectionForEntityInternal(PRODUCT)
 					.orElseThrow();
 				final Query query = Query.query(collection(PRODUCT), filterBy(entityPrimaryKeyInSet(1)));
-				final QueryPlanningContext context = ((EvitaInternalSessionContract) session).execute(
+				final Function<EvitaSessionContract, QueryPlanningContext> contextFactory =
 					internal -> collection.createQueryContext(
 						new EvitaRequest(query, OffsetDateTime.now(), EntityReference.class, null), internal
-					)
-				);
+					);
+				final QueryPlanningContext context = ((EvitaInternalSessionContract) session).execute(contextFactory);
 				final FinishedEvent event = context.getQueryFinishedEvent();
 				assertNotNull(event);
 				assertEquals(0L, event.getPlanned(), "The event must not be started before a plan is built");
