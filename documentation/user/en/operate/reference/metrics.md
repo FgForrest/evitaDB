@@ -21,6 +21,8 @@
     <dd><strong>Conflict policy</strong>: The coarse conflict policy (NONE/CATALOG/COLLECTION/ENTITY) in force for the conflicting scope.</dd>
     <dt>conflictScope</dt>
     <dd><strong>Conflict scope</strong>: The granularity of the conflicting key (e.g. entity, attribute, price, reference).</dd>
+    <dt>dimension</dt>
+    <dd><strong>Prometheus dimension</strong>: Name of the dimension under which an exported query label appears on the query metrics (the sanitized configured name).</dd>
     <dt>direction</dt>
     <dd><strong>GOAWAY direction</strong>: SENT when the server closed the connection, RECEIVED when the peer did.</dd>
     <dt>entityType</dt>
@@ -71,6 +73,8 @@
     <dd><strong>Prospective (client/server)</strong>: Identifies whether the event represents whether event represents server or client view of readiness.
 Client view is the duration viewed from the HTTP client side affected by timeouts, server view is the real
 duration of the probe.</dd>
+    <dt>query_label</dt>
+    <dd><strong>Query label</strong>: Name of a query label listed in <code>exportedQueryLabels</code>, as configured.</dd>
     <dt>reason</dt>
     <dd><strong>Reason</strong>: Why the records/sessions were not persisted (e.g. SAMPLING, MEMORY_SHORTAGE, DISK_SHORTAGE, IO_ERROR, SERIALIZATION_ERROR).</dd>
     <dt>recordType</dt>
@@ -622,6 +626,8 @@ duration of the probe.</dd>
 <dl>
   <dt><code>io_evitadb_build_info</code> (INFO)</dt>
   <dd><strong>evitaDB build information</strong>: a constant <code>info</code> metric exposing the running server's version, abbreviated git commit hash and JVM version. Useful for tracking deployments without consulting logs.<br/><br/><strong>Labels:</strong> <Term>version</Term>, <Term>commit</Term>, <Term>java_version</Term><br/></dd>
+  <dt><code>io_evitadb_query_exported_label_info</code> (INFO)</dt>
+  <dd><strong>Exported query labels</strong>: a constant <code>info</code> metric with one data point per query label listed in <code>exportedQueryLabels</code>, carrying its configured name and the Prometheus dimension it is exported under. Dashboards use it to discover the exported dimensions without knowing the server configuration; it has no data points when no query label is exported.<br/><br/><strong>Labels:</strong> <Term>query_label</Term>, <Term>dimension</Term><br/></dd>
   <dt><code>io_evitadb_probe_health_problem</code> (GAUGE)</dt>
   <dd><strong>Health problem indicator</strong>: set to <code>1</code> while the named health problem is active and reset to <code>0</code> once it clears.<br/><br/><strong>Labels:</strong> <Term>problem_type</Term><br/></dd>
   <dt><code>io_evitadb_probe_api_readiness</code> (GAUGE)</dt>

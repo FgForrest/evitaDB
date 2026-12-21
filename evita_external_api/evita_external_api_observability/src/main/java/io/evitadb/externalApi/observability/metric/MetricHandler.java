@@ -119,6 +119,21 @@ public class MetricHandler {
 		.labelNames("api_type")
 		.help("Status of the API readiness (internal HTTP call check)")
 		.register();
+	/**
+	 * Lists the query labels exported as Prometheus dimensions (see
+	 * {@link ObservabilityOptions#getExportedQueryLabels()}) - one data point per configured label, carrying its
+	 * configured name and the dimension it is exported under. Dashboards read it to discover the dimensions without
+	 * knowing the server configuration.
+	 */
+	private static final Info EXPORTED_QUERY_LABELS = Info.builder()
+		.name("io_evitadb_query_exported_label_info")
+		.labelNames("query_label", "dimension")
+		.help("Query labels exported as dimensions of the query metrics (configured name, Prometheus dimension)")
+		.register();
+	/**
+	 * Label values currently published by {@link #EXPORTED_QUERY_LABELS}, so that a re-initialization can retract them.
+	 */
+	private static final List<String[]> PUBLISHED_EXPORTED_QUERY_LABELS = new ArrayList<>(8);
 	private static final Map<String, RegisteredMetric> REGISTERED_METRICS = new HashMap<>(64);
 	private static final Pattern EVENT = Pattern.compile("Event");
 	private static final Map<String, Runnable> DEFAULT_JVM_METRICS;
@@ -449,6 +464,7 @@ public class MetricHandler {
 		registerJvmMetrics();
 		final Set<Class<? extends CustomMetricsExecutionEvent>> allowedMetrics = getAllowedEventSet();
 		final Set<String> exportedQueryLabels = getExportedQueryLabelSet();
+		publishExportedQueryLabels(exportedQueryLabels);
 
 		final MetricTask metricTask = new MetricTask(allowedMetrics, exportedQueryLabels);
 		scheduler.submit((ServerTask<?,?>) metricTask);
@@ -463,6 +479,29 @@ public class MetricHandler {
 			// log the cause - it carries the actionable message, e.g. a configured query label colliding with a
 			// built-in metric dimension (see MetricHandler#buildConfigurableLabelExporters)
 			log.error("Failed to initialize metric handler in time. Metrics might not work. Start events are not emitted.", e);
+		}
+	}
+
+	/**
+	 * Publishes the exported query labels through the `io_evitadb_query_exported_label_info` metric, replacing any
+	 * labels published by a previous initialization in the same JVM. Each label is published with the same dimension
+	 * name the query metrics use for it (see {@link #buildConfigurableLabelExporters(Field, Set, Set)}).
+	 *
+	 * @param exportedQueryLabels the configured query label names, empty when no label is exported
+	 */
+	static synchronized void publishExportedQueryLabels(@Nonnull Set<String> exportedQueryLabels) {
+		for (final String[] labelValues : PUBLISHED_EXPORTED_QUERY_LABELS) {
+			EXPORTED_QUERY_LABELS.remove(labelValues);
+		}
+		PUBLISHED_EXPORTED_QUERY_LABELS.clear();
+
+		final List<String> sortedNames = new ArrayList<>(exportedQueryLabels);
+		Collections.sort(sortedNames);
+		final Map<String, String> dimensionByLabel = PrometheusLabelNames.assignDimensions(sortedNames, Set.of());
+		for (final Entry<String, String> entry : dimensionByLabel.entrySet()) {
+			final String[] labelValues = {entry.getKey(), entry.getValue()};
+			EXPORTED_QUERY_LABELS.addLabelValues(labelValues);
+			PUBLISHED_EXPORTED_QUERY_LABELS.add(labelValues);
 		}
 	}
 
