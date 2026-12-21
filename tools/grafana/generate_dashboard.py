@@ -22,6 +22,7 @@ Conventions the generated queries follow (see the "Grafana dashboard" section of
 
 import json
 import os
+import re
 import sys
 
 DS = {'type': 'prometheus', 'uid': '${datasource}'}
@@ -135,15 +136,36 @@ def stat(**o):
     return p
 
 
+RED_COLORS = ('red', 'dark-red', 'semi-dark-red', 'light-red', 'super-light-red')
+
+
+def hide_zero_series(o, tgts):
+    """
+    Drops the zero samples of the series that would paint a non-existent problem. In a stacked chart a series that is
+    constantly zero still draws its line on top of the stack, so a red `ERROR` series at zero outlines the whole chart
+    in red even though there is no error at all; without the zero samples a series appears only where it has a value.
+    Unstacked charts get the same treatment for the targets highlighted in red (e.g. `Rejected`), which would
+    otherwise draw a red line along the axis.
+    """
+    red = [ov['matcher']['options'] for ov in o.get('overrides', []) for prop in ov['properties']
+        if prop['id'] == 'color' and prop['value'].get('fixedColor') in RED_COLORS]
+    for tgt in tgts:
+        if o.get('stack') or any(re.search(regex, tgt['legendFormat']) for regex in red):
+            tgt['expr'] = '(' + tgt['expr'] + ') > 0'
+
+
 def ts(**o):
-    p = base('timeseries', o, targets(o['t']))
+    tgts = targets(o['t'])
+    hide_zero_series(o, tgts)
+    p = base('timeseries', o, tgts)
     bars = o.get('bars', False)
     color = {'mode': o['cmode']} if o.get('cmode') else {'mode': 'shades', 'fixedColor': o.get('color', 'blue')}
     defaults = {'color': color,
         'unit': o.get('unit', 'short'),
         'custom': {'drawStyle': 'bars' if bars else 'line', 'lineWidth': 1 if bars else 2,
             'fillOpacity': o.get('fill', 70 if bars else 25), 'gradientMode': 'opacity', 'showPoints': 'never',
-            'spanNulls': 120000, 'lineInterpolation': 'smooth',
+            # stacked series skip their zero samples (see hide_zero_series), bridging those gaps would invent values
+            'spanNulls': False if o.get('stack') else 120000, 'lineInterpolation': 'smooth',
             'stacking': {'mode': 'normal' if o.get('stack') else 'none', 'group': 'A'}, 'axisPlacement': 'auto',
             'axisLabel': o.get('axisLabel', ''), 'axisBorderShow': False, 'axisGridShow': True, 'barAlignment': 0,
             'scaleDistribution': {'type': 'log', 'log': o['log']} if o.get('log') else {'type': 'linear'},

@@ -1872,7 +1872,7 @@
       "uid": "${datasource}"
      },
      "editorMode": "code",
-     "expr": "sum by (error_type) (increase(io_evitadb_errors_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval])) > 0",
+     "expr": "(sum by (error_type) (increase(io_evitadb_errors_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval])) > 0) > 0",
      "legendFormat": "evitaDB: {{error_type}}",
      "range": true,
      "instant": false,
@@ -1884,7 +1884,7 @@
       "uid": "${datasource}"
      },
      "editorMode": "code",
-     "expr": "sum by (error_type) (increase(jvm_errors_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval])) > 0",
+     "expr": "(sum by (error_type) (increase(jvm_errors_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval])) > 0) > 0",
      "legendFormat": "JVM: {{error_type}}",
      "range": true,
      "instant": false,
@@ -1904,7 +1904,7 @@
       "fillOpacity": 70,
       "gradientMode": "opacity",
       "showPoints": "never",
-      "spanNulls": 120000,
+      "spanNulls": false,
       "lineInterpolation": "smooth",
       "stacking": {
        "mode": "normal",
@@ -1979,7 +1979,7 @@
       "uid": "${datasource}"
      },
      "editorMode": "code",
-     "expr": "sum by (error_type) (increase(io_evitadb_client_errors_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval])) > 0",
+     "expr": "(sum by (error_type) (increase(io_evitadb_client_errors_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval])) > 0) > 0",
      "legendFormat": "{{error_type}}",
      "range": true,
      "instant": false,
@@ -1999,7 +1999,7 @@
       "fillOpacity": 70,
       "gradientMode": "opacity",
       "showPoints": "never",
-      "spanNulls": 120000,
+      "spanNulls": false,
       "lineInterpolation": "smooth",
       "stacking": {
        "mode": "normal",
@@ -2074,7 +2074,7 @@
       "uid": "${datasource}"
      },
      "editorMode": "code",
-     "expr": "sum by (taskName) (increase(io_evitadb_system_background_task_rejected_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval])) > 0",
+     "expr": "(sum by (taskName) (increase(io_evitadb_system_background_task_rejected_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval])) > 0) > 0",
      "legendFormat": "Rejected: {{taskName}}",
      "range": true,
      "instant": false,
@@ -2086,7 +2086,7 @@
       "uid": "${datasource}"
      },
      "editorMode": "code",
-     "expr": "sum by (taskName) (increase(io_evitadb_system_background_task_timed_out_timed_out_tasks_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval])) > 0",
+     "expr": "(sum by (taskName) (increase(io_evitadb_system_background_task_timed_out_timed_out_tasks_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval])) > 0) > 0",
      "legendFormat": "Timed out: {{taskName}}",
      "range": true,
      "instant": false,
@@ -2098,7 +2098,7 @@
       "uid": "${datasource}"
      },
      "editorMode": "code",
-     "expr": "sum(increase(io_evitadb_session_killed_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval])) > 0",
+     "expr": "(sum(increase(io_evitadb_session_killed_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval])) > 0) > 0",
      "legendFormat": "Killed sessions",
      "range": true,
      "instant": false,
@@ -2118,7 +2118,7 @@
       "fillOpacity": 70,
       "gradientMode": "opacity",
       "showPoints": "never",
-      "spanNulls": 120000,
+      "spanNulls": false,
       "lineInterpolation": "smooth",
       "stacking": {
        "mode": "normal",
@@ -2773,7 +2773,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum by (catalogName) (rate(io_evitadb_query_finished_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\", entityType=~\"$entityType\"}[$__rate_interval]))",
+       "expr": "(sum by (catalogName) (rate(io_evitadb_query_finished_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\", entityType=~\"$entityType\"}[$__rate_interval]))) > 0",
        "legendFormat": "{{catalogName}}",
        "range": true,
        "instant": false,
@@ -2793,7 +2793,7 @@
         "fillOpacity": 25,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -2869,7 +2869,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "topk(10, sum by (entityType) (rate(io_evitadb_query_finished_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\", entityType=~\"$entityType\"}[$__rate_interval])))",
+       "expr": "(topk(10, sum by (entityType) (rate(io_evitadb_query_finished_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\", entityType=~\"$entityType\"}[$__rate_interval])))) > 0",
        "legendFormat": "{{entityType}}",
        "range": true,
        "instant": false,
@@ -2889,7 +2889,7 @@
         "fillOpacity": 25,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -5105,7 +5105,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum by (catalogName, resolution) (rate(io_evitadb_transaction_transaction_finished_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval]))",
+       "expr": "(sum by (catalogName, resolution) (rate(io_evitadb_transaction_transaction_finished_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval]))) > 0",
        "legendFormat": "{{catalogName}} – {{resolution}}",
        "range": true,
        "instant": false,
@@ -5126,7 +5126,7 @@
         "fillOpacity": 25,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -5218,7 +5218,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum by (catalogName) (increase(io_evitadb_transaction_transaction_finished_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\", resolution=\"ROLLBACK\"}[$__rate_interval])) > 0",
+       "expr": "(sum by (catalogName) (increase(io_evitadb_transaction_transaction_finished_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\", resolution=\"ROLLBACK\"}[$__rate_interval])) > 0) > 0",
        "legendFormat": "Rollback: {{catalogName}}",
        "range": true,
        "instant": false,
@@ -5230,7 +5230,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum by (catalogName, conflictScope) (increase(io_evitadb_transaction_transaction_conflict_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval])) > 0",
+       "expr": "(sum by (catalogName, conflictScope) (increase(io_evitadb_transaction_transaction_conflict_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval])) > 0) > 0",
        "legendFormat": "Conflict: {{catalogName}} / {{conflictScope}}",
        "range": true,
        "instant": false,
@@ -5250,7 +5250,7 @@
         "fillOpacity": 70,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -6802,7 +6802,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum by (gc) (rate(jvm_gc_collection_seconds_count{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval]))",
+       "expr": "(sum by (gc) (rate(jvm_gc_collection_seconds_count{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval]))) > 0",
        "legendFormat": "{{gc}}",
        "range": true,
        "instant": false,
@@ -6822,7 +6822,7 @@
         "fillOpacity": 70,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -7034,7 +7034,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum(jvm_memory_max_bytes{${group_label}=\"$group\", ${instance_label}=~\"$instance\", area=\"heap\"})",
+       "expr": "(sum(jvm_memory_max_bytes{${group_label}=\"$group\", ${instance_label}=~\"$instance\", area=\"heap\"})) > 0",
        "legendFormat": "Max",
        "range": true,
        "instant": false,
@@ -7217,7 +7217,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum by (pool) (jvm_memory_pool_used_bytes{${group_label}=\"$group\", ${instance_label}=~\"$instance\", pool!~\"Metaspace|Compressed Class Space|CodeHeap.*|CodeCache\"})",
+       "expr": "(sum by (pool) (jvm_memory_pool_used_bytes{${group_label}=\"$group\", ${instance_label}=~\"$instance\", pool!~\"Metaspace|Compressed Class Space|CodeHeap.*|CodeCache\"})) > 0",
        "legendFormat": "{{pool}}",
        "range": true,
        "instant": false,
@@ -7237,7 +7237,7 @@
         "fillOpacity": 25,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -7587,7 +7587,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum by (state) (jvm_threads_state{${group_label}=\"$group\", ${instance_label}=~\"$instance\"})",
+       "expr": "(sum by (state) (jvm_threads_state{${group_label}=\"$group\", ${instance_label}=~\"$instance\"})) > 0",
        "legendFormat": "{{state}}",
        "range": true,
        "instant": false,
@@ -7599,7 +7599,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum(jvm_threads_deadlocked{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}) > 0",
+       "expr": "(sum(jvm_threads_deadlocked{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}) > 0) > 0",
        "legendFormat": "DEADLOCKED",
        "range": true,
        "instant": false,
@@ -7619,7 +7619,7 @@
         "fillOpacity": 25,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -7819,7 +7819,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "max(process_max_fds{${group_label}=\"$group\", ${instance_label}=~\"$instance\"})",
+       "expr": "(max(process_max_fds{${group_label}=\"$group\", ${instance_label}=~\"$instance\"})) > 0",
        "legendFormat": "Max",
        "range": true,
        "instant": false,
@@ -7972,7 +7972,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum (rate(io_evitadb_system_background_task_rejected_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", taskName=\"request\"}[$__rate_interval])) or vector(0)",
+       "expr": "(sum (rate(io_evitadb_system_background_task_rejected_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", taskName=\"request\"}[$__rate_interval])) or vector(0)) > 0",
        "legendFormat": "Rejected",
        "range": true,
        "instant": false,
@@ -8128,7 +8128,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum (rate(io_evitadb_system_background_task_rejected_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", taskName=\"transaction\"}[$__rate_interval])) or vector(0)",
+       "expr": "(sum (rate(io_evitadb_system_background_task_rejected_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", taskName=\"transaction\"}[$__rate_interval])) or vector(0)) > 0",
        "legendFormat": "Rejected",
        "range": true,
        "instant": false,
@@ -8452,7 +8452,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "max(io_evitadb_system_request_thread_pool_statistics_pool_max{${group_label}=\"$group\", ${instance_label}=~\"$instance\"})",
+       "expr": "(max(io_evitadb_system_request_thread_pool_statistics_pool_max{${group_label}=\"$group\", ${instance_label}=~\"$instance\"})) > 0",
        "legendFormat": "Max",
        "range": true,
        "instant": false,
@@ -8626,7 +8626,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "max(io_evitadb_system_transaction_thread_pool_statistics_pool_max{${group_label}=\"$group\", ${instance_label}=~\"$instance\"})",
+       "expr": "(max(io_evitadb_system_transaction_thread_pool_statistics_pool_max{${group_label}=\"$group\", ${instance_label}=~\"$instance\"})) > 0",
        "legendFormat": "Max",
        "range": true,
        "instant": false,
@@ -8800,7 +8800,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "max(io_evitadb_system_scheduled_executor_statistics_pool_max{${group_label}=\"$group\", ${instance_label}=~\"$instance\"})",
+       "expr": "(max(io_evitadb_system_scheduled_executor_statistics_pool_max{${group_label}=\"$group\", ${instance_label}=~\"$instance\"})) > 0",
        "legendFormat": "Max",
        "range": true,
        "instant": false,
@@ -9441,7 +9441,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "max(io_evitadb_system_evita_statistics_compaction_file_size_threshold_bytes{${group_label}=\"$group\", ${instance_label}=~\"$instance\"})",
+       "expr": "(max(io_evitadb_system_evita_statistics_compaction_file_size_threshold_bytes{${group_label}=\"$group\", ${instance_label}=~\"$instance\"})) > 0",
        "legendFormat": "Compaction size threshold",
        "range": true,
        "instant": false,
@@ -9771,7 +9771,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "1 - max(io_evitadb_system_evita_statistics_compaction_minimal_active_record_share_percent{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}) / 100",
+       "expr": "(1 - max(io_evitadb_system_evita_statistics_compaction_minimal_active_record_share_percent{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}) / 100) > 0",
        "legendFormat": "Compaction threshold",
        "range": true,
        "instant": false,
@@ -10834,7 +10834,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "max(io_evitadb_system_evita_statistics_read_only_handles_limit{${group_label}=\"$group\", ${instance_label}=~\"$instance\"})",
+       "expr": "(max(io_evitadb_system_evita_statistics_read_only_handles_limit{${group_label}=\"$group\", ${instance_label}=~\"$instance\"})) > 0",
        "legendFormat": "Limit",
        "range": true,
        "instant": false,
@@ -13378,7 +13378,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum by (api) (rate(io_evitadb_external_api_request_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval]))",
+       "expr": "(sum by (api) (rate(io_evitadb_external_api_request_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval]))) > 0",
        "legendFormat": "{{api}}",
        "range": true,
        "instant": false,
@@ -13398,7 +13398,7 @@
         "fillOpacity": 25,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -13474,7 +13474,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum by (requestResult) (rate(io_evitadb_external_api_request_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval]))",
+       "expr": "(sum by (requestResult) (rate(io_evitadb_external_api_request_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval]))) > 0",
        "legendFormat": "{{requestResult}}",
        "range": true,
        "instant": false,
@@ -13494,7 +13494,7 @@
         "fillOpacity": 25,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -14114,7 +14114,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum by (httpStatusCode) (rate(io_evitadb_external_api_request_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval]))",
+       "expr": "(sum by (httpStatusCode) (rate(io_evitadb_external_api_request_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval]))) > 0",
        "legendFormat": "{{httpStatusCode}}",
        "range": true,
        "instant": false,
@@ -14134,7 +14134,7 @@
         "fillOpacity": 25,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -14683,7 +14683,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "topk(15, sum by (operationName) (rate(io_evitadb_external_api_graphql_request_executed_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\", graphQLInstanceType=\"DATA\"}[$__rate_interval])))",
+       "expr": "(topk(15, sum by (operationName) (rate(io_evitadb_external_api_graphql_request_executed_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\", graphQLInstanceType=\"DATA\"}[$__rate_interval])))) > 0",
        "legendFormat": "{{operationName}}",
        "range": true,
        "instant": false,
@@ -14703,7 +14703,7 @@
         "fillOpacity": 25,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -14779,7 +14779,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum by (catalogName, graphQLInstanceType) (rate(io_evitadb_external_api_graphql_request_executed_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval]))",
+       "expr": "(sum by (catalogName, graphQLInstanceType) (rate(io_evitadb_external_api_graphql_request_executed_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval]))) > 0",
        "legendFormat": "{{catalogName}} – {{graphQLInstanceType}}",
        "range": true,
        "instant": false,
@@ -14799,7 +14799,7 @@
         "fillOpacity": 25,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -14875,7 +14875,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum by (responseStatus) (rate(io_evitadb_external_api_graphql_request_executed_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval]))",
+       "expr": "(sum by (responseStatus) (rate(io_evitadb_external_api_graphql_request_executed_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval]))) > 0",
        "legendFormat": "{{responseStatus}}",
        "range": true,
        "instant": false,
@@ -14895,7 +14895,7 @@
         "fillOpacity": 25,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -15785,7 +15785,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum by (catalogName, graphQLInstanceType, buildType) (increase(io_evitadb_external_api_graphql_instance_built_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval])) > 0",
+       "expr": "(sum by (catalogName, graphQLInstanceType, buildType) (increase(io_evitadb_external_api_graphql_instance_built_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval])) > 0) > 0",
        "legendFormat": "{{catalogName}} – {{graphQLInstanceType}} ({{buildType}})",
        "range": true,
        "instant": false,
@@ -15805,7 +15805,7 @@
         "fillOpacity": 70,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -16445,7 +16445,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "topk(15, sum by (operationId) (rate(io_evitadb_external_api_rest_request_executed_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval])))",
+       "expr": "(topk(15, sum by (operationId) (rate(io_evitadb_external_api_rest_request_executed_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval])))) > 0",
        "legendFormat": "{{operationId}}",
        "range": true,
        "instant": false,
@@ -16465,7 +16465,7 @@
         "fillOpacity": 25,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -16541,7 +16541,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum by (catalogName, restInstanceType, restOperationType) (rate(io_evitadb_external_api_rest_request_executed_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval]))",
+       "expr": "(sum by (catalogName, restInstanceType, restOperationType) (rate(io_evitadb_external_api_rest_request_executed_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval]))) > 0",
        "legendFormat": "{{catalogName}} – {{restInstanceType}} {{restOperationType}}",
        "range": true,
        "instant": false,
@@ -16561,7 +16561,7 @@
         "fillOpacity": 25,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -16637,7 +16637,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum by (responseStatus) (rate(io_evitadb_external_api_rest_request_executed_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval]))",
+       "expr": "(sum by (responseStatus) (rate(io_evitadb_external_api_rest_request_executed_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval]))) > 0",
        "legendFormat": "{{responseStatus}}",
        "range": true,
        "instant": false,
@@ -16657,7 +16657,7 @@
         "fillOpacity": 25,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -17511,7 +17511,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum by (catalogName, restInstanceType, buildType) (increase(io_evitadb_external_api_rest_instance_built_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval])) > 0",
+       "expr": "(sum by (catalogName, restInstanceType, buildType) (increase(io_evitadb_external_api_rest_instance_built_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval])) > 0) > 0",
        "legendFormat": "{{catalogName}} – {{restInstanceType}} ({{buildType}})",
        "range": true,
        "instant": false,
@@ -17531,7 +17531,7 @@
         "fillOpacity": 70,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -18161,7 +18161,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum by (grpcResponseStatus) (rate(io_evitadb_api_grpc_evita_procedure_called_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval]))",
+       "expr": "(sum by (grpcResponseStatus) (rate(io_evitadb_api_grpc_evita_procedure_called_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval]))) > 0",
        "legendFormat": "{{grpcResponseStatus}}",
        "range": true,
        "instant": false,
@@ -18181,7 +18181,7 @@
         "fillOpacity": 25,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -18303,7 +18303,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "topk(15, label_replace(sum by (serviceName, procedureName) (rate(io_evitadb_api_grpc_evita_procedure_called_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval])), \"service\", \"$1\", \"serviceName\", \".*\\\\.(.+)\"))",
+       "expr": "(topk(15, label_replace(sum by (serviceName, procedureName) (rate(io_evitadb_api_grpc_evita_procedure_called_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\"}[$__rate_interval])), \"service\", \"$1\", \"serviceName\", \".*\\\\.(.+)\"))) > 0",
        "legendFormat": "{{service}}.{{procedureName}}",
        "range": true,
        "instant": false,
@@ -18323,7 +18323,7 @@
         "fillOpacity": 25,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -18808,7 +18808,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "max by (catalogName) (io_evitadb_cdc_change_catalog_capture_statistics_lagging_subscribers{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\"}) > 0",
+       "expr": "(max by (catalogName) (io_evitadb_cdc_change_catalog_capture_statistics_lagging_subscribers{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\"}) > 0) > 0",
        "legendFormat": "Lagging: {{catalogName}}",
        "range": true,
        "instant": false,
@@ -18920,7 +18920,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum by (catalogName) (rate(io_evitadb_cdc_change_catalog_capture_statistics_events_published_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval]))",
+       "expr": "(sum by (catalogName) (rate(io_evitadb_cdc_change_catalog_capture_statistics_events_published_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval]))) > 0",
        "legendFormat": "{{catalogName}}",
        "range": true,
        "instant": false,
@@ -18940,7 +18940,7 @@
         "fillOpacity": 25,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -19016,7 +19016,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum by (catalogName, area) (rate(io_evitadb_cdc_change_catalog_capture_statistics_per_area_events_published_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval]))",
+       "expr": "(sum by (catalogName, area) (rate(io_evitadb_cdc_change_catalog_capture_statistics_per_area_events_published_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval]))) > 0",
        "legendFormat": "{{catalogName}} {{area}}",
        "range": true,
        "instant": false,
@@ -19036,7 +19036,7 @@
         "fillOpacity": 25,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -19112,7 +19112,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "topk(10, sum by (catalogName, entityType) (rate(io_evitadb_cdc_change_catalog_capture_statistics_per_entity_type_events_published_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval])))",
+       "expr": "(topk(10, sum by (catalogName, entityType) (rate(io_evitadb_cdc_change_catalog_capture_statistics_per_entity_type_events_published_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval])))) > 0",
        "legendFormat": "{{catalogName}} {{entityType}}",
        "range": true,
        "instant": false,
@@ -19132,7 +19132,7 @@
         "fillOpacity": 25,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -19905,7 +19905,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum by (catalogName) (rate(io_evitadb_store_traffic_traffic_recorder_statistics_recorded_records_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval]))",
+       "expr": "(sum by (catalogName) (rate(io_evitadb_store_traffic_traffic_recorder_statistics_recorded_records_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval]))) > 0",
        "legendFormat": "{{catalogName}}",
        "range": true,
        "instant": false,
@@ -19917,7 +19917,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum (rate(io_evitadb_store_traffic_traffic_recorder_statistics_created_sessions_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval]))",
+       "expr": "(sum (rate(io_evitadb_store_traffic_traffic_recorder_statistics_created_sessions_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval]))) > 0",
        "legendFormat": "Sessions created",
        "range": true,
        "instant": false,
@@ -19929,7 +19929,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum (rate(io_evitadb_store_traffic_traffic_recorder_statistics_finished_sessions_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval]))",
+       "expr": "(sum (rate(io_evitadb_store_traffic_traffic_recorder_statistics_finished_sessions_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval]))) > 0",
        "legendFormat": "Sessions finished",
        "range": true,
        "instant": false,
@@ -19949,7 +19949,7 @@
         "fillOpacity": 25,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -20052,7 +20052,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum by (reason) (rate(io_evitadb_store_traffic_traffic_recorder_skipped_records_missed_records_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval])) > 0",
+       "expr": "(sum by (reason) (rate(io_evitadb_store_traffic_traffic_recorder_skipped_records_missed_records_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval])) > 0) > 0",
        "legendFormat": "Missed: {{reason}}",
        "range": true,
        "instant": false,
@@ -20064,7 +20064,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum by (reason) (rate(io_evitadb_store_traffic_traffic_recorder_skipped_records_dropped_sessions_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval])) > 0",
+       "expr": "(sum by (reason) (rate(io_evitadb_store_traffic_traffic_recorder_skipped_records_dropped_sessions_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\"}[$__rate_interval])) > 0) > 0",
        "legendFormat": "Dropped sessions: {{reason}}",
        "range": true,
        "instant": false,
@@ -20084,7 +20084,7 @@
         "fillOpacity": 70,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
@@ -20392,7 +20392,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum by (api, probeResult) (increase(io_evitadb_external_api_readiness_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", prospective=\"SERVER\"}[$__rate_interval]))",
+       "expr": "(sum by (api, probeResult) (increase(io_evitadb_external_api_readiness_total{${group_label}=\"$group\", ${instance_label}=~\"$instance\", prospective=\"SERVER\"}[$__rate_interval]))) > 0",
        "legendFormat": "{{api}} – {{probeResult}}",
        "range": true,
        "instant": false,
@@ -20412,7 +20412,7 @@
         "fillOpacity": 70,
         "gradientMode": "opacity",
         "showPoints": "never",
-        "spanNulls": 120000,
+        "spanNulls": false,
         "lineInterpolation": "smooth",
         "stacking": {
          "mode": "normal",
