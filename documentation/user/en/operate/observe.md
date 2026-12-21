@@ -356,6 +356,11 @@ Two further notes on exported query labels:
 - Values are read from a comma/equals-delimited bag, so avoid commas (`,`) or equals signs (`=`) inside the values of
   exported labels; keep them bounded and simple, as their cardinality safety requires anyway.
 
+The configured labels are also published by the `io_evitadb_query_exported_label_info` metric - one data point per
+label, carrying its configured name (`query_label`) and the dimension it is exported under (`dimension`). Dashboards
+and alerting rules can read it to find the exported dimensions without knowing the server configuration. The metric
+is available since evitaDB 2026.3.1.
+
 ### Grafana dashboard
 
 evitaDB ships a ready-made [Grafana](https://grafana.com/) dashboard that visualizes all metrics described above. It is
@@ -428,10 +433,10 @@ annotations *Instance started* and *Version change* mark restarts and upgrades i
 </Note>
 
 The *Pain index* panels in the queries section show which callers consume most of the query time. They are built on
-[exported query labels](#exporting-query-labels-to-prometheus): one panel is rendered for each label listed in the
-hidden `query_label` variable (by default `job_name` and `rest_method`, the names used in the example above). Change
-the variable to the labels you export, or leave it as it is - the panels then simply report that the label is not
-exported.
+[exported query labels](#exporting-query-labels-to-prometheus): the hidden `query_label` variable discovers the exported
+dimensions from the `io_evitadb_query_exported_label_info` metric, and one panel is rendered for each of them. No
+configuration is needed. Servers older than 2026.3.1 do not publish the metric; to see the pain indexes for them,
+change the `query_label` variable to a custom one listing the dimensions you export.
 
 Every exported query label multiplies the number of time series of the query histograms (latency, returned records)
 by the number of its values - and each histogram already has a series per bucket. With many label values and a long

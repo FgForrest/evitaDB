@@ -120,26 +120,6 @@
     ]
    },
    {
-    "name": "query_label",
-    "label": "Exported query labels",
-    "type": "custom",
-    "query": "job_name,rest_method",
-    "multi": true,
-    "includeAll": true,
-    "hide": 2,
-    "options": [],
-    "current": {
-     "selected": true,
-     "text": [
-      "All"
-     ],
-     "value": [
-      "$__all"
-     ]
-    },
-    "description": "Query labels exported to Prometheus via `exportedQueryLabels` (comma separated). One pain index panel is rendered for each of them."
-   },
-   {
     "name": "sample_hint",
     "label": "Sample limit hint",
     "type": "query",
@@ -187,6 +167,39 @@
     "description": "evitaDB deployment — the values of the label configured in the `group_label` constant.",
     "options": [],
     "current": {}
+   },
+   {
+    "name": "query_label",
+    "label": "Exported query labels",
+    "type": "query",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "definition": "query_result(max by (dimension) (io_evitadb_query_exported_label_info{${group_label}=\"$group\"}) or on () label_replace(vector(0), \"dimension\", \"no_exported_query_label\", \"\", \"\"))",
+    "query": {
+     "qryType": 3,
+     "query": "query_result(max by (dimension) (io_evitadb_query_exported_label_info{${group_label}=\"$group\"}) or on () label_replace(vector(0), \"dimension\", \"no_exported_query_label\", \"\", \"\"))",
+     "refId": "PrometheusVariableQueryEditor-VariableQuery"
+    },
+    "refresh": 2,
+    "sort": 1,
+    "multi": true,
+    "includeAll": true,
+    "regex": "/dimension=\"([^\"]+)\"/",
+    "hide": 2,
+    "description": "Dimensions of the query labels exported via `exportedQueryLabels`, discovered from the `io_evitadb_query_exported_label_info` metric (evitaDB 2026.3.1 and newer). One pain index panel is rendered for each of them.",
+    "options": [],
+    "current": {
+     "selected": true,
+     "text": [
+      "All"
+     ],
+     "value": [
+      "$__all"
+     ]
+    },
+    "allValue": ".*"
    },
    {
     "name": "instance",
@@ -4119,7 +4132,7 @@
     {
      "type": "bargauge",
      "title": "🩹 Pain index by $query_label",
-     "description": "Share of “pain” (total time × average time) per value of an exported query label in the selected range. Requires `exportedQueryLabels` in the observability configuration; the labels shown are configured in the hidden `query_label` dashboard variable.",
+     "description": "Share of “pain” (total time × average time) per value of an exported query label in the selected range. One panel is rendered for each query label exported via `exportedQueryLabels`; the labels are discovered from the `io_evitadb_query_exported_label_info` metric (evitaDB 2026.3.1 and newer).",
      "datasource": {
       "type": "prometheus",
       "uid": "${datasource}"
@@ -4145,7 +4158,7 @@
        },
        "unit": "percent",
        "min": 0,
-       "noValue": "Label $query_label is not exported",
+       "noValue": "No data - export query labels via exportedQueryLabels (evitaDB 2026.3.1+)",
        "thresholds": {
         "mode": "absolute",
         "steps": [

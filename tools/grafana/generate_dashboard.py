@@ -404,11 +404,12 @@ def pain(label):
     return 'topk(20, (' + part + ') / ignoring(' + label + ') group_left sum(' + part + ') * 100) > 0'
 
 
+NO_QUERY_LABEL = 'no_exported_query_label'
 pain_panel = bars(title='🩹 Pain index by $query_label', w=12, h=10, unit='percent',
-    noValue='Label $query_label is not exported',
+    noValue='No data - export query labels via exportedQueryLabels (evitaDB 2026.3.1+)',
     desc='Share of “pain” (total time × average time) per value of an exported query label in the selected range. '
-        'Requires `exportedQueryLabels` in the observability configuration; the labels shown are configured in the '
-        'hidden `query_label` dashboard variable.',
+        'One panel is rendered for each query label exported via `exportedQueryLabels`; the labels are discovered from '
+        'the `io_evitadb_query_exported_label_info` metric (evitaDB 2026.3.1 and newer).',
     t=[T(pain('$query_label'), '{{$query_label}}')])
 pain_panel['repeat'] = 'query_label'
 pain_panel['repeatDirection'] = 'h'
@@ -1154,7 +1155,8 @@ section('🧪 Readiness probes debugging', True, [[
 # ============================================================================================================ ASSEMBLY
 def variable(name, label, query, description, multi=True, regex='', hide=0):
     v = {'name': name, 'label': label, 'type': 'query', 'datasource': DS, 'definition': query,
-        'query': {'qryType': 1, 'query': query, 'refId': 'PrometheusVariableQueryEditor-VariableQuery'},
+        'query': {'qryType': 3 if query.startswith('query_result(') else 1, 'query': query,
+            'refId': 'PrometheusVariableQueryEditor-VariableQuery'},
         'refresh': 2, 'sort': 1, 'multi': multi, 'includeAll': multi, 'regex': regex, 'hide': hide,
         'description': description, 'options': [], 'current': {}}
     if multi:
@@ -1238,11 +1240,6 @@ def build():
         constant('instance_label', 'Instance label', 'instance',
             'Name of the label that identifies one evitaDB process. `instance` in a plain Prometheus scrape '
             'configuration; `pod` is a good choice in Kubernetes.'),
-        {'name': 'query_label', 'label': 'Exported query labels', 'type': 'custom', 'query': 'job_name,rest_method',
-            'multi': True, 'includeAll': True, 'hide': 2, 'options': [],
-            'current': {'selected': True, 'text': ['All'], 'value': ['$__all']},
-            'description': 'Query labels exported to Prometheus via `exportedQueryLabels` (comma separated). One pain '
-                'index panel is rendered for each of them.'},
         {'name': 'sample_hint', 'label': 'Sample limit hint', 'type': 'query', 'datasource': DS, 'hide': 2,
             'skipUrlSync': True,
             'refresh': 2, 'multi': False, 'includeAll': False, 'sort': 0, 'options': [], 'current': {},
@@ -1255,6 +1252,14 @@ def build():
                 '`-search.maxSamplesPerQuery`. Shown in the titles of the panels built from query histograms.'},
         variable('group', '🏷️ Deployment', 'label_values(io_evitadb_build_info, ' + GL + ')',
             'evitaDB deployment — the values of the label configured in the `group_label` constant.', multi=False),
+        # never empty: a repeated panel over a variable without values makes Grafana reload the dashboard endlessly,
+        # so servers without the info metric (older than 2026.3.1) or without exported labels yield a placeholder
+        variable('query_label', 'Exported query labels',
+            'query_result(max by (dimension) (io_evitadb_query_exported_label_info{' + GL + '="$group"}) or on () '
+            'label_replace(vector(0), "dimension", "' + NO_QUERY_LABEL + '", "", ""))',
+            'Dimensions of the query labels exported via `exportedQueryLabels`, discovered from the '
+            '`io_evitadb_query_exported_label_info` metric (evitaDB 2026.3.1 and newer). One pain index panel is '
+            'rendered for each of them.', hide=2, regex='/dimension="([^"]+)"/'),
         variable('instance', '🫛 Instance', 'label_values(io_evitadb_build_info{' + GL + '="$group"}, ' + IL + ')',
             'evitaDB process / pod. “All” = every instance that ran in the selected time range, so the history '
             'survives restarts.'),
