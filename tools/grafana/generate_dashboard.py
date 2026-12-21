@@ -231,6 +231,10 @@ def q(p, m, f, by=''):
         + f + '}{RI})))'
 
 
+# consecutive GraphQL request phases that, together with the operation execution, make up the total duration
+GRAPHQL_PHASES = ('preparation', 'parse', 'validation', 'input_deserialization', 'result_serialization')
+
+
 def avg(m, f, by=''):
     """Average observation of a histogram (rate of sum / rate of count)."""
     b = ' by (' + by + ')' if by else ''
@@ -415,9 +419,12 @@ section('📰 Queries & 🪑 sessions — catalog: $catalogName, entity: $entity
     dist(title='🎥 Query latency distribution', w=6, h=10, m=QD, f=FQ,
         desc='Number of queries per latency bucket in the selected time range.'),
     ts(title='⏱️ Planning vs. execution (avg)', w=6, h=10, unit='ms', fill=0,
-        desc='Average time spent building the execution plan vs. executing the chosen plan.',
+        desc='Average time spent building the execution plan vs. executing the chosen plan. Execution is derived as '
+            'total minus planning: evitaDB up to 2026.3 measures queries answered by an empty plan from the epoch '
+            'and its execution duration metric is unusable there.',
         t=[T(avg('io_evitadb_query_finished_plan_duration_milliseconds', FQ), 'Planning'),
-            T(avg('io_evitadb_query_finished_execution_duration_milliseconds', FQ), 'Execution'),
+            T('clamp_min((' + avg(QD, FQ) + ') - ('
+                + avg('io_evitadb_query_finished_plan_duration_milliseconds', FQ) + '), 0)', 'Execution'),
             T(avg(QD, FQ), 'Total')], overrides=[ov_dash('^Total$', 'purple')]),
     ts(title='🧾 Records per query (avg)', w=6, h=10, log=10, fill=0,
         desc='Average number of records scanned, found (matching), fetched from storage and returned per query.',
@@ -895,17 +902,25 @@ section('🔌 GraphQL requests — catalog: $catalogName', True, [[
         t=[T('topk(20, (' + GSUM + ' ^ 2 / ' + GCNT + ') / ignoring(operationName) group_left sum(' + GSUM + ' ^ 2 / '
             + GCNT + ') * 100) > 0', '{{operationName}}')]),
     dist(title='⚡ Data API latency', w=4, h=12, m=GQ + 'duration_milliseconds', f=GD),
-    dist(title='⚙️ Successful query execution', w=4, h=12, m=GQ + 'operation_execution_duration_milliseconds', f=GDQ),
+    dist(title='⚙️ Successful query execution', w=4, h=12, m=GQ + 'operation_execution_duration_milliseconds', f=GDQ,
+        desc='Requests per operation execution bucket. evitaDB 2026.2 puts requests whose execution start was not '
+            'recorded into the last (+Inf) bucket.'),
     dist(title='🧮 API overhead', w=4, h=12, m=GQ + 'execution_api_overhead_duration_milliseconds', f=GDQ),
 ], [
     ts(title='⏱️ Request phases (avg, Data API)', w=24, h=9, unit='ms', log=2, fill=0, legendTable=True,
         calcs=['mean', 'max'],
+        desc='Average duration of the request phases. Operation execution is derived as the total duration minus '
+            'the other consecutive phases: evitaDB 2026.2 measures it from the epoch when the start of the execution '
+            'was not recorded.',
         t=[T(avg(GQ + m + '_duration_milliseconds', GD), label) for m, label in (
             ('preparation', 'Preparation'), ('parse', 'Parsing'), ('validation', 'Validation'),
             ('input_deserialization', 'Input deserialization'),
-            ('internal_evitadb_input_reconstruction', 'evitaDB input reconstruction'),
-            ('operation_execution', 'Operation execution'), ('result_serialization', 'Result serialization'),
-            ('execution_api_overhead', 'API overhead'))]),
+            ('internal_evitadb_input_reconstruction', 'evitaDB input reconstruction'))]
+        + [T('clamp_min((' + avg(GQ + 'duration_milliseconds', GD) + ')' + ''.join(
+            ' - (' + avg(GQ + m + '_duration_milliseconds', GD) + ')' for m in GRAPHQL_PHASES) + ', 0)',
+            'Operation execution')]
+        + [T(avg(GQ + m + '_duration_milliseconds', GD), label) for m, label in (
+            ('result_serialization', 'Result serialization'), ('execution_api_overhead', 'API overhead'))]),
 ]])
 
 GI = 'io_evitadb_external_api_graphql_instance_built_'

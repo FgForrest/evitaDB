@@ -3190,7 +3190,7 @@
     {
      "type": "timeseries",
      "title": "⏱️ Planning vs. execution (avg)",
-     "description": "Average time spent building the execution plan vs. executing the chosen plan.",
+     "description": "Average time spent building the execution plan vs. executing the chosen plan. Execution is derived as total minus planning: evitaDB up to 2026.3 measures queries answered by an empty plan from the epoch and its execution duration metric is unusable there.",
      "datasource": {
       "type": "prometheus",
       "uid": "${datasource}"
@@ -3214,7 +3214,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum (rate(io_evitadb_query_finished_execution_duration_milliseconds_sum{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\", entityType=~\"$entityType\"}[$__rate_interval])) / sum (rate(io_evitadb_query_finished_execution_duration_milliseconds_count{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\", entityType=~\"$entityType\"}[$__rate_interval]))",
+       "expr": "clamp_min((sum (rate(io_evitadb_query_finished_duration_milliseconds_sum{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\", entityType=~\"$entityType\"}[$__rate_interval])) / sum (rate(io_evitadb_query_finished_duration_milliseconds_count{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\", entityType=~\"$entityType\"}[$__rate_interval]))) - (sum (rate(io_evitadb_query_finished_plan_duration_milliseconds_sum{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\", entityType=~\"$entityType\"}[$__rate_interval])) / sum (rate(io_evitadb_query_finished_plan_duration_milliseconds_count{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName\", catalogName!~\".+_[0-9]{13}\", entityType=~\"$entityType\"}[$__rate_interval]))), 0)",
        "legendFormat": "Execution",
        "range": true,
        "instant": false,
@@ -15175,7 +15175,7 @@
     {
      "type": "bargauge",
      "title": "⚙️ Successful query execution",
-     "description": "",
+     "description": "Requests per operation execution bucket. evitaDB 2026.2 puts requests whose execution start was not recorded into the last (+Inf) bucket.",
      "datasource": {
       "type": "prometheus",
       "uid": "${datasource}"
@@ -15359,7 +15359,7 @@
     {
      "type": "timeseries",
      "title": "⏱️ Request phases (avg, Data API)",
-     "description": "",
+     "description": "Average duration of the request phases. Operation execution is derived as the total duration minus the other consecutive phases: evitaDB 2026.2 measures it from the epoch when the start of the execution was not recorded.",
      "datasource": {
       "type": "prometheus",
       "uid": "${datasource}"
@@ -15431,7 +15431,7 @@
         "uid": "${datasource}"
        },
        "editorMode": "code",
-       "expr": "sum (rate(io_evitadb_external_api_graphql_request_executed_operation_execution_duration_milliseconds_sum{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\", graphQLInstanceType=\"DATA\"}[$__rate_interval])) / sum (rate(io_evitadb_external_api_graphql_request_executed_operation_execution_duration_milliseconds_count{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\", graphQLInstanceType=\"DATA\"}[$__rate_interval]))",
+       "expr": "clamp_min((sum (rate(io_evitadb_external_api_graphql_request_executed_duration_milliseconds_sum{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\", graphQLInstanceType=\"DATA\"}[$__rate_interval])) / sum (rate(io_evitadb_external_api_graphql_request_executed_duration_milliseconds_count{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\", graphQLInstanceType=\"DATA\"}[$__rate_interval]))) - (sum (rate(io_evitadb_external_api_graphql_request_executed_preparation_duration_milliseconds_sum{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\", graphQLInstanceType=\"DATA\"}[$__rate_interval])) / sum (rate(io_evitadb_external_api_graphql_request_executed_preparation_duration_milliseconds_count{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\", graphQLInstanceType=\"DATA\"}[$__rate_interval]))) - (sum (rate(io_evitadb_external_api_graphql_request_executed_parse_duration_milliseconds_sum{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\", graphQLInstanceType=\"DATA\"}[$__rate_interval])) / sum (rate(io_evitadb_external_api_graphql_request_executed_parse_duration_milliseconds_count{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\", graphQLInstanceType=\"DATA\"}[$__rate_interval]))) - (sum (rate(io_evitadb_external_api_graphql_request_executed_validation_duration_milliseconds_sum{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\", graphQLInstanceType=\"DATA\"}[$__rate_interval])) / sum (rate(io_evitadb_external_api_graphql_request_executed_validation_duration_milliseconds_count{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\", graphQLInstanceType=\"DATA\"}[$__rate_interval]))) - (sum (rate(io_evitadb_external_api_graphql_request_executed_input_deserialization_duration_milliseconds_sum{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\", graphQLInstanceType=\"DATA\"}[$__rate_interval])) / sum (rate(io_evitadb_external_api_graphql_request_executed_input_deserialization_duration_milliseconds_count{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\", graphQLInstanceType=\"DATA\"}[$__rate_interval]))) - (sum (rate(io_evitadb_external_api_graphql_request_executed_result_serialization_duration_milliseconds_sum{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\", graphQLInstanceType=\"DATA\"}[$__rate_interval])) / sum (rate(io_evitadb_external_api_graphql_request_executed_result_serialization_duration_milliseconds_count{${group_label}=\"$group\", ${instance_label}=~\"$instance\", catalogName=~\"$catalogName|N/A\", catalogName!~\".+_[0-9]{13}\", graphQLInstanceType=\"DATA\"}[$__rate_interval]))), 0)",
        "legendFormat": "Operation execution",
        "range": true,
        "instant": false,
