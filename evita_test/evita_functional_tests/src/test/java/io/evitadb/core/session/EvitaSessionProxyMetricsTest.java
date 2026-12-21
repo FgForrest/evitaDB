@@ -93,7 +93,10 @@ class EvitaSessionProxyMetricsTest implements EvitaTestSupport {
 		void shouldRecognizeMutationWhenAnnotationIsOnImplementationOnly() throws NoSuchMethodException {
 			final Method method = EvitaSessionContract.class.getMethod("upsertEntity", EntityMutation.class);
 
-			assertEquals(new SessionMethodTraits(false, true, false), EvitaSessionProxy.resolveMethodTraits(method));
+			// tracing of the method is not the subject here - upsertEntity happens to be traced as well
+			final SessionMethodTraits traits = EvitaSessionProxy.resolveMethodTraits(method);
+			assertTrue(traits.mutation(), "upsertEntity must be recognized as a mutation");
+			assertFalse(traits.query(), "upsertEntity must not be recognized as a query");
 		}
 
 		/**
