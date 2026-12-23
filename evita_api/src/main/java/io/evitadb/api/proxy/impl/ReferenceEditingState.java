@@ -34,6 +34,8 @@ import java.io.Serializable;
 
 /**
  * Holds the original reference, its pending changes and the outcome of the last write.
+ * The contracts handed out by one entity for the same reference share this mutable state.
+ * Callers must serialize edits across those contracts because the state is not thread-safe.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
