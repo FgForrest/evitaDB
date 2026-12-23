@@ -1,6 +1,7 @@
 package io.evitadb.roaringbitmap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import com.google.common.primitives.Chars;
 import org.junit.jupiter.api.DisplayName;
@@ -15,6 +16,7 @@ import java.util.LinkedHashSet;
 import java.util.Random;
 import java.util.function.Function;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
 
 /**
  * Regression tests for the forward and reverse {@link PeekableCharIterator}s exposed by every
@@ -237,15 +239,10 @@ public class TestReverseIteratorsOfContainers {
 
 		@Override
 		public Container apply(Container container) {
-			PeekableCharIterator it = container.getCharIterator();
-			container = new RunContainer();
-			while (it.hasNext()) {
-				container = container.add(it.next());
-			}
-			if (!(container instanceof RunContainer)) {
-				throw new RuntimeException("Not a runContainer");
-			}
-			return container;
+			// built directly from a bitmap: adding the values one by one would convert a container
+			// with more than RunContainer.MAX_RUNS runs to an array or a bitmap
+			final BitmapContainer bitmap = container.toBitmapContainer();
+			return new RunContainer(bitmap, bitmap.numberOfRuns());
 		}
 
 		@Override
@@ -267,5 +264,32 @@ public class TestReverseIteratorsOfContainers {
 		public Stream<? extends Arguments> provideArguments(ExtensionContext context) {
 			return this.streams.map(f -> Arguments.of(f));
 		}
+	}
+
+	// A seek inside the current word must not reload bits next() already cleared.
+	@Test
+	@DisplayName("a reverse seek within the current word does not restore consumed bits")
+	public void reverseBitmapSeekDoesNotRestoreConsumedBits() {
+		BitmapContainer container = new BitmapContainer();
+		container.add((char) 10);
+		container.add((char) 65);
+		container.add((char) 70);
+		container.add((char) 80);
+
+		PeekableCharIterator it = container.getReverseCharIterator();
+		assertEquals(80, it.next());
+		it.advanceIfNeeded((char) 90);
+		assertEquals(70, it.peekNext());
+		it.advanceIfNeeded((char) 70);
+		assertEquals(70, it.next());
+		it.advanceIfNeeded((char) 80);
+		assertEquals(65, it.peekNext());
+		it.advanceIfNeeded((char) 10);
+		assertEquals(10, it.next());
+		assertFalse(it.hasNext());
+
+		PeekableCharIterator fresh = container.getReverseCharIterator();
+		fresh.advanceIfNeeded((char) 70);
+		assertEquals(70, fresh.peekNext());
 	}
 }

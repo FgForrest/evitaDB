@@ -91,18 +91,22 @@ public interface ImmutableBitmapDataProvider {
 	PeekableIntIterator getReverseIntIterator();
 
 	/**
-	 * Returns an `ORDERED`, `DISTINCT`, `SORTED`, `SIZED` stream of the set bits in
-	 * unsigned ascending order.
+	 * Returns an `ORDERED`, `DISTINCT`, `SIZED` stream of the set bits in unsigned ascending order.
 	 *
-	 * @return ascending int stream
+	 * The stream is also `SORTED` when the bitmap is empty or its first and last values have the same sign:
+	 * only then is the unsigned order the signed natural order.
+	 *
+	 * @return int stream in unsigned ascending order
 	 */
 	@Nonnull
 	public default IntStream stream() {
-		final int characteristics =
-			Spliterator.ORDERED | Spliterator.DISTINCT | Spliterator.SORTED | Spliterator.SIZED;
+		int characteristics = Spliterator.ORDERED | Spliterator.DISTINCT | Spliterator.SIZED;
+		if (isEmpty() || (first() >= 0) == (last() >= 0)) {
+			characteristics |= Spliterator.SORTED;
+		}
 		final Spliterator.OfInt x =
 			Spliterators.spliterator(
-				new RoaringOfInt(getIntIterator()), getCardinality(), characteristics);
+				new RoaringOfInt(getIntIterator()), getLongCardinality(), characteristics);
 		return StreamSupport.intStream(x, false);
 	}
 
@@ -117,7 +121,7 @@ public interface ImmutableBitmapDataProvider {
 		final int characteristics = Spliterator.ORDERED | Spliterator.DISTINCT | Spliterator.SIZED;
 		final Spliterator.OfInt x =
 			Spliterators.spliterator(
-				new RoaringOfInt(getReverseIntIterator()), getCardinality(), characteristics);
+				new RoaringOfInt(getReverseIntIterator()), getLongCardinality(), characteristics);
 		return StreamSupport.intStream(x, false);
 	}
 

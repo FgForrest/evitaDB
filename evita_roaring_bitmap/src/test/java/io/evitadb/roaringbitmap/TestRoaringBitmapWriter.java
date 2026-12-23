@@ -6,6 +6,8 @@ import static java.lang.Integer.toUnsignedLong;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.roaringbitmap.RoaringBitmapWriter.writer;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.parallel.Execution;
@@ -16,6 +18,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.function.Supplier;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
 
 /**
  * Regression tests for {@link RoaringBitmapWriter}, ported from the upstream RoaringBitmap test
@@ -356,5 +359,45 @@ public class TestRoaringBitmapWriter {
 			new int[]{(7 << 16) + 1, (7 << 16) + 40, (7 << 16) + 200},
 			writer.getUnderlying().toArray()
 		);
+	}
+
+	@ParameterizedTest
+	@DisplayName("an empty range does not append the current key twice")
+	@MethodSource("params")
+	public void emptyRangeDoesNotAppendTheCurrentKeyTwice(
+		Supplier<RoaringBitmapWriter<? extends BitmapDataProvider>> supplier) {
+		RoaringBitmapWriter<? extends BitmapDataProvider> writer = supplier.get();
+		writer.add(70_000);
+		writer.add(0L, 0L);
+		writer.add(100L, 40L);
+		writer.add(70_001);
+		writer.add(70_000L, 70_000L);
+		writer.add(70_002);
+		writer.add(1 << 18);
+		writer.flush();
+		BitmapDataProvider bitmap = writer.getUnderlying();
+		int[] expected = PersistentRoaringBitmap.bitmapOf(70_000, 70_001, 70_002, 1 << 18).toArray();
+		assertArrayEquals(expected, bitmap.toArray());
+		assertEquals(expected.length, bitmap.getCardinality());
+		assertTrue(bitmap.contains(70_000));
+		assertTrue(bitmap.contains(70_001));
+		assertTrue(bitmap.contains(70_002));
+	}
+
+	@Test
+	@DisplayName("an empty range with an endpoint outside [0, 2^32] is refused")
+	public void outOfRangeEmptyRangeThrows() {
+		assertOutOfRangeEmptyRangeThrows(writer().get());
+		assertOutOfRangeEmptyRangeThrows(writer().constantMemory().get());
+	}
+
+	private static void assertOutOfRangeEmptyRangeThrows(
+		RoaringBitmapWriter<? extends BitmapDataProvider> writer) {
+		writer.add(70_000);
+		assertThrows(IllegalArgumentException.class, () -> writer.add(-1L, -1L));
+		writer.add(70_001);
+		writer.flush();
+		assertArrayEquals(
+			PersistentRoaringBitmap.bitmapOf(70_000, 70_001).toArray(), writer.getUnderlying().toArray());
 	}
 }

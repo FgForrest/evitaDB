@@ -30,39 +30,6 @@ public abstract class Node {
 	protected abstract Node clone();
 
 	/**
-	 * Sorts a small child array in place by unsigned key byte using insertion sort, keeping each
-	 * child aligned with its key.
-	 *
-	 * Insertion sort is preferred over a general-purpose sort because these arrays hold at most 16
-	 * entries, where its lower constant factor and lack of allocation win.
-	 *
-	 * @param key      the key bytes, one per child, reordered in place to ascending unsigned order
-	 * @param children the child nodes, moved in lock-step with their keys
-	 * @param left     inclusive lower bound of the range to sort
-	 * @param right    inclusive upper bound of the range to sort
-	 * @return the same `key` array, now sorted
-	 */
-	@Nonnull
-	protected static byte[] sortSmallByteArray(
-		@Nonnull byte[] key, @Nonnull Node[] children, int left, int right) { // x
-		for (int i = left, j = i; i < right; j = ++i) {
-			final byte ai = key[i + 1];
-			final Node child = children[i + 1];
-			final int unsignedByteAi = Byte.toUnsignedInt(ai);
-			while (unsignedByteAi < Byte.toUnsignedInt(key[j])) {
-				key[j + 1] = key[j];
-				children[j + 1] = children[j];
-				if (j-- == left) {
-					break;
-				}
-			}
-			key[j + 1] = ai;
-			children[j + 1] = child;
-		}
-		return key;
-	}
-
-	/**
 	 * Writes this node (header followed by type-specific body) to the given stream.
 	 *
 	 * @param dataOutput the sink to write to

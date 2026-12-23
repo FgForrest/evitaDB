@@ -1,5 +1,6 @@
 package io.evitadb.roaringbitmap.longlong;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import org.junit.jupiter.api.DisplayName;
@@ -15,20 +16,11 @@ import org.junit.jupiter.api.Test;
 public class IntegerUtilTest {
 
 	@Test
-	@DisplayName("Big-endian byte conversion round-trips positive and negative ints")
+	@DisplayName("toBDBytes puts the most significant byte first for positive and negative ints")
 	public void testConvertIntToBytes() {
-		int v = 1;
-		byte[] bytes = IntegerUtil.toBDBytes(v);
-		int revertVal = IntegerUtil.fromBDBytes(bytes);
-		assertEquals(v, revertVal);
-		v = -1;
-		bytes = IntegerUtil.toBDBytes(v);
-		revertVal = IntegerUtil.fromBDBytes(bytes);
-		assertEquals(v, revertVal);
-		v = -125;
-		bytes = IntegerUtil.toBDBytes(v);
-		revertVal = IntegerUtil.fromBDBytes(bytes);
-		assertEquals(v, revertVal);
+		assertArrayEquals(new byte[]{0, 0, 0, 1}, IntegerUtil.toBDBytes(1));
+		assertArrayEquals(new byte[]{-1, -1, -1, -1}, IntegerUtil.toBDBytes(-1));
+		assertArrayEquals(new byte[]{(byte) 0xAA, (byte) 0xBB, 0x0C, 0x0D}, IntegerUtil.toBDBytes(0xAABB0C0D));
 	}
 
 	@Test

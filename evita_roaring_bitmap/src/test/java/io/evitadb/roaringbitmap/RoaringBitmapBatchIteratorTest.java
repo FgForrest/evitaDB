@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.roaringbitmap.RoaringBitmapWriter.writer;
 import static io.evitadb.roaringbitmap.SeededTestData.TestDataSet.testCase;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -23,6 +24,7 @@ import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import java.util.NoSuchElementException;
 
 /**
  * Regression tests for the {@link RoaringBatchIterator} returned by {@link PersistentRoaringBitmap},
@@ -394,5 +396,18 @@ public class RoaringBitmapBatchIteratorTest {
 		assertEquals(10000, it.nextBatch(buffer));
 		assertArrayEquals(IntStream.range(0, 10000).toArray(), buffer);
 		assertFalse(it.hasNext());
+	}
+
+	@Test
+	@DisplayName("asIntIterator().next() refills without a preceding hasNext()")
+	public void testBatchIteratorNextWithoutHasNext() {
+		IntIterator iterator =
+			PersistentRoaringBitmap.bitmapOf(5, 7, 9).getBatchIterator().asIntIterator(new int[2]);
+
+		assertEquals(5, iterator.next());
+		assertEquals(7, iterator.next());
+		assertEquals(9, iterator.next());
+		assertFalse(iterator.hasNext());
+		assertThrows(NoSuchElementException.class, iterator::next);
 	}
 }

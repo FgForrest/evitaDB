@@ -26,19 +26,6 @@ public class IntegerUtil {
 	}
 
 	/**
-	 * convert into its integer representation
-	 *
-	 * @param bytes the big endian integer's byte array
-	 * @return a integer corresponding to input bytes
-	 */
-	public static int fromBDBytes(@Nonnull byte[] bytes) {
-		return (bytes[0] & 0xFF) << 24
-			| (bytes[1] & 0xFF) << 16
-			| (bytes[2] & 0xFF) << 8
-			| bytes[3] & 0xFF;
-	}
-
-	/**
 	 * Returns a copy of `v` with the byte at big-endian position `pos` (0 = most significant)
 	 * replaced by `bv`, leaving the other three bytes untouched.
 	 *

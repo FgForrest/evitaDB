@@ -125,6 +125,11 @@ class ContainerAppender<
 
 	@Override
 	public void add(long min, long max) {
+		if (min >= max) {
+			// ignore an empty range (flushing here would append the current key twice); throw if out of range
+			this.underlying.add(min, max);
+			return;
+		}
 		appendToUnderlying();
 		this.underlying.add(min, max);
 		final int mark = (int) ((max >>> 16) + 1);

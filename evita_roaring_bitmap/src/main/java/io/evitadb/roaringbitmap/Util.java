@@ -455,6 +455,11 @@ public final class Util {
 	 */
 	public static int intersectArrayIntoBitmap(
 		@Nonnull final long[] bitmap, @Nonnull final char[] array, final int length) {
+		if (length == 0) {
+			// an empty array leaves no bits set
+			Arrays.fill(bitmap, 0L);
+			return 0;
+		}
 		int lastWordIndex = 0;
 		int wordIndex = 0;
 		long word = 0L;
@@ -1383,7 +1388,9 @@ public final class Util {
 		if (numContainers == 0) {
 			return new char[0];
 		}
-		return BitSetUtil.arrayContainerBufferOf(0, words.length, numContainers, words);
+		// keys are 16-bit, so words past the first 1,024 of a longer caller buffer are not keys
+		return BitSetUtil.arrayContainerBufferOf(
+			0, Math.min(words.length, BitmapContainer.MAX_CAPACITY / Long.SIZE), numContainers, words);
 	}
 
 	/**

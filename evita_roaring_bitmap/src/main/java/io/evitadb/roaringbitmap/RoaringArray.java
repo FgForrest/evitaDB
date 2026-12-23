@@ -4,6 +4,8 @@
 
 package io.evitadb.roaringbitmap;
 
+import io.evitadb.roaringbitmap.longlong.LongUtils;
+
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.DataInput;
@@ -910,7 +912,7 @@ final class RoaringArray implements Cloneable, Externalizable, AppendableStorage
 	public int hashCode() {
 		int hashvalue = 0;
 		for (int k = 0; k < this.size; ++k) {
-			hashvalue = 31 * hashvalue + this.keys[k] * 0xF0F0F0 + this.values[k].hashCode();
+			hashvalue = 31 * hashvalue + LongUtils.hashEntry(this.keys[k], this.values[k].hashCode());
 		}
 		return hashvalue;
 	}

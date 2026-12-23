@@ -15,7 +15,6 @@ import java.io.DataInput;
 import java.io.DataOutput;
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.util.Arrays;
 import java.util.NoSuchElementException;
 
 import javax.annotation.Nonnull;
@@ -216,6 +215,21 @@ public class HighLowContainer {
 	}
 
 	/**
+	 * Tells whether the store is empty or its first and last high keys have the same sign, which is the high
+	 * bit of the key. The low 16 bits are not read.
+	 *
+	 * @return `true` when unsigned ascending order is also signed ascending order
+	 */
+	public boolean highKeysShareSign() {
+		if (isEmpty()) {
+			return true;
+		}
+		final byte firstKey = this.art.first().getKeyBytes()[0];
+		final byte lastKey = this.art.last().getKeyBytes()[0];
+		return (firstKey >= 0) == (lastKey >= 0);
+	}
+
+	/**
 	 * Gets the first value in the array
 	 *
 	 * @return the first value in the array
@@ -314,13 +328,18 @@ public class HighLowContainer {
 	public void deserialize(@Nonnull ByteBuffer buffer) throws IOException {
 		final ByteBuffer byteBuffer =
 			buffer.order() == LITTLE_ENDIAN ? buffer : buffer.slice().order(LITTLE_ENDIAN);
-		clear();
 		final byte emptyTag = byteBuffer.get();
 		if (emptyTag == EMPTY_TAG) {
+			clear();
 			return;
 		}
-		this.art.deserializeArt(byteBuffer);
-		this.containers.deserialize(byteBuffer);
+		// Install both together. A failure leaves this container unchanged.
+		final Art newArt = new Art();
+		final Containers newContainers = new Containers();
+		newArt.deserializeArt(byteBuffer);
+		newContainers.deserialize(byteBuffer);
+		this.art = newArt;
+		this.containers = newContainers;
 	}
 
 	/**
@@ -365,13 +384,18 @@ public class HighLowContainer {
 	 * @throws IOException indicate the io exception happened
 	 */
 	public void deserialize(@Nonnull DataInput dataInput) throws IOException {
-		clear();
 		final byte emptyTag = dataInput.readByte();
 		if (emptyTag == EMPTY_TAG) {
+			clear();
 			return;
 		}
-		this.art.deserializeArt(dataInput);
-		this.containers.deserialize(dataInput);
+		// Install both together. A failure leaves this container unchanged.
+		final Art newArt = new Art();
+		final Containers newContainers = new Containers();
+		newArt.deserializeArt(dataInput);
+		newContainers.deserialize(dataInput);
+		this.art = newArt;
+		this.containers = newContainers;
 	}
 
 	/**
@@ -383,23 +407,22 @@ public class HighLowContainer {
 	}
 
 	@Override
-	// 'art'/'containers' are swapped only by clear(); hashCode is computed over the live contents, consistent with equals()
+	// 'art'/'containers' are swapped only by clear() and deserialize(); hashCode is computed over the live contents, consistent with equals()
 	@SuppressWarnings("NonFinalFieldReferencedInHashCode")
 	public int hashCode() {
 		int hashCode = 0;
 		final KeyIterator keyIterator = highKeyIterator();
 		while (keyIterator.hasNext()) {
-			final byte[] key = keyIterator.next();
-			final int result = Arrays.hashCode(key);
+			final long key = LongUtils.toLong(keyIterator.next());
 			final long containerIdx = keyIterator.currentContainerIdx();
 			final Container container = this.containers.getContainer(containerIdx);
-			hashCode = 31 * hashCode + result + container.hashCode();
+			hashCode = 31 * hashCode + LongUtils.hashEntry(key, container.hashCode());
 		}
 		return hashCode;
 	}
 
 	@Override
-	// 'art' is swapped only by clear(); equality compares the live contents, consistent with hashCode()
+	// 'art' is swapped only by clear() and deserialize(); equality compares the live contents, consistent with hashCode()
 	@SuppressWarnings("NonFinalFieldReferenceInEquals")
 	public boolean equals(Object object) {
 		if (object instanceof HighLowContainer) {

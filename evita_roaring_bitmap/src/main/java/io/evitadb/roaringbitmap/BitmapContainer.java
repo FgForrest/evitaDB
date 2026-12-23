@@ -60,12 +60,6 @@ public final class BitmapContainer extends Container implements Cloneable {
 
 	@Serial private static final long serialVersionUID = 3L;
 
-	// bail out early when the number of runs is excessive, without
-	// an exact count (just a decent lower bound)
-	private static final int BLOCKSIZE = 128;
-
-	// 64 words can have max 32 runs per word, max 2k runs
-
 	/**
 	 * optimization flag: whether the cardinality of the bitmaps is maintained through branchless
 	 * operations
@@ -100,6 +94,9 @@ public final class BitmapContainer extends Container implements Cloneable {
 	// nruns value for which RunContainer.serializedSizeInBytes ==
 	// BitmapContainer.getArraySizeInBytes()
 	private static final int MAXRUNS = (MAX_CAPACITY_BYTE - 2) / 4;
+
+	// static final so that the JIT compiler treats the choice as a constant and inlines it
+	private static final RunCounter RUN_COUNTER = RunCounter.forCurrentArchitecture();
 
 	/**
 	 * Create a bitmap container with all bits set to false
@@ -745,30 +742,11 @@ public final class BitmapContainer extends Container implements Cloneable {
 	}
 
 	/**
-	 * Hash of the value set, computed over the chunk's canonical word form — see {@link ContainerHash}, which
-	 * carries the reasoning and the three upstream defects this replaces.
-	 *
-	 * This encoding already *is* the canonical form, so the method simply folds its own words; the other two
-	 * containers report the same words without materializing them, and therefore reach the same number for
-	 * the same set. Empty words are skipped because they contribute nothing, which keeps a sparse chunk cheap
-	 * without changing the result.
-	 *
-	 * **This diverges from upstream deliberately and must survive a re-sync.** Upstream returns
-	 * `Arrays.hashCode(bitmap)`, which folds each word as `(int) (e ^ (e >>> 32))` — and that is `0` for
-	 * `-1L` exactly as it is for `0L`, so an all-ones word is invisible to it. Two disjoint dense chunks
-	 * whose every word is saturated hashed identically, reachable with nothing but `add(int)`.
-	 * {@link ContainerHash#mixWord(long)} exists to close that.
+	 * Hash of the value set. The three encodings of one set hash alike; see {@link ContainerHash}.
 	 */
 	@Override
 	public int hashCode() {
-		int hash = ContainerHash.seed();
-		for (int wordIndex = 0; wordIndex < this.bitmap.length; ++wordIndex) {
-			final long word = this.bitmap[wordIndex];
-			if (word != 0L) {
-				hash = ContainerHash.fold(hash, wordIndex, word);
-			}
-		}
-		return hash;
+		return ContainerHash.hashBitmap(this.bitmap);
 	}
 
 	/**
@@ -1544,73 +1522,25 @@ public final class BitmapContainer extends Container implements Cloneable {
 	}
 
 	/**
-	 * Counts maximal runs of consecutive set bits by scanning word boundaries in O(1024) word steps.
+	 * Counts maximal runs of consecutive set bits in one pass over the 1,024 words.
 	 *
 	 * @return the exact number of runs
 	 */
 	@Override
 	int numberOfRuns() {
-		int numRuns = 0;
-		long nextWord = this.bitmap[0];
-
-		for (int i = 0; i < this.bitmap.length - 1; i++) {
-			long word = nextWord;
-			nextWord = this.bitmap[i + 1];
-			numRuns += Long.bitCount((~word) & (word << 1)) + (int) ((word >>> 63) & ~nextWord);
-		}
-
-		long word = nextWord;
-		numRuns += Long.bitCount((~word) & (word << 1));
-		if ((word & 0x8000000000000000L) != 0) {
-			numRuns++;
-		}
-
-		return numRuns;
+		return numberOfRunsUpTo(Integer.MAX_VALUE);
 	}
 
 	/**
-	 * Computes the number of runs
+	 * Counts the runs, but may stop counting and return a partial count once it exceeds `limit`. A returned
+	 * value greater than `limit` is a lower bound on the number of runs; otherwise it is exact.
 	 *
-	 * @return the number of runs
+	 * @param limit number of runs beyond which counting is pointless
+	 * @return the number of runs, or a lower bound greater than `limit`
+	 * @see RunCounter#countRuns(int, long[])
 	 */
-	public int numberOfRunsAdjustment() {
-		int ans = 0;
-		long nextWord = this.bitmap[0];
-		for (int i = 0; i < this.bitmap.length - 1; i++) {
-			final long word = nextWord;
-
-			nextWord = this.bitmap[i + 1];
-			ans += (int) ((word >>> 63) & ~nextWord);
-		}
-		final long word = nextWord;
-
-		if ((word & 0x8000000000000000L) != 0) {
-			ans++;
-		}
-		return ans;
-	}
-
-	/**
-	 * Counts runs in the bitmap only until the total exceeds `mustNotExceed`, returning early once run
-	 * optimization is clearly not worthwhile. The result is a lower bound, not the exact run count.
-	 *
-	 * @param mustNotExceed run count beyond which further counting is pointless
-	 * @return a lower bound on the number of runs
-	 */
-	public int numberOfRunsLowerBound(final int mustNotExceed) {
-		int numRuns = 0;
-
-		for (int blockOffset = 0; blockOffset + BLOCKSIZE <= this.bitmap.length; blockOffset += BLOCKSIZE) {
-
-			for (int i = blockOffset; i < blockOffset + BLOCKSIZE; i++) {
-				long word = this.bitmap[i];
-				numRuns += Long.bitCount((~word) & (word << 1));
-			}
-			if (numRuns > mustNotExceed) {
-				return numRuns;
-			}
-		}
-		return numRuns;
+	int numberOfRunsUpTo(final int limit) {
+		return RUN_COUNTER.countRuns(limit, this.bitmap);
 	}
 
 	/**
@@ -1841,17 +1771,8 @@ public final class BitmapContainer extends Container implements Cloneable {
 	@Nonnull
 	@Override
 	public Container runOptimize() {
-		int numRuns = numberOfRunsLowerBound(MAXRUNS); // decent choice
-
-		int sizeAsRunContainerLowerBound = RunContainer.serializedSizeInBytes(numRuns);
-
-		if (sizeAsRunContainerLowerBound >= getArraySizeInBytes()) {
-			return this;
-		}
-		// else numRuns is a relatively tight bound that needs to be exact
-		// in some cases (or if we need to make the runContainer the right
-		// size)
-		numRuns += numberOfRunsAdjustment();
+		// exact if at most MAXRUNS; otherwise a run container cannot be smaller
+		final int numRuns = numberOfRunsUpTo(MAXRUNS);
 		int sizeAsRunContainer = RunContainer.serializedSizeInBytes(numRuns);
 
 		if (getArraySizeInBytes() > sizeAsRunContainer) {
@@ -2162,12 +2083,14 @@ public final class BitmapContainer extends Container implements Cloneable {
 		int bufferEndPos = offset + endValue;
 		for (int wordIndex = 0; wordIndex < this.bitmap.length; wordIndex++) {
 			long word = this.bitmap[wordIndex];
-			int bufferWordStart = offset + (wordIndex << 6);
-			int bufferWordEnd = bufferWordStart + 64;
-			if (bufferWordStart >= bufferEndPos) {
+			final int containerWordStart = wordIndex << 6;
+			// Clip in container coordinates: the relative end of a word wraps at 2^31, and a negative
+			// offset would make an unsigned comparison of the relative ends take the whole word.
+			if (containerWordStart >= endValue) {
 				return;
 			}
-			if (bufferEndPos < bufferWordEnd) {
+			final int bufferWordStart = offset + containerWordStart;
+			if (endValue < containerWordStart + 64) {
 				// we end on this word
 
 				// some special cases for efficiency
@@ -2200,7 +2123,7 @@ public final class BitmapContainer extends Container implements Cloneable {
 					return;
 				}
 			} else {
-				addWholeWordToRangeConsumer(word, bufferWordStart, bufferWordEnd, rrc);
+				addWholeWordToRangeConsumer(word, bufferWordStart, bufferWordStart + 64, rrc);
 			}
 		}
 	}

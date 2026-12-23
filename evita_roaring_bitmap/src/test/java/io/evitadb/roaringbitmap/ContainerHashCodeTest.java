@@ -7,8 +7,10 @@ import org.junit.jupiter.api.Test;
 import javax.annotation.Nonnull;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -20,20 +22,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Pins the container hash codes to the value set they describe, across all three encodings.
  *
  * Every container is a set of 16-bit values with exactly one canonical 1,024-word form, and
- * {@link ContainerHash} defines the hash over that form. {@link CanonicalForm} checks each encoding against a
- * reference that materializes the words the slow way, and {@link AcrossEncodings} checks the three against
- * each other — which is the {@link Object#hashCode()} contract, because `runOptimize()` re-encodes a chunk
- * without changing the set and {@link Container#equals(Object)} compares sets.
+ * {@link ContainerHash} defines the hash over that form. {@link CanonicalForm} checks each encoding against
+ * {@link ContainerHash#hashBitmap} over words materialized the slow way, and {@link AcrossEncodings} checks the
+ * three against each other - which is the {@link Object#hashCode()} contract, because `runOptimize()` re-encodes
+ * a chunk without changing the set and {@link Container#equals(Object)} compares sets.
  *
- * **Those two are not enough on their own, and {@link IndependentOracle} is why.** Both take their expected
- * value from {@link ContainerHash#ofWords}, which shares `fold`, `mixWord` and the weight table with the three
- * implementations under test — so a change to the weights from `31^i` to `33^i`, or to the mixer's multiplier,
- * would move expectation and actual together and leave them green. They prove that each encoding *emits* the
- * right words; they cannot prove what is *done* with them. {@link IndependentOracle} closes that by writing
- * the documented formula out with its constants inline, and by pinning literal values.
+ * Those two share the key table with the code under test, so a changed table would move expectation and actual
+ * together. {@link IndependentOracle} closes that: it writes the documented formula out with its constants
+ * inline, and pins literal values computed outside Java.
  *
- * {@link UpstreamDefects} is the regression half. It reproduces the three upstream defects this
- * implementation replaces, each as a case that upstream's code gets wrong and this one gets right:
+ * {@link FormerDefects} reproduces the three defects RoaringBitmap had up to release `1.6.31`:
  *
  * 1. the base-32 recurrence (`hash += 31 * hash + entry`) annihilating every entry before the last seven;
  * 2. {@link RunContainer} hashing its run pairs while {@link ArrayContainer} hashed values, so one set had
@@ -41,9 +39,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 3. `Arrays.hashCode(long[])` folding `(int) (e ^ (e >>> 32))`, which is `0` for `-1L` as it is for `0L`,
  *    hiding every saturated word from {@link BitmapContainer}.
  *
- * {@link KnownEqualsAsymmetry} records what was deliberately **not** changed, so that nobody reads the fixed
- * hash as evidence that container equality is sound, and {@link SeedCarriesNoMeaning} does the same for
- * {@link ContainerHash#seed()} — it is a constant offset, not a marker anything may be inferred from.
+ * {@link KnownEqualsAsymmetry} records what was deliberately **not** changed, so that nobody reads the hash as
+ * evidence that container equality is sound.
  */
 @DisplayName("Container hash codes describe the value set, not the encoding")
 public class ContainerHashCodeTest {
@@ -135,7 +132,7 @@ public class ContainerHashCodeTest {
 				// cardinalities either side of the array/bitmap promotion threshold
 				final int cardinality = round < 100 ? 1 + random.nextInt(4096) : 4097 + random.nextInt(8000);
 				final int[] values = randomValues(random, cardinality);
-				final int expected = ContainerHash.ofWords(canonicalWords(values));
+				final int expected = ContainerHash.hashBitmap(canonicalWords(values));
 				for (final Container container : allEncodings(values)) {
 					assertEquals(
 						expected, container.hashCode(),
@@ -147,12 +144,12 @@ public class ContainerHashCodeTest {
 		}
 
 		@Test
-		@DisplayName("an empty container hashes to the seed")
-		void shouldHashAnEmptyContainerToTheSeed() {
+		@DisplayName("an empty container hashes to zero")
+		void shouldHashAnEmptyContainerToZero() {
 			for (final Container container : allEncodings()) {
-				assertEquals(ContainerHash.seed(), container.hashCode());
+				assertEquals(0, container.hashCode());
 			}
-			assertEquals(ContainerHash.seed(), ContainerHash.ofWords(canonicalWords()));
+			assertEquals(0, ContainerHash.hashBitmap(canonicalWords()));
 		}
 
 		@Test
@@ -160,8 +157,8 @@ public class ContainerHashCodeTest {
 		void shouldSeparateASaturatedChunkFromAnEmptyOne() {
 			final int[] everything = range(0, BitmapContainer.MAX_CAPACITY);
 			for (final Container container : allEncodings(everything)) {
-				assertNotEquals(ContainerHash.seed(), container.hashCode());
-				assertEquals(ContainerHash.ofWords(canonicalWords(everything)), container.hashCode());
+				assertNotEquals(0, container.hashCode());
+				assertEquals(ContainerHash.hashBitmap(canonicalWords(everything)), container.hashCode());
 			}
 		}
 
@@ -201,7 +198,7 @@ public class ContainerHashCodeTest {
 
 			final Container fresh = new RunContainer().iadd(0, 200);
 			assertEquals(fresh.hashCode(), grown.hashCode());
-			assertEquals(ContainerHash.ofWords(canonicalWords(range(0, 200))), grown.hashCode());
+			assertEquals(ContainerHash.hashBitmap(canonicalWords(range(0, 200))), grown.hashCode());
 		}
 
 		@Test
@@ -217,17 +214,9 @@ public class ContainerHashCodeTest {
 			// the lazy union defers the population count, so the container reports no cardinality at all -
 			// the hash describes the words and must not consult it, nor short-circuit on a zero it would read
 			assertEquals(-1, ((BitmapContainer) lazy).cardinality, "the test needs an unrepaired lazy union");
-			final int expected = ContainerHash.ofWords(((BitmapContainer) lazy).bitmap.clone());
+			final int expected = ContainerHash.hashBitmap(((BitmapContainer) lazy).bitmap.clone());
 			assertEquals(expected, lazy.hashCode());
 			assertEquals(expected, lazy.repairAfterLazy().hashCode(), "repairing changed the hash");
-		}
-
-		@Test
-		@DisplayName("mixWord maps the empty word to zero, which is what lets a sparse container skip it")
-		void shouldMapTheEmptyWordToZero() {
-			assertEquals(0, ContainerHash.mixWord(0L));
-			assertNotEquals(0, ContainerHash.mixWord(-1L));
-			assertNotEquals(0, ContainerHash.mixWord(1L));
 		}
 	}
 
@@ -265,7 +254,7 @@ public class ContainerHashCodeTest {
 				}
 				final int[] asArray = values.stream().mapToInt(Integer::intValue).toArray();
 				final List<Container> encodings = allEncodings(asArray);
-				final int expected = ContainerHash.ofWords(canonicalWords(asArray));
+				final int expected = ContainerHash.hashBitmap(canonicalWords(asArray));
 				for (final Container container : encodings) {
 					assertEquals(expected, container.hashCode());
 				}
@@ -287,7 +276,7 @@ public class ContainerHashCodeTest {
 			final Container run = fill(new RunContainer(), asArray);
 			assertInstanceOf(RunContainer.class, run, "the test needs a run container");
 			assertEquals(2, run.numberOfRuns(), "the test needs two runs inside one word");
-			assertEquals(ContainerHash.ofWords(canonicalWords(asArray)), run.hashCode());
+			assertEquals(ContainerHash.hashBitmap(canonicalWords(asArray)), run.hashCode());
 		}
 
 		@Test
@@ -297,7 +286,7 @@ public class ContainerHashCodeTest {
 				final int[] values = range(bounds[0], bounds[1] + 1);
 				final Container run = fill(new RunContainer(), values);
 				assertEquals(
-					ContainerHash.ofWords(canonicalWords(values)), run.hashCode(),
+					ContainerHash.hashBitmap(canonicalWords(values)), run.hashCode(),
 					() -> "run " + bounds[0] + ".." + bounds[1] + " hashed wrong"
 				);
 			}
@@ -345,13 +334,13 @@ public class ContainerHashCodeTest {
 	}
 
 	@Nested
-	@DisplayName("the upstream defects this replaces")
-	class UpstreamDefects {
+	@DisplayName("the defects RoaringBitmap had up to 1.6.31")
+	class FormerDefects {
 
 		@Test
 		@DisplayName("containers differing only before their last seven values hash apart")
 		void shouldSeeBeyondTheLastSevenValues() {
-			// upstream's `hash += 31 * hash + value` is base 32, so 2^(5*7) == 0 annihilates everything
+			// the former `hash += 31 * hash + value` is base 32, so 2^(5*7) == 0 annihilates everything
 			// before the last seven values and these two collide
 			final int[] leftValues = new int[200];
 			final int[] rightValues = new int[200];
@@ -378,7 +367,7 @@ public class ContainerHashCodeTest {
 				}
 			}
 			final int[] leftValues = shared.stream().mapToInt(Integer::intValue).toArray();
-			// lengthen only the very first run, which upstream's tail loop cannot see
+			// lengthen only the very first run, which the former tail loop could not see
 			shared.add(10);
 			final int[] rightValues = shared.stream().mapToInt(Integer::intValue).sorted().toArray();
 			final Container left = fill(new RunContainer(), leftValues);
@@ -405,7 +394,7 @@ public class ContainerHashCodeTest {
 		@DisplayName("disjoint dense chunks whose every word is saturated hash apart")
 		void shouldSeeSaturatedWords() {
 			// Arrays.hashCode(long[]) folds (int) (e ^ (e >>> 32)), which is 0 for -1L as it is for 0L,
-			// so upstream hashed these two - and every other all-ones chunk - identically
+			// so these two, and every other all-ones chunk, used to hash identically
 			final int[] lower = range(0, 4160);
 			final int[] upper = range(4160, 8320);
 			final Container left = fill(new BitmapContainer(), lower);
@@ -414,14 +403,42 @@ public class ContainerHashCodeTest {
 			assertInstanceOf(BitmapContainer.class, right, "the defect is BitmapContainer.hashCode's");
 			assertNotEquals(left, right);
 			assertNotEquals(left.hashCode(), right.hashCode());
-			assertEquals(ContainerHash.ofWords(canonicalWords(lower)), left.hashCode());
-			assertEquals(ContainerHash.ofWords(canonicalWords(upper)), right.hashCode());
+			assertEquals(ContainerHash.hashBitmap(canonicalWords(lower)), left.hashCode());
+			assertEquals(ContainerHash.hashBitmap(canonicalWords(upper)), right.hashCode());
+		}
+	}
+
+	/**
+	 * Distribution checks ported from upstream #954.
+	 */
+	@Nested
+	@DisplayName("collisions stay rare")
+	class Distribution {
+
+		@Test
+		@DisplayName("the 65,536 single-value containers leave at most a few collisions")
+		void shouldSeeEveryValueAlone() {
+			final Set<Integer> hashes = new HashSet<>();
+			for (int i = 0; i < BitmapContainer.MAX_CAPACITY; i++) {
+				final int hash = new ArrayContainer(new char[]{(char) i}).hashCode();
+				assertEquals(hash, new RunContainer(new char[]{(char) i, 0}, 1).hashCode());
+				hashes.add(hash);
+			}
+			assertTrue(hashes.size() > 65_525, () -> hashes.size() + " distinct hashes");
 		}
 
 		@Test
-		@DisplayName("a saturated word is not the same as an absent one")
-		void shouldSeparateASaturatedWordFromAnAbsentOne() {
-			assertNotEquals(ContainerHash.mixWord(-1L), ContainerHash.mixWord(0L));
+		@DisplayName("every value of an array or bitmap container moves the hash")
+		void shouldDependOnEveryValue() {
+			final Set<Integer> arrays = new HashSet<>();
+			final Set<Integer> bitmaps = new HashSet<>();
+			for (int i = 0; i < 900; i++) {
+				arrays.add(fill(
+					new ArrayContainer(), i, 20_000, 20_001, 20_002, 20_003, 20_004, 20_005, 20_006).hashCode());
+				bitmaps.add(fill(new BitmapContainer(), range(64 * i, 64 * i + 6_400)).hashCode());
+			}
+			assertTrue(arrays.size() > 890);
+			assertTrue(bitmaps.size() > 890);
 		}
 	}
 
@@ -455,109 +472,20 @@ public class ContainerHashCodeTest {
 	}
 
 	@Nested
-	@DisplayName("the seed carries no meaning")
-	class SeedCarriesNoMeaning {
-		/**
-		 * The multiplier inside {@link ContainerHash#mixWord(long)}, mirrored here because the witnesses below
-		 * are derived from it. If the mixer ever changes, these two tests fail and the witnesses have to be
-		 * re-derived from the new constant — which is the point: the claim they refute is about the shape of
-		 * the function, not about these particular words.
-		 */
-		private static final long MIX_MULTIPLIER = 0xFF51AFD7ED558CCDL;
-
-		/**
-		 * @return the multiplicative inverse of {@link #MIX_MULTIPLIER} modulo `2^64`, by Newton iteration —
-		 * the multiplier is odd, so it is invertible and the iteration doubles the number of correct bits
-		 * each round
-		 */
-		private static long mixMultiplierInverse() {
-			long inverse = 1L;
-			for (int round = 0; round < 6; round++) {
-				inverse = inverse * (2L - MIX_MULTIPLIER * inverse);
-			}
-			return inverse;
-		}
-
-		/**
-		 * Builds a word whose {@link ContainerHash#mixWord(long)} is exactly `target`, by inverting the
-		 * finalizer: the xorshift folds bits 33..63 down onto bits 0..31, so choosing those top bits freely
-		 * fixes what the bottom ones must be, and the multiply is undone with {@link #mixMultiplierInverse()}.
-		 *
-		 * @param target the value the returned word must mix to
-		 * @param topBits any 31-bit value, which selects one witness out of the many that exist
-		 * @return a word `w` with `mixWord(w) == target`
-		 */
-		private static long wordMixingTo(final int target, final long topBits) {
-			final long mixed = (topBits << 33) | (1L << 32) | ((target ^ (int) topBits) & 0xFFFFFFFFL);
-			return mixed * mixMultiplierInverse();
-		}
-
-		/**
-		 * @return a container holding exactly the values whose bits are set in `word`, all of which fall in
-		 * word 0 of the chunk, so the container's hash is `seed() + mixWord(word)`
-		 */
-		@Nonnull
-		private static Container containerOccupyingOnlyWordZero(final long word) {
-			Container container = new ArrayContainer();
-			for (int bit = 0; bit < 64; bit++) {
-				if ((word & (1L << bit)) != 0L) {
-					container = container.add((char) bit);
-				}
-			}
-			return container;
-		}
-
-		@Test
-		@DisplayName("a non-empty container can hash to the seed, so the seed is not an emptiness marker")
-		void shouldNotTreatTheSeedAsAnEmptinessMarker() {
-			final long word = wordMixingTo(0, 12345L);
-			assertEquals(0, ContainerHash.mixWord(word), "the witness has to mix to zero");
-			final Container container = containerOccupyingOnlyWordZero(word);
-			assertNotEquals(0, container.getCardinality(), "the witness has to be non-empty");
-			assertEquals(
-				ContainerHash.seed(), container.hashCode(),
-				"a container of " + container.getCardinality() + " values hashes to the seed - `hash == seed()`"
-					+ " must never be read as `isEmpty()`"
-			);
-		}
-
-		@Test
-		@DisplayName("a non-empty container can hash to zero, so the seed rules nothing out either")
-		void shouldNotTreatZeroAsUnreachable() {
-			final long word = wordMixingTo(-ContainerHash.seed(), 12345L);
-			final Container container = containerOccupyingOnlyWordZero(word);
-			assertNotEquals(0, container.getCardinality(), "the witness has to be non-empty");
-			assertEquals(
-				0, container.hashCode(),
-				"a word contributing -seed() exists, so the seed does not keep any container off zero"
-			);
-		}
-
-		@Test
-		@DisplayName("what the seed does guarantee is only that the empty container is not zero")
-		void shouldKeepTheEmptyContainerOffZero() {
-			for (final Container container : allEncodings()) {
-				assertNotEquals(0, container.hashCode());
-				assertEquals(ContainerHash.seed(), container.hashCode());
-			}
-		}
-	}
-
-	@Nested
-	@DisplayName("the weights")
-	class Weights {
+	@DisplayName("the multipliers")
+	class Multipliers {
 
 		@Test
 		@DisplayName("no word position is annihilated, at any index")
 		void shouldKeepEveryWordPositionAlive() {
-			// the property upstream's base-32 recurrence lost: with an odd multiplier no power is ever zero,
-			// so a word cannot be made invisible by sitting far enough from the end
+			// the property the former base-32 recurrence lost: every word has multipliers of its own, so none
+			// can be made invisible by sitting far enough from the end
 			final int wordCount = BitmapContainer.MAX_CAPACITY / 64;
 			for (int wordIndex = 0; wordIndex < wordCount; wordIndex++) {
 				final long[] words = new long[wordCount];
 				words[wordIndex] = 1L;
 				assertNotEquals(
-					ContainerHash.seed(), ContainerHash.ofWords(words),
+					0, ContainerHash.hashBitmap(words),
 					"word " + wordIndex + " contributed nothing"
 				);
 			}
@@ -571,7 +499,7 @@ public class ContainerHashCodeTest {
 			for (int wordIndex = 0; wordIndex < wordCount; wordIndex++) {
 				final long[] words = new long[wordCount];
 				words[wordIndex] = -1L;
-				seen[wordIndex] = ContainerHash.ofWords(words);
+				seen[wordIndex] = ContainerHash.hashBitmap(words);
 			}
 			final int[] sorted = Arrays.copyOf(seen, seen.length);
 			Arrays.sort(sorted);
@@ -586,25 +514,24 @@ public class ContainerHashCodeTest {
 	class IndependentOracle {
 
 		/**
-		 * The documented formula, written out with its constants inline: `SEED + Σ mix(word) * 31^i` over the
-		 * non-empty words, with MurmurHash3's finalizer spelled out.
+		 * The documented formula, written out with its constants inline: the high half of `Σ K_i * w_i` over the
+		 * 2,048 32-bit words of the chunk, with each key the SplitMix64 finalizer of the previous one plus the
+		 * golden-ratio increment.
 		 *
-		 * It deliberately calls nothing in {@link ContainerHash}. That duplication is the entire point — it is
-		 * a second site that has to be edited in step, so a change to the production weights or mixer alone
-		 * fails here instead of silently redefining what the tests expect.
+		 * It deliberately calls nothing in {@link ContainerHash}, so a change to the production keys fails here
+		 * instead of silently redefining what the tests expect.
 		 */
 		private int independentHash(@Nonnull final long[] words) {
-			int hash = 0x9E3779B9;
-			int weight = 1;
-			for (int i = 0; i < words.length; i++) {
-				if (words[i] != 0L) {
-					long mixed = words[i] * 0xFF51AFD7ED558CCDL;
-					mixed ^= mixed >>> 33;
-					hash += ((int) mixed) * weight;
-				}
-				weight *= 31;
+			long sum = 0L;
+			long key = 0L;
+			for (int i = 0; i < 2 * words.length; i++) {
+				key += 0x9E3779B97F4A7C15L;
+				key = (key ^ (key >>> 30)) * 0xBF58476D1CE4E5B9L;
+				key = (key ^ (key >>> 27)) * 0x94D049BB133111EBL;
+				key ^= key >>> 31;
+				sum += key * ((words[i / 2] >>> (32 * (i % 2))) & 0xFFFFFFFFL);
 			}
-			return hash;
+			return (int) (sum >>> 32);
 		}
 
 		@Test
@@ -629,24 +556,24 @@ public class ContainerHashCodeTest {
 			final Random random = new Random(100);
 			for (int round = 0; round < 200; round++) {
 				final long[] words = canonicalWords(randomValues(random, 1 + random.nextInt(9000)));
-				assertEquals(independentHash(words), ContainerHash.ofWords(words));
+				assertEquals(independentHash(words), ContainerHash.hashBitmap(words));
 			}
 		}
 
 		@Test
 		@DisplayName("known answers: fixed inputs keep their exact hash")
 		void shouldMatchTheGoldenValues() {
-			// literal values, so that an unintended change to the weights, the mixer or the seed fails here
-			// with a number rather than passing because both sides moved together
-			assertGolden(-1640531527);
-			assertGolden(825545951, 0);
-			assertGolden(-1627211615, 0, 1, 2);
-			assertGolden(-1427799213, 63, 64);
-			assertGolden(1580693945, 65535);
-			assertGolden(-248195873, 0, 65535);
-			assertGolden(2078398510, range(100, 140));
-			assertGolden(-137390663, range(0, 4096));
-			assertGolden(1052326329, range(0, BitmapContainer.MAX_CAPACITY));
+			// literal values computed outside Java, so that an unintended change to the keys fails here with a
+			// number rather than passing because both sides moved together
+			assertGolden(0);
+			assertGolden(-501176263, 0);
+			assertGolden(786733458, 0, 1, 2);
+			assertGolden(-904973069, 63, 64);
+			assertGolden(527311734, 65535);
+			assertGolden(26135471, 0, 65535);
+			assertGolden(79431128, range(100, 140));
+			assertGolden(992920536, range(0, 4096));
+			assertGolden(1244358905, range(0, BitmapContainer.MAX_CAPACITY));
 		}
 
 		/**
@@ -654,7 +581,7 @@ public class ContainerHashCodeTest {
 		 */
 		private void assertGolden(final int expected, @Nonnull final int... values) {
 			assertEquals(expected, independentHash(canonicalWords(values)), "the inline formula moved");
-			assertEquals(expected, ContainerHash.ofWords(canonicalWords(values)), "ContainerHash.ofWords moved");
+			assertEquals(expected, ContainerHash.hashBitmap(canonicalWords(values)), "ContainerHash.hashBitmap moved");
 			for (final Container container : allEncodings(values)) {
 				assertEquals(
 					expected, container.hashCode(),
