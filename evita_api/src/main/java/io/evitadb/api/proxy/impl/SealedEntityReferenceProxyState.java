@@ -35,6 +35,7 @@ import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.ReferenceEditor.ReferenceBuilder;
 import io.evitadb.api.requestResponse.data.mutation.LocalMutation;
+import io.evitadb.api.requestResponse.data.mutation.reference.InsertReferenceMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceAttributeMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.data.mutation.reference.RemoveReferenceGroupMutation;
@@ -162,6 +163,11 @@ public class SealedEntityReferenceProxyState
 	 */
 	static void applyReferenceChanges(@Nonnull ReferenceBuilder source, @Nonnull ReferenceBuilder target) {
 		source.buildChangeSet().forEach(mutation -> {
+			// Only the initial builder emits an insert. The target already represents that reference.
+			if (mutation instanceof InsertReferenceMutation) {
+				return;
+			}
+			// Otherwise both builders emit only attribute and group changes.
 			if (mutation instanceof ReferenceAttributeMutation attribute) {
 				final AttributeKey key = attribute.getAttributeMutation().getAttributeKey();
 				final Serializable value = source.getAttributeValue(key).filter(AttributeValue::exists)
@@ -173,8 +179,12 @@ public class SealedEntityReferenceProxyState
 				}
 			} else if (mutation instanceof SetReferenceGroupMutation) {
 				source.getGroup().ifPresent(group -> target.setGroup(group.getType(), group.getPrimaryKey()));
-			} else if (mutation instanceof RemoveReferenceGroupMutation && target.getGroup().isPresent()) {
-				target.removeGroup();
+			} else if (mutation instanceof RemoveReferenceGroupMutation) {
+				if (target.getGroup().isPresent()) {
+					target.removeGroup();
+				}
+			} else {
+				throw new EvitaInvalidUsageException("Unsupported mutation type: " + mutation.getClass().getName());
 			}
 		});
 	}
