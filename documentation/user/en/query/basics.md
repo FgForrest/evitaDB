@@ -517,7 +517,7 @@ the output.
 <LS to="g">
 - [`list` queries](requirements/paging.md#pagination-of-list-queries)
 - [`query` queries - `recordPage`](requirements/paging.md#page-recordpage)
-- [`query` queries - `recordStrip`](requirements/paging.md#page-recordstrip)
+- [`query` queries - `recordStrip`](requirements/paging.md#strip-recordstrip)
 - [gap](requirements/paging.md#gap)
 - [spacing](requirements/paging.md#spacing)
 </LS>

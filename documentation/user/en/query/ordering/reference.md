@@ -32,7 +32,7 @@ referenceProperty(
     </dd>
     <dt>constraint:orderingConstraint+</dt>
     <dd>
-        one or more [ordering constraints](./natural.md) that specify the ordering by the reference attribute
+        one or more [ordering constraints](./comparable.md) that specify the ordering by the reference attribute
     </dd>
 </dl>
 
@@ -173,7 +173,7 @@ pickFirstByEntityProperty(
 <dl>
     <dt>constraint:orderingConstraint+</dt>
     <dd>
-        one or more [ordering constraints](./natural.md) that specify the ordering of the references to pick the first
+        one or more [ordering constraints](./comparable.md) that specify the ordering of the references to pick the first
         one from the list of references to the same entity to be used for ordering by `referenceProperty`
     </dd>
 </dl>
@@ -319,7 +319,7 @@ traverseByEntityProperty(
     </dd>
     <dt>constraint:orderingConstraint+</dt>
     <dd>
-        one or more [ordering constraints](./natural.md) that change the traversal order of the references of
+        one or more [ordering constraints](./comparable.md) that change the traversal order of the references of
         the ordered entity before the `referenceProperty` ordering constraint is applied
     </dd>
 </dl>
@@ -657,7 +657,7 @@ entityProperty(
 <dl>
     <dt>constraint:orderingConstraint+</dt>
     <dd>
-        one or more [ordering constraints](./natural.md) that specify the ordering by the referenced entity attributes
+        one or more [ordering constraints](./comparable.md) that specify the ordering by the referenced entity attributes
     </dd>
 </dl>
 
@@ -670,7 +670,7 @@ references by, for example, the `order` or `name` attribute of the `ParameterVal
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Get product with parameters ordered by their priority](/documentation/user/en/query/ordering/examples/reference/entity-property.evitaql)
+[Get product with parameters ordered by their name](/documentation/user/en/query/ordering/examples/reference/entity-property.evitaql)
 </SourceCodeTabs>
 
 <Note type="info">
@@ -711,7 +711,7 @@ entityGroupProperty(
 <dl>
     <dt>constraint:orderingConstraint+</dt>
     <dd>
-        one or more [ordering constraints](./natural.md) that specify the ordering by the referenced entity group
+        one or more [ordering constraints](./comparable.md) that specify the ordering by the referenced entity group
         attributes
     </dd>
 </dl>

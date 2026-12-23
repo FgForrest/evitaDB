@@ -90,16 +90,16 @@ evitaDB data types are limited to the following list:
   formatted as `true`
 - [char](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/char),
   formatted as `'c'`
-- [decimal](https://learn.microsoft.com/en-us/dotnet/api/system.decima),
+- [decimal](https://learn.microsoft.com/en-us/dotnet/api/system.decimal),
   formatted as `1.124`
 - [DateTimeOffset](https://learn.microsoft.com/en-us/dotnet/api/system.datetimeoffset),
   formatted as `2021-01-01T00:00:00+01:00`
 - [DateTime](https://learn.microsoft.com/en-us/dotnet/api/system.datetime),
   formatted as `2021-01-01T00:00:00`
 - [DateOnly](https://learn.microsoft.com/en-us/dotnet/api/system.dateonly),
-  formatted as `00:00:00`
-- [TimeOnly](https://learn.microsoft.com/en-us/dotnet/api/system.timeonly),
   formatted as `2021-01-01`
+- [TimeOnly](https://learn.microsoft.com/en-us/dotnet/api/system.timeonly),
+  formatted as `00:00:00`
 - [DateTimeRange](#datetimerange),
   formatted as `[2021-01-01T00:00:00+01:00,2022-01-01T00:00:00+01:00]`
 - [DecimalNumberRange](#numberrange),
@@ -148,9 +148,9 @@ is how they are formatted. evitaDB data types are limited to following list:
 - [LocalDateTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/LocalDateTime.html),
     formatted as `"2021-01-01T00:00:00"`
 - [LocalDate](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/LocalDate.html),
-    formatted as `"00:00:00"`
-- [LocalTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/LocalTime.html),
     formatted as `"2021-01-01"`
+- [LocalTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/LocalTime.html),
+    formatted as `"00:00:00"`
 - [DateTimeRange](#datetimerange),
     formatted as `["2021-01-01T00:00:00+01:00", "2022-01-01T00:00:00+01:00"]`
 - [BigDecimalNumberRange](#numberrange),
@@ -662,7 +662,7 @@ any information about the concrete data type), and it is up to you to do a manua
 <LS to="j">
 
 The complex type in Java is a class that implements the serializable interface and does not belong to a `java` package
-or is not directly supported by the [simple data types](#simple-data-types)(i.e. `java.lang.URL` is forbidden to be
+or is not directly supported by the [simple data types](#simple-data-types)(i.e. `java.net.URL` is forbidden to be
 stored in evitaDB, even if it is serializable and belongs to a `java` package, because it is not directly supported by
 the [simple data types](#simple-data-types)). The complex types are intended for the client POJO
 classes to carry larger data or to associate simple logic with the data.

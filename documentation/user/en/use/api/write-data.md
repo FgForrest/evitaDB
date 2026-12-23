@@ -155,7 +155,7 @@ to the entity and then store the entity to the database:
 </SourceCodeTabs>
 
 When you read an existing entity from the catalog, you obtain a read-only
-<LS to="java>"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/SealedEntity.java</SourceClass></LS><LS to="csharp>"><SourceClass>EvitaDB.Client/Models/Data/ISealedEntity.cs</SourceClass></LS>, which is
+<LS to="java"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/SealedEntity.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/ISealedEntity.cs</SourceClass></LS>, which is
 basically a contract interface with a few methods allowing you to convert it to the builder instance that can be used
 for updating the data:
 
@@ -743,7 +743,7 @@ on write methods. In some cases, you may want to use the following additional an
 <dl>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/CreateWhenMissing.java</SourceClass></dt>
     <dd>
-        This annotation can be used on methods accepting [Consumer](/https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/Consumer.html)
+        This annotation can be used on methods accepting [Consumer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/Consumer.html)
          type or methods that return/accept your custom contract. When the method is called, the automatic
          implementation logic will create a new instance of this contract for you to work with. The new instance is
          persisted along with the entity that was responsible for creating it (see details in the following paragraphs).

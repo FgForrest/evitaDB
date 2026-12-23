@@ -111,7 +111,7 @@ the same type is stored in a separate index. Within the entity type the entity i
 
 Primary key must be <LS to="e,j,r,g">[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)</LS>
 <LS to="c">[int](https://learn.microsoft.com/en-us/dotnet/api/system.int32)</LS> positive
-number (max. 2<sup>63</sup>-1). It can be used for fast lookup of entity(s). Primary key must be unique
+number (max. 2<sup>31</sup>-1). It can be used for fast lookup of entity(s). Primary key must be unique
 within the same [entity type](#entity-type).
 
 It can be left `NULL` if it is to be generated automatically by the database. The primary key allows evitaDB to decide

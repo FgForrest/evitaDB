@@ -79,7 +79,7 @@ page(
     </dd>
     <dt>argument:int</dt>
     <dd>
-        a mandatory size of the page to be returned, positive integer
+        a mandatory size of the page to be returned, zero or a positive integer
     </dd>
     <dt>requireConstraint:spacing?</dt>
     <dd>
@@ -224,11 +224,11 @@ strip(
 <dl>
     <dt>argument:int</dt>
     <dd>
-        a mandatory offset of the first record of the page to be returned, positive integer starting from 0
+        a mandatory offset of the first record of the page to be returned, zero or a positive integer
     </dd>
     <dt>argument:int</dt>
     <dd>
-        a mandatory limit of the records to be returned, positive integer
+        a mandatory limit of the records to be returned, zero or a positive integer
     </dd>
 </dl>
 

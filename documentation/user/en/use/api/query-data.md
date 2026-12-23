@@ -270,7 +270,7 @@ structure details required for the schema definition:
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/AttributeRef.java</SourceClass></dt>
     <dd>
-        Annotation can be placed on methods that should return entity or reference [attribute](../../use/schema.md#attribute).
+        Annotation can be placed on methods that should return entity or reference [attribute](../../use/schema.md#attributes).
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/AssociatedDataRef.java</SourceClass></dt>
     <dd>
@@ -668,14 +668,14 @@ In the GraphQL API, the original evitaDB query is split into two places, each wi
 
 - query field arguments
   - contains mainly filter and order parts of the original evitaDB query
-  - also, may contain requirements that change settings for the query processing and don't directly affect the query output, e.g. `facetGroupsConjuction`
+  - also, may contain requirements that change settings for the query processing and don't directly affect the query output, e.g. `facetGroupsConjunction`
 - query output fields
   - by defining output fields, i.e. the data structure to be returned, GraphQL API automatically translates requested fields into evitaDB requirements, so you don't have to specify them manually
 
 Each GraphQL query use some form of the syntax mentioned above. Each [entity collection](/documentation/user/en/use/data-model.md#collection)
 has the following GraphQL queries available:
 
-- `getCollecionName`
+- `getCollectionName`
 - `listCollectionName`
 - `queryCollectionName`
 
@@ -683,7 +683,7 @@ where the `CollectionName` would be the name of a concrete [entity collection](/
 
 ### `get` queries
 
-The `getCollecionName` queries support only a very simplified variant of the filter part of a query, but support fetching of
+The `getCollectionName` queries support only a very simplified variant of the filter part of a query, but support fetching of
 rich entity objects. As a result, you will only get a specific entity object without unnecessary data around it.
 These simplified queries are primarily intended to be used when developing or exploring the API by unique keys,
 as they provide quick access to entities.

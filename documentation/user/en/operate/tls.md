@@ -257,7 +257,7 @@ Both the server and the client can be provided with:
         </Tr>
         <Tr>
             <Td>`-in`</Td>
-            <Td>identifies the [signing request](#preparing-certificate-signing-request) controlling the operation</Td>
+            <Td>identifies the [signing request](#certificate-signing-request) controlling the operation</Td>
         </Tr>
         <Tr>
             <Td>`-days`</Td>
