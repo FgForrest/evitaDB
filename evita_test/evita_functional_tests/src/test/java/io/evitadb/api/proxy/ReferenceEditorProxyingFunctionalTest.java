@@ -1384,6 +1384,42 @@ class ReferenceEditorProxyingFunctionalTest {
 		}
 
 		/**
+		 * Verifies that another contract can replace a pending removal, including one copied from a separate editor.
+		 *
+		 * @param separate whether the owner adopts the removal from a separately opened editor
+		 * @param evita the embedded engine
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Stores the priority set through another contract after a removal")
+		void shouldStorePriorityWhenAnotherContractReplacesRemoval(boolean separate, @Nonnull Evita evita) {
+			final int id = evita.updateCatalog(TEST_CATALOG, session -> {
+				final int productId = storeProductWithPriority(session);
+				final ProductEditor product = openProduct(session, productId);
+				final SealedParameter first = product.getSealedParameter(1);
+				assertEquals(10L, first.getPriority());
+				if (separate) {
+					final ProductParameterEditor editor = first.openForWrite();
+					editor.setPriority(null);
+					assertEquals(10L, first.getPriority());
+					product.linkParameter(1, link -> assertSame(editor, link));
+				} else {
+					first.setPriority(null);
+				}
+				assertNull(first.getPriority());
+				product.linkGroupedParameter(1, second -> second.setPriority(30L));
+				assertEquals(30L, first.getPriority());
+				product.upsertVia(session);
+				return productId;
+			});
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final ReferenceContract stored = fetchProduct(session, id).getReference(PARAMETERS, 1).orElseThrow();
+				assertEquals(30L, stored.<Long>getAttribute(PRIORITY));
+			});
+		}
+
+		/**
 		 * Verifies that pending changes join the owner on adoption and remain editable through another contract.
 		 *
 		 * @param evita the embedded engine
@@ -3001,9 +3037,9 @@ class ReferenceEditorProxyingFunctionalTest {
 		/**
 		 * Updates the priority on the reference.
 		 *
-		 * @param priority the new priority
+		 * @param priority the new priority, or null to remove it
 		 */
-		void setPriority(@Nonnull Long priority);
+		void setPriority(@Nullable Long priority);
 
 		/**
 		 * Puts the reference into a group.
