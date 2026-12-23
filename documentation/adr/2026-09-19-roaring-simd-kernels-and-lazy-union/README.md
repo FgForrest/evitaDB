@@ -1,7 +1,7 @@
 ---
 title: The roaring containers get an optional Vector API provider, fused word kernels and a CRoaring-style lazy array union; the all-pairs and gather kernels are measured and rejected
 date: 2026-09-19
-updated: 2026-11-05 10:42
+updated: 2026-12-23 09:41
 status: accepted
 kind: optimization
 issues: [1539, 1541, 1542, 1543, 1544]
@@ -274,11 +274,12 @@ busy gate ≤ 20 % before and averaged across every run; ratios are the finding,
 - Above the container layer the profile names the next lever: facet-summary construction performs ~113 unions
   per query with a mean of 53 inputs, `HashMap` traffic and `TimSort` are 28 % of CPU, and #1540
   (cardinality-only facet evaluation) is still open.
-- **The container hash is now the fork's, not upstream's, and a re-sync must keep this side.** All three
-  `hashCode`s hash the canonical 1,024-word form (`ContainerHash`), replacing three upstream defects: the base-32
-  `+=` recurrence that saw only the last seven entries, `RunContainer` hashing run pairs where `ArrayContainer`
-  hashed values, and `Arrays.hashCode(long[])` being blind to an all-ones word. None was reported upstream — that
-  is a standing follow-up, not a decision, and it is deliberately not blocking this work.
+- **The container hash is upstream's again since 2026-12-23.** This work gave the three `hashCode`s a function of the
+  fork's own over the canonical 1,024-word form, to fix three upstream defects: the base-32 `+=` recurrence that saw
+  only the last seven entries, `RunContainer` hashing run pairs where `ArrayContainer` hashed values, and
+  `Arrays.hashCode(long[])` being blind to an all-ones word. Upstream fixed all three in #954 (release 1.7.0) with
+  another function over the same form, and the vendored module took it over in Review 6 of
+  `evita_roaring_bitmap/UPSTREAM_SYNC.md`, so a re-sync no longer has a function of its own to keep.
 - **`Container.equals` is still not transitive, and that was left alone on purpose.** `RunContainer.equals`
   answers against any `Container` while `ArrayContainer` and `BitmapContainer` know only their own type and
   `RunContainer`, so `Array == Run` and `Run == Bitmap` while `Array != Bitmap`. It has **no reachable witness**:
