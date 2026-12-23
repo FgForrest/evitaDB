@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: 'ad00e64ae5b203bcf5c3a31344a69471da94f734'
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 
 <LS to="e">
@@ -111,7 +111,7 @@ Při vytváření entity přes API evitaDB získáte builder. V něm můžete ro
 
 </SourceCodeTabs>
 
-Při načtení existující entity z katalogu získáte objekt typu <LS to="java>"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/SealedEntity.java</SourceClass></LS><LS to="csharp>"><SourceClass>EvitaDB.Client/Models/Data/ISealedEntity.cs</SourceClass></LS> určený pouze ke čtení. Jeho rozhraní nabízí i metody, kterými získáte builder pro úpravu dat:
+Při načtení existující entity z katalogu získáte objekt typu <LS to="java"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/SealedEntity.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/ISealedEntity.cs</SourceClass></LS> určený pouze ke čtení. Jeho rozhraní nabízí i metody, kterými získáte builder pro úpravu dat:
 
 <LS to="j,c">
 <SourceCodeTabs setup="/documentation/user/en/use/api/example/finalization-of-warmup-mode.java,/documentation/user/en/get-started/example/create-small-dataset.java,/documentation/user/en/use/api/example/open-session-manually.java" langSpecificTabOnly local>
@@ -542,7 +542,7 @@ Kontrakt pro zápis obvykle rozšiřuje kontrakt pro čtení pomocí anotací po
 <dl>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/CreateWhenMissing.java</SourceClass></dt>
     <dd>
-        Tuto anotaci můžete použít na metodách, které přijímají [Consumer](/https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/Consumer.html)
+        Tuto anotaci můžete použít na metodách, které přijímají [Consumer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/Consumer.html)
         nebo přijímají či vracejí vlastní kontrakt. Po zavolání metody pro vás evitaDB vytvoří novou instanci tohoto kontraktu a uloží ji spolu s entitou, která ji vytvořila (podrobnosti najdete níže).
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/RemoveWhenExists.java</SourceClass></dt>

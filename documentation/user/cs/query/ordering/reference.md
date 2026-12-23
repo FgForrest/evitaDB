@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: needed
 preferredLang: evitaql
 translated: 'true'
-commit: '5368281622ddd1f9546720dce66ce46eb2b8710a'
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 ## Reference property
 
@@ -30,7 +30,7 @@ referenceProperty(
     </dd>
     <dt>constraint:orderingConstraint+</dt>
     <dd>
-        jedno nebo více [omezení řazení](natural.md), která určují řazení podle atributu reference
+        jedno nebo více [omezení řazení](comparable.md), která určují řazení podle atributu reference
     </dd>
 </dl>
 
@@ -166,7 +166,7 @@ pickFirstByEntityProperty(
 <dl>
     <dt>constraint:orderingConstraint+</dt>
     <dd>
-        jedno nebo více [omezení řazení](natural.md), která určují pořadí referencí pro výběr první použitelné
+        jedno nebo více [omezení řazení](comparable.md), která určují pořadí referencí pro výběr první použitelné
         reference dané entity, podle níž řadí `referenceProperty`
     </dd>
 </dl>
@@ -310,7 +310,7 @@ traverseByEntityProperty(
     </dd>
     <dt>constraint:orderingConstraint+</dt>
     <dd>
-        jedno nebo více [omezení řazení](natural.md), která mění pořadí procházení referencí řazené entity
+        jedno nebo více [omezení řazení](comparable.md), která mění pořadí procházení referencí řazené entity
         před použitím omezení `referenceProperty`
     </dd>
 </dl>
@@ -647,7 +647,7 @@ entityProperty(
 <dl>
     <dt>constraint:orderingConstraint+</dt>
     <dd>
-        jedno nebo více [omezení řazení](natural.md), která určují řazení podle atributů referencované entity
+        jedno nebo více [omezení řazení](comparable.md), která určují řazení podle atributů referencované entity
     </dd>
 </dl>
 
@@ -700,7 +700,7 @@ entityGroupProperty(
 <dl>
     <dt>constraint:orderingConstraint+</dt>
     <dd>
-        jedno nebo více [omezení řazení](natural.md), která určují řazení podle atributů referencované skupiny entit
+        jedno nebo více [omezení řazení](comparable.md), která určují řazení podle atributů referencované skupiny entit
     </dd>
 </dl>
 

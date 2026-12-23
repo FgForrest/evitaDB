@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '3d21b4294f6d14152a267beab6f0488c1187e991'
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 ## Reference having
 
@@ -208,7 +208,7 @@ entityHaving(
 </dl>
 
 Omezení `entityHaving` filtruje podle atributů nebo jiných filtrovatelných vlastností referencované entity.
-Použít ho můžete jen uvnitř omezení [`referenceHaving`](#reference-having), které určuje název reference na cílovou
+Používá se hlavně uvnitř omezení [`referenceHaving`](#reference-having) nebo [`facetHaving`](#facet-having), které určuje název reference na cílovou
 entitu. Podmínky v `entityHaving` se vztahují právě na tuto entitu.
 Pokud jich zadáte více, spojí se logickým AND. Použít můžete všechny druhy
 [filtračních operátorů](../basics.md#filtrování).
@@ -270,7 +270,7 @@ groupHaving(
 
 Omezení <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/GroupHaving.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/GroupHaving.cs</SourceClass></LS>
 filtruje podle atributů nebo jiných filtrovatelných vlastností **skupinové entity** spojené s referencí.
-Použít ho můžete jen uvnitř omezení [`referenceHaving`](#reference-having), které určuje název reference.
+Používá se hlavně uvnitř omezení [`referenceHaving`](#reference-having) nebo [`facetHaving`](#facet-having), které určuje název reference.
 Podmínky v `groupHaving` se vztahují na její skupinovou entitu, spojují se logickým AND a můžete v nich použít
 všechny druhy
 [filtračních operátorů](../basics.md#filtrování).
@@ -333,9 +333,9 @@ facetHaving(
         název [reference entity](../../use/schema.md#reference), na kterou se vztahují filtrační omezení ve druhém
         a dalších argumentech
     </dd>
-    <dt>filterConstraint:any*</dt>
+    <dt>filterConstraint:any+</dt>
     <dd>
-        žádné, jedno nebo více filtračních omezení, která určují fasetu (referenci), již musí mít entity ve výsledku
+        jedno nebo více filtračních omezení, která určují fasetu (referenci), kterou musí mít entity ve výsledku
     </dd>
 </dl>
 

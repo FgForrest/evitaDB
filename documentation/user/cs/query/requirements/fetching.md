@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: db22fc3114a674fa1d094ea1840cd6e6f3959f88
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 <LS to="e,j,c,r">
 
@@ -1238,7 +1238,7 @@ pomocí zkratky [`priceContentRespectingFilter`](#ceny-podle-filtru).
 ### Ceny podle filtru
 
 ```evitaql-syntax
-priceContent(
+priceContentRespectingFilter(
     argument:string*
 )
 ```
@@ -1404,7 +1404,7 @@ Pole `allPricesForSale` funguje podobně jako `priceForSale` a vrací všechny p
 podle `innerRecordId`. Obvykle se hodí u hlavních produktů s variantami, kde se používá strategie zpracování
 vnitřních záznamů `LOWEST_PRICE`. Hlavní produkt má ceny všech variant, takže můžete zobrazit prodejní cenu
 každé varianty nebo cenové rozpětí. V režimu `NONE` pole vrátí nejvýše jednu skutečnou prodejní cenu.
-Při zpracování `SUM` vrátí prodejní ceny pro každý `innerRecordId` stejně jako při `FIRST_OCCURNCE`,
+Při zpracování `SUM` vrátí prodejní ceny pro každý `innerRecordId` stejně jako při `FIRST_OCCURRENCE`,
 ale takové použití má omezený význam.
 
 Seznam cen je seřazený od nejnižší po nejvyšší hodnotu podle zvoleného omezení [`priceType`](price.md#typ-ceny).
@@ -1710,7 +1710,7 @@ referenceContent(
     <dt>orderConstraint:orderBy?</dt>
     <dd>
         volitelné omezení řadí načtené reference podle jejich atributů. Pokud chcete řadit podle vlastností
-        referencované entity, použijte omezení [`entityProperty`](../ordering/references.md#entity-property).
+        referencované entity, použijte omezení [`entityProperty`](../ordering/reference.md#entity-property).
     </dd>
     <dt>requireConstraint:entityFetch?</dt>
     <dd>
@@ -2219,7 +2219,7 @@ U entity `Product` dotaz vrátí nejvýše tři parametry a celkový počet hodn
 ```evitaql-syntax
 referenceContentAll(
     filterConstraint:filterBy?,
-    orderConstraint:filterBy?,
+    orderConstraint:orderBy?,
     requireConstraint:entityFetch?,
     requireConstraint:entityGroupFetch?,
     requireConstraint:(page|strip)?
@@ -2235,7 +2235,7 @@ referenceContentAll(
     <dt>orderConstraint:orderBy?</dt>
     <dd>
         volitelné omezení řadí načtené reference podle jejich atributů. Pokud chcete řadit podle vlastností
-        referencované entity, použijte omezení [`entityProperty`](../ordering/references.md#entity-property).
+        referencované entity, použijte omezení [`entityProperty`](../ordering/reference.md#entity-property).
     </dd>
     <dt>requireConstraint:entityFetch?</dt>
     <dd>
@@ -2318,10 +2318,10 @@ referenceContentWithAttributes(
         volitelné omezení filtruje načítané reference podle jejich atributů. Pokud chcete filtrovat podle
         vlastností referencované entity, použijte omezení [`entityHaving`](../filtering/references.md#entity-having).
     </dd>
-    <dt>orderConstraint:filterBy?</dt>
+    <dt>orderConstraint:orderBy?</dt>
     <dd>
         volitelné omezení řadí načtené reference podle jejich atributů. Pokud chcete řadit podle vlastností
-        referencované entity, použijte omezení [`entityProperty`](../ordering/references.md#entity-property).
+        referencované entity, použijte omezení [`entityProperty`](../ordering/reference.md#entity-property).
     </dd>
     <dt>requireConstraint:attributeContent?</dt>
     <dd>
@@ -2414,7 +2414,7 @@ referenceContentAllWithAttributes(
     <dt>orderConstraint:orderBy?</dt>
     <dd>
         volitelné omezení řadí načtené reference podle jejich atributů. Pokud chcete řadit podle vlastností
-        referencované entity, použijte omezení [`entityProperty`](../ordering/references.md#entity-property).
+        referencované entity, použijte omezení [`entityProperty`](../ordering/reference.md#entity-property).
     </dd>
     <dt>requireConstraint:attributeContent?</dt>
     <dd>

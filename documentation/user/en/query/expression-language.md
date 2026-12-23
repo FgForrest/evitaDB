@@ -249,8 +249,8 @@ $entity.references['categories'].any($.attributes['name'] != null)
 Use `?.` before the method call when the target object might be `null`:
 
 ```
-$entity.references['brand']?.size()
-// returns null if there are no brand references, otherwise returns the count
+$entity.attributes['tags']?.size()
+// returns null if the attribute is not set, otherwise returns the number of its items
 ```
 
 ## Spread Operator (`.*[expr]`)
@@ -292,7 +292,7 @@ $entity.references['categories'].*![$.attributes['categoryTag']]
 Compare with the non-compact variant:
 
 ```
-$entity.references['categories'].*![$.attributes['categoryTag']]
+$entity.references['categories'].*[$.attributes['categoryTag']]
 // includes nulls -> ["new", null]
 ```
 

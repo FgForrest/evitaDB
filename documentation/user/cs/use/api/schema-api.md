@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: dcf0391bf9f0d015db204c75b0c3963ac4abfec0
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 <LS to="j">
 

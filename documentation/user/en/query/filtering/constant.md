@@ -103,9 +103,9 @@ exists are explained in the [dedicated blog post](https://evitadb.io/blog/15-sof
 By default, all queries behave as if the `scope(LIVE)` is present in the filter part, unless you explicitly specify
 the scope constraint yourself. This means that no entity from the archive scope will be returned. If the entity has
 a reference to an entity in the archive scope, the [`referenceHaving`](../filtering/references.md#reference-having)
-won't be satisfied if only entities in the `LIVE` scope are queried. If you change the scope to `scope(ARCHIVE)`, you
+won't be satisfied if only entities in the `LIVE` scope are queried. If you change the scope to `scope(ARCHIVED)`, you
 will only get entities from the archive scope. You can also mix entities from both scopes by specifying
-`scope(LIVE, ARCHIVE)`, and in such a case the [`referenceHaving`](../filtering/references.md#reference-having)
+`scope(LIVE, ARCHIVED)`, and in such a case the [`referenceHaving`](../filtering/references.md#reference-having)
 may also match entities from different scopes than the one being queried.
 
 The constraint selects the scopes of the whole entity level: the filter root or the body of an `entityHaving` /

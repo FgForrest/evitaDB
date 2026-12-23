@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '54f7c71363ab45e77a231d50e1c8f66c4d003b4f'
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 <LS to="g">
 
@@ -76,7 +76,7 @@ page(
     </dd>
     <dt>argument:int</dt>
     <dd>
-        povinná velikost požadované stránky, kladné celé číslo
+        povinná velikost požadované stránky, nula nebo kladné celé číslo
     </dd>
     <dt>requireConstraint:spacing?</dt>
     <dd>
@@ -222,7 +222,7 @@ strip(
     </dd>
     <dt>argument:int</dt>
     <dd>
-        povinný limit počtu vrácených záznamů, kladné celé číslo
+        povinný limit počtu vrácených záznamů, nula nebo kladné celé číslo
     </dd>
 </dl>
 

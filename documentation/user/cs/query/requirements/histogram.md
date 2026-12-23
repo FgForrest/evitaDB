@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '3d21b4294f6d14152a267beab6f0488c1187e991'
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 Histogramy se v e-commerce používají jen v několika situacích. Nejčastěji slouží k filtrování produktů podle ceny. Příklad takového histogramu najdete na webu Booking.com:
 
@@ -158,7 +158,7 @@ Zjednodušený výsledek vypadá takto:
 
 <NoteTitle toggles="true">
 
-##### Optimalizované histogramy atributů `width` a `height` ve formátu JSON
+##### Optimalizovaný histogram atributu `width` ve formátu JSON
 
 </NoteTitle>
 

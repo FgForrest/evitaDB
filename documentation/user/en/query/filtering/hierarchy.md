@@ -54,7 +54,7 @@ hierarchyWithin(
     <dt>filterConstraint:any!</dt>
     <dd>
         a single mandatory filter constraint that identifies **one or more** hierarchy nodes that act as hierarchy roots;
-        multiple constraints must be enclosed in [AND](../logical.md#and) / [OR](../logical.md#or) containers
+        multiple constraints must be enclosed in [AND](logical.md#and) / [OR](logical.md#or) containers
     </dd>
     <dt>filterConstraint:(directRelation|having|excluding|excludingRoot)*</dt>
     <dd>
@@ -175,7 +175,7 @@ hierarchyWithin(
     <dt>filterConstraint:any!</dt>
     <dd>
         a single mandatory filter constraint that identifies **one or more** hierarchy nodes that act as hierarchy roots;
-        multiple constraints must be enclosed in [AND](../logical.md#and) / [OR](../logical.md#or) containers
+        multiple constraints must be enclosed in [AND](logical.md#and) / [OR](logical.md#or) containers
     </dd>
     <dt>filterConstraint:(directRelation|having|excluding|excludingRoot)*</dt>
     <dd>

@@ -338,8 +338,8 @@ api:
         - rest_method
 ```
 
-evitaDB reserves no label names - each configured name is simply matched against whatever labels a query carries and
-becomes a metric dimension named after its Prometheus-sanitized form (characters outside `[a-zA-Z0-9_]` become `_`). A
+Apart from the four system labels listed below, evitaDB reserves no label names - each configured name is simply
+matched against whatever labels a query carries and becomes a metric dimension named after its Prometheus-sanitized form (characters outside `[a-zA-Z0-9_]` become `_`). A
 query that doesn't carry a configured label renders that dimension as `N/A`.
 
 Unlike `allowedEvents`, an unset or empty `exportedQueryLabels` means *nothing* is exported - this is the safe default,
@@ -519,7 +519,7 @@ fails with an error that names the setting to raise.
 
 <Note type="info">
 
-Since the produced JFR files are binary and therefore not directly readable (the JDK offers a terminal utility *JMC*,
+Since the produced JFR files are binary and therefore not directly readable (the JDK offers the terminal utility `jfr`,
 but this is not ideal in terms of readability and orientation in the output), we plan to add a visualizer to evitaLab.
 
 </Note>

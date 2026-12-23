@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: a1802eb4114eb9d69f111af5ec5ab32ba37e2ce0
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 ## Entity locale equals
 
@@ -128,7 +128,7 @@ jsou proto v angličtině, kterou jsme zadali ve filtru.
 Pokud ve filtru použijete `entityLocaleEquals`, všechna vrácená lokalizovaná data (jak
 [atributy](../../use/data-model.md#lokalizované-atributy), tak [asociovaná data](../../use/data-model.md#lokalizovaná-asociovaná-data))
 budou odpovídat jazykovému nastavení z filtru. Pokud potřebujete data pro jiné jazykové nastavení,
-můžete použít požadavek [`data-in-locale`](../requirements/fetching.md#data-v-lokalizacích).
+můžete použít požadavek [`dataInLocales`](../requirements/fetching.md#data-v-lokalizacích).
 
 </Note>
 

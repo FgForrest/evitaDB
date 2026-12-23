@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '4f4bf94120e5667bded014a2e6e81839c94d4a17'
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 <LS to="e,j,c">
 
@@ -491,7 +491,7 @@ Požadavky na stránkování určují, kterou část výsledku filtrování dota
 <LS to="g">
 - [dotazy typu `list`](requirements/paging.md#stránkování-dotazů-typu-list)
 - [dotazy typu `query` s `recordPage`](requirements/paging.md#stránka-recordpage)
-- [dotazy typu `query` s `recordStrip`](requirements/paging.md#stránka-recordpage)
+- [dotazy typu `query` s `recordStrip`](requirements/paging.md#výřez-recordstrip)
 - [gap](requirements/paging.md#mezera)
 - [spacing](requirements/paging.md#mezery-na-stránkách)
 </LS>

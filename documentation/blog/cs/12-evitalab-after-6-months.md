@@ -76,8 +76,8 @@ Zde uvidíte komponentu pro výběr dotazu k vizualizaci (v případě GraphQL) 
 
 #### Facet summary
 
-Jedním z podporovaných extra výsledků ve vizualizéru je [facet summary](https://evitadb.io/documentation/query/requirements/facet).
-Pokud provedete evitaQL nebo GraphQL dotaz s [facetSummary](https://evitadb.io/documentation/query/requirements/facet#facet-summary) nebo [facetSummaryOfReference](https://evitadb.io/documentation/query/requirements/facet#facet-summary-of-reference) podmínkou, bude vizualizace facet summary dostupná v panelu vizualizace.
+Jedním z podporovaných extra výsledků ve vizualizéru je [facet summary](https://evitadb.io/documentation/query/requirements/reference).
+Pokud provedete evitaQL nebo GraphQL dotaz s [facetSummary](https://evitadb.io/documentation/query/requirements/reference#reference-summary) nebo [facetSummaryOfReference](https://evitadb.io/documentation/query/requirements/reference#reference-summary-of-reference) podmínkou, bude vizualizace facet summary dostupná v panelu vizualizace.
 
 <Note type="warning">
 
@@ -90,7 +90,7 @@ Všimněte si, že GraphQL dotazy podporují aliasy polí, které efektivně mě
 
 </Note>
 
-Po provedení dotazu nejprve uvidíte seznam všech faceted referencí podle použité podmínky require. Každá položka obsahuje několik užitečných čísel, o kterých se více dozvíte v naší [dokumentaci](https://evitadb.io/documentation/query/requirements/facet#evitalab-visualization). Pokud jsou vaše faceted reference seskupené, uvidíte skutečné skupiny na druhé úrovni seznamu a jednotlivé facety na další úrovni. Pokud pro konkrétní referenci nejsou skupiny, facety jsou uvedeny přímo pod referencí.
+Po provedení dotazu nejprve uvidíte seznam všech faceted referencí podle použité podmínky require. Každá položka obsahuje několik užitečných čísel, o kterých se více dozvíte v naší [dokumentaci](https://evitadb.io/documentation/query/requirements/reference#evitalab-visualization). Pokud jsou vaše faceted reference seskupené, uvidíte skutečné skupiny na druhé úrovni seznamu a jednotlivé facety na další úrovni. Pokud pro konkrétní referenci nejsou skupiny, facety jsou uvedeny přímo pod referencí.
 
 ![Vizualizace facet summary v konzoli](../en/assets/images/12-visualizer-facet-summary.png "Facet summary visualization in console")
 

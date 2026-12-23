@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '5d3e6c74d0eddd9cd8fa1c2ed9f71f5dd2be8588'
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 **Funkce se stále vyvíjejí**
 
@@ -495,7 +495,7 @@ chybu, která uvede, jaké nastavení je třeba zvýšit.
 
 <Note type="info">
 
-Soubory JFR jsou binární a nelze je číst přímo. Výstup terminálového nástroje *JMC*, který nabízí JDK, není
+Soubory JFR jsou binární a nelze je číst přímo. Výstup terminálového nástroje `jfr`, který nabízí JDK, není
 moc přehledný. Do evitaLab proto plánujeme přidat vizualizaci záznamů JFR.
 
 </Note>

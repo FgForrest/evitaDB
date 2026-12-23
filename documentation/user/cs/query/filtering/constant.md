@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: e8e06af7e9b2183c73ba8a77c6bc034e39ac6129
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 ## Primární klíč entity v množině
 
@@ -100,8 +100,8 @@ o [rozsazích](../../use/schema.md#rozsahy). Proč tato funkce vznikla, vysvětl
 Pokud v dotazu rozsah výslovně neurčíte, chová se, jako by filtr obsahoval `scope(LIVE)`. Dotaz tedy nevrátí žádnou
 entitu z archivního rozsahu. Reference na entitu v archivním rozsahu omezení
 [`referenceHaving`](references.md#reference-having) nesplní, pokud dotaz hledá jen v rozsahu `LIVE`.
-S omezením `scope(ARCHIVE)` získáte pouze entity z archivního rozsahu. Zadáním
-`scope(LIVE, ARCHIVE)` můžete hledat v obou rozsazích. V takovém případě může omezení
+S omezením `scope(ARCHIVED)` získáte pouze entity z archivního rozsahu. Zadáním
+`scope(LIVE, ARCHIVED)` můžete hledat v obou rozsazích. V takovém případě může omezení
 [`referenceHaving`](references.md#reference-having) najít i referencovanou entitu v jiném rozsahu, než je entita
 vybíraná dotazem.
 

@@ -5,7 +5,7 @@ date: '10.11.2023'
 author: Ing. Tomáš Pozler
 preferredLang: cs
 translated: 'true'
-commit: '803a30365d88bac8cf4357b0716a76ea5505693c'
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 <LS to="e,j,g,r">
 Tato kapitola se týká pouze klienta evitaDB pro C#. Pokud vás zajímají podrobnosti implementace v C#, změňte preferovaný jazyk v pravém horním rohu.
@@ -45,7 +45,7 @@ ve [větvi master](https://github.com/FgForrest/evitaDB/tree/master), které odp
 
 *Doporučení k použití*
 - při vytváření instancí tříd <SourceClass>EvitaDB.Client/EvitaClient.cs</SourceClass> a <SourceClass>EvitaDB.Client/EvitaClientSession.cs</SourceClass> většinou použijte `using`. Obě třídy implementují `IDisposable`, takže se prostředky uvolní automaticky
-- při sestavování dotazů použijte statický import rozhraní `IQueryConstrains`, aby byly dotazy kratší a čitelnější
+- při sestavování dotazů použijte statický import rozhraní `IQueryConstraints`, aby byly dotazy kratší a čitelnější
 
 ## Poznámky
 Třída <SourceClass>EvitaDB.Client/EvitaClient.cs</SourceClass>

@@ -74,8 +74,8 @@ entityPrimaryKeyExact(
     </dd>
 </dl>
 
-The constraint allows output entities to be sorted by entity primary keys in the exact order specified in the 2nd through
-Nth arguments of this constraint.
+The constraint allows output entities to be sorted by entity primary keys in the exact order specified in the arguments
+of this constraint.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -132,7 +132,7 @@ attributeSetInFilter(
 </dl>
 
 This constraint allows output entities to be sorted by values of the specified attribute in the exact order in which
-they were filtered. The constraint requires the presence of exactly one [`attribute-in-set`](../filtering/comparable.md#attribute-in-set)
+they were filtered. The constraint requires the presence of exactly one [`attributeInSet`](../filtering/comparable.md#attribute-in-set)
 in the filter part of the query, referring to the attribute with the same name as used in the first argument of this
 constraint. It uses the specified array of attribute values to sort the result returned by the query.
 

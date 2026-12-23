@@ -50,7 +50,7 @@ which corresponds with latest evitaDB [docker image](https://hub.docker.com/r/ev
 
 *Suggestions to use*
 - in the most cases, you should be specifying `using` keyword when initializing <SourceClass>EvitaDB.Client/EvitaClient.cs</SourceClass> and <SourceClass>EvitaDB.Client/EvitaClientSession.cs</SourceClass> to take advantage of their `IDisposable` implementation for automatic resource release
-- when working with queries, you should statically use `IQueryConstrains` interface for more compact and readable queries
+- when working with queries, you should statically use `IQueryConstraints` interface for more compact and readable queries
 
 ## Notes
 The <SourceClass>EvitaDB.Client/EvitaClient.cs</SourceClass>

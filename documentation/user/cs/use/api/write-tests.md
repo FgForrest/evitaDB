@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '9fce2ef90e45132cf96c17ec225a1ae3361ed266'
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 <LS to="e">
 Tento článek neobsahuje ukázky v evitaQL.
