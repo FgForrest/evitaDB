@@ -613,9 +613,9 @@ class ExistingReferencesBuilderTest extends AbstractBuilderTest {
 		@DisplayName("Applies a delta to a pending reference attribute")
 		void shouldApplyDeltaToPendingAttribute(boolean filtered) {
 			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			final ApplyDeltaAttributeMutation<Integer> delta = new ApplyDeltaAttributeMutation<>("priority", 2);
 			builder.updateReference(STORE, 1, ref -> ref.setAttribute("priority", 10));
-			final Consumer<ReferenceBuilder> applyDelta = ref ->
-				ref.mutateAttribute(new ApplyDeltaAttributeMutation<>("priority", 2));
+			final Consumer<ReferenceBuilder> applyDelta = ref -> ref.mutateAttribute(delta);
 			if (filtered) {
 				builder.updateReferences(Functions.alwaysTrue(), applyDelta);
 			} else {
@@ -623,6 +623,13 @@ class ExistingReferencesBuilderTest extends AbstractBuilderTest {
 			}
 
 			assertEquals(12, builder.getReference(STORE, 1).orElseThrow().getAttribute("priority", Integer.class));
+			final ReferenceAttributeMutation change = builder.buildChangeSet()
+				.filter(ReferenceAttributeMutation.class::isInstance)
+				.map(ReferenceAttributeMutation.class::cast)
+				.findFirst()
+				.orElseThrow();
+			assertEquals(12, assertInstanceOf(UpsertAttributeMutation.class, change.getAttributeMutation())
+				.getAttributeValue());
 		}
 
 		/** A later update can load the pending group removal and edit an unrelated attribute. */

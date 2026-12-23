@@ -33,6 +33,9 @@ import lombok.Getter;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serial;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
@@ -113,6 +116,40 @@ public class ReferenceAttributeValueSerializablePredicate implements Serializabl
 		this.implicitLocale = implicitLocale;
 		this.locales = locales;
 		this.referenceAttributes = referenceAttributes;
+	}
+
+	/**
+	 * Creates a predicate that also accepts attributes the client has written after the reference was fetched.
+	 *
+	 * @param attributeKeys the written attributes
+	 * @return the extended predicate, or this one when it accepts them all
+	 */
+	@Nonnull
+	public ReferenceAttributeValueSerializablePredicate including(@Nonnull Collection<AttributeKey> attributeKeys) {
+		final Set<String> names = new HashSet<>(this.referenceAttributes.attributeSet());
+		final Set<Locale> knownLocales = this.locales == null ? new HashSet<>(4) : new HashSet<>(this.locales);
+		boolean extended = false;
+		for (final AttributeKey attributeKey : attributeKeys) {
+			if (!wasFetched(attributeKey.attributeName())) {
+				names.add(attributeKey.attributeName());
+				extended = true;
+			}
+			final Locale attributeLocale = attributeKey.locale();
+			if (attributeLocale != null && !wasFetched(attributeLocale)) {
+				knownLocales.add(attributeLocale);
+				extended = true;
+			}
+		}
+		if (!extended) {
+			return this;
+		}
+		// an empty set accepts everything, so it stays empty unless nothing was fetched
+		return new ReferenceAttributeValueSerializablePredicate(
+			// a resolved locale keeps serving the reads that name none
+			this.locale,
+			knownLocales.isEmpty() ? this.locales : knownLocales,
+			new AttributeRequest(Collections.unmodifiableSet(names), true)
+		);
 	}
 
 	/**
