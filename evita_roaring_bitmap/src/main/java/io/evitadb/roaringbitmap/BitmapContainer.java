@@ -742,30 +742,11 @@ public final class BitmapContainer extends Container implements Cloneable {
 	}
 
 	/**
-	 * Hash of the value set, computed over the chunk's canonical word form — see {@link ContainerHash}, which
-	 * carries the reasoning and the three upstream defects this replaces.
-	 *
-	 * This encoding already *is* the canonical form, so the method simply folds its own words; the other two
-	 * containers report the same words without materializing them, and therefore reach the same number for
-	 * the same set. Empty words are skipped because they contribute nothing, which keeps a sparse chunk cheap
-	 * without changing the result.
-	 *
-	 * **This diverges from upstream deliberately and must survive a re-sync.** Upstream returns
-	 * `Arrays.hashCode(bitmap)`, which folds each word as `(int) (e ^ (e >>> 32))` — and that is `0` for
-	 * `-1L` exactly as it is for `0L`, so an all-ones word is invisible to it. Two disjoint dense chunks
-	 * whose every word is saturated hashed identically, reachable with nothing but `add(int)`.
-	 * {@link ContainerHash#mixWord(long)} exists to close that.
+	 * Hash of the value set. The three encodings of one set hash alike; see {@link ContainerHash}.
 	 */
 	@Override
 	public int hashCode() {
-		int hash = ContainerHash.seed();
-		for (int wordIndex = 0; wordIndex < this.bitmap.length; ++wordIndex) {
-			final long word = this.bitmap[wordIndex];
-			if (word != 0L) {
-				hash = ContainerHash.fold(hash, wordIndex, word);
-			}
-		}
-		return hash;
+		return ContainerHash.hashBitmap(this.bitmap);
 	}
 
 	/**
@@ -2102,12 +2083,14 @@ public final class BitmapContainer extends Container implements Cloneable {
 		int bufferEndPos = offset + endValue;
 		for (int wordIndex = 0; wordIndex < this.bitmap.length; wordIndex++) {
 			long word = this.bitmap[wordIndex];
-			int bufferWordStart = offset + (wordIndex << 6);
-			int bufferWordEnd = bufferWordStart + 64;
-			if (bufferWordStart >= bufferEndPos) {
+			final int containerWordStart = wordIndex << 6;
+			// Clip in container coordinates: the relative end of a word wraps at 2^31, and a negative
+			// offset would make an unsigned comparison of the relative ends take the whole word.
+			if (containerWordStart >= endValue) {
 				return;
 			}
-			if (bufferEndPos < bufferWordEnd) {
+			final int bufferWordStart = offset + containerWordStart;
+			if (endValue < containerWordStart + 64) {
 				// we end on this word
 
 				// some special cases for efficiency
@@ -2140,7 +2123,7 @@ public final class BitmapContainer extends Container implements Cloneable {
 					return;
 				}
 			} else {
-				addWholeWordToRangeConsumer(word, bufferWordStart, bufferWordEnd, rrc);
+				addWholeWordToRangeConsumer(word, bufferWordStart, bufferWordStart + 64, rrc);
 			}
 		}
 	}

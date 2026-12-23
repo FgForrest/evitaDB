@@ -5981,9 +5981,10 @@ public class TestRoaringBitmap {
 		for (int i = 1; i < 65536; i += 2) {
 			expected.add(i);
 		}
-		long sizeBefore = r.getLongSizeInBytes();
+		// the run container is converted as soon as it has more than RunContainer.MAX_RUNS runs
+		assertFalse(r.hasRunCompression());
+		assertTrue(r.getLongSizeInBytes() < 9000, () -> r.getLongSizeInBytes() + "");
 		assertFalse(r.runOptimize());
-		assertTrue(r.getLongSizeInBytes() < sizeBefore / 10, () -> r.getLongSizeInBytes() + "");
 		assertFalse(r.hasRunCompression());
 		assertEquals(expected, r);
 		assertTrue(r.validate());
@@ -5992,13 +5993,14 @@ public class TestRoaringBitmap {
 		PersistentRoaringBitmap s = new PersistentRoaringBitmap();
 		s.add(0L, 100L);
 		assertTrue(s.runOptimize());
-		for (int i = 200; i < 65536; i += 2) {
+		// stays below RunContainer.MAX_RUNS, past which `add` itself would convert the container
+		for (int i = 200; i < 4000; i += 2) {
 			s.add(i);
 		}
 		PersistentRoaringBitmap copy = s.clone();
 		long sizeBefore2 = s.serializedSizeInBytes();
 		assertFalse(s.runOptimize());
-		assertTrue(s.serializedSizeInBytes() < sizeBefore2 / 10);
+		assertTrue(s.serializedSizeInBytes() < sizeBefore2 * 2 / 3);
 		assertEquals(copy, s);
 		assertTrue(s.validate());
 	}
@@ -6622,5 +6624,137 @@ public class TestRoaringBitmap {
 		assertTrue(r.runOptimize());
 		assertTrue(r.getLongSizeInBytes() < before);
 		assertTrue(r.getSizeInBytes() < before);
+	}
+
+	@Test
+	@DisplayName("equal bitmaps hash alike whatever the container encoding")
+	public void testHashDoesNotDependOnTheEncoding() {
+		PersistentRoaringBitmap byValues = new PersistentRoaringBitmap(); // an array and a bitmap container
+		for (int i = 0; i < 100; i++) {
+			byValues.add(i);
+		}
+		for (int i = 100_000; i < 110_000; i++) {
+			byValues.add(i);
+		}
+		PersistentRoaringBitmap byRanges = new PersistentRoaringBitmap(); // two run containers
+		byRanges.add(0L, 100L);
+		byRanges.add(100_000L, 110_000L);
+		assertFalse(byValues.hasRunCompression());
+		assertTrue(byRanges.hasRunCompression());
+		PersistentRoaringBitmap optimized = byValues.clone();
+		optimized.runOptimize();
+		PersistentRoaringBitmap unoptimized = byRanges.clone();
+		unoptimized.removeRunCompression();
+		for (PersistentRoaringBitmap other : Arrays.asList(byRanges, optimized, unoptimized)) {
+			assertEquals(byValues, other);
+			assertEquals(byValues.hashCode(), other.hashCode());
+		}
+		Set<PersistentRoaringBitmap> set = new HashSet<>();
+		set.add(byValues);
+		assertTrue(set.contains(byRanges));
+	}
+
+	@Test
+	@DisplayName("the same containers at different keys hash differently")
+	public void testHashDependsOnTheKeys() {
+		// the same two containers at different keys
+		Set<Integer> hashes = new HashSet<>();
+		int count = 0;
+		for (int i = 0; i < 100; i++) {
+			for (int j = i + 1; j < 100; j++) {
+				hashes.add(PersistentRoaringBitmap.bitmapOf(i << 16, j << 16).hashCode());
+				count++;
+			}
+		}
+		assertTrue(hashes.size() > count - 5);
+	}
+
+	@Test
+	@DisplayName("array/array union keeps its inputs and picks the canonical encoding")
+	public void orArrayArrayUnionPreservesInputsAndRepresentation() {
+		int highBits = 7 << 16;
+		PersistentRoaringBitmap left = new PersistentRoaringBitmap();
+		for (int lowBits = 0; lowBits < BitmapContainer.MAX_CAPACITY; lowBits += 16) {
+			left.add(highBits | lowBits);
+		}
+		assertTrue(left.highLowContainer.getContainerAtIndex(0) instanceof ArrayContainer);
+
+		PersistentRoaringBitmap oneContained = PersistentRoaringBitmap.bitmapOf(highBits | 32768);
+		assertArrayOrResults(left, oneContained, ArrayContainer.class);
+
+		PersistentRoaringBitmap oneDisjoint = PersistentRoaringBitmap.bitmapOf(highBits | 1);
+		assertArrayOrResults(left, oneDisjoint, BitmapContainer.class);
+
+		PersistentRoaringBitmap sixtyFourContained = new PersistentRoaringBitmap();
+		for (int i = 0; i < 64; ++i) {
+			int index = (i + 1) * 4096 / 65;
+			sixtyFourContained.add(highBits | (index * 16));
+		}
+		assertArrayOrResults(left, sixtyFourContained, ArrayContainer.class);
+
+		int[] partialValues = new int[64];
+		for (int i = 0; i < 32; ++i) {
+			int index = (i + 1) * 4096 / 33;
+			partialValues[i] = highBits | (index * 16);
+			partialValues[32 + i] = highBits | (1 + 16 * i);
+		}
+		Arrays.sort(partialValues);
+		assertArrayOrResults(left, PersistentRoaringBitmap.bitmapOf(partialValues), BitmapContainer.class);
+
+		PersistentRoaringBitmap sixtyFourDisjoint = new PersistentRoaringBitmap();
+		for (int i = 0; i < 64; ++i) {
+			sixtyFourDisjoint.add(highBits | (1 + 16 * i));
+		}
+		assertArrayOrResults(left, sixtyFourDisjoint, BitmapContainer.class);
+
+		PersistentRoaringBitmap sixtyFiveContained = new PersistentRoaringBitmap();
+		for (int i = 0; i < 65; ++i) {
+			int index = (i + 1) * 4096 / 66;
+			sixtyFiveContained.add(highBits | (index * 16));
+		}
+		assertArrayOrResults(left, sixtyFiveContained, ArrayContainer.class);
+
+		PersistentRoaringBitmap sixtyFiveDisjoint = new PersistentRoaringBitmap();
+		for (int i = 0; i < 65; ++i) {
+			sixtyFiveDisjoint.add(highBits | (1 + 16 * i));
+		}
+		assertArrayOrResults(left, sixtyFiveDisjoint, BitmapContainer.class);
+
+		int[] partialValues65 = new int[65];
+		for (int i = 0; i < 32; ++i) {
+			int index = (i + 1) * 4096 / 33;
+			partialValues65[i] = highBits | (index * 16);
+		}
+		for (int i = 0; i < 33; ++i) {
+			partialValues65[32 + i] = highBits | (1 + 16 * i);
+		}
+		Arrays.sort(partialValues65);
+		assertArrayOrResults(left, PersistentRoaringBitmap.bitmapOf(partialValues65), BitmapContainer.class);
+	}
+
+	private static void assertArrayOrResults(
+		PersistentRoaringBitmap first, PersistentRoaringBitmap second, Class<?> expectedContainerClass) {
+		assertTrue(first.highLowContainer.getContainerAtIndex(0) instanceof ArrayContainer);
+		assertTrue(second.highLowContainer.getContainerAtIndex(0) instanceof ArrayContainer);
+		PersistentRoaringBitmap firstBefore = first.clone();
+		PersistentRoaringBitmap secondBefore = second.clone();
+		PersistentRoaringBitmap expected = first.clone();
+		for (int value : second.toArray()) {
+			expected.add(value);
+		}
+
+		PersistentRoaringBitmap forward = PersistentRoaringBitmap.or(first, second);
+		PersistentRoaringBitmap reverse = PersistentRoaringBitmap.or(second, first);
+		for (PersistentRoaringBitmap result : new PersistentRoaringBitmap[] {forward, reverse}) {
+			assertEquals(expected, result);
+			assertEquals(expected.getCardinality(), result.getCardinality());
+			assertEquals(
+				expectedContainerClass, result.highLowContainer.getContainerAtIndex(0).getClass());
+			result.add((first.first() & 0xFFFF0000) | 2);
+			assertEquals(firstBefore, first);
+			assertEquals(secondBefore, second);
+		}
+		assertEquals(firstBefore, first);
+		assertEquals(secondBefore, second);
 	}
 }

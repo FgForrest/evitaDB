@@ -19,6 +19,10 @@ import java.io.Serializable;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Iterator;
+import java.util.Spliterator;
+import java.util.Spliterators;
+import java.util.stream.IntStream;
+import java.util.stream.StreamSupport;
 
 import static io.evitadb.roaringbitmap.RoaringBitmapWriter.writer;
 import static io.evitadb.roaringbitmap.Util.lowbitsAsInteger;
@@ -2546,6 +2550,39 @@ public class PersistentRoaringBitmap
 	}
 
 	/**
+	 * {@inheritDoc}
+	 *
+	 * The sign is the high bit of the first and last container keys, so those keys decide `SORTED` without
+	 * reading a container.
+	 */
+	@Nonnull
+	@Override
+	public IntStream stream() {
+		int characteristics = Spliterator.ORDERED | Spliterator.DISTINCT | Spliterator.SIZED;
+		if (highKeysShareSign()) {
+			characteristics |= Spliterator.SORTED;
+		}
+		final Spliterator.OfInt spliterator =
+			Spliterators.spliterator(
+				new ImmutableBitmapDataProvider.RoaringOfInt(getIntIterator()), getLongCardinality(), characteristics);
+		return StreamSupport.intStream(spliterator, false);
+	}
+
+	/**
+	 * Tells whether unsigned ascending order is also signed ascending order: the bitmap is empty, or its
+	 * first and last keys have the same high bit. Keys at or above `0x8000` hold negative ints.
+	 */
+	private boolean highKeysShareSign() {
+		final int size = this.highLowContainer.size();
+		if (size == 0) {
+			return true;
+		}
+		final char firstKey = this.highLowContainer.getKeyAtIndex(0);
+		final char lastKey = this.highLowContainer.getKeyAtIndex(size - 1);
+		return (firstKey < 0x8000) == (lastKey < 0x8000);
+	}
+
+	/**
 	 * @return the smallest value in unsigned order
 	 * @throws java.util.NoSuchElementException if the bitmap is empty
 	 */
@@ -3221,15 +3258,10 @@ public class PersistentRoaringBitmap
 	}
 
 	/**
-	 * Compute the hashCode() of this bitmap.
+	 * Compute the hash code of this bitmap.
 	 *
-	 * For performance reasons, this method deliberately violates the
-	 * Java contract regarding hashCode/equals in the following manner:
-	 * If the two bitmaps are equal *and* they have the same
-	 * hasRunCompression() result, then they have the same hashCode().
-	 *
-	 * Thus, for the Java contract to be satisfied, you should either
-	 * call runOptimize() on all your bitmaps, or on none of your bitmaps.
+	 * Equal bitmaps have the same hash code, whether or not their runs are compressed. The value may
+	 * change from one release to the next.
 	 *
 	 * @return the hash code
 	 */

@@ -646,43 +646,14 @@ public final class ArrayContainer extends Container implements Cloneable {
 	}
 
 	/**
-	 * Hash of the value set, computed over the chunk's canonical word form — see {@link ContainerHash}, which
-	 * carries the reasoning and the three upstream defects this replaces.
-	 *
-	 * The values are ascending, so each occupied word is visited once and in order: bits accumulate into
-	 * `word` until the word index changes, and the completed word is folded before the next one starts. No
-	 * word array is materialized, and empty words are never visited at all — the cost is the cardinality,
-	 * not the chunk's 65,536-value capacity.
-	 *
-	 * **This diverges from upstream deliberately and must survive a re-sync.** Upstream folds the values
-	 * themselves with `hash += 31 * hash + value`, whose `+=` makes the base 32 and annihilates everything
-	 * before the last seven values; it also disagrees with {@link RunContainer#hashCode()} for a set the two
-	 * report as {@link #equals(Object) equal}.
+	 * Hash of the value set. The three encodings of one set hash alike; see {@link ContainerHash}.
 	 */
 	// content/cardinality are read while non-final on purpose: containers are mutable and the hash
 	// reflects their current contents.
 	@SuppressWarnings("NonFinalFieldReferencedInHashCode")
 	@Override
 	public int hashCode() {
-		int hash = ContainerHash.seed();
-		int pendingWordIndex = -1;
-		long pendingWord = 0L;
-		for (int k = 0; k < this.cardinality; ++k) {
-			final int value = this.content[k];
-			final int wordIndex = value >>> 6;
-			if (wordIndex != pendingWordIndex) {
-				if (pendingWordIndex >= 0) {
-					hash = ContainerHash.fold(hash, pendingWordIndex, pendingWord);
-				}
-				pendingWordIndex = wordIndex;
-				pendingWord = 0L;
-			}
-			pendingWord |= 1L << value;
-		}
-		if (pendingWordIndex >= 0) {
-			hash = ContainerHash.fold(hash, pendingWordIndex, pendingWord);
-		}
-		return hash;
+		return ContainerHash.hashArray(this.content, this.cardinality);
 	}
 
 	/**
@@ -806,6 +777,11 @@ public final class ArrayContainer extends Container implements Cloneable {
 	@Nonnull
 	@Override
 	public Container iand(@Nonnull final RunContainer x) {
+		if (x.numberOfRuns() == 0) {
+			// the iterator of an empty run container reports 0 rather than nothing
+			this.cardinality = 0;
+			return this;
+		}
 		PeekableCharIterator it = x.getCharIterator();
 		int removed = 0;
 		for (int i = 0; i < this.cardinality; i++) {
@@ -859,6 +835,10 @@ public final class ArrayContainer extends Container implements Cloneable {
 	@Nonnull
 	@Override
 	public Container iandNot(@Nonnull final RunContainer x) {
+		if (x.numberOfRuns() == 0) {
+			// the iterator of an empty run container reports 0 rather than nothing
+			return this;
+		}
 		PeekableCharIterator it = x.getCharIterator();
 		int removed = 0;
 		for (int i = 0; i < this.cardinality; i++) {

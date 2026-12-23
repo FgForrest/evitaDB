@@ -209,4 +209,30 @@ public class LongUtils {
 		return (byte) (key >> ((7 - i) << 3));
 	}
 
+	/**
+	 * Hashes a container key together with the hash code of its container; bitmaps combine the results over
+	 * their keys.
+	 *
+	 * The key is mixed with the container hash rather than added to it. A sum is linear in the keys, so the
+	 * same containers at different keys collided systematically.
+	 *
+	 * @param key  the high bits a container is stored under
+	 * @param hash the hash code of the container
+	 * @return a hash code for the pair
+	 */
+	public static int hashEntry(final long key, final int hash) {
+		return (int) mix(key * 0x9E3779B97F4A7C15L + hash);
+	}
+
+	/**
+	 * The finalizer of SplitMix64: a bijection that spreads every input bit over the whole result.
+	 *
+	 * @param x the value to mix
+	 * @return the mixed value
+	 */
+	public static long mix(final long x) {
+		long mixed = (x ^ (x >>> 30)) * 0xBF58476D1CE4E5B9L;
+		mixed = (mixed ^ (mixed >>> 27)) * 0x94D049BB133111EBL;
+		return mixed ^ (mixed >>> 31);
+	}
 }

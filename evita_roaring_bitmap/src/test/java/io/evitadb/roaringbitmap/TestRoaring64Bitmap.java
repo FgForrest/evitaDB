@@ -13,6 +13,9 @@ import io.evitadb.roaringbitmap.art.LeafNodeIterator;
 
 import com.google.common.primitives.Ints;
 import com.google.common.primitives.Longs;
+import io.evitadb.roaringbitmap.longlong.HighLowContainer;
+import io.evitadb.roaringbitmap.longlong.LongConsumerRelativeRangeAdapter;
+import io.evitadb.roaringbitmap.longlong.LongUtils;
 import org.apache.commons.lang3.SerializationUtils;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.DisplayName;
@@ -1879,13 +1882,15 @@ public class TestRoaring64Bitmap {
 			final PersistentLongRoaringBitmap bitmap = new PersistentLongRoaringBitmap();
 			bitmap.addRange(0L, 100L);
 			assertTrue(bitmap.runOptimize());
-			for (long i = 200; i < 65536; i += 2) {
-				bitmap.add(i); // each value becomes a run of length one
+			// each value becomes a run of length one; the total stays below RunContainer.MAX_RUNS, past which
+			// `add` itself would convert the container
+			for (long i = 200; i < 4000; i += 2) {
+				bitmap.add(i);
 			}
 			final PersistentLongRoaringBitmap expected = bitmap.clone();
 			final long before = bitmap.serializedSizeInBytes();
 			assertFalse(bitmap.runOptimize());
-			assertTrue(bitmap.serializedSizeInBytes() < before / 10);
+			assertTrue(bitmap.serializedSizeInBytes() < before * 2 / 3);
 			assertEquals(expected, bitmap);
 		}
 
@@ -3185,5 +3190,363 @@ public class TestRoaring64Bitmap {
 				assertArrayEquals(expected, bitmap.toArray(), "operation " + op);
 			}
 		}
+	}
+
+	@Test
+	@DisplayName("equal 64-bit bitmaps hash alike whatever the container encoding")
+	public void testHashCodeDoesNotDependOnTheEncoding() {
+		long base = 5_000_000_000L;
+		PersistentLongRoaringBitmap byValues = newDefaultCtor(); // an array container
+		for (long i = 0; i < 100; i++) {
+			byValues.addLong(base + i);
+		}
+		PersistentLongRoaringBitmap byRange = newDefaultCtor(); // a run container
+		byRange.addRange(base, base + 100);
+		assertEquals(byValues, byRange);
+		assertEquals(byValues.hashCode(), byRange.hashCode());
+	}
+
+	@ParameterizedTest
+	@DisplayName("a forward seek past the last container exhausts the iterator")
+	@ValueSource(longs = {1L << 16, 1L << 32, -1L})
+	public void testSkipPastTheLastContainer(long target) {
+		PersistentLongRoaringBitmap bitmap = PersistentLongRoaringBitmap.bitmapOf(0L, 1L, 2L);
+
+		PeekableLongIterator pii = bitmap.getLongIterator();
+		pii.advanceIfNeeded(target);
+
+		assertFalse(pii.hasNext());
+		assertThrows(IllegalStateException.class, pii::peekNext);
+	}
+
+	@Test
+	@DisplayName("a forward seek past the last container exhausts a partly consumed iterator")
+	public void testSkipPastTheLastContainerAfterConsumingSome() {
+		PersistentLongRoaringBitmap bitmap = PersistentLongRoaringBitmap.bitmapOf(5L, 1L << 32, (1L << 32) + 7L);
+
+		PeekableLongIterator pii = bitmap.getLongIterator();
+		pii.advanceIfNeeded(1L << 32);
+		assertEquals(1L << 32, pii.next());
+		pii.advanceIfNeeded(2L << 32);
+
+		assertFalse(pii.hasNext());
+	}
+
+	@ParameterizedTest
+	@DisplayName("a reverse seek past the last container exhausts the iterator")
+	@ValueSource(longs = {(1L << 32) - 1, 0L})
+	public void testSkipReversePastTheLastContainer(long target) {
+		PersistentLongRoaringBitmap bitmap = PersistentLongRoaringBitmap.bitmapOf(1L << 32, (1L << 32) + 1);
+
+		PeekableLongIterator pii = bitmap.getReverseLongIterator();
+		pii.advanceIfNeeded(target);
+
+		assertFalse(pii.hasNext());
+		assertThrows(IllegalStateException.class, pii::peekNext);
+	}
+
+	// A short input used to install the ART and leave the container list empty.
+	@Test
+	@DisplayName("a truncated input leaves the bitmap untouched")
+	public void truncatedDeserializeLeavesTheBitmapUntouched() throws IOException {
+		PersistentLongRoaringBitmap source = new PersistentLongRoaringBitmap();
+		source.addLong(1);
+		source.addLong(1L << 32);
+		ByteArrayOutputStream output = new ByteArrayOutputStream();
+		source.serialize(new DataOutputStream(output));
+		byte[] bytes = output.toByteArray();
+
+		boolean failed = false;
+		for (int len = 0; len < bytes.length; len++) {
+			PersistentLongRoaringBitmap bitmap = new PersistentLongRoaringBitmap();
+			bitmap.addLong(42);
+			try {
+				bitmap.deserialize(new DataInputStream(new ByteArrayInputStream(bytes, 0, len)));
+			} catch (Exception e) {
+				failed = true;
+				assertEquals(1, bitmap.getLongCardinality());
+				assertTrue(bitmap.contains(42));
+			}
+		}
+		assertTrue(failed);
+
+		failed = false;
+		for (int len = 0; len < bytes.length; len++) {
+			PersistentLongRoaringBitmap bitmap = new PersistentLongRoaringBitmap();
+			bitmap.addLong(42);
+			ByteBuffer buffer = ByteBuffer.wrap(bytes, 0, len).order(ByteOrder.LITTLE_ENDIAN);
+			try {
+				bitmap.deserialize(buffer);
+			} catch (Exception e) {
+				failed = true;
+				assertEquals(1, bitmap.getLongCardinality());
+				assertTrue(bitmap.contains(42));
+			}
+		}
+		assertTrue(failed);
+
+		PersistentLongRoaringBitmap replaced = new PersistentLongRoaringBitmap();
+		replaced.addLong(42);
+		replaced.deserialize(new DataInputStream(new ByteArrayInputStream(bytes)));
+		assertEquals(source, replaced);
+	}
+
+	// A complete record whose leaf names a missing container. Cleanup used to run after install.
+	@Test
+	@DisplayName("a leaf naming a missing container leaves the bitmap untouched")
+	public void missingContainerOnDeserializeLeavesTheBitmapUntouched() throws IOException {
+		PersistentLongRoaringBitmap source = new PersistentLongRoaringBitmap();
+		source.addLong(1);
+		ByteArrayOutputStream output = new ByteArrayOutputStream();
+		source.serialize(new DataOutputStream(output));
+		byte[] bytes = output.toByteArray();
+		// tag, key count, leaf header, 6-byte key, then the little-endian container index.
+		int containerIdxAt = 1 + Long.BYTES + 4 + 6;
+		bytes[containerIdxAt + 4] = 1;
+
+		PersistentLongRoaringBitmap bitmap = new PersistentLongRoaringBitmap();
+		bitmap.addLong(42);
+		assertThrows(
+			IndexOutOfBoundsException.class,
+			() -> bitmap.deserialize(new DataInputStream(new ByteArrayInputStream(bytes))));
+		assertEquals(1, bitmap.getLongCardinality());
+		assertTrue(bitmap.contains(42));
+
+		PersistentLongRoaringBitmap fromBuffer = new PersistentLongRoaringBitmap();
+		fromBuffer.addLong(42);
+		ByteBuffer buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+		assertThrows(IndexOutOfBoundsException.class, () -> fromBuffer.deserialize(buffer));
+		assertEquals(1, fromBuffer.getLongCardinality());
+		assertTrue(fromBuffer.contains(42));
+	}
+
+	@Test
+	@DisplayName("deserialization drops empty containers and keeps the rest")
+	public void deserializeDropsEmptyContainersAndKeepsTheRest() throws IOException {
+		HighLowContainer raw = new HighLowContainer();
+		raw.put(LongUtils.highPart(0), new ArrayContainer());
+		ArrayContainer values = new ArrayContainer();
+		values.add((char) 7);
+		raw.put(LongUtils.highPart(1L << 16), values);
+		ByteArrayOutputStream output = new ByteArrayOutputStream();
+		raw.serialize(new DataOutputStream(output));
+		byte[] bytes = output.toByteArray();
+
+		PersistentLongRoaringBitmap bitmap = new PersistentLongRoaringBitmap();
+		bitmap.addLong(99);
+		bitmap.deserialize(new DataInputStream(new ByteArrayInputStream(bytes)));
+		assertEquals(1, bitmap.getLongCardinality());
+		assertTrue(bitmap.contains((1L << 16) | 7));
+		assertFalse(bitmap.contains(99));
+
+		PersistentLongRoaringBitmap fromBuffer = new PersistentLongRoaringBitmap();
+		fromBuffer.addLong(99);
+		fromBuffer.deserialize(ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN));
+		assertEquals(1, fromBuffer.getLongCardinality());
+		assertTrue(fromBuffer.contains((1L << 16) | 7));
+
+		HighLowContainer onlyEmpty = new HighLowContainer();
+		onlyEmpty.put(LongUtils.highPart(5), new ArrayContainer());
+		ByteArrayOutputStream emptyOutput = new ByteArrayOutputStream();
+		onlyEmpty.serialize(new DataOutputStream(emptyOutput));
+		PersistentLongRoaringBitmap cleared = new PersistentLongRoaringBitmap();
+		cleared.addLong(99);
+		cleared.deserialize(new DataInputStream(new ByteArrayInputStream(emptyOutput.toByteArray())));
+		assertTrue(cleared.isEmpty());
+
+		PersistentLongRoaringBitmap emptySource = new PersistentLongRoaringBitmap();
+		ByteArrayOutputStream emptyTag = new ByteArrayOutputStream();
+		emptySource.serialize(new DataOutputStream(emptyTag));
+		PersistentLongRoaringBitmap clearedByTag = new PersistentLongRoaringBitmap();
+		clearedByTag.addLong(99);
+		clearedByTag.deserialize(new DataInputStream(new ByteArrayInputStream(emptyTag.toByteArray())));
+		assertTrue(clearedByTag.isEmpty());
+	}
+
+	@Test
+	@DisplayName("range callbacks cross Long.MAX_VALUE")
+	public void testRangeAcrossLongMaxValue() {
+		List<Long> fromAdapter = new ArrayList<>();
+		new LongConsumerRelativeRangeAdapter(Long.MAX_VALUE - 1, fromAdapter::add)
+			.acceptAllPresent(0, 3);
+		assertEquals(
+			Arrays.asList(Long.MAX_VALUE - 1, Long.MAX_VALUE, Long.MIN_VALUE), fromAdapter);
+
+		PersistentLongRoaringBitmap bitmap = new PersistentLongRoaringBitmap();
+		bitmap.addLong(Long.MAX_VALUE);
+		ValidationRangeConsumer beforeMax =
+			ValidationRangeConsumer.validateContinuous(1, ValidationRangeConsumer.Value.ABSENT);
+		bitmap.forAllInRange(Long.MAX_VALUE - 1, 1, beforeMax);
+		assertEquals(1, beforeMax.getNumberOfValuesConsumed());
+
+		bitmap = new PersistentLongRoaringBitmap();
+		bitmap.addLong(Long.MIN_VALUE);
+		ValidationRangeConsumer across =
+			ValidationRangeConsumer.validate(
+				new ValidationRangeConsumer.Value[] {ABSENT, ABSENT, PRESENT});
+		bitmap.forAllInRange(Long.MAX_VALUE - 1, 3, across);
+		assertEquals(3, across.getNumberOfValuesConsumed());
+
+		bitmap = new PersistentLongRoaringBitmap();
+		for (int i = 0; i < 20; i++) {
+			bitmap.addLong(Long.MAX_VALUE - 10 + i);
+		}
+		bitmap.runOptimize();
+		List<Long> found = new ArrayList<>();
+		bitmap.forEachInRange(Long.MAX_VALUE - 10, 20, found::add);
+		assertEquals(20, found.size());
+		for (int i = 0; i < 20; i++) {
+			assertEquals(Long.MAX_VALUE - 10 + i, found.get(i).longValue());
+		}
+	}
+
+	@Test
+	@DisplayName("range callbacks agree with contains around the unsigned boundaries")
+	public void testRangesNearUnsignedBoundariesMatchContains() {
+		Random random = new Random(948);
+		// the first and the last container, and the ones around Long.MAX_VALUE and 2^32
+		long[] boundaries = {0L, 1L << 32, Long.MIN_VALUE, -(1L << 16)};
+		for (long boundary : boundaries) {
+			for (int density = 0; density < 4; density++) {
+				PersistentLongRoaringBitmap bitmap = new PersistentLongRoaringBitmap();
+				for (int container = -2; container <= 2; container++) {
+					if (random.nextInt(4) == 0) {
+						continue; // leave a gap
+					}
+					long base = boundary + ((long) container << 16);
+					if (density == 0) {
+						bitmap.addLong(base + random.nextInt(1 << 16));
+					} else if (density == 1) {
+						for (int i = 0; i < (1 << 16); i++) {
+							bitmap.addLong(base + i);
+						}
+					} else {
+						for (int i = 0; i < (1 << 16); i += 1 + random.nextInt(density == 2 ? 4 : 400)) {
+							bitmap.addLong(base + i);
+						}
+					}
+				}
+				bitmap.runOptimize();
+				for (int range = 0; range < 60; range++) {
+					long start = boundary + random.nextInt(1 << 18) - (1 << 17);
+					if (random.nextInt(4) == 0) {
+						start &= -(1L << 16);
+					}
+					int length = 1 + random.nextInt(random.nextBoolean() ? 100 : 1 << 18);
+					if (start < 0 && -start < length) {
+						length = (int) -start; // end at the largest unsigned value
+					}
+					assertRangeMatchesContains(bitmap, start, length);
+				}
+				assertRangeMatchesContains(bitmap, -1L, 1);
+				assertRangeMatchesContains(bitmap, -10L, 10);
+				assertRangeMatchesContains(bitmap, -(1L << 16), 1);
+				assertRangeMatchesContains(bitmap, -(1L << 16), 1 << 16);
+			}
+		}
+	}
+
+	private static void assertRangeMatchesContains(PersistentLongRoaringBitmap bitmap, long start, int length) {
+		BitSet present = new BitSet();
+		int[] next = {0};
+		bitmap.forAllInRange(
+			start,
+			length,
+			new RelativeRangeConsumer() {
+				private void consume(int from, int to, boolean value) {
+					assertEquals(next[0], from);
+					present.set(from, to, value);
+					next[0] = to;
+				}
+
+				@Override
+				public void acceptPresent(int relativePos) {
+					consume(relativePos, relativePos + 1, true);
+				}
+
+				@Override
+				public void acceptAbsent(int relativePos) {
+					consume(relativePos, relativePos + 1, false);
+				}
+
+				@Override
+				public void acceptAllPresent(int relativeFrom, int relativeTo) {
+					consume(relativeFrom, relativeTo, true);
+				}
+
+				@Override
+				public void acceptAllAbsent(int relativeFrom, int relativeTo) {
+					consume(relativeFrom, relativeTo, false);
+				}
+			});
+		assertEquals(length, next[0]);
+
+		BitSet expected = new BitSet();
+		for (int i = 0; i < length; i++) {
+			expected.set(i, bitmap.contains(start + i));
+		}
+		assertEquals(expected, present);
+
+		BitSet visited = new BitSet();
+		bitmap.forEachInRange(start, length, value -> visited.set((int) (value - start)));
+		assertEquals(expected, visited);
+	}
+
+	// Unsigned order is not signed natural order, so the stream must not claim SORTED.
+	@Test
+	@DisplayName("a 64-bit stream mixing signs does not claim to be sorted")
+	public void testStream_isUnsignedAndNotNaturallySorted() {
+		PersistentLongRoaringBitmap map = newDefaultCtor();
+		map.addLong(1);
+		map.addLong(-1);
+		assertEquals(0, map.stream().spliterator().characteristics() & Spliterator.SORTED);
+		assertArrayEquals(new long[] {1L, -1L}, map.stream().toArray());
+		assertArrayEquals(new long[] {-1L, 1L}, map.stream().sorted().toArray());
+	}
+
+	@Test
+	@DisplayName("a 64-bit stream whose ends share a sign claims to be sorted")
+	public void testStream_isSortedWhenEndpointsShareASign() {
+		PersistentLongRoaringBitmap empty = newDefaultCtor();
+		assertEquals(
+			Spliterator.SORTED, empty.stream().spliterator().characteristics() & Spliterator.SORTED);
+
+		PersistentLongRoaringBitmap nonnegative = newDefaultCtor();
+		nonnegative.addLong(0);
+		nonnegative.addLong(5);
+		assertEquals(
+			Spliterator.SORTED,
+			nonnegative.stream().spliterator().characteristics() & Spliterator.SORTED);
+		assertEquals(0L, nonnegative.stream().sorted().findFirst().getAsLong());
+
+		PersistentLongRoaringBitmap wide = newDefaultCtor();
+		wide.addRange(0L, 1L << 31);
+		assertEquals(
+			Spliterator.SORTED, wide.stream().spliterator().characteristics() & Spliterator.SORTED);
+		assertEquals(0L, wide.stream().sorted().findFirst().getAsLong());
+
+		// The sign is in the high key. These values share it, and the low container is sparse.
+		PersistentLongRoaringBitmap sparse = newDefaultCtor();
+		for (int i = 1; i < 10000; i += 2) {
+			sparse.addLong(i);
+		}
+		sparse.addLong(1L << 48);
+		assertEquals(
+			Spliterator.SORTED, sparse.stream().spliterator().characteristics() & Spliterator.SORTED);
+		assertEquals(1L, sparse.stream().findFirst().getAsLong());
+	}
+
+	@Test
+	@DisplayName("the same 64-bit containers at different keys hash differently")
+	public void hashDependsOnTheKeys() {
+		final Set<Integer> hashes = new HashSet<>();
+		int count = 0;
+		for (long i = 0; i < 100; i++) {
+			for (long j = i + 1; j < 100; j++) {
+				hashes.add(PersistentLongRoaringBitmap.bitmapOf(i << 16, j << 16).hashCode());
+				count++;
+			}
+		}
+		assertTrue(hashes.size() > count - 5, hashes.size() + " distinct hashes of " + count);
 	}
 }

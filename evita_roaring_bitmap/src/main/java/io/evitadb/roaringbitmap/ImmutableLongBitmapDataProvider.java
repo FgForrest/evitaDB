@@ -76,12 +76,20 @@ public interface ImmutableLongBitmapDataProvider {
 	LongIterator getReverseLongIterator();
 
 	/**
-	 * @return an Ordered, Distinct, Sorted and Sized IntStream in ascending order
+	 * Returns an `ORDERED`, `DISTINCT`, `SIZED` stream of the values in {@link #getLongIterator()} order,
+	 * which is unsigned ascending.
+	 *
+	 * The stream is also `SORTED` when the bitmap is empty or its first and last values have the same sign:
+	 * only then is the unsigned order the signed natural order.
+	 *
+	 * @return long stream in unsigned ascending order
 	 */
 	@Nonnull
 	default LongStream stream() {
-		final int characteristics =
-			Spliterator.ORDERED | Spliterator.DISTINCT | Spliterator.SORTED | Spliterator.SIZED;
+		int characteristics = Spliterator.ORDERED | Spliterator.DISTINCT | Spliterator.SIZED;
+		if (isEmpty() || (first() >= 0) == (last() >= 0)) {
+			characteristics |= Spliterator.SORTED;
+		}
 		final Spliterator.OfLong x =
 			Spliterators.spliterator(
 				new RoaringOfLong(getLongIterator()), getLongCardinality(), characteristics);

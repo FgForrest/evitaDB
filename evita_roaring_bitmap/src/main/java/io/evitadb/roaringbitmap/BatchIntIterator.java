@@ -1,5 +1,6 @@
 package io.evitadb.roaringbitmap;
 
+import java.util.NoSuchElementException;
 import javax.annotation.Nonnull;
 
 /**
@@ -71,10 +72,15 @@ class BatchIntIterator implements IntIterator {
 	}
 
 	/**
-	 * Returns the next buffered value; assumes {@link #hasNext()} has confirmed one is available.
+	 * Returns the next value, refilling the buffer when it is drained.
+	 *
+	 * @throws NoSuchElementException when no value is left
 	 */
 	@Override
 	public int next() {
+		if (this.i >= this.mark && !hasNext()) {
+			throw new NoSuchElementException();
+		}
 		return this.buffer[this.i++];
 	}
 

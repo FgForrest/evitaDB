@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static io.evitadb.roaringbitmap.ValidationRangeConsumer.Value.ABSENT;
 import static io.evitadb.roaringbitmap.ValidationRangeConsumer.Value.PRESENT;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.evitadb.roaringbitmap.ValidationRangeConsumer.Value;
 
@@ -191,5 +194,143 @@ public class TestForAllInRange {
 		ValidationRangeConsumer consumer3 = ValidationRangeConsumer.validateContinuous(2, ABSENT);
 		emptyLastContainerBitmap.forAllInRange(0xFFFFFFFD, 2, consumer3);
 		assertEquals(2, consumer3.getNumberOfValuesConsumed());
+	}
+
+	// A full run of key 0x7FFF ends at 2^31. The callback must still visit every value.
+	@Test
+	@DisplayName("a run ending at 2^31 reports every value")
+	public void runThroughMaxValueIncludesMaxValue() {
+		PersistentRoaringBitmap bitmap = new PersistentRoaringBitmap();
+		bitmap.add(0x7FFF0000L, 1L << 32);
+		assertInstanceOf(RunContainer.class, bitmap.highLowContainer.getContainerAtIndex(0));
+
+		int[] next = new int[] {0x7FFF0000};
+		bitmap.forEachInRange(
+			0x7FFF0000,
+			65536,
+			value -> {
+				assertEquals(next[0], value);
+				next[0]++;
+			});
+		assertEquals(Integer.MIN_VALUE, next[0]);
+
+		int[] count = new int[1];
+		bitmap.forEachInRange(
+			Integer.MAX_VALUE,
+			1,
+			value -> {
+				assertEquals(Integer.MAX_VALUE, value);
+				count[0]++;
+			});
+		assertEquals(1, count[0]);
+
+		int[] partial = new int[] {0x7FFFFFC0};
+		bitmap.forEachInRange(
+			0x7FFFFFC0,
+			63,
+			value -> {
+				assertEquals(partial[0], value);
+				partial[0]++;
+			});
+		assertEquals(0x7FFFFFFF, partial[0]);
+	}
+
+	// Cardinality above 4096 keeps a bitmap. The last word ends at 2^31.
+	@Test
+	@DisplayName("a bitmap word ending at 2^31 respects the exclusive end")
+	public void bitmapNearMaxValueRespectsExclusiveEnd() {
+		PersistentRoaringBitmap bitmap = bitmapWithFullLastWord();
+		assertInstanceOf(BitmapContainer.class, bitmap.highLowContainer.getContainerAtIndex(0));
+		assertEquals(4097 + 64, bitmap.getCardinality());
+
+		int[] count = new int[1];
+		boolean[] sawWordStart = new boolean[1];
+		boolean[] sawLastInRange = new boolean[1];
+		boolean[] sawMax = new boolean[1];
+		bitmap.forEachInRange(
+			0,
+			Integer.MAX_VALUE,
+			value -> {
+				count[0]++;
+				if (value == 0x7FFFFFC0) {
+					sawWordStart[0] = true;
+				} else if (value == 0x7FFFFFFE) {
+					sawLastInRange[0] = true;
+				} else if (value == Integer.MAX_VALUE) {
+					sawMax[0] = true;
+				}
+			});
+		assertEquals(4097 + 63, count[0]);
+		assertTrue(sawWordStart[0]);
+		assertTrue(sawLastInRange[0]);
+		assertFalse(sawMax[0]);
+
+		int[] fullCount = new int[1];
+		int[] last = new int[1];
+		bitmap.forEachInRange(
+			0x7FFF0000,
+			65536,
+			value -> {
+				fullCount[0]++;
+				last[0] = value;
+			});
+		assertEquals(4097 + 64, fullCount[0]);
+		assertEquals(Integer.MAX_VALUE, last[0]);
+	}
+
+	private static PersistentRoaringBitmap bitmapWithFullLastWord() {
+		PersistentRoaringBitmap bitmap = new PersistentRoaringBitmap();
+		int base = 0x7FFF0000;
+		for (int i = 0; i < 4097; i++) {
+			bitmap.add(base + i * 2);
+		}
+		for (int i = 0; i < 64; i++) {
+			bitmap.add(0x7FFFFFC0 + i);
+		}
+		return bitmap;
+	}
+
+	/**
+	 * The three encodings must report one chunk alike where the exclusive end of the range or of the chunk
+	 * wraps: at 2^31 (key `0x7FFF`) and at 2^32 (key `0xFFFF`).
+	 */
+	@Test
+	@DisplayName("every encoding reports the same values around 2^31 and 2^32")
+	public void encodingsAgreeWhereTheExclusiveEndWraps() {
+		for (final int base : new int[]{0x7FFF0000, 0xFFFF0000}) {
+			final BitmapContainer dense = new BitmapContainer();
+			dense.iadd(0, 100);
+			dense.iadd(0xFF80, 0x10000);
+			final Container[] encodings = {
+				dense.toArrayContainer(), dense, new RunContainer(dense, dense.numberOfRuns())
+			};
+			for (final Container encoding : encodings) {
+				final PersistentRoaringBitmap bitmap = new PersistentRoaringBitmap(
+					new RoaringArray(new char[]{(char) (base >>> 16)}, new Container[]{encoding}, 1));
+				for (final int from : new int[]{0, 1, 63, 0xFF7F, 0xFF80, 0xFFC1, 0xFFFF}) {
+					for (final int to : new int[]{64, 99, 0xFFC0, 0xFFFF, 0x10000}) {
+						if (to <= from) {
+							continue;
+						}
+						final int[] visited = new int[1];
+						bitmap.forEachInRange(
+							base + from, to - from,
+							value -> {
+								assertTrue(encoding.contains((char) value));
+								visited[0]++;
+							}
+						);
+						int expected = 0;
+						for (int low = from; low < to; low++) {
+							expected += encoding.contains((char) low) ? 1 : 0;
+						}
+						assertEquals(
+							expected, visited[0],
+							encoding.getContainerName() + " at " + Integer.toHexString(base) + " [" + from + "," + to + ")"
+						);
+					}
+				}
+			}
+		}
 	}
 }
