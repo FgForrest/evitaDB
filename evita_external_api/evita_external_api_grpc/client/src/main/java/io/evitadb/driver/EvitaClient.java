@@ -1025,7 +1025,7 @@ public class EvitaClient implements EvitaContract {
 			.map(UUIDUtil::uuid)
 			.orElseGet(UUIDUtil::randomUUID);
 		final Integer catalogSchemaVersion = grpcResponse.hasCatalogSchemaVersion() ?
-			grpcResponse.getCatalogSchemaVersion().getValue() : null;
+			grpcResponse.getCatalogSchemaVersion() : null;
 		final EvitaEntitySchemaCache schemaCache = this.entitySchemaCache.compute(
 			traits.catalogName(),
 			(name, current) -> current != null && current.isOf(catalogId, catalogSchemaVersion) ?
@@ -1041,7 +1041,7 @@ public class EvitaClient implements EvitaContract {
 			traits.catalogName(),
 			EvitaEnumConverter.toCatalogState(grpcResponse.getCatalogState()),
 			catalogId,
-			grpcResponse.hasCatalogVersion() ? grpcResponse.getCatalogVersion().getValue() : null,
+			grpcResponse.hasCatalogVersion() ? grpcResponse.getCatalogVersion() : null,
 			UUIDUtil.uuid(grpcResponse.getSessionId()),
 			commitBehaviour,
 			traits,

@@ -271,10 +271,9 @@ public class EvitaClientSession implements EvitaSessionContract {
 	private CommitProgressRecord commitProgress;
 
 	/**
-	 * Outcome shared with the custom contract editors that this session stores. It exists from the beginning, because
-	 * another thread may close the session while the first editor is being stored.
+	 * Shared by all editors in a write transaction. Warm-up writes cannot roll back.
 	 */
-	private final EditorWriteOutcome editorWriteOutcome = new EditorWriteOutcome();
+	@Nullable private final EditorWriteOutcome editorWriteOutcome;
 	/**
 	 * Callback that will be called when session is closed.
 	 */
@@ -506,6 +505,8 @@ public class EvitaClientSession implements EvitaSessionContract {
 		this.catalogId = catalogId;
 		this.sessionId = sessionId;
 		this.sessionTraits = sessionTraits;
+		this.editorWriteOutcome = sessionTraits.isReadWrite() && catalogState == CatalogState.ALIVE ?
+			new EditorWriteOutcome() : null;
 		this.schemaCache = sessionTraits.isReadWrite() && schemaCache.isUnversioned() ?
 			schemaCache.copy() : schemaCache;
 		this.onTerminationCallback = onTerminationCallback;
@@ -1562,7 +1563,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 			return sealedEntityProxy.getEntityBuilderWithCallback(Propagation.SHALLOW)
 				.map(entityMutation -> {
 					final EntityReferenceContract entityReference = upsertEntity(entityMutation.builder());
-					entityMutation.entityUpserted(entityReference, getEditorWriteOutcome());
+					entityMutation.entityUpserted(entityReference, this.editorWriteOutcome);
 					return entityReference;
 				})
 				.orElseGet(() -> {
@@ -1592,20 +1593,12 @@ public class EvitaClientSession implements EvitaSessionContract {
 	}
 
 	/**
-	 * Returns the outcome to hand over to a custom contract editor that this session has just stored.
-	 *
-	 * @return the outcome shared by all writes of this session, or null in warm-up, where writes are never rolled back
-	 */
-	@Nullable
-	private EditorWriteOutcome getEditorWriteOutcome() {
-		return this.catalogState == CatalogState.ALIVE ? this.editorWriteOutcome : null;
-	}
-
-	/**
 	 * Tells the custom contract editors stored by this session that their changes were not confirmed as committed.
 	 */
 	private void discardEditorWrites() {
-		this.editorWriteOutcome.discard();
+		if (this.editorWriteOutcome != null) {
+			this.editorWriteOutcome.discard();
+		}
 	}
 
 	@Nonnull
@@ -1617,7 +1610,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 					sealedEntityReferenceProxy.getReferencedEntityBuildersWithCallback(Propagation.DEEP)
 						.map(entityBuilderWithCallback -> {
 							final EntityReferenceContract entityReference = upsertEntity(entityBuilderWithCallback.builder());
-							entityBuilderWithCallback.entityUpserted(entityReference, getEditorWriteOutcome());
+							entityBuilderWithCallback.entityUpserted(entityReference, this.editorWriteOutcome);
 							return entityReference;
 						}),
 					// The group upsert can initialize the reference builder and set the group on it.
@@ -1633,7 +1626,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 								);
 								final EntityReferenceContract entityReference = this.upsertEntity(entityUpsertMutation);
 								sealedEntityReferenceProxy.notifyBuilderUpserted(
-									entityReference, getEditorWriteOutcome()
+									entityReference, this.editorWriteOutcome
 								);
 								return entityReference;
 							}
@@ -1650,7 +1643,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 				)
 				.map(entityBuilderWithCallback -> {
 					final EntityReferenceContract entityReference = upsertEntity(entityBuilderWithCallback.builder());
-					entityBuilderWithCallback.entityUpserted(entityReference, getEditorWriteOutcome());
+					entityBuilderWithCallback.entityUpserted(entityReference, this.editorWriteOutcome);
 					return entityReference;
 				})
 				.toList();
@@ -1681,7 +1674,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 							.setEntityMutation(grpcEntityMutation)
 							.build()
 					),
-				GrpcUpsertEntityResponse::getSchemaChanged
+				GrpcUpsertEntityResponse::hasCatalogSchemaVersion
 			);
 			if (grpcResult.hasEntityReferenceWithAssignedPrimaryKeys()) {
 				final GrpcEntityReferenceWithAssignedPrimaryKeys grpcReference = grpcResult.getEntityReferenceWithAssignedPrimaryKeys();
@@ -1750,7 +1743,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 							)
 							.build()
 					),
-				GrpcUpsertEntityResponse::getSchemaChanged
+				GrpcUpsertEntityResponse::hasCatalogSchemaVersion
 			);
 			return EntityConverter.toEntity(
 				entity -> this.schemaCache.getEntitySchemaOrThrowException(
@@ -2015,7 +2008,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 		executeInTransactionIfPossible(session -> {
 			final GrpcEntityMutation grpcEntityMutation = DelegatingEntityMutationConverter.INSTANCE.convert(mutation);
 			if (mutation instanceof EntityUpsertMutation) {
-				// This RPC returns no schema change flag, and any upsert can evolve the schema.
+				// This RPC returns no catalog schema version, and any upsert can evolve the schema.
 				executeSchemaChange(evitaSessionService -> evitaSessionService.applyMutation(grpcEntityMutation));
 			} else {
 				executeWithBlockingEvitaSessionService(

@@ -75,6 +75,11 @@ import static java.util.Optional.ofNullable;
  * produce a new immutable {@link Reference} instance reflecting those changes. If no change is
  * staged, {@code build()} returns the original reference instance.
  *
+ * Several editors can change the same reference. Each editor remembers the mutation instances it last handed
+ * to the receiving builder. On the next hand-over it withdraws only those instances that are still pending.
+ * If another editor replaced a mutation, its replacement survives until this editor explicitly writes that
+ * value again. The editor records its new contribution only after the receiving builder accepts the changes.
+ *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
 public class ExistingReferenceBuilder implements ReferenceBuilder, Serializable {
@@ -108,9 +113,10 @@ public class ExistingReferenceBuilder implements ReferenceBuilder, Serializable 
 	 */
 	@Nonnull private List<? extends LocalMutation<?, ?>> contributedMutations;
 	/**
-	 * The builder that received {@link #contributedMutations}, or `null` before the first hand-over.
+	 * The recipient is compared by identity only within the current edit. Serializing this editor must not
+	 * pull in the recipient and its other references.
 	 */
-	@Nullable private ReferencesBuilder contributedTo;
+	@Nullable private transient ReferencesBuilder contributedTo;
 
 	/**
 	 * Creates a builder for an existing reference without any pre-applied mutations.
@@ -182,8 +188,8 @@ public class ExistingReferenceBuilder implements ReferenceBuilder, Serializable 
 	 * Creates a builder initialized with an existing set of local mutations.
 	 *
 	 * Supported mutation types are:
-	 * - {@link AttributeMutation} for attribute changes on the reference
-	 * - {@link SetReferenceGroupMutation} and {@link RemoveReferenceMutation} for group changes
+	 * - {@link ReferenceAttributeMutation} for attribute changes on the reference
+	 * - {@link SetReferenceGroupMutation} and {@link RemoveReferenceGroupMutation} for group changes
 	 *
 	 * Any other mutation type will cause an {@link EvitaInvalidUsageException}.
 	 *
@@ -211,8 +217,8 @@ public class ExistingReferenceBuilder implements ReferenceBuilder, Serializable 
 	 * Creates a builder initialized with an existing set of local mutations.
 	 *
 	 * Supported mutation types are:
-	 * - {@link AttributeMutation} for attribute changes on the reference
-	 * - {@link SetReferenceGroupMutation} and {@link RemoveReferenceMutation} for group changes
+	 * - {@link ReferenceAttributeMutation} for attribute changes on the reference
+	 * - {@link SetReferenceGroupMutation} and {@link RemoveReferenceGroupMutation} for group changes
 	 *
 	 * Any other mutation type will cause an {@link EvitaInvalidUsageException}.
 	 *
@@ -457,8 +463,7 @@ public class ExistingReferenceBuilder implements ReferenceBuilder, Serializable 
 			takenBack.removeIf(it -> writesSameValue(it, mutation));
 			if (replaced == null) {
 				final ReferenceMutation<?> newMutation =
-					addedReference || pendingMutations.stream().anyMatch(it -> writesSameValue(it, mutation)) ?
-						toAbsoluteMutation(mutation) : mutation;
+					resolveDelta(mutation, addedReference, pendingMutations);
 				newMutations.add(newMutation);
 				contribution.add(newMutation);
 			} else {
@@ -557,15 +562,34 @@ public class ExistingReferenceBuilder implements ReferenceBuilder, Serializable 
 	}
 
 	/**
-	 * Replaces a delta by the resulting value. A reference that is not stored yet has no value to apply the delta to.
+	 * Keeps a delta relative to the stored value unless the reference is new or the attribute already has a
+	 * pending change. In those cases the stored value cannot serve as the base for the delta.
 	 *
 	 * @param mutation the mutation of this builder
+	 * @param addedReference whether this edit inserts the reference
+	 * @param pendingMutations changes still pending after the previous contribution was withdrawn
 	 * @return the same mutation, or an upsert of the resulting value for a delta
 	 */
 	@Nonnull
-	private ReferenceMutation<?> toAbsoluteMutation(@Nonnull ReferenceMutation<?> mutation) {
+	private ReferenceMutation<?> resolveDelta(
+		@Nonnull ReferenceMutation<?> mutation,
+		boolean addedReference,
+		@Nonnull List<ReferenceMutation<?>> pendingMutations
+	) {
 		if (mutation instanceof ReferenceAttributeMutation attributeMutation &&
 			attributeMutation.getAttributeMutation() instanceof ApplyDeltaAttributeMutation<?> delta) {
+			if (!addedReference) {
+				boolean pendingValue = false;
+				for (final ReferenceMutation<?> pending : pendingMutations) {
+					if (writesSameValue(pending, mutation)) {
+						pendingValue = true;
+						break;
+					}
+				}
+				if (!pendingValue) {
+					return mutation;
+				}
+			}
 			final AttributeKey attributeKey = delta.getAttributeKey();
 			return new ReferenceAttributeMutation(
 				getReferenceKey(),

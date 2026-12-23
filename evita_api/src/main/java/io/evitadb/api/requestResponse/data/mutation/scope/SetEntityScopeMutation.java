@@ -25,6 +25,7 @@ package io.evitadb.api.requestResponse.data.mutation.scope;
 
 import io.evitadb.api.requestResponse.cdc.Operation;
 import io.evitadb.api.requestResponse.data.mutation.LocalMutation;
+import io.evitadb.api.requestResponse.mutation.conflict.CatalogConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.CollectionConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContext;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
@@ -127,6 +128,8 @@ public final class SetEntityScopeMutation implements LocalMutation<Scope, Scope>
 				Stream.of(new EntityConflictKey(context.getEntityType(), entityPrimaryKey));
 		} else if (coarsePolicy == ConflictPolicy.COLLECTION) {
 			return Stream.of(new CollectionConflictKey(context.getEntityType()));
+		} else if (coarsePolicy == ConflictPolicy.CATALOG) {
+			return Stream.of(new CatalogConflictKey(context.getCatalogName()));
 		} else {
 			return Stream.empty();
 		}

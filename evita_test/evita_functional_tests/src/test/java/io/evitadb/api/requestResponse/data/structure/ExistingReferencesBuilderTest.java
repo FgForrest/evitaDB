@@ -679,6 +679,26 @@ class ExistingReferencesBuilderTest extends AbstractBuilderTest {
 			assertPriority(40, builder);
 		}
 
+		/** Restoring a value from a distinct copy of the stored row needs no pending mutation. */
+		@Test
+		@DisplayName("Withdraws a change when a different instance has the same stored value")
+		void shouldWithdrawChangeWhenStoredReferenceIsADifferentInstance() {
+			final ExistingReferencesBuilder builder = createEditorWithStoredValues();
+			final ReferenceContract copy = createEditorWithStoredValues().getReference(STORE, 1).orElseThrow();
+			assertNotSame(builder.getReference(STORE, 1).orElseThrow(), copy);
+			final ExistingReferenceBuilder editor = new ExistingReferenceBuilder(
+				copy, builder.getSchema(), new HashMap<>()
+			);
+			editor.setAttribute("priority", 20);
+			builder.addOrReplaceReferenceMutations(editor, false);
+			assertPriority(20, builder);
+
+			editor.setAttribute("priority", 0);
+			builder.addOrReplaceReferenceMutations(editor, false);
+			assertPriority(0, builder);
+			assertEquals(0, builder.buildChangeSet().count());
+		}
+
 		/** An editor opened before the row was removed must not bring the row back. */
 		@Test
 		@DisplayName("Keeps a removed row absent when an older editor hands over its changes again")

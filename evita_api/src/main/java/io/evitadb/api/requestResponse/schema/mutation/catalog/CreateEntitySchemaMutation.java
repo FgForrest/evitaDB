@@ -27,6 +27,7 @@ import io.evitadb.api.EntityCollectionContract;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.requestResponse.cdc.Operation;
 import io.evitadb.api.requestResponse.mutation.conflict.CollectionConflictKey;
+import io.evitadb.api.requestResponse.mutation.conflict.CollectionNameVariantConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContext;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
@@ -40,6 +41,7 @@ import io.evitadb.api.requestResponse.schema.mutation.NamedSchemaMutation;
 import io.evitadb.dataType.ClassifierType;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.ClassifierUtils;
+import io.evitadb.utils.NamingConvention;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 
@@ -65,6 +67,18 @@ public class CreateEntitySchemaMutation
 	implements LocalCatalogSchemaMutation, CatalogSchemaMutation, EntitySchemaMutation, NamedSchemaMutation {
 	@Serial private static final long serialVersionUID = 5167037327442001715L;
 	@Nonnull @Getter private final String name;
+
+	/**
+	 * Reserves each variant in its own naming convention, matching the catalog's uniqueness check.
+	 *
+	 * @param name collection name being introduced
+	 * @return the keys for the name variants
+	 */
+	@Nonnull
+	static Stream<ConflictKey> nameVariantConflictKeys(@Nonnull String name) {
+		return NamingConvention.generate(name).entrySet().stream()
+			.map(variant -> new CollectionNameVariantConflictKey(variant.getKey(), variant.getValue()));
+	}
 
 	public CreateEntitySchemaMutation(@Nonnull String name) {
 		ClassifierUtils.validateClassifierFormat(ClassifierType.ENTITY, name);
@@ -113,7 +127,7 @@ public class CreateEntitySchemaMutation
 	public Stream<ConflictKey> collectConflictKeys(
 		@Nonnull ConflictGenerationContext context
 	) {
-		return Stream.of(new CollectionConflictKey(this.name));
+		return Stream.concat(Stream.of(new CollectionConflictKey(this.name)), nameVariantConflictKeys(this.name));
 	}
 
 	@Nonnull

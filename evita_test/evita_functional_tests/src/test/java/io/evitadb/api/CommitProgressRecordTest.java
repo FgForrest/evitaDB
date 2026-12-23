@@ -479,6 +479,27 @@ class CommitProgressRecordTest implements EvitaTestSupport {
 			);
 		}
 
+		/** A failing dependent stage must not interrupt the ordered completion of later stages. */
+		@Test
+		@DisplayName("Should complete all stages when a listener and the termination callback throw")
+		void shouldCompleteAllStagesWhenListenerAndTerminationThrow() {
+			final CommitProgressRecord record = new CommitProgressRecord((versions, failure) -> {
+				throw FAILURE;
+			});
+			record.setTerminationStage(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE);
+			final CompletableFuture<Void> listener = record.onConflictResolved().thenRun(() -> {
+				throw new IllegalStateException("Listener failed");
+			}).toCompletableFuture();
+
+			record.complete(VERSIONS);
+
+			assertTrue(listener.isCompletedExceptionally());
+			assertTrue(record.isCompletedSuccessfully());
+			assertSame(VERSIONS, record.onConflictResolved().toCompletableFuture().getNow(null));
+			assertSame(VERSIONS, record.onWalAppended().toCompletableFuture().getNow(null));
+			assertSame(VERSIONS, record.onChangesVisible().toCompletableFuture().getNow(null));
+		}
+
 		/**
 		 * Ensures that `completeExceptionally` similarly survives a throwing callback and
 		 * still propagates the exception to every pending stage.

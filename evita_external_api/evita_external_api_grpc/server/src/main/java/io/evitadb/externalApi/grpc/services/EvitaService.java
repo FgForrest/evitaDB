@@ -613,8 +613,8 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 					CommitBehavior.WAIT_FOR_CHANGES_VISIBLE : session.getCommitBehavior();
 				responseObserver.onNext(GrpcEvitaSessionResponse.newBuilder()
 					.setCatalogId(session.getCatalogId().toString())
-					.setCatalogVersion(Int64Value.of(session.getCatalogVersion()))
-					.setCatalogSchemaVersion(Int32Value.of(session.getCatalogSchema().version()))
+					.setCatalogVersion(session.getCatalogVersion())
+					.setCatalogSchemaVersion(session.getCatalogSchema().version())
 					.setSessionId(session.getId().toString())
 					.setCatalogState(toGrpcCatalogState(catalogState))
 					.setCommitBehaviour(toGrpcCommitBehavior(echoedBehavior))

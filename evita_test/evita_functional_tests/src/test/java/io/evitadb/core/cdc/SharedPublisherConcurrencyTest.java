@@ -378,7 +378,8 @@ class SharedPublisherConcurrencyTest {
 				new SilentSubscriber<>(),
 				new WalPointerWithContent(51L, 0, ChangeCaptureContent.BODY),
 				event -> true,
-				capture -> true
+				capture -> true,
+				subscription -> {}
 			)
 		);
 
@@ -474,7 +475,8 @@ class SharedPublisherConcurrencyTest {
 				subscriber,
 				new WalPointerWithContent(engineVersion + 1L, 0, ChangeCaptureContent.BODY),
 				event -> true,
-				capture -> true
+				capture -> true,
+				subscription -> {}
 			)
 		);
 		try {

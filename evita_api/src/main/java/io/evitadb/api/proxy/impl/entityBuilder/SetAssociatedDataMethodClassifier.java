@@ -23,6 +23,7 @@
 
 package io.evitadb.api.proxy.impl.entityBuilder;
 
+import io.evitadb.api.proxy.impl.MethodArgumentsParser.ParsedArguments;
 import io.evitadb.api.proxy.impl.SealedEntityProxyState;
 import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.annotation.RemoveWhenExists;
@@ -44,13 +45,13 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.List;
 import java.util.Locale;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
 import static io.evitadb.api.proxy.impl.MethodArgumentsParser.parseArguments;
 import static io.evitadb.api.proxy.impl.entity.GetAssociatedDataMethodClassifier.getAssociatedDataSchema;
+import static io.evitadb.api.proxy.impl.entityBuilder.EntityBuilderAdvice.editorMutation;
 
 /**
  * Identifies methods that are used to set entity associated data into an entity and provides their implementation.
@@ -96,47 +97,6 @@ public class SetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 	}
 
 	/**
-	 * Provides implementation for setting associated data value from a single value returning a void return type.
-	 *
-	 * @param valueParameterPosition index of the value parameter among method parameters
-	 * @param associatedDataName     name of the associated data to be set
-	 * @param valueConverter         lambda that converts the value to the target type
-	 * @return implementation of the method call
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setAssociatedDataAsValueWithVoidResult(
-		int valueParameterPosition,
-		@Nonnull String associatedDataName,
-		@Nonnull Function<Serializable, Serializable> valueConverter
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setAssociatedDataAsValue(associatedDataName, valueConverter, theState, args[valueParameterPosition]);
-			return null;
-		};
-	}
-
-	/**
-	 * Provides implementation for setting associated data value from a single value returning a proxy object return type
-	 * allowing to create a builder pattern in the model objects.
-	 *
-	 * @param valueParameterPosition index of the value parameter among method parameters
-	 * @param associatedDataName     name of the associated data to be set
-	 * @param valueConverter         lambda that converts the value to the target type
-	 * @return implementation of the method call
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setAssociatedDataAsValueWithBuilderResult(
-		int valueParameterPosition,
-		@Nonnull String associatedDataName,
-		@Nonnull Function<Serializable, Serializable> valueConverter
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setAssociatedDataAsValue(associatedDataName, valueConverter, theState, args[valueParameterPosition]);
-			return proxy;
-		};
-	}
-
-	/**
 	 * Sets the value of the specified associated data using a single value.
 	 *
 	 * @param associatedDataName The name of the associated data to be set.
@@ -159,51 +119,6 @@ public class SetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 				valueConverter.apply((Serializable) value)
 			);
 		}
-	}
-
-	/**
-	 * Provides implementation for setting associated data array value from a collection value returning a void return type.
-	 *
-	 * @param valueParameterPosition index of the value parameter among method parameters
-	 * @param associatedDataName     name of the associated data to be set
-	 * @param valueConverter         lambda that converts the value to the target type
-	 * @param plainType              expected type of the attribute
-	 * @return implementation of the method call
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setAssociatedDataAsCollectionWithVoidResult(
-		int valueParameterPosition,
-		@Nonnull String associatedDataName,
-		@Nonnull Function<Serializable, Serializable> valueConverter,
-		@Nonnull Class<? extends Serializable> plainType
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setAssociatedDataAsCollection(associatedDataName, valueConverter, plainType, theState, args[valueParameterPosition]);
-			return null;
-		};
-	}
-
-	/**
-	 * Provides implementation for setting associated data array value from a collection value returning a proxy object
-	 * return type allowing to create a builder pattern in the model objects.
-	 *
-	 * @param valueParameterPosition index of the value parameter among method parameters
-	 * @param associatedDataName     name of the associated data to be set
-	 * @param valueConverter         lambda that converts the value to the target type
-	 * @param plainType              expected type of the attribute
-	 * @return implementation of the method call
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setAssociatedDataAsCollectionWithBuilderResult(
-		int valueParameterPosition,
-		@Nonnull String associatedDataName,
-		@Nonnull Function<Serializable, Serializable> valueConverter,
-		@Nonnull Class<? extends Serializable> plainType
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setAssociatedDataAsCollection(associatedDataName, valueConverter, plainType, theState, args[valueParameterPosition]);
-			return proxy;
-		};
 	}
 
 	/**
@@ -236,51 +151,6 @@ public class SetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 	}
 
 	/**
-	 * Provides implementation for setting localized associated data value from a single value returning a void return type.
-	 *
-	 * @param valueParameterPosition  index of the value parameter among method parameters
-	 * @param localeParameterPosition index of the {@link Locale} parameter among method parameters
-	 * @param associatedDataName      name of the associated data to be set
-	 * @param valueConverter          lambda that converts the value to the target type
-	 * @return implementation of the method call
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setLocalizedAssociatedDataAsValueWithVoidResult(
-		int valueParameterPosition,
-		int localeParameterPosition,
-		@Nonnull String associatedDataName,
-		@Nonnull Function<Serializable, Serializable> valueConverter
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setLocalizedAssociatedDataAsValue(valueParameterPosition, localeParameterPosition, associatedDataName, valueConverter, args, theState);
-			return null;
-		};
-	}
-
-	/**
-	 * Provides implementation for setting localized associated data value from a single value returning the proxy object
-	 * return type allowing to create a builder pattern in the model objects.
-	 *
-	 * @param valueParameterPosition  index of the value parameter among method parameters
-	 * @param localeParameterPosition index of the {@link Locale} parameter among method parameters
-	 * @param associatedDataName      name of the associated data to be set
-	 * @param valueConverter          lambda that converts the value to the target type
-	 * @return implementation of the method call
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setLocalizedAssociatedDataAsValueWithBuilderResult(
-		int valueParameterPosition,
-		int localeParameterPosition,
-		@Nonnull String associatedDataName,
-		@Nonnull Function<Serializable, Serializable> valueConverter
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setLocalizedAssociatedDataAsValue(valueParameterPosition, localeParameterPosition, associatedDataName, valueConverter, args, theState);
-			return proxy;
-		};
-	}
-
-	/**
 	 * Sets the localized associated data value from a single value.
 	 *
 	 * @param valueParameterPosition  The index of the value parameter among the method parameters
@@ -310,56 +180,6 @@ public class SetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 				valueConverter.apply((Serializable) value)
 			);
 		}
-	}
-
-	/**
-	 * Provides implementation for setting localized associated data array value from a collection value returning a void
-	 * return type.
-	 *
-	 * @param valueParameterPosition  index of the value parameter among method parameters
-	 * @param localeParameterPosition index of the {@link Locale} parameter among method parameters
-	 * @param associatedDataName      name of the associated data to be set
-	 * @param valueConverter          lambda that converts the value to the target type
-	 * @param plainType               expected type of the attribute
-	 * @return implementation of the method call
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setLocalizedAssociatedDataAsCollectionWithVoidResult(
-		int valueParameterPosition,
-		int localeParameterPosition,
-		@Nonnull String associatedDataName,
-		@Nonnull Function<Serializable, Serializable> valueConverter,
-		@Nonnull Class<? extends Serializable> plainType
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setLocalizedAssociatedDataAsCollection(valueParameterPosition, localeParameterPosition, associatedDataName, valueConverter, plainType, args, theState);
-			return null;
-		};
-	}
-
-	/**
-	 * Provides implementation for setting localized associated data array value from a collection value returning the proxy
-	 * object return type allowing to create a builder pattern in the model objects.
-	 *
-	 * @param valueParameterPosition  index of the value parameter among method parameters
-	 * @param localeParameterPosition index of the {@link Locale} parameter among method parameters
-	 * @param associatedDataName      name of the associated data to be set
-	 * @param valueConverter          lambda that converts the value to the target type
-	 * @param plainType               expected type of the attribute
-	 * @return implementation of the method call
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setLocalizedAssociatedDataAsCollectionWithBuilderResult(
-		int valueParameterPosition,
-		int localeParameterPosition,
-		@Nonnull String associatedDataName,
-		@Nonnull Function<Serializable, Serializable> valueConverter,
-		@Nonnull Class<? extends Serializable> plainType
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setLocalizedAssociatedDataAsCollection(valueParameterPosition, localeParameterPosition, associatedDataName, valueConverter, plainType, args, theState);
-			return proxy;
-		};
 	}
 
 	/**
@@ -397,137 +217,6 @@ public class SetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 					.toArray(cnt -> Array.newInstance(plainType, cnt))
 			);
 		}
-	}
-
-	/**
-	 * Provides implementation for removing localized associated data value returning the proxy object return type allowing
-	 * to create a builder pattern in the model objects.
-	 *
-	 * @param associatedDataName name of the associated data to be set
-	 * @return implementation of the method call
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removeLocalizedAssociatedDataWithBuilderResult(
-		@Nonnull String associatedDataName
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			removeLocalizedAssociatedData(associatedDataName, args, theState);
-			return proxy;
-		};
-	}
-
-	/**
-	 * Provides implementation for removing localized associated data value returning a void return type.
-	 *
-	 * @param associatedDataName name of the associated data to be set
-	 * @return implementation of the method call
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removeLocalizedAssociatedDataWithVoidResult(
-		@Nonnull String associatedDataName
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			removeLocalizedAssociatedData(associatedDataName, args, theState);
-			return null;
-		};
-	}
-
-	/**
-	 * Provides implementation for removing localized associated data value returning the proxy object return type allowing
-	 * to create a builder pattern in the model objects.
-	 *
-	 * @param associatedDataName name of the associated data to be set
-	 * @return implementation of the method call
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removeLocalizedAssociatedDataWithValueCollectionResult(
-		@Nonnull String associatedDataName,
-		@Nonnull BiFunction<Serializable, ReflectionLookup, Serializable> converter
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			final Object[] removedArray = (Object[]) removeLocalizedAssociatedDataAndReturnIt(associatedDataName, args, theState);
-			if (removedArray == null) {
-				return null;
-			}
-			return Arrays.stream(removedArray).map(it -> converter.apply((Serializable) it, theState.getReflectionLookup())).toList();
-		};
-	}
-
-	/**
-	 * Removes complex associated data in the locale passed as the first method argument and returns its deserialized
-	 * collection, or null when that locale holds no value.
-	 *
-	 * @param associatedDataName name of the associated data to remove
-	 * @param converter          deserializes the stored complex data object
-	 * @return implementation of the removal method
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removeLocalizedAssociatedDataWithComplexDataObjectCollectionResult(
-		@Nonnull String associatedDataName,
-		@Nonnull BiFunction<Serializable, ReflectionLookup, Serializable> converter
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> toRemovedCollection(
-			(ComplexDataObject) removeLocalizedAssociatedDataAndReturnIt(associatedDataName, args, theState),
-			converter,
-			theState
-		);
-	}
-
-	/**
-	 * Deserializes removed complex associated data into the list a collection removal method returns.
-	 *
-	 * @param removedValue the removed value, or null when nothing was stored
-	 * @param converter    deserializes the complex data object into an array of the collection item type
-	 * @param theState     the proxy state providing the reflection lookup
-	 * @return the removed items, or null when nothing was stored
-	 */
-	@Nullable
-	private static List<Object> toRemovedCollection(
-		@Nullable ComplexDataObject removedValue,
-		@Nonnull BiFunction<Serializable, ReflectionLookup, Serializable> converter,
-		@Nonnull SealedEntityProxyState theState
-	) {
-		if (removedValue == null) {
-			return null;
-		}
-		return Arrays.stream((Object[]) converter.apply(removedValue, theState.getReflectionLookup())).toList();
-	}
-
-	/**
-	 * Resolves the array type of the item type of the collection a removal method returns. Complex associated data
-	 * holding several objects is stored as one complex data object whose root is an array, so it is read back as this
-	 * array type and only then turned into the returned collection. The item type is known only at runtime, which is
-	 * why the callers hand the array type over to the converter as a raw class.
-	 *
-	 * @param proxyClass the proxy class resolving the generic return type of the method
-	 * @param method     the removal method returning a collection
-	 * @return the array type of the collection item type
-	 */
-	@Nonnull
-	private static Class<?> getCollectionItemArrayType(@Nonnull Class<?> proxyClass, @Nonnull Method method) {
-		return GenericsUtils.getGenericTypeFromCollection(proxyClass, method.getGenericReturnType()).arrayType();
-	}
-
-	/**
-	 * Provides implementation for removing localized associatedData value returning the proxy object return type allowing
-	 * to create a builder pattern in the model objects.
-	 *
-	 * @param associatedDataName name of the associated data to be set
-	 * @return implementation of the method call
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removeLocalizedAssociatedDataWithValueResult(
-		@Nonnull String associatedDataName,
-		@Nonnull BiFunction<Serializable, ReflectionLookup, Serializable> converter
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			final Serializable removedValue =
-				removeLocalizedAssociatedDataAndReturnIt(associatedDataName, args, theState);
-			if (removedValue == null) {
-				return null;
-			}
-			return converter.apply(removedValue, theState.getReflectionLookup());
-		};
 	}
 
 	/**
@@ -574,105 +263,6 @@ public class SetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 	}
 
 	/**
-	 * Provides implementation for removing associated data value returning the proxy object return type allowing to create
-	 * a builder pattern in the model objects.
-	 *
-	 * @param associatedDataName name of the associated data to be set
-	 * @return implementation of the method call
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removeAssociatedDataWithBuilderResult(
-		@Nonnull String associatedDataName
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			removeAssociatedData(associatedDataName, theState);
-			return proxy;
-		};
-	}
-
-	/**
-	 * Provides implementation for removing associated data value returning a void return type.
-	 *
-	 * @param associatedDataName name of the associated data to be set
-	 * @return implementation of the method call
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removeAssociatedDataWithVoidResult(
-		@Nonnull String associatedDataName
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			removeAssociatedData(associatedDataName, theState);
-			return null;
-		};
-	}
-
-	/**
-	 * Provides implementation for removing associated data value returning the proxy object return type allowing to create
-	 * a builder pattern in the model objects.
-	 *
-	 * @param associatedDataName name of the associated data to be set
-	 * @return implementation of the method call
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removeAssociatedDataWithValueCollectionResult(
-		@Nonnull String associatedDataName,
-		@Nonnull Class<?> schemaType,
-		@Nonnull BiFunction<Serializable, ReflectionLookup, Serializable> converter
-	) {
-		Assert.isTrue(
-			schemaType.isArray(),
-			" associatedData `" + associatedDataName + "` must be an array in order collection could be returned!"
-		);
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			final Object[] removedArray = (Object[]) removeAssociatedDataAndReturnIt(associatedDataName, theState);
-			if (removedArray == null) {
-				return null;
-			}
-			return Arrays.stream(removedArray).map(it -> converter.apply((Serializable) it, theState.getReflectionLookup())).toList();
-		};
-	}
-
-	/**
-	 * Removes complex associated data and returns its deserialized collection, or null when absent.
-	 *
-	 * @param associatedDataName name of the associated data to remove
-	 * @param converter          deserializes the stored complex data object
-	 * @return implementation of the removal method
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removeAssociatedDataWithComplexDataObjectCollectionResult(
-		@Nonnull String associatedDataName,
-		@Nonnull BiFunction<Serializable, ReflectionLookup, Serializable> converter
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> toRemovedCollection(
-			(ComplexDataObject) removeAssociatedDataAndReturnIt(associatedDataName, theState),
-			converter,
-			theState
-		);
-	}
-
-	/**
-	 * Provides implementation for removing associated data value returning the proxy object return type allowing to create
-	 * a builder pattern in the model objects.
-	 *
-	 * @param associatedDataName name of the associated data to be set
-	 * @return implementation of the method call
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removeAssociatedDataWithValueResult(
-		@Nonnull String associatedDataName,
-		@Nonnull BiFunction<Serializable, ReflectionLookup, Serializable> converter
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			final Serializable removedValue = removeAssociatedDataAndReturnIt(associatedDataName, theState);
-			if (removedValue == null) {
-				return null;
-			}
-			return converter.apply(removedValue, theState.getReflectionLookup());
-		};
-	}
-
-	/**
 	 * Removes  associated data from the entity.
 	 *
 	 * @param associatedDataName name of the associated data to be set
@@ -707,197 +297,127 @@ public class SetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 		}
 	}
 
+	/** Classifies associated data setters and removals once per editor method. */
 	public SetAssociatedDataMethodClassifier() {
 		super(
 			"setAssociatedData",
-			(method, proxyState) -> parseArguments(
+			(method, state) -> parseArguments(
 				method,
-				argType -> Serializable.class.isAssignableFrom(argType) ||
-					Collection.class.isAssignableFrom(argType) ||
-					(argType.isArray() && Serializable.class.isAssignableFrom(argType.getComponentType()))
-			)
-				.map(
-					parsedArguments -> {
-						// now we need to identify associatedData schema that is being requested
-						final AssociatedDataSchemaContract associatedDataSchema = getAssociatedDataSchema(
-							method, proxyState.getReflectionLookup(),
-							proxyState.getEntitySchema()
-						);
-						// if not found, this method is not classified by this implementation
-						if (associatedDataSchema == null) {
-							return null;
-						} else {
-							// finally provide implementation that will retrieve the associatedData from the entity
-							final String associatedDataName = associatedDataSchema.getName();
-							if (associatedDataSchema.isLocalized()) {
-								Assert.isTrue(
-									parsedArguments.localeParameterPosition().isPresent(),
-									"localized associated data `" + associatedDataSchema.getName() + "` must have a locale parameter!"
-								);
-								if (method.isAnnotationPresent(RemoveWhenExists.class)) {
-									if (method.getReturnType().equals(proxyState.getProxyClass())) {
-										return removeLocalizedAssociatedDataWithBuilderResult(associatedDataName);
-									} else if (method.getReturnType().equals(void.class)) {
-										return removeLocalizedAssociatedDataWithVoidResult(associatedDataName);
-									} else if (Collection.class.isAssignableFrom(method.getReturnType())) {
-										//noinspection rawtypes
-										final Class expectedType = GenericsUtils.getMethodReturnType(proxyState.getProxyClass(), method);
-										if (ComplexDataObject.class.equals(associatedDataSchema.getPlainType())) {
-											final Class<?> arrayType = getCollectionItemArrayType(
-												proxyState.getProxyClass(), method
-											);
-											//noinspection unchecked
-											return removeLocalizedAssociatedDataWithComplexDataObjectCollectionResult(
-												associatedDataName,
-												(value, reflectionLookup) -> ComplexDataObjectConverter.getOriginalForm(
-													value, (Class) arrayType, reflectionLookup
-												)
-											);
-										} else {
-											//noinspection unchecked
-											return removeLocalizedAssociatedDataWithValueCollectionResult(
-												associatedDataName,
-												(value, reflectionLookup) -> EvitaDataTypes.toTargetType(value, expectedType)
-											);
-										}
-									} else {
-										//noinspection rawtypes
-										final Class expectedType = method.getReturnType();
-										//noinspection unchecked
-										return removeLocalizedAssociatedDataWithValueResult(
-											associatedDataName,
-											ComplexDataObject.class.equals(associatedDataSchema.getPlainType()) ?
-												(value, reflectionLookup) -> ComplexDataObjectConverter.getOriginalForm(value, expectedType, reflectionLookup) :
-												(value, reflectionLookup) -> EvitaDataTypes.toTargetType(value, expectedType)
-										);
-									}
-								} else {
-									// now we need to identify the argument type
-									final Parameter valueParameter = method.getParameters()[parsedArguments.valueParameterPosition()];
-									// prepare the conversion function
-									if (Collection.class.isAssignableFrom(valueParameter.getType()) && !ComplexDataObject.class.equals(associatedDataSchema.getPlainType())) {
-										final Function<Serializable, Serializable> converterFct = it -> EvitaDataTypes.toTargetType(it, associatedDataSchema.getPlainType());
-										if (method.getReturnType().equals(proxyState.getProxyClass())) {
-											return setLocalizedAssociatedDataAsCollectionWithBuilderResult(
-												parsedArguments.valueParameterPosition(),
-												parsedArguments.localeParameterPosition().getAsInt(),
-												associatedDataName,
-												converterFct, associatedDataSchema.getPlainType()
-											);
-										} else {
-											return setLocalizedAssociatedDataAsCollectionWithVoidResult(
-												parsedArguments.valueParameterPosition(),
-												parsedArguments.localeParameterPosition().getAsInt(),
-												associatedDataName,
-												converterFct, associatedDataSchema.getPlainType()
-											);
-										}
-									} else {
-										final Function<Serializable, Serializable> converterFct = getConverterFunction(
-											proxyState.getProxyClass(), valueParameter, associatedDataSchema.getPlainType()
-										);
-										if (method.getReturnType().equals(proxyState.getProxyClass())) {
-											return setLocalizedAssociatedDataAsValueWithBuilderResult(
-												parsedArguments.valueParameterPosition(),
-												parsedArguments.localeParameterPosition().getAsInt(),
-												associatedDataName,
-												converterFct
-											);
-										} else {
-											return setLocalizedAssociatedDataAsValueWithVoidResult(
-												parsedArguments.valueParameterPosition(),
-												parsedArguments.localeParameterPosition().getAsInt(),
-												associatedDataName,
-												converterFct
-											);
-										}
-									}
-								}
-							} else {
-								if (method.isAnnotationPresent(RemoveWhenExists.class)) {
-									Assert.isTrue(
-										method.getParameterCount() == 0,
-										"Non-localized associated data `" + associatedDataSchema.getName() + "` must not have a locale parameter!"
-									);
-
-									if (method.getReturnType().equals(proxyState.getProxyClass())) {
-										return removeAssociatedDataWithBuilderResult(associatedDataName);
-									} else if (method.getReturnType().equals(void.class)) {
-										return removeAssociatedDataWithVoidResult(associatedDataName);
-									} else if (Collection.class.isAssignableFrom(method.getReturnType())) {
-										//noinspection rawtypes
-										final Class expectedType = GenericsUtils.getMethodReturnType(proxyState.getProxyClass(), method);
-										if (ComplexDataObject.class.equals(associatedDataSchema.getPlainType())) {
-											final Class<?> arrayType = getCollectionItemArrayType(
-												proxyState.getProxyClass(), method
-											);
-											//noinspection unchecked
-											return removeAssociatedDataWithComplexDataObjectCollectionResult(
-												associatedDataName,
-												(value, reflectionLookup) -> ComplexDataObjectConverter.getOriginalForm(
-													value, (Class) arrayType, reflectionLookup
-												)
-											);
-										} else {
-											//noinspection unchecked
-											return removeAssociatedDataWithValueCollectionResult(
-												associatedDataName, associatedDataSchema.getType(),
-												(value, reflectionLookup) -> EvitaDataTypes.toTargetType(value, expectedType)
-											);
-										}
-									} else {
-										//noinspection rawtypes
-										final Class expectedType = method.getReturnType();
-										//noinspection unchecked
-										return removeAssociatedDataWithValueResult(
-											associatedDataName,
-											ComplexDataObject.class.equals(associatedDataSchema.getPlainType()) ?
-												(value, reflectionLookup) -> ComplexDataObjectConverter.getOriginalForm(value, expectedType, reflectionLookup) :
-												(value, reflectionLookup) -> EvitaDataTypes.toTargetType(value, expectedType)
-										);
-									}
-								} else {
-									Assert.isTrue(
-										method.getParameterCount() == 1,
-										"Non-localized associated data `" + associatedDataSchema.getName() + "` must not have a locale parameter!"
-									);
-									// now we need to identify the argument type
-									final Parameter valueParameter = method.getParameters()[parsedArguments.valueParameterPosition()];
-									// prepare the conversion function
-									if (Collection.class.isAssignableFrom(valueParameter.getType()) && !ComplexDataObject.class.equals(associatedDataSchema.getPlainType())) {
-										final Function<Serializable, Serializable> converterFct = it -> EvitaDataTypes.toTargetType(it, associatedDataSchema.getPlainType());
-										if (method.getReturnType().equals(proxyState.getProxyClass())) {
-											return setAssociatedDataAsCollectionWithBuilderResult(
-												parsedArguments.valueParameterPosition(), associatedDataName,
-												converterFct, associatedDataSchema.getPlainType()
-											);
-										} else {
-											return setAssociatedDataAsCollectionWithVoidResult(
-												parsedArguments.valueParameterPosition(), associatedDataName,
-												converterFct, associatedDataSchema.getPlainType()
-											);
-										}
-									} else {
-										final Function<Serializable, Serializable> converterFct = getConverterFunction(
-											proxyState.getProxyClass(), valueParameter, associatedDataSchema.getPlainType()
-										);
-										if (method.getReturnType().equals(proxyState.getProxyClass())) {
-											return setAssociatedDataAsValueWithBuilderResult(
-												parsedArguments.valueParameterPosition(), associatedDataName, converterFct
-											);
-										} else {
-											return setAssociatedDataAsValueWithVoidResult(
-												parsedArguments.valueParameterPosition(), associatedDataName, converterFct
-											);
-										}
-									}
-								}
-							}
-						}
-					}
-				)
-				.orElse(null)
+				type -> Serializable.class.isAssignableFrom(type) || Collection.class.isAssignableFrom(type)
+			).map(arguments -> classify(method, state, arguments)).orElse(null)
 		);
 	}
 
+	/**
+	 * Resolves the schema and validates the locale before selecting a handler.
+	 *
+	 * @param method editor method
+	 * @param state editor supplying the schema
+	 * @param arguments positions of the value and optional locale
+	 * @return the handler, or null when the method does not refer to associated data
+	 */
+	@Nullable
+	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> classify(
+		@Nonnull Method method, @Nonnull SealedEntityProxyState state, @Nonnull ParsedArguments arguments
+	) {
+		final AssociatedDataSchemaContract schema = getAssociatedDataSchema(
+			method, state.getReflectionLookup(), state.getEntitySchema()
+		);
+		if (schema == null) {
+			return null;
+		}
+		final String name = schema.getName();
+		final boolean localized = schema.isLocalized();
+		final boolean remove = method.isAnnotationPresent(RemoveWhenExists.class);
+		if (localized) {
+			Assert.isTrue(
+				arguments.localeParameterPosition().isPresent(),
+				"localized associated data `" + name + "` must have a locale parameter!"
+			);
+		} else {
+			Assert.isTrue(
+				method.getParameterCount() == (remove ? 0 : 1),
+				"Non-localized associated data `" + name + "` must not have a locale parameter!"
+			);
+		}
+
+		final Class<?> proxyClass = state.getProxyClass();
+		final boolean fluent = method.getReturnType() == proxyClass;
+		if (remove) {
+			if (fluent || method.getReturnType() == void.class) {
+				return localized ?
+					editorMutation(fluent, (args, editor) -> removeLocalizedAssociatedData(name, args, editor)) :
+					editorMutation(fluent, (args, editor) -> removeAssociatedData(name, editor));
+			}
+			final BiFunction<Serializable, ReflectionLookup, Object> convert = removalConverter(
+				method, proxyClass, schema
+			);
+			return (proxy, invoked, args, editor, invokeSuper) -> {
+				final Serializable removed = localized ?
+					removeLocalizedAssociatedDataAndReturnIt(name, args, editor) :
+					removeAssociatedDataAndReturnIt(name, editor);
+				return removed == null ? null : convert.apply(removed, editor.getReflectionLookup());
+			};
+		}
+
+		final int position = arguments.valueParameterPosition();
+		final int locale = arguments.localeParameterPosition().orElse(-1);
+		final Parameter parameter = method.getParameters()[position];
+		final Class<? extends Serializable> type = schema.getPlainType();
+		final Function<Serializable, Serializable> convert = getConverterFunction(proxyClass, parameter, type);
+		if (Collection.class.isAssignableFrom(parameter.getType()) && type != ComplexDataObject.class) {
+			return localized ?
+				editorMutation(fluent, (args, editor) -> setLocalizedAssociatedDataAsCollection(
+					position, locale, name, convert, type, args, editor
+				)) :
+				editorMutation(fluent, (args, editor) ->
+					setAssociatedDataAsCollection(name, convert, type, editor, args[position])
+				);
+		}
+		return localized ?
+			editorMutation(fluent, (args, editor) ->
+				setLocalizedAssociatedDataAsValue(position, locale, name, convert, args, editor)
+			) :
+			editorMutation(fluent, (args, editor) -> setAssociatedDataAsValue(name, convert, editor, args[position]));
+	}
+
+	/**
+	 * Complex collections are stored as a single serialized array. Plain arrays need conversion per item.
+	 *
+	 * @param method removal method declaring the requested return type
+	 * @param proxyClass editor resolving generic collection types
+	 * @param schema associated data being removed
+	 * @return conversion for a non-null removed value
+	 */
+	@SuppressWarnings({"rawtypes", "unchecked"})
+	@Nonnull
+	private static BiFunction<Serializable, ReflectionLookup, Object> removalConverter(
+		@Nonnull Method method, @Nonnull Class<?> proxyClass, @Nonnull AssociatedDataSchemaContract schema
+	) {
+		final boolean complex = schema.getPlainType() == ComplexDataObject.class;
+		final Class returnType = method.getReturnType();
+		if (!Collection.class.isAssignableFrom(returnType)) {
+			return complex ?
+				(value, lookup) -> ComplexDataObjectConverter.getOriginalForm(value, returnType, lookup) :
+				(value, lookup) -> EvitaDataTypes.toTargetType(value, returnType);
+		}
+		if (complex) {
+			final Class arrayType = GenericsUtils.getGenericTypeFromCollection(
+				proxyClass, method.getGenericReturnType()
+			).arrayType();
+			return (value, lookup) -> Arrays.stream(
+				(Object[]) ComplexDataObjectConverter.getOriginalForm(value, arrayType, lookup)
+			).toList();
+		}
+		if (!schema.isLocalized()) {
+			Assert.isTrue(
+				schema.getType().isArray(),
+				"Associated data `" + schema.getName() + "` must be an array to return a collection!"
+			);
+		}
+		final Class itemType = GenericsUtils.getMethodReturnType(proxyClass, method);
+		return (value, lookup) -> Arrays.stream((Object[]) value)
+			.map(item -> EvitaDataTypes.toTargetType((Serializable) item, itemType))
+			.toList();
+	}
 }
